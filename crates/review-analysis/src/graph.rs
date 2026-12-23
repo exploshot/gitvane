@@ -588,9 +588,14 @@ fn symbol_relations(
                 let section_index = nodes[*referrer]
                     .section_index
                     .ok_or_else(|| invalid("review symbol referrer section is unavailable"))?;
-                if owner.is_some_and(|owner| {
-                    !files[referrer_file].sections[section_index].tokens.references.contains(owner)
-                }) {
+                if definer_file != referrer_file
+                    && owner.is_some_and(|owner| {
+                        !files[referrer_file].sections[section_index]
+                            .tokens
+                            .references
+                            .contains(owner)
+                    })
+                {
                     continue;
                 }
                 let evidence =

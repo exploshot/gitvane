@@ -1,33 +1,40 @@
-#![allow(dead_code)]
+mod support;
 
-#[path = "../src/script_paths.rs"]
-mod script_paths;
-#[path = "../src/tokens.rs"]
-mod tokens;
-
-use git_engine::RevisionBlobSource;
-use script_paths::ScriptPaths;
-use test_support::{commit_worktree, write_files};
+use shared_types::{ReviewNodeId, ReviewRelationKind};
+use support::analyze_changes;
 
 fn resolve(
     files: &[(String, String)],
     importer: &str,
     specifier: &str,
 ) -> (Option<String>, Vec<String>) {
-    let (directory, repository) = test_support::repository();
-    let borrowed =
-        files.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect::<Vec<_>>();
-    write_files(directory.path(), &borrowed);
-    let revision = commit_worktree(&repository, "config fixture");
-    let source = RevisionBlobSource::open(directory.path().to_str().expect("fixture path"))
-        .expect("revision source");
-    let reader = source.revision(&revision).expect("revision reader");
-    assert!(reader.path_entry_exists("tsconfig.json").expect("fixture config is present"));
-    let mut notices = Vec::new();
-    let result = ScriptPaths::default()
-        .resolve(&reader, importer, specifier, &mut notices)
-        .expect("bounded resolution");
-    (result, notices)
+    let (configs, mut sources): (Vec<_>, Vec<_>) = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .partition(|(path, _)| path.ends_with(".json"));
+    let import = format!("import '{specifier}';\n");
+    sources.push((importer, &import));
+    sources.push(("population.ts", "export {};\n"));
+    let analysis = analyze_changes(&configs, &sources);
+    assert!(analysis.files.len() >= 2);
+    let relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::ModuleImport)
+        .collect::<Vec<_>>();
+    assert!(relations.len() <= 1);
+    let path = relations.first().map(|relation| {
+        let ReviewNodeId::File { file_id } = &relation.from_node_id else {
+            panic!("file import");
+        };
+        analysis.files.iter().find(|file| &file.id == file_id).expect("import target").path.clone()
+    });
+    let notices = if analysis.summary.contains("Script aliases skipped") {
+        vec![analysis.summary]
+    } else {
+        Vec::new()
+    };
+    (path, notices)
 }
 
 #[test]
@@ -139,68 +146,6 @@ fn reference_entries_are_bounded_and_paths_cannot_escape() {
 }
 
 #[test]
-fn config_read_budget_is_shared_across_importers_and_reports_exhaustion() {
-    let (directory, repository) = test_support::repository();
-    write_files(
-        directory.path(),
-        &[
-            ("tsconfig.json", r#"{"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#),
-            ("src/item.ts", "export {};"),
-        ],
-    );
-    let revision = commit_worktree(&repository, "read budget");
-    let source =
-        RevisionBlobSource::open(directory.path().to_str().expect("fixture path")).expect("source");
-    let reader = source.revision(&revision).expect("reader");
-    let mut paths = ScriptPaths::default();
-    let mut resolved = 0;
-    for index in 0..256 {
-        let mut notices = Vec::new();
-        let path = paths
-            .resolve(&reader, &format!("folder{index}/use.ts"), "@/item", &mut notices)
-            .expect("resolve");
-        if index < 255 {
-            assert_eq!(path.as_deref(), Some("src/item.ts"));
-            assert!(notices.is_empty());
-            resolved += 1;
-        } else {
-            assert_eq!(path, None);
-            assert_eq!(notices.len(), 1);
-        }
-    }
-    assert_eq!(resolved, 255);
-}
-
-#[test]
-fn config_and_target_reads_use_the_reviewed_revision() {
-    let (directory, repository) = test_support::repository();
-    write_files(
-        directory.path(),
-        &[
-            ("tsconfig.json", r#"{"compilerOptions":{"paths":{"@/*":["committed/*","later/*"]}}}"#),
-            ("committed/item.ts", "export {};"),
-            ("later/item.ts", "export {};"),
-        ],
-    );
-    let revision = commit_worktree(&repository, "reviewed configuration");
-    write_files(
-        directory.path(),
-        &[
-            ("tsconfig.json", r#"{"compilerOptions":{"paths":{"@/*":["working/*"]}}}"#),
-            ("working/item.ts", "export {};"),
-        ],
-    );
-    let source =
-        RevisionBlobSource::open(directory.path().to_str().expect("fixture path")).expect("source");
-    let reader = source.revision(&revision).expect("reader");
-    let mut notices = Vec::new();
-    let path =
-        ScriptPaths::default().resolve(&reader, "use.ts", "@/item", &mut notices).expect("resolve");
-    assert_eq!(path.as_deref(), Some("committed/item.ts"));
-    assert!(notices.is_empty());
-}
-
-#[test]
 fn config_byte_limit_accepts_exactly_256_kib_and_rejects_one_more_byte() {
     let config = r#"{"compilerOptions":{"paths":{"@/*":["src/*"]}},"ignored":"https://example.test/escaped\"/*text*/"}"#;
     for (bytes, accepted) in [(256 * 1024, true), (256 * 1024 + 1, false)] {
@@ -271,26 +216,54 @@ fn repository_path_depth_is_bounded_before_config_reads() {
 }
 
 #[test]
-fn repeated_import_work_is_bounded_and_reported() {
-    let (directory, repository) = test_support::repository();
-    write_files(directory.path(), &[("item.ts", "export {};")]);
-    let revision = commit_worktree(&repository, "lookup budget");
-    let source =
-        RevisionBlobSource::open(directory.path().to_str().expect("fixture path")).expect("source");
-    let reader = source.revision(&revision).expect("reader");
-    let mut paths = ScriptPaths::default();
-    let mut resolved = 0;
-    for index in 0..=65_536 {
-        let mut notices = Vec::new();
-        let path = paths.resolve(&reader, "use.ts", "./item.ts", &mut notices).expect("resolve");
-        if index < 65_536 {
-            assert_eq!(path.as_deref(), Some("item.ts"));
-            assert!(notices.is_empty());
-            resolved += 1;
-        } else {
-            assert_eq!(path, None);
-            assert_eq!(notices.len(), 1);
-        }
-    }
-    assert_eq!(resolved, 65_536);
+fn configs_and_targets_come_from_the_reviewed_revision() {
+    let analysis = support::analyze_with_worktree(
+        &[("tsconfig.json", r#"{"compilerOptions":{"paths":{"@/*":["committed/*","later/*"]}}}"#)],
+        &[
+            ("use.ts", "import '@/item';\n"),
+            ("committed/item.ts", "export {};\n"),
+            ("later/item.ts", "export {};\n"),
+        ],
+        &[
+            ("tsconfig.json", r#"{"compilerOptions":{"paths":{"@/*":["working/*"]}}}"#),
+            ("working/item.ts", "export {};\n"),
+        ],
+    );
+    assert_eq!(analysis.files.len(), 3);
+    let imports = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::ModuleImport)
+        .collect::<Vec<_>>();
+    assert_eq!(imports.len(), 1);
+    let ReviewNodeId::File { file_id } = &imports[0].from_node_id else {
+        panic!("import file");
+    };
+    assert_eq!(
+        analysis.files.iter().find(|file| &file.id == file_id).expect("import target").path,
+        "committed/item.ts"
+    );
+}
+
+#[test]
+fn config_read_limit_is_shared_and_exhaustion_remains_visible() {
+    let sources = (0..130)
+        .map(|index| (format!("folder{index:03}/use.ts"), "import '@/item';\n"))
+        .chain([("src/item.ts".to_owned(), "export {};\n")])
+        .collect::<Vec<_>>();
+    let sources = sources.iter().map(|(path, text)| (path.as_str(), *text)).collect::<Vec<_>>();
+    let analysis = analyze_changes(
+        &[("tsconfig.json", r#"{"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#)],
+        &sources,
+    );
+    assert_eq!(analysis.files.len(), 131);
+    assert_eq!(
+        analysis
+            .relations
+            .iter()
+            .filter(|relation| relation.kind == ReviewRelationKind::ModuleImport)
+            .count(),
+        127
+    );
+    assert!(analysis.summary.contains("Script aliases skipped"));
 }

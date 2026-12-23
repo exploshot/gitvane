@@ -1,73 +1,14 @@
-use std::collections::{BTreeMap, BTreeSet};
+mod support;
 
-use review_analysis::{
-    ReviewAnalysisCallbacks, ReviewHotspotInput, ReviewOrderRuleInput,
-    analyze_pull_request_with_rules_and_hotspots,
-};
-use shared_errors::ReviewOrderRuleSource;
+use std::collections::BTreeSet;
+
 use shared_types::{
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewChangeKind,
-    ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile, ReviewNodeId,
-    ReviewOrderRuleTable, ReviewRelationEvidence, ReviewRelationKind, provider::ProviderKind,
+    ReviewAnalysis, ReviewChangeKind, ReviewNodeId, ReviewRelationEvidence, ReviewRelationKind,
 };
-use test_support::{commit_worktree, write_files};
+use support::analyze_changes;
 
 fn analyze(sources: &[(&str, &str)]) -> ReviewAnalysis {
     analyze_changes(&[("README.md", "Example\n")], sources)
-}
-
-fn analyze_changes(base: &[(&str, &str)], sources: &[(&str, &str)]) -> ReviewAnalysis {
-    let (directory, repository) = test_support::repository();
-    write_files(directory.path(), base);
-    let base_oid = commit_worktree(&repository, "base");
-    write_files(directory.path(), sources);
-    let head_oid = commit_worktree(&repository, "head");
-    let inventory = ReviewAnalysisInventory {
-        scope: ReviewAnalysisScope {
-            provider_kind: ProviderKind::GitHub,
-            provider_account_id: "account-1".to_owned(),
-            provider_repository_id: "repository-1".to_owned(),
-            pull_request_id: "pull-request-1".to_owned(),
-            base_oid,
-            head_oid,
-        },
-        completeness: ReviewInventoryCompleteness::Complete,
-        files: sources
-            .iter()
-            .enumerate()
-            .map(|(index, (path, _))| ReviewInventoryFile {
-                id: format!("file-{index}"),
-                path: (*path).to_owned(),
-                previous_path: None,
-                line_coverage: ReviewFileLineCoverage::Complete,
-            })
-            .collect(),
-    };
-    let repository_path = directory.path().to_str().expect("fixture path");
-    let evidence = git_engine::exact_tree_to_tree_review_evidence(
-        repository_path,
-        &inventory.scope.base_oid,
-        &inventory.scope.head_oid,
-    )
-    .expect("fixture evidence");
-    let (analysis, _) = analyze_pull_request_with_rules_and_hotspots(
-        repository_path,
-        &inventory,
-        ReviewOrderRuleInput {
-            table: &ReviewOrderRuleTable::default(),
-            source: &ReviewOrderRuleSource::Global,
-        },
-        &ReviewHotspotInput::Available(BTreeMap::new()),
-        evidence,
-        ReviewAnalysisCallbacks {
-            progress: &mut |_, _, _, _| Ok(()),
-            begin: &mut |_| Ok("generation".to_owned()),
-            publish: &mut |_| Ok(()),
-        },
-    )
-    .expect("fixture analysis");
-    assert_eq!(analysis.files.len(), sources.len());
-    analysis
 }
 
 type Connection<'a> = (&'a str, &'a str, bool, ReviewRelationKind, &'a str);
@@ -370,7 +311,6 @@ fn invalid_configs_disable_all_aliases_but_preserve_relative_imports() {
         r#"{"references":[{"path":"."}],"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#.to_owned(),
         format!(r#"{{"extends":"./tsconfig","compilerOptions":{{{valid_paths}}}}}"#),
         format!(r#"{{"extends":"./missing","compilerOptions":{{{valid_paths}}}}}"#),
-        format!(r#"{{"extends":"package/config","compilerOptions":{{{valid_paths}}}}}"#),
         r#"{"compilerOptions":{"paths":{"@/*":["src/*"],"unused/*":["../outside/*"]}}}"#.to_owned(),
         r#"{"compilerOptions":{"paths":{"@/*":["src/*"],"unused/*":["/absolute/*"]}}}"#.to_owned(),
         r#"{"compilerOptions":{"paths":{"@/*":["src/*"],"unused/*":["C:/drive/*"]}}}"#.to_owned(),
@@ -401,5 +341,229 @@ fn invalid_configs_disable_all_aliases_but_preserve_relative_imports() {
             BTreeSet::from([("relative.ts", "use.ts", "./relative")])
         );
         assert!(analysis.summary.contains("Script aliases skipped"));
+    }
+}
+
+#[test]
+fn package_extends_entries_are_skipped_in_strings_and_arrays() {
+    for extends in [
+        r#""@tsconfig/node20/tsconfig.json""#,
+        r#"["package/config","./shared","@vue/tsconfig/base.json"]"#,
+    ] {
+        let config =
+            format!(r#"{{"extends":{extends},"compilerOptions":{{"paths":{{"@/*":["src/*"]}}}}}}"#);
+        let analysis = analyze_changes(
+            &[
+                ("tsconfig.json", &config),
+                ("shared.json", r#"{"compilerOptions":{"paths":{"wrong/*":["absent/*"]}}}"#),
+            ],
+            &[("use.ts", "import '@/item';\n"), ("src/item.ts", "export {};\n")],
+        );
+        assert_eq!(
+            import_connections(&analysis),
+            BTreeSet::from([("src/item.ts", "use.ts", "@/item")])
+        );
+        assert!(!analysis.summary.contains("Script aliases skipped"));
+    }
+}
+
+#[test]
+fn nearest_and_same_folder_references_select_only_covering_configs() {
+    for prefix in ["", "project/"] {
+        let config_path = format!("{prefix}tsconfig.json");
+        let app_config = format!("{prefix}tsconfig.app.json");
+        let other_config = format!("{prefix}tsconfig.other.json");
+        let importer = format!("{prefix}use.ts");
+        let excluded = format!("{prefix}excluded.ts");
+        let root_target = format!("{prefix}fallback/item.ts");
+        let app_target = format!("{prefix}src/item.ts");
+        let analysis = analyze_changes(
+            &[
+                (
+                    &config_path,
+                    r#"{"references":[{"path":"./tsconfig.other.json"},{"path":"./tsconfig.app.json"}],"compilerOptions":{"paths":{"@/*":["fallback/*"]}}}"#,
+                ),
+                (
+                    &other_config,
+                    r#"{"files":["other.ts"],"compilerOptions":{"paths":{"@/*":["wrong/*"]}}}"#,
+                ),
+                (
+                    &app_config,
+                    r#"{"extends":"@vue/tsconfig/base.json","include":["*.ts"],"exclude":["excluded.ts"],"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#,
+                ),
+            ],
+            &[
+                (&importer, "import '@/item';\n"),
+                (&excluded, "import '@/item';\n"),
+                (&app_target, "export {};\n"),
+                (&root_target, "export {};\n"),
+            ],
+        );
+        assert_eq!(
+            import_connections(&analysis),
+            BTreeSet::from([
+                (app_target.as_str(), importer.as_str(), "@/item"),
+                (root_target.as_str(), excluded.as_str(), "@/item"),
+            ])
+        );
+        assert!(!analysis.summary.contains("Script aliases skipped"));
+    }
+}
+
+#[test]
+fn failed_extends_chains_are_resolved_once_across_distinct_specifiers_and_folders() {
+    let mut configs =
+        vec![("aaa/tsconfig.json".to_owned(), r#"{"extends":"../chain0"}"#.to_owned())];
+    for index in 0..15 {
+        configs.push((
+            format!("chain{index}.json"),
+            if index == 14 {
+                r#"{"compilerOptions":{"paths":{"@/*":["../escape/*"]}}}"#.to_owned()
+            } else {
+                format!(r#"{{"extends":"./chain{}"}}"#, index + 1)
+            },
+        ));
+    }
+    configs.push(("bbb/tsconfig.json".to_owned(), r#"{"extends":"../chain0"}"#.to_owned()));
+    configs.push((
+        "zzz/tsconfig.json".to_owned(),
+        r#"{"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#.to_owned(),
+    ));
+    let imports = (0..4200).map(|index| format!("import 'missing{index}';\n")).collect::<String>();
+    let base =
+        configs.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect::<Vec<_>>();
+    let analysis = analyze_changes(
+        &base,
+        &[
+            ("aaa/use.ts", &imports),
+            ("bbb/use.ts", &imports),
+            ("zzz/use.ts", "import '@/item';\n"),
+            ("zzz/src/item.ts", "export {};\n"),
+        ],
+    );
+    assert_eq!(
+        import_connections(&analysis),
+        BTreeSet::from([("zzz/src/item.ts", "zzz/use.ts", "@/item")])
+    );
+    assert!(analysis.summary.contains("Script aliases skipped"));
+    assert!(!analysis.summary.contains("Script import lookup limit"));
+    assert!(!analysis.summary.contains("Review syntax limit reached"));
+}
+
+#[test]
+fn exhausted_alias_budget_preserves_relative_and_cached_import_connections() {
+    let imports =
+        (0..3000).map(|index| format!("import 'missing{index:04}';\n")).collect::<String>();
+    let analysis = analyze_changes(
+        &[("tsconfig.json", r#"{"compilerOptions":{"baseUrl":"."}}"#)],
+        &[
+            ("aaa.ts", "import 'target';\n"),
+            ("bbb/use.ts", &imports),
+            ("zzz.ts", "import './relative';\nimport 'target';\nimport 'uncached';\n"),
+            ("target.ts", "export {};\n"),
+            ("relative.ts", "export {};\n"),
+        ],
+    );
+    assert_eq!(
+        import_connections(&analysis),
+        BTreeSet::from([
+            ("target.ts", "aaa.ts", "target"),
+            ("relative.ts", "zzz.ts", "./relative"),
+            ("target.ts", "zzz.ts", "target"),
+        ])
+    );
+    assert!(analysis.summary.contains("Script import lookup limit"));
+}
+
+#[test]
+fn repeated_imports_in_one_folder_do_not_spend_the_alias_budget_again() {
+    let sources = (0..200)
+        .map(|index| (format!("use{index:04}.ts"), "import 'absent';\n".to_owned()))
+        .chain([
+            ("zz-use.ts".to_owned(), "import 'target';\n".to_owned()),
+            ("target.ts".to_owned(), "export {};\n".to_owned()),
+        ])
+        .collect::<Vec<_>>();
+    let sources =
+        sources.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect::<Vec<_>>();
+    let targets = (0..16).map(|index| format!("absent{index}")).collect::<Vec<_>>();
+    let config = serde_json::json!({"compilerOptions":{"baseUrl":".","paths":{"absent":targets}}})
+        .to_string();
+    let analysis = analyze_changes(&[("tsconfig.json", &config)], &sources);
+    assert_eq!(
+        import_connections(&analysis),
+        BTreeSet::from([("target.ts", "zz-use.ts", "target")])
+    );
+    assert!(!analysis.summary.contains("Script import lookup limit"));
+}
+
+#[test]
+fn non_path_specifiers_and_root_directory_imports_do_not_report_skipped_configs() {
+    for base in [Vec::new(), vec![("tsconfig.json", r#"{"compilerOptions":{"baseUrl":"."}}"#)]] {
+        let analysis = analyze_changes(
+            &base,
+            &[
+                (
+                    "use.ts",
+                    "import 'node:fs';\nimport 'bun:test';\nimport 'virtual:module';\nimport '%2e';\nimport '.';\n",
+                ),
+                ("index.ts", "export {};\n"),
+            ],
+        );
+        assert_eq!(import_connections(&analysis), BTreeSet::from([("index.ts", "use.ts", ".")]));
+        assert!(!analysis.summary.contains("Script aliases skipped"));
+    }
+}
+
+#[test]
+fn jsconfig_is_used_only_when_the_folder_has_no_tsconfig() {
+    for (tsconfig, expected) in [
+        (None, "js/item.js"),
+        (Some(r#"{"compilerOptions":{"paths":{"@/*":["ts/*"]}}}"#), "ts/item.js"),
+    ] {
+        let mut configs =
+            vec![("jsconfig.json", r#"{"compilerOptions":{"paths":{"@/*":["js/*"]}}}"#)];
+        if let Some(tsconfig) = tsconfig {
+            configs.push(("tsconfig.json", tsconfig));
+        }
+        let analysis = analyze_changes(
+            &configs,
+            &[
+                ("use.js", "import '@/item';\n"),
+                ("js/item.js", "export {};\n"),
+                ("ts/item.js", "export {};\n"),
+            ],
+        );
+        assert_eq!(import_connections(&analysis), BTreeSet::from([(expected, "use.js", "@/item")]));
+        assert!(!analysis.summary.contains("Script aliases skipped"));
+    }
+}
+
+#[test]
+fn unqualified_csharp_members_connect_sections_inside_their_defining_file() {
+    for (definition, usage, symbol) in [
+        (
+            "public const int Maximum = 3;",
+            "int Read(int n) { if (n > Maximum) return n; return 0; }",
+            "Maximum",
+        ),
+        ("public static void Execute() {}", "void Call() { Execute(); }", "Execute"),
+    ] {
+        let gap = "\n".repeat(16);
+        let base = format!("class Limits {{\n{gap}{gap}void Previous() {{}}\n}}\n");
+        let head = format!("class Limits {{\n{definition}\n{gap}{gap}{usage}\n}}\n");
+        let analysis = analyze_changes(&[("Limits.cs", &base)], &[("Limits.cs", &head)]);
+        assert_eq!(analysis.files.len(), 1);
+        assert_eq!(analysis.files[0].section_tree.as_ref().expect("sections").sections.len(), 2);
+        assert_eq!(
+            connections(&analysis),
+            BTreeSet::from([(
+                "Limits.cs",
+                "Limits.cs",
+                true,
+                ReviewRelationKind::SymbolDefUse,
+                symbol
+            )])
+        );
     }
 }

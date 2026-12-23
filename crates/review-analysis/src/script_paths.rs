@@ -1,13 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use git_engine::RevisionBlobReader;
-use serde_json::Value;
+use git_engine::RevisionBlobReader as Reader;
+use serde::Deserialize;
+use shared_errors::CodeIndexSkip::{self, MalformedSyntax, NodeBudget, Oversize};
 use shared_errors::{Error, Result};
 
 use crate::tokens::{path_directory, path_extension};
 
-const CONFIG_NAME: &str = "tsconfig.json";
+const CONFIG_NAMES: [&str; 2] = ["tsconfig.json", "jsconfig.json"];
+const MAX_JSON_DEPTH: usize = 128;
 const MAX_CONFIG_BYTES: usize = 256 * 1024;
 const MAX_CONFIG_READS: usize = 256;
 const MAX_CHAIN_CONFIGS: usize = 16;
@@ -18,25 +20,21 @@ const MAX_PATH_DEPTH: usize = 128;
 const MAX_LOOKUPS: usize = 65_536;
 const SCRIPT_EXTENSIONS: [&str; 10] =
     ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "vue", "json"];
-const BLOB_TOO_LARGE: &str = "anchor source blob exceeds the reconciliation read budget";
 const CONFIG_SKIPPED: &str = "Script aliases skipped: missing, invalid or bounded config";
-const PATH_REJECTED: &str =
-    "anchor source path is not a repository-relative path without traversal";
 const LOOKUP_SKIPPED: &str = "Script import lookup limit reached";
 
 fn skipped() -> Error {
-    Error::CodeIndexSkipped { reason: CONFIG_SKIPPED.to_owned() }
+    Error::CodeIndexSkipped { reason: MalformedSyntax }
 }
 
 fn join(base: &str, path: &str) -> Option<String> {
     if path.is_empty()
         || path.starts_with('/')
-        || path.contains(['\\', ':', '%'])
-        || base.contains(['\\', ':', '%'])
-        || base.chars().any(char::is_control)
-        || path.chars().any(char::is_control)
-        || base.len() > MAX_PATH_BYTES
-        || path.len() > MAX_PATH_BYTES
+        || [base, path].iter().any(|part| {
+            part.contains(['\\', ':', '%'])
+                || part.chars().any(char::is_control)
+                || part.len() > MAX_PATH_BYTES
+        })
     {
         return None;
     }
@@ -57,327 +55,304 @@ fn join(base: &str, path: &str) -> Option<String> {
     (path.len() <= MAX_PATH_BYTES).then_some(path)
 }
 
-fn jsonc(source: &str) -> Result<Value> {
+fn jsonc(source: &str) -> std::result::Result<ConfigJson, CodeIndexSkip> {
     let mut bytes = source.as_bytes().to_vec();
     let mut index = 0;
     let mut string = false;
+    let mut comma = None;
+    let mut depth = 0usize;
     while index < bytes.len() {
         match bytes[index] {
             b'\\' if string => {
                 index += 2;
                 continue;
             }
-            b'"' => string = !string,
-            b'/' if !string && bytes.get(index + 1) == Some(&b'/') => {
-                while index < bytes.len() && bytes[index] != b'\n' {
-                    bytes[index] = b' ';
-                    index += 1;
-                }
-                continue;
+            b'"' => {
+                string = !string;
+                comma = None;
             }
-            b'/' if !string && bytes.get(index + 1) == Some(&b'*') => {
-                bytes[index] = b' ';
-                index += 1;
-                bytes[index] = b' ';
-                index += 1;
-                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
-                {
-                    bytes[index] = b' ';
-                    index += 1;
-                }
-                if index + 1 >= bytes.len() {
-                    return Err(skipped());
-                }
-                bytes[index] = b' ';
-                bytes[index + 1] = b' ';
+            b'/' if !string && matches!(bytes.get(index + 1), Some(b'/' | b'*')) => {
+                let start = index;
+                let block = bytes[index + 1] == b'*';
                 index += 2;
+                index += if block {
+                    source[index..].find("*/").ok_or(MalformedSyntax)? + 2
+                } else {
+                    source[index..].find('\n').map_or(source.len() - index, |end| end)
+                };
+                bytes[start..index].fill(b' ');
                 continue;
             }
+            b',' if !string => comma = Some(index),
+            b'{' | b'[' if !string => {
+                depth += 1;
+                if depth > MAX_JSON_DEPTH {
+                    return Err(MalformedSyntax);
+                }
+                comma = None;
+            }
+            b'}' | b']' if !string => {
+                depth = depth.checked_sub(1).ok_or(MalformedSyntax)?;
+                if let Some(comma) = comma.take() {
+                    bytes[comma] = b' ';
+                }
+            }
+            byte if !string && !byte.is_ascii_whitespace() => comma = None,
             _ => {}
         }
         index += 1;
     }
-    string = false;
-    index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'\\' if string => {
-                index += 2;
-                continue;
-            }
-            b'"' => string = !string,
-            b',' if !string => {
-                let mut next = index + 1;
-                while bytes.get(next).is_some_and(u8::is_ascii_whitespace) {
-                    next += 1;
-                }
-                if matches!(bytes.get(next), Some(b'}' | b']')) {
-                    bytes[index] = b' ';
-                }
-            }
-            _ => {}
-        }
-        index += 1;
+    if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(MalformedSyntax);
     }
-    serde_json::from_slice(&bytes).map_err(|_| skipped())
+    serde_json::from_slice(&bytes).map_err(|_| MalformedSyntax)
 }
 
 type Patterns = BTreeMap<String, Vec<String>>;
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Options {
+    base_url: Option<String>,
+    paths: Option<Patterns>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Extends {
+    One(String),
+    Many(Vec<String>),
+}
+
+#[derive(Deserialize)]
+struct Reference {
+    path: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigJson {
+    extends: Option<Extends>,
+    #[serde(default)]
+    compiler_options: Options,
+    #[serde(default)]
+    references: Vec<Reference>,
+    files: Option<Vec<String>>,
+    include: Option<Vec<String>>,
+    exclude: Option<Vec<String>>,
+}
 
 #[derive(Clone, Default)]
 struct Config {
     base: Option<String>,
     paths: Option<(String, Arc<Patterns>)>,
+    chain: BTreeSet<String>,
 }
 
-#[derive(Clone)]
-enum ConfigRead {
-    Missing,
-    Invalid,
-    Json(Arc<Value>),
-}
+type Json = Arc<ConfigJson>;
+type ConfigRead = std::result::Result<Option<Json>, CodeIndexSkip>;
 
 #[derive(Default)]
 pub(crate) struct ScriptPaths {
     configs: BTreeMap<String, ConfigRead>,
     lookups: usize,
-    resolutions: usize,
-    resolved: BTreeMap<String, Arc<Config>>,
+    resolved: BTreeMap<String, Option<Arc<Config>>>,
+    imports: BTreeMap<(String, String, Option<String>), Option<String>>,
 }
 
 impl ScriptPaths {
-    fn read(&mut self, reader: &RevisionBlobReader<'_>, path: &str) -> Result<ConfigRead> {
-        if let Some(config) = self.configs.get(path) {
-            return Ok(config.clone());
+    fn spend(&mut self) -> Result<()> {
+        if self.lookups >= MAX_LOOKUPS {
+            return Err(Error::CodeIndexSkipped { reason: NodeBudget });
         }
-        if self.configs.len() >= MAX_CONFIG_READS || path.len() > MAX_PATH_BYTES {
+        self.lookups += 1;
+        Ok(())
+    }
+
+    fn read(&mut self, reader: &Reader<'_>, path: &str) -> Result<Option<Json>> {
+        if let Some(config) = self.configs.get(path) {
+            return config.clone().map_err(|reason| Error::CodeIndexSkipped { reason });
+        }
+        if self.configs.len() >= MAX_CONFIG_READS {
             return Err(skipped());
         }
-        let config = match reader.read_blob_text(path) {
-            Ok(None) => {
-                if reader.path_entry_exists(path)? {
-                    ConfigRead::Invalid
-                } else {
-                    ConfigRead::Missing
-                }
-            }
-            Ok(Some(text)) if text.len() <= MAX_CONFIG_BYTES => match jsonc(&text) {
-                Ok(value) if value.is_object() => ConfigRead::Json(Arc::new(value)),
-                Ok(_) | Err(Error::CodeIndexSkipped { .. }) => ConfigRead::Invalid,
-                Err(error) => return Err(error),
-            },
-            Ok(Some(_)) => ConfigRead::Invalid,
-            Err(Error::Validation { reason })
-                if reason == BLOB_TOO_LARGE || reason == PATH_REJECTED =>
-            {
-                ConfigRead::Invalid
-            }
+        let config = match reader.read_blob_text_bounded(path, MAX_CONFIG_BYTES) {
+            Ok(None) if !reader.path_entry_exists(path)? => Ok(None),
+            Ok(None) => Err(MalformedSyntax),
+            Ok(Some(text)) => jsonc(&text).map(|value| Some(Arc::new(value))),
+            Err(Error::CodeIndexSkipped { reason: Oversize { .. } }) => Err(MalformedSyntax),
             Err(error) => return Err(error),
         };
         self.configs.insert(path.to_owned(), config.clone());
+        config.map_err(|reason| Error::CodeIndexSkipped { reason })
+    }
+
+    fn load(&mut self, reader: &Reader<'_>, path: &str) -> Result<Arc<Config>> {
+        if let Some(config) = self.resolved.get(path) {
+            return config.clone().ok_or_else(skipped);
+        }
+        self.spend()?;
+        self.resolved.insert(path.to_owned(), None);
+        let config = Arc::new(self.load_config(reader, path)?);
+        self.resolved.insert(path.to_owned(), Some(Arc::clone(&config)));
         Ok(config)
     }
 
-    fn load(
-        &mut self,
-        reader: &RevisionBlobReader<'_>,
-        path: &str,
-        active: &mut BTreeSet<String>,
-        loaded: &mut BTreeMap<String, Config>,
-    ) -> Result<Config> {
-        if let Some(config) = loaded.get(path) {
-            return Ok(config.clone());
-        }
-        if active.len() + loaded.len() >= MAX_CHAIN_CONFIGS || !active.insert(path.to_owned()) {
-            return Err(skipped());
-        }
-        let ConfigRead::Json(value) = self.read(reader, path)? else {
-            return Err(skipped());
-        };
+    fn load_config(&mut self, reader: &Reader<'_>, path: &str) -> Result<Config> {
+        let value = self.read(reader, path)?.ok_or_else(skipped)?;
         let directory = path_directory(path);
         let mut config = Config::default();
-        if let Some(extends) = value.get("extends") {
-            let parents = match extends {
-                Value::String(_) => std::slice::from_ref(extends),
-                Value::Array(parents) if parents.len() <= MAX_CHAIN_CONFIGS => parents.as_slice(),
-                _ => return Err(skipped()),
-            };
-            for parent in parents {
-                let parent = parent.as_str().ok_or_else(skipped)?;
-                if !parent.starts_with("./") && !parent.starts_with("../") {
-                    return Err(skipped());
-                }
-                let mut parent = join(directory, parent).ok_or_else(skipped)?;
-                if !parent.ends_with(".json") {
-                    parent.push_str(".json");
-                }
-                let inherited = self.load(reader, &parent, active, loaded)?;
-                if inherited.base.is_some() {
-                    config.base = inherited.base;
-                }
-                if inherited.paths.is_some() {
-                    config.paths = inherited.paths;
-                }
-            }
+        config.chain.insert(path.to_owned());
+        let parents = match &value.extends {
+            Some(Extends::One(parent)) => std::slice::from_ref(parent),
+            Some(Extends::Many(parents)) => parents.as_slice(),
+            None => &[],
+        };
+        if parents.len() > MAX_CHAIN_CONFIGS {
+            return Err(skipped());
         }
-        if let Some(options) = value.get("compilerOptions") {
-            let options = options.as_object().ok_or_else(skipped)?;
-            if let Some(base) = options.get("baseUrl") {
-                config.base =
-                    Some(join(directory, base.as_str().ok_or_else(skipped)?).ok_or_else(skipped)?);
+        for parent in parents {
+            if !parent.starts_with("./") && !parent.starts_with("../") {
+                continue;
             }
-            if let Some(paths) = options.get("paths") {
-                let paths = paths
-                    .as_object()
-                    .filter(|paths| paths.len() <= MAX_PATTERNS)
-                    .ok_or_else(skipped)?;
-                let mut patterns = BTreeMap::new();
-                for (pattern, targets) in paths {
-                    if pattern.matches('*').count() > 1 || join("", pattern).is_none() {
-                        return Err(skipped());
-                    }
-                    let targets = targets
-                        .as_array()
-                        .filter(|targets| targets.len() <= MAX_TARGETS)
-                        .ok_or_else(skipped)?;
-                    let targets = targets
-                        .iter()
-                        .map(|target| {
-                            let target = target.as_str().ok_or_else(skipped)?;
-                            if target.matches('*').count() > pattern.matches('*').count() {
-                                return Err(skipped());
-                            }
-                            if target.len() > MAX_PATH_BYTES
-                                || target.starts_with('/')
-                                || target.contains(['\\', ':', '%'])
-                                || target.chars().any(char::is_control)
-                            {
-                                return Err(skipped());
-                            }
-                            Ok(target.to_owned())
+            let mut parent = join(directory, parent).ok_or_else(skipped)?;
+            if !parent.ends_with(".json") {
+                parent.push_str(".json");
+            }
+            let inherited = self.load(reader, &parent)?;
+            config.chain.extend(inherited.chain.iter().cloned());
+            if config.chain.len() > MAX_CHAIN_CONFIGS {
+                return Err(skipped());
+            }
+            config.base = inherited.base.clone().or(config.base);
+            config.paths = inherited.paths.clone().or(config.paths);
+        }
+        if let Some(base) = &value.compiler_options.base_url {
+            config.base = Some(join(directory, base).ok_or_else(skipped)?);
+        }
+        if let Some(paths) = &value.compiler_options.paths {
+            if paths.len() > MAX_PATTERNS
+                || paths.iter().any(|(pattern, targets)| {
+                    pattern.matches('*').count() > 1
+                        || join("", pattern).is_none()
+                        || targets.len() > MAX_TARGETS
+                        || targets.iter().any(|target| {
+                            target.matches('*').count() > pattern.matches('*').count()
                         })
-                        .collect::<Result<Vec<_>>>()?;
-                    patterns.insert(pattern.clone(), targets);
-                }
-                config.paths = Some((directory.to_owned(), Arc::new(patterns)));
+                })
+            {
+                return Err(skipped());
             }
+            config.paths = Some((directory.to_owned(), Arc::new(paths.clone())));
         }
         if let Some((directory, patterns)) = &config.paths {
-            let base = match &config.base {
-                Some(base) => base,
-                None => directory,
-            };
+            let base = config.base.as_ref().map_or(directory.as_str(), String::as_str);
             if patterns.values().flatten().any(|target| join(base, target).is_none()) {
                 return Err(skipped());
             }
         }
-        active.remove(path);
-        loaded.insert(path.to_owned(), config.clone());
         Ok(config)
     }
 
-    fn nearest(
-        &mut self,
-        reader: &RevisionBlobReader<'_>,
-        importer: &str,
-    ) -> Result<Option<(String, bool)>> {
-        let mut directory = path_directory(importer);
-        loop {
-            let path = join(directory, CONFIG_NAME).ok_or_else(skipped)?;
-            match self.read(reader, &path)? {
-                ConfigRead::Missing => {}
-                ConfigRead::Invalid => return Err(skipped()),
-                ConfigRead::Json(value) => {
-                    if path != CONFIG_NAME {
-                        return Ok(Some((path, false)));
+    fn covers(value: &ConfigJson, directory: &str, importer: &str) -> Result<bool> {
+        if [&value.files, &value.include, &value.exclude]
+            .into_iter()
+            .flatten()
+            .any(|patterns| patterns.len() > MAX_PATTERNS)
+        {
+            return Err(skipped());
+        }
+        let matches = |patterns: &[String]| -> Result<bool> {
+            patterns.iter().try_fold(false, |matched, pattern| {
+                let mut pattern = join(directory, pattern).ok_or_else(skipped)?;
+                if !pattern.contains(['*', '?']) && path_extension(&pattern).is_none() {
+                    pattern.push_str("/**/*");
+                }
+                let options = glob::MatchOptions {
+                    require_literal_separator: true,
+                    ..glob::MatchOptions::new()
+                };
+                Ok(glob::Pattern::new(&pattern)
+                    .map_err(|_| skipped())?
+                    .matches_with(importer, options)
+                    || matched)
+            })
+        };
+        for file in value.files.iter().flatten() {
+            if join(directory, file).ok_or_else(skipped)? == importer {
+                return Ok(true);
+            }
+        }
+        if let Some(exclude) = &value.exclude
+            && matches(exclude)?
+        {
+            return Ok(false);
+        }
+        match &value.include {
+            Some(include) => matches(include),
+            None => Ok(value.files.is_none()),
+        }
+    }
+
+    fn nearest(&mut self, reader: &Reader<'_>, importer: &str) -> Result<Option<String>> {
+        let folders = std::iter::successors(Some(path_directory(importer)), |folder| {
+            (!folder.is_empty()).then(|| path_directory(folder))
+        });
+        for directory in folders {
+            for name in CONFIG_NAMES {
+                let path = join(directory, name).ok_or_else(skipped)?;
+                let Some(value) = self.read(reader, &path)? else {
+                    continue;
+                };
+                if value.references.len() > MAX_CHAIN_CONFIGS {
+                    return Err(skipped());
+                }
+                let mut selected = path.clone();
+                for reference in &value.references {
+                    let mut reference = join(directory, &reference.path).ok_or_else(skipped)?;
+                    if !reference.ends_with(".json") {
+                        reference = join(&reference, CONFIG_NAMES[0]).ok_or_else(skipped)?;
                     }
-                    let Some(references) = value.get("references") else {
-                        return Ok(Some((path, false)));
-                    };
-                    let references = references
-                        .as_array()
-                        .filter(|references| references.len() <= MAX_CHAIN_CONFIGS)
-                        .ok_or_else(skipped)?;
-                    let mut selected = path;
-                    let mut selected_depth = 0;
-                    for reference in references {
-                        let reference =
-                            reference.get("path").and_then(Value::as_str).ok_or_else(skipped)?;
-                        let mut reference = join("", reference).ok_or_else(skipped)?;
-                        if !reference.ends_with(".json") {
-                            reference = join(&reference, CONFIG_NAME).ok_or_else(skipped)?;
-                        }
-                        if reference == CONFIG_NAME {
-                            return Err(skipped());
-                        }
-                        let folder = path_directory(&reference);
-                        if !folder.is_empty()
-                            && importer.starts_with(&format!("{folder}/"))
-                            && folder.len() > selected_depth
-                        {
-                            selected_depth = folder.len();
+                    if reference == path {
+                        return Err(skipped());
+                    }
+                    let folder = path_directory(&reference);
+                    if (folder.is_empty() || importer.starts_with(&format!("{folder}/")))
+                        && (selected == path || folder.len() > path_directory(&selected).len())
+                    {
+                        let referenced = self.read(reader, &reference)?.ok_or_else(skipped)?;
+                        if Self::covers(&referenced, folder, importer)? {
                             selected = reference;
                         }
                     }
-                    let referenced = selected != CONFIG_NAME;
-                    return Ok(Some((selected, referenced)));
                 }
+                return Ok(Some(selected));
             }
-            if directory.is_empty() {
-                return Ok(None);
-            }
-            directory = path_directory(directory);
         }
+        Ok(None)
     }
 
     fn candidates(
         &mut self,
-        reader: &RevisionBlobReader<'_>,
-        importer: &str,
+        reader: &Reader<'_>,
+        path: &str,
         specifier: &str,
     ) -> Result<Vec<String>> {
-        if specifier.starts_with('.') {
-            return Ok(join(path_directory(importer), specifier).into_iter().collect());
-        }
-        if join("", specifier).is_none() {
-            return Err(skipped());
-        }
-        let Some((path, referenced)) = self.nearest(reader, importer)? else {
-            return Ok(Vec::new());
-        };
-        let config = match self.resolved.get(&path) {
-            Some(config) => Arc::clone(config),
-            None => {
-                let mut active = BTreeSet::new();
-                if referenced {
-                    active.insert(CONFIG_NAME.to_owned());
-                }
-                let config =
-                    Arc::new(self.load(reader, &path, &mut active, &mut BTreeMap::new())?);
-                self.resolved.insert(path, Arc::clone(&config));
-                config
-            }
-        };
+        let config = self.load(reader, path)?;
         if let Some((directory, paths)) = &config.paths {
-            let base = match &config.base {
-                Some(base) => base,
-                None => directory,
-            };
-            if let Some(targets) = paths.get(specifier) {
-                return targets
+            let base = config.base.as_ref().map_or(directory.as_str(), String::as_str);
+            let matched = paths.get(specifier).map(|targets| ("", targets)).or_else(|| {
+                paths
                     .iter()
-                    .map(|target| join(base, target).ok_or_else(skipped))
-                    .collect();
-            }
-            let matched = paths
-                .iter()
-                .filter_map(|(pattern, targets)| {
-                    let (prefix, suffix) = pattern.split_once('*')?;
-                    let capture = specifier.strip_prefix(prefix)?.strip_suffix(suffix)?;
-                    Some((prefix.len(), suffix.len(), capture, targets))
-                })
-                .max_by_key(|(prefix, suffix, _, _)| (*prefix, *suffix));
-            if let Some((_, _, capture, targets)) = matched {
+                    .filter_map(|(pattern, targets)| {
+                        let (prefix, suffix) = pattern.split_once('*')?;
+                        let capture = specifier.strip_prefix(prefix)?.strip_suffix(suffix)?;
+                        Some((prefix.len(), suffix.len(), capture, targets))
+                    })
+                    .max_by_key(|(prefix, suffix, _, _)| (*prefix, *suffix))
+                    .map(|(_, _, capture, targets)| (capture, targets))
+            });
+            if let Some((capture, targets)) = matched {
                 return targets
                     .iter()
                     .map(|target| join(base, &target.replace('*', capture)).ok_or_else(skipped))
@@ -389,57 +364,37 @@ impl ScriptPaths {
 
     fn lookup(
         &mut self,
-        reader: &RevisionBlobReader<'_>,
+        reader: &Reader<'_>,
         candidate: &str,
+        alias: bool,
     ) -> Result<Option<String>> {
-        if candidate.is_empty() {
-            return Err(skipped());
-        }
         let mut paths = vec![candidate.to_owned()];
-        match path_extension(candidate) {
-            extension
-                if extension.is_none_or(|extension| !SCRIPT_EXTENSIONS.contains(&extension)) =>
-            {
-                paths.extend(
-                    SCRIPT_EXTENSIONS.iter().map(|extension| format!("{candidate}.{extension}")),
-                );
-                paths.push(format!("{candidate}.d.ts"));
-                if candidate.split('/').count() < MAX_PATH_DEPTH {
+        match candidate.rsplit_once('.') {
+            Some((stem, "jsx")) => paths.extend(["tsx", "ts"].map(|ext| format!("{stem}.{ext}"))),
+            Some((stem, "js" | "mjs" | "cjs")) => {
+                paths.extend(["ts", "tsx", "mts", "cts", "d.ts"].map(|ext| format!("{stem}.{ext}")))
+            }
+            _ if path_extension(candidate).is_none_or(|ext| !SCRIPT_EXTENSIONS.contains(&ext)) => {
+                let index = format!("{candidate}/index");
+                for stem in [candidate, index.trim_start_matches('/')] {
                     paths.extend(
                         SCRIPT_EXTENSIONS
                             .iter()
-                            .map(|extension| format!("{candidate}/index.{extension}")),
+                            .chain(["d.ts"].iter())
+                            .map(|ext| format!("{stem}.{ext}")),
                     );
-                    paths.push(format!("{candidate}/index.d.ts"));
                 }
-            }
-            Some("jsx") => {
-                let Some(stem) = candidate.strip_suffix(".jsx") else {
-                    return Ok(None);
-                };
-                paths.extend(["tsx", "ts"].iter().map(|extension| format!("{stem}.{extension}")));
-            }
-            Some("js" | "mjs" | "cjs") => {
-                let Some((stem, _)) = candidate.rsplit_once('.') else {
-                    return Ok(None);
-                };
-                paths.extend(
-                    ["ts", "tsx", "mts", "cts", "d.ts"]
-                        .iter()
-                        .map(|extension| format!("{stem}.{extension}")),
-                );
             }
             _ => {}
         }
         for path in paths {
-            if path.len() > MAX_PATH_BYTES {
-                return Err(skipped());
+            let Some(path) = join("", &path).filter(|path| !path.is_empty()) else {
+                continue;
+            };
+            if alias {
+                self.spend()?;
             }
-            if self.lookups >= MAX_LOOKUPS {
-                return Err(Error::CodeIndexSkipped { reason: LOOKUP_SKIPPED.to_owned() });
-            }
-            self.lookups += 1;
-            if reader.path_entry_exists(&path)? && !reader.directory_exists(&path)? {
+            if reader.blob_oid(&path)?.is_some() {
                 return Ok(Some(path));
             }
         }
@@ -448,28 +403,42 @@ impl ScriptPaths {
 
     pub(crate) fn resolve(
         &mut self,
-        reader: &RevisionBlobReader<'_>,
+        reader: &Reader<'_>,
         importer: &str,
         specifier: &str,
         notices: &mut Vec<String>,
     ) -> Result<Option<String>> {
-        let resolution = if self.resolutions >= MAX_LOOKUPS {
-            Err(Error::CodeIndexSkipped { reason: LOOKUP_SKIPPED.to_owned() })
-        } else {
-            self.resolutions += 1;
-            self.candidates(reader, importer, specifier).and_then(|candidates| {
-                for candidate in candidates {
-                    if let Some(path) = self.lookup(reader, &candidate)? {
-                        return Ok(Some(path));
-                    }
-                }
-                Ok(None)
-            })
+        let directory = path_directory(importer);
+        let alias = !specifier.starts_with('.');
+        let Some(candidate) = join(if alias { "" } else { directory }, specifier) else {
+            return Ok(None);
         };
+        let resolution = (|| {
+            let config = if alias { self.nearest(reader, importer)? } else { None };
+            let key = (directory.to_owned(), specifier.to_owned(), config.clone());
+            if let Some(path) = self.imports.get(&key) {
+                return Ok(path.clone());
+            }
+            let candidates = match config {
+                Some(path) => self.candidates(reader, &path, specifier)?,
+                None if !alias => vec![candidate],
+                None => Vec::new(),
+            };
+            let mut path = None;
+            for candidate in candidates {
+                path = self.lookup(reader, &candidate, alias)?;
+                if path.is_some() {
+                    break;
+                }
+            }
+            self.imports.insert(key, path.clone());
+            Ok(path)
+        })();
         match resolution {
             Err(Error::CodeIndexSkipped { reason }) => {
-                if !notices.contains(&reason) {
-                    notices.push(reason);
+                let notice = if reason == NodeBudget { LOOKUP_SKIPPED } else { CONFIG_SKIPPED };
+                if !notices.iter().any(|existing| existing == notice) {
+                    notices.push(notice.to_owned());
                 }
                 Ok(None)
             }

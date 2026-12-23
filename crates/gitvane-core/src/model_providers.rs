@@ -214,8 +214,10 @@ fn snapshot_from_registry(
                 accounts: Vec::new(),
                 available_capacity: 0,
                 cooling_capacity: 0,
-                claude_available: tool_available(AccountToolKind::ClaudeCode)?,
-                codex_available: tool_available(AccountToolKind::Codex)?,
+                claude_available: tool_availability_for_settings(AccountToolKind::ClaudeCode)?
+                    == Some(true),
+                codex_available: tool_availability_for_settings(AccountToolKind::Codex)?
+                    == Some(true),
                 antigravity: antigravity::availability(data_directory(profile_root)?)?,
             },
             probes: Vec::new(),
@@ -256,8 +258,9 @@ fn snapshot_from_registry(
             accounts,
             available_capacity,
             cooling_capacity,
-            claude_available: tool_available(AccountToolKind::ClaudeCode)?,
-            codex_available: tool_available(AccountToolKind::Codex)?,
+            claude_available: tool_availability_for_settings(AccountToolKind::ClaudeCode)?
+                == Some(true),
+            codex_available: tool_availability_for_settings(AccountToolKind::Codex)? == Some(true),
             antigravity: antigravity::availability(data_directory(profile_root)?)?,
         },
         probes,
@@ -1184,12 +1187,7 @@ pub async fn begin_login(
 ) -> Result<ModelProviderLoginStatus> {
     if tool == AccountToolKind::Antigravity {
         antigravity::require_ready(data_directory(profile_root)?)?;
-    } else if !blocking_account_task(move || {
-        cli_launch_paths()?;
-        tool_available(tool)
-    })
-    .await?
-    {
+    } else if !blocking_account_task(move || tool_available(tool)).await? {
         return Ok(ModelProviderLoginStatus {
             account_id: existing_id,
             phase: ModelProviderLoginPhase::Unavailable,

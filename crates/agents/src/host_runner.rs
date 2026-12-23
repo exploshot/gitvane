@@ -491,8 +491,9 @@ impl ContainedWorkerSession for HostContainedSession {
         self.id.clone()
     }
     fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
+        let profile = task.profile().clone();
+        let limits = task.limits();
         Box::pin(async move {
-            let profile = task.profile();
             if self.session.is_some() {
                 return Err(environment_refused());
             }
@@ -514,7 +515,7 @@ impl ContainedWorkerSession for HostContainedSession {
                 guard,
                 io,
                 self.id.clone(),
-                task.limits(),
+                limits,
                 MAX_OUTPUT_BYTES as u64,
             )?;
             sessions.insert(self.id.clone(), Arc::clone(&session));

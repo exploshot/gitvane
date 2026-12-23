@@ -134,7 +134,7 @@ fn group_has_no_live_members(group: Pid) -> Result<bool> {
         };
         match rustix::process::getpgid(Pid::from_raw(process)) {
             Ok(member) if member == group => seen = true,
-            Ok(_) | Err(rustix::io::Errno::SRCH) => continue,
+            Ok(_) | Err(rustix::io::Errno::SRCH | rustix::io::Errno::PERM) => continue,
             Err(error) => return Err(fault(HOST_PROCESS_GROUP_STOP_OPERATION, error)),
         }
         let stat = match std::fs::read_to_string(entry.path().join("stat")) {

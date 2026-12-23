@@ -266,6 +266,9 @@ ipc_refusal!(IpcAgentRunRefusal, AgentRunError, codes {
     StopUnconfirmed { .. } => "agent_run_stop_unconfirmed",
     Persistence => "agent_run_persistence",
     RandomUnavailable => "agent_run_random_unavailable",
+    RunsNotAllowed { .. } => "agent_run_runs_not_allowed",
+    ChoiceRequired { .. } => "agent_run_choice_required",
+    ForkConfirmationRequired { .. } => "agent_run_fork_confirmation_required",
 });
 
 ipc_refusal!(IpcAgentToolingRefusal, AgentToolingRejection, codes {

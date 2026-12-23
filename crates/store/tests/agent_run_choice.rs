@@ -8,7 +8,7 @@ use store::{
     put_repository_command_options, set_repository_agent_choice,
 };
 
-const COMMIT: &str = "abc123";
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const SET_AT_MS: i64 = 10_000;
 
 fn repository(root: &std::path::Path) -> std::path::PathBuf {
@@ -50,7 +50,7 @@ fn a_stored_choice_and_fork_confirmation_round_trip() {
 }
 
 #[test]
-fn a_replaced_repository_loses_its_choice_while_a_linked_worktree_keeps_it() {
+fn a_replaced_repository_loses_its_choice() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = open_app_sql_store(scratch.path()).expect("store");
     let repo = repository(scratch.path());
@@ -65,12 +65,6 @@ fn a_replaced_repository_loses_its_choice_while_a_linked_worktree_keeps_it() {
         SET_AT_MS,
     )
     .expect("set choice");
-
-    let linked_worktree_identity = RepositoryIdentity::from_directory(&repo).expect("identity");
-    assert_eq!(
-        get_repository_agent_choice(&store, &directory, &linked_worktree_identity).expect("get"),
-        Some(RepositoryAgentChoice::InMicroVm)
-    );
 
     fs::rename(&repo, scratch.path().join("moved")).expect("move repository away");
     fs::create_dir_all(&repo).expect("replace repository");

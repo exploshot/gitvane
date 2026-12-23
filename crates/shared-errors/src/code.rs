@@ -335,7 +335,6 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::RunsNotAllowed { .. } } => "agent_run_runs_not_allowed", Refused,
     Error::AgentRun { reason: AgentRunError::ChoiceRequired { .. } } => "agent_run_choice_required", Refused,
     Error::AgentRun { reason: AgentRunError::ForkConfirmationRequired { .. } } => "agent_run_fork_confirmation_required", Refused,
-    Error::AgentRun { reason: AgentRunError::ChoiceSetterRefused { .. } } => "agent_run_choice_setter_refused", Refused,
     Error::AgentRunHostUnavailable { reason: crate::RunHostUnavailableReason::StoreBusy } => "agent_run_host_busy", Busy,
     Error::AgentRunHostUnavailable { reason: crate::RunHostUnavailableReason::Starting } => "agent_run_host_starting", Unavailable,
     Error::AgentRunHostUnavailable { reason: crate::RunHostUnavailableReason::InitializationFailed } => "agent_run_host_unavailable", Unavailable,

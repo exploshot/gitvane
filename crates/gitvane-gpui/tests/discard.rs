@@ -135,7 +135,7 @@ fn restoring_a_discarded_hunk_from_the_message_centre_brings_the_file_back() {
     mounted.wait_for(&working_row_selector(0));
     mounted.click(&working_row_selector(0));
     mounted.wait_for(DIFF_HUNK_SELECTOR);
-    mounted.click(&hunk_discard_id(0, 0).to_string());
+    mounted.click(hunk_discard_id(0, 0).as_ref());
     mounted.wait_for(gitvane_gpui::element_ids::DISCARD_CONFIRM_ID);
     mounted.click(gitvane_gpui::element_ids::DISCARD_CONFIRM_ID);
     mounted.jobs_idle();
@@ -171,7 +171,7 @@ fn the_discards_modal_restores_and_deletes_an_entry() {
     mounted.wait_for(&working_row_selector(0));
     mounted.right_click(&working_row_selector(0));
     mounted.wait_for(CONTEXT_MENU_SELECTOR);
-    mounted.click(&context_item_id(CONTEXT_SLUG_RESTORE_FILE).to_string());
+    mounted.click(context_item_id(CONTEXT_SLUG_RESTORE_FILE).as_ref());
     mounted.wait_for(CONTEXT_CONFIRM_ID);
     mounted.click(CONTEXT_CONFIRM_ID);
     mounted.jobs_idle();
@@ -181,9 +181,9 @@ fn the_discards_modal_restores_and_deletes_an_entry() {
     mounted.click(WORKING_DISCARDS_OPEN_ID);
     mounted.wait_for(DISCARDS_MODAL_SELECTOR);
     mounted.wait_for(DISCARDS_LIST_ID);
-    mounted.wait_for(&discards_row_id(&id).to_string());
+    mounted.wait_for(discards_row_id(&id).as_ref());
 
-    mounted.click(&discards_action_id(&id, DISCARD_ACTION_RESTORE).to_string());
+    mounted.click(discards_action_id(&id, DISCARD_ACTION_RESTORE).as_ref());
     mounted.jobs_idle();
     assert_eq!(
         fs::read_to_string(fixture.repository.join(TRACKED_FILE)).expect("file"),
@@ -191,7 +191,7 @@ fn the_discards_modal_restores_and_deletes_an_entry() {
         "the modal's Restore action must bring the file back"
     );
 
-    mounted.click(&discards_action_id(&id, DISCARD_ACTION_DELETE).to_string());
+    mounted.click(discards_action_id(&id, DISCARD_ACTION_DELETE).as_ref());
     mounted.wait_for(DISCARDS_DELETE_CONFIRM_SELECTOR);
     mounted.click(DISCARDS_DELETE_CONFIRM_ID);
     mounted.jobs_idle();
@@ -211,7 +211,7 @@ fn a_file_too_large_to_back_up_asks_before_discarding_without_one() {
     mounted.wait_for(&working_row_selector(0));
     mounted.right_click(&working_row_selector(0));
     mounted.wait_for(CONTEXT_MENU_SELECTOR);
-    mounted.click(&context_item_id(CONTEXT_SLUG_RESTORE_FILE).to_string());
+    mounted.click(context_item_id(CONTEXT_SLUG_RESTORE_FILE).as_ref());
     mounted.wait_for(CONTEXT_CONFIRM_ID);
     mounted.click(CONTEXT_CONFIRM_ID);
     mounted.wait_for(DISCARD_SAVE_REQUIRED_CONFIRM_SELECTOR);

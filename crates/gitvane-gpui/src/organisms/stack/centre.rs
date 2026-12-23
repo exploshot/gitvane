@@ -242,7 +242,13 @@ pub fn centre_column(
                 })
                 .flatten(),
         )
-        .children(lanes.then(|| branch_section(&sections.branches, on_action)).flatten())
+        .children(
+            lanes
+                .then(|| {
+                    branch_section(&sections.branches, sections.branch_trunk.as_ref(), on_action)
+                })
+                .flatten(),
+        )
         .children(overview.then(|| overview_section(&sections.overview)).flatten())
         .children(preview_section(sections))
         .children(titled(

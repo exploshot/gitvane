@@ -80,6 +80,7 @@ fn straight_stack_lists_newest_first_down_to_an_unbroken_trunk_line() {
     assert_eq!(numbers, ["3", "2", "1"]);
     assert!(sections.table.iter().all(|row| row.fold.is_none()), "a straight stack never forks");
 
+    assert_eq!(sections.stacks[0].name, "feat-a", "an unnamed stack is called after its base");
     let trunk = sections.trunk.as_ref().expect("a trunk row");
     assert_eq!(trunk.branch, TRUNK);
     let base_rail = &sections.table.last().expect("the base row").rail;

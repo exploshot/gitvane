@@ -413,6 +413,7 @@ pub struct StackSections {
     pub submission: StackGrid,
     pub inspector: Option<StackInspector>,
     pub branches: Vec<StackBranchRow>,
+    pub branch_trunk: Option<StackTrunkRow>,
     pub preview: StackGrid,
     pub preview_summary: Vec<StackChip>,
     pub preview_graphs: Vec<StackPreviewGraph>,
@@ -1313,6 +1314,19 @@ fn node_index(stack: &Stack, branch: &str) -> Option<usize> {
     stack.nodes.iter().position(|node| node.branch_name == branch)
 }
 
+fn trunk_row(
+    stack: &Stack,
+    default_branch: Option<&str>,
+    rail: RowRail,
+    row: usize,
+) -> StackTrunkRow {
+    let color = crate::theme::branch_color_index(&stack.trunk_branch, default_branch);
+    StackTrunkRow {
+        branch: stack.trunk_branch.clone(),
+        rail: DisplayRail::new(rail, row, std::rc::Rc::default()).with_node_color(color),
+    }
+}
+
 fn walk_order(stack: &Stack) -> Vec<usize> {
     stack_order(&stack.nodes, &stack.edges)
 }
@@ -1351,7 +1365,7 @@ fn overview_groups(rows: &[StackTableRow]) -> Vec<StackOverviewGroup> {
 }
 
 fn root_label(stack: &Stack) -> String {
-    match walk_order(stack).first() {
+    match walk_order(stack).last() {
         Some(index) => stack.nodes[*index].branch_name.clone(),
         None => stack.trunk_branch.clone(),
     }
@@ -2446,7 +2460,7 @@ impl StackModel {
         let order = walk_order(stack);
         match &self.focus {
             Some(name) => order.into_iter().find(|index| stack.nodes[*index].branch_name == *name),
-            None => order.first().copied(),
+            None => order.last().copied(),
         }
     }
 
@@ -2491,7 +2505,7 @@ impl StackModel {
                 Some(StackAction::SelectBranch(*first))
             }
             (SidebarKey::Collapse, index)
-                if child_count(stack, branch(index)) > 0 && !folded(index) =>
+                if child_count(stack, branch(index)) > 1 && !folded(index) =>
             {
                 Some(StackAction::ToggleLane(index))
             }
@@ -2641,21 +2655,17 @@ impl StackModel {
                 &self.table_rows(data, selected, &[], pull_requests, pull_requests_linked, trunk).0,
             );
             sections.inspector = self.inspector(data, selected);
-            sections.branches = self.branch_entries(data, selected, trunk);
+            let (branches, branch_trunk_rail) = self.branch_entries(data, selected, trunk);
+            sections.branch_trunk =
+                Some(trunk_row(selected, trunk, branch_trunk_rail, branches.len()));
+            sections.branches = branches;
             sections.can_preview = !selected.nodes.is_empty();
             sections.can_apply = self.preview.is_some();
             sections.can_submit = self.submission.is_some();
             if let (true, Some(check)) = (self.upstream_review, &self.upstream) {
                 (sections.upstream_matched, sections.upstream_unmatched) = merge_grids(check);
             }
-            sections.trunk = Some(StackTrunkRow {
-                branch: selected.trunk_branch.clone(),
-                rail: DisplayRail::new(trunk_rail, table.len(), std::rc::Rc::default())
-                    .with_node_color(crate::theme::branch_color_index(
-                        &selected.trunk_branch,
-                        trunk,
-                    )),
-            });
+            sections.trunk = Some(trunk_row(selected, trunk, trunk_rail, table.len()));
             sections.table = table;
         }
         if let (Some(preview), Some(stack)) = (&self.preview, &data.selected) {
@@ -2722,6 +2732,7 @@ impl StackModel {
                 let index = kept[visible_index];
                 let node = &selected.nodes[index];
                 let below = descendants(&children, node.branch_name.as_str()).len();
+                let folded = collapsed.contains(&node.branch_name);
                 let outcome = node_outcome(data, &node.branch_name);
                 let summary = node_summary(data, &node.branch_name);
                 let linked = linked_pull_request(node, pull_requests);
@@ -2745,10 +2756,12 @@ impl StackModel {
                     focused: focused == Some(index),
                     paused: paused.contains(&node.branch_name.as_str()),
                     select: StackAction::SelectBranch(index),
-                    fold: (child_count(selected, &node.branch_name) > 1).then(|| StackFold {
-                        collapsed: self.collapsed.contains(&node.branch_name),
-                        toggle: StackAction::ToggleLane(index),
-                        hidden: copy::stack_folded(below),
+                    fold: (folded || child_count(selected, &node.branch_name) > 1).then(|| {
+                        StackFold {
+                            collapsed: folded,
+                            toggle: StackAction::ToggleLane(index),
+                            hidden: copy::stack_folded(below),
+                        }
                     }),
                 }
             })
@@ -2858,10 +2871,10 @@ impl StackModel {
         data: &StackPanelData,
         selected: &Stack,
         trunk: Option<&str>,
-    ) -> Vec<StackBranchRow> {
+    ) -> (Vec<StackBranchRow>, RowRail) {
         let focused = self.focused_index(selected);
-        stack_rails(&selected.nodes, &selected.edges, trunk)
-            .0
+        let (rails, trunk_rail) = stack_rails(&selected.nodes, &selected.edges, trunk);
+        let rows = rails
             .into_iter()
             .map(|(index, rail)| {
                 let node = &selected.nodes[index];
@@ -2938,7 +2951,8 @@ impl StackModel {
                         && summary.is_some_and(|summary| summary.commits_truncated),
                 }
             })
-            .collect()
+            .collect();
+        (rows, trunk_rail)
     }
 
     pub fn toggle_commits(&mut self, index: usize) -> Result<(), StackRefusal> {

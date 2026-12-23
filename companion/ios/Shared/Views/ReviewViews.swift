@@ -130,6 +130,9 @@ struct ReviewView: View {
             }
             Fact(label: .factRepository, value: host.snapshot.repositoryName(reference.repository))
             Fact(label: .factCommit, value: HostText.commit(summary.head), isCode: true)
+            if let description = summary.description {
+                MarkdownText(description)
+            }
         }
         .surfaceRow()
     }
@@ -137,24 +140,17 @@ struct ReviewView: View {
     private func files(_ summary: CompanionReviewSummary) -> some View {
         Section {
             ForEach(summary.files, id: \.path) { file in
-                VStack(alignment: .leading, spacing: Spacing.hairline) {
-                    HostLine(file.path).font(.footnote.monospaced())
-                    HStack(spacing: Spacing.medium) {
-                        Text(file.kind.label).foregroundStyle(Palette.muted)
-                        if let additions = file.additions {
-                            Text(verbatim: "+\(additions)")
-                                .foregroundStyle(Palette.success)
-                                .accessibilityLabel(Text(.linesAdded(Int(clamping: additions))))
+                NavigationLink(value: Destination.file(destination(of: file, in: summary))) {
+                    VStack(alignment: .leading, spacing: Spacing.hairline) {
+                        HostLine(file.path).font(.footnote.monospaced())
+                        HStack(spacing: Spacing.medium) {
+                            Text(file.kind.label).foregroundStyle(Palette.muted)
+                            LineCounts(additions: file.additions, deletions: file.deletions)
                         }
-                        if let deletions = file.deletions {
-                            Text(verbatim: "−\(deletions)")
-                                .foregroundStyle(Palette.danger)
-                                .accessibilityLabel(Text(.linesRemoved(Int(clamping: deletions))))
-                        }
+                        .font(.caption)
                     }
-                    .font(.caption)
+                    .accessibilityElement(children: .combine)
                 }
-                .accessibilityElement(children: .combine)
             }
         } header: {
             Text(.reviewFiles(Int(clamping: summary.fileCount)))
@@ -164,6 +160,13 @@ struct ReviewView: View {
             }
         }
         .surfaceRow()
+    }
+
+    private func destination(
+        of file: CompanionReviewFile, in summary: CompanionReviewSummary
+    ) -> ReviewFileReference {
+        ReviewFileReference(
+            review: reference, head: summary.head, paths: summary.files.map(\.path), path: file.path)
     }
 
     private func comments(_ summary: CompanionReviewSummary) -> some View {
@@ -185,7 +188,7 @@ struct ReviewView: View {
     }
 }
 
-private struct CommentRow: View {
+struct CommentRow: View {
     let comment: CompanionReviewComment
 
     var body: some View {

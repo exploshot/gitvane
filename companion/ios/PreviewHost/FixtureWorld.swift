@@ -134,8 +134,81 @@ struct FixtureWorld: Sendable {
                 CompanionReviewComment(
                     author: "grace", body: "Benchmarks are in the ticket. The first page is 4 ms faster.",
                     path: nil, line: nil, thread: nil, resolved: nil, createdAt: "2026-12-22T10:02:00Z"),
-            ] + Self.comments)
+            ] + Self.comments,
+            description: "Pages of the commit graph are now **shared** instead of copied.\n\n"
+                + "- Readers keep a page alive while they scroll.\n"
+                + "- `graph_pages.rs` hands out `Arc` slices.\n\n"
+                + "> [!NOTE]\n> See the [design notes](https://example.org/design).")
     }
+
+    func file(_ path: String, from: UInt64) -> CompanionFileDiff? {
+        guard let listed = Self.filePaths.firstIndex(of: path) else { return nil }
+        switch listed {
+        case 1:
+            return diff(path, .modified, content: .omitted, lines: [], next: nil)
+        case 2:
+            return diff(path, .added, content: .text, lines: Self.addedLines, next: nil)
+        default:
+            if from > 0 {
+                return diff(path, .modified, content: .text, lines: Self.laterLines, next: nil)
+            }
+            let comment = CompanionReviewComment(
+                author: "mira", body: "Does this keep the page alive while the reader still scrolls?",
+                path: path, line: 89, thread: "t1", resolved: true, createdAt: "2026-12-22T09:12:00Z")
+            return diff(
+                path, .modified, content: .text, lines: Self.changedLines,
+                next: UInt64(Self.changedLines.count),
+                comments: [CompanionFileComment(comment: comment, oldSide: false)])
+        }
+    }
+
+    static let filePaths = [
+        "crates/git-engine/src/graph_pages.rs",
+        "crates/git-engine/src/commit_graph.rs",
+        "crates/git-engine/tests/pages.rs",
+    ]
+
+    private func diff(
+        _ path: String, _ kind: FileChange, content: DiffContent, lines: [CompanionDiffLine],
+        next: UInt64?, comments: [CompanionFileComment] = []
+    ) -> CompanionFileDiff {
+        CompanionFileDiff(
+            path: path, previousPath: nil, kind: kind, additions: UInt64(lines.filter { $0.kind == .addition }.count),
+            deletions: UInt64(lines.filter { $0.kind == .deletion }.count), content: content, lines: lines,
+            next: next, comments: comments)
+    }
+
+    private static func line(
+        _ kind: DiffLineKind, _ old: UInt32?, _ new: UInt32?, _ text: String
+    ) -> CompanionDiffLine {
+        CompanionDiffLine(kind: kind, oldLine: old, newLine: new, text: text, cut: false)
+    }
+
+    private static let changedLines = [
+        line(.hunk, nil, nil, "@@ -86,5 +86,6 @@ impl GraphPages {"),
+        line(.context, 86, 86, "    pub fn page(&self, index: usize) -> Option<Page> {"),
+        line(.deletion, 87, nil, "        let rows = self.rows[index].clone();"),
+        line(.deletion, 88, nil, "        Some(Page::owned(rows))"),
+        line(.addition, nil, 87, "        let rows = Arc::clone(self.rows.get(index)?);"),
+        line(.addition, nil, 88, "        let lanes = Arc::clone(&self.lanes);"),
+        line(.addition, nil, 89, "        Some(Page::shared(rows, lanes, self.generation.load(Ordering::Acquire)))"),
+        line(.context, 89, 90, "    }"),
+        line(.context, 90, 91, "}"),
+    ]
+
+    private static let laterLines = [
+        line(.hunk, nil, nil, "@@ -140,2 +141,2 @@ mod limits {"),
+        line(.deletion, 140, nil, "\tconst PAGE_ROWS: usize = 500;"),
+        line(.addition, nil, 141, "\tconst PAGE_ROWS: usize = 1_000;"),
+        line(.context, 141, 142, "}"),
+    ]
+
+    private static let addedLines = [
+        line(.hunk, nil, nil, "@@ -0,0 +1,3 @@"),
+        line(.addition, nil, 1, "#[test]"),
+        line(.addition, nil, 2, "fn a_page_outlives_the_next_read() {"),
+        line(.addition, nil, 3, "}"),
+    ]
 
     func events(_ id: String) -> [RunEvent] {
         guard let run = runs.values.joined().first(where: { $0.id == id }) else { return [] }

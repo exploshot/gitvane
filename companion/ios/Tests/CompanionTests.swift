@@ -132,4 +132,60 @@ struct CompanionTests {
         #expect(HostText.line("**bold** [a](https://b)") == "**bold** [a](https://b)")
         #expect(HostText.line(String(repeating: "x", count: 5_000)).count == HostText.lineLimit + 1)
     }
+
+    private static func shape(_ interface: String) -> NetworkShape {
+        NetworkShape(isUsable: true, interfaces: [interface], gateways: [])
+    }
+
+    private func unstarted(_ connection: FixtureConnection, lossGrace: Duration) -> HostModel {
+        HostModel(
+            PreviewHost.computer, connection: connection, owner: FixtureOwner(),
+            sequences: SequenceBook(FixtureSecrets()),
+            files: SnapshotFiles(folder: .temporaryDirectory.appending(path: UUID().uuidString)),
+            lossGrace: lossGrace)
+    }
+
+    @Test func onlyAChangedNetworkIsToldToTheClient() async throws {
+        let connection = FixtureConnection()
+        let host = unstarted(connection, lossGrace: .zero)
+        host.observe(Self.shape("made-up0"))
+        host.observe(Self.shape("made-up0"))
+        host.observe(Self.shape("made-up1"))
+        while await connection.networkChanges == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await connection.networkChanges == 1)
+    }
+
+    @Test func aLostComputerShowsAsConnectingUntilTheGraceEnds() async throws {
+        let host = unstarted(FixtureConnection(state: .unreachable), lossGrace: .milliseconds(200))
+        host.start()
+        #expect(host.reachability == .connecting)
+        while host.reachability != .unreachable { try await Task.sleep(for: .milliseconds(20)) }
+        host.stop()
+    }
+
+    private static let fileReference = ReviewFileReference(
+        review: ReviewReference(repository: "a", number: 412), head: "8c41f0be2277",
+        paths: FixtureWorld.filePaths, path: FixtureWorld.filePaths[0])
+
+    @Test func aFileIsReadInPartsAndItsCommentStandsAtItsLine() async throws {
+        let connection = FixtureConnection()
+        let model = FileDiffModel(Self.fileReference)
+        await model.load(over: connection)
+        let first = try #require(model.file)
+        let row = try #require(DiffComments(first).atRow.keys.first)
+        #expect(first.lines[row].newLine == 89)
+        await model.loadMore(over: connection)
+        let whole = try #require(model.file)
+        #expect(whole.lines.count > first.lines.count && whole.next == nil)
+        model.step(1)
+        #expect(model.file == nil && model.hasPrevious && model.hasNext)
+    }
+
+    @Test func anOlderComputerIsAskedToBeUpdated() async {
+        let model = FileDiffModel(Self.fileReference)
+        await model.load(over: FixtureConnection(fileRefusal: Refusal.malformedRequest))
+        #expect(model.problem == String(localized: .diffUpdateComputer))
+        #expect(model.file == nil && !model.isLoading)
+    }
 }

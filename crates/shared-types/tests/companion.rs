@@ -1,0 +1,76 @@
+use std::net::SocketAddr;
+
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::companion::{
+    CompanionCapability, CompanionReply, CompanionReviewSummary, MAX_DEVICE_ADDRESSES,
+    MAX_PAIRING_ADDRESSES, bounded_host_addresses, pairing_addresses,
+};
+
+fn addresses(list: &[&str]) -> Vec<SocketAddr> {
+    list.iter().map(|address| address.parse().unwrap()).collect()
+}
+
+#[test]
+fn only_addresses_of_use_are_sent_and_the_most_useful_come_first() {
+    let found = addresses(&[
+        "127.0.0.1:1",
+        "169.254.10.2:1",
+        "0.0.0.0:1",
+        "[::]:1",
+        "[::1]:1",
+        "[fe80::1]:1",
+        "[::ffff:127.0.0.1]:1",
+        "203.0.113.7:1",
+        "[fd00::7]:1",
+        "192.0.2.117:1",
+        "100.101.102.103:1",
+        "[fd7a:115c:a1e0::5]:1",
+        "100.128.0.1:1",
+    ]);
+    let ordered = addresses(&[
+        "100.101.102.103:1",
+        "[fd7a:115c:a1e0::5]:1",
+        "192.0.2.117:1",
+        "[fd00::7]:1",
+        "203.0.113.7:1",
+        "100.128.0.1:1",
+    ]);
+    assert_eq!(bounded_host_addresses(found.clone()), ordered);
+    assert_eq!(pairing_addresses(found), ordered[..MAX_PAIRING_ADDRESSES]);
+
+    let many = (1..=20).map(|host| SocketAddr::from(([10, 0, 0, host], 1))).collect();
+    assert_eq!(bounded_host_addresses(many).len(), MAX_DEVICE_ADDRESSES);
+}
+
+#[test]
+fn a_newer_computers_names_are_left_out_and_nothing_else_fails() {
+    let paired = r#"{"type":"paired","host":"Desk","capabilities":["cancelRuns","flyKites"]}"#;
+    let CompanionReply::Paired { capabilities, .. } = serde_json::from_str(paired).unwrap() else {
+        panic!("not a pairing answer");
+    };
+    assert_eq!(Vec::from_iter(capabilities), [CompanionCapability::CancelRuns]);
+
+    let id = AgentRunId::generate().unwrap();
+    let run = |state: &str| {
+        format!(
+            r#"{{"id":"{id}","title":null,"kind":"author","state":"{state}","revision":1,
+                "createdAtMs":1,"updatedAtMs":2}}"#
+        )
+    };
+    let listed = format!(r#"{{"type":"runs","runs":[{},{}]}}"#, run("running"), run("dreaming"));
+    let CompanionReply::Runs { runs } = serde_json::from_str(&listed).unwrap() else {
+        panic!("not a run list");
+    };
+    assert_eq!(runs.len(), 1);
+    let broken = listed.replace("\"revision\":1", "\"revision\":\"one\"");
+    assert!(serde_json::from_str::<CompanionReply>(&broken).is_err());
+}
+
+#[test]
+fn a_summary_without_a_description_is_still_read() {
+    let older = r#"{"review":{"number":1,"title":"t","author":null,"state":"open",
+        "decision":null,"updatedAt":null},"head":"a","fileCount":0,"files":[],
+        "commentCount":0,"comments":[]}"#;
+    let summary: CompanionReviewSummary = serde_json::from_str(older).unwrap();
+    assert_eq!(summary.description, None);
+}

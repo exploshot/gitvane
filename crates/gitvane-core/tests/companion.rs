@@ -28,6 +28,7 @@ use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Method, Request, StatusCode};
 use serde_json::json;
 use shared_errors::{CompanionRejection, Error, Result};
+use shared_types::DiffFileStatus;
 use shared_types::TeamRelay;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
@@ -35,13 +36,18 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::{RunToolGrant, ToolCallAnswerer, ToolCallInput};
 use shared_types::companion::{
-    CompanionAction, CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome,
+    CompanionAction, CompanionActionRecord, CompanionCapability, CompanionDevice,
+    CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff, CompanionOutcome,
     CompanionReply, CompanionRequest, CompanionReviewDecision, CompanionToolCall, PairingLink,
 };
 use shared_types::provider::{
-    ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+    ProviderChangedFile, ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile,
+    ProviderTokenKind,
 };
-use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
+use shared_types::pull_request_snapshot::{
+    PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotDelta, SnapshotMark,
+    SnapshotResource, SnapshotUpsert,
+};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::{AgentRunRecord, ProviderRepositoryRecord, RecordId, SqlStore};
 use team_docs::{DeviceId, KeyVault};
@@ -62,6 +68,7 @@ const LEFT_AFTER: Duration = Duration::from_millis(20);
 const WATCH_ENDS_WITHIN: Duration = Duration::from_secs(20);
 const ONLY_SHOWN: &str = "only-shown-while-it-waits.txt";
 const MINUTE_MS: i64 = 60_000;
+const LONG_PATCH_LINES: usize = 4_000;
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PULL_PATH: &str = "/repositories/42/pulls/7";
 const REVIEWS_PATH: &str = "/repositories/42/pulls/7/reviews";
@@ -574,7 +581,11 @@ impl OAuthCredentialStore for Credentials {
     }
 }
 
-async fn hold_pull_request(store: &SqlStore, provider: &ProviderService, github: Arc<GitHub>) {
+async fn hold_pull_request(
+    store: &SqlStore,
+    provider: &ProviderService,
+    github: Arc<GitHub>,
+) -> PullRequestSnapshotKey {
     let request = ProviderConnectRequest {
         kind: ProviderKind::GitHub,
         deployment: ProviderDeployment::Cloud,
@@ -606,7 +617,115 @@ async fn hold_pull_request(store: &SqlStore, provider: &ProviderService, github:
         pinned: false,
         opened_at: 1,
     };
+    let key = held.key.clone();
     store.cache_pull_request_snapshot(held).await.unwrap();
+    key
+}
+
+fn changed_file(path: &str, patch: Option<String>) -> SnapshotUpsert<ProviderChangedFile> {
+    let added = patch.as_ref().map_or(0, |patch| patch.lines().count() as u64 - 1);
+    let body = ProviderChangedFile {
+        path: path.to_owned(),
+        previous_path: None,
+        mode_change: None,
+        kind: DiffFileStatus::Added,
+        additions: Some(added),
+        deletions: Some(0),
+        binary: None,
+        patch,
+        blob_oid: None,
+    };
+    SnapshotUpsert { id: path.to_owned(), provider_version: None, body }
+}
+
+async fn review_file(
+    desktop: &Desktop,
+    phone: DeviceId,
+    request: (&str, &str, &str, u64),
+) -> Result<CompanionFileDiff> {
+    let (repository, head, path, from) = request;
+    let request = CompanionRequest::ReviewFile {
+        repository: repository.to_owned(),
+        number: 7,
+        head: head.to_owned(),
+        path: path.to_owned(),
+        from,
+    };
+    let (replies, mut queued) = mpsc::channel(REPLIES);
+    desktop.host.answer(phone, request, replies).await?;
+    match queued.recv().await {
+        Some(CompanionReply::ReviewFile { file }) => Ok(file),
+        reply => panic!("no file: {reply:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_phone_reads_one_stored_file_of_a_review_in_parts() {
+    let mut connected = None;
+    let desktop = desktop_with(|store| {
+        let github = Arc::new(GitHub {
+            store: Arc::clone(&store),
+            phone: DeviceId::from_bytes([1; 32]).to_hex(),
+            sent: Mutex::new(Vec::new()),
+        });
+        let provider = Arc::new(
+            ProviderService::with_dependencies(
+                Arc::clone(&store),
+                Arc::clone(&store),
+                Arc::new(Credentials),
+                Arc::new(Credentials),
+                Arc::new(Transports(Arc::clone(&github))),
+                SpendCaller::ManualRefresh,
+            )
+            .unwrap(),
+        );
+        connected = Some((github, Arc::clone(&provider)));
+        ProviderEnvironment::with_provider(store, provider)
+    });
+    let (github, provider) = connected.unwrap();
+    let (repository, phone, _run) = phone_with_run(&desktop).await;
+    git2::Repository::open(repository.path())
+        .unwrap()
+        .remote("origin", "https://github.com/group/project.git")
+        .unwrap();
+    let key = hold_pull_request(&desktop.store, &provider, github).await;
+    let long =
+        format!("@@ -0,0 +1,{LONG_PATCH_LINES} @@\n{}", "+line of text\n".repeat(LONG_PATCH_LINES));
+    let delta = SnapshotDelta {
+        resource: SnapshotResource::FilesAndDiff,
+        synced_head: HEAD.to_owned(),
+        mark: SnapshotMark { validator: None, cursor: None, server_at: 1 },
+        upserts: vec![changed_file("long.txt", Some(long)), changed_file("image.png", None)],
+        deletes: Vec::new(),
+        replace: true,
+    };
+    desktop.store.commit_snapshot_delta(key, delta, None).await.unwrap();
+    let repository = first_repository(&desktop.host, phone).await;
+    let repository = repository.as_str();
+
+    let mut rows = Vec::new();
+    let mut from = Some(0);
+    let mut parts = 0;
+    while let Some(start) = from {
+        let part =
+            review_file(&desktop, phone, (repository, HEAD, "long.txt", start)).await.unwrap();
+        assert_eq!(part.content, CompanionDiffContent::Text);
+        rows.extend(part.lines);
+        from = part.next;
+        parts += 1;
+    }
+    assert!(parts > 1);
+    assert_eq!(rows.len(), LONG_PATCH_LINES + 1);
+    assert_eq!(rows[0].kind, CompanionDiffLineKind::Hunk);
+    assert_eq!(rows[LONG_PATCH_LINES].new, Some(LONG_PATCH_LINES as u32));
+
+    let empty = review_file(&desktop, phone, (repository, HEAD, "image.png", 0)).await.unwrap();
+    assert_eq!(empty.content, CompanionDiffContent::Omitted);
+    let unknown = review_file(&desktop, phone, (repository, HEAD, "../secret", 0)).await;
+    refused(unknown.map(drop), CompanionRejection::ReviewUnknown);
+    let moved = "c".repeat(40);
+    let stale = review_file(&desktop, phone, (repository, &moved, "long.txt", 0)).await;
+    refused(stale.map(drop), CompanionRejection::StateChanged);
 }
 
 #[tokio::test]

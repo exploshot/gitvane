@@ -155,7 +155,7 @@ pub fn spans(points: &[Vertex], dash: Option<Dash>) -> Vec<Span> {
 }
 
 fn spans_the_edge(segment: &RailSegment) -> bool {
-    segment.child_row != segment.parent_row && segment.color_lane != segment.parent_lane
+    segment.child_row != segment.parent_row && segment.child_lane != segment.parent_lane
 }
 
 pub fn pass_through(segment: &RailSegment, row: usize) -> Option<RailSegment> {
@@ -174,7 +174,7 @@ pub fn edge_points(segment: &RailSegment, row: usize, height: f32) -> Vec<Vertex
         ];
     }
     let row_y = |edge_row: usize| (edge_row as f32 - row as f32 + HALF) * height;
-    let from = (lane_x(segment.color_lane), row_y(segment.child_row));
+    let from = (lane_x(segment.child_lane), row_y(segment.child_row));
     let to = (lane_x(segment.parent_lane), row_y(segment.parent_row));
     let enter = if from.1 < 0.0 { crossing(from, to, 0.0) } else { 0.0 };
     let leave = if to.1 > height { crossing(from, to, height) } else { 1.0 };

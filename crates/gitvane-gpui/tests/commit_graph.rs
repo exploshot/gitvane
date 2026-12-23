@@ -18,7 +18,7 @@ use shared_types::{
 };
 use workspace_runtime::code_index::{CodeSearchHit, CodeSearchReport};
 use workspace_runtime::dashboard_session::DashboardSession;
-use workspace_runtime::graph_rows::{GraphRows, RailSegment, RailStyle, RowRail};
+use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle, RowRail};
 
 use crate::git_fixture::git;
 
@@ -707,6 +707,14 @@ fn branch_colors_reach_unlabelled_shared_history_with_visible_owners() {
         for (row, index) in rows.iter().zip(expected) {
             let GraphRow::Commit(_, rail) = row else { panic!("unexpected worktree row") };
             assert_eq!(rail.node_color(), theme::GRAPH_LANE_COLORS[index]);
+            for segment in rail
+                .segments
+                .iter()
+                .filter(|edge| edge.from == RailLevel::Center && edge.to == RailLevel::Bottom)
+            {
+                let start = rail.points(segment, theme::COMMIT_ROW_HEIGHT_PX)[0].0;
+                assert_eq!(start, lane_x(segment.from_lane));
+            }
         }
     }
 }

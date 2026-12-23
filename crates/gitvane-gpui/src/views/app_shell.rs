@@ -1560,22 +1560,23 @@ impl AppShell {
         for (position, tab) in &self.foreign {
             tabs.insert((*position).min(tabs.len()), tab.clone());
         }
-        let shown_active =
-            shown_active.filter(|_| self.navigation.underlying() != ShellPage::Dashboard);
+        let shown_active = shown_active.filter(|_| !self.on_dashboard());
         let active_tab_id = self.foreign_active.clone().or(shown_active);
         Ok(WorkspaceSession { tabs, active_tab_id })
     }
 
+    fn on_dashboard(&self) -> bool {
+        self.navigation.underlying() == ShellPage::Dashboard
+    }
+
     fn persist_shown_page(&mut self, cx: &mut Context<Self>) {
-        let on_dashboard = self.navigation.underlying() == ShellPage::Dashboard;
-        if !self.tabs.is_empty()
-            && std::mem::replace(&mut self.saved_on_dashboard, on_dashboard) != on_dashboard
-        {
+        if !self.tabs.is_empty() && self.on_dashboard() != self.saved_on_dashboard {
             self.persist_tabs(cx);
         }
     }
 
     fn persist_tabs(&mut self, cx: &mut Context<Self>) {
+        self.saved_on_dashboard = self.on_dashboard();
         let Some(store) = self.store.clone() else {
             return;
         };

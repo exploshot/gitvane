@@ -28,7 +28,7 @@ use gitvane_gpui::runtime::{
     DashboardRuntime, OpenFuture, RepositoryActions, RepositoryRuntime, RuntimeFuture,
 };
 use gitvane_gpui::theme;
-use gitvane_gpui::views::{AppShell, ConsentDialog, ConsentOutcome, DashboardView};
+use gitvane_gpui::views::{AppShell, ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
 use gpui::{
     AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext,
     VisualTestContext, Window, div,
@@ -618,6 +618,16 @@ fn a_granted_repository_reopens_its_view_after_a_restart() {
     let kept: Vec<_> =
         saved_session(&store).tabs.into_iter().map(|tab| tab.repository_path).collect();
     assert_eq!(kept, vec![Some(path.to_owned())]);
+    let dashboard = mounted.dashboard.clone();
+    for _ in 0..2 {
+        mounted.click(RAIL_DASHBOARD_ID.to_owned());
+        mounted.redraw();
+        assert_eq!(saved_session(&store).active_tab_id, None);
+        dashboard
+            .update(&mut *mounted.cx, |_, cx| cx.emit(DashboardEvent::Opened(canonical.clone())));
+        mounted.redraw();
+        assert!(saved_session(&store).active_tab_id.is_some());
+    }
 }
 
 fn assert_remote_health_is_mounted(health: RemoteHealth, color: u32) {

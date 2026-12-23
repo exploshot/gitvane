@@ -166,7 +166,7 @@ pub use pr_query::{
     PR_QUERY_EMPTY_GROUP, PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH, PR_QUERY_MAX_LABEL_BYTES,
     PR_QUERY_MAX_TEXT_BYTES, PrQuery, PrQueryRange, PrQueryReview, PrQueryState,
 };
-pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus};
+pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus, PullTarget};
 pub use pull_request_inbox::{
     ConditionalValidatorRecord, DASHBOARD_RECENT_PR_MAX_PAGES, DASHBOARD_RECENT_PR_WINDOW_DAYS,
     MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES, MAX_CONDITIONAL_REQUEST_KEY_BYTES,

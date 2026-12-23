@@ -99,7 +99,7 @@ fn symlink_root_refuses_fast_forward(fixture_name: &str, root_index: usize) {
 
     let outcome = git_engine::pull_branch(
         repo_path,
-        &PullRequest { expected_branch: None, policy: PullPolicy::FastForwardOnly },
+        &PullRequest { target: None, expected_branch: None, policy: PullPolicy::FastForwardOnly },
         &RefusingCredentials,
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,

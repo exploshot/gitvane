@@ -1573,22 +1573,6 @@ fn push_named_branch_with_checkpoint(
             },
         )?
     };
-    let require_local_tip = || {
-        if let Some(expected) = target.expected_local_oid {
-            let observed =
-                resolve_push_source(&repo, source_branch, target.allow_non_branch_source)?.1;
-            if observed != expected {
-                return Err(Error::Stack {
-                    reason: StackRejection::ExpectedTipMismatch {
-                        branch_name: source_branch.to_owned(),
-                        expected_oid: expected.to_string(),
-                        observed_oid: observed.to_string(),
-                    },
-                });
-            }
-        }
-        Ok(())
-    };
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let non_fast_forward = Cell::new(false);
     let checkpoint_failure: RefCell<Option<Error>> = RefCell::new(None);
@@ -1603,10 +1587,8 @@ fn push_named_branch_with_checkpoint(
             let result = if target.expected_oid.is_some() && observed != target.expected_oid {
                 Err(overwrite_refusal(observed))
             } else {
-                require_local_tip()
+                checkpoint(TransportCheckpointPhase::PushBeforeUpload)
                     .and_then(|()| checkpoint(TransportCheckpointPhase::PushBeforeUpload))
-                    .and_then(|()| checkpoint(TransportCheckpointPhase::PushBeforeUpload))
-                    .and_then(|()| require_local_tip())
             };
             match result {
                 Ok(()) => Ok(()),

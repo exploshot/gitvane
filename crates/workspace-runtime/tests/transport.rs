@@ -97,7 +97,11 @@ async fn transport_uses_injected_credentials_and_real_bare_remote_effects() {
         &scheduler,
         path.clone(),
         TransportOperation::Pull {
-            request: PullRequest { expected_branch: None, policy: PullPolicy::FastForwardOnly },
+            request: PullRequest {
+                target: None,
+                expected_branch: None,
+                policy: PullPolicy::FastForwardOnly,
+            },
         },
         credentials.clone(),
         Some(JobId { query_key: "pull".into(), sequence: 1 }),

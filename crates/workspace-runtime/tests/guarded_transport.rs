@@ -100,7 +100,11 @@ impl Fixture {
     }
     fn pull() -> TransportOperation {
         TransportOperation::Pull {
-            request: PullRequest { expected_branch: None, policy: PullPolicy::FastForwardOnly },
+            request: PullRequest {
+                target: None,
+                expected_branch: None,
+                policy: PullPolicy::FastForwardOnly,
+            },
         }
     }
     fn push() -> TransportOperation {

@@ -260,27 +260,44 @@ fn pull_branch_with_conflict_policy(
     if request.expected_branch.as_deref().is_some_and(|expected| expected != branch_name) {
         return Ok(refused(outcome, PullRefusalReason::HeadChanged));
     }
+    let mut request = request.clone();
+    if request.target.is_some()
+        && let Some(policy) = configured_pull_policy(repo_path, Some(branch_name), environment)?
+    {
+        request.policy = policy;
+    }
     outcome.branch_name = Some(branch_name.to_string());
     if repository_operation_in_progress(&repo)? {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
     }
-    let Some((remote_name, merge_ref)) = branch_upstream_config(&config, branch_name)? else {
-        return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
+    let (remote_name, refspecs, tracking) = match &request.target {
+        Some(target) => {
+            let remote = crate::remotes::validated_remote_name(&target.remote_name)?;
+            let branch = crate::remotes::validated_branch_name(&target.branch_name)?;
+            Oid::from_str(&target.expected_oid).map_err(|error| git_err(PULL, error))?;
+            let tracking = format!("{REMOTE_BRANCH_REF_PREFIX}{remote}/{branch}");
+            let refspec = format!("+{LOCAL_BRANCH_REF_PREFIX}{branch}:{tracking}");
+            (remote, vec![refspec], tracking)
+        }
+        None => {
+            let Some((remote, merge_ref)) = branch_upstream_config(&config, branch_name)? else {
+                return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
+            };
+            if remote == "." || !git2::Reference::is_valid_name(&merge_ref) {
+                return Err(validation(INVALID_UPSTREAM));
+            }
+            let refspecs = configured_fetch_refspecs(repo_path, &remote, environment)?;
+            let tracking = refspecs
+                .iter()
+                .find_map(|spec| tracking_from_refspec(spec, &merge_ref))
+                .filter(|tracking| {
+                    merge_ref.starts_with(LOCAL_BRANCH_REF_PREFIX)
+                        && tracking.starts_with(REMOTE_BRANCH_REF_PREFIX)
+                })
+                .ok_or_else(|| validation(INVALID_UPSTREAM))?;
+            (remote, refspecs, tracking)
+        }
     };
-    if remote_name == "."
-        || !merge_ref.starts_with(LOCAL_BRANCH_REF_PREFIX)
-        || !git2::Reference::is_valid_name(&merge_ref)
-    {
-        return Err(validation(INVALID_UPSTREAM));
-    }
-    let refspecs = configured_fetch_refspecs(repo_path, &remote_name, environment)?;
-    let tracking = refspecs
-        .iter()
-        .find_map(|spec| tracking_from_refspec(spec, &merge_ref))
-        .ok_or_else(|| validation(INVALID_UPSTREAM))?;
-    if !tracking.starts_with(REMOTE_BRANCH_REF_PREFIX) {
-        return Err(validation(INVALID_UPSTREAM));
-    }
     outcome.remote_name = Some(remote_name.clone());
     outcome.upstream_ref = Some(tracking.clone());
     let fetch = FetchRequest { remote_name, refspecs, prune: false, download_tags: true };
@@ -295,6 +312,15 @@ fn pull_branch_with_conflict_policy(
         .peel_to_commit()
         .map_err(|err| git_err(PULL, err))?;
     outcome.target_oid = Some(target.id().to_string());
+    if let Some(expected) = &request.target
+        && expected.expected_oid != target.id().to_string()
+    {
+        return Err(Error::PushOverwriteRefused {
+            remote_name: expected.remote_name.clone(),
+            branch_name: expected.branch_name.clone(),
+            observed_remote_oid: Some(target.id().to_string()),
+        });
+    }
     if cancelled() {
         outcome.status = PullStatus::Cancelled;
         return Ok(outcome);

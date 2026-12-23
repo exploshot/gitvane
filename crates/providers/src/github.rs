@@ -418,11 +418,9 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         branch: &str,
     ) -> Result<bool> {
-        let (owner, name) = repository.locator().require_flat()?;
-        if repository.scope() != self.scope() {
-            return Err(wire::rejected("repository account scope"));
-        }
-        let value = self.client.get(&["repos", owner, name, "branches", branch]).await?;
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["branches".to_owned(), branch.to_owned()]);
+        let value = self.client.get(&borrow_path(&path)).await?;
         wire::flag(&value, "protected")
     }
 

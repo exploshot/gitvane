@@ -243,14 +243,14 @@ impl RepositoryView {
                 return;
             }
             let mut settled = Vec::new();
-            for mut plan in plans {
+            for plan in plans {
                 let step = TransportStep {
                     runtime: &runtime,
                     path: &path,
                     pull_job,
                     scheduler_job: scheduler_job.as_ref(),
                 };
-                let (outcome, warning) = step.run(&mut plan, &jobs, &messages, cx).await;
+                let (outcome, warning) = step.run(&plan, &jobs, &messages, cx).await;
                 let stop = (outcome.is_err() && plan.kind != CommandKind::Fetch)
                     || matches!(&outcome, Ok(TransportResult::Pull(pull)) if !matches!(pull.status,
                         PullStatus::UpToDate | PullStatus::FastForwarded | PullStatus::Merged | PullStatus::Rebased));
@@ -363,7 +363,7 @@ struct TransportStep<'a> {
 impl TransportStep<'_> {
     async fn run(
         &self,
-        plan: &mut CommandPlan,
+        plan: &CommandPlan,
         jobs: &Entity<BackgroundJobs>,
         messages: &Entity<MessageCentre>,
         cx: &mut AsyncApp,
@@ -373,24 +373,10 @@ impl TransportStep<'_> {
             None => jobs.update(cx, |jobs, cx| jobs.start(plan.kind.job(), cx)),
         };
         let scheduler_job = self.scheduler_job.filter(|_| plan.kind == CommandKind::Pull).cloned();
-        let settlement = async {
-            if plan.use_branch_pull_policy
-                && plan.kind == CommandKind::Pull
-                && let Some(policy) = self
-                    .runtime
-                    .configured_pull_policy(
-                        self.path.to_path_buf(),
-                        plan.branch().map(str::to_owned),
-                    )
-                    .await?
-            {
-                plan.set_pull_policy(policy);
-            }
-            self.runtime
-                .transport(self.path.to_path_buf(), plan.operation.clone(), scheduler_job)
-                .await
-        }
-        .await;
+        let settlement = self
+            .runtime
+            .transport(self.path.to_path_buf(), plan.operation.clone(), scheduler_job)
+            .await;
         let (outcome, warning) = match settlement {
             Ok(settlement) => (settlement.result, settlement.warning),
             Err(error) => (Err(error), None),

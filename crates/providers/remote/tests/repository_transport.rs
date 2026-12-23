@@ -130,7 +130,11 @@ fn operations() -> [TransportOperation; 3] {
             },
         },
         TransportOperation::Pull {
-            request: PullRequest { expected_branch: None, policy: PullPolicy::FastForwardOnly },
+            request: PullRequest {
+                target: None,
+                expected_branch: None,
+                policy: PullPolicy::FastForwardOnly,
+            },
         },
         TransportOperation::Push {
             request: PushRequest {

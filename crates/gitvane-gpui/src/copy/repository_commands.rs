@@ -159,29 +159,22 @@ pub const REJECTED_PUSH_OWN: &str =
 pub const REJECTED_PUSH_PULL: &str = "Pull and push again";
 pub const REJECTED_PUSH_OVERWRITE: &str = "Overwrite the remote branch";
 
-pub fn rejected_push_count(remote: &str, branch: &str, total: usize) -> String {
+pub fn rejected_push_count(remote: &str, branch: &str, total: usize, lost: usize) -> String {
     format!(
-        "{remote}/{branch} has {} that you do not have",
-        super::plural(total, "commit", "commits")
+        "{remote}/{branch} has {} that you do not have. {} will be lost on the remote.",
+        super::plural(total, "commit", "commits"),
+        super::plural(lost, "commit", "commits")
     )
 }
 
-pub fn rejected_push_lost(total: usize) -> String {
-    if total == 0 {
-        return "No commits will be lost on the remote".to_owned();
+pub fn rejected_push_commit(oid: &str, commit: &shared_types::RemoteOnlyCommit) -> String {
+    let author = &commit.author;
+    let subject = &commit.subject;
+    if commit.would_be_lost {
+        format!("{oid}  {subject} · {author} · would be lost")
+    } else {
+        format!("{oid}  {subject} · {author}")
     }
-    if total == 1 {
-        return "this commit will be lost on the remote".to_owned();
-    }
-    format!("these {total} commits will be lost on the remote")
-}
-
-pub fn rejected_push_author(author: &str, lost: bool) -> String {
-    if lost { format!("{author} · would be lost") } else { author.to_owned() }
-}
-
-pub fn rejected_push_commit(oid: &str, subject: &str) -> String {
-    format!("{oid}  {subject}")
 }
 
 pub const REJECTED_PUSH_PULL_OWN: &str = "This brings the older versions of your commits back.";
@@ -194,3 +187,21 @@ pub fn rejected_push_deleted(remote: &str, branch: &str) -> String {
 pub fn rejected_push_protected(remote: &str, branch: &str) -> String {
     format!("{remote} protects {branch}. Use a pull request instead.")
 }
+
+pub const REJECTED_PUSH_PROTECTION_UNKNOWN: &str =
+    "GitVane could not check whether this branch is protected";
+pub const REJECTED_PUSH_NO_PROVIDER: &str = "No provider is available";
+pub const REJECTED_PUSH_NOT_LINKED: &str = "Signed out or no linked provider repository";
+pub const REJECTED_PUSH_NO_TARGET: &str =
+    "Pull is unavailable: the remote branch and commit could not be determined.";
+
+pub fn rejected_push_protection_unknown(reason: &str) -> String {
+    format!("{REJECTED_PUSH_PROTECTION_UNKNOWN}: {reason}")
+}
+
+pub fn rejected_push_more(count: usize) -> String {
+    format!("{count} more commits")
+}
+
+pub const REJECTED_PUSH_UNSUPPORTED: &str =
+    "This provider does not support branch protection checks";

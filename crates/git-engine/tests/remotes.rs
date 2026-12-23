@@ -1170,4 +1170,9 @@ fn overwrite_refuses_a_local_tip_moved_after_the_comparison() {
     );
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), tip);
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), base);
+    let pinned = Oid::from_str(&report.local_oid).unwrap();
+    fixture.local.reference(MAIN_REF, pinned, true, FIXTURE_REFLOG).unwrap();
+    let outcome = overwrite(&fixture, &request).unwrap();
+    assert_eq!(outcome.local_oid, report.local_oid);
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), pinned);
 }

@@ -655,7 +655,7 @@ fn ssh_pull_cancellation_stops_an_active_transfer() {
     let start = std::time::Instant::now();
     let outcome = git_engine::pull_branch(
         fixture_path(&fixture),
-        &PullRequest { expected_branch: None, policy: PullPolicy::FastForwardOnly },
+        &PullRequest { target: None, expected_branch: None, policy: PullPolicy::FastForwardOnly },
         &NoCredential,
         &|| invoked.exists(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,

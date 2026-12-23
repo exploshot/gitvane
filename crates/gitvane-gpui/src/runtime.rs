@@ -3,7 +3,7 @@ pub mod dashboard_startup;
 pub mod index_ready;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::future::Future;
+use std::future::{Future, ready};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -253,7 +253,6 @@ const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
 const DEPENDENCY_CONFIG_OPERATION: &str = "dependency_config";
 const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
 const DEPENDENCY_RELEASE_SUPERSEDED: &str = "superseded by a newer release fetch";
-const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const COMMENT_PAGES_QUERY_KEY: &str = "review-comment-pages";
 const COMMENT_PAGES_CLOSED: &str = "review comment pages are no longer awaited";
@@ -1035,15 +1034,14 @@ async fn repository_source(
 }
 
 async fn linked_connection(
-    session: &Arc<DashboardSession>,
     providers: Option<RepositoryProviders>,
-    path: PathBuf,
+    source: impl Future<Output = Result<RepositorySource>>,
 ) -> Result<Option<(ProviderRepository, Arc<Connection>)>> {
     let Some(providers) = providers else {
         return Ok(None);
     };
-    let source = repository_source(session, path).await?;
-    let Some(repository) = resolve_linked_repository(&providers.environment, source).await? else {
+    let Some(repository) = resolve_linked_repository(&providers.environment, source.await?).await?
+    else {
         return Ok(None);
     };
     let connection = providers.environment.provider().connection(&repository.connection_id).await?;
@@ -1737,7 +1735,7 @@ impl RepositoryRuntime {
         let providers = self.providers.clone();
         self.on_session(move |session| async move {
             let Some((repository, connection)) =
-                linked_connection(&session, providers, path).await?
+                linked_connection(providers, repository_source(&session, path)).await?
             else {
                 return Ok(None);
             };
@@ -1755,7 +1753,9 @@ impl RepositoryRuntime {
             else {
                 return Ok(None);
             };
-            let Some((repository, _)) = linked_connection(&session, providers, path).await? else {
+            let Some((repository, _)) =
+                linked_connection(providers, repository_source(&session, path)).await?
+            else {
                 return Ok(None);
             };
             cached_account_emails(cache, &repository).await
@@ -1773,7 +1773,7 @@ impl RepositoryRuntime {
                 return Ok(None);
             };
             let Some((repository, connection)) =
-                linked_connection(&session, providers, path).await?
+                linked_connection(providers, repository_source(&session, path)).await?
             else {
                 return Ok(None);
             };
@@ -2951,29 +2951,14 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn configured_pull_policy(
-        &self,
-        path: PathBuf,
-        branch: Option<String>,
-    ) -> RuntimeFuture<Option<shared_types::PullPolicy>> {
-        self.read_operation(path, ReadOperation::ConfiguredPullPolicy { branch }, |read| match read
-        {
-            ReadResult::ConfiguredPullPolicy(policy) => Ok(policy),
-            _ => Err(Error::Validation { reason: crate::copy::COMMAND_OUTCOME_INVALID.to_owned() }),
-        })
-    }
-
     pub fn rejected_push(
         &self,
         path: PathBuf,
         request: shared_types::PushRefspecRequest,
-    ) -> RuntimeFuture<(shared_types::RejectedPush, Result<Option<bool>>)> {
+    ) -> RuntimeFuture<(shared_types::RejectedPush, Result<bool>)> {
         let providers = self.providers.clone();
         let remote_name = request.remote_name.clone();
-        let branch = match request.destination_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
-            Some(branch) => branch.to_owned(),
-            None => request.destination_branch.clone(),
-        };
+        let branch = request.destination_branch.clone();
         let loading = self.read_operation(
             path,
             ReadOperation::RejectedPush { request },
@@ -2982,22 +2967,23 @@ impl RepositoryRuntime {
         self.on_session(move |_| async move {
             let report = loading.await?;
             let protection = async {
-                let Some(providers) = providers else { return Ok(None) };
+                let providers = providers.ok_or_else(|| Error::Validation {
+                    reason: crate::copy::REJECTED_PUSH_NO_PROVIDER.to_owned(),
+                })?;
                 let source = RepositorySource::Remote {
                     remotes: vec![shared_types::RemoteEntry {
                         name: remote_name,
                         sanitized_url: report.remote_url.clone(),
                     }],
                 };
-                let Some(repository) =
-                    resolve_linked_repository(&providers.environment, source).await?
-                else {
-                    return Ok(None);
-                };
-                let connection =
-                    providers.environment.provider().connection(&repository.connection_id).await?;
+                let linked = linked_connection(Some(providers), ready(Ok(source))).await?;
+                let (repository, connection) = linked.ok_or_else(|| Error::Validation {
+                    reason: crate::copy::REJECTED_PUSH_NOT_LINKED.to_owned(),
+                })?;
                 let identity = repository_identity(connection.adapter.scope(), &repository)?;
-                connection.adapter.branch_protected(&identity, &branch).await
+                connection.adapter.branch_protected(&identity, &branch).await?.ok_or_else(|| {
+                    Error::Validation { reason: crate::copy::REJECTED_PUSH_UNSUPPORTED.to_owned() }
+                })
             }
             .await;
             Ok((report, protection))

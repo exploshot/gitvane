@@ -152,7 +152,7 @@ pub async fn pull(
             }
         }
     };
-    let request = PullRequest { expected_branch: None, policy };
+    let request = PullRequest { target: None, expected_branch: None, policy };
     let response = target.transport(TransportOperation::Pull { request }, token).await?;
     let result = &response.result;
     expect_variant!(result, TransportResult::Pull(outcome), PULL_COMMAND);

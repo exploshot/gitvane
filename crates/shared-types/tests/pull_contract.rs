@@ -12,7 +12,12 @@ fn pull_contract_requires_explicit_policy_and_preserves_every_outcome_field() {
     let serialized: Vec<Value> = policies
         .iter()
         .map(|policy| {
-            serde_json::to_value(PullRequest { expected_branch: None, policy: *policy }).unwrap()
+            serde_json::to_value(PullRequest {
+                target: None,
+                expected_branch: None,
+                policy: *policy,
+            })
+            .unwrap()
         })
         .collect();
     assert_eq!(serialized.len(), 3);

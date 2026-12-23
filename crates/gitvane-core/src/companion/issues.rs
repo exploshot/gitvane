@@ -593,7 +593,7 @@ impl IssueDesk {
                 connection: Box::new(connection),
                 issue,
             }),
-            TrackerIssueOutcome::NotFound => Err(unknown()),
+            TrackerIssueOutcome::NotFound { .. } => Err(unknown()),
             TrackerIssueOutcome::SignInRequired { .. }
             | TrackerIssueOutcome::Unavailable { .. } => {
                 Err(rejected(CompanionRejection::IssueTrackerUnavailable))

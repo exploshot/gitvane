@@ -1,10 +1,12 @@
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, AsyncApp, ClickEvent, Context, SharedString, Task, WeakEntity, Window};
+use gpui::{
+    AnyElement, AsyncApp, ClickEvent, Context, SharedString, Task, WeakEntity, Window, div,
+};
 use shared_types::companion::{CompanionCapability, CompanionDevice};
 
-use super::{SettingsView, report_row_failures, report_to};
+use super::{SettingsView, report_to};
 use crate::atoms::{
     ButtonKind, button, muted_text, press, secondary_button, section_title, toggle,
 };
@@ -14,13 +16,15 @@ use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     ManagedCommand, ManagedPage, ManagedRow, ManagedState, ModelBusy, companion_identity,
 };
-use crate::molecules::{managed_row, settings_group, settings_row_frame};
+use crate::molecules::content_layout as layout;
+use crate::molecules::{SettingRowMeta, managed_row, setting_row_frame, settings_group};
 use crate::organisms::{CompanionModalContent, companion_modal};
 use crate::theme;
 
 pub(super) enum CompanionDialog {
     Phone { device: String, subject: String },
     Pairing,
+    Expired { modules: usize },
     Details,
 }
 
@@ -62,12 +66,61 @@ impl SettingsView {
         self.companion.refresh = Some(self.refresh_managed_phone(cx));
     }
 
+    pub(super) fn open_waiting_phone(&mut self) -> bool {
+        let free = matches!(
+            self.companion.dialog,
+            None | Some(CompanionDialog::Pairing | CompanionDialog::Expired { .. })
+        ) && !self.engine.is_asking();
+        if free {
+            self.companion.show(CompanionDialog::Pairing);
+        }
+        free
+    }
+
+    pub(super) fn expire_pairing(&mut self) {
+        if !matches!(self.companion.dialog, Some(CompanionDialog::Pairing)) {
+            return;
+        }
+        let modules = self.companion_commands().find_map(|command| match command {
+            ManagedCommand::ShowCompanionPairing(step) => step.code.as_ref().map(|code| code.len()),
+            _ => None,
+        });
+        match modules {
+            Some(modules) => self.companion.show(CompanionDialog::Expired { modules }),
+            None => self.companion.close(),
+        }
+    }
+
+    fn expired_content(modules: usize, cx: &mut Context<Self>) -> CompanionModalContent {
+        let side = qr_side(modules);
+        let notice = layout::column(layout::LOOSE)
+            .items_center()
+            .pt_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(side)
+                    .child(section_title(copy::COMPANION_EXPIRED)),
+            )
+            .child(secondary_button(
+                COMPANION_NEW_CODE_ID,
+                copy::COMPANION_NEW_CODE,
+                cx.listener(|view, _: &ClickEvent, _, cx| {
+                    view.run_managed(ManagedCommand::PairCompanion, cx)
+                }),
+            ));
+        CompanionModalContent {
+            title: copy::COMPANION_PAIR_TITLE.into(),
+            body: vec![notice.into_any_element()],
+            footer: None,
+        }
+    }
+
     fn refresh_managed_phone(&self, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(theme::COMPANION_REFRESH_MS))
-                    .await;
                 let Some(view) = this.upgrade() else {
                     return;
                 };
@@ -81,13 +134,7 @@ impl SettingsView {
                 };
                 let outcome = loading.await;
                 view.update(cx, |view, cx| match outcome {
-                    Ok(rows) if view.managed_page() == Some(ManagedPage::Companion) => {
-                        report_row_failures(&view.messages, &rows, cx);
-                        view.managed = Some((ManagedPage::Companion, ManagedState::Loaded(rows)));
-                        view.close_removed_phone(cx);
-                        cx.notify();
-                    }
-                    Ok(_) => {}
+                    Ok(rows) => view.show_managed_rows(ManagedPage::Companion, rows, cx),
                     Err(error) => report_to(
                         &view.messages,
                         copy::MANAGED_LOAD_GROUP,
@@ -98,6 +145,9 @@ impl SettingsView {
                         cx,
                     ),
                 });
+                cx.background_executor()
+                    .timer(Duration::from_millis(theme::COMPANION_REFRESH_MS))
+                    .await;
             }
         })
     }
@@ -152,20 +202,24 @@ impl SettingsView {
                     allowed: !allowed,
                 };
                 let id = companion_permission_id(capability);
-                settings_row_frame(
+                setting_row_frame(
                     id.clone(),
-                    [
-                        section_title(permission.title).into_any_element(),
-                        muted_text(permission.line).into_any_element(),
-                    ],
-                    [toggle(
+                    SettingRowMeta {
+                        label: permission.title.into(),
+                        help: permission.line.into(),
+                        tag: None,
+                        modified: false,
+                        stacked: false,
+                    },
+                    toggle(
                         SharedString::from(id),
                         allowed,
                         press(cx.listener(move |view, _: &ClickEvent, _, cx| {
                             view.run_managed(command.clone(), cx)
                         })),
                     )
-                    .into_any_element()],
+                    .into_any_element(),
+                    None,
                 )
                 .into_any_element()
             })
@@ -175,13 +229,8 @@ impl SettingsView {
     fn phone_content(device: &CompanionDevice, cx: &mut Context<Self>) -> CompanionModalContent {
         let identity = muted_text(companion_identity(device)).pt_3().into_any_element();
         let groups = copy::PermissionGroup::ALL.map(|group| {
-            settings_group(
-                group.title(),
-                group.note().map(SharedString::from),
-                None,
-                Self::permission_rows(device, group, cx),
-            )
-            .into_any_element()
+            settings_group(group.title(), None, None, Self::permission_rows(device, group, cx))
+                .into_any_element()
         });
         let remove = ManagedCommand::BeginRevokeCompanion {
             device: device.id.clone(),
@@ -189,7 +238,10 @@ impl SettingsView {
         };
         CompanionModalContent {
             title: SharedString::from(device.name.clone()),
-            body: std::iter::once(identity).chain(groups).collect(),
+            body: [identity, muted_text(copy::COMPANION_ALWAYS_READS).into_any_element()]
+                .into_iter()
+                .chain(groups)
+                .collect(),
             footer: Some(button(
                 ButtonKind::Danger,
                 COMPANION_REMOVE_ID,
@@ -224,6 +276,7 @@ impl SettingsView {
                     _ => None,
                 })
             }
+            CompanionDialog::Expired { modules } => Some(Self::expired_content(*modules, cx)),
             CompanionDialog::Details => {
                 self.companion_commands().find_map(|command| match command {
                     ManagedCommand::ShowCompanionDetails(details) => {

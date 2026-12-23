@@ -50,6 +50,12 @@ pub const COMPANION_REMOVE_TITLE: &str = "Remove this phone?";
 pub const COMPANION_REMOVE_WARNING: &str =
     "The phone is disconnected at once and has to be paired again.";
 pub const COMPANION_REMOVED_ELSEWHERE: &str = "This phone was removed";
+pub const COMPANION_ALWAYS_READS: &str = "A paired phone can always read repositories, stored \
+    reviews, agent runs with the agent's answers, and approvals.";
+pub const COMPANION_REVIEW: &str = "Review phone";
+pub const COMPANION_REVIEW_HINT: &str = "A phone is waiting to be confirmed.";
+pub const COMPANION_EXPIRED: &str = "This code has expired";
+pub const COMPANION_NEW_CODE: &str = "Show a new code";
 pub const COMPANION_PERMISSION_FAILED: &str = "The permission could not be changed";
 pub const COMPANION_PAIRING_FAILED: &str = "The pairing code could not be created";
 pub const COMPANION_RESUME_FAILED: &str = "Paired phones cannot connect";
@@ -58,27 +64,15 @@ pub const JOB_PAIRING_COMPANION: &str = "Creating pairing code";
 pub enum PermissionGroup {
     PullRequests,
     Agents,
-    Repositories,
 }
 
 impl PermissionGroup {
-    pub const ALL: [Self; 3] = [Self::PullRequests, Self::Agents, Self::Repositories];
+    pub const ALL: [Self; 2] = [Self::PullRequests, Self::Agents];
 
     pub const fn title(self) -> &'static str {
         match self {
             Self::PullRequests => "Pull requests",
             Self::Agents => "Agents",
-            Self::Repositories => "Repositories",
-        }
-    }
-
-    pub const fn note(self) -> Option<&'static str> {
-        match self {
-            Self::Repositories => Some(
-                "A paired phone can always read repositories, stored reviews, agent runs with the \
-                 agent's answers, and approvals.",
-            ),
-            Self::PullRequests | Self::Agents => None,
         }
     }
 }

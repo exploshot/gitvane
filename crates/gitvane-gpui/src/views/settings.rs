@@ -493,10 +493,16 @@ impl SettingsView {
                 return;
             };
             view.update(cx, |view, cx| match outcome {
-                Ok(mut rows) => {
-                    report_row_failures(&view.messages, &rows, cx);
+                Ok(rows) => {
+                    view.show_managed_rows(page, rows, cx);
                     match tracker_outcome {
-                        Some(Ok(tracker_rows)) => rows.extend(tracker_rows),
+                        Some(Ok(tracker_rows)) => {
+                            if let Some((shown, ManagedState::Loaded(rows))) = &mut view.managed
+                                && *shown == page
+                            {
+                                rows.extend(tracker_rows);
+                            }
+                        }
                         Some(Err(error)) if view.managed_page() == Some(page) => report_to(
                             &view.messages,
                             copy::MANAGED_LOAD_GROUP,
@@ -508,11 +514,6 @@ impl SettingsView {
                         ),
                         Some(Err(_)) | None => {}
                     }
-                    if view.managed_page() == Some(page) {
-                        view.managed = Some((page, ManagedState::Loaded(rows)));
-                        view.close_removed_phone(cx);
-                    }
-                    cx.notify();
                 }
                 Err(error) => {
                     if view.managed_page() == Some(page) {
@@ -545,6 +546,20 @@ impl SettingsView {
             });
         })
         .detach();
+    }
+
+    fn show_managed_rows(
+        &mut self,
+        page: ManagedPage,
+        rows: Vec<ManagedRow>,
+        cx: &mut Context<Self>,
+    ) {
+        report_row_failures(&self.messages, &rows, cx);
+        if self.managed_page() == Some(page) {
+            self.managed = Some((page, ManagedState::Loaded(rows)));
+            self.close_removed_phone(cx);
+        }
+        cx.notify();
     }
 
     fn load_tracker_email(&mut self, tracker: TrackerConnection, cx: &mut Context<Self>) {
@@ -727,11 +742,11 @@ impl SettingsView {
         }
         match next {
             Ok(stage) => {
-                if shown && matches!(stage, Some(PairingStage::Confirm(_))) {
-                    self.companion.show(companion::CompanionDialog::Pairing);
+                if stage.is_none() {
+                    self.expire_pairing();
                 }
                 if let Some(PairingStage::Confirm(phone)) = &stage
-                    && !shown
+                    && !(shown && self.open_waiting_phone())
                 {
                     let phone = copy::companion_subject(&phone.name, &phone.fingerprint);
                     self.messages.update(cx, |messages, cx| {
@@ -1378,7 +1393,7 @@ impl SettingsView {
         self.commit_editing(cx);
         self.danger_confirming = false;
         self.outcome.clear();
-        self.engine.clear_revoke();
+        self.clear_dialogs();
         self.change_model(|model| model.set_scope(scope), cx);
         match self.managed_page() {
             Some(page) if page.in_scope(scope) => {

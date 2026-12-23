@@ -105,12 +105,11 @@ fn pairing_row(pairing: Option<&PairingStage>, paired: bool) -> Result<ManagedRo
         _ if paired => copy::COMPANION_PAIR_TITLE,
         _ => copy::COMPANION_NONE_TITLE,
     };
-    Ok(row(
-        PAIR_ROW_ID,
-        title,
-        copy::COMPANION_PAIR_HINT,
-        vec![action(copy::COMPANION_PAIR, command)],
-    ))
+    let (hint, label) = match pairing {
+        Some(PairingStage::Confirm(_)) => (copy::COMPANION_REVIEW_HINT, copy::COMPANION_REVIEW),
+        _ => (copy::COMPANION_PAIR_HINT, copy::COMPANION_PAIR),
+    };
+    Ok(row(PAIR_ROW_ID, title, hint, vec![action(label, command)]))
 }
 
 fn reach_line(endpoint: &EndpointStatus) -> &'static str {

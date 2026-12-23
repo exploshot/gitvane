@@ -17,9 +17,9 @@ mod ci_insights;
 mod code_search;
 mod command_palette;
 mod commit_composer;
-mod companion_modal;
 mod commit_detail;
 mod commit_graph;
+mod companion_modal;
 mod compare_form;
 mod consent_dialog;
 mod context_menu;
@@ -129,7 +129,6 @@ pub use check_log_modal::{CheckLogModal, check_log_modal};
 pub use ci_insights::{ci_insights_content, ci_insights_panel};
 pub use code_search::{CodeSearchOpen, CodeSearchReveal, code_search_panel};
 pub use command_palette::{PickHandler, command_palette, palette_child_index};
-pub use companion_modal::{CompanionModalContent, companion_modal};
 pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};
 pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
@@ -139,6 +138,7 @@ pub use commit_graph::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
     CommitSelect, RefAct, UncommittedSelect, WorktreeOpen, commit_graph, commit_rows_scope,
 };
+pub use companion_modal::{CompanionModalContent, companion_modal};
 pub use compare_form::{CompareRun, compare_form_panel};
 pub use consent_dialog::consent_dialog;
 pub use context_menu::{

@@ -285,6 +285,7 @@ pub const COMPANION_MODAL_SELECTOR: &str = "companion-modal";
 pub const COMPANION_MODAL_BODY_ID: &str = "companion-modal-body";
 pub const COMPANION_MODAL_CLOSE_ID: &str = "companion-modal-close";
 pub const COMPANION_REMOVE_ID: &str = "companion-remove";
+pub const COMPANION_NEW_CODE_ID: &str = "companion-new-code";
 pub const CONSENT_ARTIFACT_DIGEST_ID: &str = "consent-artifact-digest";
 pub const CONSENT_RESOURCE_DIGEST_ID: &str = "consent-resource-digest";
 pub const CONSENT_DECLINE_ID: &str = "consent-decline";

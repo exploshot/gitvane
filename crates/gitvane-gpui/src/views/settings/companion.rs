@@ -8,10 +8,12 @@ use shared_types::companion::{CompanionCapability, CompanionDevice};
 
 use super::{SettingsView, report_to};
 use crate::atoms::{
-    ButtonKind, button, muted_text, press, secondary_button, section_title, toggle,
+    ButtonKind, button, muted_text, press, qr_side, secondary_button, section_title, toggle,
 };
 use crate::copy;
-use crate::element_ids::{COMPANION_MODAL_CLOSE_ID, COMPANION_REMOVE_ID, companion_permission_id};
+use crate::element_ids::{
+    COMPANION_MODAL_CLOSE_ID, COMPANION_NEW_CODE_ID, COMPANION_REMOVE_ID, companion_permission_id,
+};
 use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     ManagedCommand, ManagedPage, ManagedRow, ManagedState, ModelBusy, companion_identity,

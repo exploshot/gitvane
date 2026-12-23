@@ -18,6 +18,8 @@ pub enum CompanionRejection {
     RepositoryUnknown,
     #[error("the review is not stored on this computer; open it in GitVane first")]
     ReviewUnknown,
+    #[error("the computer is still loading the files of this commit")]
+    FilesNotLoaded,
     #[error("the approval is no longer waiting for a decision")]
     ApprovalSettled,
     #[error("this changed since the phone showed it; look again and decide anew")]

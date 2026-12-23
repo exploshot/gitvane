@@ -42,6 +42,7 @@ install -o root -g root -m 755 tools/ci/runner_job_guard.sh /opt/runner-job-guar
 ```
 
 Set `ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/runner-job-guard.sh` in the environment of the runner. Name the script itself, not a wrapper: it kills the process that started it.
+Use the runner label configured in `.github/workflows/verify.yml` in the trial below.
 
 Try it on the real runner before the repository is public, and again after every update of the runner image:
 
@@ -53,7 +54,7 @@ Try it on the real runner before the repository is public, and again after every
        branches: [guard-trial]
    jobs:
      plain:
-       runs-on: [arc-next-git-gui]
+       runs-on: [<self-hosted-runner-label>]
        env:
          BASH_ENV: $(echo TRIAL-ENV-RAN >&2)
        steps:
@@ -61,7 +62,7 @@ Try it on the real runner before the repository is public, and again after every
          - if: always()
            run: echo TRIAL-ALWAYS-RAN
      container:
-       runs-on: [arc-next-git-gui]
+       runs-on: [<self-hosted-runner-label>]
        container: alpine
        steps:
          - if: always()

@@ -62,16 +62,18 @@ pub const COMPANION_RESUME_FAILED: &str = "Paired phones cannot connect";
 pub const JOB_PAIRING_COMPANION: &str = "Creating pairing code";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionGroup {
+    Repository,
     PullRequests,
     Issues,
     Agents,
 }
 
 impl PermissionGroup {
-    pub const ALL: [Self; 3] = [Self::PullRequests, Self::Issues, Self::Agents];
+    pub const ALL: [Self; 4] = [Self::Repository, Self::PullRequests, Self::Issues, Self::Agents];
 
     pub const fn title(self) -> &'static str {
         match self {
+            Self::Repository => "Repository",
             Self::PullRequests => "Pull requests",
             Self::Issues => "Issues",
             Self::Agents => "Agents",
@@ -96,7 +98,7 @@ const fn permission(
 }
 
 pub const fn companion_permission(capability: CompanionCapability) -> Permission {
-    use PermissionGroup::{Agents, Issues, PullRequests};
+    use PermissionGroup::{Agents, Issues, PullRequests, Repository};
     match capability {
         CompanionCapability::SubmitReviews => permission(
             PullRequests,
@@ -121,6 +123,15 @@ pub const fn companion_permission(capability: CompanionCapability) -> Permission
             3,
             "Merging",
             "Merge pull requests. Face ID is asked each time.",
+        ),
+        CompanionCapability::ChangeRepository => {
+            permission(Repository, 0, "Local changes", "Stage, commit, stash and switch branches.")
+        }
+        CompanionCapability::SyncRepository => permission(
+            Repository,
+            1,
+            "Fetch, pull and push",
+            "Fetch, pull and push the current branch. Never a forced push.",
         ),
         CompanionCapability::WriteIssues => {
             permission(Issues, 0, "Issue changes", "Comment on issues and change their state.")
@@ -164,6 +175,8 @@ pub fn companion_action_title(
         (CompanionCapability::ManagePullRequests, _) => "Phone action: change pull request",
         (CompanionCapability::MergePullRequests, _) => "Phone action: merge pull request",
         (CompanionCapability::WriteIssues, _) => "Phone action: change issue",
+        (CompanionCapability::ChangeRepository, _) => "Phone action: change repository",
+        (CompanionCapability::SyncRepository, _) => "Phone action: fetch, pull or push",
         (CompanionCapability::ReadToolOutput, _) => "Phone action: read tool results",
         (CompanionCapability::DecideToolCalls, Some(false)) => "Phone action: deny tool call",
         (CompanionCapability::DecideToolCalls, _) => "Phone action: allow tool call once",

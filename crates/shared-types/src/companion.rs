@@ -66,10 +66,12 @@ pub enum CompanionCapability {
     ManagePullRequests,
     MergePullRequests,
     WriteIssues,
+    ChangeRepository,
+    SyncRepository,
 }
 
 impl CompanionCapability {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::DecideApprovals,
         Self::CancelRuns,
         Self::SteerRuns,
@@ -80,6 +82,8 @@ impl CompanionCapability {
         Self::ManagePullRequests,
         Self::MergePullRequests,
         Self::WriteIssues,
+        Self::ChangeRepository,
+        Self::SyncRepository,
     ];
     pub const UNANNOUNCED: [Self; 6] = [
         Self::DecideApprovals,
@@ -328,6 +332,9 @@ pub enum CompanionRequest {
     Stashes {
         repository: String,
     },
+    Workspace {
+        repository: String,
+    },
     Approvals,
     PendingToolCalls,
     Device {
@@ -354,6 +361,7 @@ pub enum CompanionAction {
     Review(CompanionReviewWrite),
     PullRequest(CompanionPullRequestWrite),
     Issue(CompanionIssueWrite),
+    Repository(CompanionRepositoryWrite),
 }
 
 impl CompanionAction {
@@ -374,6 +382,14 @@ impl CompanionAction {
             }) => CompanionCapability::MergePullRequests,
             Self::PullRequest(_) => CompanionCapability::ManagePullRequests,
             Self::Issue(_) => CompanionCapability::WriteIssues,
+            Self::Repository(CompanionRepositoryWrite {
+                work:
+                    CompanionRepositoryWork::Fetch
+                    | CompanionRepositoryWork::Pull
+                    | CompanionRepositoryWork::Push { .. },
+                ..
+            }) => CompanionCapability::SyncRepository,
+            Self::Repository(_) => CompanionCapability::ChangeRepository,
         }
     }
 
@@ -388,9 +404,74 @@ impl CompanionAction {
             | Self::TriggerAgentStep { .. }
             | Self::Review(_)
             | Self::PullRequest(_)
-            | Self::Issue(_) => None,
+            | Self::Issue(_)
+            | Self::Repository(_) => None,
         }
     }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionRepositoryWrite {
+    pub repository: String,
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub work: CompanionRepositoryWork,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum CompanionRepositoryWork {
+    Stage { file: Option<String>, seen: String },
+    Unstage { file: Option<String>, seen: String },
+    Commit { message: String, seen: String },
+    Stash { message: Option<String>, untracked: bool, seen: String },
+    ApplyStash { stash: String },
+    PopStash { stash: String },
+    Switch { target: String, choice: Option<CompanionSwitchChoice> },
+    Fetch,
+    Pull,
+    Push { publish: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionSwitchChoice {
+    TakeAlong,
+    Stash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionWorkspace {
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub upstream: Option<String>,
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
+    pub files: Vec<CompanionWorkFile>,
+    pub count: u64,
+    pub files_seen: String,
+    pub staged_seen: String,
+    pub blocker: Option<CompanionWorkBlocker>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionWorkFile {
+    pub key: String,
+    pub path: String,
+    pub staged: bool,
+    pub unstaged: bool,
+    pub untracked: bool,
+    pub conflicted: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionWorkBlocker {
+    OperationInProgress,
+    DetachedHead,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -656,6 +737,9 @@ pub enum CompanionReply {
     },
     Stashes {
         stashes: CompanionStashes,
+    },
+    Workspace {
+        workspace: CompanionWorkspace,
     },
     Approvals {
         approvals: Vec<CompanionApproval>,

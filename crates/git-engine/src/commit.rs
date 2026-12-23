@@ -13,7 +13,7 @@ use crate::command_failure::{MAX_ERROR_CHARS, bounded_failure_detail, printable}
 use crate::git_environment::{
     GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
 };
-use crate::repository::git_err;
+use crate::repository::{git_err, open_repository};
 
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
 const INVALID_SIGNATURE: &str = "commit signature is malformed";
@@ -360,4 +360,19 @@ fn commit_error(detail: &str) -> Error {
 
 fn hook_rejection_error(detail: &str) -> Error {
     Error::Commit { detail: detail.to_string(), cause: CommitCause::HookRejected }
+}
+
+pub fn staged_fingerprint(repo_path: &str) -> Result<String, Error> {
+    let repo = open_repository(repo_path)?;
+    let index = repo.index().map_err(|error| git_err("repo_index", error))?;
+    let mut staged = Vec::new();
+    for entry in index.iter() {
+        staged.extend_from_slice(&entry.path);
+        staged.push(0);
+        staged.extend_from_slice(entry.id.as_bytes());
+        staged.extend_from_slice(&entry.mode.to_be_bytes());
+    }
+    git2::Oid::hash_object(git2::ObjectType::Blob, &staged)
+        .map(|oid| oid.to_string())
+        .map_err(|error| git_err("staged_fingerprint", error))
 }

@@ -999,6 +999,31 @@ pub async fn execute_admitted_guarded_mutation<F>(
 where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
 {
+    execute_checked_guarded_mutation(
+        scope,
+        scheduler,
+        admission,
+        gate,
+        request,
+        external_checkpoint,
+        || Ok(()),
+    )
+    .await
+}
+
+pub async fn execute_checked_guarded_mutation<F, B>(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    admission: Arc<RepositoryAdmission>,
+    gate: Arc<dyn MutationAdmission>,
+    request: AdmittedMutationRequest,
+    external_checkpoint: F,
+    before_effect: B,
+) -> Result<MutationResult, Error>
+where
+    F: Fn() -> Result<(), Error> + Send + Sync + 'static,
+    B: FnOnce() -> Result<(), Error> + Send + 'static,
+{
     let AdmittedMutationRequest { operation, job, environment, submodule_source, data_dir } =
         request;
     let job = Some(match job {
@@ -1031,6 +1056,7 @@ where
             };
             let mut result = None;
             let mut staged = None;
+            let mut before_effect = Some(before_effect);
             let executed = guard.execute_with_publication(&mut |publication| {
                 let checkpoint = || {
                     scope.validate_repository_admission(&admission)?;
@@ -1053,6 +1079,9 @@ where
                     checkpoint()?;
                     context.begin_mutation_publication()
                 };
+                if let Some(check) = before_effect.take() {
+                    admission.with_binding(check)?;
+                }
                 result = Some(admission.with_binding(|| {
                     dispatch_mutation(
                         path,

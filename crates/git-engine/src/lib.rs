@@ -178,7 +178,8 @@ pub use cherry_pick::{
 #[cfg(unix)]
 pub use clone_process::{CloneCancelHandle, CloneProcess, GIT_PROGRAM};
 pub use commit::{
-    amend_commit, author_signature_at, create_commit, current_author_signature, get_commit_identity,
+    amend_commit, author_signature_at, create_commit, current_author_signature,
+    get_commit_identity, staged_fingerprint,
 };
 pub use commit_graph::{
     CommitGraphBuild, CommitGraphRefSnapshot, CommitGraphSeedTip, INITIAL_COMMIT_GRAPH_NODES,

@@ -21,10 +21,11 @@ use shared_types::companion::{
     CompanionCapability, CompanionChange, CompanionDevice, CompanionDeviceInfo,
     CompanionDiffContent, CompanionDiffLine, CompanionDiffLineKind, CompanionFile,
     CompanionFileComment, CompanionFileDiff, CompanionIssueChange, CompanionOutcome,
-    CompanionReply, CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewComment,
-    CompanionReviewFile, CompanionReviewSummary, CompanionRun, CompanionRunStep, CompanionStatus,
-    CompanionToolCall, CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS,
-    PairingLink, bounded_host_addresses, pairing_addresses, valid_relay_scheme,
+    CompanionReply, CompanionRepository, CompanionRepositoryWork, CompanionRequest,
+    CompanionReview, CompanionReviewComment, CompanionReviewFile, CompanionReviewSummary,
+    CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall, CompanionWorktree,
+    CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS, PairingLink, bounded_host_addresses,
+    pairing_addresses, valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{ProviderChangedFile, ProviderReviewComment};
@@ -73,6 +74,7 @@ mod issues;
 mod pull_request;
 mod refresh;
 mod repository;
+mod work;
 mod writing;
 
 use repository::RepositoryRead;
@@ -145,6 +147,7 @@ impl Pairing {
     }
 }
 
+#[derive(Clone)]
 struct Right {
     store: Arc<store::SqlStore>,
     device: String,
@@ -1066,6 +1069,27 @@ impl CompanionHost {
                 let repository = self.repository_name(&write.repository)?;
                 text(&format!("{repository} {} {changed}", write.key))
             }
+            CompanionAction::Repository(write) => {
+                let changed = match &write.work {
+                    CompanionRepositoryWork::Stage { .. } => "stage",
+                    CompanionRepositoryWork::Unstage { .. } => "unstage",
+                    CompanionRepositoryWork::Commit { .. } => "commit",
+                    CompanionRepositoryWork::Stash { .. } => "stash",
+                    CompanionRepositoryWork::ApplyStash { .. } => "apply stash",
+                    CompanionRepositoryWork::PopStash { .. } => "pop stash",
+                    CompanionRepositoryWork::Switch { .. } => "switch branch",
+                    CompanionRepositoryWork::Fetch => "fetch",
+                    CompanionRepositoryWork::Pull => "pull",
+                    CompanionRepositoryWork::Push { .. } => "push",
+                };
+                let repository = self.repository_name(&write.repository)?;
+                let subject = match &write.work {
+                    CompanionRepositoryWork::Switch { target, .. } => Some(target),
+                    _ => write.branch.as_ref(),
+                };
+                let subject = subject.map_or("", String::as_str);
+                text(&format!("{repository} {changed} {subject:?}"))
+            }
             CompanionAction::Review(review) => {
                 let written = match &review.write {
                     CompanionWrite::Reply { .. } => "reply".to_owned(),
@@ -1108,6 +1132,7 @@ impl CompanionHost {
             CompanionAction::Review(review) => self.write_review(review, right).await,
             CompanionAction::PullRequest(write) => self.change_pull_request(write, right).await,
             CompanionAction::Issue(write) => self.write_issue(write, right).await,
+            CompanionAction::Repository(write) => self.change_repository(write, right).await,
         }
     }
 
@@ -1272,6 +1297,7 @@ impl CompanionHost {
             CompanionRequest::Stashes { repository } => {
                 self.repository_read(&device, &repository, RepositoryRead::Stashes).await?
             }
+            CompanionRequest::Workspace { repository } => self.workspace(&repository).await?,
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,
             CompanionRequest::Device { knows } => self.device(&device, &knows).await?,

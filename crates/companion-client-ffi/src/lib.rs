@@ -25,12 +25,15 @@ use shared_types::companion::{
     CompanionOutcome as CoreOutcome, CompanionPullRequest as CorePullRequest,
     CompanionPullRequestWrite as CorePullRequestWrite, CompanionRefs as CoreRefs,
     CompanionRepository as CoreRepository, CompanionRepositoryState as CoreRepositoryState,
+    CompanionRepositoryWork as CoreRepositoryWork, CompanionRepositoryWrite as CoreRepositoryWrite,
     CompanionReview as CoreReview, CompanionReviewComment as CoreReviewComment,
     CompanionReviewFile as CoreReviewFile, CompanionReviewSummary as CoreReviewSummary,
     CompanionReviewWrite as CoreReviewWrite, CompanionRun as CoreRun,
     CompanionRunStep as CoreRunStep, CompanionStashes as CoreStashes,
-    CompanionStatus as CoreStatus, CompanionToolCall as CoreToolCall,
-    CompanionVerdict as CoreVerdict, CompanionWorktree as CoreWorktree,
+    CompanionStatus as CoreStatus, CompanionSwitchChoice as CoreSwitchChoice,
+    CompanionToolCall as CoreToolCall, CompanionVerdict as CoreVerdict,
+    CompanionWorkBlocker as CoreWorkBlocker, CompanionWorkFile as CoreWorkFile,
+    CompanionWorkspace as CoreWorkspace, CompanionWorktree as CoreWorktree,
     CompanionWrite as CoreWrite, CompanionWriting as CoreWriting,
 };
 use shared_types::flow::FlowExecutionState as CoreFlowExecutionState;
@@ -160,6 +163,8 @@ pub enum CompanionCapability {
     ManagePullRequests,
     MergePullRequests,
     WriteIssues,
+    ChangeRepository,
+    SyncRepository,
 }
 
 impl From<CoreCapability> for CompanionCapability {
@@ -175,6 +180,8 @@ impl From<CoreCapability> for CompanionCapability {
             CoreCapability::ManagePullRequests => Self::ManagePullRequests,
             CoreCapability::MergePullRequests => Self::MergePullRequests,
             CoreCapability::WriteIssues => Self::WriteIssues,
+            CoreCapability::ChangeRepository => Self::ChangeRepository,
+            CoreCapability::SyncRepository => Self::SyncRepository,
         }
     }
 }
@@ -1485,13 +1492,159 @@ pub enum CompanionIssueChange {
 
 #[derive(uniffi::Enum)]
 pub enum CompanionAction {
-    Decide { execution: String, revision: u64, approve: bool },
-    CancelRun { run_id: String, revision: u64 },
-    TriggerAgentStep { run_id: String, revision: u64, text: String },
-    DecideToolCall { call_id: String, argument_sha256: String, approve: bool },
-    Review { repository: String, number: u64, head: String, write: CompanionWrite },
-    PullRequest { repository: String, number: u64, head: String, change: CompanionChange },
-    Issue { repository: String, tracker: Option<String>, key: String, change: CompanionIssueChange },
+    Decide {
+        execution: String,
+        revision: u64,
+        approve: bool,
+    },
+    CancelRun {
+        run_id: String,
+        revision: u64,
+    },
+    TriggerAgentStep {
+        run_id: String,
+        revision: u64,
+        text: String,
+    },
+    DecideToolCall {
+        call_id: String,
+        argument_sha256: String,
+        approve: bool,
+    },
+    Review {
+        repository: String,
+        number: u64,
+        head: String,
+        write: CompanionWrite,
+    },
+    PullRequest {
+        repository: String,
+        number: u64,
+        head: String,
+        change: CompanionChange,
+    },
+    Issue {
+        repository: String,
+        tracker: Option<String>,
+        key: String,
+        change: CompanionIssueChange,
+    },
+    Repository {
+        repository: String,
+        head: Option<String>,
+        branch: Option<String>,
+        work: CompanionRepositoryWork,
+    },
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionRepositoryWork {
+    Stage { file: Option<String>, seen: String },
+    Unstage { file: Option<String>, seen: String },
+    Commit { message: String, seen: String },
+    Stash { message: Option<String>, untracked: bool, seen: String },
+    ApplyStash { stash: String },
+    PopStash { stash: String },
+    Switch { target: String, choice: Option<CompanionSwitchChoice> },
+    Fetch,
+    Pull,
+    Push { publish: bool },
+}
+
+#[derive(uniffi::Enum, Clone, Copy)]
+pub enum CompanionSwitchChoice {
+    TakeAlong,
+    Stash,
+}
+
+fn to_core_work(work: CompanionRepositoryWork) -> CoreRepositoryWork {
+    match work {
+        CompanionRepositoryWork::Stage { file, seen } => CoreRepositoryWork::Stage { file, seen },
+        CompanionRepositoryWork::Unstage { file, seen } => {
+            CoreRepositoryWork::Unstage { file, seen }
+        }
+        CompanionRepositoryWork::Commit { message, seen } => {
+            CoreRepositoryWork::Commit { message, seen }
+        }
+        CompanionRepositoryWork::Stash { message, untracked, seen } => {
+            CoreRepositoryWork::Stash { message, untracked, seen }
+        }
+        CompanionRepositoryWork::ApplyStash { stash } => CoreRepositoryWork::ApplyStash { stash },
+        CompanionRepositoryWork::PopStash { stash } => CoreRepositoryWork::PopStash { stash },
+        CompanionRepositoryWork::Switch { target, choice } => {
+            let choice = choice.map(|choice| match choice {
+                CompanionSwitchChoice::TakeAlong => CoreSwitchChoice::TakeAlong,
+                CompanionSwitchChoice::Stash => CoreSwitchChoice::Stash,
+            });
+            CoreRepositoryWork::Switch { target, choice }
+        }
+        CompanionRepositoryWork::Fetch => CoreRepositoryWork::Fetch,
+        CompanionRepositoryWork::Pull => CoreRepositoryWork::Pull,
+        CompanionRepositoryWork::Push { publish } => CoreRepositoryWork::Push { publish },
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionWorkspace {
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub upstream: Option<String>,
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
+    pub files: Vec<CompanionWorkFile>,
+    pub count: u64,
+    pub files_seen: String,
+    pub staged_seen: String,
+    pub blocker: Option<CompanionWorkBlocker>,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionWorkFile {
+    pub key: String,
+    pub path: String,
+    pub staged: bool,
+    pub unstaged: bool,
+    pub untracked: bool,
+    pub conflicted: bool,
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionWorkBlocker {
+    OperationInProgress,
+    DetachedHead,
+}
+
+impl From<CoreWorkspace> for CompanionWorkspace {
+    fn from(workspace: CoreWorkspace) -> Self {
+        Self {
+            head: workspace.head,
+            branch: workspace.branch,
+            upstream: workspace.upstream,
+            ahead: workspace.ahead,
+            behind: workspace.behind,
+            files: workspace.files.into_iter().map(CompanionWorkFile::from).collect(),
+            count: workspace.count,
+            files_seen: workspace.files_seen,
+            staged_seen: workspace.staged_seen,
+            blocker: workspace.blocker.map(|blocker| match blocker {
+                CoreWorkBlocker::OperationInProgress => CompanionWorkBlocker::OperationInProgress,
+                CoreWorkBlocker::DetachedHead => CompanionWorkBlocker::DetachedHead,
+            }),
+        }
+    }
+}
+
+impl From<CoreWorkFile> for CompanionWorkFile {
+    fn from(file: CoreWorkFile) -> Self {
+        Self {
+            key: file.key,
+            path: file.path,
+            staged: file.staged,
+            unstaged: file.unstaged,
+            untracked: file.untracked,
+            conflicted: file.conflicted,
+        }
+    }
 }
 
 fn to_run_id(run_id: String) -> Result<AgentRunId, CompanionError> {
@@ -1530,6 +1683,10 @@ fn to_core_action(action: CompanionAction) -> Result<CoreAction, CompanionError>
                 CompanionIssueChange::Move { id } => CoreIssueChange::Move { id },
             };
             CoreAction::Issue(CoreIssueWrite { repository, tracker, key, change })
+        }
+        CompanionAction::Repository { repository, head, branch, work } => {
+            let work = to_core_work(work);
+            CoreAction::Repository(CoreRepositoryWrite { repository, head, branch, work })
         }
     })
 }
@@ -1716,6 +1873,13 @@ impl CompanionClient {
 
     pub async fn refs(&self, repository: String) -> Result<CompanionRefs, CompanionError> {
         self.core.refs(repository).await.map(CompanionRefs::from).map_err(map_error)
+    }
+
+    pub async fn workspace(
+        &self,
+        repository: String,
+    ) -> Result<CompanionWorkspace, CompanionError> {
+        self.core.workspace(repository).await.map(CompanionWorkspace::from).map_err(map_error)
     }
 
     pub async fn stashes(&self, repository: String) -> Result<CompanionStashes, CompanionError> {

@@ -866,7 +866,7 @@ fn prune_reports_unreadable_record_and_continues_recovery() {
 
 #[cfg(unix)]
 #[test]
-fn prune_recovers_record_and_reports_sibling_staging_outside_remaining_worktree_parents() {
+fn prune_recovers_a_record_outside_remaining_worktree_parents_and_ignores_unproven_siblings() {
     let fixture = build_fixture("recorded-removal-outside-parent");
     let outside = tempfile::tempdir().expect("outside parent must be created");
     let checkout = outside.path().join(FEATURE_WORKTREE_PATH);
@@ -886,13 +886,46 @@ fn prune_recovers_record_and_reports_sibling_staging_outside_remaining_worktree_
     let result = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must report");
 
     assert_eq!(result.recovered_staged_paths, vec![removal.staging.to_str().unwrap().to_owned()]);
-    assert_eq!(
-        result.unrecovered_staged_paths,
-        vec![sibling_file.to_str().unwrap().to_owned(), sibling_link.to_str().unwrap().to_owned()]
-    );
+    assert!(result.unrecovered_staged_paths.is_empty());
     assert!(!removal.marker.exists());
     assert!(!staged.exists());
     assert!(!removal.staged_admin.exists());
+    assert!(sibling_file.exists());
+    assert!(sibling_link.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_ignores_a_neighbour_repositorys_staging_folders() {
+    let shared_parent = tempfile::tempdir().expect("shared parent must be created");
+    let repo_a = build_fixture_at(shared_parent.path().join("repo-a"));
+    let repo_b = build_fixture_at(shared_parent.path().join("repo-b"));
+
+    let half_created = shared_parent.path().join(format!("{CHECKOUT_STAGING_PREFIX}half-created"));
+    std::fs::create_dir(&half_created).expect("half-created neighbour staging must be creatable");
+
+    let neighbour_checkout = shared_parent.path().join("repo-b-worktree");
+    let added = git_engine::add_worktree_with_placement(
+        repo_path(&repo_b),
+        FEATURE_WORKTREE_NAME,
+        neighbour_checkout.to_str().expect("neighbour checkout path"),
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::OutsideRepository,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("neighbour worktree must be created");
+    assert_eq!(Path::new(&added.worktree.path).parent(), Some(shared_parent.path()));
+    let mut staged = None;
+    git_engine::stage_worktree_removal(repo_path(&repo_b), &added.worktree.path, 0, &mut staged)
+        .expect("neighbour removal must be staged");
+    let staged = staged.expect("neighbour files must still wait for deletion");
+
+    let result = git_engine::prune_worktrees(repo_path(&repo_a)).expect("prune must report");
+
+    assert!(half_created.is_dir());
+    assert!(result.unrecovered_staged_paths.is_empty());
+    assert!(result.staged_path_outcomes.is_empty());
+    drop(staged);
 }
 
 #[cfg(unix)]
@@ -994,8 +1027,7 @@ fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_in
     for (interrupted, branch_cleanup) in
         [(false, false), (true, false), (false, true), (true, true)]
     {
-        let fixture =
-            build_fixture(&format!("staged-removal-{interrupted}-{branch_cleanup}/repository"));
+        let fixture = build_fixture(&format!("staged-removal-{interrupted}-{branch_cleanup}"));
         let added = git_engine::add_worktree(
             repo_path(&fixture),
             FEATURE_WORKTREE_NAME,

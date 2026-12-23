@@ -55,7 +55,8 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertNotIn('permissions', job)
         self.assertIs(job['steps'][0]['with']['persist-credentials'], False)
         self.assertEqual(job['timeout-minutes'], 30)
-        lanes = job['strategy']['matrix']['lane']
+        groups = [entry.split(',') for entry in job['strategy']['matrix']['lanes']]
+        lanes = [lane for group in groups for lane in group]
         self.assertEqual(len(lanes), len(set(lanes)))
         source = (ROOT / 'ci/src/verify-lane-names.ts').read_text()
         inventory = re.search(r'VERIFY_LANE_NAMES = \[(.*?)\] as const', source, re.DOTALL).group(1)
@@ -63,6 +64,12 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertGreaterEqual(len(known), 8)
         self.assertTrue(set(lanes) <= known)
         self.assertTrue(set(lanes).isdisjoint({'rust', 'muslDaemonTests'}))
+        constants = re.search(r'const \[(.*?)\] = VERIFY_LANE_NAMES', source).group(1).split(', ')
+        names = dict(zip(constants, re.findall(r"'(\w+)'", inventory), strict=True))
+        members = re.search(r'CARGO_LANE_NAMES = .*?\(\[(.*?)\]\)', source, re.DOTALL).group(1)
+        cargo = {names[constant] for constant in constants if constant in re.findall(r'\w+', members)}
+        self.assertGreaterEqual(len(cargo), 5)
+        self.assertEqual([group for group in groups if cargo.isdisjoint(group)], [])
 
     def test_a_job_that_may_write_never_checks_out_the_commit_under_test(self):
         jobs = yaml.safe_load((WORKFLOWS / 'verify.yml').read_text())['jobs']

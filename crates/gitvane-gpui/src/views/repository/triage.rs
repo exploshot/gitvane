@@ -1122,16 +1122,26 @@ impl RepositoryView {
         let on_pull_request: crate::molecules::LinkedIssueOpen = {
             let entity = cx.entity();
             Rc::new(move |key: &str, cx: &mut gpui::App| {
-                entity.update(cx, |view, cx| {
-                    view.open_issue(
-                        key,
-                        crate::molecules::IssueClick::Navigate,
-                        gpui::Point::default(),
-                        cx,
-                    )
-                });
+                entity.update(cx, |view, cx| view.open_linked_reference(key, None, cx));
             })
         };
+        let (comment_order, comment_expanded, subtasks_show_all, linked_resolved_expanded) =
+            if self.triage.open {
+                (
+                    self.triage.inbox.comment_order(),
+                    self.triage.inbox.comment_expanded(),
+                    self.triage.inbox.subtasks_show_all(),
+                    self.triage.inbox.linked_resolved_expanded(),
+                )
+            } else {
+                (
+                    self.issues.comment_order(),
+                    self.issues.comment_expanded(),
+                    self.issues.subtasks_show_all(),
+                    self.issues.linked_resolved_expanded(),
+                )
+            };
+        let description_loading = !self.triage.open && self.issues.description_loading();
         let props = crate::molecules::IssueDetailProps {
             issue,
             now: epoch_seconds(SystemTime::now()),
@@ -1140,18 +1150,19 @@ impl RepositoryView {
             development,
             on_issue: Some(&on_linked),
             on_pull_request: Some(&on_pull_request),
-            comment_order: self.issues.comment_order(),
-            comment_expanded: self.issues.comment_expanded(),
-            subtasks_show_all: self.issues.subtasks_show_all(),
-            linked_resolved_expanded: self.issues.linked_resolved_expanded(),
-            description_loading: self.issues.description_loading(),
+            comment_order,
+            comment_expanded,
+            subtasks_show_all,
+            linked_resolved_expanded,
+            description_loading,
         };
         let handler = self.issues_handler(cx);
+        let issues = &self.issues;
         crate::molecules::issue_detail_content(
             props,
             move |id, text| {
-                let text = crate::model::linkify_issue_references(&text, binding);
-                images.clone().wrap(id, text.into()).into_any_element()
+                let text = issues.linkify(&id, &text, binding);
+                images.clone().wrap(id, text).into_any_element()
             },
             |label, content| self.triage_section(label, content, cx),
             &handler,

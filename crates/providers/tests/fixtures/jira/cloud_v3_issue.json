@@ -13,8 +13,8 @@
       "key": "PROJ-124", "fields": {"summary": "Publish adapter", "status": {"name": "Open"}, "resolutiondate": null}
     }}],
     "subtasks": [
-      {"key": "PROJ-125", "fields": {"status": {"statusCategory": {"key": "done"}}}},
-      {"key": "PROJ-126", "fields": {"status": {"statusCategory": {"key": "new"}}}}
+      {"key": "PROJ-125", "fields": {"summary": "Write the migration", "status": {"name": "Done", "statusCategory": {"key": "done"}}}},
+      {"key": "PROJ-126", "fields": {"summary": "Wire the UI", "status": {"name": "To Do", "statusCategory": {"key": "new"}}}}
     ],
     "created": "2026-10-13T08:00:00.000+0200",
     "updated": "2026-10-13T09:30:00.000+0200",

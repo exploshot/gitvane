@@ -45,8 +45,12 @@ pub fn comment_card(card: CommentCard) -> Div {
         Some(fold) => (fold.long, fold.folded, Some(fold.on_toggle)),
         None => (false, false, None),
     };
+    let palette = theme::palette();
     v_flex()
         .gap_1()
+        .pb(px(theme::SPACE_12_PX))
+        .border_b_1()
+        .border_color(palette.row_divider.rgba())
         .child(
             h_flex()
                 .items_center()

@@ -1,8 +1,9 @@
 use super::assignee_label;
+use super::issues::{CommentOrder, IssueDetailToggles};
 use shared_types::jira_outbox::{JiraEdit, JiraField, JiraQueue};
 use shared_types::{IssueComment, TrackerAssignee};
 use shared_types::{TrackerField, TrackerIssuePreview};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use store::jira_triage::Snapshot;
 
 const STORY_POINTS_ABSENT: &str = "–";
@@ -18,6 +19,7 @@ pub struct Inbox {
     index: Vec<String>,
     pub queue: JiraQueue,
     projected: BTreeMap<usize, TrackerIssuePreview>,
+    toggles: IssueDetailToggles,
 }
 
 pub fn reviewed(view: &Snapshot, issue: &TrackerIssuePreview) -> bool {
@@ -71,6 +73,61 @@ impl Inbox {
         match self.projected.get(&index) {
             Some(local) => local,
             None => issue,
+        }
+    }
+
+    fn current_key(&self) -> (&str, &str) {
+        match self.current() {
+            Some(issue) => (issue.connection_id.as_str(), issue.issue_id.as_str()),
+            None => ("", ""),
+        }
+    }
+
+    fn current_owned_key(&self) -> Option<(String, String)> {
+        self.current().map(|issue| (issue.connection_id.clone(), issue.issue_id.clone()))
+    }
+
+    pub fn comment_order(&self) -> CommentOrder {
+        let (connection_id, issue_id) = self.current_key();
+        self.toggles.comment_order(connection_id, issue_id)
+    }
+
+    pub fn toggle_comment_order(&mut self) {
+        if let Some((connection_id, issue_id)) = self.current_owned_key() {
+            self.toggles.toggle_comment_order(&connection_id, &issue_id);
+        }
+    }
+
+    pub fn comment_expanded(&self) -> &BTreeSet<usize> {
+        let (connection_id, issue_id) = self.current_key();
+        self.toggles.comment_expanded(connection_id, issue_id)
+    }
+
+    pub fn toggle_comment(&mut self, index: usize) {
+        if let Some((connection_id, issue_id)) = self.current_owned_key() {
+            self.toggles.toggle_comment(&connection_id, &issue_id, index);
+        }
+    }
+
+    pub fn subtasks_show_all(&self) -> bool {
+        let (connection_id, issue_id) = self.current_key();
+        self.toggles.subtasks_show_all(connection_id, issue_id)
+    }
+
+    pub fn toggle_subtasks_all(&mut self) {
+        if let Some((connection_id, issue_id)) = self.current_owned_key() {
+            self.toggles.toggle_subtasks_all(&connection_id, &issue_id);
+        }
+    }
+
+    pub fn linked_resolved_expanded(&self) -> &BTreeSet<usize> {
+        let (connection_id, issue_id) = self.current_key();
+        self.toggles.linked_resolved_expanded(connection_id, issue_id)
+    }
+
+    pub fn toggle_linked_resolved(&mut self, group: usize) {
+        if let Some((connection_id, issue_id)) = self.current_owned_key() {
+            self.toggles.toggle_linked_resolved(&connection_id, &issue_id, group);
         }
     }
 

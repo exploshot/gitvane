@@ -1,5 +1,5 @@
 use crate::molecules::content_layout as layout;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -203,9 +203,12 @@ fn subtasks_section(
     show_all: bool,
     on_action: &ActionHandler<IssuesAction>,
 ) -> Option<Div> {
-    let progress = issue.subtask_progress.as_ref().filter(|count| count.total > 0)?;
     let rows: Vec<&TrackerLinkedIssue> =
         issue.linked_issues.iter().filter(|link| is_parent_for_relation(&link.link_type)).collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let progress = issue.subtask_progress.as_ref().filter(|count| count.total > 0)?;
     let visible =
         if show_all { rows.len() } else { rows.len().min(theme::DETAIL_SUBTASKS_VISIBLE_ROWS) };
     let mut block = layout::column(layout::COMPACT)
@@ -226,45 +229,104 @@ fn subtasks_section(
     Some(block)
 }
 
+struct RelationRow<'a> {
+    key: &'a str,
+    label: String,
+    state: Option<&'a str>,
+    resolved: bool,
+}
+
+fn relation_row_element(
+    id: impl Into<gpui::ElementId>,
+    row: &RelationRow<'_>,
+    on_issue: Option<&LinkedIssueOpen>,
+) -> AnyElement {
+    let display = layout::inline(layout::COMPACT)
+        .min_w_0()
+        .child(layout::flexible().truncate().child(row.label.clone()))
+        .children(
+            row.state.map(|state| badge(SharedString::from(state.to_owned()), BadgeTone::Neutral)),
+        );
+    match on_issue {
+        Some(on_issue) => {
+            let key = row.key.to_owned();
+            let on_issue = Rc::clone(on_issue);
+            pressable(display, id, press(move |_, _, cx| on_issue(&key, cx))).into_any_element()
+        }
+        None => display.into_any_element(),
+    }
+}
+
+fn relation_groups(issue: &TrackerIssuePreview) -> BTreeMap<String, Vec<RelationRow<'_>>> {
+    let mut groups: BTreeMap<String, Vec<RelationRow<'_>>> = BTreeMap::new();
+    for link in issue.linked_issues.iter().filter(|link| {
+        !is_parent_for_relation(&link.link_type) && !is_subtask_of_relation(&link.link_type)
+    }) {
+        groups.entry(link.link_type.clone()).or_default().push(RelationRow {
+            key: link.issue_id.as_str(),
+            label: copy::issue_linked_item(&link.issue_id, &link.summary),
+            state: link.state.as_ref().map(|field| field.name.as_str()),
+            resolved: link.resolved_at_millis.is_some(),
+        });
+    }
+    let relations =
+        issue.details.as_ref().and_then(|details| details.linked_issues.as_deref()).into_iter();
+    for link in relations.flatten() {
+        groups.entry(link.relationship.clone()).or_default().push(RelationRow {
+            key: link.id.as_str(),
+            label: copy::issue_linked_item(&link.id, &link.title),
+            state: None,
+            resolved: false,
+        });
+    }
+    groups
+}
+
 fn linked_issues_section(
     issue: &TrackerIssuePreview,
     on_issue: Option<&LinkedIssueOpen>,
-    resolved_expanded: bool,
+    resolved_expanded: &BTreeSet<usize>,
     on_action: &ActionHandler<IssuesAction>,
 ) -> Option<Div> {
-    let others: Vec<&TrackerLinkedIssue> = issue
-        .linked_issues
-        .iter()
-        .filter(|link| {
-            !is_parent_for_relation(&link.link_type) && !is_subtask_of_relation(&link.link_type)
-        })
-        .collect();
-    if others.is_empty() {
+    let groups = relation_groups(issue);
+    if groups.is_empty() {
         return None;
     }
-    let (active, resolved): (Vec<_>, Vec<_>) =
-        others.into_iter().partition(|link| link.resolved_at_millis.is_none());
-    let mut block = layout::column(layout::COMPACT);
-    for (index, link) in active.iter().enumerate() {
-        block = block.child(linked_issue_row(("linked-row", index), link, on_issue));
-    }
-    if !resolved.is_empty() {
-        if resolved_expanded {
-            for (index, link) in resolved.iter().enumerate() {
-                block =
-                    block.child(linked_issue_row(("linked-resolved-row", index), link, on_issue));
-            }
+    let mut block = layout::column(layout::NORMAL);
+    for (group_index, (relation, rows)) in groups.into_iter().enumerate() {
+        let (active, resolved): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| !row.resolved);
+        let expanded = resolved_expanded.contains(&group_index);
+        let group_id = format!("linked-group-{group_index}");
+        let mut group = layout::column(layout::COMPACT).child(section_title(relation));
+        for (index, row) in active.iter().enumerate() {
+            group = group.child(relation_row_element(
+                (SharedString::from(format!("{group_id}-row")), index),
+                row,
+                on_issue,
+            ));
         }
-        let label = if resolved_expanded {
-            copy::SHOW_FEWER.to_owned()
-        } else {
-            copy::issue_linked_folded(resolved.len(), copy::ISSUE_LINKED_RESOLVED)
-        };
-        block = block.child(text_action(
-            "linked-resolved-toggle",
-            label,
-            press(action_click(on_action, IssuesAction::ToggleLinkedResolved)),
-        ));
+        if !resolved.is_empty() {
+            if expanded {
+                for (index, row) in resolved.iter().enumerate() {
+                    group = group.child(relation_row_element(
+                        (SharedString::from(format!("{group_id}-resolved-row")), index),
+                        row,
+                        on_issue,
+                    ));
+                }
+            }
+            let label = if expanded {
+                copy::SHOW_FEWER.to_owned()
+            } else {
+                copy::issue_linked_folded(resolved.len(), copy::ISSUE_LINKED_RESOLVED)
+            };
+            group = group.child(text_action(
+                SharedString::from(format!("{group_id}-toggle")),
+                label,
+                press(action_click(on_action, IssuesAction::ToggleLinkedResolved(group_index))),
+            ));
+        }
+        block = block.child(group);
     }
     Some(block)
 }
@@ -295,7 +357,10 @@ fn comments_section(
     for (index, comment) in ordered {
         let long = comment.body.chars().count() > theme::COMMENT_LONG_CHARS_THRESHOLD;
         let folded = long && !expanded.contains(&index);
-        let author = comment.author.as_deref().map_or(copy::ISSUE_UNASSIGNED, |name| name);
+        let author = match comment.author.as_deref() {
+            Some(name) => name,
+            None => copy::ISSUE_COMMENT_NO_AUTHOR,
+        };
         let body = markdown(format!("detail-comment-{index}").into(), comment.body.clone().into());
         block = block.child(comment_card(CommentCard {
             id: ("issue-comment", index).into(),
@@ -319,8 +384,30 @@ pub struct IssueDetailSections {
 
 impl IssueDetailSections {
     pub fn stacked(self) -> Div {
-        layout::column(layout::NORMAL).child(self.read).child(self.side)
+        layout::column(layout::NORMAL).child(self.side).child(self.read)
     }
+}
+
+pub fn compact_issue_summary(issue: &TrackerIssuePreview) -> Div {
+    let people =
+        issue.assignees.iter().map(crate::model::assignee_label).collect::<Vec<_>>().join(", ");
+    layout::column(layout::NORMAL)
+        .child(property(
+            copy::ISSUES_COLUMN_ASSIGNEE,
+            if people.is_empty() { copy::ISSUE_UNASSIGNED.to_owned() } else { people },
+        ))
+        .child(property(
+            copy::ISSUES_COLUMN_PRIORITY,
+            crate::model::triage::field(&issue.priority).to_owned(),
+        ))
+        .children(
+            issue
+                .details
+                .as_ref()
+                .and_then(|details| details.description.as_ref())
+                .or(issue.description_excerpt.as_ref())
+                .map(|text| muted_text(text.clone())),
+        )
 }
 
 pub struct IssueDetailProps<'a> {
@@ -334,7 +421,7 @@ pub struct IssueDetailProps<'a> {
     pub comment_order: CommentOrder,
     pub comment_expanded: &'a BTreeSet<usize>,
     pub subtasks_show_all: bool,
-    pub linked_resolved_expanded: bool,
+    pub linked_resolved_expanded: &'a BTreeSet<usize>,
     pub description_loading: bool,
 }
 

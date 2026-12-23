@@ -6314,6 +6314,7 @@ impl RepositoryView {
 
     fn issues_scope(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.load_more_issues_when_scrolled(cx);
+        self.apply_ready_issue_scroll_restore();
         let RepositoryState::Ready(data) = &self.state else {
             return Some(Empty.into_any_element());
         };

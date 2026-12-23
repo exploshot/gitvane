@@ -1443,11 +1443,11 @@ pub fn parse_issue_preview(
         }),
     };
     ValidatedTrackerConnection::new(connection)?;
-    let (linked_issues, links_partial) = jira_linked_issues(fields)?;
+    let (base_links, links_partial) = jira_linked_issues(fields)?;
     partial |= links_partial;
-    let (subtask_progress, subtasks_partial) = jira_subtask_progress(fields)?;
+    let (subtasks, subtask_progress, subtasks_partial) = jira_subtasks(fields)?;
     partial |= subtasks_partial;
-    let issue_relations = linked_issues
+    let issue_relations = base_links
         .iter()
         .map(|link| IssueRelation {
             source: IssueSource::Jira,
@@ -1457,6 +1457,8 @@ pub fn parse_issue_preview(
             web_url: None,
         })
         .collect();
+    let mut linked_issues = base_links;
+    linked_issues.extend(subtasks);
     Ok(TrackerIssuePreview {
         connection_id: connection.connection_id.clone(),
         issue_id: key,
@@ -1575,32 +1577,46 @@ fn jira_linked_issues(fields: &Value) -> Result<(Vec<TrackerLinkedIssue>, bool)>
     Ok((links, rows.len() > JIRA_RELATION_LIMIT))
 }
 
-fn jira_subtask_progress(fields: &Value) -> Result<(Option<TrackerSubtaskProgress>, bool)> {
+const JIRA_SUBTASK_RELATION: &str = "parent for";
+
+fn jira_subtasks(
+    fields: &Value,
+) -> Result<(Vec<TrackerLinkedIssue>, Option<TrackerSubtaskProgress>, bool)> {
     let rows = match fields.get("subtasks") {
-        None | Some(Value::Null) => return Ok((None, false)),
+        None | Some(Value::Null) => return Ok((Vec::new(), None, false)),
         Some(Value::Array(rows)) => rows,
         Some(_) => return Err(wire::rejected("subtasks")),
     };
     if rows.is_empty() {
-        return Ok((None, false));
+        return Ok((Vec::new(), None, false));
     }
     if rows.len() > JIRA_RELATION_LIMIT {
-        return Ok((None, true));
+        return Ok((Vec::new(), None, true));
     }
     let mut resolved = 0;
+    let mut linked = Vec::with_capacity(rows.len());
     for row in rows {
         let issue_id = wire::text(row, "key")?;
         validate_issue_id(&issue_id)?;
         let subtask_fields = wire::object(row, "fields")?;
         let status = wire::object(subtask_fields, "status")?;
         let category = wire::object(status, "statusCategory")?;
-        match wire::text(category, "key")?.as_str() {
-            "done" => resolved += 1,
-            "new" | "indeterminate" => {}
+        let done = match wire::text(category, "key")?.as_str() {
+            "done" => true,
+            "new" | "indeterminate" => false,
             _ => return Err(wire::rejected("subtasks.status.statusCategory.key")),
-        }
+        };
+        resolved += u32::from(done);
+        linked.push(TrackerLinkedIssue {
+            issue_id,
+            summary: wire::text(subtask_fields, "summary")?,
+            link_type: JIRA_SUBTASK_RELATION.to_owned(),
+            state: optional_tracker_field(subtask_fields, "status")?,
+            resolved_at_millis: None,
+        });
     }
-    Ok((Some(TrackerSubtaskProgress { resolved, total: rows.len() as u32 }), false))
+    let progress = Some(TrackerSubtaskProgress { resolved, total: rows.len() as u32 });
+    Ok((linked, progress, false))
 }
 
 fn optional_timestamp(fields: &Value, name: &str) -> Result<Option<i64>> {

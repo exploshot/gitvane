@@ -415,9 +415,10 @@ pub use issue_ranges::{
     linkify_issue_references,
 };
 pub use issues::{
-    IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget,
-    IssueView, IssuesAction, IssuesBody, IssuesModel, ParentLink, assignee_label, failure_detail,
-    hover_key, is_parent_for_relation, is_subtask_of_relation, parent_link, source_name,
+    CommentOrder, IssueEntry, IssueFilter, IssueFiltersSnapshot, IssueOrigin, IssueRow, IssueSort,
+    IssueStateFilter, IssueTarget, IssueView, IssuesAction, IssuesBody, IssuesModel, ParentLink,
+    assignee_label, failure_detail, hover_key, is_parent_for_relation, is_subtask_of_relation,
+    parent_link, source_name,
 };
 pub use lane_geometry::{
     Dimming, DisplayRail, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, lane_color,

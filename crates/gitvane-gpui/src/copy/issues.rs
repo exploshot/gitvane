@@ -28,6 +28,7 @@ pub const ISSUE_LINK: &str = "Link";
 pub const ISSUE_NO_STATE: &str = "state unavailable";
 pub const ISSUE_NO_UPDATED: &str = "\u{2014}";
 pub const ISSUE_UNASSIGNED: &str = "unassigned";
+pub const ISSUE_COMMENT_NO_AUTHOR: &str = "no author";
 
 pub const ISSUES_SCOPE_OPEN: &str = "All open";
 pub const ISSUES_SCOPE_ASSIGNED: &str = "Assigned to me";
@@ -166,6 +167,10 @@ pub fn issue_comment_line(author: Option<&str>, body: &str) -> String {
 
 pub fn issue_linked_line(link_type: &str, id: &str, summary: &str) -> String {
     format!("{link_type} {id}{}{summary}", super::DETAIL_SEPARATOR)
+}
+
+pub fn issue_linked_item(id: &str, summary: &str) -> String {
+    format!("{id}{}{summary}", super::DETAIL_SEPARATOR)
 }
 
 pub fn provider_card_checks(

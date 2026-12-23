@@ -15,9 +15,35 @@ fn line_bounds(text: &str, at: usize) -> (usize, usize) {
     (start, end)
 }
 
+fn backtick_run_open(before: &str) -> bool {
+    let mut open_len: Option<usize> = None;
+    let mut chars = before.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '`' {
+            continue;
+        }
+        let mut run_len = 1;
+        while chars.peek() == Some(&'`') {
+            chars.next();
+            run_len += 1;
+        }
+        open_len = match open_len {
+            Some(len) if len == run_len => None,
+            Some(len) => Some(len),
+            None => Some(run_len),
+        };
+    }
+    open_len.is_some()
+}
+
 fn inside_inline_code(text: &str, at: usize) -> bool {
     let (start, _) = line_bounds(text, at);
-    text.get(start..at).is_some_and(|before| before.matches('`').count() % 2 == 1)
+    text.get(start..at).is_some_and(backtick_run_open)
+}
+
+fn inside_inline_math(text: &str, at: usize) -> bool {
+    let (start, _) = line_bounds(text, at);
+    text.get(start..at).is_some_and(|before| before.matches('$').count() % 2 == 1)
 }
 
 fn inside_fenced_block(text: &str, at: usize) -> bool {
@@ -29,25 +55,43 @@ fn inside_fenced_block(text: &str, at: usize) -> bool {
         .is_some_and(|before| before.lines().filter(|line| is_fence(line)).count() % 2 == 1)
 }
 
+fn inside_indented_code_block(text: &str, at: usize) -> bool {
+    let (start, _) = line_bounds(text, at);
+    text.get(start..at).is_some_and(|before| before.starts_with("    ") || before.starts_with('\t'))
+}
+
 fn inside_existing_link(text: &str, range: &Range<usize>) -> bool {
     let (start, end) = line_bounds(text, range.start);
     let Some(before) = text.get(start..range.start) else { return false };
     let Some(after) = text.get(range.end..end) else { return false };
-    before.matches('[').count() > before.matches(']').count() && after.trim_start().starts_with(']')
+    if before.matches('[').count() <= before.matches(']').count() {
+        return false;
+    }
+    match after.find([']', '[']) {
+        Some(index) => after.as_bytes()[index] == b']',
+        None => false,
+    }
 }
 
 fn inside_url(text: &str, at: usize) -> bool {
     let (start, _) = line_bounds(text, at);
     let Some(before) = text.get(start..at) else { return false };
-    let token = before
-        .rfind(|c: char| c.is_whitespace() || c == '(' || c == '<')
-        .map_or(before, |boundary| &before[boundary + 1..]);
-    token.starts_with("http://") || token.starts_with("https://")
+    let token = match before.rfind(|c: char| c.is_whitespace() || c == '(' || c == '<') {
+        Some(boundary) => {
+            let mut rest = before[boundary..].chars();
+            rest.next();
+            rest.as_str()
+        }
+        None => before,
+    };
+    token.starts_with("http://") || token.starts_with("https://") || token.starts_with("www.")
 }
 
 fn is_protected(text: &str, range: &Range<usize>) -> bool {
     inside_inline_code(text, range.start)
+        || inside_inline_math(text, range.start)
         || inside_fenced_block(text, range.start)
+        || inside_indented_code_block(text, range.start)
         || inside_existing_link(text, range)
         || inside_url(text, range.start)
 }

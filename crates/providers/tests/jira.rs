@@ -272,9 +272,16 @@ fn cloud_v3_issue_parses_adf_fields_and_comment() {
     assert_eq!(preview.created_at_millis, Some(1_791_871_200_000));
     assert_eq!(preview.updated_at_millis, Some(1_791_876_600_000));
     assert_eq!(preview.due_date_millis, Some(1_792_454_400_000));
-    assert_eq!(preview.linked_issues.len(), 1);
+    assert_eq!(preview.linked_issues.len(), 3);
     assert_eq!(preview.linked_issues[0].issue_id, "PROJ-124");
     assert_eq!(preview.linked_issues[0].link_type, "blocks");
+    let subtasks: Vec<_> = preview
+        .linked_issues
+        .iter()
+        .filter(|link| link.link_type == "parent for")
+        .map(|link| link.issue_id.as_str())
+        .collect();
+    assert_eq!(subtasks, ["PROJ-125", "PROJ-126"]);
     let progress = preview.subtask_progress.expect("subtask progress");
     assert_eq!((progress.resolved, progress.total), (1, 2));
     let details = preview.details.expect("details");

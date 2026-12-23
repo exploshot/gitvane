@@ -67,7 +67,7 @@ fn going_back_restores_the_previous_issue_and_its_scroll_offset() {
     model.select(0);
     let origin = model.selected().cloned().expect("an issue is selected");
     let offset = point(px(0.0), px(-240.0));
-    model.push_trail(offset);
+    model.push_trail_entry(origin.clone(), offset);
     model.navigate_to(1);
     assert_ne!(model.selected().cloned(), Some(origin.clone()));
     let (restored_target, restored_offset) = model.pop_trail().expect("a trail entry exists");
@@ -156,4 +156,33 @@ fn a_trail_entry_pushed_from_the_async_lookup_path_is_still_reachable_on_back() 
     let (restored_target, restored_offset) = model.pop_trail().expect("a trail entry exists");
     assert_eq!(restored_target, origin);
     assert_eq!(restored_offset, offset);
+}
+
+#[test]
+fn a_no_break_space_before_a_key_does_not_panic_and_still_links() {
+    let prefixes = vec!["PROJ".to_owned()];
+    let binding = ReferenceBinding { prefixes: &prefixes, provider_path: None };
+    let text = "see\u{a0}PROJ-1 today";
+    let linked = linkify_issue_references(text, binding);
+    assert_eq!(linked, format!("see\u{a0}[PROJ-1]({GITVANE_ISSUE_LINK_SCHEME}PROJ-1) today"));
+}
+
+#[test]
+fn restoring_filters_undoes_a_relaxed_search_and_source() {
+    let mut model = loaded();
+    model.set_draft("needle".to_owned());
+    let snapshot = model.filters_snapshot();
+    model.set_draft(String::new());
+    model.restore_filters(snapshot);
+    assert_eq!(model.draft(), "needle");
+}
+
+#[test]
+fn requesting_a_key_before_an_async_lookup_keeps_the_result_claimable() {
+    let mut model = loaded();
+    model.request("PROJ-9");
+    assert!(model.requested("PROJ-9"));
+    assert!(!model.requested("PROJ-2"));
+    assert_eq!(model.clear_request(), Some("PROJ-9".to_owned()));
+    assert!(!model.requested("PROJ-9"));
 }

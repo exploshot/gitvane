@@ -7,11 +7,11 @@ use std::{
 
 use gpui::{
     AnyElement, App, Axis, Bounds, DefiniteLength, Div, Element, ElementId, FontStyle, FontWeight,
-    GlobalElementId, HighlightStyle, Hsla, Image, ImageFormat, ImageSource, InspectorElementId,
+    GlobalElementId, HighlightStyle, Hsla, Image, ImageSource, InspectorElementId,
     InteractiveElement as _, IntoElement, IsZero as _, LayoutId, Overflow, ParentElement, Pixels,
     Point, Refineable as _, Rems, ScrollHandle, SharedString, SharedUri,
     StatefulInteractiveElement, StyleRefinement, Styled, TextStyleRefinement, WhiteSpace, Window,
-    div, img, prelude::FluentBuilder as _, px, relative, rems,
+    div, prelude::FluentBuilder as _, px, relative, rems,
 };
 use markdown::mdast;
 

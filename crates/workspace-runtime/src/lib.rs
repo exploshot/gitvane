@@ -15,7 +15,7 @@ pub mod agent_stats;
 pub mod agent_tooling;
 pub mod app_data;
 pub mod blocking;
-pub mod bounded_yaml;
+mod bounded_yaml;
 pub mod branch_hygiene;
 pub mod branch_integration;
 pub mod branch_review;

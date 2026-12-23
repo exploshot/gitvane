@@ -5,9 +5,20 @@ use shared_types::companion::{
     CompanionCapability, CompanionReply, CompanionReviewSummary, MAX_DEVICE_ADDRESSES,
     MAX_PAIRING_ADDRESSES, bounded_host_addresses, pairing_addresses,
 };
+use shared_types::text_safety::revealed;
 
 fn addresses(list: &[&str]) -> Vec<SocketAddr> {
     list.iter().map(|address| address.parse().unwrap()).collect()
+}
+
+#[test]
+fn hidden_characters_are_shown_and_emoji_stay_whole() {
+    let shown = |text: &str| revealed(text, 200, |_| false).0;
+    let emoji = "\u{2764}\u{fe0f} \u{1f469}\u{200d}\u{1f4bb} \u{1f3f3}\u{fe0f}\u{200d}\u{1f308} 1\u{fe0f}\u{20e3}";
+    assert_eq!(shown(emoji), emoji);
+    assert_eq!(shown("a\u{fe0f}b\u{34f}c"), "a\\u{fe0f}b\\u{34f}c");
+    assert_eq!(shown("x\u{200d}y 1\u{fe0f}"), "x\\u{200d}y 1\\u{fe0f}");
+    assert_eq!(shown("\u{2764}\u{fe0f}\u{fe0f}"), "\u{2764}\u{fe0f}\\u{fe0f}");
 }
 
 #[test]

@@ -16,7 +16,7 @@ use crate::text_safety::bounded_line;
 use crate::{DiffFileStatus, PrReviewDecision};
 
 pub const COMPANION_ALPN: &[u8] = b"gitvane/rpc/0";
-pub const MAX_COMPANION_REQUEST_BYTES: usize = 4 * 1024;
+pub const MAX_COMPANION_REQUEST_BYTES: usize = 16 * 1024;
 pub const MAX_COMPANION_REPLY_BYTES: usize = 512 * 1024;
 pub const COMPANION_FRAME_LENGTH_BYTES: usize = size_of::<u32>();
 pub const COMPANION_CLOSE_REFUSED: u32 = 1;

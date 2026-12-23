@@ -381,7 +381,6 @@ struct Announcement {
 }
 
 struct WatchSlot {
-    _open: OpenRequest,
     watch: RunWatch,
     cancel: Notify,
 }
@@ -689,11 +688,7 @@ impl CompanionClient {
         let frame = encode(&CompanionRequest::WatchRun { run_id })?;
         let answers = Answers::ask(&connection, &self.link.fingerprint, &frame).await?;
         let id = self.next_watch.fetch_add(1, Ordering::Relaxed);
-        let slot = Arc::new(WatchSlot {
-            _open: OpenRequest::new(&self.link),
-            watch: RunWatch { answers },
-            cancel: Notify::new(),
-        });
+        let slot = Arc::new(WatchSlot { watch: RunWatch { answers }, cancel: Notify::new() });
         self.watches.lock().insert(id, slot);
         Ok(id)
     }

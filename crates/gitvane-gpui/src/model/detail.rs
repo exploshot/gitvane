@@ -5,7 +5,8 @@ use std::rc::Rc;
 use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::{
-    CommitNode, DiffFileStats, DiffFileStatus, DiffFileSummary, RepositoryUnavailableReason,
+    CommitNode, DiffFileStats, DiffFileStatus, DiffFileSummary, LfsBlobStatus,
+    RepositoryUnavailableReason,
 };
 
 use super::blame::BlameModel;
@@ -128,6 +129,7 @@ pub enum FileStats {
     Pending,
     Ready(LineCounts),
     Binary,
+    Lfs(LfsBlobStatus),
     Unavailable,
     Absent,
 }
@@ -210,6 +212,9 @@ pub fn stats_by_path(stats: &[DiffFileStats]) -> HashMap<&str, (FileStats, Optio
                 path.as_str(),
                 (FileStats::Unavailable, Some(SharedString::from(reason.clone()))),
             )),
+            DiffFileStats::Lfs { path, status } => {
+                Some((path.as_str(), (FileStats::Lfs(*status), None)))
+            }
             DiffFileStats::Truncated { .. } => None,
         })
         .collect()
@@ -459,7 +464,7 @@ impl DetailModel {
                 additions: sum.additions.saturating_add(counts.additions),
                 deletions: sum.deletions.saturating_add(counts.deletions),
             }),
-            FileStats::Binary => Some(sum),
+            FileStats::Binary | FileStats::Lfs(_) => Some(sum),
             FileStats::Pending | FileStats::Unavailable | FileStats::Absent => None,
         })
     }

@@ -699,6 +699,23 @@ fn unsupported_partial() -> Error {
     Error::Staging { operation: "unsupported_partial", detail: UNSUPPORTED_PARTIAL.to_string() }
 }
 
+fn side_is_lfs_pointer(repo: &Repository, file: &DiffFile<'_>) -> Result<bool, Error> {
+    if !file.exists() || !file.is_valid_id() {
+        return Ok(false);
+    }
+    let odb = repo.odb().map_err(|error| git_err("lfs_partial_odb", error))?;
+    let header = match odb.read_header(file.id()) {
+        Ok(header) => header,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(false),
+        Err(error) => return Err(git_err("lfs_partial_header", error)),
+    };
+    if header.0 > crate::lfs_pointer::LFS_POINTER_MAX_BYTES {
+        return Ok(false);
+    }
+    let blob = repo.find_blob(file.id()).map_err(|error| git_err("lfs_partial_blob", error))?;
+    Ok(crate::lfs_pointer::is_lfs_pointer(blob.content()))
+}
+
 fn apply_selection(
     repo_path: &str,
     selection: &HunkSelection,
@@ -722,6 +739,8 @@ fn apply_selection(
         || !matches!(delta.old_file().mode(), FileMode::Blob | FileMode::BlobExecutable)
         || delta.old_file().is_binary()
         || delta.new_file().is_binary()
+        || side_is_lfs_pointer(&repo, &delta.old_file())?
+        || side_is_lfs_pointer(&repo, &delta.new_file())?
     {
         return Err(unsupported_partial());
     }

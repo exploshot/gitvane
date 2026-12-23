@@ -12,7 +12,7 @@ use shared_types::provider::ProviderThreadAnchor;
 use shared_types::{
     DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffHunk, DiffLine,
     DiffLineOrigin, DiffSide, DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
-    UassetSummaryRead,
+    LfsBlobStatus, UassetSummaryRead,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -226,6 +226,8 @@ pub enum ImageNotice {
     Unsupported { bytes: u64 },
     Unreadable { bytes: u64 },
     Unavailable,
+    LfsNotDownloaded { bytes: u64 },
+    LfsDamaged { bytes: u64 },
 }
 
 impl ImageNotice {
@@ -233,15 +235,19 @@ impl ImageNotice {
         match self {
             Self::TooLarge { .. } => copy::IMAGE_TOO_LARGE,
             Self::Unsupported { .. } => copy::IMAGE_UNSUPPORTED,
+            Self::LfsNotDownloaded { .. } => copy::IMAGE_LFS_NOT_DOWNLOADED,
+            Self::LfsDamaged { .. } => copy::IMAGE_LFS_DAMAGED,
             Self::Loading | Self::Unreadable { .. } | Self::Unavailable => copy::IMAGE_ABSENT,
         }
     }
 
     pub fn bytes(self) -> Option<u64> {
         match self {
-            Self::TooLarge { bytes } | Self::Unsupported { bytes } | Self::Unreadable { bytes } => {
-                Some(bytes)
-            }
+            Self::TooLarge { bytes }
+            | Self::Unsupported { bytes }
+            | Self::Unreadable { bytes }
+            | Self::LfsNotDownloaded { bytes }
+            | Self::LfsDamaged { bytes } => Some(bytes),
             Self::Loading | Self::Unavailable => None,
         }
     }
@@ -390,6 +396,10 @@ pub fn image_preview(read: ImageBlobRead, drawing: bool, renderer: SvgRenderer) 
         ImageBlobRead::TooLarge { size } => notice(ImageNotice::TooLarge { bytes: size }),
         ImageBlobRead::Unsupported { size } => notice(ImageNotice::Unsupported { bytes: size }),
         ImageBlobRead::Unavailable => notice(ImageNotice::Unavailable),
+        ImageBlobRead::LfsNotDownloaded { size } => {
+            notice(ImageNotice::LfsNotDownloaded { bytes: size })
+        }
+        ImageBlobRead::LfsDamaged { size } => notice(ImageNotice::LfsDamaged { bytes: size }),
     }
 }
 
@@ -401,6 +411,8 @@ pub fn uasset_notice_line(notice: &UassetSummaryRead) -> &'static str {
         UassetSummaryRead::Cooked => copy::UASSET_COOKED,
         UassetSummaryRead::Malformed => copy::UASSET_MALFORMED,
         UassetSummaryRead::TooLarge { .. } => copy::UASSET_TOO_LARGE,
+        UassetSummaryRead::LfsNotDownloaded { .. } => copy::UASSET_LFS_NOT_DOWNLOADED,
+        UassetSummaryRead::LfsDamaged { .. } => copy::UASSET_LFS_DAMAGED,
         UassetSummaryRead::Ready { .. } | UassetSummaryRead::Unavailable => copy::UASSET_ABSENT,
     }
 }
@@ -518,9 +530,16 @@ fn file_entry(file: &DiffFile) -> FileEntry {
     }
 }
 
+fn lfs_status(file: &DiffFile) -> Option<LfsBlobStatus> {
+    [&file.new_blob, &file.old_blob].into_iter().flatten().find_map(|blob| blob.lfs)
+}
+
 fn file_stats(file: &DiffFile) -> FileStats {
     if file.binary {
-        return FileStats::Binary;
+        return match lfs_status(file) {
+            Some(status) => FileStats::Lfs(status),
+            None => FileStats::Binary,
+        };
     }
     let count = |origin: DiffLineOrigin| {
         let lines = file.hunks.iter().flat_map(|hunk| &hunk.lines);
@@ -545,15 +564,19 @@ pub fn is_uasset_path(path: &str) -> bool {
         .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case(UASSET_EXTENSION))
 }
 
+fn is_lfs_tracked(file: &DiffFile) -> bool {
+    [&file.old_blob, &file.new_blob].into_iter().flatten().any(|blob| blob.lfs.is_some())
+}
+
 fn previewable_matching(file: &DiffFile, is_match: fn(&str) -> bool) -> bool {
     let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
-    (file.binary || (moved && file.hunks.is_empty()))
+    (file.binary || is_lfs_tracked(file) || (moved && file.hunks.is_empty()))
         && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_match(path))
 }
 
 fn previewable(file: &DiffFile) -> bool {
     let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
-    let opaque = file.binary || (moved && file.hunks.is_empty());
+    let opaque = file.binary || is_lfs_tracked(file) || (moved && file.hunks.is_empty());
     named(file, git_engine::is_drawing_path) || (opaque && named(file, git_engine::is_image_path))
 }
 

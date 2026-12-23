@@ -1,6 +1,7 @@
 use super::{render_table, sanitize};
 use shared_types::{
-    DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffLine, DiffLineOrigin,
+    DiffBlob, DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffLine, DiffLineOrigin,
+    LfsBlobStatus,
 };
 use workspace_runtime::hunk_id::HunkEntry;
 
@@ -14,6 +15,11 @@ const SCORE_WIDTH: usize = 3;
 const UNKNOWN_PATH: &str = "(unknown)";
 const HUNKS_TITLE: &str = "Hunks";
 const HUNKS_HEADERS: [&str; 2] = ["ID", "HEADER"];
+const LFS_ON_COMPUTER: &str = "on this computer";
+const LFS_NOT_DOWNLOADED: &str = "not downloaded";
+const LFS_DAMAGED: &str = "damaged";
+const LFS_SIZE_UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+const LFS_SIZE_STEP: f64 = 1024.0;
 
 pub fn hunks(entries: &[HunkEntry]) -> String {
     if entries.is_empty() {
@@ -26,21 +32,56 @@ pub fn hunks(entries: &[HunkEntry]) -> String {
     render_table(HUNKS_TITLE, HUNKS_HEADERS, rows)
 }
 
-pub fn patch(files: &[DiffFile]) -> String {
+pub fn patch(files: &[DiffFile], lfs_notice: bool) -> String {
     if files.is_empty() {
         return NO_DIFFERENCES.to_owned();
     }
     let mut output = String::new();
     for file in files {
-        output.push_str(&render_file(file));
+        output.push_str(&render_file(file, lfs_notice));
     }
     output
 }
 
-fn render_file(file: &DiffFile) -> String {
+fn lfs_size(bytes: u64) -> String {
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= LFS_SIZE_STEP && unit < LFS_SIZE_UNITS.len() - 1 {
+        value /= LFS_SIZE_STEP;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} {}", LFS_SIZE_UNITS[0])
+    } else {
+        format!("{value:.0} {}", LFS_SIZE_UNITS[unit])
+    }
+}
+
+fn lfs_blob_status(blob: &Option<DiffBlob>) -> Option<&LfsBlobStatus> {
+    blob.as_ref()?.lfs.as_ref()
+}
+
+fn lfs_notice_line(file: &DiffFile) -> Option<String> {
+    let status = lfs_blob_status(&file.new_blob).or_else(|| lfs_blob_status(&file.old_blob))?;
+    let (size, state) = match status {
+        LfsBlobStatus::Found { size } => (*size, LFS_ON_COMPUTER),
+        LfsBlobStatus::NotDownloaded { size } => (*size, LFS_NOT_DOWNLOADED),
+        LfsBlobStatus::Damaged { size } => (*size, LFS_DAMAGED),
+    };
+    Some(format!("Git LFS file, {}, {state}\n", lfs_size(size)))
+}
+
+fn render_file(file: &DiffFile, lfs_notice: bool) -> String {
     let old_name = display_path(&file.old_path, &file.new_path);
     let new_name = display_path(&file.new_path, &file.old_path);
     let mut output = format!("diff --git {OLD_PREFIX}{old_name} {NEW_PREFIX}{new_name}\n");
+    if lfs_notice
+        && file.binary
+        && let Some(notice) = lfs_notice_line(file)
+    {
+        output.push_str(&notice);
+        return output;
+    }
     if file.binary {
         output.push_str(BINARY_NOTICE);
         return output;
@@ -125,7 +166,9 @@ pub fn stats(entries: &[DiffFileStats]) -> String {
             DiffFileStats::Ready { path, additions, deletions, binary, old_bytes, new_bytes } => {
                 Some((sanitize(path), *additions, *deletions, *binary, *old_bytes, *new_bytes))
             }
-            DiffFileStats::Unavailable { .. } | DiffFileStats::Truncated { .. } => None,
+            DiffFileStats::Unavailable { .. }
+            | DiffFileStats::Truncated { .. }
+            | DiffFileStats::Lfs { .. } => None,
         })
         .collect();
     let path_width = ready.iter().fold(0, |width, (path, ..)| width.max(path.len()));
@@ -177,8 +220,20 @@ pub fn stats(entries: &[DiffFileStats]) -> String {
             DiffFileStats::Truncated { shown, total } => {
                 output.push_str(&format!(" Showing {shown} of {total} changed files\n"));
             }
+            DiffFileStats::Lfs { path, status } => {
+                output.push_str(&format!(" {} | {}\n", sanitize(path), lfs_stat_line(status)));
+            }
             DiffFileStats::Ready { .. } => {}
         }
     }
     output
+}
+
+fn lfs_stat_line(status: &LfsBlobStatus) -> String {
+    let (size, state) = match status {
+        LfsBlobStatus::Found { size } => (*size, LFS_ON_COMPUTER),
+        LfsBlobStatus::NotDownloaded { size } => (*size, LFS_NOT_DOWNLOADED),
+        LfsBlobStatus::Damaged { size } => (*size, LFS_DAMAGED),
+    };
+    format!("Git LFS, {}, {state}", lfs_size(size))
 }

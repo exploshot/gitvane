@@ -190,6 +190,7 @@ pub fn checked_review_file_diff(
             working: None,
             oid: Some(delta.old_file().id().to_string()),
             bytes: delta.old_file().size(),
+            lfs: None,
         });
     }
     if projected.status != shared_types::DiffFileStatus::Deleted {
@@ -197,8 +198,12 @@ pub fn checked_review_file_diff(
             working: None,
             oid: Some(delta.new_file().id().to_string()),
             bytes: delta.new_file().size(),
+            lfs: None,
         });
     }
+    let mut projected_files = [projected];
+    crate::diff::augment_lfs_metadata(&repository, &mut projected_files)?;
+    let [projected] = projected_files;
     checkpoint()?;
     Ok(Some(projected))
 }

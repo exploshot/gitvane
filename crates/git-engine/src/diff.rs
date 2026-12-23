@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use git2::{
@@ -335,6 +335,10 @@ fn selectable_diff(
         } else if snapshot != crate::staging::snapshot(repo)? {
             return Err(crate::staging::selection_error());
         }
+        augment_lfs_metadata(repo, &mut files)?;
+        if !staged {
+            drop_unchanged_lfs_files(repo, &mut files)?;
+        }
         Ok(files)
     })
 }
@@ -504,6 +508,7 @@ fn tree_diff_files(
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
+        augment_lfs_metadata(repo, &mut files)?;
         Ok(files)
     })
 }
@@ -559,6 +564,8 @@ fn workdir_diff_files(
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
+        augment_lfs_metadata(repo, &mut files)?;
+        drop_unchanged_lfs_files(repo, &mut files)?;
         Ok(files)
     })
 }
@@ -692,6 +699,8 @@ pub fn get_worktree_wip_diff_with_progress(
         progress(first_pass_units + completed, total_units)?;
     }
     checkpoint()?;
+    augment_lfs_metadata(&repo, &mut retained)?;
+    drop_unchanged_lfs_files(&repo, &mut retained)?;
     Ok(retained)
 }
 
@@ -778,27 +787,55 @@ pub fn list_diff_files_filtered_with_progress(
             detail: "Diff file count exceeds progress range".to_owned(),
         })?;
         progress(0, total)?;
-        diff.deltas()
-            .enumerate()
-            .map(|(index, delta)| {
-                checkpoint()?;
-                let summary = DiffFileSummary {
+        let mut summaries = Vec::new();
+        for (index, delta) in diff.deltas().enumerate() {
+            checkpoint()?;
+            if !unchanged_lfs_summary(repo, target, &delta)? {
+                summaries.push(DiffFileSummary {
                     old_path: delta.old_file().path_bytes().map(crate::path_identity::encode),
                     new_path: delta.new_file().path_bytes().map(crate::path_identity::encode),
                     status: file_status(delta.status()),
                     similarity: similarity_score(&delta)?,
                     identity: summary_identity(repo, target, &delta)?,
-                };
-                progress(
-                    u32::try_from(index + 1).map_err(|_| Error::Diff {
-                        detail: "Diff file count exceeds progress range".to_owned(),
-                    })?,
-                    total,
-                )?;
-                Ok(summary)
-            })
-            .collect()
+                });
+            }
+            progress(
+                u32::try_from(index + 1).map_err(|_| Error::Diff {
+                    detail: "Diff file count exceeds progress range".to_owned(),
+                })?,
+                total,
+            )?;
+        }
+        Ok(summaries)
     })
+}
+
+fn unchanged_lfs_summary(
+    repo: &Repository,
+    target: &DiffTarget,
+    delta: &DiffDelta<'_>,
+) -> Result<bool, Error> {
+    if !matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. })
+        || delta.status() != Delta::Modified
+    {
+        return Ok(false);
+    }
+    let Some(path) = delta.new_file().path_bytes().map(crate::path_identity::encode) else {
+        return Ok(false);
+    };
+    let odb = repo.odb().map_err(|error| git_err("lfs_summary_odb", error))?;
+    let Some(pointer) = crate::lfs_pointer::committed_pointer(&odb, delta.old_file().id())? else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        crate::working_file::working_file_matches_lfs_pointer(
+            repo,
+            &path,
+            pointer.size,
+            &pointer.oid
+        )?,
+        crate::working_file::WorkingFileAgainstPointer::Matches
+    ))
 }
 
 fn similarity_score(delta: &DiffDelta<'_>) -> Result<Option<u8>, Error> {
@@ -1122,6 +1159,10 @@ fn get_diff_path_validated(
         }
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, target, None, selected, None)?;
+        augment_lfs_metadata(repo, &mut files)?;
+        if matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. }) {
+            drop_unchanged_lfs_files(repo, &mut files)?;
+        }
         Ok(files)
     })
 }
@@ -1443,9 +1484,220 @@ fn attach_working_blobs(
             ),
             oid,
             bytes: size,
+            lfs: None,
         });
     }
     Ok(())
+}
+
+pub(crate) fn augment_lfs_metadata(repo: &Repository, files: &mut [DiffFile]) -> Result<(), Error> {
+    let root = crate::working_file::working_root(repo).ok();
+    for file in files.iter_mut() {
+        let mut tracked = false;
+        for blob in [&mut file.old_blob, &mut file.new_blob].into_iter().flatten() {
+            blob.lfs = lfs_blob_status(repo, blob)?;
+            tracked |= blob.lfs.is_some();
+        }
+        if !tracked {
+            continue;
+        }
+        file.binary = true;
+        if let Some(root) = root.as_deref() {
+            rewrite_lfs_text_hunks_for(repo, root, file)?;
+        }
+    }
+    Ok(())
+}
+
+const LFS_TEXT_PATCH_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+fn lfs_text_eligible(file: &DiffFile) -> bool {
+    let tracked =
+        [&file.old_blob, &file.new_blob].into_iter().flatten().any(|blob| blob.lfs.is_some());
+    if !tracked {
+        return false;
+    }
+    let Some(path) = file.new_path.as_deref().or(file.old_path.as_deref()) else {
+        return false;
+    };
+    let bytes = path.as_bytes();
+    !crate::image_blob::is_image_path(bytes)
+        && !crate::image_blob::is_drawing_path(bytes)
+        && !crate::uasset::is_uasset_path(path)
+}
+
+fn lfs_text_content(
+    repo: &Repository,
+    root: &Path,
+    blob: &DiffBlob,
+    path: &str,
+) -> Result<Option<Vec<u8>>, Error> {
+    if blob.working.is_some() {
+        return Ok(
+            match crate::working_file::inspect_working_blob_at(
+                root,
+                path,
+                LFS_TEXT_PATCH_MAX_BYTES,
+            )? {
+                crate::working_file::WorkingImageInspection::Ready(inspection) => {
+                    Some(inspection.bytes)
+                }
+                _ => None,
+            },
+        );
+    }
+    if !matches!(blob.lfs, Some(shared_types::LfsBlobStatus::Found { .. })) {
+        return Ok(None);
+    }
+    let Some(oid) = &blob.oid else { return Ok(None) };
+    let oid = validated_oid(oid)?;
+    let found = repo.find_blob(oid).map_err(|error| git_err("lfs_text_blob", error))?;
+    match crate::lfs_pointer::resolve_pointer_content(
+        repo,
+        found.content(),
+        LFS_TEXT_PATCH_MAX_BYTES,
+    )? {
+        crate::lfs_pointer::PointerContent::Found { bytes, .. } => Ok(Some(bytes)),
+        _ => Ok(None),
+    }
+}
+
+fn rewrite_lfs_text_hunks_for(
+    repo: &Repository,
+    root: &Path,
+    file: &mut DiffFile,
+) -> Result<(), Error> {
+    if !lfs_text_eligible(file) {
+        return Ok(());
+    }
+    let old_bytes = match (&file.old_blob, file.old_path.clone()) {
+        (Some(blob), Some(path)) => match lfs_text_content(repo, root, blob, &path)? {
+            Some(bytes) => bytes,
+            None => return Ok(()),
+        },
+        _ => Vec::new(),
+    };
+    let new_bytes = match (&file.new_blob, file.new_path.clone()) {
+        (Some(blob), Some(path)) => match lfs_text_content(repo, root, blob, &path)? {
+            Some(bytes) => bytes,
+            None => return Ok(()),
+        },
+        _ => Vec::new(),
+    };
+    apply_lfs_text_patch(file, &old_bytes, &new_bytes)
+}
+
+fn apply_lfs_text_patch(
+    file: &mut DiffFile,
+    old_bytes: &[u8],
+    new_bytes: &[u8],
+) -> Result<(), Error> {
+    let old_path = file.old_path.as_deref().map(Path::new);
+    let new_path = file.new_path.as_deref().map(Path::new);
+    let mut options = DiffOptions::new();
+    let patch =
+        git2::Patch::from_buffers(old_bytes, old_path, new_bytes, new_path, Some(&mut options))
+            .map_err(|error| git_err("lfs_text_patch", error))?;
+    let delta = patch.delta();
+    if delta.old_file().is_binary() || delta.new_file().is_binary() {
+        return Ok(());
+    }
+    let mut hunks = Vec::with_capacity(patch.num_hunks());
+    for hunk_index in 0..patch.num_hunks() {
+        let (hunk, line_count) =
+            patch.hunk(hunk_index).map_err(|error| git_err("lfs_text_hunk", error))?;
+        let mut lines = Vec::with_capacity(line_count);
+        for line_index in 0..line_count {
+            let line = patch
+                .line_in_hunk(hunk_index, line_index)
+                .map_err(|error| git_err("lfs_text_line", error))?;
+            if let Some(origin) = line_origin(line.origin()) {
+                lines.push(DiffLine {
+                    origin,
+                    old_lineno: line.old_lineno(),
+                    new_lineno: line.new_lineno(),
+                    content: String::from_utf8_lossy(line.content()).into_owned(),
+                    raw_content: line.content().to_vec(),
+                });
+            }
+        }
+        hunks.push(DiffHunk {
+            selection: None,
+            header: String::from_utf8_lossy(hunk.header()).into_owned(),
+            old_start: hunk.old_start(),
+            old_lines: hunk.old_lines(),
+            new_start: hunk.new_start(),
+            new_lines: hunk.new_lines(),
+            lines,
+        });
+    }
+    file.hunks = hunks;
+    file.binary = false;
+    Ok(())
+}
+
+fn committed_lfs_pointer(
+    repo: &Repository,
+    blob: &DiffBlob,
+) -> Result<Option<crate::lfs_pointer::LfsPointer>, Error> {
+    if blob.working.is_some() {
+        return Ok(None);
+    }
+    let Some(oid) = &blob.oid else { return Ok(None) };
+    let oid = validated_oid(oid)?;
+    let odb = repo.odb().map_err(|error| git_err("lfs_status_odb", error))?;
+    crate::lfs_pointer::committed_pointer(&odb, oid)
+}
+
+fn lfs_blob_status(
+    repo: &Repository,
+    blob: &DiffBlob,
+) -> Result<Option<shared_types::LfsBlobStatus>, Error> {
+    let Some(pointer) = committed_lfs_pointer(repo, blob)? else { return Ok(None) };
+    Ok(Some(match crate::lfs_pointer::probe_lfs_object(repo, &pointer)? {
+        crate::lfs_pointer::LfsObjectProbe::Present => {
+            shared_types::LfsBlobStatus::Found { size: pointer.size }
+        }
+        crate::lfs_pointer::LfsObjectProbe::Missing => {
+            shared_types::LfsBlobStatus::NotDownloaded { size: pointer.size }
+        }
+        crate::lfs_pointer::LfsObjectProbe::Damaged => {
+            shared_types::LfsBlobStatus::Damaged { size: pointer.size }
+        }
+    }))
+}
+
+fn drop_unchanged_lfs_files(repo: &Repository, files: &mut Vec<DiffFile>) -> Result<(), Error> {
+    let mut index = 0;
+    while index < files.len() {
+        if unchanged_lfs_file(repo, &files[index])? {
+            files.remove(index);
+        } else {
+            index += 1;
+        }
+    }
+    Ok(())
+}
+
+fn unchanged_lfs_file(repo: &Repository, file: &DiffFile) -> Result<bool, Error> {
+    if file.status != DiffFileStatus::Modified {
+        return Ok(false);
+    }
+    let (Some(old_blob), Some(path)) = (&file.old_blob, &file.new_path) else {
+        return Ok(false);
+    };
+    let Some(pointer) = committed_lfs_pointer(repo, old_blob)? else { return Ok(false) };
+    match crate::working_file::working_file_matches_lfs_pointer(
+        repo,
+        path,
+        pointer.size,
+        &pointer.oid,
+    )? {
+        crate::working_file::WorkingFileAgainstPointer::Matches => Ok(true),
+        crate::working_file::WorkingFileAgainstPointer::Absent
+        | crate::working_file::WorkingFileAgainstPointer::SizeMismatch
+        | crate::working_file::WorkingFileAgainstPointer::ContentMismatch => Ok(false),
+    }
 }
 
 pub(crate) fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {
@@ -1484,11 +1736,13 @@ impl DiffAccumulator {
                 working: None,
                 oid: (!delta.old_file().id().is_zero()).then(|| delta.old_file().id().to_string()),
                 bytes: delta.old_file().size(),
+                lfs: None,
             }),
             new_blob: (status != DiffFileStatus::Deleted).then(|| DiffBlob {
                 working: None,
                 oid: (!delta.new_file().id().is_zero()).then(|| delta.new_file().id().to_string()),
                 bytes: delta.new_file().size(),
+                lfs: None,
             }),
             encoding: None,
             hunks: Vec::new(),

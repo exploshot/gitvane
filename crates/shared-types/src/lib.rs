@@ -652,6 +652,10 @@ pub enum DiffFileStats {
         path: String,
         reason: String,
     },
+    Lfs {
+        path: String,
+        status: LfsBlobStatus,
+    },
     Truncated {
         shown: u32,
         total: u32,
@@ -700,6 +704,8 @@ pub struct DiffBlob {
     pub working: Option<WorkingBlob>,
     pub oid: Option<String>,
     pub bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lfs: Option<LfsBlobStatus>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -718,6 +724,12 @@ pub enum ImageBlobRead {
         size: u64,
     },
     Unavailable,
+    LfsNotDownloaded {
+        size: u64,
+    },
+    LfsDamaged {
+        size: u64,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -731,6 +743,16 @@ pub enum UassetSummaryRead {
     Cooked,
     Malformed,
     Unavailable,
+    LfsNotDownloaded { size: u64 },
+    LfsDamaged { size: u64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum LfsBlobStatus {
+    Found { size: u64 },
+    NotDownloaded { size: u64 },
+    Damaged { size: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

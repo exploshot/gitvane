@@ -48,6 +48,9 @@ pub const IMAGE_BEFORE: &str = "Before";
 pub const IMAGE_AFTER: &str = "After";
 pub const IMAGE_TOO_LARGE: &str = "Image too large to preview";
 pub const IMAGE_UNSUPPORTED: &str = "Preview not supported";
+pub const IMAGE_LFS_NOT_DOWNLOADED: &str =
+    "This file is stored with Git LFS and has not been downloaded yet";
+pub const IMAGE_LFS_DAMAGED: &str = "This Git LFS object is damaged";
 pub const JOB_LOADING_UASSET: &str = "Loading Unreal asset";
 pub const UASSET_LOAD_FAILED: &str = "Could not load the Unreal asset";
 pub const UASSET_ABSENT: &str = "No preview";
@@ -58,6 +61,9 @@ pub const UASSET_COOKED: &str = "Cooked package, not previewed";
 pub const UASSET_MALFORMED: &str = "Could not read this Unreal package";
 pub const UASSET_TOO_LARGE: &str = "Unreal asset too large to preview";
 pub const UASSET_NO_THUMBNAIL: &str = "No thumbnail in this asset";
+pub const UASSET_LFS_NOT_DOWNLOADED: &str =
+    "This file is stored with Git LFS and has not been downloaded yet";
+pub const UASSET_LFS_DAMAGED: &str = "This Git LFS object is damaged";
 pub const UASSET_CLASS: &str = "Class";
 pub const UASSET_ENGINE_VERSION: &str = "Engine version";
 pub const UASSET_IMPORTS_ADDED: &str = "Imports added";

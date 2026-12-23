@@ -145,6 +145,12 @@ fn isolated_environment() -> (tempfile::TempDir, Environment) {
     (temp, environment)
 }
 
+fn isolated_global_config(root: &Path) -> PathBuf {
+    let home = root.join("home");
+    unsafe { git2::opts::set_search_path(git2::ConfigLevel::Global, home.as_path()).unwrap() };
+    home.join(".gitconfig")
+}
+
 struct NoCredential;
 
 impl RepositoryCredentials for NoCredential {
@@ -1652,7 +1658,7 @@ fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command()
         ),
     );
     let config_file = temp.path().join("effective-config");
-    let global = temp.path().join("global.gitconfig");
+    let global = isolated_global_config(temp.path());
     for key in ["pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes"] {
         for provider in ["", "securitykeyprovider internal\n"] {
             for agent in ["none", "${OP_SOCK}", "%x", "/agent/1password.sock"] {
@@ -1758,7 +1764,7 @@ fn unattended_ssh_refuses_overridden_security_key_filter() {
         ),
     );
     std::fs::write(
-        temp.path().join("global.gitconfig"),
+        isolated_global_config(temp.path()),
         format!(
             "[core]\n sshCommand = \"'{}' -o PubkeyAcceptedKeyTypes=+ssh-rsa\"\n",
             command.display(),

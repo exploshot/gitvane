@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result};
+use shared_types::provider::ProviderMergeMethod;
 use shared_types::text_safety::is_bidi_control;
 
 use crate::{
@@ -66,6 +67,14 @@ impl ChangeRequest {
     pub fn anchors_to(&self, head_oid: &str) -> bool {
         self.head_oid == head_oid
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeStanding {
+    pub change: ChangeRequest,
+    pub labels: Vec<String>,
+    pub reviewers: Vec<String>,
+    pub merge_methods: Option<Vec<ProviderMergeMethod>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1298,6 +1298,21 @@ pub async fn merge_options_on_provider(
     }
 }
 
+pub async fn change_standing_on_provider(
+    state: &ProviderService,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<domain::ChangeStanding, Error> {
+    let (_, current) = core::resolve_current_provider_repository(state, &repository).await?;
+    let connection = state.connection(&current.connection_id).await?;
+    let identity = core::repository_identity(connection.adapter.scope(), &current)?;
+    let mut standing = connection.adapter.change_standing(&identity, number).await?;
+    if !connection.can_review() || !current.can_write {
+        standing.merge_methods = standing.merge_methods.map(|_| Vec::new());
+    }
+    Ok(standing)
+}
+
 pub async fn reviewer_candidates_on_provider(
     state: &ProviderService,
     repository: ProviderRepository,

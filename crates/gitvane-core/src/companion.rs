@@ -18,13 +18,13 @@ use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
 use shared_types::agent_tooling::{ToolCallAnswerer, WaitingToolCall};
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionApproval,
-    CompanionCapability, CompanionDevice, CompanionDeviceInfo, CompanionDiffContent,
-    CompanionDiffLine, CompanionDiffLineKind, CompanionFile, CompanionFileComment,
-    CompanionFileDiff, CompanionOutcome, CompanionReply, CompanionRepository, CompanionRequest,
-    CompanionReview, CompanionReviewComment, CompanionReviewFile, CompanionReviewSummary,
-    CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall, CompanionWorktree,
-    CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS, PairingLink, bounded_host_addresses,
-    pairing_addresses, valid_relay_scheme,
+    CompanionCapability, CompanionChange, CompanionDevice, CompanionDeviceInfo,
+    CompanionDiffContent, CompanionDiffLine, CompanionDiffLineKind, CompanionFile,
+    CompanionFileComment, CompanionFileDiff, CompanionOutcome, CompanionReply, CompanionRepository,
+    CompanionRequest, CompanionReview, CompanionReviewComment, CompanionReviewFile,
+    CompanionReviewSummary, CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall,
+    CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS, PairingLink,
+    bounded_host_addresses, pairing_addresses, valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{ProviderChangedFile, ProviderReviewComment};
@@ -68,6 +68,7 @@ use crate::waiting_tool_calls::{
     HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
 };
 
+mod pull_request;
 mod writing;
 
 use writing::comment_rights;
@@ -1027,6 +1028,20 @@ impl CompanionHost {
                 format!("{}: {instruction:?}", run_id.to_hex())
             }
             CompanionAction::DecideToolCall { call_id, .. } => text(call_id),
+            CompanionAction::PullRequest(write) => {
+                let changed = match &write.change {
+                    CompanionChange::RerunFailed => "rerun failed checks".to_owned(),
+                    CompanionChange::SetDraft { draft: true } => "convert to draft".to_owned(),
+                    CompanionChange::SetDraft { draft: false } => "mark ready".to_owned(),
+                    CompanionChange::AddReviewer { login } => format!("request {login:?}"),
+                    CompanionChange::RemoveReviewer { login } => format!("unrequest {login:?}"),
+                    CompanionChange::AddLabel { label } => format!("add label {label:?}"),
+                    CompanionChange::RemoveLabel { label } => format!("remove label {label:?}"),
+                    CompanionChange::Merge { method } => format!("merge {method:?}"),
+                };
+                let repository = self.repository_name(&write.repository)?;
+                text(&format!("{repository} #{} {} {changed}", write.number, write.head))
+            }
             CompanionAction::Review(review) => {
                 let written = match &review.write {
                     CompanionWrite::Reply { .. } => "reply".to_owned(),
@@ -1067,6 +1082,7 @@ impl CompanionHost {
                 self.decide_tool_call(&call_id, &argument_sha256, approve, right, target).await
             }
             CompanionAction::Review(review) => self.write_review(review, right).await,
+            CompanionAction::PullRequest(write) => self.change_pull_request(write, right).await,
         }
     }
 
@@ -1197,6 +1213,15 @@ impl CompanionHost {
             }
             CompanionRequest::ReviewFile { repository, number, head, file, from } => {
                 self.review_file(&repository, number, &head, file, from).await?
+            }
+            CompanionRequest::PullRequest { repository, number } => {
+                self.pull_request_standing(&device, &repository, number).await?
+            }
+            CompanionRequest::JobLog { repository, check } => {
+                self.job_log(&repository, check).await?
+            }
+            CompanionRequest::ReviewerCandidates { repository, query } => {
+                self.reviewer_candidates(&repository, &query).await?
             }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,

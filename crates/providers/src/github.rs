@@ -681,6 +681,20 @@ impl GithubAdapter {
         Ok(self.pull_request_value(repository, number).await?.1)
     }
 
+    pub async fn change_standing(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeStanding> {
+        let (value, change) = self.pull_request_value(repository, number).await?;
+        Ok(ChangeStanding {
+            change,
+            labels: named(&value, "labels", "name")?,
+            reviewers: named(&value, "requested_reviewers", "login")?,
+            merge_methods: None,
+        })
+    }
+
     pub(crate) async fn pull_request_value(
         &self,
         repository: &RepositoryIdentity,
@@ -1723,6 +1737,13 @@ fn parse_merge_receipt(value: &Value) -> Result<()> {
     }
     wire::commit_oid_field(value, "sha")?;
     Ok(())
+}
+
+fn named(value: &Value, field: &str, key: &str) -> Result<Vec<String>> {
+    if value.get(field).is_some_and(Value::is_null) {
+        return Ok(Vec::new());
+    }
+    wire::list(value, field)?.iter().map(|item| wire::text(item, key)).collect()
 }
 
 fn parse_reviewers_removed(value: &Value, removed: &[String]) -> Result<()> {

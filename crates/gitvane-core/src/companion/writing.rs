@@ -202,7 +202,7 @@ async fn refresh_comments(environment: &ProviderEnvironment, key: PullRequestSna
     }
 }
 
-async fn provider_repository(
+pub(super) async fn provider_repository(
     environment: &ProviderEnvironment,
     source: &RepositorySource,
 ) -> Result<ProviderRepository> {

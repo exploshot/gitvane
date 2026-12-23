@@ -1330,6 +1330,39 @@ impl GitlabAdapter {
         })
     }
 
+    pub async fn change_standing(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeStanding> {
+        let mut path = self.repository_path(repository)?;
+        let project = self.client.get(&borrow_path(&path)).await?;
+        let merge_methods = match wire::text(&project, "squash_option")?.as_str() {
+            "never" => vec![ProviderMergeMethod::Merge],
+            "always" => vec![ProviderMergeMethod::Squash],
+            "default_on" | "default_off" => {
+                vec![ProviderMergeMethod::Merge, ProviderMergeMethod::Squash]
+            }
+            _ => return Err(wire::rejected("squash_option")),
+        };
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let current = self.client.get(&borrow_path(&path)).await?;
+        let change = parse_change_request(&current, self.scope().instance(), repository)?;
+        if change.number != number {
+            return Err(wire::rejected("merge request number"));
+        }
+        let reviewers = wire::list(&current, "reviewers")?
+            .iter()
+            .map(|reviewer| wire::text(reviewer, "username"))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(ChangeStanding {
+            change,
+            labels: label_names(&current)?,
+            reviewers,
+            merge_methods: Some(merge_methods),
+        })
+    }
+
     pub async fn job_log(
         &self,
         repository: &RepositoryIdentity,

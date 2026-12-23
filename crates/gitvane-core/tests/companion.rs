@@ -41,16 +41,18 @@ use shared_types::agent_runtime::{
     WorktreeDisposition,
 };
 use shared_types::agent_tooling::{RunToolGrant, ToolCallAnswerer, ToolCallInput};
+use shared_types::check_outcome::CheckOutcome;
 use shared_types::companion::{
-    CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionCapability, CompanionDevice,
-    CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff, CompanionOutcome,
-    CompanionReply, CompanionRequest, CompanionReviewSummary, CompanionReviewWrite,
-    CompanionToolCall, CompanionVerdict, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
+    CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionCapability, CompanionChange,
+    CompanionDevice, CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff,
+    CompanionMergeBlocker, CompanionOutcome, CompanionPullRequestWrite, CompanionReply,
+    CompanionRequest, CompanionReviewSummary, CompanionReviewWrite, CompanionToolCall,
+    CompanionVerdict, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions, ProviderConnectRequest,
-    ProviderDeployment, ProviderKind, ProviderProfile, ProviderRepository, ProviderReviewComment,
-    ProviderTokenKind,
+    ProviderDeployment, ProviderKind, ProviderMergeMethod, ProviderProfile, ProviderRepository,
+    ProviderReviewComment, ProviderTokenKind,
 };
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotDelta, SnapshotMark,
@@ -87,6 +89,8 @@ const LONG_PATH_CHARACTERS: usize = 1_100;
 const LINE_CHARACTERS: usize = 1_000;
 const MANY_COMMENTS: usize = 100;
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const CHECK_RUNS_PATH: &str =
+    "/repositories/42/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/check-runs";
 const PULL_PATH: &str = "/repositories/42/pulls/7";
 const REVIEWS_PATH: &str = "/repositories/42/pulls/7/reviews";
 
@@ -530,6 +534,7 @@ async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_s
 }
 
 struct GitHub {
+    check_conclusion: &'static str,
     store: Arc<SqlStore>,
     phone: Option<String>,
     sent: Mutex<Vec<(Method, String)>>,
@@ -541,6 +546,12 @@ impl HttpTransport for GitHub {
         self.sent.lock().unwrap().push((request.method().clone(), path.clone()));
         let project = json!({"id": 42, "full_name": "group/project"});
         let body = match path.as_str() {
+            CHECK_RUNS_PATH => json!({"total_count": 1, "check_runs": [{
+                "id": 11, "name": "build", "status": "completed",
+                "conclusion": self.check_conclusion, "head_sha": HEAD,
+                "html_url": "https://github.com/group/project/runs/11",
+                "started_at": "2026-12-13T12:00:00Z",
+                "completed_at": "2026-12-13T12:01:00Z"}]}),
             "/user" => json!({"id": 1, "login": "viewer"}),
             "/repos/group/project" => json!({"id": 42, "full_name": "group/project",
                 "fork": false, "default_branch": "main",
@@ -552,6 +563,7 @@ impl HttpTransport for GitHub {
                 }
                 json!({"id": 900, "node_id": "PR_kwDOAAAB", "number": 7, "title": "Review",
                     "body": "body", "state": "open", "draft": false, "user": {"login": "author"},
+                    "labels": [], "requested_reviewers": [],
                     "head": {"repo": project, "ref": "topic", "sha": HEAD},
                     "base": {"repo": project, "ref": "main", "sha": "b".repeat(40)},
                     "html_url": "https://github.com/group/project/pull/7",
@@ -709,13 +721,19 @@ struct Reviewed {
     key: PullRequestSnapshotKey,
     repository: String,
     provider: Arc<ProviderService>,
+    github: Arc<GitHub>,
 }
 
 async fn reviewed() -> Reviewed {
+    reviewed_with_checks("success").await
+}
+
+async fn reviewed_with_checks(check_conclusion: &'static str) -> Reviewed {
     let mut connected = None;
     let desktop = desktop_with(|store| {
         let github = Arc::new(GitHub {
             store: Arc::clone(&store),
+            check_conclusion,
             phone: None,
             sent: Mutex::new(Vec::new()),
         });
@@ -739,7 +757,7 @@ async fn reviewed() -> Reviewed {
         .unwrap()
         .remote("origin", "https://github.com/group/project.git")
         .unwrap();
-    let key = hold_pull_request(&desktop.store, &provider, github).await;
+    let key = hold_pull_request(&desktop.store, &provider, Arc::clone(&github)).await;
     let record = PullRequestRecord {
         id: RecordId::generate().unwrap(),
         provider_repository_id: RecordId::parse(&key.provider_repository_id).unwrap(),
@@ -759,7 +777,7 @@ async fn reviewed() -> Reviewed {
     };
     desktop.store.upsert_pull_request(record).await.unwrap();
     let repository = first_repository(&desktop.host, phone).await;
-    Reviewed { desktop, directory, phone, key, repository, provider }
+    Reviewed { desktop, directory, phone, key, repository, provider, github }
 }
 
 impl Reviewed {
@@ -934,6 +952,7 @@ async fn a_phone_revoked_while_the_provider_is_read_submits_no_review() {
     let desktop = desktop_with(|store| {
         let github = Arc::new(GitHub {
             store: Arc::clone(&store),
+            check_conclusion: "success",
             phone: Some(DeviceId::from_bytes([1; 32]).to_hex()),
             sent: Mutex::new(Vec::new()),
         });
@@ -1495,4 +1514,62 @@ async fn an_action_left_open_by_an_earlier_run_of_the_computer_is_reported_unkno
     let late = CompanionActionRecord { outcome: CompanionOutcome::Failed { code }, ..done };
     let kept = store::settle_companion_action(store, &late).unwrap();
     assert_eq!(kept.outcome, CompanionOutcome::Done);
+}
+
+async fn changed(
+    reviewed: &Reviewed,
+    sequence: u64,
+    head: &str,
+    change: CompanionChange,
+) -> Result<()> {
+    let action = CompanionAction::PullRequest(CompanionPullRequestWrite {
+        repository: reviewed.repository.clone(),
+        number: 7,
+        head: head.to_owned(),
+        change,
+    });
+    ask(&reviewed.desktop.host, reviewed.phone, act(sequence, action)).await
+}
+
+fn provider_writes(reviewed: &Reviewed) -> usize {
+    let sent = reviewed.github.sent.lock().unwrap();
+    assert!(!sent.is_empty());
+    sent.iter().filter(|(method, path)| *method != Method::GET && path != "/graphql").count()
+}
+
+#[tokio::test]
+async fn a_merge_needs_its_own_right_green_checks_and_the_head_the_phone_shows() {
+    let reviewed = reviewed_with_checks("failure").await;
+    let merge = CompanionChange::Merge { method: ProviderMergeMethod::Merge };
+    may_write(&reviewed, CompanionCapability::ManagePullRequests);
+    let unallowed = changed(&reviewed, 1, HEAD, merge.clone()).await;
+    refused(unallowed, CompanionRejection::CapabilityMissing);
+
+    may_write(&reviewed, CompanionCapability::MergePullRequests);
+    let repository = reviewed.repository.clone();
+    let request = CompanionRequest::PullRequest { repository, number: 7 };
+    let shown = match reviewed.reply(request).await {
+        Ok(CompanionReply::PullRequest { pull_request }) => pull_request,
+        reply => panic!("no pull request: {reply:?}"),
+    };
+    assert_eq!((shown.check_count, shown.checks[0].state), (1, CheckOutcome::Failed));
+    assert_eq!(shown.merge_blocker, Some(CompanionMergeBlocker::ChecksNotGreen));
+    let red = changed(&reviewed, 2, HEAD, merge.clone()).await;
+    refused(red, CompanionRejection::ChecksNotGreen);
+    let moved = changed(&reviewed, 3, &"c".repeat(40), merge).await;
+    refused(moved, CompanionRejection::StateChanged);
+    assert_eq!(provider_writes(&reviewed), 0);
+}
+
+#[tokio::test]
+async fn a_label_change_sent_twice_reaches_the_provider_once() {
+    let reviewed = reviewed().await;
+    let add = || CompanionChange::AddLabel { label: "bug".to_owned() };
+    let unallowed = changed(&reviewed, 1, HEAD, add()).await;
+    refused(unallowed, CompanionRejection::CapabilityMissing);
+    may_write(&reviewed, CompanionCapability::ManagePullRequests);
+    changed(&reviewed, 2, HEAD, add()).await.unwrap();
+    let again = changed(&reviewed, 2, HEAD, add()).await;
+    refused(again, CompanionRejection::ActionReplayed);
+    assert_eq!(provider_writes(&reviewed), 1);
 }

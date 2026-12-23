@@ -699,6 +699,18 @@ impl Adapter {
         }
     }
 
+    pub async fn change_standing(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<domain::ChangeStanding, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.change_standing(repository, number).await,
+            Self::GitLab(adapter) => adapter.change_standing(repository, number).await,
+            Self::Forgejo(adapter) => adapter.change_standing(repository, number).await,
+        }
+    }
+
     pub async fn checks_if_changed(
         &self,
         repository: &identity::RepositoryIdentity,

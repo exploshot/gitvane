@@ -252,6 +252,14 @@ impl ForgejoAdapter {
             .await
     }
 
+    pub async fn change_standing(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeStanding> {
+        self.rest.change_standing(repository, number).await
+    }
+
     pub async fn merge_options(
         &self,
         repository: &RepositoryIdentity,

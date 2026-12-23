@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, AsyncApp, ClickEvent, ClipboardItem, Context, Div, IntoElement, ParentElement,
-    WeakEntity, Window,
+    Styled, WeakEntity, Window, div,
 };
 use shared_errors::Error;
 use shared_types::TrackerConnection;
@@ -23,6 +23,7 @@ use crate::model::{
     ManagedState, ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, has_trackers,
     sign_in_failure_detail, sign_in_finished,
 };
+use crate::molecules::settings_groups;
 use crate::organisms::{
     account_connect, account_dialog, confirmation_card, gitvane_account_row, tracker_connect,
     tracker_empty_line,
@@ -190,18 +191,18 @@ impl SettingsView {
                     &on_action,
                 )
             });
-        account_connect(
+        let accounts = account_connect(
             gitvane.into_iter().chain(connected),
             (&self.account_focus.openers, cx),
             &on_action,
-        )
-        .child(trackers)
-        .children(confirmation)
-        .child(secondary_button(
-            SETTINGS_WIZARD_ID,
-            copy::WIZARD_REOPEN,
-            cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ForgeWizardRequested)),
-        ))
+        );
+        settings_groups([accounts.into_any_element(), trackers.into_any_element()])
+            .children(confirmation)
+            .child(div().flex().child(secondary_button(
+                SETTINGS_WIZARD_ID,
+                copy::WIZARD_REOPEN,
+                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ForgeWizardRequested)),
+            )))
     }
 
     fn confirm_tracker_removal(&mut self, cx: &mut Context<Self>) {

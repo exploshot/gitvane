@@ -222,6 +222,7 @@ fn number_control(
     });
     pending_edit(
         layout::inline(layout::LOOSE)
+            .flex_wrap()
             .child(stepper(
                 key,
                 div().w(px(field_width)).whitespace_nowrap().overflow_hidden().child(

@@ -176,70 +176,45 @@ impl RepositoryView {
                 }
             }
             OperationAction::CloseIntegration => self.operations.dialog = None,
-            OperationAction::SelectConflict(index) => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.select(index);
-                }
-            }
-            OperationAction::ChooseSide(side) => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.choose(side);
-                }
-            }
-            OperationAction::ChooseHunk(hunk, side) => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.choose_hunk(hunk, side);
-                }
+            OperationAction::SelectConflict(index) => self.with_conflicts(|c| {
+                c.select(index);
+            }),
+            OperationAction::ChooseSide(side) => self.with_conflicts(|c| {
+                c.choose(side);
+            }),
+            OperationAction::ChooseHunk(hunk, pick) => {
+                self.with_conflicts(|c| {
+                    c.choose_hunk(hunk, pick.into_choice());
+                });
                 self.reveal_conflict_hunk();
             }
-            OperationAction::ChooseHunkBoth(hunk, first) => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.choose_hunk_both(hunk, first);
-                }
-                self.reveal_conflict_hunk();
-            }
-            OperationAction::ChooseHunkNeither(hunk) => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.choose_hunk_neither(hunk);
-                }
-                self.reveal_conflict_hunk();
-            }
-            OperationAction::ToggleHunkLine(hunk, side, line) => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.toggle_hunk_line(hunk, side, line);
-                }
-            }
+            OperationAction::ToggleHunkLine(hunk, side, line) => self.with_conflicts(|c| {
+                c.toggle_hunk_line(hunk, side, line);
+            }),
             OperationAction::SelectHunk(hunk) => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.select_hunk(hunk);
-                }
+                self.with_conflicts(|c| {
+                    c.select_hunk(hunk);
+                });
                 self.reveal_conflict_hunk();
             }
             OperationAction::NextOpenConflict => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.next_open();
-                }
+                self.with_conflicts(|c| {
+                    c.next_open();
+                });
                 self.reveal_conflict_hunk();
             }
-            OperationAction::UndoConflict => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.undo();
-                }
-            }
-            OperationAction::RedoConflict => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.redo();
-                }
-            }
-            OperationAction::ToggleAncestor => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.toggle_ancestor();
-                }
-            }
+            OperationAction::UndoConflict => self.with_conflicts(|c| {
+                c.undo();
+            }),
+            OperationAction::RedoConflict => self.with_conflicts(|c| {
+                c.redo();
+            }),
+            OperationAction::ToggleAncestor => self.with_conflicts(ConflictsModel::toggle_ancestor),
             OperationAction::PreviousHunk | OperationAction::NextHunk => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.step_hunk(matches!(action, OperationAction::NextHunk));
-                }
+                let forward = matches!(action, OperationAction::NextHunk);
+                self.with_conflicts(|c| {
+                    c.step_hunk(forward);
+                });
                 self.reveal_conflict_hunk();
             }
             OperationAction::SubmitConflicts => {
@@ -247,12 +222,7 @@ impl RepositoryView {
                 self.run_plan_at(self.conflict_target(), plan, cx);
             }
             OperationAction::CloseConflicts => {
-                let dirty =
-                    self.operations.conflicts.as_ref().is_some_and(ConflictsModel::has_choices);
-                if dirty {
-                    self.operations.conflicts_leave_confirm = true;
-                    self.conflicts_leave.open();
-                } else {
+                if self.guard_conflicts_choices() {
                     self.operations.conflicts = None;
                 }
             }
@@ -284,6 +254,12 @@ impl RepositoryView {
     fn with_rebase<T>(&mut self, apply: impl FnOnce(&mut RebaseDraft) -> T) {
         if let Some(draft) = self.operations.rebase.as_mut() {
             apply(draft);
+        }
+    }
+
+    fn with_conflicts<T>(&mut self, apply: impl FnOnce(&mut ConflictsModel) -> T) {
+        if let Some(conflicts) = self.operations.conflicts.as_mut() {
+            apply(conflicts);
         }
     }
 
@@ -472,8 +448,9 @@ impl RepositoryView {
             OperationAction::Integrate => match context.integration_refs() {
                 Ok(refs) => {
                     let (source, target) = (refs.source.to_owned(), refs.target.to_owned());
-                    self.close_panels();
-                    self.spawn_preview(source, target, false, cx);
+                    if self.close_panels() {
+                        self.spawn_preview(source, target, false, cx);
+                    }
                 }
                 Err(refusal) => self.refuse_operation(refusal, cx),
             },
@@ -487,10 +464,10 @@ impl RepositoryView {
             }
             OperationAction::Rebase => match context.rebase_bounds() {
                 Ok((upstream, head)) => {
-                    if self.operations.rebase.is_none() {
-                        self.close_panels();
+                    let ready = self.operations.rebase.is_some() || self.close_panels();
+                    if ready {
+                        self.spawn_rebase_build(upstream, head, cx)
                     }
-                    self.spawn_rebase_build(upstream, head, cx)
                 }
                 Err(refusal) => self.refuse_operation(refusal, cx),
             },
@@ -1014,9 +991,10 @@ impl RepositoryView {
     }
 
     pub(super) fn operation_panels(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let RepositoryState::Ready(_) = &self.state else {
+        let RepositoryState::Ready(data) = &self.state else {
             return Vec::new();
         };
+        let operation = data.operation();
         let handler = self.operation_handler(cx);
         let mut panels = Vec::new();
         if let Some(dialog) = &self.operations.dialog {
@@ -1028,6 +1006,7 @@ impl RepositoryView {
                 &handler,
                 self.conflict_result_field(cx),
                 &self.conflict_scrolls,
+                operation,
             )
             .track_focus(&self.conflicts_focus)
             .on_mouse_down(

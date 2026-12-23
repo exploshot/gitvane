@@ -120,6 +120,13 @@ pub const CONFLICTS_LEAVE_TITLE: &str = "Leave without applying?";
 pub const CONFLICTS_LEAVE_WARNING: &str =
     "Your choices for these files are not saved until you apply resolutions.";
 pub const CONFLICTS_LEAVE_CONFIRM: &str = "Leave anyway";
+pub const CONFLICT_CHOICES_KEPT_UNAVAILABLE: &str =
+    "The repository became unavailable; your conflict choices were kept for when it returns.";
+pub const CONFLICT_BLANK_LINE: &str = "(blank line)";
+pub const CONFLICT_REBASE_SIDES_SWAPPED: &str =
+    "During this rebase, ours and theirs are swapped: theirs is your original work.";
+pub const CONFLICT_CHERRY_PICK_SIDES_SWAPPED: &str =
+    "During this cherry-pick, ours and theirs are swapped: theirs is your original work.";
 
 pub const MARK_DONE: &str = "\u{2713}";
 pub const REBASE_DROPPED_NOTE: &str = "removed";

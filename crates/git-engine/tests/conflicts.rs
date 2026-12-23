@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process;
@@ -25,6 +26,10 @@ const NESTED_CONFLICT_FILE: &str = "nested/conflict.txt";
 const SYMLINK_TARGET: &str = "target.txt";
 const SYMLINK_MODE: u32 = 0o120000;
 const OURS_STAGE: i32 = 2;
+const CONTEXT_INITIAL: &str = "top\nshared\nbottom\n";
+const CONTEXT_OURS: &str = "top\nours\nbottom\n";
+const CONTEXT_THEIRS: &str = "top\ntheirs\nbottom\n";
+const CHANGED_ON_DISK_CONTENT: &str = "changed externally\n";
 const SWAPPED_ADMIN_INDEX: &[u8] = b"substituted index";
 const SWAP_WORKTREE_NAME: &str = "swap-conflict";
 
@@ -687,4 +692,63 @@ fn run_conflict_directory_swap(swap_admin: bool) {
             b"substituted worktree"
         );
     }
+}
+
+#[test]
+fn compose_conflict_both_preserves_context_lines_outside_the_hunk() {
+    let fixture = build_fixture_with_contents(
+        "compose-both-context",
+        CONFLICT_FILE,
+        CONTEXT_INITIAL,
+        CONTEXT_OURS,
+        CONTEXT_THEIRS,
+    );
+    let conflict = single_conflict(&fixture);
+
+    let ours_first =
+        git_engine::compose_conflict_both(&conflict, true).expect("editable conflict composes");
+    assert_eq!(ours_first, b"top\nours\ntheirs\nbottom\n");
+
+    let theirs_first =
+        git_engine::compose_conflict_both(&conflict, false).expect("editable conflict composes");
+    assert_eq!(theirs_first, b"top\ntheirs\nours\nbottom\n");
+}
+
+#[test]
+fn resolve_merge_conflicts_verified_refuses_when_the_workdir_file_changed_since_the_fingerprint() {
+    let fixture = build_fixture("verified-stale-fingerprint");
+    let conflict = single_conflict(&fixture);
+    let editor = conflict.editor.as_ref().expect("fixture conflict exposes an editor");
+    let stale_fingerprint = git_engine::conflict_content_fingerprint(&editor.content);
+
+    write_file(&fixture.path, &fixture.conflict_path, CHANGED_ON_DISK_CONTENT);
+
+    let resolutions = vec![ConflictResolution {
+        path: conflict.path.clone(),
+        choice: ConflictResolutionChoice::Ours,
+    }];
+    let stale_fingerprints = HashMap::from([(conflict.path.clone(), stale_fingerprint)]);
+    let error = git_engine::resolve_merge_conflicts_verified(
+        repo_path(&fixture),
+        &resolutions,
+        &stale_fingerprints,
+    )
+    .expect_err("a changed workdir file must refuse the resolution");
+    assert!(matches!(error, Error::Conflict { .. }), "unexpected error variant: {error:?}");
+
+    let mut index = fixture.repo.index().expect("index must be readable");
+    index.read(true).expect("index must reload from disk");
+    assert!(index.has_conflicts(), "a refused resolution must leave the conflict in place");
+
+    let reopened = single_conflict(&fixture);
+    let reopened_editor = reopened.editor.as_ref().expect("reopened conflict exposes an editor");
+    let fresh_fingerprint = git_engine::conflict_content_fingerprint(&reopened_editor.content);
+    let fresh_fingerprints = HashMap::from([(conflict.path.clone(), fresh_fingerprint)]);
+    git_engine::resolve_merge_conflicts_verified(
+        repo_path(&fixture),
+        &resolutions,
+        &fresh_fingerprints,
+    )
+    .expect("resolution must succeed once the fingerprint matches the current file");
+    assert_resolved(&fixture, OURS_CONTENT.as_bytes());
 }

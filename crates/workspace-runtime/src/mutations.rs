@@ -107,6 +107,8 @@ pub enum MutationOperation {
     },
     ResolveConflicts {
         resolutions: Vec<ConflictResolution>,
+        #[serde(default)]
+        content_fingerprints: std::collections::HashMap<String, u64>,
     },
     AbortRebase {
         pause: RebasePause,
@@ -1172,8 +1174,8 @@ fn dispatch_mutation(
             crate::repository_settings::policy_at(data_dir, path)?,
         )
         .map(MutationResult::ContinueRebase),
-        MutationOperation::ResolveConflicts { resolutions } => {
-            git_engine::resolve_merge_conflicts(path, &resolutions)
+        MutationOperation::ResolveConflicts { resolutions, content_fingerprints } => {
+            git_engine::resolve_merge_conflicts_verified(path, &resolutions, &content_fingerprints)
                 .map(MutationResult::ResolveConflicts)
         }
         MutationOperation::RemoveBranchAndWorktree { base_ref, request } => {

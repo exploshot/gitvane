@@ -4,8 +4,10 @@ pub(crate) use index_paths::{
     ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths, first_conflict_side_entry,
 };
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
+use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
@@ -63,6 +65,10 @@ pub const MAX_CONFLICT_RESOLUTIONS: usize = 256;
 pub const MAX_MERGED_CONFLICT_CONTENT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_MERGED_CONFLICT_BATCH_BYTES: usize = 64 * 1024 * 1024;
 const CONFLICT_WORKDIR_TOO_LARGE: &str = "conflict worktree file exceeds the size limit";
+const CONFLICT_CHANGED_ON_DISK: &str =
+    "the conflicted file changed on disk since it was opened; reopen it before resolving";
+const CONFLICT_NOT_EDITABLE: &str = "conflict has no plain-text markers to compose both sides from";
+const CONFLICT_NOT_UTF8: &str = "conflict content is binary or not valid UTF-8";
 
 pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error> {
     let repo = open_repository(repo_path)?;
@@ -113,7 +119,7 @@ pub fn resolve_merge_conflicts(
     repo_path: &str,
     resolutions: &[ConflictResolution],
 ) -> Result<(), Error> {
-    resolve_merge_conflicts_with_root(repo_path, resolutions, None)
+    resolve_merge_conflicts_with_root(repo_path, resolutions, None, &HashMap::new())
 }
 
 pub fn resolve_merge_conflicts_pinned(
@@ -121,17 +127,26 @@ pub fn resolve_merge_conflicts_pinned(
     worktree_pin: &std::fs::File,
     resolutions: &[ConflictResolution],
 ) -> Result<(), Error> {
-    resolve_merge_conflicts_with_root(repo_path, resolutions, Some(worktree_pin))
+    resolve_merge_conflicts_with_root(repo_path, resolutions, Some(worktree_pin), &HashMap::new())
+}
+
+pub fn resolve_merge_conflicts_verified(
+    repo_path: &str,
+    resolutions: &[ConflictResolution],
+    content_fingerprints: &HashMap<String, u64>,
+) -> Result<(), Error> {
+    resolve_merge_conflicts_with_root(repo_path, resolutions, None, content_fingerprints)
 }
 
 fn resolve_merge_conflicts_with_root(
     repo_path: &str,
     resolutions: &[ConflictResolution],
     worktree_pin: Option<&std::fs::File>,
+    content_fingerprints: &HashMap<String, u64>,
 ) -> Result<(), Error> {
     validate_conflict_resolutions(resolutions)?;
     with_admitted_worktree(Path::new(repo_path), "resolve_merge_conflicts", || {
-        resolve_merge_conflicts_bound(repo_path, resolutions, worktree_pin)
+        resolve_merge_conflicts_bound(repo_path, resolutions, worktree_pin, content_fingerprints)
     })
 }
 
@@ -139,6 +154,7 @@ fn resolve_merge_conflicts_bound(
     repo_path: &str,
     resolutions: &[ConflictResolution],
     worktree_pin: Option<&std::fs::File>,
+    content_fingerprints: &HashMap<String, u64>,
 ) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     if let Some(pin) = worktree_pin {
@@ -187,7 +203,12 @@ fn resolve_merge_conflicts_bound(
             .get(&resolution.path)
             .ok_or_else(|| conflict_error(&resolution.path, "no conflict at path"))?;
         validate_conflict_paths(conflict, &resolution.path)?;
-        conflict_workdir_file(&repo, &resolution.path, worktree_pin)?;
+        verify_unchanged_conflict(
+            &repo,
+            &resolution.path,
+            worktree_pin,
+            content_fingerprints.get(&resolution.path).copied(),
+        )?;
         prepared.push(prepare_resolution(&repo, conflict, resolution)?);
     }
 
@@ -248,6 +269,76 @@ fn resolve_merge_conflicts_bound(
     guard.verify()?;
     index.write().map_err(|err| git_err("index_write", err))?;
     guard.verify()
+}
+
+pub fn conflict_content_fingerprint(content: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    content.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn verify_unchanged_conflict(
+    repo: &Repository,
+    path: &str,
+    worktree_pin: Option<&std::fs::File>,
+    expected: Option<u64>,
+) -> Result<(), Error> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let current = workdir_conflict_content_fingerprint(repo, path, worktree_pin)?;
+    if current != Some(expected) {
+        return Err(conflict_error(path, CONFLICT_CHANGED_ON_DISK));
+    }
+    Ok(())
+}
+
+fn workdir_conflict_content_fingerprint(
+    repo: &Repository,
+    path: &str,
+    worktree_pin: Option<&std::fs::File>,
+) -> Result<Option<u64>, Error> {
+    let Some(file) = conflict_workdir_file(repo, path, worktree_pin)? else {
+        return Ok(None);
+    };
+    let content = read_bounded_workdir_file(path, file)?;
+    let (editor, _, _) = parse_conflict_hunks(&content, path)?;
+    Ok(Some(conflict_content_fingerprint(&editor.content)))
+}
+
+pub fn compose_conflict_both(conflict: &MergeConflict, ours_first: bool) -> Result<Vec<u8>, Error> {
+    let editor = conflict
+        .editor
+        .as_ref()
+        .ok_or_else(|| conflict_error(&conflict.path, CONFLICT_NOT_EDITABLE))?;
+    if editor.hunks.len() != conflict.hunks.len() {
+        return Err(conflict_error(&conflict.path, "conflict editor hunks do not match"));
+    }
+    let base = utf8_conflict_lines(&conflict.path, &editor.content)?;
+    let mut text = Vec::new();
+    let mut next = 0usize;
+    for (hunk, range) in conflict.hunks.iter().zip(&editor.hunks) {
+        if range.start_line < next
+            || range.start_line > range.end_line
+            || range.end_line > base.len()
+        {
+            return Err(conflict_error(&conflict.path, "conflict editor hunk range is invalid"));
+        }
+        base[next..range.start_line].iter().for_each(|line| text.extend_from_slice(line));
+        let ours = &base[range.start_line..range.end_line];
+        let theirs = utf8_conflict_lines(&conflict.path, &hunk.theirs)?;
+        let (first, second): (&[&[u8]], &[&[u8]]) =
+            if ours_first { (ours, &theirs) } else { (&theirs, ours) };
+        first.iter().chain(second).for_each(|line| text.extend_from_slice(line));
+        next = range.end_line;
+    }
+    base[next..].iter().for_each(|line| text.extend_from_slice(line));
+    Ok(text)
+}
+
+fn utf8_conflict_lines<'a>(path: &str, content: &'a [u8]) -> Result<Vec<&'a [u8]>, Error> {
+    std::str::from_utf8(content).map_err(|_| conflict_error(path, CONFLICT_NOT_UTF8))?;
+    Ok(content.split_inclusive(|byte| *byte == b'\n').collect())
 }
 
 pub fn validate_conflict_resolutions(resolutions: &[ConflictResolution]) -> Result<(), Error> {
@@ -683,6 +774,11 @@ fn workdir_conflict_hunks(
     let Some(file) = conflict_workdir_file(repo, path, None)? else {
         return Ok(None);
     };
+    let content = read_bounded_workdir_file(path, file)?;
+    parse_conflict_hunks(&content, path).map(Some)
+}
+
+fn read_bounded_workdir_file(path: &str, file: std::fs::File) -> Result<Vec<u8>, Error> {
     if file.metadata().map_err(|err| conflict_io_err(path, "inspect_conflict", err))?.len()
         > MAX_CONFLICT_WORKDIR_BYTES
     {
@@ -695,7 +791,7 @@ fn workdir_conflict_hunks(
     if content.len() as u64 > MAX_CONFLICT_WORKDIR_BYTES {
         return Err(conflict_error(path, CONFLICT_WORKDIR_TOO_LARGE));
     }
-    parse_conflict_hunks(&content, path).map(Some)
+    Ok(content)
 }
 
 fn conflict_workdir_file(

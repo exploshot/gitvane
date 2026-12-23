@@ -76,9 +76,9 @@ use crate::model::{
     BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CodeSearchEffect,
     CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard, CommitDrafts,
     CommitHeader, CommitMoment, CommitSelection, CompareField, CompareFiles, CompareForm,
-    ComposerField, ComposerModel, ComposerRefusal, ContainsFilter, ContextAction, ContextIntent,
-    ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel,
-    DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
+    ComposerField, ComposerModel, ComposerRefusal, ConflictsModel, ContainsFilter, ContextAction,
+    ContextIntent, ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect,
+    DetailModel, DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
     DivergenceKey, FileLocation, FileState, FindScope, FindState, GraphColumn, GraphColumns,
     GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus,
     HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill,
@@ -1519,7 +1519,19 @@ impl RepositoryView {
         self.insights_subscription = None;
     }
 
-    fn close_panels(&mut self) {
+    pub(super) fn guard_conflicts_choices(&mut self) -> bool {
+        let dirty = self.operations.conflicts.as_ref().is_some_and(ConflictsModel::has_choices);
+        if dirty {
+            self.operations.conflicts_leave_confirm = true;
+            self.conflicts_leave.open();
+        }
+        !dirty
+    }
+
+    fn close_panels(&mut self) -> bool {
+        if !self.guard_conflicts_choices() {
+            return false;
+        }
         self.card.dismiss();
         self.branch_card.dismiss();
         self.dismiss_dependency_card();
@@ -1535,6 +1547,28 @@ impl RepositoryView {
             history_purge: &mut self.history_purge,
         }
         .close();
+        self.settings.close();
+        self.release.close();
+        self.branch_review.close();
+        true
+    }
+
+    fn close_panels_keeping_conflicts(&mut self) {
+        self.card.dismiss();
+        self.branch_card.dismiss();
+        self.dismiss_dependency_card();
+        self.dismiss_blame_card();
+        self.stack_pr_card.dismiss();
+        self.dismiss_issue_card();
+        self.toolbar_menu = None;
+        self.views_menu_open = false;
+        RepositorySurfaces {
+            commands: &mut self.commands,
+            operations: &mut self.operations,
+            management: &mut self.management,
+            history_purge: &mut self.history_purge,
+        }
+        .close_keeping_conflicts();
         self.settings.close();
         self.release.close();
         self.branch_review.close();
@@ -1706,7 +1740,12 @@ impl RepositoryView {
         self.review_diff.reset();
         self.detail_mut().inspection_mut().close();
         self.detail_mut().blame_mut().disable();
-        self.close_panels();
+        let kept_conflict_choices =
+            self.operations.conflicts.as_ref().is_some_and(ConflictsModel::has_choices);
+        self.close_panels_keeping_conflicts();
+        if kept_conflict_choices {
+            push_note(&self.messages, copy::CONFLICT_CHOICES_KEPT_UNAVAILABLE, None, cx);
+        }
         self.close_subviews();
         self.repository_pull_requests.close();
         self.subview = RepositorySubview::History;
@@ -2152,7 +2191,9 @@ impl RepositoryView {
     }
 
     fn focus_find(&mut self, cx: &mut Context<Self>) {
-        self.close_panels();
+        if !self.close_panels() {
+            return;
+        }
         self.show_subview(RepositorySubview::History, cx);
         self.focus_search(GRAPH_FIND_ID, cx);
         cx.notify();
@@ -3979,7 +4020,9 @@ impl RepositoryView {
             self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx);
             return;
         };
-        self.close_panels();
+        if !self.close_panels() {
+            return;
+        }
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
         reveal_row(&self.graph_scroll, row, theme::COMMIT_ROW_HEIGHT_PX);
@@ -3997,7 +4040,9 @@ impl RepositoryView {
     }
 
     fn focus_commit(&mut self, cx: &mut Context<Self>) {
-        self.close_panels();
+        if !self.close_panels() {
+            return;
+        }
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
         self.clear_selection();
@@ -4615,8 +4660,9 @@ impl RepositoryView {
                 cx.notify();
             }
             RepositorySurface::Releases => {
-                self.close_panels();
-                self.release.open();
+                if self.close_panels() {
+                    self.release.open();
+                }
                 cx.notify();
             }
             RepositorySurface::Settings => self.settings_action(
@@ -5680,7 +5726,9 @@ impl RepositoryView {
             }
             return;
         }
-        self.close_panels();
+        if !self.close_panels() {
+            return;
+        }
         self.close_subviews();
         self.issues.clear_request();
         self.refresh_coupling(cx);

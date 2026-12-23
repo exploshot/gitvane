@@ -287,6 +287,7 @@ async fn retained_rebase_sequencer_resolves_merged_buffer_and_continues() {
                     content: REBASE_RESOLVED_CONTENT.as_bytes().to_vec(),
                 },
             }],
+            content_fingerprints: std::collections::HashMap::new(),
         },
         None,
     )

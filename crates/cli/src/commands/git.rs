@@ -733,7 +733,12 @@ async fn conflicts(
         resolution.path = target.repository_path_argument(&resolution.path)?;
     }
     let paths: Vec<_> = resolutions.iter().map(|resolution| resolution.path.clone()).collect();
-    let result = target.mutate(MutationOperation::ResolveConflicts { resolutions }).await?;
+    let result = target
+        .mutate(MutationOperation::ResolveConflicts {
+            resolutions,
+            content_fingerprints: std::collections::HashMap::new(),
+        })
+        .await?;
     expect_mutation!(result, ResolveConflicts(()), CONFLICTS_RESOLVE);
     Output::new(
         CONFLICTS_RESOLVE,

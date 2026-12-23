@@ -121,6 +121,7 @@ async fn admitted_conflict_resolution_and_continue_preserve_the_cherry_pick_sequ
                 path: FILE.to_owned(),
                 choice: ConflictResolutionChoice::Theirs,
             }],
+            content_fingerprints: std::collections::HashMap::new(),
         })
         .await
         .unwrap()

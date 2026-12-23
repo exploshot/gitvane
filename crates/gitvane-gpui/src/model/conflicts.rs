@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -70,8 +73,7 @@ pub struct ConflictFile {
     pub editor: Option<ResultEditor>,
     pub case: ConflictCase,
     pub ancestor_present: bool,
-    ours_label: Option<String>,
-    theirs_label: Option<String>,
+    titles: [Option<String>; 2],
     hunk: usize,
 }
 
@@ -99,6 +101,35 @@ pub enum HunkChoice {
     Lines(LineSelection),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HunkPick {
+    Ours,
+    Theirs,
+    BothOursFirst,
+    BothTheirsFirst,
+    Neither,
+}
+
+impl HunkPick {
+    pub fn into_choice(self) -> HunkChoice {
+        match self {
+            Self::Ours => HunkChoice::Side(ConflictSide::Ours),
+            Self::Theirs => HunkChoice::Side(ConflictSide::Theirs),
+            Self::BothOursFirst => HunkChoice::Both(ConflictSide::Ours),
+            Self::BothTheirsFirst => HunkChoice::Both(ConflictSide::Theirs),
+            Self::Neither => HunkChoice::Neither,
+        }
+    }
+}
+
+fn pick_is_open(pick: &Option<HunkChoice>) -> bool {
+    match pick {
+        None => true,
+        Some(HunkChoice::Lines(selection)) => selection.is_empty(),
+        Some(_) => false,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultEditor {
     base: Vec<String>,
@@ -106,6 +137,8 @@ pub struct ResultEditor {
     theirs: Vec<Vec<String>>,
     picks: Vec<Option<HunkChoice>>,
     edited: Option<String>,
+    line_ending: &'static str,
+    content_fingerprint: u64,
 }
 
 fn lines_of(bytes: &[u8]) -> Option<Vec<String>> {
@@ -113,12 +146,22 @@ fn lines_of(bytes: &[u8]) -> Option<Vec<String>> {
     Some(text.split_inclusive(LINE_BREAK).map(str::to_owned).collect())
 }
 
-fn append_lines(text: &mut String, lines: &[String]) {
+fn detect_line_ending(content: &[u8]) -> &'static str {
+    if content.windows(2).any(|pair| pair == b"\r\n") { "\r\n" } else { "\n" }
+}
+
+fn content_fingerprint(content: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    content.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn append_lines(text: &mut String, lines: &[String], line_ending: &str) {
     if lines.is_empty() {
         return;
     }
     if !text.is_empty() && !text.ends_with(LINE_BREAK) {
-        text.push(LINE_BREAK);
+        text.push_str(line_ending);
     }
     lines.iter().for_each(|line| text.push_str(line));
 }
@@ -139,25 +182,28 @@ impl ResultEditor {
         }
         let theirs =
             conflict.hunks.iter().map(|hunk| lines_of(&hunk.theirs)).collect::<Option<Vec<_>>>()?;
-        Some(Self { picks: vec![None; ranges.len()], base, ranges, theirs, edited: None })
+        Some(Self {
+            picks: vec![None; ranges.len()],
+            base,
+            ranges,
+            theirs,
+            edited: None,
+            line_ending: detect_line_ending(&editor.content),
+            content_fingerprint: content_fingerprint(&editor.content),
+        })
     }
 
-    fn ours_lines(&self, hunk: usize) -> &[String] {
-        match self.ranges.get(hunk).and_then(|range| self.base.get(range.start..range.end)) {
-            Some(lines) => lines,
-            None => &[],
-        }
+    fn ours_lines(&self, hunk: usize) -> Option<&[String]> {
+        let range = self.ranges.get(hunk)?;
+        self.base.get(range.start..range.end)
     }
 
-    fn theirs_lines(&self, hunk: usize) -> &[String] {
-        match self.theirs.get(hunk) {
-            Some(lines) => lines,
-            None => &[],
-        }
+    fn theirs_lines(&self, hunk: usize) -> Option<&[String]> {
+        self.theirs.get(hunk).map(Vec::as_slice)
     }
 
-    pub fn lines(&self, hunk: usize) -> (&[String], &[String]) {
-        (self.ours_lines(hunk), self.theirs_lines(hunk))
+    pub fn lines(&self, hunk: usize) -> Option<(&[String], &[String])> {
+        Some((self.ours_lines(hunk)?, self.theirs_lines(hunk)?))
     }
 
     pub fn line_selection(&self, hunk: usize) -> Option<&LineSelection> {
@@ -170,38 +216,41 @@ impl ResultEditor {
     fn composed(&self) -> String {
         let mut text = String::new();
         let mut next = 0;
-        for (index, (range, pick)) in self.ranges.iter().zip(&self.picks).enumerate() {
-            append_lines(&mut text, &self.base[next..range.start]);
-            let ours = self.ours_lines(index);
-            let theirs = self.theirs_lines(index);
+        for ((range, pick), theirs) in self.ranges.iter().zip(&self.picks).zip(&self.theirs) {
+            append_lines(&mut text, &self.base[next..range.start], self.line_ending);
+            let ours = &self.base[range.start..range.end];
             match pick {
-                None | Some(HunkChoice::Side(ConflictSide::Ours)) => append_lines(&mut text, ours),
-                Some(HunkChoice::Side(ConflictSide::Theirs)) => append_lines(&mut text, theirs),
+                None | Some(HunkChoice::Side(ConflictSide::Ours)) => {
+                    append_lines(&mut text, ours, self.line_ending)
+                }
+                Some(HunkChoice::Side(ConflictSide::Theirs)) => {
+                    append_lines(&mut text, theirs, self.line_ending)
+                }
                 Some(HunkChoice::Both(ConflictSide::Ours)) => {
-                    append_lines(&mut text, ours);
-                    append_lines(&mut text, theirs);
+                    append_lines(&mut text, ours, self.line_ending);
+                    append_lines(&mut text, theirs, self.line_ending);
                 }
                 Some(HunkChoice::Both(ConflictSide::Theirs)) => {
-                    append_lines(&mut text, theirs);
-                    append_lines(&mut text, ours);
+                    append_lines(&mut text, theirs, self.line_ending);
+                    append_lines(&mut text, ours, self.line_ending);
                 }
                 Some(HunkChoice::Neither) => {}
                 Some(HunkChoice::Lines(selection)) => {
                     for (line, picked) in ours.iter().zip(&selection.ours) {
                         if *picked {
-                            append_lines(&mut text, std::slice::from_ref(line));
+                            append_lines(&mut text, std::slice::from_ref(line), self.line_ending);
                         }
                     }
                     for (line, picked) in theirs.iter().zip(&selection.theirs) {
                         if *picked {
-                            append_lines(&mut text, std::slice::from_ref(line));
+                            append_lines(&mut text, std::slice::from_ref(line), self.line_ending);
                         }
                     }
                 }
             }
             next = range.end;
         }
-        append_lines(&mut text, &self.base[next..]);
+        append_lines(&mut text, &self.base[next..], self.line_ending);
         text
     }
 
@@ -214,20 +263,19 @@ impl ResultEditor {
 
     pub fn hunk_state(&self, index: usize) -> Option<HunkState> {
         let pick = self.picks.get(index)?;
-        Some(match (&self.edited, pick) {
-            (Some(_), _) => HunkState::Edited,
-            (None, None) => HunkState::Unresolved,
-            (None, Some(HunkChoice::Side(ConflictSide::Ours))) => HunkState::Ours,
-            (None, Some(HunkChoice::Side(ConflictSide::Theirs))) => HunkState::Theirs,
-            (None, Some(HunkChoice::Both(_))) => HunkState::Both,
-            (None, Some(HunkChoice::Neither)) => HunkState::Neither,
-            (None, Some(HunkChoice::Lines(selection))) => {
-                if selection.is_empty() {
-                    HunkState::Neither
-                } else {
-                    HunkState::Lines
-                }
-            }
+        if self.edited.is_some() {
+            return Some(HunkState::Edited);
+        }
+        if pick_is_open(pick) {
+            return Some(HunkState::Unresolved);
+        }
+        Some(match pick {
+            Some(HunkChoice::Side(ConflictSide::Ours)) => HunkState::Ours,
+            Some(HunkChoice::Side(ConflictSide::Theirs)) => HunkState::Theirs,
+            Some(HunkChoice::Both(_)) => HunkState::Both,
+            Some(HunkChoice::Neither) => HunkState::Neither,
+            Some(HunkChoice::Lines(_)) => HunkState::Lines,
+            None => HunkState::Unresolved,
         })
     }
 
@@ -236,19 +284,20 @@ impl ResultEditor {
     }
 
     fn any_pick(&self) -> bool {
-        self.picks.iter().any(Option::is_some)
+        self.picks.iter().any(|pick| !pick_is_open(pick))
     }
 
     fn settled(&self) -> bool {
-        self.edited.is_some() || (!self.picks.is_empty() && self.picks.iter().all(Option::is_some))
+        self.edited.is_some()
+            || (!self.picks.is_empty() && self.picks.iter().all(|pick| !pick_is_open(pick)))
     }
 
     fn first_unresolved(&self) -> Option<usize> {
-        (0..self.picks.len()).find(|&index| self.picks[index].is_none())
+        (0..self.picks.len()).find(|&index| pick_is_open(&self.picks[index]))
     }
 
     fn next_unresolved_after(&self, cursor: usize) -> Option<usize> {
-        (cursor + 1..self.picks.len()).find(|&index| self.picks[index].is_none())
+        (cursor + 1..self.picks.len()).find(|&index| pick_is_open(&self.picks[index]))
     }
 
     fn cursor_after(&self, resolved: usize) -> usize {
@@ -256,7 +305,7 @@ impl ResultEditor {
         (1..total).rev().map(|offset| (resolved + offset) % total).fold(
             resolved,
             |target, index| {
-                if matches!(self.picks.get(index), Some(None)) { index } else { target }
+                if self.picks.get(index).is_some_and(pick_is_open) { index } else { target }
             },
         )
     }
@@ -271,12 +320,16 @@ impl ResultEditor {
     }
 
     fn toggle_line(&mut self, hunk: usize, side: ConflictSide, line: usize) -> bool {
-        let ours_len = self.ours_lines(hunk).len();
-        let theirs_len = self.theirs_lines(hunk).len();
-        let Some(slot) = self.picks.get_mut(hunk) else {
+        let Some(ours_len) = self.ours_lines(hunk).map(<[String]>::len) else {
             return false;
         };
-        let mut selection = match slot.take() {
+        let Some(theirs_len) = self.theirs_lines(hunk).map(<[String]>::len) else {
+            return false;
+        };
+        let Some(slot) = self.picks.get(hunk).cloned() else {
+            return false;
+        };
+        let mut selection = match slot {
             Some(HunkChoice::Lines(selection)) => selection,
             Some(HunkChoice::Side(ConflictSide::Ours)) => {
                 let mut selection = LineSelection::new(ours_len, theirs_len);
@@ -297,13 +350,16 @@ impl ResultEditor {
             ConflictSide::Ours => selection.ours.get_mut(line),
             ConflictSide::Theirs => selection.theirs.get_mut(line),
         };
-        let known = picked.is_some();
-        if let Some(picked) = picked {
-            *picked = !*picked;
-        }
-        *slot = Some(HunkChoice::Lines(selection));
+        let Some(picked) = picked else {
+            return false;
+        };
+        *picked = !*picked;
+        let Some(dest) = self.picks.get_mut(hunk) else {
+            return false;
+        };
+        *dest = Some(HunkChoice::Lines(selection));
         self.edited = None;
-        known
+        true
     }
 
     fn pick_all(&mut self, side: ConflictSide) {
@@ -323,6 +379,28 @@ pub enum HunkState {
     Edited,
 }
 
+fn side_index(side: ConflictSide) -> usize {
+    match side {
+        ConflictSide::Ours => 0,
+        ConflictSide::Theirs => 1,
+    }
+}
+
+fn side_fallback_title(side: ConflictSide) -> &'static str {
+    match side {
+        ConflictSide::Ours => copy::CONFLICT_OURS,
+        ConflictSide::Theirs => copy::CONFLICT_THEIRS,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileChoiceSnapshot {
+    choice: Option<ConflictSide>,
+    hunk: usize,
+    picks: Option<Vec<Option<HunkChoice>>>,
+    edited: Option<String>,
+}
+
 impl ConflictFile {
     pub fn result(&self) -> Option<&PaneText> {
         self.choice.map(|side| match side {
@@ -331,17 +409,11 @@ impl ConflictFile {
         })
     }
 
-    pub fn ours_title(&self) -> &str {
-        match &self.ours_label {
-            Some(label) => label,
-            None => copy::CONFLICT_OURS,
-        }
-    }
-
-    pub fn theirs_title(&self) -> &str {
-        match &self.theirs_label {
-            Some(label) => label,
-            None => copy::CONFLICT_THEIRS,
+    pub fn title(&self, side: ConflictSide) -> &str {
+        if let Some(label) = &self.titles[side_index(side)] {
+            label
+        } else {
+            side_fallback_title(side)
         }
     }
 
@@ -376,6 +448,26 @@ impl ConflictFile {
             (None, _) => None,
         }
     }
+
+    fn choice_snapshot(&self) -> FileChoiceSnapshot {
+        FileChoiceSnapshot {
+            choice: self.choice,
+            hunk: self.hunk,
+            picks: self.editor.as_ref().map(|editor| editor.picks.clone()),
+            edited: self.editor.as_ref().and_then(|editor| editor.edited.clone()),
+        }
+    }
+
+    fn restore_choice(&mut self, snapshot: &FileChoiceSnapshot) {
+        self.choice = snapshot.choice;
+        self.hunk = snapshot.hunk;
+        if let Some(editor) = self.editor.as_mut() {
+            if let Some(picks) = &snapshot.picks {
+                editor.picks.clone_from(picks);
+            }
+            editor.edited.clone_from(&snapshot.edited);
+        }
+    }
 }
 
 fn label_of(
@@ -392,7 +484,7 @@ fn label_of(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ConflictsSnapshot {
-    files: Vec<ConflictFile>,
+    files: Vec<FileChoiceSnapshot>,
     selected: usize,
 }
 
@@ -404,6 +496,7 @@ pub struct ConflictsModel {
     ancestor_shown: bool,
     undo: Vec<ConflictsSnapshot>,
     redo: Vec<ConflictsSnapshot>,
+    editing_session: Option<usize>,
 }
 
 fn pane(
@@ -451,8 +544,10 @@ fn file(conflict: &MergeConflict) -> ConflictFile {
         editor: ResultEditor::new(conflict),
         case: ConflictCase::of(conflict),
         ancestor_present: conflict.ancestor.is_some(),
-        ours_label: label_of(conflict, |hunk| hunk.ours_label.as_str()),
-        theirs_label: label_of(conflict, |hunk| hunk.theirs_label.as_str()),
+        titles: [
+            label_of(conflict, |hunk| hunk.ours_label.as_str()),
+            label_of(conflict, |hunk| hunk.theirs_label.as_str()),
+        ],
         hunk: 0,
     }
 }
@@ -466,6 +561,7 @@ impl ConflictsModel {
             ancestor_shown: false,
             undo: Vec::new(),
             redo: Vec::new(),
+            editing_session: None,
         }
     }
 
@@ -489,6 +585,7 @@ impl ConflictsModel {
         let known = index < self.files.len();
         if known {
             self.selected = index;
+            self.editing_session = None;
         }
         known
     }
@@ -497,11 +594,31 @@ impl ConflictsModel {
         self.files.iter().any(ConflictFile::has_choice)
     }
 
+    pub fn content_fingerprints(&self) -> HashMap<String, u64> {
+        self.files
+            .iter()
+            .filter_map(|file| {
+                file.editor.as_ref().map(|editor| (file.path.clone(), editor.content_fingerprint))
+            })
+            .collect()
+    }
+
     fn snapshot(&self) -> ConflictsSnapshot {
-        ConflictsSnapshot { files: self.files.clone(), selected: self.selected }
+        ConflictsSnapshot {
+            files: self.files.iter().map(ConflictFile::choice_snapshot).collect(),
+            selected: self.selected,
+        }
+    }
+
+    fn restore(&mut self, snapshot: ConflictsSnapshot) {
+        for (file, choice) in self.files.iter_mut().zip(&snapshot.files) {
+            file.restore_choice(choice);
+        }
+        self.selected = snapshot.selected;
     }
 
     fn push_undo(&mut self) {
+        self.editing_session = None;
         self.redo.clear();
         self.undo.push(self.snapshot());
         if self.undo.len() > CONFLICT_HISTORY_LIMIT {
@@ -517,24 +634,27 @@ impl ConflictsModel {
         !self.redo.is_empty()
     }
 
-    pub fn undo(&mut self) -> bool {
-        let Some(previous) = self.undo.pop() else {
+    fn move_history(&mut self, forward: bool) -> bool {
+        let popped = if forward { self.redo.pop() } else { self.undo.pop() };
+        let Some(target) = popped else {
             return false;
         };
-        self.redo.push(self.snapshot());
-        self.files = previous.files;
-        self.selected = previous.selected;
+        let current = self.snapshot();
+        if forward {
+            self.undo.push(current);
+        } else {
+            self.redo.push(current);
+        }
+        self.restore(target);
         true
     }
 
+    pub fn undo(&mut self) -> bool {
+        self.move_history(false)
+    }
+
     pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo.pop() else {
-            return false;
-        };
-        self.undo.push(self.snapshot());
-        self.files = next.files;
-        self.selected = next.selected;
-        true
+        self.move_history(true)
     }
 
     pub fn choose(&mut self, side: ConflictSide) -> bool {
@@ -579,16 +699,8 @@ impl ConflictsModel {
         known
     }
 
-    pub fn choose_hunk(&mut self, hunk: usize, side: ConflictSide) -> bool {
-        self.mutate_hunk(hunk, true, |editor| editor.set_pick(hunk, HunkChoice::Side(side)))
-    }
-
-    pub fn choose_hunk_both(&mut self, hunk: usize, first: ConflictSide) -> bool {
-        self.mutate_hunk(hunk, true, |editor| editor.set_pick(hunk, HunkChoice::Both(first)))
-    }
-
-    pub fn choose_hunk_neither(&mut self, hunk: usize) -> bool {
-        self.mutate_hunk(hunk, true, |editor| editor.set_pick(hunk, HunkChoice::Neither))
+    pub fn choose_hunk(&mut self, hunk: usize, choice: HunkChoice) -> bool {
+        self.mutate_hunk(hunk, true, |editor| editor.set_pick(hunk, choice))
     }
 
     pub fn toggle_hunk_line(&mut self, hunk: usize, side: ConflictSide, line: usize) -> bool {
@@ -602,6 +714,7 @@ impl ConflictsModel {
         let valid = file.editor.as_ref().is_some_and(|editor| hunk < editor.hunks());
         if valid {
             file.hunk = hunk;
+            self.editing_session = None;
         }
         valid
     }
@@ -614,7 +727,10 @@ impl ConflictsModel {
         if unchanged {
             return true;
         }
-        self.push_undo();
+        if self.editing_session != Some(self.selected) {
+            self.push_undo();
+            self.editing_session = Some(self.selected);
+        }
         let Some(file) = self.files.get_mut(self.selected) else {
             return false;
         };
@@ -637,6 +753,7 @@ impl ConflictsModel {
         match target {
             Some(index) if index < total => {
                 file.hunk = index;
+                self.editing_session = None;
                 true
             }
             _ => false,
@@ -644,6 +761,7 @@ impl ConflictsModel {
     }
 
     pub fn next_open(&mut self) -> bool {
+        self.editing_session = None;
         let cursor = match self.files.get(self.selected) {
             Some(file) => file.hunk,
             None => return false,
@@ -669,10 +787,8 @@ impl ConflictsModel {
             if file.is_resolved() {
                 continue;
             }
-            let hunk = match file.editor.as_ref().and_then(ResultEditor::first_unresolved) {
-                Some(hunk) => hunk,
-                None => 0,
-            };
+            let first = file.editor.as_ref().and_then(ResultEditor::first_unresolved);
+            let hunk = if let Some(hunk) = first { hunk } else { 0 };
             self.selected = index;
             self.files[index].hunk = hunk;
             return true;

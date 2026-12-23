@@ -1,4 +1,6 @@
-use gitvane_gpui::model::{ConflictScope, ConflictSide, ConflictsModel, OperationRefusal};
+use gitvane_gpui::model::{
+    ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal,
+};
 use shared_types::{
     ConflictBlob, ConflictEditor, ConflictEditorHunk, ConflictHunk, ConflictOutsideLine,
     MergeConflict,
@@ -62,11 +64,11 @@ fn both_and_neither_join_bytes_exactly_across_crlf_and_a_missing_final_newline()
         vec![(1, 2), (2, 3)],
     );
     let mut model = model_of(conflict);
-    assert!(model.choose_hunk_neither(0));
-    assert!(model.choose_hunk_both(1, ConflictSide::Theirs));
+    assert!(model.choose_hunk(0, HunkChoice::Neither));
+    assert!(model.choose_hunk(1, HunkChoice::Both(ConflictSide::Theirs)));
     let file = model.selected().expect("selected file");
     let editor = file.editor.as_ref().expect("editor present");
-    assert_eq!(editor.text(), "context\r\nH1_THEIRS\nH1_OURS");
+    assert_eq!(editor.text(), "context\r\nH1_THEIRS\r\nH1_OURS");
     assert!(file.is_resolved());
     let resolutions = model.resolutions().expect("fully resolved file resolves");
     assert_eq!(resolutions.len(), 1);
@@ -81,7 +83,7 @@ fn an_open_block_is_never_counted_as_solved_or_applied() {
         vec![(1, 2), (2, 3)],
     );
     let mut model = model_of(conflict);
-    assert!(model.choose_hunk(0, ConflictSide::Ours));
+    assert!(model.choose_hunk(0, HunkChoice::Side(ConflictSide::Ours)));
     let file = model.selected().expect("selected file");
     assert!(!file.is_resolved());
     assert_eq!(model.resolutions().unwrap_err(), OperationRefusal::Unresolved);
@@ -96,7 +98,7 @@ fn undo_after_a_hand_edit_restores_the_structured_choice_underneath_it() {
     let default_text = model.selected().unwrap().editor.as_ref().unwrap().text();
     assert_eq!(default_text, "ctx\nOURS_LINE\n");
 
-    assert!(model.choose_hunk(0, ConflictSide::Theirs));
+    assert!(model.choose_hunk(0, HunkChoice::Side(ConflictSide::Theirs)));
     let theirs_text = model.selected().unwrap().editor.as_ref().unwrap().text();
     assert_eq!(theirs_text, "ctx\nTHEIRS_LINE\n");
 

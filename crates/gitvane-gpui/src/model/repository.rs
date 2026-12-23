@@ -1229,6 +1229,13 @@ impl RepositorySurfaces<'_> {
         self.management.close();
         self.history_purge.close();
     }
+
+    pub fn close_keeping_conflicts(self) {
+        self.commands.close();
+        self.operations.close_all_keeping_conflicts();
+        self.management.close();
+        self.history_purge.close();
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

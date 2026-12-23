@@ -62,7 +62,9 @@ impl RepositoryView {
                 return;
             }
         };
-        self.close_panels();
+        if !self.close_panels() {
+            return;
+        }
         match literal {
             None => self.history_purge.open(),
             Some(path) => self.history_purge.open_literal(path),

@@ -34,12 +34,13 @@ impl RepositoryView {
                     self.management.set_remotes(data.remotes.clone());
                 }
                 self.show_subview(RepositorySubview::History, cx);
-                self.close_panels();
-                self.management.open(tab);
-                if tab == ManagementTab::Worktrees {
-                    self.worktrees_modal.open();
+                if self.close_panels() {
+                    self.management.open(tab);
+                    if tab == ManagementTab::Worktrees {
+                        self.worktrees_modal.open();
+                    }
+                    self.load_management(tab, cx);
                 }
-                self.load_management(tab, cx);
             }
             ManagementAction::Close => {
                 self.management.close();

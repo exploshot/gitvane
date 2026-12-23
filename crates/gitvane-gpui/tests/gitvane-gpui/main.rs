@@ -14,6 +14,8 @@ mod commit_detail;
 mod commit_graph;
 #[path = "../compare_files_window.rs"]
 mod compare_files_window;
+#[path = "../conflicts_resolution.rs"]
+mod conflicts_resolution;
 #[path = "../constellation_model.rs"]
 mod constellation_model;
 #[path = "../context_menu.rs"]

@@ -7,7 +7,9 @@ use crate::organisms::{BranchReviewHandler, branch_review_panel};
 
 impl RepositoryView {
     pub(super) fn open_branch_review(&mut self) {
-        self.close_panels();
+        if !self.close_panels() {
+            return;
+        }
         let head = match &self.state {
             RepositoryState::Ready(data) => data.head_branch().map(|branch| branch.name.clone()),
             _ => None,

@@ -1,6 +1,6 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    ConflictScope, ConflictSide, ConflictsModel, HistoryReorder, HunkState, Listing,
+    ConflictScope, ConflictSide, ConflictsModel, HistoryReorder, HunkChoice, HunkState, Listing,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
     OperationRefusal, RebaseDraft, ReorderOutcome, ReorderReason, RepositoryData, StepMove,
     classify_results, finish_plan, mutation_unavailable_reason, recovery_plan, submit_plan,
@@ -469,15 +469,15 @@ fn hunk_choice_composes_the_merged_result_and_resolves_the_file() {
     assert_eq!(editor.hunks(), 1);
     assert_eq!(editor.hunk_state(0), Some(HunkState::Unresolved));
     assert_eq!(model.resolved(), 0);
-    assert!(model.choose_hunk(0, ConflictSide::Theirs));
+    assert!(model.choose_hunk(0, HunkChoice::Side(ConflictSide::Theirs)));
     let editor = model.files()[0].editor.as_ref().expect("editor");
     assert_eq!(editor.text(), "a\ntheirs\nz\n");
     assert_eq!(editor.hunk_state(0), Some(HunkState::Theirs));
     assert_eq!(model.resolved(), 1);
     assert_eq!(merged_content(&model), b"a\ntheirs\nz\n");
-    assert!(model.choose_hunk(0, ConflictSide::Ours));
+    assert!(model.choose_hunk(0, HunkChoice::Side(ConflictSide::Ours)));
     assert_eq!(merged_content(&model), b"a\nours\nz\n");
-    assert!(!model.choose_hunk(1, ConflictSide::Ours));
+    assert!(!model.choose_hunk(1, HunkChoice::Side(ConflictSide::Ours)));
 }
 
 #[test]

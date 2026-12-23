@@ -68,6 +68,20 @@ fn header<A: Clone + 'static>(
     ))
 }
 
+pub fn agent_access_option_row<A: Clone + 'static>(
+    id: &'static str,
+    label: &'static str,
+    detail: &'static str,
+    selected: bool,
+    action: A,
+    on_action: &ActionHandler<A>,
+) -> Div {
+    let kind = if selected { ButtonKind::Pressed } else { ButtonKind::Secondary };
+    layout::column(layout::COMPACT)
+        .child(button(kind, id, label, action_press(on_action, action)))
+        .children((!detail.is_empty()).then(|| muted_text(detail)))
+}
+
 fn body<A: Clone + 'static>(
     sentence: Option<SharedString>,
     options: &[AgentAccessOption<A>],
@@ -79,13 +93,13 @@ fn body<A: Clone + 'static>(
         .p_3()
         .children(sentence.map(muted_text))
         .children(options.iter().map(|option| {
-            layout::column(layout::COMPACT)
-                .child(button(
-                    ButtonKind::Secondary,
-                    option.id,
-                    option.label,
-                    action_press(on_action, option.action.clone()),
-                ))
-                .children((!option.detail.is_empty()).then(|| muted_text(option.detail)))
+            agent_access_option_row(
+                option.id,
+                option.label,
+                option.detail,
+                false,
+                option.action.clone(),
+                on_action,
+            )
         }))
 }

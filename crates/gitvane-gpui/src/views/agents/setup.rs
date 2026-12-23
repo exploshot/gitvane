@@ -31,7 +31,7 @@ impl AgentsView {
         if self.setup.gaps.start() == Begin::Deferred {
             return;
         }
-        let work = self.runs_backend.setup_gaps();
+        let work = self.runs_backend.setup_gaps(self.runs.repository_choice());
         let job = RunsJob::new(
             Some(copy::JOB_CHECKING_AGENT_SETUP),
             copy::AGENT_SETUP_LOAD_FAILED,
@@ -55,6 +55,8 @@ impl AgentsView {
         let entity = cx.entity();
         let on_action: ActionHandler<AgentSetupAction> =
             Rc::new(move |action, cx| entity.update(cx, |view, cx| view.setup_action(action, cx)));
-        self.setup.visible(no_runs).then(|| agent_setup_guide(&self.setup, &on_action))
+        self.setup
+            .visible(no_runs)
+            .then(|| agent_setup_guide(&self.setup, self.runs.repository_choice(), &on_action))
     }
 }

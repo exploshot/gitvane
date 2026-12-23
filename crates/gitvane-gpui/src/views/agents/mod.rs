@@ -230,14 +230,20 @@ impl AgentsView {
 
     fn reload_repository_choice(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.repository.clone() else {
-            self.runs.set_repository_choice(None);
+            if self.runs.set_repository_choice(None) {
+                self.refresh_setup(cx);
+            }
             return;
         };
         let work = self.runs_backend.repository_choice(path);
         self.runs_job(
             RunsJob::load(None),
             work,
-            |view, choice, _| view.runs.set_repository_choice(choice),
+            |view, choice, cx| {
+                if view.runs.set_repository_choice(choice) {
+                    view.refresh_setup(cx);
+                }
+            },
             cx,
         );
     }

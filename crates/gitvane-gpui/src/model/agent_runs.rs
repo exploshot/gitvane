@@ -694,9 +694,15 @@ impl AgentRunsModel {
         self.unavailable = repository_unavailable_reason(repository);
     }
 
-    pub fn set_repository_choice(&mut self, choice: Option<RepositoryAgentChoice>) {
+    pub fn set_repository_choice(&mut self, choice: Option<RepositoryAgentChoice>) -> bool {
+        let changed = !self.repository_choice_loaded || self.repository_choice != choice;
         self.repository_choice = choice;
         self.repository_choice_loaded = true;
+        changed
+    }
+
+    pub fn repository_choice(&self) -> Option<RepositoryAgentChoice> {
+        self.repository_choice
     }
 
     pub fn agents_allowed(&self) -> bool {

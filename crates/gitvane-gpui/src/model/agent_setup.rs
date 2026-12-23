@@ -1,4 +1,5 @@
 use gitvane_core::model_providers::AgentSetupGap;
+use shared_types::RepositoryAgentChoice;
 
 use super::load_gate::PanelGate;
 use super::managed::ManagedPage;
@@ -67,23 +68,41 @@ impl AgentSetupModel {
         self.requested || (no_runs && !self.dismissed && self.incomplete())
     }
 
-    pub fn steps(&self) -> Option<[SetupStep; 2]> {
+    pub fn steps(
+        &self,
+        repository_choice: Option<RepositoryAgentChoice>,
+    ) -> Option<Vec<SetupStep>> {
         let gaps = self.gaps.ready()?;
         let missing = |gap| gaps.contains(&gap);
-        Some([
-            SetupStep {
-                title: copy::AGENT_SETUP_STEP_PROVIDER,
-                detail: copy::AGENT_SETUP_STEP_PROVIDER_DETAIL,
-                done: !missing(AgentSetupGap::ModelProvider),
-                pages: PROVIDER_PAGES,
-            },
-            SetupStep {
-                title: copy::AGENT_SETUP_STEP_IMAGE,
-                detail: copy::AGENT_SETUP_IMAGE_DETAIL,
-                done: !missing(AgentSetupGap::GuestImage) && !missing(AgentSetupGap::AgentLayer),
-                pages: IMAGE_PAGES,
-            },
-        ])
+        let provider = SetupStep {
+            title: copy::AGENT_SETUP_STEP_PROVIDER,
+            detail: copy::AGENT_SETUP_STEP_PROVIDER_DETAIL,
+            done: !missing(AgentSetupGap::ModelProvider),
+            pages: PROVIDER_PAGES,
+        };
+        Some(match repository_choice {
+            Some(RepositoryAgentChoice::InMicroVm) => vec![
+                provider,
+                SetupStep {
+                    title: copy::AGENT_SETUP_STEP_IMAGE,
+                    detail: copy::AGENT_SETUP_IMAGE_DETAIL,
+                    done: !missing(AgentSetupGap::GuestImage)
+                        && !missing(AgentSetupGap::AgentLayer),
+                    pages: IMAGE_PAGES,
+                },
+            ],
+            Some(RepositoryAgentChoice::OnThisComputer) => vec![
+                provider,
+                SetupStep {
+                    title: copy::AGENT_SETUP_STEP_HOST_CLI,
+                    detail: copy::AGENT_SETUP_HOST_CLI_DETAIL,
+                    done: !missing(AgentSetupGap::HostCli),
+                    pages: &[],
+                },
+            ],
+            Some(RepositoryAgentChoice::NotAllowed) => Vec::new(),
+            None => vec![provider],
+        })
     }
 
     pub fn missing_lines(&self) -> Vec<&'static str> {
@@ -95,7 +114,17 @@ impl AgentSetupModel {
                 AgentSetupGap::ModelProvider => copy::AGENT_SETUP_GAP_PROVIDER,
                 AgentSetupGap::GuestImage => copy::AGENT_SETUP_GAP_IMAGE,
                 AgentSetupGap::AgentLayer => copy::AGENT_SETUP_GAP_LAYER,
+                AgentSetupGap::HostCli => copy::AGENT_SETUP_GAP_HOST_CLI,
             })
             .collect()
+    }
+}
+
+pub fn agent_setup_intro(repository_choice: Option<RepositoryAgentChoice>) -> &'static str {
+    match repository_choice {
+        Some(RepositoryAgentChoice::InMicroVm) => copy::AGENT_SETUP_INTRO_MICROVM,
+        Some(RepositoryAgentChoice::OnThisComputer) => copy::AGENT_SETUP_INTRO_HOST,
+        Some(RepositoryAgentChoice::NotAllowed) => copy::AGENT_SETUP_NOT_ALLOWED_LINE,
+        None => copy::AGENT_SETUP_INTRO_UNSET,
     }
 }

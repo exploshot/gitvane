@@ -3,17 +3,18 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, SharedString, deferred};
+use gpui::{AnyElement, Div, FocusHandle, SharedString, deferred, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, SurfaceVariant, action_click, button, dialog_actions, edit_action,
-    muted_text, press_if, secondary_button, section_title, surface, text_input,
+    ActionHandler, ButtonKind, ScrollRegion, action_click, button, dialog_actions, dialog_panel,
+    edit_action, muted_text, press_if, secondary_button, section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
     AGENT_TASK_ACCOUNT_ID, AGENT_TASK_BASE_BRANCH_ID, AGENT_TASK_BASE_CLEAR_ID, AGENT_TASK_BASE_ID,
-    AGENT_TASK_BRANCH_ID, AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_SELECTOR, AGENT_TASK_HEAD_ID,
-    AGENT_TASK_INSTRUCTIONS_ID, AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID, agent_task_kind_id,
+    AGENT_TASK_BRANCH_ID, AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_BODY_ID,
+    AGENT_TASK_DIALOG_SELECTOR, AGENT_TASK_HEAD_ID, AGENT_TASK_INSTRUCTIONS_ID,
+    AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID, agent_task_kind_id,
 };
 use crate::model::{
     AgentRunAction, AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, RunAccount,
@@ -149,16 +150,20 @@ fn account_select(
     )
 }
 
+fn blocker_row(blocker: Option<&'static str>) -> Div {
+    div()
+        .h(px(theme::REWRITE_WARNING_LINE_HEIGHT_PX))
+        .flex_shrink_0()
+        .children(blocker.map(muted_text))
+}
+
 fn task_panel(
     draft: &AgentTaskDraft,
     accounts: &[RunAccount],
     repository: &Path,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Div {
-    surface(SurfaceVariant::Menu)
-        .debug_selector(|| AGENT_TASK_DIALOG_SELECTOR.to_owned())
-        .gap_2()
-        .child(section_title(copy::AGENT_TASK_TITLE))
+    let body = layout::column(layout::NORMAL)
         .child(inspector_field_row(
             copy::AGENT_RUN_FACT_REPOSITORY,
             copy::home_relative(repository),
@@ -187,7 +192,17 @@ fn task_panel(
                 .map(|field| task_field(draft, field, on_action)),
         )
         .child(muted_text(copy::AGENT_TASK_NOTE))
-        .children(draft.blocker().map(muted_text))
+        .child(blocker_row(draft.blocker()));
+    dialog_panel(theme::palette().border)
+        .debug_selector(|| AGENT_TASK_DIALOG_SELECTOR.to_owned())
+        .max_h_full()
+        .overflow_hidden()
+        .child(section_title(copy::AGENT_TASK_TITLE))
+        .child(
+            body.min_h_0()
+                .max_h(px(theme::FORM_DIALOG_BODY_MAX_HEIGHT_PX))
+                .scroll_y_fit(AGENT_TASK_DIALOG_BODY_ID),
+        )
         .child(dialog_actions(
             button(
                 ButtonKind::Secondary,

@@ -234,7 +234,7 @@ pub use agent_runs::{
     line_matches, publish_notice, run_controls, run_kind_label, run_state_label, run_state_tone,
     run_title, tool_call_deadline,
 };
-pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupStep};
+pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupStep, agent_setup_intro};
 pub use agent_start_question::{
     AccountPreferenceQuestion, AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart,
 };

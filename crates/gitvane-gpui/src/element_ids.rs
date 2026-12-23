@@ -2296,6 +2296,7 @@ pub const AGENT_SETUP_LAYERS_ID: &str = "agent-setup-layers";
 pub const AGENT_SETUP_SELECTOR: &str = "agent-setup";
 pub const SETTINGS_AGENT_SETUP_ID: &str = "settings-agent-setup";
 pub const AGENT_TASK_DIALOG_SELECTOR: &str = "agent-task-dialog";
+pub const AGENT_TASK_DIALOG_BODY_ID: &str = "agent-task-dialog-body";
 pub const AGENT_TASK_TITLE_ID: &str = "agent-task-title";
 pub const AGENT_TASK_INSTRUCTIONS_ID: &str = "agent-task-instructions";
 pub const AGENT_TASK_BRANCH_ID: &str = "agent-task-branch";

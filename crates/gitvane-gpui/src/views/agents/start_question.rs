@@ -174,7 +174,9 @@ impl AgentsView {
             ),
             work,
             move |view, (), cx| {
-                view.runs.set_repository_choice(Some(choice));
+                if view.runs.set_repository_choice(Some(choice)) {
+                    view.refresh_setup(cx);
+                }
                 view.retry_pending_start(cx);
             },
             cx,

@@ -11,7 +11,6 @@ test = false
 
 [dependencies]
 serde = { workspace = true }
-glob = { workspace = true }
 serde_json = { workspace = true }
 git-engine = { workspace = true }
 shared-errors = { workspace = true }

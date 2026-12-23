@@ -204,7 +204,6 @@ fn script_aliases_share_relative_lookup_and_stop_at_unchanged_targets() {
         (
             "config/last.json",
             r#"{
-                /* fixture */
                 "compilerOptions": { "paths": {
                     "@/*": ["domain/*"],
                     "@/precise/*": ["special/*"],
@@ -277,20 +276,31 @@ fn child_paths_replace_parent_paths_and_keep_the_defining_directory() {
 
 #[test]
 fn root_references_select_custom_configs_and_stop_after_one_level() {
+    let references = (0..20)
+        .map(|index| {
+            serde_json::json!({"path": match index {
+                0 => "./empty.json",
+                1..16 => "./package/config.json",
+                _ => "../outside",
+            }})
+        })
+        .collect::<Vec<_>>();
+    let root = serde_json::json!({"references":references}).to_string();
     let analysis = analyze_changes(
         &[
-            (
-                "tsconfig.json",
-                r#"{"references":[{"path":"./package/config.json"},{"path":"./other"}]}"#,
-            ),
+            ("tsconfig.json", &root),
+            ("empty.json", "{}"),
             (
                 "package/config.json",
                 r#"{"references":[{"path":"./nested/custom.json"}],"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#,
             ),
-            ("package/nested/custom.json", r#"{"compilerOptions":{"paths":{"@/*":["wrong/*"]}}}"#),
+            (
+                "package/nested/custom.json",
+                r#"{"compilerOptions":{"paths":{"nested/*":["wrong/*"]}}}"#,
+            ),
         ],
         &[
-            ("package/nested/use.ts", "import '@/item';\n"),
+            ("package/nested/use.ts", "import '@/item';\nimport 'nested/item';\n"),
             ("package/src/item.ts", "export const referenced_value = 1;\n"),
             ("package/nested/wrong/item.ts", "export const nested_value = 1;\n"),
         ],
@@ -299,6 +309,7 @@ fn root_references_select_custom_configs_and_stop_after_one_level() {
         import_connections(&analysis),
         BTreeSet::from([("package/src/item.ts", "package/nested/use.ts", "@/item")])
     );
+    assert!(!analysis.summary.contains("Script aliases skipped"));
 }
 
 #[test]
@@ -308,7 +319,6 @@ fn invalid_configs_disable_all_aliases_but_preserve_relative_imports() {
         "{".to_owned(),
         "[]".to_owned(),
         "\0".to_owned(),
-        r#"{"references":[{"path":"."}],"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#.to_owned(),
         format!(r#"{{"extends":"./tsconfig","compilerOptions":{{{valid_paths}}}}}"#),
         format!(r#"{{"extends":"./missing","compilerOptions":{{{valid_paths}}}}}"#),
         r#"{"compilerOptions":{"paths":{"@/*":["src/*"],"unused/*":["../outside/*"]}}}"#.to_owned(),
@@ -368,46 +378,24 @@ fn package_extends_entries_are_skipped_in_strings_and_arrays() {
 }
 
 #[test]
-fn nearest_and_same_folder_references_select_only_covering_configs() {
-    for prefix in ["", "project/"] {
-        let config_path = format!("{prefix}tsconfig.json");
-        let app_config = format!("{prefix}tsconfig.app.json");
-        let other_config = format!("{prefix}tsconfig.other.json");
-        let importer = format!("{prefix}use.ts");
-        let excluded = format!("{prefix}excluded.ts");
-        let root_target = format!("{prefix}fallback/item.ts");
-        let app_target = format!("{prefix}src/item.ts");
-        let analysis = analyze_changes(
-            &[
-                (
-                    &config_path,
-                    r#"{"references":[{"path":"./tsconfig.other.json"},{"path":"./tsconfig.app.json"}],"compilerOptions":{"paths":{"@/*":["fallback/*"]}}}"#,
-                ),
-                (
-                    &other_config,
-                    r#"{"files":["other.ts"],"compilerOptions":{"paths":{"@/*":["wrong/*"]}}}"#,
-                ),
-                (
-                    &app_config,
-                    r#"{"extends":"@vue/tsconfig/base.json","include":["*.ts"],"exclude":["excluded.ts"],"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#,
-                ),
-            ],
-            &[
-                (&importer, "import '@/item';\n"),
-                (&excluded, "import '@/item';\n"),
-                (&app_target, "export {};\n"),
-                (&root_target, "export {};\n"),
-            ],
-        );
-        assert_eq!(
-            import_connections(&analysis),
-            BTreeSet::from([
-                (app_target.as_str(), importer.as_str(), "@/item"),
-                (root_target.as_str(), excluded.as_str(), "@/item"),
-            ])
-        );
-        assert!(!analysis.summary.contains("Script aliases skipped"));
-    }
+fn folders_without_configs_resolve_through_the_root_config() {
+    let sources = (0..140)
+        .map(|index| (format!("folder{index}/use.ts"), "import '@/item';\n"))
+        .chain([("src/item.ts".to_owned(), "export {};\n")])
+        .collect::<Vec<_>>();
+    let sources = sources.iter().map(|(path, text)| (path.as_str(), *text)).collect::<Vec<_>>();
+    let analysis = analyze_changes(
+        &[("tsconfig.json", r#"{"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#)],
+        &sources,
+    );
+    let importers =
+        sources.iter().filter(|(_, text)| text.starts_with("import")).collect::<Vec<_>>();
+    assert!(importers.len() > 130);
+    assert_eq!(
+        import_connections(&analysis),
+        importers.iter().map(|(path, _)| ("src/item.ts", *path, "@/item")).collect()
+    );
+    assert!(!analysis.summary.contains("Script aliases skipped"));
 }
 
 #[test]

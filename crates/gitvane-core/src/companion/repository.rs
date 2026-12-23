@@ -79,12 +79,13 @@ pub(super) enum RepositoryRead {
     ChangeFile { commit: String, stash: bool, key: String, from: u64 },
     Refs,
     Stashes,
+    Workspace { may_change: bool, may_sync: bool },
 }
 
-struct RepositoryReader {
-    session: Arc<DashboardSession>,
+pub(super) struct RepositoryReader {
+    pub(super) session: Arc<DashboardSession>,
     history: Arc<HistoryReads>,
-    repository: OpenRepository,
+    pub(super) repository: OpenRepository,
 }
 
 struct Changed {
@@ -276,6 +277,9 @@ impl RepositoryReader {
             }
             RepositoryRead::Refs => self.refs().await,
             RepositoryRead::Stashes => self.stashes().await,
+            RepositoryRead::Workspace { may_change, may_sync } => {
+                self.workspace(may_change, may_sync).await
+            }
         }
     }
 

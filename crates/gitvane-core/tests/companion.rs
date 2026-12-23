@@ -72,6 +72,7 @@ use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::multiplan::now_ms;
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::operational_settings::update_app_settings;
 use workspace_runtime::waiting_tool_calls::CallAnswer;
 
@@ -2338,8 +2339,118 @@ async fn a_push_the_remote_rejects_is_not_forced() {
     let ours = worked.commit("two\n");
     worked.allow(CompanionCapability::SyncRepository, true);
 
-    let pushed = worked.run(1, ours, CompanionRepositoryWork::Push { publish: false }).await;
+    let seen = worked.workspace().await.push_target.unwrap().seen;
+    let push = CompanionRepositoryWork::Push { publish: false, seen };
+
+    let pushed = worked.run(1, ours, push).await;
 
     refused(pushed, CompanionRejection::PushRefused);
     assert_eq!(bare.refname_to_id(&format!("refs/heads/{branch}")).unwrap(), theirs);
+}
+
+fn bare_origin(worked: &Worked) -> (tempfile::TempDir, git2::Repository) {
+    let directory = tempfile::tempdir().unwrap();
+    let bare = git2::Repository::init_bare(directory.path()).unwrap();
+    worked.repository.remote("origin", directory.path().to_str().unwrap()).unwrap();
+    (directory, bare)
+}
+
+#[tokio::test]
+async fn a_push_goes_only_where_the_phone_saw_it_would_go() {
+    let worked = worked().await;
+    let branch = worked.branch();
+    let base = worked.head();
+    let (_directory, bare) = bare_origin(&worked);
+    let head = format!("refs/heads/{branch}");
+    let elsewhere = "refs/heads/elsewhere";
+    let refspecs = [format!("{head}:{head}"), format!("{head}:{elsewhere}")];
+    worked.repository.find_remote("origin").unwrap().push(&refspecs, None).unwrap();
+    let mut config = worked.repository.config().unwrap();
+    config.set_str("push.default", "upstream").unwrap();
+    config.set_str(&format!("branch.{branch}.remote"), "origin").unwrap();
+    config.set_str(&format!("branch.{branch}.merge"), &head).unwrap();
+    let ours = worked.commit("two\n");
+    worked.allow(CompanionCapability::SyncRepository, true);
+    let shown = worked.workspace().await.push_target.unwrap();
+    assert_eq!((shown.remote.as_str(), shown.branch.as_str()), ("origin", branch.as_str()));
+
+    config.set_str(&format!("branch.{branch}.merge"), elsewhere).unwrap();
+    let push = CompanionRepositoryWork::Push { publish: false, seen: shown.seen };
+    let pushed = worked.run(1, ours, push).await;
+
+    refused(pushed, CompanionRejection::StateChanged);
+    assert_eq!(bare.refname_to_id(&head).unwrap(), base);
+    assert_eq!(bare.refname_to_id(elsewhere).unwrap(), base);
+}
+
+#[tokio::test]
+async fn a_first_push_sets_the_upstream_that_a_pull_then_follows() {
+    let worked = worked().await;
+    let branch = worked.branch();
+    let ours = worked.head();
+    let (_directory, bare) = bare_origin(&worked);
+    let head = format!("refs/heads/{branch}");
+    worked.allow(CompanionCapability::SyncRepository, true);
+    let seen = worked.workspace().await.push_target.unwrap().seen;
+
+    let publish = CompanionRepositoryWork::Push { publish: true, seen };
+    worked.run(1, ours, publish).await.unwrap();
+
+    assert_eq!(bare.refname_to_id(&head).unwrap(), ours);
+    assert_eq!(worked.workspace().await.upstream, Some(format!("origin/{branch}")));
+
+    let author = git2::Signature::now("b", "b@example.com").unwrap();
+    let held = bare.find_commit(ours).unwrap();
+    let theirs = bare
+        .commit(Some(&head), &author, &author, "theirs", &held.tree().unwrap(), &[&held])
+        .unwrap();
+    worked.run(2, ours, CompanionRepositoryWork::Pull).await.unwrap();
+
+    assert_eq!(worked.head(), theirs);
+}
+
+#[tokio::test]
+async fn a_right_withdrawn_before_the_effect_changes_nothing() {
+    let worked = worked().await;
+    let first = worked.head();
+    worked.write("two\n");
+    let seen = worked.workspace().await.files_seen;
+    let stage = CompanionRepositoryWork::Stage { file: None, seen };
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let desktop = &worked.browsed.desktop;
+    let (entered, inside) = tokio::sync::oneshot::channel::<()>();
+    let occupied = desktop.session.mutate_checked(
+        worked.browsed.directory.path().to_path_buf(),
+        MutationOperation::StagePathspec { paths: vec![String::new()], force: false },
+        None,
+        move || {
+            entered.send(()).unwrap();
+            held.recv().unwrap();
+            Err(Error::Validation { reason: "only holds the repository".to_owned() })
+        },
+    );
+    let phone = async {
+        inside.await.unwrap();
+        worked.run(1, first, stage).await
+    };
+    let withdrawn = async {
+        while store::list_companion_actions(&desktop.store, None).unwrap().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        worked.allow(CompanionCapability::ChangeRepository, false);
+        release.send(()).unwrap();
+    };
+
+    let (occupied, staged, ()) = tokio::join!(occupied, phone, withdrawn);
+
+    assert!(occupied.is_err());
+    refused(staged, CompanionRejection::CapabilityMissing);
+    assert!(
+        worked
+            .repository
+            .statuses(None)
+            .unwrap()
+            .iter()
+            .all(|entry| { !entry.status().is_index_modified() })
+    );
 }

@@ -206,6 +206,7 @@ fn action_line(action: &CompanionActionRecord) -> String {
         CompanionOutcome::Started => "started",
         CompanionOutcome::Done => "done",
         CompanionOutcome::Failed { code } => code.as_str(),
+        CompanionOutcome::Noted { .. } => "done with a note",
     };
     format!(
         "action {} {} {:?} {}{decision} {} {outcome}\n",

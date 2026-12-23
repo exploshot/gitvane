@@ -354,6 +354,26 @@ fn paths_rewritten_by_stash(
     Ok(rewritten)
 }
 
+pub fn stash_apply_would_conflict(repo_path: &str, stash_oid: &str) -> Result<bool, Error> {
+    let repository = open_repository(repo_path)?;
+    let failed = |err| git_err(APPLY_OPERATION, err);
+    let stash_oid =
+        crate::validation::parse_repository_oid(&repository, stash_oid).map_err(failed)?;
+    let stash = repository.find_commit(stash_oid).map_err(failed)?;
+    let base_tree =
+        stash.parent(STASH_BASE_PARENT).and_then(|commit| commit.tree()).map_err(failed)?;
+    let stashed_tree = stash.tree().map_err(failed)?;
+    let mut index = repository.index().map_err(failed)?;
+    if index.has_conflicts() {
+        return Ok(true);
+    }
+    let current = index.write_tree().map_err(failed)?;
+    let current = repository.find_tree(current).map_err(failed)?;
+    let merged =
+        repository.merge_trees(&base_tree, &current, &stashed_tree, None).map_err(failed)?;
+    Ok(merged.has_conflicts())
+}
+
 fn reinstate_index_conflict_paths(
     operation: &'static str,
     repository: &Repository,

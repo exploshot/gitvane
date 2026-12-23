@@ -2,7 +2,7 @@ mod locked;
 mod mutation;
 
 pub(crate) use mutation::pop_stash_reporting_removal;
-pub use mutation::{apply_stash, drop_stash, pop_stash, save_stash};
+pub use mutation::{apply_stash, drop_stash, pop_stash, save_stash, stash_apply_would_conflict};
 
 use git2::{DiffFormat, DiffOptions, ErrorCode, Index, Oid, Repository};
 use serde::{Deserialize, Serialize};

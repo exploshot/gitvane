@@ -10,8 +10,10 @@ use shared_types::{
     SwitchWithChangesRequest,
 };
 
+use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 
+const HEAD: &str = "HEAD";
 const SWITCH: &str = "switch_with_changes";
 const RETURN_PREFIX: &str = "gitvane-switch-return: ";
 const STASH_MESSAGE: &str = "GitVane branch switch";
@@ -238,6 +240,13 @@ fn head_state(repo: &Repository) -> Result<(Option<Oid>, Option<String>), Error>
         }
         Err(error) => Err(git_err(SWITCH, error)),
     }
+}
+
+pub fn unborn_branch(repo_path: &str) -> Result<Option<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let head = repo.find_reference(HEAD).map_err(|error| git_err(SWITCH, error))?;
+    let target = head.symbolic_target().map_err(|error| git_err(SWITCH, error))?;
+    Ok(target.and_then(|name| name.strip_prefix(LOCAL_BRANCH_REF_PREFIX)).map(str::to_owned))
 }
 
 pub fn resolve_head_state(repo_path: &str) -> Result<(Option<String>, Option<String>), Error> {

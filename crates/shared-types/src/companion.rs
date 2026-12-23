@@ -431,8 +431,10 @@ pub enum CompanionRepositoryWork {
     SwitchBranch { target: String, choice: Option<CompanionSwitchChoice> },
     Fetch,
     Pull,
-    Push { publish: bool },
+    Push { publish: bool, seen: String },
 }
+
+pub const COMPANION_FILE_STAGING_TARGET: &str = "single file:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -447,6 +449,7 @@ pub struct CompanionWorkspace {
     pub head: Option<String>,
     pub branch: Option<String>,
     pub upstream: Option<String>,
+    pub push_target: Option<CompanionPushTarget>,
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
     pub files: Vec<CompanionWorkFile>,
@@ -456,6 +459,24 @@ pub struct CompanionWorkspace {
     pub blocker: Option<CompanionWorkBlocker>,
     pub may_change: bool,
     pub may_sync: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionPushTarget {
+    pub remote: String,
+    pub branch: String,
+    pub seen: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionWorkNote {
+    PushedWithoutUpstream,
+    SwitchedStashKept,
+    HookReported,
+    PulledStashKept,
+    PulledUnstaged,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -674,6 +695,7 @@ pub enum CompanionOutcome {
     Started,
     Done,
     Failed { code: String },
+    Noted { note: CompanionWorkNote },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

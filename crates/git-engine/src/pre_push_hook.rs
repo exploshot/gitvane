@@ -16,7 +16,9 @@ use std::fs;
 
 use crate::{
     command_failure::bounded_hook_output,
-    git_environment::{HOOKS_PATH_CONFIG, optional_config},
+    git_environment::{
+        HOOKS_PATH_CONFIG, isolate_limited_process, optional_config, wait_within_limit,
+    },
     repository::git_err,
 };
 
@@ -116,12 +118,13 @@ pub(crate) fn run_hook(
             command.env_remove(GIT_WORK_TREE);
         }
     }
+    isolate_limited_process(&mut command);
     let mut child = command.spawn().map_err(|_| hook_failed(name))?;
     let written = match child.stdin.take() {
         Some(mut stdin) => stdin.write_all(input.as_bytes()),
         None => Err(io::Error::from(ErrorKind::NotConnected)),
     };
-    let status = child.wait().map_err(|_| hook_failed(name))?;
+    let status = wait_within_limit(&mut child, name)?;
     written.or_else(|error| unread_input(error, name))?;
     if !status.success() {
         let stderr = captured_output(stderr_file, name)?;

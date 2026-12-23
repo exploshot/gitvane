@@ -33,8 +33,9 @@ use shared_types::companion::{
     CompanionStatus as CoreStatus, CompanionSwitchChoice as CoreSwitchChoice,
     CompanionToolCall as CoreToolCall, CompanionVerdict as CoreVerdict,
     CompanionWorkBlocker as CoreWorkBlocker, CompanionWorkFile as CoreWorkFile,
-    CompanionWorkspace as CoreWorkspace, CompanionWorktree as CoreWorktree,
-    CompanionWrite as CoreWrite, CompanionWriting as CoreWriting,
+    CompanionWorkNote as CoreWorkNote, CompanionWorkspace as CoreWorkspace,
+    CompanionWorktree as CoreWorktree, CompanionWrite as CoreWrite,
+    CompanionWriting as CoreWriting,
 };
 use shared_types::flow::FlowExecutionState as CoreFlowExecutionState;
 use shared_types::provider::ProviderMergeMethod as CoreMergeMethod;
@@ -214,6 +215,28 @@ pub enum CompanionOutcome {
     Started,
     Done,
     Failed { code: String },
+    Noted { note: CompanionWorkNote },
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionWorkNote {
+    PushedWithoutUpstream,
+    SwitchedStashKept,
+    HookReported,
+    PulledStashKept,
+    PulledUnstaged,
+}
+
+impl From<CoreWorkNote> for CompanionWorkNote {
+    fn from(note: CoreWorkNote) -> Self {
+        match note {
+            CoreWorkNote::PushedWithoutUpstream => Self::PushedWithoutUpstream,
+            CoreWorkNote::SwitchedStashKept => Self::SwitchedStashKept,
+            CoreWorkNote::HookReported => Self::HookReported,
+            CoreWorkNote::PulledStashKept => Self::PulledStashKept,
+            CoreWorkNote::PulledUnstaged => Self::PulledUnstaged,
+        }
+    }
 }
 
 impl From<CoreOutcome> for CompanionOutcome {
@@ -222,6 +245,7 @@ impl From<CoreOutcome> for CompanionOutcome {
             CoreOutcome::Started => Self::Started,
             CoreOutcome::Done => Self::Done,
             CoreOutcome::Failed { code } => Self::Failed { code },
+            CoreOutcome::Noted { note } => Self::Noted { note: note.into() },
         }
     }
 }
@@ -1548,7 +1572,7 @@ pub enum CompanionRepositoryWork {
     SwitchBranch { target: String, choice: Option<CompanionSwitchChoice> },
     Fetch,
     Pull,
-    Push { publish: bool },
+    Push { publish: bool, seen: String },
 }
 
 #[derive(uniffi::Enum, Clone, Copy)]
@@ -1580,7 +1604,9 @@ fn to_core_work(work: CompanionRepositoryWork) -> CoreRepositoryWork {
         }
         CompanionRepositoryWork::Fetch => CoreRepositoryWork::Fetch,
         CompanionRepositoryWork::Pull => CoreRepositoryWork::Pull,
-        CompanionRepositoryWork::Push { publish } => CoreRepositoryWork::Push { publish },
+        CompanionRepositoryWork::Push { publish, seen } => {
+            CoreRepositoryWork::Push { publish, seen }
+        }
     }
 }
 
@@ -1589,6 +1615,7 @@ pub struct CompanionWorkspace {
     pub head: Option<String>,
     pub branch: Option<String>,
     pub upstream: Option<String>,
+    pub push_target: Option<CompanionPushTarget>,
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
     pub files: Vec<CompanionWorkFile>,
@@ -1598,6 +1625,13 @@ pub struct CompanionWorkspace {
     pub blocker: Option<CompanionWorkBlocker>,
     pub may_change: bool,
     pub may_sync: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionPushTarget {
+    pub remote: String,
+    pub branch: String,
+    pub seen: String,
 }
 
 #[derive(uniffi::Record)]
@@ -1622,6 +1656,11 @@ impl From<CoreWorkspace> for CompanionWorkspace {
             head: workspace.head,
             branch: workspace.branch,
             upstream: workspace.upstream,
+            push_target: workspace.push_target.map(|target| CompanionPushTarget {
+                remote: target.remote,
+                branch: target.branch,
+                seen: target.seen,
+            }),
             ahead: workspace.ahead,
             behind: workspace.behind,
             files: workspace.files.into_iter().map(CompanionWorkFile::from).collect(),

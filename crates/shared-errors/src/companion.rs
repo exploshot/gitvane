@@ -108,6 +108,16 @@ pub enum CompanionRejection {
     SubmoduleChanged,
     #[error("the computer does not know whether this was carried out")]
     OutcomeUnknown,
+    #[error("the computer does not know whether the repository was changed")]
+    RepositoryOutcomeUnknown,
+    #[error("the computer cannot reach the remote")]
+    RemoteUnreachable,
+    #[error("a hook or a signature took too long and was ended")]
+    CommandTimedOut,
+    #[error("git does not say where this branch would be pushed to")]
+    NoPushTarget,
+    #[error("git cannot stash these files")]
+    StashRefused,
     #[error("this computer has no network address a phone can reach")]
     NoAddress,
     #[error("the pairing code could not be drawn")]

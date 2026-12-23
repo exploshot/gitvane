@@ -2,7 +2,8 @@ use std::cmp::Reverse;
 
 use shared_errors::{CompanionRejection, Error, Result};
 use shared_types::companion::{
-    CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome,
+    COMPANION_FILE_STAGING_TARGET, CompanionActionRecord, CompanionCapability, CompanionDevice,
+    CompanionOutcome,
 };
 
 use crate::engine::{COMPANION_ACTIONS, COMPANION_DEVICES, RecordKey, WriteSet};
@@ -12,6 +13,7 @@ const MAX_COMPANION_DEVICES: usize = 16;
 const MAX_REFUSED_ACTIONS: usize = 100;
 const MAX_PERFORMED_ACTIONS: usize = 1_000;
 const MAX_ACTIONS_PER_WINDOW: usize = 10;
+const MAX_FILE_STAGINGS_PER_WINDOW: usize = 60;
 const ACTION_WINDOW_MS: i64 = 60_000;
 
 fn device_key(device: &str) -> RecordKey {
@@ -94,6 +96,10 @@ pub fn revoke_companion_device(store: &SqlStore, device: &str) -> Result<bool> {
     })
 }
 
+fn stages_one_file(action: &CompanionActionRecord) -> bool {
+    action.target.starts_with(COMPANION_FILE_STAGING_TARGET)
+}
+
 pub fn begin_companion_action(
     store: &SqlStore,
     action: &CompanionActionRecord,
@@ -105,10 +111,13 @@ pub fn begin_companion_action(
             .get(&COMPANION_DEVICES, &device)?
             .ok_or_else(|| refused(CompanionRejection::NotPaired))?;
         let logged = snapshot.scan_prefix(&COMPANION_ACTIONS, &device)?;
+        let staging = stages_one_file(action);
+        let limit = if staging { MAX_FILE_STAGINGS_PER_WINDOW } else { MAX_ACTIONS_PER_WINDOW };
         let recent = logged.iter().filter(|(_, held)| {
             (0..ACTION_WINDOW_MS).contains(&action.at_ms.saturating_sub(held.value.at_ms))
+                && stages_one_file(&held.value) == staging
         });
-        if recent.count() >= MAX_ACTIONS_PER_WINDOW {
+        if recent.count() >= limit {
             return Err(refused(CompanionRejection::ActionLimit));
         }
         if logged.last().is_some_and(|(_, last)| last.value.sequence >= action.sequence) {

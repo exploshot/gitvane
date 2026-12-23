@@ -451,6 +451,7 @@ impl DashboardSession {
         &self,
         path: PathBuf,
         operation: MutationOperation,
+        process_limit: Option<std::time::Duration>,
         before_effect: C,
     ) -> Result<MutationResult>
     where
@@ -472,6 +473,7 @@ impl DashboardSession {
             Arc::clone(&self.gate),
             request,
             || Ok(()),
+            process_limit,
             before_effect,
         )
         .await;
@@ -485,10 +487,11 @@ impl DashboardSession {
         operation: TransportOperation,
         source: Arc<dyn CredentialSource>,
         vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
+        process_limit: Option<std::time::Duration>,
         before_effect: C,
     ) -> CredentialSettlement<TransportResult>
     where
-        C: Fn() -> Result<()> + Send + Sync + 'static,
+        C: Fn(git_engine::TransportCheckpointPhase) -> Result<()> + Send + Sync + 'static,
     {
         let admitted = self.admit_local(&path).await.and_then(|admission| {
             crate::app_data::app_data_dir().map(|data_dir| (admission, data_dir))
@@ -503,7 +506,8 @@ impl DashboardSession {
             Arc::clone(&source),
             vault,
             data_dir,
-        );
+        )
+        .with_process_limit(process_limit);
         let result = execute_admitted_guarded_transport(
             authority,
             &self.scheduler,
@@ -511,7 +515,7 @@ impl DashboardSession {
             None,
             Arc::clone(&self.gate),
             GitEnvironmentPolicy::HonourCaller,
-            move |_| before_effect(),
+            before_effect,
         )
         .await;
         settle_credentials_off_runtime(source, result).await

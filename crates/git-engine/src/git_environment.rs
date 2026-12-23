@@ -1,5 +1,9 @@
 use git2::{Config, ErrorCode, Repository};
+use rustix::process::{Pid, Signal, kill_process_group};
 use shared_errors::Error;
+use std::cell::Cell;
+use std::io::Seek;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
@@ -8,6 +12,7 @@ use std::time::Duration;
 use crate::GIT_PROGRAM;
 use crate::capped_output::read_capped_output;
 
+const MAX_LIMITED_OUTPUT_BYTES: usize = 1024 * 1024;
 const LOCAL_CONFIG_FILE: &str = "config";
 const WORKTREE_CONFIG_FILE: &str = "config.worktree";
 
@@ -254,6 +259,72 @@ fn capture_output(
         return Err(Error::OutputLimitExceeded { operation, limit: stderr_limit });
     }
     Ok(Output { status, stdout, stderr })
+}
+
+thread_local! {
+    static PROCESS_LIMIT: Cell<Option<Duration>> = const { Cell::new(None) };
+}
+
+struct RestoreProcessLimit(Option<Duration>);
+
+impl Drop for RestoreProcessLimit {
+    fn drop(&mut self) {
+        PROCESS_LIMIT.set(self.0);
+    }
+}
+
+pub fn with_process_limit<T>(limit: Option<Duration>, run: impl FnOnce() -> T) -> T {
+    let _restore = RestoreProcessLimit(PROCESS_LIMIT.replace(limit));
+    run()
+}
+
+pub(crate) fn output_within_limit(
+    command: &mut Command,
+    operation: &'static str,
+) -> Result<Output, Error> {
+    if PROCESS_LIMIT.get().is_none() {
+        return command.output().map_err(|error| spawn_error(operation, &error));
+    }
+    let failed = |error: std::io::Error| Error::Git { operation, detail: error.to_string() };
+    let mut stdout = tempfile::tempfile().map_err(failed)?;
+    let mut stderr = tempfile::tempfile().map_err(failed)?;
+    command
+        .stdout(Stdio::from(stdout.try_clone().map_err(failed)?))
+        .stderr(Stdio::from(stderr.try_clone().map_err(failed)?));
+    isolate_limited_process(command);
+    let mut child = command.spawn().map_err(|error| spawn_error(operation, &error))?;
+    let status = wait_within_limit(&mut child, operation)?;
+    let captured = |file: &mut std::fs::File| {
+        file.rewind().map_err(failed)?;
+        read_capped_output(file, MAX_LIMITED_OUTPUT_BYTES).map_err(failed)
+    };
+    let (stdout, _) = captured(&mut stdout)?;
+    let (stderr, _) = captured(&mut stderr)?;
+    Ok(Output { status, stdout, stderr })
+}
+
+pub(crate) fn isolate_limited_process(command: &mut Command) {
+    if PROCESS_LIMIT.get().is_some() {
+        command.process_group(0);
+    }
+}
+
+pub(crate) fn wait_within_limit(
+    child: &mut Child,
+    operation: &'static str,
+) -> Result<ExitStatus, Error> {
+    let Some(limit) = PROCESS_LIMIT.get() else {
+        return child.wait().map_err(|error| Error::Git { operation, detail: error.to_string() });
+    };
+    let group = Pid::from_child(child);
+    let deadline = crate::scan_checkpoint::deadline_only(limit, operation);
+    wait_until_cancelled(child, operation, &|| {
+        deadline().inspect_err(|_| {
+            if let Err(error) = kill_process_group(group, Signal::KILL) {
+                tracing::warn!(%error, "a timed out process group was not ended");
+            }
+        })
+    })
 }
 
 fn wait_until_cancelled(

@@ -1006,6 +1006,7 @@ where
         gate,
         request,
         external_checkpoint,
+        None,
         || Ok(()),
     )
     .await
@@ -1018,6 +1019,7 @@ pub async fn execute_checked_guarded_mutation<F, B>(
     gate: Arc<dyn MutationAdmission>,
     request: AdmittedMutationRequest,
     external_checkpoint: F,
+    process_limit: Option<std::time::Duration>,
     before_effect: B,
 ) -> Result<MutationResult, Error>
 where
@@ -1083,19 +1085,21 @@ where
                     admission.with_binding(check)?;
                 }
                 result = Some(admission.with_binding(|| {
-                    dispatch_mutation(
-                        path,
-                        operation.clone(),
-                        MutationSettings {
-                            environment,
-                            submodule_source: submodule_source.as_deref(),
-                            data_dir: &data_dir,
-                        },
-                        &checkpoint,
-                        &progress,
-                        &begin_publication,
-                        &mut staged,
-                    )
+                    git_engine::with_process_limit(process_limit, || {
+                        dispatch_mutation(
+                            path,
+                            operation.clone(),
+                            MutationSettings {
+                                environment,
+                                submodule_source: submodule_source.as_deref(),
+                                data_dir: &data_dir,
+                            },
+                            &checkpoint,
+                            &progress,
+                            &begin_publication,
+                            &mut staged,
+                        )
+                    })
                 })?);
                 Ok(())
             });

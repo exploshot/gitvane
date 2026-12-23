@@ -543,7 +543,7 @@ fn apply_pending_switch_return(
     apply().map(Some).map_err(|error| Error::Git {
         operation: SWITCH,
         detail: format!(
-            "stash {} was kept: {error}",
+            "the changes of stash {} were not restored: {error}",
             stash.oid.chars().take(STASH_OID_PREFIX_LEN).collect::<String>()
         ),
     })

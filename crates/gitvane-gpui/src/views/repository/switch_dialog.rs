@@ -91,6 +91,7 @@ impl RepositoryView {
                     context,
                     ..
                 }) = &outcome
+                && (context.head_branch.is_some() || request.expected_branch.is_none())
             {
                 return runtime
                     .switch_with_changes(

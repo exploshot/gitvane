@@ -383,7 +383,8 @@ impl ReadOperation {
             | Self::LocalReviewSnapshot { .. }
             | Self::LocalReviewDiff { .. }
             | Self::HistoryPurges {}
-            | Self::HistorySize { .. } => true,
+            | Self::HistorySize { .. }
+            | Self::Discards {} => true,
             Self::DependencyInventory { ecosystems, .. } => {
                 !ecosystems.is_empty()
                     && ecosystems.len() <= DEPENDENCY_ECOSYSTEMS.len()
@@ -928,7 +929,8 @@ impl ReadResult {
                 | Self::LogPage { .. }
                 | Self::LocalReviewSnapshot(_)
                 | Self::LocalReviewDiff(_)
-                | Self::HistoryPurges(_),
+                | Self::HistoryPurges(_)
+                | Self::Discards(_),
                 _,
             ) => true,
             _ => false,

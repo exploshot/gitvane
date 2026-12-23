@@ -748,7 +748,7 @@ fn finalize_history_purge_refusal_keeps_the_saved_discard() {
     write_file(path, ".env", "secret\n");
     test_support::stage(&repo, "safe");
     test_support::stage(&repo, ".env");
-    let base = test_support::commit_all(&repo, "root", None);
+    test_support::commit_all(&repo, "root", None);
 
     let repo_path = path.to_str().unwrap().to_string();
     write_file(path, "safe", "uncommitted change\n");
@@ -767,8 +767,9 @@ fn finalize_history_purge_refusal_keeps_the_saved_discard() {
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
-    let base_commit = repo.find_commit(base).unwrap();
-    repo.branch("still-has-the-secret", &base_commit, false).unwrap();
+    let marker = path.join(".git/gitvane/purges").join(format!("{}.finalizing", report.purge_id));
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    std::fs::write(&marker, "not-the-purge-id").unwrap();
 
     let error = finalize_history_purge(
         path,
@@ -806,5 +807,44 @@ fn restore_paths_dot_saves_only_the_file_that_actually_changed() {
         listing.entries[0].paths,
         vec![TRACKED_FILE.to_string()],
         "restoring the whole repository must save only the file that actually changed"
+    );
+}
+
+#[test]
+fn reset_hard_discard_saves_a_staged_file_edited_again_unstaged() {
+    let fixture = BareRemoteFixture::new("discard-reset-hard-staged-then-edited");
+    let repo = &fixture.local;
+    let head = repo.head().unwrap().target().unwrap();
+    let workdir = repo.workdir().unwrap().to_path_buf();
+    const NEW_FILE: &str = "new.rs";
+    const FIRST_STAGED_CONTENT: &str = "first\n";
+    const EDITED_CONTENT: &str = "first\nsecond\n";
+    write_file(&workdir, NEW_FILE, FIRST_STAGED_CONTENT);
+    test_support::stage(repo, NEW_FILE);
+    write_file(&workdir, NEW_FILE, EDITED_CONTENT);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    git_engine::reset_branch(
+        &repo_path,
+        &ResetRequest {
+            branch_name: MAIN_BRANCH.to_string(),
+            target_oid: head.to_string(),
+            target_expression: None,
+            mode: ResetMode::Hard,
+            expected_oid: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(!workdir.join(NEW_FILE).exists());
+
+    let listing = git_engine::list_discards(&repo_path).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    let outcome = git_engine::restore_discard(&repo_path, &listing.entries[0].id).unwrap();
+    assert_eq!(outcome.status, DiscardRestoreStatus::Applied);
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(NEW_FILE)).unwrap(),
+        EDITED_CONTENT,
+        "the unstaged edit on top of a staged new file must survive a reset --hard"
     );
 }

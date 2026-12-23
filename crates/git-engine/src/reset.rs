@@ -54,6 +54,7 @@ const MISSING_RESET_REFLOG_ENTRY: &str = "missing reset reflog entry";
 const MAX_ERROR_CHARS: usize = 4096;
 const RESET_REQUIRES_WORKDIR: &str = "reset --hard requires a working directory";
 const DIRECTORY_PATH_ESCAPE: &str = "directory entry resolved outside the working directory";
+const GIT_DIRECTORY_NAME: &str = ".git";
 
 pub fn reset_branch(
     repo_path: &str,
@@ -321,14 +322,14 @@ fn reset_hard_affected_paths(
 
     let mut workdir_options = DiffOptions::new();
     let workdir_diff = repo
-        .diff_tree_to_workdir(Some(head_tree), Some(&mut workdir_options))
+        .diff_tree_to_workdir_with_index(Some(head_tree), Some(&mut workdir_options))
         .map_err(|err| git_err(RESET, err))?;
     let (unstaged_paths, unstaged_truncated) = bounded_diff_paths(&workdir_diff)?;
 
     let change_diff = repo
         .diff_tree_to_tree(Some(head_tree), Some(target_tree), None)
         .map_err(|err| git_err(RESET, err))?;
-    let (changed_paths, changed_truncated) = bounded_diff_paths(&change_diff)?;
+    let (changed_paths, changed_truncated) = new_paths_from_change(&change_diff, head_tree)?;
 
     if staged_truncated || unstaged_truncated || changed_truncated {
         return too_many_affected();
@@ -387,6 +388,9 @@ fn collect_directory_paths(
                 .file_type()
                 .map_err(|error| Error::Git { operation: RESET, detail: error.to_string() })?;
             if file_type.is_dir() {
+                if path.file_name() == Some(OsStr::new(GIT_DIRECTORY_NAME)) {
+                    continue;
+                }
                 pending.push(path);
                 continue;
             }
@@ -403,6 +407,22 @@ fn collect_directory_paths(
 }
 
 pub(crate) fn bounded_diff_paths(diff: &Diff<'_>) -> Result<(Vec<String>, bool), Error> {
+    bounded_diff_paths_kept(diff, |_| true)
+}
+
+fn new_paths_from_change(
+    diff: &Diff<'_>,
+    head_tree: &Tree<'_>,
+) -> Result<(Vec<String>, bool), Error> {
+    bounded_diff_paths_kept(diff, |path| {
+        head_tree.get_path(Path::new(OsStr::from_bytes(path))).is_err()
+    })
+}
+
+fn bounded_diff_paths_kept(
+    diff: &Diff<'_>,
+    keep: impl Fn(&[u8]) -> bool,
+) -> Result<(Vec<String>, bool), Error> {
     let mut paths = BTreeSet::new();
     let mut truncated = false;
     for delta in diff.deltas() {
@@ -415,7 +435,7 @@ pub(crate) fn bounded_diff_paths(diff: &Diff<'_>) -> Result<(Vec<String>, bool),
         if old_path.is_none() && new_path.is_none() {
             return Err(Error::Diff { detail: MISSING_DELTA_PATH.to_string() });
         }
-        for path in old_path.into_iter().chain(new_path) {
+        for path in old_path.into_iter().chain(new_path).filter(|&path| keep(path)) {
             paths.insert(crate::path_identity::encode(path));
         }
     }

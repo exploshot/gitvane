@@ -1120,7 +1120,7 @@ fn write_partial_workdir(
         return Err(selection_error());
     }
     validate_partial_path(repo, path)?;
-    let workdir_paths = vec![path.as_bytes().to_vec()];
+    let workdir_paths = vec![crate::path_identity::decode(path)?];
     let (_, capture) = capture_around(
         repo_path,
         repo,
@@ -1161,8 +1161,8 @@ fn discard_selected_diff(
         return Err(selection_error());
     }
     validate_partial_path(repo, path)?;
-    let postimage_content = blob.content().to_vec();
-    let workdir_paths = vec![path.as_bytes().to_vec()];
+    let postimage_content = blob.content();
+    let workdir_paths = vec![crate::path_identity::decode(path)?];
     let (_, capture) = capture_around(
         repo_path,
         repo,
@@ -1170,7 +1170,7 @@ fn discard_selected_diff(
         workdir_paths,
         Vec::new(),
         GitEnvironmentPolicy::ScrubInherited,
-        || publish_partial_workdir(&target, path, &postimage_content, &content),
+        || publish_partial_workdir(&target, path, postimage_content, &content),
     )?;
     Ok(capture)
 }

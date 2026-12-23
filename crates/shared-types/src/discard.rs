@@ -32,7 +32,6 @@ pub struct DiscardListing {
     pub budget_bytes_max: u64,
     pub retention_days: u32,
     pub unreadable_entries: Vec<String>,
-    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

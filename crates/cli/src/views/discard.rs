@@ -16,6 +16,14 @@ const TOO_LARGE_NOTE: &str =
     "The change was too large to save; nothing was saved for this action.\n";
 const FAILED_NOTE: &str = "Saving this action's discard failed; nothing was saved.\n";
 
+fn joined(paths: &[String]) -> String {
+    paths.iter().map(|path| sanitize(path)).collect::<Vec<_>>().join(", ")
+}
+
+fn counted_line(count: usize, noun: &str, clause: &str, paths: &[String]) -> String {
+    format!("{count} {noun} {clause}: {}\n", joined(paths))
+}
+
 pub fn render(listing: &DiscardListing) -> String {
     let mut text = if listing.entries.is_empty() {
         EMPTY.to_owned()
@@ -24,14 +32,12 @@ pub fn render(listing: &DiscardListing) -> String {
         render_table(TITLE, HEADERS, rows)
     };
     if !listing.unreadable_entries.is_empty() {
-        text.push_str(&format!(
-            "{} entry(ies) could not be read and were left in place: {}\n",
+        text.push_str(&counted_line(
             listing.unreadable_entries.len(),
-            listing.unreadable_entries.iter().map(|id| sanitize(id)).collect::<Vec<_>>().join(", ")
+            "entry(ies)",
+            "could not be read and were left in place",
+            &listing.unreadable_entries,
         ));
-    }
-    if listing.truncated {
-        text.push_str("This list was cut off; some older entries are not shown.\n");
     }
     text
 }
@@ -60,22 +66,19 @@ pub fn restored(outcome: &DiscardRestoreOutcome) -> String {
         ),
     };
     if !outcome.unstaged_paths.is_empty() {
-        text.push_str(&format!(
-            "{} file(s) came back unstaged because the index changed since the discard: {}\n",
+        text.push_str(&counted_line(
             outcome.unstaged_paths.len(),
-            outcome.unstaged_paths.iter().map(|path| sanitize(path)).collect::<Vec<_>>().join(", ")
+            "file(s)",
+            "were left unstaged",
+            &outcome.unstaged_paths,
         ));
     }
     if !outcome.not_restored_paths.is_empty() {
-        text.push_str(&format!(
-            "{} file(s) were not restored: {}\n",
+        text.push_str(&counted_line(
             outcome.not_restored_paths.len(),
-            outcome
-                .not_restored_paths
-                .iter()
-                .map(|path| sanitize(path))
-                .collect::<Vec<_>>()
-                .join(", ")
+            "file(s)",
+            "were not restored",
+            &outcome.not_restored_paths,
         ));
     }
     text
@@ -91,10 +94,11 @@ pub fn note(capture: &DiscardCaptureOutcome) -> String {
         text.push_str(DISCARD_AVAILABLE_HINT);
     }
     if !capture.unsaved_paths.is_empty() {
-        text.push_str(&format!(
-            "{} file(s) were not saved and cannot be brought back: {}\n",
+        text.push_str(&counted_line(
             capture.unsaved_paths.len(),
-            capture.unsaved_paths.iter().map(|path| sanitize(path)).collect::<Vec<_>>().join(", ")
+            "file(s)",
+            "were not saved and cannot be brought back",
+            &capture.unsaved_paths,
         ));
     }
     if let Some(reason) = capture.not_saved {

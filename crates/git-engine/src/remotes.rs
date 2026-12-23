@@ -1477,6 +1477,7 @@ fn push_named_branch_with_checkpoint(
     let destination_branch = target.destination_branch;
     let (mut source_ref, mut local_oid, source_is_tag) =
         resolve_push_source(&repo, source_branch, target.allow_non_branch_source)?;
+    let hook_ref = source_ref.clone();
     if source_is_tag && destination_branch.starts_with(LOCAL_BRANCH_REF_PREFIX) {
         local_oid = repo
             .find_object(local_oid, None)
@@ -1569,7 +1570,7 @@ fn push_named_branch_with_checkpoint(
             &remote_name,
             &session.url,
             pre_push_hook::PushRefs {
-                local_ref: Some(&source_ref),
+                local_ref: Some(&hook_ref),
                 local_oid: Some(local_oid),
                 remote_ref: &destination_ref,
                 remote_oid: advertised_oid,

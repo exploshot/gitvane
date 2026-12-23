@@ -1360,19 +1360,19 @@ impl RepositoryView {
             }
             PageEffect::Prepended => {
                 self.abandoned_reloads = 0;
-                self.follow_head(cx);
                 let added = self.graph.display_len().saturating_sub(shown_before);
                 let shifted = self.graph_scroll.offset().y - px(row_scroll_offset_px(added));
                 self.graph_scroll.set_offset(gpui::point(px(0.0), shifted));
+                self.follow_head(cx);
             }
             PageEffect::Applied if self.graph.staging() => self.load_page(cx),
             PageEffect::Applied => {
                 self.abandoned_reloads = 0;
-                self.follow_head(cx);
-                self.finish_first_page(cx);
                 if let Some(anchor) = self.scroll_anchor.take() {
                     self.shift_to_anchor(&anchor);
                 }
+                self.follow_head(cx);
+                self.finish_first_page(cx);
             }
             PageEffect::Retry { before: false } => self.load_page(cx),
             PageEffect::Retry { before: true } => self.load_before(cx),
@@ -1466,13 +1466,15 @@ impl RepositoryView {
 
     fn held_anchor(&self) -> Option<ScrollAnchor> {
         let first = self.first_visible_anchor()?;
+        self.selected_anchor().or(Some(first))
+    }
+
+    fn selected_anchor(&self) -> Option<ScrollAnchor> {
         let top = scrolled_top(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
         let shown = top..top + viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
-        let selected = self.graph_selected.clone().and_then(|sha| {
-            let row = self.graph.display_index(&sha).filter(|row| shown.contains(row))?;
-            Some(ScrollAnchor { sha, row })
-        });
-        selected.or(Some(first))
+        let sha = self.graph_selected.clone()?;
+        let row = self.graph.display_index(&sha).filter(|row| shown.contains(row))?;
+        Some(ScrollAnchor { sha, row })
     }
 
     fn shift_to_anchor(&mut self, anchor: &ScrollAnchor) {
@@ -3364,7 +3366,12 @@ impl RepositoryView {
         }
         match self.graph.detail(&head).map(|(node, _)| node.parents.clone()) {
             Some(parents) if self.graph.detail(&previous).is_some() => {
-                self.select_commit(&head, parents, SelectionGesture::Replace, cx);
+                let shown = self.selected_anchor();
+                if self.select_commit(&head, parents, SelectionGesture::Replace, cx)
+                    && let Some(anchor) = shown
+                {
+                    self.shift_to_anchor(&ScrollAnchor { sha: head, row: anchor.row });
+                }
             }
             Some(_) => {}
             None => self.head_follow = Some(previous),

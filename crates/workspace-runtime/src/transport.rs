@@ -213,13 +213,9 @@ where
                 .canonical()
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
-            let unattended = credentials.unattended();
             let publication = LazyPublication::new(gate.as_ref(), publication_admission)
-                .for_transport(&operation);
-            if unattended {
-                *publication.held.borrow_mut() =
-                    Some(gate.try_acquire(Arc::clone(&admission))?.enter_publication()?);
-            }
+                .for_transport(&operation)
+                .try_only(credentials.unattended());
             let checkpoint = |phase| {
                 scope.validate_repository_admission(&admission)?;
                 context.checkpoint()?;
@@ -260,17 +256,29 @@ pub(crate) struct LazyPublication<'a> {
     admission: Arc<RepositoryAdmission>,
     held: std::cell::RefCell<Option<Box<dyn HeldPublication>>>,
     transport: Option<&'a TransportOperation>,
+    try_only: bool,
 }
 impl<'a> LazyPublication<'a> {
     pub(crate) fn new(
         gate: &'a dyn MutationAdmission,
         admission: Arc<RepositoryAdmission>,
     ) -> Self {
-        Self { gate, admission, held: std::cell::RefCell::new(None), transport: None }
+        Self {
+            gate,
+            admission,
+            held: std::cell::RefCell::new(None),
+            transport: None,
+            try_only: false,
+        }
     }
 
     fn for_transport(mut self, operation: &'a TransportOperation) -> Self {
         self.transport = Some(operation);
+        self
+    }
+
+    fn try_only(mut self, try_only: bool) -> Self {
+        self.try_only = try_only;
         self
     }
 
@@ -286,14 +294,18 @@ impl<'a> LazyPublication<'a> {
         );
         let mut held = self.held.borrow_mut();
         if acquiring && held.is_none() {
-            let guard = match self.transport {
-                Some(operation)
-                    if phase
-                        != git_engine::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate =>
-                {
-                    self.gate.acquire_for_transport(Arc::clone(&self.admission), operation)?
+            let guard = if self.try_only {
+                self.gate.try_acquire(Arc::clone(&self.admission))?
+            } else {
+                match self.transport {
+                    Some(operation)
+                        if phase
+                            != git_engine::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate =>
+                    {
+                        self.gate.acquire_for_transport(Arc::clone(&self.admission), operation)?
+                    }
+                    _ => self.gate.acquire(Arc::clone(&self.admission))?,
                 }
-                _ => self.gate.acquire(Arc::clone(&self.admission))?,
             };
             *held = Some(guard.enter_publication()?);
         }

@@ -276,6 +276,7 @@ const STACK_PLAN_TRUNK_OPERATION: &str = "read_stack_plan_trunk";
 const PATCH_FILE_NOT_REGULAR: &str = "the patch source is not a regular file";
 const PATCH_FILE_TOO_LARGE: &str = "the patch file exceeds the size limit";
 const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
+const FETCH_HEAD_MODIFIED_UNREADABLE: &str = "FETCH_HEAD could not be read; fetch age is unknown";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
 
 pub fn credential_warning_sink() -> (CredentialWarningSink, mpsc::UnboundedReceiver<String>) {
@@ -2872,7 +2873,13 @@ impl RepositoryRuntime {
             clock.emit(REPOSITORY_SECONDARY_READS_EVENT);
             let branches = branches?;
             let remotes = remotes?;
-            let fetch_head_modified = fetch_head_modified?;
+            let fetch_head_modified = match fetch_head_modified {
+                Ok(modified) => modified,
+                Err(error) => {
+                    tracing::warn!(%error, "{FETCH_HEAD_MODIFIED_UNREADABLE}");
+                    None
+                }
+            };
             let stashes = stashes?;
             let progress = progress?;
             let uncounted = RepositoryData::uncounted_branches(&branches);
@@ -2960,6 +2967,14 @@ impl RepositoryRuntime {
 
     pub fn load_remotes(&self, path: PathBuf) -> RuntimeFuture<Vec<shared_types::RemoteEntry>> {
         self.read_operation(path, ReadOperation::Remotes {}, ReadResult::into_list_remotes)
+    }
+
+    pub fn fetch_head_modified(&self, path: PathBuf) -> RuntimeFuture<Option<i64>> {
+        self.read_operation(
+            path,
+            ReadOperation::FetchHeadModified {},
+            ReadResult::into_fetch_head_modified,
+        )
     }
 
     pub fn read_stacks(&self, path: PathBuf, wanted: Option<String>) -> ReadFuture<StackPanelData> {

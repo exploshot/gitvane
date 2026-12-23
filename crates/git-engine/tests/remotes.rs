@@ -24,7 +24,7 @@ use git_engine::{
 #[cfg(unix)]
 use git_engine::{list_remote_url_views_pinned, repository_metadata, with_repository_binding};
 use git2::{Oid, WorktreeAddOptions};
-use shared_errors::{Error, Result};
+use shared_errors::{AutomaticFetchRefusal, Error, Result};
 
 const DELETE_FIXTURE: &str = "remotes-delete";
 const ORIGIN_FETCH_CONFIG_KEY: &str = "remote.origin.fetch";
@@ -244,6 +244,21 @@ fn assert_prune_matches_stock_git(name: &str) {
         fixture.local.find_reference(CALLER_TRACKING).is_ok(),
         stock.find_reference(CALLER_TRACKING).is_ok()
     );
+}
+
+struct UnattendedSource;
+
+impl CredentialSource for UnattendedSource {
+    fn unattended(&self) -> bool {
+        true
+    }
+
+    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        Err(Error::MissingCredential {
+            host: request.remote().host().to_string(),
+            username: request.username_from_url().map(str::to_string),
+        })
+    }
 }
 
 #[derive(Default)]
@@ -911,6 +926,28 @@ fn a_fetch_refspec_writing_local_branches_is_refused_before_transport() {
     }
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn an_automatic_fetch_refuses_an_unsafe_refspec() {
+    let fixture = BareRemoteFixture::new("remotes-automatic-unsafe-refspec");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let mut request = fetch_request();
+    request.refspecs = vec![LOCAL_DESTINATION_REFSPEC.to_string()];
+    let outcome = fetch_remote(
+        repo_path(&fixture),
+        &request,
+        &UnattendedSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(
+        outcome,
+        Err(Error::AutomaticFetchRefused {
+            reason: AutomaticFetchRefusal::UnsafeRefspec,
+            ref remote_name,
+        }) if remote_name == ORIGIN
+    ));
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
 }
 
 #[test]

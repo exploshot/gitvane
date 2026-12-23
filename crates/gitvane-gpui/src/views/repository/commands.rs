@@ -38,34 +38,37 @@ impl RepositoryView {
         let state = cx.default_global::<FetchHistory>().0.entry(key.clone()).or_default();
         state.last_start = Some(epoch_seconds(SystemTime::now()));
         state.running = true;
-        let fetching = self.runtime.automatic_fetch(self.path.clone(), remote, prune);
-        let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let result = fetching.await;
-            if let Ok(true) = cx.update(|cx| {
-                cx.default_global::<FetchHistory>()
-                    .0
-                    .entry(key.clone())
-                    .or_default()
-                    .finish(epoch_seconds(SystemTime::now()), result.as_ref().map(|_| ()))
-            }) {
-                crate::messages::deliver_from_task(
-                    &messages,
-                    copy::automatic_fetch_paused(&key.0, &key.1),
-                    result.as_ref().err().map(ToString::to_string),
-                    cx,
-                );
-            }
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if result.is_ok() {
-                        view.reload(cx);
-                    }
-                    cx.notify();
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let fetching = async move {
+            let outcome = runtime.automatic_fetch(path.clone(), remote, prune).await?;
+            let fetched_at = runtime.fetch_head_modified(path).await?;
+            Ok((outcome, fetched_at))
+        };
+        self.spawn_loading(copy::JOB_AUTOMATIC_FETCHING, fetching, cx, move |view, result, cx| {
+            let paused = cx
+                .default_global::<FetchHistory>()
+                .0
+                .entry(key.clone())
+                .or_default()
+                .finish(epoch_seconds(SystemTime::now()), result.as_ref().map(|_| ()));
+            if paused {
+                let summary = copy::automatic_fetch_paused(&key.0, &key.1);
+                let detail = result.as_ref().err().map(ToString::to_string);
+                view.messages.clone().update(cx, |messages, cx| {
+                    messages.push(summary, detail, cx);
                 });
             }
-        })
-        .detach();
+            if let Ok((outcome, fetched_at)) = &result {
+                if let RepositoryState::Ready(data) = &mut view.state {
+                    data.fetch_head_modified = *fetched_at;
+                }
+                if !outcome.updates.is_empty() {
+                    view.reload(cx);
+                }
+            }
+            cx.notify();
+        });
     }
     pub(super) fn load_command_options(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.command_options(self.path.clone());

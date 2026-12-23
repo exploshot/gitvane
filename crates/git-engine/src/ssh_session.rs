@@ -129,7 +129,10 @@ impl<'a> SshSession<'a> {
             None => Config::open_default(),
         }
         .map_err(|error| crate::repository::git_err(SSH, error))?;
-        let command = ssh_command(&policy, &config, source.unattended())?;
+        let mut command = ssh_command(&policy, &config)?;
+        if source.unattended() {
+            command = unattended_ssh_command(command);
+        }
         if let (SshTransport::UserConfig, Some(repo)) = (&policy, context.repo) {
             prepare(repo, &config, url)?;
         }
@@ -302,28 +305,33 @@ fn authorize(
     source.ssh_transport(&request)
 }
 
-fn ssh_command(
-    policy: &SshTransport,
-    config: &Config,
-    unattended: bool,
-) -> Result<SshCommand, Error> {
-    let command = if let SshTransport::Agent { .. } = policy {
-        SshCommand { line: SSH_BATCH_COMMAND.into(), shell: true }
-    } else if let Some(line) = std::env::var_os(GIT_SSH_COMMAND) {
-        SshCommand { line, shell: true }
-    } else if let Some(line) = optional_config(config.get_string(CORE_SSH_COMMAND), SSH)? {
-        SshCommand { line: line.into(), shell: true }
-    } else if let Some(line) = std::env::var_os(GIT_SSH) {
-        SshCommand { line, shell: false }
-    } else {
-        SshCommand { line: SSH.into(), shell: false }
-    };
-    if !unattended {
-        return Ok(command);
+fn ssh_command(policy: &SshTransport, config: &Config) -> Result<SshCommand, Error> {
+    if let SshTransport::Agent { .. } = policy {
+        return Ok(SshCommand { line: SSH_BATCH_COMMAND.into(), shell: true });
     }
-    let mut line = command.line;
+    if let Some(line) = std::env::var_os(GIT_SSH_COMMAND) {
+        return Ok(SshCommand { line, shell: true });
+    }
+    if let Some(line) = optional_config(config.get_string(CORE_SSH_COMMAND), SSH)? {
+        return Ok(SshCommand { line: line.into(), shell: true });
+    }
+    if let Some(line) = std::env::var_os(GIT_SSH) {
+        return Ok(SshCommand { line, shell: false });
+    }
+    Ok(SshCommand { line: SSH.into(), shell: false })
+}
+
+fn unattended_ssh_command(command: SshCommand) -> SshCommand {
+    if command.shell {
+        let mut line = command.line;
+        line.push(UNATTENDED_SSH_OPTIONS);
+        return SshCommand { line, shell: true };
+    }
+    let mut line = std::ffi::OsString::from("'");
+    line.push(&command.line);
+    line.push("'");
     line.push(UNATTENDED_SSH_OPTIONS);
-    Ok(SshCommand { line, shell: true })
+    SshCommand { line, shell: true }
 }
 
 fn server_command(

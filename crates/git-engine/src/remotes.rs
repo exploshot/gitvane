@@ -11,7 +11,7 @@ use git2::{
     ProxyOptions, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect,
     RemoteUpdateFlags, Repository,
 };
-use shared_errors::{DispatchPhase, Error, PushRejection};
+use shared_errors::{AutomaticFetchRefusal, DispatchPhase, Error, PushRejection};
 use shared_types::branch_push_ref;
 
 use crate::{
@@ -109,6 +109,12 @@ const INVALID_PUSH_DESTINATION_REF: &str =
 const MAX_PUSH_DESTINATION_REF_LENGTH: usize = 1024;
 const REFSPEC_REQUIRED: &str = "fetch requires at least one explicit refspec";
 const FETCH_HEAD_FILE: &str = "FETCH_HEAD";
+const UNTRUSTED_CORE_KEYS: [&str; 3] = ["core.sshcommand", "core.askpass", "core.gitproxy"];
+const CREDENTIAL_HELPER_PREFIX: &str = "credential.";
+const CREDENTIAL_HELPER_SUFFIX: &str = ".helper";
+const PROTOCOL_EXT_PREFIX: &str = "protocol.ext.";
+const REMOTE_UPLOADPACK_SUFFIX: &str = ".uploadpack";
+const REMOTE_PROXY_SUFFIX: &str = ".proxy";
 const OP_FETCH_HEAD_MODIFIED: &str = "fetch_head_modified";
 const FETCH_CHECKED_OUT_BRANCH_REFUSED: &str =
     "fetch refspec would overwrite the checked-out branch";
@@ -1081,6 +1087,36 @@ pub fn fetch_head_modified(
     }
 }
 
+fn untrusted_for_unattended_fetch(
+    config: &git2::Config,
+    remote_name: &str,
+    url: &str,
+) -> Result<bool, Error> {
+    if RemoteIdentity::parse(url).is_err() {
+        return Ok(true);
+    }
+    let remote_prefix = format!("{REMOTE_CONFIG_PREFIX}{remote_name}.");
+    let mut entries = config.entries(None).map_err(|error| git_err(OP_FETCH, error))?;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|error| git_err(OP_FETCH, error))?;
+        if !matches!(entry.level(), git2::ConfigLevel::Local | git2::ConfigLevel::Worktree) {
+            continue;
+        }
+        let name = entry.name().map_err(|error| git_err(OP_FETCH, error))?.to_ascii_lowercase();
+        let risky = UNTRUSTED_CORE_KEYS.contains(&name.as_str())
+            || (name.starts_with(CREDENTIAL_HELPER_PREFIX)
+                && name.ends_with(CREDENTIAL_HELPER_SUFFIX))
+            || name.starts_with(PROTOCOL_EXT_PREFIX)
+            || (name.starts_with(&remote_prefix)
+                && (name.ends_with(REMOTE_UPLOADPACK_SUFFIX)
+                    || name.ends_with(REMOTE_PROXY_SUFFIX)));
+        if risky {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn fetch_remote(
     repo_path: &str,
     request: &FetchRequest,
@@ -1126,7 +1162,10 @@ fn fetch_remote_inner(
     let remote_name = validated_remote_name(&request.remote_name)?;
     let refspecs = validated_fetch_refspecs(&request.refspecs)?;
     if source.unattended() && !fetch_preserves_local_branches(&refspecs)? {
-        return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));
+        return Err(Error::AutomaticFetchRefused {
+            remote_name,
+            reason: AutomaticFetchRefusal::UnsafeRefspec,
+        });
     }
     refuse_checked_out_fetch_destination(&repo, &refspecs)?;
     if cancelled() {
@@ -1147,6 +1186,13 @@ fn fetch_remote_inner(
     let prune = request.prune || configured_fetch_prune(&config, &remote_name)?;
     let effective_url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Fetch)?;
+    if source.unattended() && untrusted_for_unattended_fetch(&config, &remote_name, &effective_url)?
+    {
+        return Err(Error::AutomaticFetchRefused {
+            remote_name,
+            reason: AutomaticFetchRefusal::UntrustedConfig,
+        });
+    }
     let mut remote = match configured_remote {
         Some(remote)
             if environment == GitEnvironmentPolicy::ScrubInherited

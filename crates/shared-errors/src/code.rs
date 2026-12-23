@@ -722,6 +722,7 @@ define_error_codes! {
     Error::ReferenceTransactionHookRejected { .. } => "reference_transaction_hook_rejected", Refused,
     Error::RemoteBranchDeleteRefused { .. } => "remote_branch_delete_refused", Refused,
     Error::MissingCredential { .. } => "missing_credential", Credential,
+    Error::AutomaticFetchRefused { .. } => "automatic_fetch_refused", Credential,
     Error::CredentialStoreUnavailable { .. } => "credential_store_unavailable", Unavailable,
     Error::HistoryScopeDetached => "history_scope_detached", Internal,
     Error::CredentialFile { .. } => "credential_file", Refused,

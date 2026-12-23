@@ -1,12 +1,17 @@
 #![cfg(unix)]
 
 use git_engine::{
-    AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIntent,
-    RepositoryCredentials,
+    AllowedCredentialKinds, CredentialRequest, CredentialSource, FetchRequest, GitCredential,
+    GitEnvironmentPolicy, RemoteIntent, RepositoryCredentials, fetch_remote,
 };
-use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};
+use providers::git_config_credentials::{
+    GitConfigCredentialSource, GitConfigCredentials, UnattendedFetchCredentials,
+};
+use shared_errors::{AutomaticFetchRefusal, Error};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 const REMOTE_URL: &str = "https://example.test/repository.git";
@@ -419,4 +424,42 @@ fn ssh_url_without_user_uses_the_ssh_config_user() {
         source.credential(&ssh_request_without_user(false)),
         Ok(GitCredential::Username { username }) if username == "configured-user"
     ));
+}
+
+#[test]
+fn automatic_fetch_never_runs_a_repository_local_credential_helper() {
+    let temp = tempfile::tempdir().unwrap();
+    isolated_environment!(temp.path());
+    let repository_path = temp.path().join("repository");
+    let repository = git2::Repository::init(&repository_path).unwrap();
+    let marker = temp.path().join("helper-ran");
+    let script = helper_script(temp.path(), &format!("#!/bin/sh\ntouch '{}'\n", marker.display()));
+    {
+        let mut config = repository.config().unwrap();
+        config.set_str("remote.origin.url", "https://example.test/repository.git").unwrap();
+        config.set_str("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*").unwrap();
+        config.set_str("credential.helper", script.to_str().unwrap()).unwrap();
+    }
+    let source = UnattendedFetchCredentials
+        .for_repository(&repository_path, Arc::new(AtomicBool::new(false)));
+    let request = FetchRequest {
+        remote_name: "origin".to_owned(),
+        refspecs: vec!["+refs/heads/*:refs/remotes/origin/*".to_owned()],
+        prune: false,
+        download_tags: false,
+    };
+    let outcome = fetch_remote(
+        repository_path.to_str().unwrap(),
+        &request,
+        source.as_ref(),
+        GitEnvironmentPolicy::HonourCaller,
+    );
+    assert!(matches!(
+        outcome,
+        Err(Error::AutomaticFetchRefused {
+            reason: AutomaticFetchRefusal::UntrustedConfig,
+            ref remote_name,
+        }) if remote_name == "origin"
+    ));
+    assert!(!marker.exists());
 }

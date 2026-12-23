@@ -282,6 +282,21 @@ impl std::fmt::Display for TransportCause {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutomaticFetchRefusal {
+    UntrustedConfig,
+    UnsafeRefspec,
+}
+
+impl std::fmt::Display for AutomaticFetchRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::UntrustedConfig => "its configuration is not trusted for an unattended fetch",
+            Self::UnsafeRefspec => "its fetch refspec would move a local branch",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DispatchPhase {
     PreSend,
     PostSend,
@@ -1013,6 +1028,9 @@ pub enum Error {
 
     #[error("credential for '{host}' is missing")]
     MissingCredential { host: String, username: Option<String> },
+
+    #[error("automatic fetch refused for '{remote_name}': {reason}")]
+    AutomaticFetchRefused { remote_name: String, reason: AutomaticFetchRefusal },
 
     #[error("credential store unavailable: {reason}")]
     CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason },

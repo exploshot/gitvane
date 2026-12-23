@@ -32,6 +32,7 @@ const MAX_HELPER_INPUT_BYTES: usize = MAX_HELPER_OUTPUT_BYTES as usize + 1;
 const HTTPS_DEFAULT_PORT: u16 = 443;
 const STORE_TIMEOUT: Duration = Duration::from_secs(5);
 const NONINTERACTIVE_FILL_TIMEOUT: Duration = Duration::from_secs(120);
+const UNATTENDED_FILL_TIMEOUT: Duration = Duration::from_secs(15);
 const HELPER_OUTPUT_WAIT: Duration = Duration::from_millis(100);
 const HELPER_INVALID: &str = "git credential helper returned an invalid credential";
 const HELPER_OUTPUT_LIMIT: &str = "git credential helper output exceeded the limit";
@@ -199,16 +200,29 @@ impl GitConfigCredentialSource {
 
     fn fill(&self, request: &CredentialRequest) -> Result<GitCredential> {
         let mut input = credential_input(request.url());
+        let timeout = match (self.interactive, self.unattended) {
+            (true, _) => None,
+            (false, true) => Some(UNATTENDED_FILL_TIMEOUT),
+            (false, false) => Some(NONINTERACTIVE_FILL_TIMEOUT),
+        };
         let result = run_helper(
             &self.repository,
             FILL_ACTION,
             &input,
-            if self.interactive { None } else { Some(NONINTERACTIVE_FILL_TIMEOUT) },
+            timeout,
             self.interactive,
             self.unattended,
             &self.cancelled,
         );
         input.fill(0);
+        let result = match result {
+            Err(Error::Git { detail, .. })
+                if self.unattended && detail == HELPER_TIMEOUT_REASON =>
+            {
+                Err(missing(request))
+            }
+            other => other,
+        };
         let mut output = result?.ok_or_else(|| missing(request))?;
         let parsed = parse_fill(&output, request);
         output.fill(0);

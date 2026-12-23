@@ -228,6 +228,7 @@ pub struct AppShell {
     review_origins: HashMap<TabKey, ReviewOrigin>,
     review_panes: Entity<ReviewPanes>,
     session_save_failed: bool,
+    automatic_fetch_settings_failed: bool,
     saved_on_dashboard: bool,
     local_pull_requests_generation: u64,
     window_observers: Option<(Subscription, Subscription, Subscription)>,
@@ -323,6 +324,7 @@ impl AppShell {
             review_origins: HashMap::new(),
             review_panes: cx.new(|_| ReviewPanes::default()),
             session_save_failed: false,
+            automatic_fetch_settings_failed: false,
             saved_on_dashboard: false,
             local_pull_requests_generation: 0,
             window_observers: None,
@@ -1740,8 +1742,27 @@ impl AppShell {
         }
     }
 
+    fn stored_settings_quiet(&mut self, cx: &mut Context<Self>) -> Option<AppSettings> {
+        let Some(store) = self.store.clone() else {
+            self.automatic_fetch_settings_failed = true;
+            return None;
+        };
+        match app_settings(&store) {
+            Ok(settings) => {
+                self.automatic_fetch_settings_failed = false;
+                Some(settings)
+            }
+            Err(error) => {
+                if !std::mem::replace(&mut self.automatic_fetch_settings_failed, true) {
+                    self.report(copy::SETTINGS_APPLY_FAILED, error, cx);
+                }
+                None
+            }
+        }
+    }
+
     fn automatic_fetch_tick(&mut self, cx: &mut Context<Self>) {
-        let Some(settings) = self.stored_settings(cx) else {
+        let Some(settings) = self.stored_settings_quiet(cx) else {
             return;
         };
         let live: Vec<_> = self
@@ -1755,7 +1776,7 @@ impl AppShell {
             .then(|| self.tabs.active().and_then(OpenRepository::path))
             .flatten();
         let history = cx.default_global::<crate::model::FetchHistory>();
-        history.0.retain(|key, state| state.running || state.blocked || live.contains(key));
+        history.0.retain(|key, state| state.blocked || live.contains(key));
         for key in live {
             history.0.entry(key).or_default();
         }
@@ -1811,11 +1832,20 @@ impl AppShell {
                     return;
                 };
                 shell.update(cx, |shell, cx| {
-                    shell.automatic_fetch_tick(cx);
                     if let Some(view) = shell.shown_repository_view().cloned() {
                         view.update(cx, |view, cx| view.sync_pull_requests_quietly(cx));
                     }
                 });
+            }
+        })
+        .detach();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(theme::AUTOMATIC_FETCH_TICK_INTERVAL).await;
+                let Some(shell) = this.upgrade() else {
+                    return;
+                };
+                shell.update(cx, |shell, cx| shell.automatic_fetch_tick(cx));
             }
         })
         .detach();

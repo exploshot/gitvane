@@ -4,6 +4,7 @@ pub const COMMAND_FETCH: &str = "Fetch";
 pub const COMMAND_PULL: &str = "Pull";
 pub const COMMAND_PUSH: &str = "Push";
 pub const JOB_FETCHING: &str = "Fetching";
+pub const JOB_AUTOMATIC_FETCHING: &str = "Fetching automatically";
 pub const JOB_PULLING: &str = "Pulling";
 pub const JOB_PUSHING: &str = "Pushing";
 pub const JOB_LOADING_COMMAND_OPTIONS: &str = "Loading repository command options";

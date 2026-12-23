@@ -44,7 +44,8 @@ const SSH_IDENTITY_KEY: &str = "identityfile ";
 const SSH_IDENTITY_AGENT_KEY: &str = "identityagent ";
 const IDENTITY_AGENT_NONE: &str = "none";
 const IDENTITY_AGENT_ENV_MARKER: &str = "SSH_AUTH_SOCK";
-const INTERACTIVE_AGENT_MARKERS: [&str; 3] = ["1password", "secretive", "gpg-agent"];
+const INTERACTIVE_AGENT_MARKERS: [&str; 5] =
+    ["1password", "secretive", "gpg-agent", "bitwarden", "yubikey-agent"];
 const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 const SSH_HOSTNAME_KEY: &str = "hostname ";
 const SSH_USER_KEY: &str = "user ";
@@ -147,19 +148,26 @@ pub fn interactive_agent_socket(url: &str) -> Result<Option<String>, Error> {
     let identity = RemoteIdentity::parse(url)?;
     let (user, port) = ssh_url_options(url);
     let config = ssh_config(identity.host(), user, port, None)?;
-    let socket = match config.identity_agent.as_deref() {
+    let socket: Option<std::ffi::OsString> = match config.identity_agent.as_deref() {
         Some(IDENTITY_AGENT_NONE) => return Ok(None),
-        Some(IDENTITY_AGENT_ENV_MARKER) | None => {
-            std::env::var_os(SSH_AGENT_VARIABLE).and_then(|path| path.into_string().ok())
-        }
-        Some(path) => Some(path.to_owned()),
+        Some(IDENTITY_AGENT_ENV_MARKER) | None => std::env::var_os(SSH_AGENT_VARIABLE),
+        Some(path) => Some(path.into()),
     };
-    Ok(socket.filter(|path| known_interactive_agent(path)))
+    Ok(socket
+        .filter(|path| known_interactive_agent(path))
+        .map(|path| path.to_string_lossy().into_owned()))
 }
 
-fn known_interactive_agent(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
+fn known_interactive_agent(path: &std::ffi::OsStr) -> bool {
+    let lower = resolved_socket_path(path).to_string_lossy().to_ascii_lowercase();
     INTERACTIVE_AGENT_MARKERS.iter().any(|marker| lower.contains(marker))
+}
+
+fn resolved_socket_path(path: &std::ffi::OsStr) -> PathBuf {
+    if let Ok(resolved) = std::fs::canonicalize(path) {
+        return resolved;
+    }
+    PathBuf::from(path)
 }
 
 fn ssh_config(

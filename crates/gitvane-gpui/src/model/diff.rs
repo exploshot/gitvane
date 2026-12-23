@@ -534,11 +534,7 @@ fn file_entry(file: &DiffFile) -> FileEntry {
 fn lfs_status(file: &DiffFile) -> Option<LfsBlobStatus> {
     let old = file.old_blob.as_ref().and_then(|blob| blob.lfs);
     let Some(new) = &file.new_blob else { return old };
-    match (new.lfs, old) {
-        (Some(status), _) => Some(status),
-        (None, Some(LfsBlobStatus::Found { .. })) => Some(LfsBlobStatus::Found { size: new.bytes }),
-        (None, old) => old,
-    }
+    new.lfs.or_else(|| old.map(|_| LfsBlobStatus::Found { size: new.bytes }))
 }
 
 fn binary_notice(file: &DiffFile) -> &'static str {

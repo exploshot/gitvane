@@ -335,7 +335,7 @@ fn selectable_diff(
         } else if snapshot != crate::staging::snapshot(repo)? {
             return Err(crate::staging::selection_error());
         }
-        augment_lfs_metadata(repo, &mut files, checkpoint)?;
+        augment_lfs_metadata(repo, &mut files, !staged, checkpoint)?;
         if !staged {
             mark_unchanged_lfs_files(repo, &diff, &mut files, checkpoint)?;
         }
@@ -508,7 +508,7 @@ fn tree_diff_files(
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
-        augment_lfs_metadata(repo, &mut files, checkpoint)?;
+        augment_lfs_metadata(repo, &mut files, false, checkpoint)?;
         Ok(files)
     })
 }
@@ -564,7 +564,7 @@ fn workdir_diff_files(
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
-        augment_lfs_metadata(repo, &mut files, checkpoint)?;
+        augment_lfs_metadata(repo, &mut files, true, checkpoint)?;
         mark_unchanged_lfs_files(repo, &diff, &mut files, checkpoint)?;
         Ok(files)
     })
@@ -699,7 +699,7 @@ pub fn get_worktree_wip_diff_with_progress(
         progress(first_pass_units + completed, total_units)?;
     }
     checkpoint()?;
-    augment_lfs_metadata(&repo, &mut retained, checkpoint)?;
+    augment_lfs_metadata(&repo, &mut retained, true, checkpoint)?;
     mark_unchanged_lfs_files(&repo, &diff, &mut retained, checkpoint)?;
     Ok(retained)
 }
@@ -1131,8 +1131,10 @@ fn get_diff_path_validated(
         }
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, target, None, selected, None)?;
-        augment_lfs_metadata(repo, &mut files, checkpoint)?;
-        if matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. }) {
+        let working =
+            matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. });
+        augment_lfs_metadata(repo, &mut files, working, checkpoint)?;
+        if working {
             mark_unchanged_lfs_files(repo, &diff, &mut files, checkpoint)?;
         }
         Ok(files)
@@ -1484,9 +1486,10 @@ pub(crate) fn augment_lfs_status(
 
 const MAX_LFS_TEXT_REWRITES_PER_DIFF: usize = 50;
 
-pub(crate) fn augment_lfs_metadata(
+fn augment_lfs_metadata(
     repo: &Repository,
     files: &mut [DiffFile],
+    working: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     augment_lfs_status(repo, files, checkpoint)?;
@@ -1501,7 +1504,7 @@ pub(crate) fn augment_lfs_metadata(
         if lfs_text_eligible(file) {
             rewritten += 1;
         }
-        rewrite_lfs_text_hunks_for(repo, root, file, checkpoint)?;
+        rewrite_lfs_text_hunks_for(repo, root, file, working, checkpoint)?;
     }
     Ok(())
 }
@@ -1525,32 +1528,35 @@ fn lfs_text_eligible(file: &DiffFile) -> bool {
         && !crate::uasset::is_uasset_path(bytes)
 }
 
-fn lfs_text_content(
-    repo: &Repository,
-    root: &Path,
-    blob: &mut DiffBlob,
-    path: &str,
-) -> Result<Option<Vec<u8>>, Error> {
-    if blob.working.is_some() {
-        return match crate::working_file::inspect_working_blob_at(
-            root,
-            path,
-            LFS_TEXT_PATCH_MAX_BYTES,
-        ) {
-            Ok(crate::working_file::WorkingImageInspection::Ready(inspection)) => {
-                Ok(Some(inspection.bytes))
-            }
-            Ok(_) => Ok(None),
-            Err(Error::WorkingFileStale { .. }) => Ok(None),
-            Err(error) => Err(error),
-        };
+fn working_lfs_text(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {
+    match crate::working_file::inspect_working_blob_at(root, path, LFS_TEXT_PATCH_MAX_BYTES) {
+        Ok(crate::working_file::WorkingImageInspection::Ready(inspection))
+            if crate::lfs_pointer::parse_lfs_pointer(&inspection.bytes).is_none() =>
+        {
+            Ok(Some(inspection.bytes))
+        }
+        Ok(_) | Err(Error::WorkingFileStale { .. }) => Ok(None),
+        Err(error) => Err(error),
     }
-    if !matches!(blob.lfs, Some(shared_types::LfsBlobStatus::Found { .. })) {
+}
+
+fn committed_lfs_text(repo: &Repository, blob: &mut DiffBlob) -> Result<Option<Vec<u8>>, Error> {
+    let Some(oid) = &blob.oid else { return Ok(None) };
+    if matches!(blob.lfs, Some(status) if !matches!(status, shared_types::LfsBlobStatus::Found { .. }))
+        || blob.bytes > LFS_TEXT_PATCH_MAX_BYTES as u64
+    {
         return Ok(None);
     }
-    let Some(oid) = &blob.oid else { return Ok(None) };
     let oid = validated_oid(oid)?;
-    let found = repo.find_blob(oid).map_err(|error| git_err("lfs_text_blob", error))?;
+    let found = match repo.find_blob(oid) {
+        Ok(found) => found,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(git_err("lfs_text_blob", error)),
+    };
+    if blob.lfs.is_none() {
+        let content = found.content();
+        return Ok((content.len() <= LFS_TEXT_PATCH_MAX_BYTES).then(|| content.to_vec()));
+    }
     match crate::lfs_pointer::resolve_pointer_content(
         repo,
         found.content(),
@@ -1569,6 +1575,7 @@ fn rewrite_lfs_text_hunks_for(
     repo: &Repository,
     root: &Path,
     file: &mut DiffFile,
+    working: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     if !lfs_text_eligible(file) {
@@ -1576,7 +1583,7 @@ fn rewrite_lfs_text_hunks_for(
     }
     let old_path = file.old_path.clone();
     let old_bytes = match (&mut file.old_blob, old_path) {
-        (Some(blob), Some(path)) => match lfs_text_content(repo, root, blob, &path)? {
+        (Some(blob), Some(_)) => match committed_lfs_text(repo, blob)? {
             Some(bytes) => bytes,
             None => return Ok(()),
         },
@@ -1584,10 +1591,17 @@ fn rewrite_lfs_text_hunks_for(
     };
     let new_path = file.new_path.clone();
     let new_bytes = match (&mut file.new_blob, new_path) {
-        (Some(blob), Some(path)) => match lfs_text_content(repo, root, blob, &path)? {
-            Some(bytes) => bytes,
-            None => return Ok(()),
-        },
+        (Some(blob), Some(path)) => {
+            let content = if working {
+                working_lfs_text(root, &path)?
+            } else {
+                committed_lfs_text(repo, blob)?
+            };
+            match content {
+                Some(bytes) => bytes,
+                None => return Ok(()),
+            }
+        }
         _ => Vec::new(),
     };
     apply_lfs_text_patch(file, &old_bytes, &new_bytes, checkpoint)

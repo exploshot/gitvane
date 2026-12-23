@@ -485,16 +485,17 @@ fn stat_for_delta(
     } else {
         crate::lfs_pointer::committed_pointer(odb, delta.new_file().id())?
     };
-    let pointer = match current {
-        Some(pointer) => Some(pointer),
-        None => crate::lfs_pointer::committed_pointer(odb, delta.old_file().id())?,
-    };
-    if let Some(pointer) = pointer {
-        let status = match crate::lfs_pointer::probe_lfs_object(repo, &pointer)? {
-            LfsBlobStatus::Found { .. } if workdir_side => LfsBlobStatus::Found {
-                size: file_bytes(repo, odb, delta.new_file(), true, options.core_symlinks)?,
-            },
-            status => status,
+    if let Some(pointer) = current {
+        let status = crate::lfs_pointer::probe_lfs_object(repo, &pointer)?;
+        return Ok(DiffFileStats::Lfs { path, status });
+    }
+    if let Some(pointer) = crate::lfs_pointer::committed_pointer(odb, delta.old_file().id())? {
+        let status = if delta.status() == Delta::Deleted {
+            crate::lfs_pointer::probe_lfs_object(repo, &pointer)?
+        } else {
+            let new_file = delta.new_file();
+            let size = file_bytes(repo, odb, new_file, workdir_side, options.core_symlinks)?;
+            LfsBlobStatus::Found { size }
         };
         return Ok(DiffFileStats::Lfs { path, status });
     }

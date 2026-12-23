@@ -145,6 +145,12 @@
             shellHook = ''
               export PATH="${pkgs.git}/bin:$PATH:$HOME/.local/bin"
               export NGG_GIT_REAL_BIN="${pkgs.git}/bin/git"
+              root="$(git rev-parse --show-toplevel 2>/dev/null)"
+              if [ -n "$root" ] && cmp -s "$root/flake.nix" ${./flake.nix} \
+                && [ -f "$root/.envrc.local" ] && [ -z "$(git -C "$root" ls-files -- .envrc.local)" ]; then
+                . "$root/.envrc.local"
+              fi
+              unset root
             '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
               export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath linuxGpuiDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"

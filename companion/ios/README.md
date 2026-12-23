@@ -18,7 +18,7 @@ xcrun simctl launch <udid> de.gitvane.companion.previewhost -screen run -link si
 ```
 
 `-screen`: `overview toolcall approval stale run repositories repository reviews review diff computers computer scan
-confirm compare refused welcome unread lock`. `-link`: `connected connecting silent unreachable busy failed
+confirm compare refused welcome unread lock checks failing log`. `-link`: `connected connecting silent unreachable busy failed
 revoked`. `-world quiet` shows an empty overview.
 `-settled YES` skips the 10 s of "Connecting" after a loss; `-fileRefusal <code>` refuses the diff;
 `-diffWraps NO` scrolls long lines sideways.

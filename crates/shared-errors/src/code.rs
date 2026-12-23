@@ -447,6 +447,8 @@ define_error_codes! {
     Error::Companion { reason: CompanionRejection::DraftLocked } => "companion_draft_locked", Conflict,
     Error::Companion { reason: CompanionRejection::DraftOutdated } => "companion_draft_outdated", Conflict,
     Error::Companion { reason: CompanionRejection::DraftUnshown } => "companion_draft_unshown", Conflict,
+    Error::Companion { reason: CompanionRejection::ChecksNotGreen } => "companion_checks_not_green", Conflict,
+    Error::Companion { reason: CompanionRejection::AutoMergeOn } => "companion_auto_merge_on", Conflict,
     Error::Companion { reason: CompanionRejection::OutcomeUnknown } => "companion_outcome_unknown", Conflict,
     Error::Companion { reason: CompanionRejection::NoAddress } => "companion_no_address", Unavailable,
     Error::Companion { reason: CompanionRejection::CodeUnavailable } => "companion_code_unavailable", Internal,

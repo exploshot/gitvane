@@ -5,9 +5,9 @@ use gpui::{AnyElement, Context};
 use shared_errors::{Error, SwitchMutationRefusal};
 use shared_types::{SwitchChangesChoice, SwitchWithChangesRequest};
 
-use super::{RepositoryEvent, RepositoryView};
+use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
-use crate::model::{RepositoryState, SwitchDialogAction, SwitchDialogState};
+use crate::model::{SwitchDialogAction, SwitchDialogState};
 use crate::organisms::{SwitchDialogHandler, switch_dialog};
 
 impl RepositoryView {

@@ -1,5 +1,8 @@
 use crate::GuestCommandSpec;
-use crate::cli_driver::{CLAUDE_CONFIG_DIR_KEY, CLAUDE_PROGRAM, CODEX_HOME_KEY, CODEX_PROGRAM};
+use crate::cli_driver::{
+    ANTHROPIC_BASE_URL_KEY, CLAUDE_CONFIG_DIR_KEY, CLAUDE_ENV_KEY, CLAUDE_PROGRAM, CODEX_ENV_KEY,
+    CODEX_HOME_KEY, CODEX_PROGRAM, codex_key_config_args,
+};
 use crate::conflict_delivery::STAGED_CONFLICT_BUNDLE_PATH_ENV;
 use crate::host_runner::{environment_refused, filtered_host_environment};
 use shared_errors::{AgentToolingRejection, Error, Result};
@@ -8,8 +11,6 @@ use std::path::{Path, PathBuf};
 
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
-pub const HOST_KEY_RUN_BASE_URL_ENV: &str = "GITVANE_HOST_KEY_BASE_URL";
-pub const HOST_KEY_RUN_VALUE_ENV: &str = "GITVANE_HOST_KEY_RUN_VALUE";
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
@@ -49,7 +50,7 @@ const HOST_ENVIRONMENT_PASSTHROUGH: &[&str] =
     &[CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY, STAGED_CONFLICT_BUNDLE_PATH_ENV];
 
 pub async fn host_cli_environment(
-    spec: &GuestCommandSpec,
+    spec: &mut GuestCommandSpec,
     worktree: &Path,
     key_run: Option<&HostKeyRunCredential>,
 ) -> Result<Vec<(OsString, OsString)>> {
@@ -61,7 +62,7 @@ pub async fn host_cli_environment(
         .environment
         .iter()
         .any(|(key, _)| key == CLAUDE_CONFIG_DIR_KEY || key == CODEX_HOME_KEY);
-    if !has_config_dir {
+    if !has_config_dir && key_run.is_none() {
         return Err(environment_refused());
     }
     for (key, value) in spec
@@ -81,14 +82,21 @@ pub async fn host_cli_environment(
         if credential.base_url.is_empty() || credential.run_value.expose().is_empty() {
             return Err(environment_refused());
         }
-        environment.push((
-            OsString::from(HOST_KEY_RUN_BASE_URL_ENV),
-            OsString::from(credential.base_url.clone()),
-        ));
-        environment.push((
-            OsString::from(HOST_KEY_RUN_VALUE_ENV),
-            OsString::from(credential.run_value.expose().to_owned()),
-        ));
+        let key = match spec.program {
+            CLAUDE_PROGRAM => {
+                environment.push((
+                    OsString::from(ANTHROPIC_BASE_URL_KEY),
+                    OsString::from(credential.base_url.as_str()),
+                ));
+                CLAUDE_ENV_KEY
+            }
+            CODEX_PROGRAM => {
+                spec.arguments.splice(0..0, codex_key_config_args(&credential.base_url));
+                CODEX_ENV_KEY
+            }
+            _ => return Err(environment_refused()),
+        };
+        environment.push((OsString::from(key), OsString::from(credential.run_value.expose())));
     }
     Ok(environment)
 }

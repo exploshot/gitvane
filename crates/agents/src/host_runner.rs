@@ -1,6 +1,4 @@
-use crate::host_process::{
-    HostProcessIo, ProcessGroupGuard, spawn_host_process, write_and_close_stdin,
-};
+use crate::host_process::{HostProcessIo, ProcessGroupGuard, spawn_host_process};
 use crate::microvm::session::helpers::{failed, lock};
 use crate::microvm::task_protocol::MAX_OUTPUT_BYTES;
 use crate::run_lifecycle::runner_lost;
@@ -229,15 +227,9 @@ impl HostSession {
         session_id: SessionId,
         limits: WorkerProcessLimits,
         output_bytes: u64,
-        stdin_payload: Option<Vec<u8>>,
     ) -> Result<Arc<Self>> {
         let HostProcessIo { mut child, stdin, stdout, stderr } = io;
-        match stdin_payload {
-            Some(bytes) => {
-                tokio::spawn(write_and_close_stdin(stdin, bytes));
-            }
-            None => drop(stdin),
-        }
+        drop(stdin);
         let (events_tx, events_rx) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
         let (status_tx, status) = watch::channel(RunnerLiveness::Alive);
         let stop_signal = Arc::new(Notify::new());
@@ -443,8 +435,7 @@ impl AgentRunner for HostRunner {
             let (guard, io) = spawned.ok_or_else(|| {
                 Error::invalid_agent_run(InvalidRequestSite::WorkerProfileInvalid)
             })?;
-            let session =
-                HostSession::spawn(guard, io, session_id, launch.limits, output_bytes, None)?;
+            let session = HostSession::spawn(guard, io, session_id, launch.limits, output_bytes)?;
             tracked
                 .insert(run_id, TrackedHostRun { attempt, fence, session: Arc::clone(&session) });
             RunHandle::micro_vm(run_id, attempt, Box::new(session))
@@ -523,14 +514,8 @@ impl ContainedWorkerSession for HostContainedSession {
                 environment,
                 &self.id,
             )?;
-            let session = HostSession::spawn(
-                guard,
-                io,
-                self.id.clone(),
-                limits,
-                MAX_OUTPUT_BYTES as u64,
-                None,
-            )?;
+            let session =
+                HostSession::spawn(guard, io, self.id.clone(), limits, MAX_OUTPUT_BYTES as u64)?;
             sessions.insert(self.id.clone(), Arc::clone(&session));
             self.session = Some(Arc::clone(&session));
             self.events = Some(session.take_events()?);

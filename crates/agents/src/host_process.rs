@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc;
 
@@ -104,15 +104,6 @@ pub(crate) fn spawn_host_process(
     let stdout = child.stdout.take().ok_or(Error::ModelProviderLoginFailed)?;
     let stderr = child.stderr.take().ok_or(Error::ModelProviderLoginFailed)?;
     Ok(HostProcessIo { child, stdin, stdout, stderr })
-}
-
-pub(crate) async fn write_and_close_stdin(mut stdin: ChildStdin, bytes: Vec<u8>) -> Result<()> {
-    if !bytes.is_empty() {
-        stdin.write_all(&bytes).await.map_err(|_| Error::ModelProviderLoginFailed)?;
-    }
-    stdin.shutdown().await.map_err(|_| Error::ModelProviderLoginFailed)?;
-    drop(stdin);
-    Ok(())
 }
 
 fn fault(operation: &'static str, detail: impl std::fmt::Display) -> Error {

@@ -2,6 +2,7 @@ use crate::AgentRunFuture;
 use crate::conflict_delivery::{
     ConflictBundleFile, STAGED_CONFLICT_BUNDLE_PATH_ENV, guest_stdin_bytes, launch_descriptor,
 };
+use crate::host_relay::HOST_RELAY_ARGUMENT;
 use crate::microvm::protocol::SHARE_MOUNT_POINT;
 use crate::microvm::task_protocol::checked_guest_task_input;
 use crate::{AccountLeaseGuard, PoolAdmission, PoolPackage};
@@ -1146,7 +1147,9 @@ fn relay_server_entry(relay: &RelayTarget, timeout: u64) -> Result<Value> {
                 .iter()
                 .map(|(key, value)| (key.clone(), Value::String(value.clone())))
                 .collect();
-            Ok(serde_json::json!({"command": command, "args": [], "env": env, "timeout": timeout}))
+            Ok(
+                serde_json::json!({"command": command, "args": [HOST_RELAY_ARGUMENT], "env": env, "timeout": timeout}),
+            )
         }
     }
 }
@@ -1161,12 +1164,26 @@ fn toml_string_literal(value: &str) -> String {
             '\n' => literal.push_str("\\n"),
             '\r' => literal.push_str("\\r"),
             '\t' => literal.push_str("\\t"),
-            byte if (byte as u32) < 0x20 => literal.push_str(&format!("\\u{:04x}", byte as u32)),
+            byte if byte.is_ascii_control() => literal.push_str(&format!("\\u{:04x}", byte as u32)),
             byte => literal.push(byte),
         }
     }
     literal.push('"');
     literal
+}
+
+pub(crate) fn codex_key_config_args(base: &str) -> Vec<String> {
+    vec![
+        "-c".to_owned(),
+        format!("model_provider=\"{CODEX_KEY_PROVIDER}\""),
+        "-c".to_owned(),
+        format!(
+            "model_providers.{CODEX_KEY_PROVIDER}={{name=\"GitVane\",base_url={},env_key=\"{CODEX_ENV_KEY}\",wire_api=\"responses\",requires_openai_auth=false,supports_websockets=false}}",
+            toml_string_literal(base)
+        ),
+        "-c".to_owned(),
+        CODEX_WEB_SEARCH_DISABLED.to_owned(),
+    ]
 }
 
 fn codex_relay_config_args(relay: &RelayTarget) -> Result<Vec<String>> {
@@ -1181,7 +1198,12 @@ fn codex_relay_config_args(relay: &RelayTarget) -> Result<Vec<String>> {
         "-c".to_owned(),
         format!("mcp_servers.gitvane.command={}", toml_string_literal(&program)),
         "-c".to_owned(),
-        "mcp_servers.gitvane.args=[]".to_owned(),
+        match relay {
+            RelayTarget::Guest => "mcp_servers.gitvane.args=[]".to_owned(),
+            RelayTarget::Host { .. } => {
+                format!("mcp_servers.gitvane.args=[{}]", toml_string_literal(HOST_RELAY_ARGUMENT))
+            }
+        },
     ];
     if let RelayTarget::Host { environment, .. } = relay
         && !environment.is_empty()
@@ -1229,6 +1251,9 @@ fn checked_environment(
         .any(|(key, _)| key != allowed_key && key != config_key && key != GUEST_EGRESS_ACCOUNT_KEY)
     {
         return Err(rejected(AgentToolingRejection::ProtocolRejected));
+    }
+    if matches!(&request.relay, RelayTarget::Host { .. }) {
+        return Ok(None);
     }
     request
         .environment
@@ -1366,19 +1391,7 @@ impl AgentCliDriver for CodexDriver {
         {
             let base =
                 format!("{GUEST_EGRESS_TLS_BASE_URL}/{GUEST_OPENAI_ROUTE}/{}/v1", account.as_str());
-            arguments.splice(
-                0..0,
-                [
-                    "-c".to_owned(),
-                    format!("model_provider=\"{CODEX_KEY_PROVIDER}\""),
-                    "-c".to_owned(),
-                    format!(
-                        "model_providers.{CODEX_KEY_PROVIDER}={{name=\"GitVane\",base_url=\"{base}\",env_key=\"{CODEX_ENV_KEY}\",wire_api=\"responses\",requires_openai_auth=false,supports_websockets=false}}"
-                    ),
-                    "-c".to_owned(),
-                    CODEX_WEB_SEARCH_DISABLED.to_owned(),
-                ],
-            );
+            arguments.splice(0..0, codex_key_config_args(&base));
         } else if let Some(account) = &egress_account {
             let backend = format!(
                 "{GUEST_EGRESS_TLS_BASE_URL}/{GUEST_CHATGPT_ROUTE}/{}/{CHATGPT_BACKEND_PATH}",

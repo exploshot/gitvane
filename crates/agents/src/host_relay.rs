@@ -3,16 +3,17 @@ use crate::microvm::protocol::HOST_NONCE_BYTES;
 use crate::microvm::session::McpHostChannel;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::agent_runtime::AgentRunId;
-use std::ffi::OsStr;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
 const HOST_RELAY_SOCKET_ENV: &str = "GITVANE_HOST_RELAY_SOCKET";
-const HOST_RELAY_HELLO_ENV: &str = "GITVANE_HOST_RELAY_HELLO";
+pub(crate) const HOST_RELAY_ARGUMENT: &str = "--gitvane-host-relay";
+const HOST_RELAY_HELLO_NAME: &str = "h";
+const HOST_RELAY_FAILURE: &str = "host relay connection or I/O failed";
 const HOST_RELAY_SOCKET_NAME: &str = "r";
 const HOST_RELAY_DIRECTORY_MODE: u32 = 0o700;
 const HOST_RELAY_SOCKET_MODE: u32 = 0o600;
@@ -57,7 +58,6 @@ pub struct HostRelayListener {
     run_id: AgentRunId,
     session_id: MicroVmSessionId,
     nonce: [u8; HOST_NONCE_BYTES],
-    hello: String,
 }
 
 impl HostRelayListener {
@@ -66,10 +66,10 @@ impl HostRelayListener {
         fence: RepositoryLeaseFence,
         session_id: MicroVmSessionId,
     ) -> Result<Self> {
-        let root = match std::env::var_os("XDG_RUNTIME_DIR") {
-            Some(root) => PathBuf::from(root),
-            None => std::env::temp_dir(),
-        };
+        let root = std::env::temp_dir();
+        if !root.is_absolute() {
+            return Err(relay_refused());
+        }
         let directory = tempfile::Builder::new()
             .permissions(std::fs::Permissions::from_mode(HOST_RELAY_DIRECTORY_MODE))
             .tempdir_in(&root)
@@ -95,7 +95,14 @@ impl HostRelayListener {
             "nonce": nonce,
         }))
         .map_err(|_| relay_refused())?;
-        Ok(Self { directory, listener, run_id, session_id, nonce, hello })
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(HOST_RELAY_SOCKET_MODE)
+            .open(directory.path().join(HOST_RELAY_HELLO_NAME))
+            .map_err(|_| relay_refused())?;
+        file.write_all(hello.as_bytes()).map_err(|_| relay_refused())?;
+        Ok(Self { directory, listener, run_id, session_id, nonce })
     }
 
     pub fn socket_path(&self) -> PathBuf {
@@ -103,10 +110,7 @@ impl HostRelayListener {
     }
 
     pub fn environment(&self) -> Vec<(String, String)> {
-        vec![
-            (HOST_RELAY_SOCKET_ENV.to_owned(), self.socket_path().display().to_string()),
-            (HOST_RELAY_HELLO_ENV.to_owned(), self.hello.clone()),
-        ]
+        vec![(HOST_RELAY_SOCKET_ENV.to_owned(), self.socket_path().display().to_string())]
     }
 
     pub async fn accept(self) -> Result<McpHostChannel> {
@@ -126,20 +130,54 @@ impl HostRelayListener {
 }
 
 pub fn run_host_relay_helper() {
-    let Some(socket) = std::env::var_os(HOST_RELAY_SOCKET_ENV) else {
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next().as_deref() != Some(std::ffi::OsStr::new(HOST_RELAY_ARGUMENT)) {
         return;
-    };
-    let Some(hello) = std::env::var_os(HOST_RELAY_HELLO_ENV) else {
-        std::process::exit(1);
-    };
-    if std::env::args_os().len() != 1 {
-        std::process::exit(1);
     }
-    std::process::exit(i32::from(relay_connect(std::path::Path::new(&socket), &hello).is_err()));
+    let result = (|| {
+        if arguments.next().is_some() {
+            return Err(relay_refused());
+        }
+        let socket = std::env::var_os(HOST_RELAY_SOCKET_ENV).ok_or_else(relay_refused)?;
+        relay_connect(std::path::Path::new(&socket))
+    })();
+    exit_relay(result);
 }
 
-fn relay_connect(socket: &std::path::Path, hello: &OsStr) -> Result<()> {
-    let hello = hello.to_str().ok_or_else(relay_refused)?;
+fn exit_relay(result: Result<()>) -> ! {
+    match result {
+        Ok(()) => std::process::exit(0),
+        Err(_) => {
+            eprintln!("{HOST_RELAY_FAILURE}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn relay_connect(socket: &std::path::Path) -> Result<()> {
+    if !socket.is_absolute() {
+        return Err(relay_refused());
+    }
+    let directory = socket.parent().ok_or_else(relay_refused)?;
+    own_private_directory(directory)?;
+    let path = directory.join(HOST_RELAY_HELLO_NAME);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)
+        .map_err(|_| relay_refused())?;
+    std::fs::remove_file(path).map_err(|_| relay_refused())?;
+    let metadata = file.metadata().map_err(|_| relay_refused())?;
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.permissions().mode() & 0o777 != HOST_RELAY_SOCKET_MODE
+    {
+        return Err(relay_refused());
+    }
+    let mut hello = String::new();
+    file.take(HOST_RELAY_HELLO_MAX_BYTES as u64 + 1)
+        .read_to_string(&mut hello)
+        .map_err(|_| relay_refused())?;
     if hello.is_empty() || hello.len() > HOST_RELAY_HELLO_MAX_BYTES || hello.contains('\n') {
         return Err(relay_refused());
     }
@@ -147,11 +185,17 @@ fn relay_connect(socket: &std::path::Path, hello: &OsStr) -> Result<()> {
     stream.write_all(hello.as_bytes()).map_err(|_| relay_refused())?;
     stream.write_all(b"\n").map_err(|_| relay_refused())?;
     let mut upstream = stream.try_clone().map_err(|_| relay_refused())?;
-    let forward = std::thread::spawn(move || {
-        let _ = std::io::copy(&mut upstream, &mut std::io::stdout());
-    });
-    let _ = std::io::copy(&mut std::io::stdin(), &mut stream);
-    let _ = stream.shutdown(std::net::Shutdown::Both);
-    let _ = forward.join();
+    let forward = std::thread::Builder::new()
+        .spawn(move || {
+            exit_relay(
+                std::io::copy(&mut upstream, &mut std::io::stdout())
+                    .map(|_| ())
+                    .map_err(|_| relay_failed()),
+            );
+        })
+        .map_err(|_| relay_failed())?;
+    std::io::copy(&mut std::io::stdin(), &mut stream).map_err(|_| relay_failed())?;
+    stream.shutdown(std::net::Shutdown::Both).map_err(|_| relay_failed())?;
+    forward.join().map_err(|_| relay_failed())?;
     Ok(())
 }

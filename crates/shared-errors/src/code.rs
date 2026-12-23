@@ -817,5 +817,6 @@ define_error_codes! {
     Error::GitRefNotFound { .. } => "git_ref_not_found", NotFound,
     Error::SubmoduleRemovalRefused { .. } => "submodule_removal_refused", Refused,
     Error::StashMutationRefused { .. } => "stash_mutation_refused", Refused,
+    Error::SwitchMutationRefused { .. } => "switch_mutation_refused", Refused,
     Error::SubtreeRollbackFailed { .. } => "subtree_rollback_failed", Internal,
 }

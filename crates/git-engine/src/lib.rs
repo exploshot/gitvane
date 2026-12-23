@@ -108,6 +108,7 @@ pub mod structural_policy;
 pub mod structural_print;
 pub mod structural_replay;
 mod submodule_removal;
+mod switch;
 mod tree_search;
 pub use code_index::{
     BlobSymbol, CODE_INDEX_MAX_BLOB_BYTES, CodeIndexReader, IndexableFile, SymbolKind, code_symbols,
@@ -383,6 +384,7 @@ pub use subtrees::{
     SubtreeSource, add_subtree_with_remote, list_subtrees, pull_subtree_with_remote,
     push_subtree_with_remote, subtree_push_credential_identity, subtree_source,
 };
+pub use switch::{analyze_dirty_switch, checkout_resuming_switch, switch_with_changes};
 pub use tags::{create_tag, delete_tag, list_tags};
 pub use team_document_refs::{
     Converged, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef, TeamDocumentReads,

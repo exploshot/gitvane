@@ -268,6 +268,8 @@ mod submodules;
 mod subtrees;
 #[path = "../suggestion_apply.rs"]
 mod suggestion_apply;
+#[path = "../switch.rs"]
+mod switch;
 #[path = "../tags.rs"]
 mod tags;
 #[path = "../team_document_transport.rs"]

@@ -366,6 +366,13 @@ pub use stash::{
     StashSaveRequest,
 };
 
+pub mod switch;
+
+pub use switch::{
+    DirtySwitchAnalysisRequest, DirtySwitchBlockers, DirtySwitchKind, SwitchChangesChoice,
+    SwitchReturnOutcome, SwitchWithChangesOutcome, SwitchWithChangesRequest,
+};
+
 pub mod branch_integration;
 pub mod durable;
 pub mod shortcut_ids;
@@ -1135,6 +1142,8 @@ pub struct CheckoutOutcome {
     pub head_oid: Option<String>,
     pub branch_name: Option<String>,
     pub refusal_reason: Option<CheckoutRefusalReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_return: Option<switch::SwitchReturnOutcome>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

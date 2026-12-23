@@ -73,7 +73,12 @@ pub fn checkout_commit(
     safe_checkout(&repo, commit.as_object(), commit_oid, environment)?;
     repo.set_head_detached(oid).map_err(|err| git_err(CHECKOUT, err))?;
     run_post_checkout_hook(&repo, old_oid, oid, environment)?;
-    Ok(CheckoutOutcome { head_oid: Some(oid.to_string()), branch_name: None, refusal_reason: None })
+    Ok(CheckoutOutcome {
+        head_oid: Some(oid.to_string()),
+        branch_name: None,
+        refusal_reason: None,
+        switch_return: None,
+    })
 }
 
 pub fn checkout_branch(
@@ -93,6 +98,7 @@ pub fn checkout_branch(
             head_oid: Some(commit.id().to_string()),
             branch_name: Some(branch_name),
             refusal_reason: None,
+            switch_return: None,
         });
     }
     let Some((branch, remote)) = resolve_branch(&repo, &request.target)? else {
@@ -107,6 +113,7 @@ pub fn checkout_branch(
             head_oid: Some(oid),
             branch_name: None,
             refusal_reason: None,
+            switch_return: None,
         });
     };
     let commit = branch.get().peel_to_commit().map_err(|err| git_err(CHECKOUT, err))?;
@@ -159,6 +166,7 @@ pub fn checkout_branch(
         head_oid: Some(commit.id().to_string()),
         branch_name: Some(branch_name),
         refusal_reason: None,
+        switch_return: None,
     })
 }
 

@@ -27,6 +27,10 @@ use shared_types::{
     WorkingFileSaveRequest,
 };
 use shared_types::{
+    DirtySwitchAnalysisRequest, DirtySwitchBlockers, SwitchWithChangesOutcome,
+    SwitchWithChangesRequest,
+};
+use shared_types::{
     LocalCheckVerdict, LocalCommitOid, LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy,
     LocalReviewUnreadableCause, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
 };
@@ -380,6 +384,12 @@ pub enum MutationOperation {
         request: MergeLocalPullRequestRequest,
         checks: LocalCheckVerdict,
     },
+    AnalyzeDirtySwitch {
+        request: DirtySwitchAnalysisRequest,
+    },
+    SwitchWithChanges {
+        request: SwitchWithChangesRequest,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -480,6 +490,8 @@ pub enum MutationResult {
     PopStash(StashListing),
     DropStash(StashListing),
     MergeLocalPullRequest(MergeLocalPullRequestOutcome),
+    AnalyzeDirtySwitch(Option<DirtySwitchBlockers>),
+    SwitchWithChanges(SwitchWithChangesOutcome),
 }
 
 impl shared_types::remote_protocol::RpcOperation for MutationOperation {
@@ -621,6 +633,8 @@ impl MutationOperation {
             Self::PopStash { .. } => "pop_stash",
             Self::DropStash { .. } => "drop_stash",
             Self::MergeLocalPullRequest { .. } => "merge_local_pull_request",
+            Self::AnalyzeDirtySwitch { .. } => "analyze_dirty_switch",
+            Self::SwitchWithChanges { .. } => "switch_with_changes",
         }
     }
 }
@@ -734,6 +748,8 @@ impl MutationResult {
         into_apply_stash => ApplyStash: StashListing,
         into_pop_stash => PopStash: StashListing,
         into_drop_stash => DropStash: StashListing,
+        into_analyze_dirty_switch => AnalyzeDirtySwitch: Option<DirtySwitchBlockers>,
+        into_switch_with_changes => SwitchWithChanges: SwitchWithChangesOutcome,
     );
 
     pub fn matches(&self, operation: &MutationOperation) -> bool {
@@ -862,6 +878,8 @@ impl MutationResult {
                 | (Self::PopStash(_), MutationOperation::PopStash { .. })
                 | (Self::DropStash(_), MutationOperation::DropStash { .. })
                 | (Self::MergeLocalPullRequest(_), MutationOperation::MergeLocalPullRequest { .. },)
+                | (Self::AnalyzeDirtySwitch(_), MutationOperation::AnalyzeDirtySwitch { .. })
+                | (Self::SwitchWithChanges(_), MutationOperation::SwitchWithChanges { .. })
         )
     }
 }
@@ -1598,7 +1616,8 @@ fn dispatch_mutation(
             git_engine::amend_commit(path, &request, environment).map(MutationResult::AmendCommit)
         }
         MutationOperation::Checkout { request } => {
-            git_engine::checkout_branch(path, &request, environment).map(MutationResult::Checkout)
+            git_engine::checkout_resuming_switch(path, &request, environment)
+                .map(MutationResult::Checkout)
         }
         MutationOperation::CheckoutCommit { commit_oid } => {
             git_engine::checkout_commit(path, &commit_oid, environment)
@@ -1694,6 +1713,14 @@ fn dispatch_mutation(
         }
         MutationOperation::MergeLocalPullRequest { .. } => {
             Err(Error::Multiplan { reason: shared_errors::MultiplanRejection::ApprovalRequired })
+        }
+        MutationOperation::AnalyzeDirtySwitch { request } => {
+            git_engine::analyze_dirty_switch(path, &request, environment)
+                .map(MutationResult::AnalyzeDirtySwitch)
+        }
+        MutationOperation::SwitchWithChanges { request } => {
+            git_engine::switch_with_changes(path, &request, environment)
+                .map(MutationResult::SwitchWithChanges)
         }
     }
 }

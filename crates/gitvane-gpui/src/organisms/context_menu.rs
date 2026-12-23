@@ -244,11 +244,10 @@ pub fn reword_modal(
     title: &'static str,
     field: AnyElement,
     consequence: &ConsequenceView,
-    reserve_warning: bool,
     on_action: &ContextHandler,
 ) -> AnyElement {
     let panel = surface(SurfaceVariant::Menu).gap_2().child(section_title(title));
-    let panel = if reserve_warning {
+    let panel = if consequence.reserve_warning {
         panel
             .child(super::discard_confirmation::warning_slot(
                 CONTEXT_PROMPT_SELECTOR,
@@ -268,38 +267,27 @@ pub fn reword_modal(
 pub fn confirmation_modal(
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
-    reserve_warning: bool,
+    may_prefer_revert: bool,
     focus: &FocusHandle,
     on_action: &ContextHandler,
 ) -> AnyElement {
     let confirm = Rc::clone(on_action);
     let cancel = Rc::clone(on_action);
     let escape = Rc::clone(on_action);
-    let prefer_revert = consequence.prefer_revert;
-    let action = if prefer_revert {
-        ContextAction::Activate(ContextCommand::Revert)
-    } else {
-        ContextAction::Confirm
-    };
-    let text = ManagementConfirmation {
-        confirm: if prefer_revert { copy::MENU_REVERT } else { text.confirm },
-        ..text.clone()
-    };
     let panel = consequence_confirmation(
         CONTEXT_CONFIRMATION,
-        &text,
+        text,
         consequence,
-        reserve_warning,
-        Box::new(move |_, _, cx| confirm(action, cx)),
+        Box::new(move |_, _, cx| confirm(ContextAction::Confirm, cx)),
         Box::new(move |_, _, cx| cancel(ContextAction::Cancel, cx)),
     );
-    let frame = if prefer_revert {
+    let frame = if may_prefer_revert {
         div()
-            .child(div().h(px(theme::BUTTON_H_PX)).child(secondary_button(
-                crate::element_ids::CONTEXT_REWRITE_ANYWAY_ID,
-                copy::REWRITE_ANYWAY,
-                action_click(on_action, ContextAction::Confirm),
-            )))
+            .child(
+                div()
+                    .h(px(theme::BUTTON_H_PX))
+                    .children(consequence.prefer_revert.then(|| revert_action(on_action))),
+            )
             .child(panel)
     } else {
         div().child(panel)

@@ -71,40 +71,30 @@ pub fn discard_confirmation(
         confirm: confirm_label,
         subject: subject.to_owned(),
     };
-    consequence_confirmation(ids, &text, &ConsequenceView::none(), false, on_confirm, on_cancel)
+    consequence_confirmation(ids, &text, &ConsequenceView::none(), on_confirm, on_cancel)
 }
 
 pub fn consequence_confirmation(
     ids: ConfirmationIds,
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
-    reserve_warning: bool,
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
-    labelled_confirmation(
-        ids,
-        text,
-        consequence,
-        reserve_warning,
-        copy::CANCEL,
-        on_confirm,
-        on_cancel,
-    )
+    labelled_confirmation(ids, text, consequence, copy::CANCEL, on_confirm, on_cancel)
 }
 
 pub fn labelled_confirmation(
     ids: ConfirmationIds,
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
-    reserve_warning: bool,
     cancel_label: &'static str,
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
     let on_confirm: SharedClickHandler = Rc::from(on_confirm);
     let on_cancel: SharedClickHandler = Rc::from(on_cancel);
-    let confirmable = consequence.confirmable || consequence.prefer_revert;
+    let confirmable = consequence.confirmable;
     let confirm_key: Option<KeyAction> = confirmable.then(|| {
         let on_confirm = Rc::clone(&on_confirm);
         Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -121,7 +111,7 @@ pub fn labelled_confirmation(
         .child(section_title(text.title))
         .child(muted_text(SharedString::from(text.subject.clone())))
         .child(muted_text(text.warning));
-    let panel = if reserve_warning {
+    let panel = if consequence.reserve_warning {
         panel.child(warning_slot(ids.selector, consequence_text(consequence)))
     } else {
         panel.children(consequence_text(consequence))

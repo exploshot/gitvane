@@ -22,6 +22,8 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 const CONFIRM_REQUIRED: &str = "this operation requires --yes after reviewing its plan or diff";
+const REMOTE_CHECK_FAILED: &str =
+    "could not check whether this rewrites commits already on a remote; proceeding with --yes";
 const INVALID_JSON: &str = "invalid structured request";
 const STRUCTURED_TEXT_OPERATION: &str = "cli_structured_text";
 const FILE_READ: &str = "git.file.read";
@@ -449,18 +451,30 @@ fn confirmed(yes: bool) -> Result<(), Failure> {
     if yes { Ok(()) } else { Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into()) }
 }
 
+fn remote_warning(preview: &shared_types::OperationConsequence) -> Option<String> {
+    preview
+        .remote_rewrite
+        .as_ref()
+        .map(shared_types::RemoteRewrite::warning_text)
+        .filter(|text| !text.is_empty())
+}
+
 pub(crate) async fn warn_rewrite(
     target: &Target,
     operation: DestructiveOperation,
     yes: bool,
 ) -> Result<(), Failure> {
-    let result = target.read(ReadOperation::DestructivePreview { operation }).await?;
-    expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
-    let warning = preview
-        .remote_rewrite
-        .as_ref()
-        .map(shared_types::RemoteRewrite::warning_text)
-        .filter(|text| !text.is_empty());
+    let warning = match target.read(ReadOperation::DestructivePreview { operation }).await {
+        Ok(result) => {
+            expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
+            remote_warning(&preview)
+        }
+        Err(_) if yes => {
+            eprintln!("{}", views::sanitize(REMOTE_CHECK_FAILED));
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
     let Some(warning) = warning else {
         return Ok(());
     };
@@ -703,9 +717,7 @@ async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Ou
             let result = target.read(ReadOperation::DestructivePreview { operation }).await?;
             expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
             let mut text = structured_text(&preview)?;
-            let warning =
-                preview.remote_rewrite.as_ref().map(shared_types::RemoteRewrite::warning_text);
-            if let Some(warning) = warning.filter(|text| !text.is_empty()) {
+            if let Some(warning) = remote_warning(&preview) {
                 text.push_str(&views::sanitize(&warning));
                 text.push('\n');
             }

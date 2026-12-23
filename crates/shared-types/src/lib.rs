@@ -1166,6 +1166,8 @@ pub struct ContextTargetState {
     pub branch_merged: Option<bool>,
     pub branch_merge_target: Option<String>,
     pub branch_checked_out: Option<bool>,
+    #[serde(default)]
+    pub on_remote: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -2033,6 +2035,8 @@ pub struct RemoteRewrite {
     pub published_commits: usize,
     #[serde(default)]
     pub capped: bool,
+    #[serde(default)]
+    pub incomplete: bool,
     pub branches: std::collections::BTreeMap<String, usize>,
     #[serde(default)]
     pub last_fetched_at: Option<String>,
@@ -2041,17 +2045,37 @@ pub struct RemoteRewrite {
     pub own_branch: bool,
 }
 
+const INCOMPLETE_CHECK_TEXT: &str =
+    "Could not check all remote branches. These commits might already be on a remote.";
+
 impl RemoteRewrite {
-    pub fn warning_text(&self) -> String {
-        if self.published_commits == 0 {
-            return String::new();
-        }
-        let branches = self
-            .branches
+    fn branch_list(&self) -> String {
+        self.branches
             .iter()
             .map(|(name, count)| format!("{count} on {name}"))
             .collect::<Vec<_>>()
-            .join(", ");
+            .join(", ")
+    }
+
+    fn count_text(&self) -> String {
+        if self.capped {
+            format!("at least {}", self.published_commits)
+        } else {
+            self.published_commits.to_string()
+        }
+    }
+
+    pub fn short_warning_text(&self) -> String {
+        if self.published_commits == 0 {
+            return if self.incomplete { INCOMPLETE_CHECK_TEXT.to_owned() } else { String::new() };
+        }
+        format!("{} of these commits are already on {}.", self.count_text(), self.branch_list())
+    }
+
+    pub fn warning_text(&self) -> String {
+        if self.published_commits == 0 {
+            return if self.incomplete { INCOMPLETE_CHECK_TEXT.to_owned() } else { String::new() };
+        }
         let consequence = match (self.touches_default_branch, self.own_branch) {
             (Some(true), _) => "Default branch: revert is safer. Others may have them.",
             (_, true) => "These are your commits.",
@@ -2061,13 +2085,10 @@ impl RemoteRewrite {
             Some(at) => at,
             None => "unknown",
         };
-        let count = if self.capped {
-            format!("at least {}", self.published_commits)
-        } else {
-            self.published_commits.to_string()
-        };
         format!(
-            "{count} of these commits are already on a remote ({branches}). {consequence} Rewriting needs a remote overwrite. Last recorded local fetch: {fetched}."
+            "{} of these commits are already on a remote ({}). {consequence} Rewriting needs a remote overwrite. Last recorded local fetch: {fetched}.",
+            self.count_text(),
+            self.branch_list(),
         )
     }
 }

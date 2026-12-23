@@ -6,9 +6,9 @@ use crate::copy;
 
 #[derive(Debug, Clone)]
 pub enum ConsequenceRead {
-    Pending,
+    Pending { checks_remote: bool },
     Ready(Box<OperationConsequence>),
-    Failed,
+    Failed { checks_remote: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,11 +17,18 @@ pub struct ConsequenceView {
     pub blockers: Vec<SharedString>,
     pub confirmable: bool,
     pub prefer_revert: bool,
+    pub reserve_warning: bool,
 }
 
 impl ConsequenceView {
     pub fn none() -> Self {
-        Self { lines: Vec::new(), blockers: Vec::new(), confirmable: true, prefer_revert: false }
+        Self {
+            lines: Vec::new(),
+            blockers: Vec::new(),
+            confirmable: true,
+            prefer_revert: false,
+            reserve_warning: false,
+        }
     }
 
     pub fn unconfirmed() -> Self {
@@ -30,16 +37,23 @@ impl ConsequenceView {
 
     pub fn of(read: &ConsequenceRead) -> Self {
         match read {
-            ConsequenceRead::Pending => {
-                Self { lines: vec![copy::REMOTE_CHECK_PENDING.into()], ..Self::none() }
-            }
-            ConsequenceRead::Failed => {
-                Self { lines: vec![copy::REMOTE_CHECK_UNKNOWN.into()], ..Self::none() }
-            }
+            ConsequenceRead::Pending { checks_remote: false }
+            | ConsequenceRead::Failed { checks_remote: false } => Self::unconfirmed(),
+            ConsequenceRead::Pending { checks_remote: true } => Self {
+                lines: vec![copy::REMOTE_CHECK_PENDING.into()],
+                reserve_warning: true,
+                ..Self::none()
+            },
+            ConsequenceRead::Failed { checks_remote: true } => Self {
+                lines: vec![copy::REMOTE_CHECK_UNKNOWN.into()],
+                reserve_warning: true,
+                ..Self::none()
+            },
             ConsequenceRead::Ready(consequence) => Self {
                 prefer_revert: consequence.remote_rewrite.as_ref().is_some_and(|warning| {
                     warning.touches_default_branch == Some(true) && warning.published_commits > 0
                 }),
+                reserve_warning: consequence.remote_rewrite.is_some(),
                 lines: consequence_lines(consequence),
                 blockers: consequence
                     .blockers

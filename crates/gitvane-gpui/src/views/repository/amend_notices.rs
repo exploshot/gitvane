@@ -4,27 +4,24 @@ use super::coupling::COUPLING_MESSAGE_GROUP;
 use super::{REPOSITORY_UNAVAILABLE_GROUP, RepositoryView};
 use crate::copy;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
-use crate::model::{AmendState, Notice};
+use crate::model::{AmendState, ConsequenceRead, Notice};
 
 const AMEND_NOTICE_GROUP: &str = "composer-amend";
 pub(super) const MESSAGE_INSIGHTS_NOTICE_GROUP: &str = "composer-message-insights";
 
-#[derive(Debug, Clone)]
-pub(super) enum RemoteRewriteCheck {
-    Pending,
-    Failed,
-    Ready(shared_types::RemoteRewrite),
-}
-
-impl RemoteRewriteCheck {
-    pub(super) fn line(&self) -> Option<String> {
-        match self {
-            Self::Pending => Some(copy::REMOTE_CHECK_PENDING.to_owned()),
-            Self::Failed => Some(copy::REMOTE_CHECK_UNKNOWN.to_owned()),
-            Self::Ready(warning) => {
-                let text = warning.warning_text();
-                (!text.is_empty()).then_some(text)
-            }
+pub(super) fn remote_warning_texts(read: &ConsequenceRead) -> (Option<String>, Option<String>) {
+    match read {
+        ConsequenceRead::Pending { .. } => (Some(copy::REMOTE_CHECK_PENDING.to_owned()), None),
+        ConsequenceRead::Failed { .. } => (Some(copy::REMOTE_CHECK_UNKNOWN.to_owned()), None),
+        ConsequenceRead::Ready(consequence) => {
+            let warning = consequence.remote_rewrite.as_ref();
+            let short = warning
+                .map(shared_types::RemoteRewrite::short_warning_text)
+                .filter(|text| !text.is_empty());
+            let full = warning
+                .map(shared_types::RemoteRewrite::warning_text)
+                .filter(|text| !text.is_empty());
+            (short, full)
         }
     }
 }
@@ -32,7 +29,7 @@ impl RemoteRewriteCheck {
 pub(super) struct NoticedComposer {
     amend: AmendState,
     head: Option<String>,
-    pub remote_rewrite: Option<RemoteRewriteCheck>,
+    pub remote_rewrite: Option<ConsequenceRead>,
 }
 
 impl NoticedComposer {
@@ -103,31 +100,21 @@ impl RepositoryView {
         if state == AmendState::Current
             && let Some(head) = head
         {
-            self.noticed.remote_rewrite = Some(RemoteRewriteCheck::Pending);
+            self.noticed.remote_rewrite = Some(ConsequenceRead::Pending { checks_remote: true });
             let reading = self.runtime.preview_destructive(
                 self.path.clone(),
                 shared_types::DestructiveOperation::rewrite_range(None, head.clone()),
             );
-            self.spawn_tracked(
-                copy::JOB_PREVIEWING_REMOVAL,
-                reading,
-                cx,
-                move |view, outcome, cx| {
-                    if view.noticed.head.as_ref() != Some(&head)
-                        || view.noticed.amend != AmendState::Current
-                    {
-                        return;
-                    }
-                    view.noticed.remote_rewrite = Some(match outcome {
-                        Ok(preview) => match preview.remote_rewrite {
-                            Some(warning) => RemoteRewriteCheck::Ready(warning),
-                            None => RemoteRewriteCheck::Failed,
-                        },
-                        Err(_) => RemoteRewriteCheck::Failed,
-                    });
-                    cx.notify();
-                },
-            );
+            self.spawn_tracked(copy::JOB_CHECKING_REMOTE, reading, cx, move |view, outcome, cx| {
+                if view.noticed.head.as_ref() != Some(&head)
+                    || view.noticed.amend != AmendState::Current
+                {
+                    return;
+                }
+                view.noticed.remote_rewrite =
+                    Some(view.read_destructive_consequence(outcome, true, cx));
+                cx.notify();
+            });
         }
         let notices = match state {
             AmendState::Off => Vec::new(),

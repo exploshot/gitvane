@@ -457,6 +457,7 @@ pub fn dirty_counts(modified: u32, staged: u32, untracked: u32) -> String {
 }
 
 pub const JOB_PREVIEWING_REMOVAL: &str = "Calculating what the removal affects";
+pub const JOB_CHECKING_REMOTE: &str = "Checking whether this rewrites published commits";
 pub const REMOVAL_PREVIEW_FAILED: &str = "The consequences could not be calculated";
 pub const CONSEQUENCE_DISCARDED_COMMITS: &str = "Commits discarded";
 pub const CONSEQUENCE_DELETED_REFS: &str = "Refs deleted";

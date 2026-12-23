@@ -879,7 +879,7 @@ impl ManagementModel {
         self.consequence = Some(TrackedConsequence {
             worktree_path: worktree_path.clone(),
             generation,
-            view: ConsequenceView::of(&ConsequenceRead::Pending),
+            view: ConsequenceView::of(&ConsequenceRead::Pending { checks_remote: false }),
         });
         Some(ConsequenceRequest { operation, worktree_path, generation })
     }
@@ -898,10 +898,6 @@ impl ManagementModel {
     pub fn consequence_view(&self) -> ConsequenceView {
         self.pending
             .map_or_else(ConsequenceView::none, |pending| self.consequence_view_for(pending))
-    }
-
-    pub fn awaiting_remote_check(&self) -> bool {
-        matches!(self.pending, Some(Pending::RemoveWorktreeWithBranch(_)))
     }
 
     fn consequence_view_for(&self, pending: Pending) -> ConsequenceView {

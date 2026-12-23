@@ -114,50 +114,77 @@ fn remote_rewrite(
     }
 
     let refs = crate::branches::list_branch_refs(path)?;
-    let remotes: Vec<&BranchRef> = refs
+    let all_remote_refs: Vec<&BranchRef> =
+        refs.iter().filter(|branch| matches!(branch.kind, RefKind::RemoteBranch)).collect();
+    let remotes: Vec<&BranchRef> = all_remote_refs
         .iter()
-        .filter(|branch| matches!(branch.kind, RefKind::RemoteBranch))
+        .copied()
         .filter(|branch| resolves_to_commit(repo, &branch.target_sha))
         .collect();
-    let range: std::collections::HashSet<Oid> = commits.iter().copied().collect();
-    let masks = reach_masks(repo, &remotes, &range, checkpoint)?;
-    let published_commits = commits.iter().filter(|oid| masks.contains_key(oid)).count();
+    let mut incomplete = remotes.len() < all_remote_refs.len();
+
+    let remote_tips = remotes
+        .iter()
+        .map(|branch| crate::validation::parse_repository_oid(repo, &branch.target_sha))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(git_error)?;
+    let unpublished: std::collections::HashSet<Oid> = range_walk(repo, head, base, &remote_tips)?
+        .take(MAX_CONSEQUENCE_ENTRIES + 1)
+        .map(|oid| oid.map_err(git_error))
+        .collect::<Result<_>>()?;
+    let published_commits = commits.iter().filter(|oid| !unpublished.contains(oid)).count();
+    incomplete |= capped && published_commits == 0;
 
     let mut branches = std::collections::BTreeMap::new();
     let mut touches_default_branch = false;
     let mut has_default_ref = false;
     let head_ref = repo.head().map_err(git_error)?;
     let head_name = head_ref.shorthand().map_err(git_error)?;
-    for (index, branch) in remotes.iter().enumerate() {
-        let count = commits
-            .iter()
-            .filter(|oid| {
-                masks
-                    .get(*oid)
-                    .is_some_and(|mask| mask[index / WORD_BITS] >> (index % WORD_BITS) & 1 == 1)
-            })
-            .count();
-        if let Some(remote) = &branch.remote_name {
-            match repo.find_reference(&format!("refs/remotes/{remote}/HEAD")) {
-                Ok(reference) => {
-                    let target = reference.symbolic_target().map_err(git_error)?;
-                    has_default_ref |= target.is_some();
-                    let local =
-                        branch.name.strip_prefix(remote).and_then(|name| name.strip_prefix('/'));
-                    touches_default_branch |= target == Some(branch.full_name.as_str())
-                        && (count > 0 || local == Some(head_name))
-                }
-                Err(error) if error.code() == ErrorCode::NotFound => {}
-                Err(error) => return Err(git_err(PREVIEW, error)),
+    if published_commits > 0 {
+        let range: std::collections::HashSet<Oid> = commits.iter().copied().collect();
+        let masks = reach_masks(repo, &remotes, &range, checkpoint)?;
+        let mut default_heads = std::collections::HashMap::new();
+        for (index, branch) in remotes.iter().enumerate() {
+            let count = commits
+                .iter()
+                .filter(|oid| {
+                    masks
+                        .get(*oid)
+                        .is_some_and(|mask| mask[index / WORD_BITS] >> (index % WORD_BITS) & 1 == 1)
+                })
+                .count();
+            if let Some(remote) = &branch.remote_name {
+                let default_head = match default_heads.entry(remote.clone()) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let resolved = match repo
+                            .find_reference(&format!("refs/remotes/{remote}/HEAD"))
+                        {
+                            Ok(reference) => {
+                                reference.symbolic_target().map_err(git_error)?.map(str::to_owned)
+                            }
+                            Err(error) if error.code() == ErrorCode::NotFound => None,
+                            Err(error) => return Err(git_err(PREVIEW, error)),
+                        };
+                        entry.insert(resolved).clone()
+                    }
+                };
+                has_default_ref |= default_head.is_some();
+                let local =
+                    branch.name.strip_prefix(remote).and_then(|name| name.strip_prefix('/'));
+                touches_default_branch |= default_head.as_deref()
+                    == Some(branch.full_name.as_str())
+                    && (count > 0 || local == Some(head_name));
             }
-        }
-        if count > 0 {
-            branches.insert(branch.name.clone(), count);
+            if count > 0 {
+                branches.insert(branch.name.clone(), count);
+            }
         }
     }
     Ok(RemoteRewrite {
         published_commits,
         capped,
+        incomplete,
         branches,
         last_fetched_at: last_fetch_time(repo),
         touches_default_branch: has_default_ref.then_some(touches_default_branch),
@@ -179,8 +206,11 @@ fn resolves_to_commit(repo: &Repository, sha: &str) -> bool {
 }
 
 fn last_fetch_time(repo: &Repository) -> Option<String> {
-    let metadata = std::fs::metadata(repo.path().join(FETCH_HEAD)).ok()?;
-    let seconds = metadata.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let modified = [repo.path(), repo.commondir()]
+        .into_iter()
+        .filter_map(|dir| std::fs::metadata(dir.join(FETCH_HEAD)).ok()?.modified().ok())
+        .max()?;
+    let seconds = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     let moment = jiff::Timestamp::from_second(i64::try_from(seconds).ok()?)
         .ok()?
         .to_zoned(jiff::tz::TimeZone::UTC);

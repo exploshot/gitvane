@@ -171,6 +171,7 @@ fn rewrite_counts_multiple_remotes_and_ignores_missing_reference() {
             .unwrap();
     let warning = preview.remote_rewrite.unwrap();
     assert!(!warning.capped);
+    assert!(warning.incomplete);
     assert_eq!(warning.published_commits, 2);
     assert_eq!(warning.branches.len(), 2);
     for (name, count) in [("origin/feature", 1), ("fork/feature", 2)] {

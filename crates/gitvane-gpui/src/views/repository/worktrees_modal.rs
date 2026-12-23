@@ -214,7 +214,6 @@ impl RepositoryView {
                 empty_line: self.worktree_empty_line(&entries),
                 confirmation: self.management.confirmation(stashes),
                 consequence: &self.management.consequence_view(),
-                reserve_warning: self.management.awaiting_remote_check(),
                 derived_path: model.derived_path(&self.path),
                 focus: &self.worktrees_modal.modal.focus,
                 scroll: &self.worktrees_modal.modal.scroll,

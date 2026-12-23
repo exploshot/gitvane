@@ -103,6 +103,13 @@ struct Tip<'a> {
     inspection: &'a Inspection<ContextTargetState>,
 }
 
+fn move_target_is_local(target: &ContextTarget) -> bool {
+    matches!(
+        tip(target).map(|tip| tip.inspection),
+        Some(Inspection::Ready(state)) if state.on_remote == Some(false)
+    )
+}
+
 fn tip(target: &ContextTarget) -> Option<Tip<'_>> {
     match target {
         ContextTarget::Commit { sha, parent_labels, summary, body, inspection, .. } => {
@@ -454,6 +461,7 @@ impl ContextCommand {
             Self::Revert => Some(copy::CONFIRM_WARNING_REVERT),
             Self::DropStash => Some(copy::CONFIRM_WARNING_DROP_STASH),
             Self::RestoreFile => Some(copy::CONFIRM_WARNING_RESTORE_FILE),
+            Self::MoveUp | Self::MoveDown => Some(copy::CONFIRM_WARNING_MOVE_COMMIT),
             _ => None,
         }
     }
@@ -1611,16 +1619,17 @@ impl ContextMenu {
         })
     }
 
-    pub fn confirmation_reserves_remote_check(&self) -> bool {
-        self.open.as_ref().and_then(|open| open.confirm).is_some_and(|confirm| {
-            matches!(confirm.command, C::ResetHard | C::DropCommit | C::Revert)
-        })
+    pub fn confirmation_may_prefer_revert(&self) -> bool {
+        self.open
+            .as_ref()
+            .and_then(|open| open.confirm)
+            .is_some_and(|confirm| confirm.command == C::DropCommit)
     }
 
     pub fn preview_request(
         &mut self,
         head: Option<&BranchRef>,
-    ) -> Option<(u64, DestructiveOperation)> {
+    ) -> Option<(u64, DestructiveOperation, bool)> {
         let open = self.open.as_mut()?;
         let command = open
             .confirm
@@ -1646,8 +1655,12 @@ impl ContextMenu {
             },
             _ => return None,
         };
-        open.preview = Some(Preview { head: head_tip(head), read: ConsequenceRead::Pending });
-        Some((self.generation, operation))
+        let checks_remote = matches!(command, C::EditMessage | C::DropCommit);
+        open.preview = Some(Preview {
+            head: head_tip(head),
+            read: ConsequenceRead::Pending { checks_remote },
+        });
+        Some((self.generation, operation, checks_remote))
     }
 
     pub fn set_consequence(&mut self, generation: u64, read: ConsequenceRead) {
@@ -1739,7 +1752,9 @@ impl ContextMenu {
             open.highlight = MenuHighlight::default();
             return Ok(None);
         }
-        if command.destructive() {
+        if command.destructive()
+            || (matches!(command, C::MoveUp | C::MoveDown) && !move_target_is_local(&open.target))
+        {
             open.confirm = Some(Confirmation { command, mainline: FIRST_MAINLINE_PARENT });
             return Ok(None);
         }
@@ -1826,14 +1841,6 @@ impl ContextMenu {
             prompt.text = initial_text(&open.target, command, answers.len());
             prompt.answers = answers;
             return Ok(None);
-        }
-        if command == C::EditMessage
-            && open
-                .preview
-                .as_ref()
-                .is_none_or(|preview| !ConsequenceView::of(&preview.read).confirmable)
-        {
-            return Err(OperationRefusal::TargetChanged);
         }
         let outcome = submit(&open.target, command, &answers)?;
         self.close();

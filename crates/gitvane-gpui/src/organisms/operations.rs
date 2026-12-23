@@ -1,7 +1,7 @@
 use super::discard_confirmation;
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, ElementId, ScrollHandle, SharedString, Stateful, div, px};
+use gpui::{AnyElement, Div, ElementId, ScrollHandle, SharedString, Stateful, div, px};
 use shared_types::RebaseAction;
 use std::rc::Rc;
 
@@ -540,6 +540,18 @@ fn bounds_field(
     );
     labeled_input(label, input).flex_1()
 }
+fn rebase_remote_line(draft: &RebaseDraft) -> Option<AnyElement> {
+    if draft.remote_rewrite_unknown {
+        return Some(muted_text(copy::REMOTE_CHECK_UNKNOWN).into_any_element());
+    }
+    draft
+        .remote_rewrite
+        .as_ref()
+        .map(shared_types::RemoteRewrite::warning_text)
+        .filter(|text| !text.is_empty())
+        .map(|text| muted_text(SharedString::from(text)).into_any_element())
+}
+
 fn rebase_preview(draft: &RebaseDraft) -> Div {
     let lines = draft.preview();
     let body = if lines.is_empty() {
@@ -676,14 +688,7 @@ pub fn rebase_panel(
                 },
             )
         }))
-        .children(
-            draft
-                .remote_rewrite
-                .as_ref()
-                .map(shared_types::RemoteRewrite::warning_text)
-                .filter(|text| !text.is_empty())
-                .map(|text| muted_text(SharedString::from(text))),
-        )
+        .children(rebase_remote_line(draft))
         .child(rebase_preview(draft))
         .child(
             layout::row(layout::LOOSE)

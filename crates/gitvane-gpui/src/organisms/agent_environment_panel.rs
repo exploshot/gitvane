@@ -102,7 +102,6 @@ pub fn agent_environment_confirmation(
         AGENT_ENV_APPROVAL,
         &text,
         &consequence,
-        false,
         Box::new(action_click(on_action, Action::ConfirmApproval)),
         Box::new(action_click(on_action, Action::DismissApproval)),
     )))

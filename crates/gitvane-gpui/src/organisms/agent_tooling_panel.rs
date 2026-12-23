@@ -190,7 +190,6 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
             AGENT_TOOLING_CONFIRMATION,
             &text,
             &consequence,
-            false,
             Box::new(action_click(on_action, ChannelAction::ConfirmPending)),
             Box::new(action_click(on_action, ChannelAction::DismissPending)),
         )

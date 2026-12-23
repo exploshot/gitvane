@@ -68,6 +68,7 @@ struct StepLabel {
 #[derive(Debug, Clone)]
 pub struct RebaseDraft {
     pub remote_rewrite: Option<shared_types::RemoteRewrite>,
+    pub remote_rewrite_unknown: bool,
     plan: RebasePlan,
     labels: HashMap<String, StepLabel>,
     editing: Option<usize>,
@@ -77,6 +78,7 @@ pub struct RebaseDraft {
     upstream_text: String,
     head_text: String,
     bounds_editing: Option<BoundsField>,
+    dirty: bool,
 }
 
 pub fn action_label(action: RebaseAction) -> &'static str {
@@ -125,6 +127,7 @@ impl RebaseDraft {
         let head_text = plan.head_oid.clone();
         Ok(Self {
             remote_rewrite: None,
+            remote_rewrite_unknown: false,
             plan,
             labels,
             editing: None,
@@ -134,7 +137,12 @@ impl RebaseDraft {
             upstream_text,
             head_text,
             bounds_editing: None,
+            dirty: false,
         })
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.dirty
     }
 
     pub fn page_count(&self) -> usize {
@@ -271,6 +279,7 @@ impl RebaseDraft {
         let Some(step) = self.plan.steps.get_mut(index) else {
             return false;
         };
+        self.dirty = true;
         step.action = action;
         if step.action == RebaseAction::Reword {
             step.message.get_or_insert_with(String::new);
@@ -297,6 +306,7 @@ impl RebaseDraft {
         if from >= len || to >= len || from == to {
             return false;
         }
+        self.dirty = true;
         let step = self.plan.steps.remove(from);
         self.plan.steps.insert(to, step);
         self.editing = None;
@@ -358,6 +368,7 @@ impl RebaseDraft {
         match step {
             Some(step) => {
                 step.message = Some(text);
+                self.dirty = true;
                 true
             }
             None => false,

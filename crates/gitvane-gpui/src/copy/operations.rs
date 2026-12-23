@@ -254,8 +254,6 @@ pub fn integration_more(remaining: u32) -> String {
     format!("{} ({remaining} more)", INTEGRATION_MORE_COMMITS)
 }
 
-pub const REWRITE_WARNING: &str = "This rewrites commits on the current branch";
-pub const REWRITE_ANYWAY: &str = "Rewrite anyway";
 pub const REMOTE_CHECK_PENDING: &str = "Checking whether these commits are already on a remote…";
 pub const REMOTE_CHECK_UNKNOWN: &str =
     "Could not tell whether these commits are already on a remote. You can still go on.";

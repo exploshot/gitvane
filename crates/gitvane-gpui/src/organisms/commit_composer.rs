@@ -3,14 +3,14 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, IconName, IconSize, SurfaceVariant, TextInput, button,
+    ButtonKind, ClickHandler, IconName, IconSize, SurfaceVariant, TextInput, TooltipExt, button,
     chevron_action, muted_text, press, press_if, surface, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    COMPOSER_AMEND_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID, COMPOSER_OPTIONS_ID,
-    COMPOSER_PUSH_AFTER_ID, COMPOSER_RETARGET_ID, COMPOSER_SELECTOR, COMPOSER_SKIP_HOOKS_ID,
-    COMPOSER_SUGGESTION_ID,
+    COMPOSER_AMEND_ID, COMPOSER_AMEND_WARNING_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID,
+    COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID, COMPOSER_RETARGET_ID, COMPOSER_SELECTOR,
+    COMPOSER_SKIP_HOOKS_ID, COMPOSER_SUGGESTION_ID,
 };
 use crate::model::AmendState;
 use crate::molecules::option_row;
@@ -20,6 +20,7 @@ use gpui_base::v_flex;
 pub struct CommitComposer {
     pub amend: bool,
     pub remote_warning: Option<SharedString>,
+    pub remote_warning_detail: Option<SharedString>,
     pub amend_state: AmendState,
     pub staged: usize,
     pub committing: bool,
@@ -191,10 +192,19 @@ pub fn commit_composer(
                 on_amend,
             ))
             .children(props.amend.then(|| {
-                div()
-                    .h(px(theme::REWRITE_WARNING_LINE_HEIGHT_PX))
-                    .flex_shrink_0()
-                    .children(props.remote_warning.clone().map(muted_text))
+                div().h(px(theme::REWRITE_WARNING_LINE_HEIGHT_PX)).flex_shrink_0().children(
+                    props.remote_warning.clone().map(|short| {
+                        let line = div()
+                            .id(COMPOSER_AMEND_WARNING_ID)
+                            .min_w_0()
+                            .truncate()
+                            .child(muted_text(short));
+                        match props.remote_warning_detail.clone() {
+                            Some(detail) => line.hint(detail),
+                            None => line,
+                        }
+                    }),
+                )
             }))
             .child(message_box(summary, description, counter))
             .children((props.amend_state == AmendState::Moved).then(|| {

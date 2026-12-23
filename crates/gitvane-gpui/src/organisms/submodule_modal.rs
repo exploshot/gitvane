@@ -40,7 +40,6 @@ pub struct SubmoduleModal<'a> {
     pub can_checkout: bool,
     pub confirmation: Option<ManagementConfirmation>,
     pub consequence: &'a ConsequenceView,
-    pub reserve_warning: bool,
     pub now: i64,
     pub focus: &'a FocusHandle,
     pub scroll: &'a ScrollHandle,
@@ -144,7 +143,6 @@ fn toolbar(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div
             modal_confirmation(
                 text,
                 props.consequence,
-                props.reserve_warning,
                 Box::new(action_click(
                     on_action,
                     SubmoduleModalAction::Manage(ManagementAction::Confirm),

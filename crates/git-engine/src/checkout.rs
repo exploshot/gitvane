@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use git2::{
-    Branch, BranchType, CheckoutNotificationType, ConfigLevel, ErrorCode, Oid, ReferenceType,
-    Repository, build::CheckoutBuilder,
+    Branch, BranchType, CheckoutNotificationType, Commit, ConfigLevel, ErrorCode, Oid,
+    ReferenceType, Repository, build::CheckoutBuilder,
 };
 use shared_errors::{CheckoutFilterRefusal::Libgit2Checkout, Error};
 use shared_types::{
@@ -504,6 +504,7 @@ pub fn inspect_context_target(
     } else {
         None
     };
+    let on_remote = move_target_on_remote(repo_path, &repo, oid, parent.as_ref().map(Commit::id))?;
     Ok(ContextTargetState {
         rewrite_reachable,
         interactive_rebase_range,
@@ -513,7 +514,39 @@ pub fn inspect_context_target(
         branch_merged,
         branch_merge_target,
         branch_checked_out,
+        on_remote,
     })
+}
+
+fn move_target_on_remote(
+    repo_path: &str,
+    repo: &Repository,
+    commit_oid: Oid,
+    parent_oid: Option<Oid>,
+) -> Result<Option<bool>, Error> {
+    let refs = crate::branches::list_branch_refs(repo_path)?;
+    let remotes: Vec<Oid> = refs
+        .iter()
+        .filter(|branch| matches!(branch.kind, shared_types::RefKind::RemoteBranch))
+        .filter_map(|branch| crate::validation::parse_repository_oid(repo, &branch.target_sha).ok())
+        .collect();
+    if refs.iter().any(|branch| matches!(branch.kind, shared_types::RefKind::RemoteBranch))
+        && remotes.is_empty()
+    {
+        return Ok(None);
+    }
+    for oid in std::iter::once(commit_oid).chain(parent_oid) {
+        for tip in &remotes {
+            let reachable = *tip == oid
+                || repo
+                    .graph_descendant_of(*tip, oid)
+                    .map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
+            if reachable {
+                return Ok(Some(true));
+            }
+        }
+    }
+    Ok(Some(false))
 }
 
 fn local_branch<'repo>(

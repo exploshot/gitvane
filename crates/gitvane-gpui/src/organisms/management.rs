@@ -68,7 +68,6 @@ pub fn management_panel(
     form: Option<Div>,
     confirmation: Option<ManagementConfirmation>,
     consequence: &ConsequenceView,
-    reserve_warning: bool,
     on_action: &ManagementHandler,
 ) -> Div {
     panel_frame(MANAGEMENT_PANEL_SELECTOR)
@@ -87,11 +86,7 @@ pub fn management_panel(
             ),
         )
         .children(form)
-        .children(
-            confirmation.map(|text| {
-                management_confirmation(&text, consequence, reserve_warning, on_action)
-            }),
-        )
+        .children(confirmation.map(|text| management_confirmation(&text, consequence, on_action)))
         .child(management_rows(tab, body, on_action))
 }
 
@@ -335,30 +330,20 @@ pub fn management_form(
 pub fn confirmation_card(
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
-    reserve_warning: bool,
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
-    consequence_confirmation(
-        DISCARD_CONFIRMATION,
-        text,
-        consequence,
-        reserve_warning,
-        on_confirm,
-        on_cancel,
-    )
+    consequence_confirmation(DISCARD_CONFIRMATION, text, consequence, on_confirm, on_cancel)
 }
 
 fn management_confirmation(
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
-    reserve_warning: bool,
     on_action: &ManagementHandler,
 ) -> Div {
     confirmation_card(
         text,
         consequence,
-        reserve_warning,
         Box::new(action_click(on_action, ManagementAction::Confirm)),
         Box::new(action_click(on_action, ManagementAction::Cancel)),
     )

@@ -244,7 +244,7 @@ struct FileDiffView: View {
                 DiffCommentBlock(width: visible) {
                     PendingRow(
                         host: host, reference: model.reference.review, head: model.reference.head,
-                        comment: comment, isLocked: summary?.writing?.draft?.locked == true
+                        comment: comment, draft: summary?.writing?.draft
                     ) { writing = $0 }
                 }
             }

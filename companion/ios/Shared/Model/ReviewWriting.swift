@@ -24,6 +24,8 @@ struct Unsent: Codable, Equatable {
     struct Attempt: Codable, Equatable {
         let sequence: UInt64
         let action: CompanionAction
+        let text: String
+        var isUnknown = false
     }
 
     var text: String
@@ -70,7 +72,10 @@ extension CompanionAnchor {
 extension CompanionReviewSummary {
     var pending: [CompanionDraftComment] { writing?.draft?.comments ?? [] }
     var pendingCount: Int { Int(clamping: writing?.draft?.commentCount ?? 0) }
-    var isDraftOutdated: Bool { pendingCount > 0 && writing?.draft?.head != head }
+    var isDraftOutdated: Bool {
+        pendingCount > 0 && (writing?.draft?.head != head || pending.contains { $0.outdated })
+    }
+    var isDraftUnshown: Bool { pending.count < pendingCount || pending.contains { $0.cut } }
 }
 
 extension [CompanionReviewComment] {

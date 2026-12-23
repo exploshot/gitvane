@@ -389,10 +389,10 @@ final class HostModel {
         }
     }
 
-    func keep(_ text: String?, for key: UnsentKey) {
-        var next = unsent[key] ?? Unsent(text: "")
-        if let text { next.text = text }
-        note(text == nil ? nil : next, for: key)
+    func keep(_ text: String, initial: String = "", for key: UnsentKey) {
+        var next = unsent[key] ?? Unsent(text: initial)
+        next.text = text
+        note(next.text == initial && next.attempt == nil ? nil : next, for: key)
     }
 
     private func note(_ value: Unsent?, for key: UnsentKey) {
@@ -401,14 +401,63 @@ final class HostModel {
         do { try files.writeUnsent(unsent, of: computer) } catch { report(error) }
     }
 
-    func settleEarlier(_ key: UnsentKey) async {
-        guard isConnected, let attempt = unsent[key]?.attempt else { return }
+    func settleEarlier(_ key: UnsentKey) async -> Bool {
+        guard isConnected, let attempt = unsent[key]?.attempt else { return false }
+        var isSent = false
         await reading(reports: false) {
             actions = try await connection.actions()
-            if actions.contains(where: { $0.sequence == attempt.sequence && $0.outcome == .done }) {
-                note(nil, for: key)
-            }
+            guard let recorded = actions.first(where: { $0.sequence == attempt.sequence }),
+                recorded.outcome == .done
+            else { return }
+            isSent = true
+            delivered(attempt, for: key)
+            say(.earlierSent)
         }
+        return isSent
+    }
+
+    private func delivered(_ attempt: Unsent.Attempt, for key: UnsentKey) {
+        guard var kept = unsent[key] else { return }
+        kept.attempt = nil
+        note(kept.text == attempt.text ? nil : kept, for: key)
+    }
+
+    private func forget(attemptFor key: UnsentKey?) {
+        guard let key, var kept = unsent[key] else { return }
+        kept.attempt = nil
+        note(kept.text.isEmpty ? nil : kept, for: key)
+    }
+
+    private func remember(_ attempt: Unsent.Attempt, for key: UnsentKey?) {
+        guard let key else { return }
+        let empty = key.target == .summary ? Unsent(text: "") : nil
+        guard var kept = unsent[key] ?? empty else { return }
+        kept.attempt = attempt
+        note(kept, for: key)
+    }
+
+    private enum Earlier {
+        case none
+        case neverArrived(sequence: UInt64)
+        case sent(isSameRequest: Bool)
+    }
+
+    private func earlier(_ key: UnsentKey?, before action: CompanionAction) async throws -> Earlier {
+        guard let key, let attempt = unsent[key]?.attempt else { return .none }
+        guard isConnected else { throw CompanionError.NotConnected }
+        actions = try await connection.actions()
+        guard actions.contains(where: { $0.sequence == attempt.sequence }) else {
+            return attempt.action == action && !attempt.isUnknown
+                ? .neverArrived(sequence: attempt.sequence) : .none
+        }
+        do {
+            guard try await outcome(of: attempt.sequence) else { throw CompanionError.Unanswered }
+        } catch CompanionError.Refused {
+            forget(attemptFor: key)
+            return .none
+        }
+        delivered(attempt, for: key)
+        return .sent(isSameRequest: attempt.action == action)
     }
 
     func write(
@@ -420,48 +469,47 @@ final class HostModel {
         defer { isActing = false }
         let action = CompanionAction.review(
             repository: review.repository, number: review.number, head: head, write: write)
-        let earlier = key.flatMap { unsent[$0]?.attempt }.flatMap { $0.action == action ? $0 : nil }
         do {
-            var sent = false
-            if let earlier {
-                guard isConnected else { throw CompanionError.NotConnected }
-                actions = try await connection.actions()
-                sent = actions.contains { $0.sequence == earlier.sequence }
+            var earlierSequence: UInt64?
+            switch try await earlier(key, before: action) {
+            case .none: break
+            case .neverArrived(let sequence): earlierSequence = sequence
+            case .sent(let isSameRequest):
+                say(.earlierSent)
+                await readAgain(action)
+                return isSameRequest
             }
-            var sequence = earlier?.sequence
-            if !sent {
+            try require(action)
+            if let reason {
+                guard await confirmed(reason) else { return false }
                 try require(action)
-                if let reason {
-                    guard await confirmed(reason) else { return false }
-                    try require(action)
-                }
-                let number = try sequence ?? sequences.take()
-                sequence = number
-                if let key, var kept = unsent[key] {
-                    kept.attempt = Unsent.Attempt(sequence: number, action: action)
-                    note(kept, for: key)
-                }
-                do {
-                    try await connection.act(sequence: number, action: action)
-                } catch CompanionError.Refused(code: Refusal.actionLimit) {
-                    try sequences.giveBack(number)
-                    throw CompanionError.Refused(code: Refusal.actionLimit)
-                } catch CompanionError.Unanswered {
-                }
             }
-            guard let sequence else { throw CompanionError.Unanswered }
-            let isDone = try await outcome(of: sequence)
-            if let key, isDone { note(nil, for: key) }
+            let sequence = try earlierSequence ?? sequences.take()
+            let attempt = Unsent.Attempt(
+                sequence: sequence, action: action, text: key.flatMap { unsent[$0]?.text } ?? "")
+            remember(attempt, for: key)
+            do {
+                try await connection.act(sequence: sequence, action: action)
+            } catch CompanionError.Refused(code: Refusal.actionLimit) {
+                try sequences.giveBack(sequence)
+                throw CompanionError.Refused(code: Refusal.actionLimit)
+            } catch CompanionError.Refused(code: Refusal.actionReplayed) {
+                var unknown = attempt
+                unknown.isUnknown = true
+                remember(unknown, for: key)
+                report(CompanionError.Refused(code: Refusal.actionReplayed))
+                await readAgain(action)
+                return false
+            } catch CompanionError.Unanswered {
+            }
+            if try await outcome(of: sequence), let key { delivered(attempt, for: key) }
             say(.actionAccepted)
             await readAgain(action)
             return true
         } catch {
             report(error)
             if case CompanionError.Refused(let code) = error {
-                if let key, var kept = unsent[key] {
-                    kept.attempt = nil
-                    note(kept, for: key)
-                }
+                forget(attemptFor: key)
                 if code != Refusal.actionLimit { await readAgain(action) }
             }
             return false

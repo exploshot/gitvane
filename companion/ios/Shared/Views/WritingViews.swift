@@ -6,16 +6,18 @@ struct WriteTarget: Identifiable {
     let head: String
     var initial = ""
     var quoted: [CompanionDiffLine] = []
+    var revision = ""
 
     init(
         _ review: ReviewReference, head: String, target: UnsentKey.Target, initial: String = "",
-        quoted: [CompanionDiffLine] = []
+        quoted: [CompanionDiffLine] = [], revision: String = ""
     ) {
         id = UnsentKey(review, target)
         self.review = review
         self.head = head
         self.initial = initial
         self.quoted = quoted
+        self.revision = revision
     }
 }
 
@@ -65,12 +67,12 @@ struct WriteSheet: View {
             isTyping = true
         }
         .task {
-            let hadText = host.unsent[target.id] != nil
-            await host.settleEarlier(target.id)
-            if hadText, host.unsent[target.id] == nil { text = target.initial }
+            if await host.settleEarlier(target.id) {
+                text = host.unsent[target.id]?.text ?? target.initial
+            }
         }
         .onChange(of: text) { _, text in
-            host.keep(text == target.initial ? nil : text, for: target.id)
+            host.keep(text, initial: target.initial, for: target.id)
         }
     }
 
@@ -132,7 +134,9 @@ struct WriteSheet: View {
                     .edit(comment: comment, body: $0)
                 }
             case .draft(let comment):
-                button(.commentSave, role: .primary) { .editDraft(comment: comment, body: $0) }
+                button(.commentSave, role: .primary) {
+                    .editDraft(comment: comment, body: $0, revision: target.revision)
+                }
             case .summary:
                 EmptyView()
             }
@@ -261,8 +265,10 @@ struct SubmitSheet: View {
             verdict = start.verdict
             text = host.unsent[key]?.text ?? ""
         }
-        .task { await host.settleEarlier(key) }
-        .onChange(of: text) { _, text in host.keep(text.isEmpty ? nil : text, for: key) }
+        .task {
+            if await host.settleEarlier(key) { text = host.unsent[key]?.text ?? "" }
+        }
+        .onChange(of: text) { _, text in host.keep(text, for: key) }
     }
 
     private var shortened: some View {
@@ -284,8 +290,11 @@ struct SubmitSheet: View {
     }
 
     private var isReady: Bool {
-        let draft = summary?.writing?.draft
-        if pendingCount > 0, draft?.locked == true || summary?.isDraftOutdated == true { return false }
+        if let summary, pendingCount > 0,
+            summary.writing?.draft?.locked == true || summary.isDraftOutdated || summary.isDraftUnshown
+        {
+            return false
+        }
         return switch verdict {
         case .comment, .requestChanges: pendingCount > 0 ? ActionText.fits(text) : ActionText.isSendable(text)
         case .approve: ActionText.fits(text)
@@ -297,7 +306,6 @@ struct SubmitSheet: View {
             verdict: verdict, body: ActionText.trimmed(text),
             revision: pendingCount > 0 ? summary?.writing?.draft?.revision : nil)
         isTyping = false
-        host.keep(text, for: key)
         Task {
             if await host.write(
                 write, on: reference, head: start.head, keeping: key, reason: verdict.reason)
@@ -320,11 +328,13 @@ struct PendingSection: View {
                 note(.draftLocked)
             } else if summary.isDraftOutdated {
                 note(.draftOutdated)
+            } else if summary.isDraftUnshown {
+                note(.draftUnshown)
             }
             ForEach(summary.pending, id: \.id) { comment in
                 PendingRow(
                     host: host, reference: reference, head: summary.head, comment: comment,
-                    isLocked: summary.writing?.draft?.locked == true, edit: edit)
+                    draft: summary.writing?.draft, edit: edit)
             }
         } header: {
             Text(.reviewPending)
@@ -348,13 +358,15 @@ struct PendingRow: View {
     let reference: ReviewReference
     let head: String
     let comment: CompanionDraftComment
-    let isLocked: Bool
+    let draft: CompanionDraft?
     var edit: ((WriteTarget) -> Void)?
 
     var body: some View {
         HStack(alignment: .top, spacing: Spacing.medium) {
             VStack(alignment: .leading, spacing: Spacing.small) {
                 Pill(text: .commentNotSent, tone: Palette.warning)
+                if comment.outdated { Pill(text: .commentOutdated, tone: Palette.danger) }
+                if comment.cut { Pill(text: .commentCut, tone: Palette.warning) }
                 HostLine(comment.anchor.spot)
                     .font(.caption.monospaced())
                     .foregroundStyle(Palette.muted)
@@ -362,11 +374,13 @@ struct PendingRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
-            if !isLocked {
+            if let draft, !draft.locked {
                 CommentMenu(
                     edit: comment.editable ? edit.map { open in { open(target) } } : nil,
                     delete: {
-                        await host.write(.removeDraft(comment: comment.id), on: reference, head: head)
+                        await host.write(
+                            .removeDraft(comment: comment.id, revision: draft.revision), on: reference,
+                            head: head)
                     }
                 )
                 .disabled(host.isActing || !host.isConnected)
@@ -376,7 +390,9 @@ struct PendingRow: View {
     }
 
     private var target: WriteTarget {
-        WriteTarget(reference, head: head, target: .draft(comment: comment.id), initial: comment.body)
+        WriteTarget(
+            reference, head: head, target: .draft(comment: comment.id), initial: comment.body,
+            revision: draft?.revision ?? "")
     }
 }
 

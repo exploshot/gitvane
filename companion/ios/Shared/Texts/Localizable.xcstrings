@@ -2113,7 +2113,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The computer already received an action with this number. Nothing was done twice."
+            "value" : "The computer already received this request, so its outcome is not known here. Check the pull request before you send it again."
           }
         }
       }
@@ -2146,7 +2146,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This phone may not do that. Allow it in GitVane on the computer: Settings, Phone companion."
+            "value" : "This phone may not do that. Allow it in GitVane on the computer: Settings, Phone companion. Sending waiting comments also needs the right for review comments."
           }
         }
       }
@@ -3921,6 +3921,61 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "earlierSent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The earlier request had already arrived, so nothing was sent again."
+          }
+        }
+      }
+    },
+    "commentOutdated" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Older commit"
+          }
+        }
+      }
+    },
+    "commentCut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shortened"
+          }
+        }
+      }
+    },
+    "draftUnshown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not all of this review can be shown here. Submit it on the computer."
+          }
+        }
+      }
+    },
+    "refusedDraftUnshown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A comment of this review cannot be shown whole on the phone. Submit it on the computer."
           }
         }
       }

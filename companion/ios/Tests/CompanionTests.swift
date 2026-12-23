@@ -224,6 +224,45 @@ struct CompanionTests {
         #expect(host.unsent[Self.commented] == Unsent(text: "why?"))
     }
 
+    @Test func aReplyWithAWordAddedAfterALostAnswerIsNotPostedASecondTime() async throws {
+        let connection = FixtureConnection(answers: [.answerAndReadLost])
+        let host = try await writer(connection)
+        host.keep("why?", for: Self.commented)
+        #expect(await !comment(on: host))
+        host.keep("why? please", for: Self.commented)
+        let longer = CompanionWrite.reply(thread: "t1", body: "why? please")
+        #expect(await !host.write(longer, on: Self.reviewed, head: Self.reviewedHead, keeping: Self.commented))
+        #expect(await connection.acted.count == 1)
+        #expect(host.unsent[Self.commented] == Unsent(text: "why? please"))
+        #expect(host.notice?.text == String(localized: .earlierSent))
+    }
+
+    @Test func aReviewWhoseAnswerWasLostIsNotSubmittedAgainWhenTheDraftIsGone() async throws {
+        let connection = FixtureConnection(answers: [.answerAndReadLost])
+        let host = try await writer(connection)
+        let summary = UnsentKey(Self.reviewed, .summary)
+        host.keep("looks good", for: summary)
+        func submit(_ revision: String?) async -> Bool {
+            await host.write(
+                .submit(verdict: .comment, body: "looks good", revision: revision), on: Self.reviewed,
+                head: Self.reviewedHead, keeping: summary)
+        }
+        #expect(await !submit("r1"))
+        _ = await submit(nil)
+        #expect(await connection.acted.count == 1)
+        #expect(host.unsent[summary] == nil)
+    }
+
+    @Test func textTypedAfterTheSentOneStaysWhenTheEarlierOneTurnsOutSent() async throws {
+        let connection = FixtureConnection(answers: [.answerAndReadLost])
+        let host = try await writer(connection)
+        host.keep("why?", for: Self.commented)
+        #expect(await !comment(on: host))
+        host.keep("and the tests?", for: Self.commented)
+        #expect(await host.settleEarlier(Self.commented))
+        #expect(host.unsent[Self.commented] == Unsent(text: "and the tests?"))
+    }
+
     @Test func aDecisionOnAnotherStateThanShownStaysOnThePhone() async throws {
         let connection = FixtureConnection()
         let host = try await host(connection)

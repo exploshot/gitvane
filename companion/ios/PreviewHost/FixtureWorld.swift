@@ -167,10 +167,12 @@ struct FixtureWorld: Sendable {
         switch write {
         case .addDraft(let anchor, let body):
             draft.append(
-                CompanionDraftComment(id: "d\(draft.count + 1)", anchor: anchor, body: body, editable: true))
-        case .editDraft(let id, let body):
+                CompanionDraftComment(
+                    id: "d\(draft.count + 1)", anchor: anchor, body: body, editable: true, outdated: false,
+                    cut: false))
+        case .editDraft(let id, let body, _):
             if let index = draft.firstIndex(where: { $0.id == id }) { draft[index].body = body }
-        case .removeDraft(let id):
+        case .removeDraft(let id, _):
             draft.removeAll { $0.id == id }
         case .resolve(let thread, let isResolved):
             if isResolved { resolved.insert(thread) } else { resolved.remove(thread) }

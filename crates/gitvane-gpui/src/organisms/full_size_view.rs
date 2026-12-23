@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, IconButtonKind, IconName, button, canvas_background, icon_button,
-    press, secondary_button,
+    ButtonKind, IconButtonKind, IconName, button, canvas_background, icon_button, press,
+    secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{KEY_EQUALS, KEY_MINUS, KEY_PLUS};
@@ -125,22 +125,6 @@ fn close_viewer(
     window.refresh();
 }
 
-fn corner_button(
-    id: SharedString,
-    icon: IconName,
-    label: &'static str,
-    inset_px: f32,
-    on_click: Option<ClickHandler>,
-) -> impl IntoElement {
-    div().absolute().top(px(inset_px)).right(px(inset_px)).child(icon_button(
-        id,
-        icon,
-        label,
-        IconButtonKind::Compact,
-        on_click,
-    ))
-}
-
 impl RenderOnce for FullSizeView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state((self.id.clone(), "viewer"), cx, |window, cx| Viewer {
@@ -167,16 +151,16 @@ impl RenderOnce for FullSizeView {
             })
             .child(self.inline)
             .children((!self.open_on_mount).then(|| {
-                corner_button(
+                div().absolute().top(px(self.inset_px)).right(px(self.inset_px)).child(icon_button(
                     expand,
                     IconName::Maximize2,
                     copy::FULL_SIZE_OPEN,
-                    self.inset_px,
+                    IconButtonKind::Compact,
                     press(move |_, window, cx| {
                         cx.stop_propagation();
                         show(window, cx);
                     }),
-                )
+                ))
             }));
         state.update(cx, |viewer, _| {
             if let Some(open) = &mut viewer.open {

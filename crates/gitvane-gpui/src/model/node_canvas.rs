@@ -150,14 +150,14 @@ impl Viewport {
     }
 
     pub fn zoom_at(&mut self, factor: f32, pointer: Point2, (min, max): Point2) {
-        let scaled = super::canvas_zoom::zoom_to(self.scale * factor, (min, max));
+        let scaled = (self.scale * factor).clamp(min, max);
         let scale = if (scaled - UNIT_SCALE).abs() < UNIT_SCALE_SNAP { UNIT_SCALE } else { scaled };
         self.zoom_to(scale, pointer, (min, max));
     }
 
-    pub fn zoom_to(&mut self, scale: f32, pointer: Point2, limits: Point2) {
+    pub fn zoom_to(&mut self, scale: f32, pointer: Point2, (min, max): Point2) {
         let world = self.to_world(pointer);
-        self.scale = super::canvas_zoom::zoom_to(scale, limits);
+        self.scale = scale.clamp(min, max);
         self.keep_under(pointer, world);
     }
 
@@ -210,16 +210,15 @@ impl Viewport {
     }
 
     pub fn fit(&mut self, content: Rect) {
-        let scale = self.scale;
-        super::canvas_zoom::fit(self, content, (scale, scale), false);
+        super::canvas_zoom::fit(self, content, None);
     }
 
     pub fn fit_scaled(&mut self, content: Rect, max_scale: f32) {
-        super::canvas_zoom::fit(self, content, (FIT_MIN_SCALE, max_scale), true);
+        super::canvas_zoom::fit(self, content, Some((FIT_MIN_SCALE, max_scale)));
     }
 
     pub fn fit_between(&mut self, content: Rect, (min, max): Point2) {
-        super::canvas_zoom::fit(self, content, (min, max), true);
+        super::canvas_zoom::fit(self, content, Some((min, max)));
         self.keep_under((self.size.0 * HALF, self.size.1 * HALF), content.center());
     }
 

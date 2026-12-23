@@ -203,12 +203,7 @@ struct Description {
 
 struct Parsed {
     segments: Rc<[BodySegment]>,
-    preview: Option<Preview>,
-}
-
-struct Preview {
-    source: Arc<RenderImage>,
-    generation: u64,
+    preview: Option<Arc<RenderImage>>,
 }
 
 impl RenderOnce for Description {
@@ -236,11 +231,7 @@ impl RenderOnce for Description {
                             .on_image_click(move |source, window, cx| {
                                 let Some(source) = scope.cached(source, window, cx) else { return };
                                 open.update(cx, |parsed, cx| {
-                                    let generation = parsed
-                                        .preview
-                                        .as_ref()
-                                        .map_or(0, |preview| preview.generation.wrapping_add(1));
-                                    parsed.preview = Some(Preview { source, generation });
+                                    parsed.preview = Some(source);
                                     cx.notify();
                                 });
                             })
@@ -259,11 +250,10 @@ impl RenderOnce for Description {
             }));
         let body = image_cache(self.scope).w_full().child(text);
         let Some(preview) = &state.read(cx).preview else { return body.into_any_element() };
-        let source = preview.source.clone();
+        let source = preview.clone();
         let extent = source.size(0);
         let size = (u32::from(extent.width) as f32, u32::from(extent.height) as f32);
-        let key =
-            gpui::ElementId::NamedInteger(format!("{id}-image-preview").into(), preview.generation);
+        let key = format!("{id}-image-preview").into();
         let closed = open.clone();
         v_flex()
             .child(FullSizeView {

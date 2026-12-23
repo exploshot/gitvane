@@ -185,14 +185,8 @@ impl RenderOnce for DiagramView {
             return diagram_source_block(self.id, &self.source).into_any_element();
         };
         let inline = v_flex().scroll_x((self.id.clone(), "inline")).child(canvas(&diagram, 1.0));
-        let found_title =
-            self.source.lines().map(str::trim).find_map(|line| {
-                line.strip_prefix("title:").or_else(|| line.strip_prefix("title "))
-            });
-        let title = match found_title {
-            Some(title) => title.trim().trim_matches('"').to_owned().into(),
-            None => copy::FULL_SIZE_TITLE.into(),
-        };
+        let title = Flowchart::title(&self.source)
+            .map_or_else(|| copy::FULL_SIZE_TITLE.into(), |title| title.to_owned().into());
         FullSizeView {
             id: self.id,
             inline: inline.into_any_element(),

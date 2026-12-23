@@ -118,7 +118,13 @@ impl DetailLevel {
     }
 
     pub fn step(self, direction: isize) -> Self {
-        crate::model::canvas_zoom::zoom_step(self, direction)
+        match (self, direction.signum()) {
+            (Self::Far, 1) => Self::Mid,
+            (Self::Mid, 1) => Self::Near,
+            (Self::Mid, -1) => Self::Far,
+            (Self::Near, -1) => Self::Mid,
+            (level, _) => level,
+        }
     }
 }
 
@@ -1011,7 +1017,7 @@ impl ConstellationSession {
         let anchor = Anchor::at(&before.nodes, self.viewport.to_world(pointer));
         self.hand_moved = true;
         let previous = self.level();
-        self.zoom = crate::model::canvas_zoom::zoom_to(zoom, (ZOOM_MIN, ZOOM_MAX));
+        self.zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         if self.level() != previous {
             self.rebuild();
         }

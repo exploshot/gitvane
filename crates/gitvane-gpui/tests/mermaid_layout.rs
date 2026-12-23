@@ -1,6 +1,6 @@
 use gitvane_gpui::model::{
-    DiagramLayout, Flowchart, MermaidError, PlacedNode, SequenceDiagram, Vertex, label_size,
-    parse_state_diagram,
+    DiagramLayout, DiagramShape, Flowchart, MermaidError, PlacedNode, SequenceDiagram, Vertex,
+    label_size, parse_state_diagram,
 };
 use gitvane_gpui::theme;
 
@@ -284,41 +284,71 @@ fn labelled_state_becomes_the_composite_it_names() {
     assert_eq!(layout.groups[0].label, "Long name");
 }
 
-fn collinear_overlap(a: (Vertex, Vertex), b: (Vertex, Vertex)) -> bool {
-    const PERPENDICULAR_EPS: f32 = 0.5;
-    let (p1, p2) = a;
-    let direction = (p2.0 - p1.0, p2.1 - p1.1);
-    let length = direction.0.hypot(direction.1);
-    if length < PERPENDICULAR_EPS {
-        return false;
-    }
-    let cross = |(x, y): Vertex| (x - p1.0) * direction.1 - (y - p1.1) * direction.0;
-    let perpendicular_tolerance = PERPENDICULAR_EPS * length;
-    if cross(b.0).abs() > perpendicular_tolerance || cross(b.1).abs() > perpendicular_tolerance {
-        return false;
-    }
-    let project = |(x, y): Vertex| ((x - p1.0) * direction.0 + (y - p1.1) * direction.1) / length;
-    let (mut low, mut high) = (project(b.0), project(b.1));
-    if low > high {
-        std::mem::swap(&mut low, &mut high);
-    }
-    length.min(high) - 0.0_f32.max(low) > PERPENDICULAR_EPS
-}
-
 #[test]
 fn back_edges_never_share_an_overlapping_collinear_segment() {
-    let source = "graph LR\n A --> B --> C\n C --> A\n C --> B";
-    for direction in ["LR", "TD", "RL", "BT"] {
-        let layout =
-            Flowchart::parse(&source.replacen("LR", direction, 1)).expect("back edges").layout();
-        let arrow_count = layout.edges.iter().filter(|edge| edge.arrow).count();
-        assert_eq!(arrow_count, 4);
-        let segments: Vec<(Vertex, Vertex)> =
-            layout.edges.iter().map(|edge| (edge.tail, edge.tip)).collect();
-        assert!(segments.len() >= MIN_POPULATION);
-        for (index, segment) in segments.iter().enumerate() {
-            for other in &segments[index + 1..] {
-                assert!(!collinear_overlap(*segment, *other), "{segment:?} overlaps {other:?}");
+    const EPS: f32 = 0.01;
+    for source in [
+        "A --> B --> C\n C --> A\n C --> B",
+        "A --> B --> C\n B --> A\n C --> A",
+        "A --> B --> C\n C -->|a return label that needs room| A\n C --> B",
+        "A --> B\n A --> C[Wider node in the same rank]\n B --> C\n C --> A",
+    ] {
+        for direction in ["LR", "TB", "RL", "BT"] {
+            let layout = Flowchart::parse(&format!("graph {direction}\n{source}"))
+                .expect("back edges")
+                .layout();
+            let routes: Vec<_> = layout.edges.split_inclusive(|edge| edge.arrow).collect();
+            assert_eq!(routes.len(), 4);
+            let horizontal = matches!(direction, "LR" | "RL");
+            let axes = |(x, y): Vertex| if horizontal { (x, y) } else { (y, x) };
+            let mut legs = Vec::new();
+            for (index, route) in routes.iter().enumerate() {
+                assert!(!route.is_empty());
+                for edge in *route {
+                    let (a, b) = (axes(edge.tail), axes(edge.tip));
+                    if (a.0 - b.0).abs() < EPS && (a.1 - b.1).abs() > EPS {
+                        legs.push((index, a.0, a.1.min(b.1), a.1.max(b.1)));
+                    }
+                    for point in [edge.tail, edge.tip] {
+                        let inset = theme::DIAGRAM_MARGIN_PX + theme::CANVAS_EDGE_WIDTH_PX / 2.0;
+                        assert!(point.0 >= inset - EPS && point.1 >= inset - EPS);
+                        assert!(point.0 <= layout.size.0 - inset + EPS);
+                        assert!(point.1 <= layout.size.1 - inset + EPS);
+                    }
+                    if let Some(label) = &edge.label {
+                        let (w, h) = label_size(label);
+                        let margin = theme::DIAGRAM_MARGIN_PX - EPS;
+                        assert!(inside(
+                            (
+                                edge.label_center.0 - w / 2.0 - margin,
+                                edge.label_center.1 - h / 2.0 - margin,
+                                w + margin * 2.0,
+                                h + margin * 2.0
+                            ),
+                            layout.size
+                        ));
+                    }
+                }
+            }
+            assert!(legs.len() >= layout.nodes.len());
+            for (index, a) in legs.iter().enumerate() {
+                for b in &legs[index + 1..] {
+                    if a.0 != b.0 && a.3.min(b.3) - a.2.max(b.2) > EPS {
+                        assert!(
+                            (a.1 - b.1).abs() >= theme::DIAGRAM_EDGE_LANE_PX - EPS,
+                            "{direction}: {a:?} too close to {b:?}"
+                        );
+                    }
+                }
+            }
+            assert_nodes_are_sound(&layout.nodes, layout.size);
+            for node in layout.nodes.iter().chain(&layout.groups) {
+                let (x, y, w, h) = node_rect(node);
+                let margin = theme::DIAGRAM_MARGIN_PX - EPS;
+                assert!(inside(
+                    (x - margin, y - margin, w + margin * 2.0, h + margin * 2.0),
+                    layout.size
+                ));
             }
         }
     }
@@ -368,35 +398,59 @@ fn no_two_edges_share_the_same_end_point_on_a_node() {
   E -.->|nothing to do for a while| F[Stopped]
   C -->|wake up| E
   F --> E";
-    for direction in ["LR", "TD", "RL", "BT"] {
-        let chart =
-            Flowchart::parse(&source.replacen("LR", direction, 1)).expect("neutral diagram");
-        let layout = chart.layout();
-        let edge_count = layout.edges.iter().filter(|edge| edge.arrow).count();
-        assert!(edge_count > 0);
-        assert!(!layout.nodes.is_empty());
-        for node in &layout.nodes {
-            let (left, top, width, height) = node_rect(node);
-            let on_boundary = |(x, y): Vertex| {
-                ((x - left).abs() < f32::EPSILON || (x - left - width).abs() < f32::EPSILON)
-                    && y >= top
-                    && y <= top + height
-                    || ((y - top).abs() < f32::EPSILON || (y - top - height).abs() < f32::EPSILON)
-                        && x >= left
-                        && x <= left + width
-            };
+    for source in [
+        source,
+        "flowchart LR\n A{Decision} --> B((Circle))\n A --> C(Rounded)\n B --> C\n C --> A",
+        "flowchart LR\n A{Decision} --> B((Circle))\n A --> C(Rounded)\n A --> D\n B --> C\n B --> D\n B --> A",
+    ] {
+        for direction in ["LR", "TB", "RL", "BT"] {
+            let layout = Flowchart::parse(&source.replacen("LR", direction, 1))
+                .expect("neutral diagram")
+                .layout();
+            let routes: Vec<_> = layout.edges.split_inclusive(|edge| edge.arrow).collect();
+            assert!(!layout.nodes.is_empty());
+            assert!(routes.len() >= layout.nodes.len());
             let mut ports = std::collections::BTreeSet::new();
-            for edge in &layout.edges {
-                for endpoint in [edge.tail, edge.tip].into_iter().filter(|at| on_boundary(*at)) {
+            for route in routes {
+                let start = route.first().expect("route start").tail;
+                let end = route.last().expect("route end").tip;
+                for at in [start, end] {
+                    let node = layout
+                        .nodes
+                        .iter()
+                        .find(|node| {
+                            let (dx, dy) =
+                                ((at.0 - node.center.0).abs(), (at.1 - node.center.1).abs());
+                            let (hw, hh) = (node.size.0 / 2.0, node.size.1 / 2.0);
+                            let distance = if node.shape == DiagramShape::Decision {
+                                (dx / hw + dy / hh - 1.0).abs()
+                            } else {
+                                let radius = match node.shape {
+                                    DiagramShape::Circle | DiagramShape::Rounded => hw.min(hh),
+                                    _ => theme::RADIUS_MD_PX.min(hw).min(hh),
+                                };
+                                ((dx - hw + radius).max(0.0).hypot((dy - hh + radius).max(0.0))
+                                    - radius)
+                                    .abs()
+                            };
+                            distance < 0.01
+                        })
+                        .expect("port on a shape outline");
                     assert!(
-                        ports.insert((endpoint.0.to_bits(), endpoint.1.to_bits())),
-                        "{}: {:?}",
-                        node.label,
-                        endpoint
+                        ports.insert((at.0.to_bits(), at.1.to_bits())),
+                        "{}: {at:?}",
+                        node.label
                     );
+                    if at == start && node.shape == DiagramShape::Decision {
+                        assert!(
+                            (at.0 - node.center.0).abs() < 0.01
+                                || (at.1 - node.center.1).abs() < 0.01,
+                            "small diamond fan-out uses tips"
+                        );
+                    }
                 }
             }
-            assert!(!ports.is_empty(), "{} has no connected edge", node.label);
+            assert_eq!(ports.len(), layout.edges.iter().filter(|edge| edge.arrow).count() * 2);
         }
     }
 }

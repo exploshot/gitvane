@@ -30,7 +30,10 @@ fn insights_size_json_reports_repository_scoped_blobs() {
 fn purge_finalize_prompt_escapes_terminal_control_in_id() {
     let prompt = history::finalize_prompt("ab\u{1b}[2Jcd");
 
-    assert_eq!(prompt, "Finalize purge ab\\u{1b}[2Jcd? This cannot be undone.\n");
+    assert_eq!(
+        prompt,
+        "Finalize purge ab\\u{1b}[2Jcd? This cannot be undone and removes every saved discard in this repository.\n"
+    );
     assert!(!prompt.contains('\u{1b}'));
 }
 

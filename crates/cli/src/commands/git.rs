@@ -659,7 +659,9 @@ async fn discard_hunk(id: &str, target: &Target) -> Result<Output, Failure> {
     let selection = resolve_selection(id, &file)?;
     let result = target.mutate(MutationOperation::DiscardHunk { selection }).await?;
     expect_mutation!(result, DiscardHunk(()), HUNK_DISCARD);
-    Output::new(HUNK_DISCARD, &(), format!("Discarded hunk in {}\n", views::sanitize(&path)))
+    let text =
+        format!("Discarded hunk in {}\n{}", views::sanitize(&path), views::DISCARD_AVAILABLE_HINT);
+    Output::new(HUNK_DISCARD, &(), text)
 }
 
 async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Output, Failure> {

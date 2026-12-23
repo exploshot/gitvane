@@ -94,6 +94,8 @@ mod diff_stats_filters;
 mod diff_stats_symlink;
 #[path = "../diff_tree_to_workdir.rs"]
 mod diff_tree_to_workdir;
+#[path = "../discard.rs"]
+mod discard;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
 #[path = "../first_parent_history.rs"]

@@ -3,6 +3,7 @@ mod checkout;
 mod commit;
 mod conflicts;
 mod diff;
+mod discard;
 mod graph;
 mod history;
 mod lease;
@@ -45,6 +46,10 @@ pub use conflicts::{
 pub use diff::{
     hunks as diff_hunks, names as diff_names, patch as diff_patch, stats as diff_stats,
 };
+pub use discard::DISCARD_AVAILABLE_HINT;
+pub use discard::deleted as discard_deleted;
+pub use discard::render as discards;
+pub use discard::restored as discard_restored;
 pub use graph::{GraphRefIndex, ref_index as graph_ref_index, render as graph};
 pub use history::{
     finalized as history_finalized, purges as history_purges, report as history_report,

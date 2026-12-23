@@ -14,10 +14,11 @@ use git2::{
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-use shared_types::{HunkLineSelection, HunkSelection};
+use shared_types::{DiscardOperation, DiscardSide, HunkLineSelection, HunkSelection};
 
 use crate::{
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
+    discard::{ContentSource, PendingDiscardFile, capture_discard, disk_mode, unix_now},
     git_environment::{
         GitEnvironmentPolicy, capture_capped_output, select_repository_location,
         worktree_git_command,
@@ -637,10 +638,60 @@ pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<Vec<String>, E
     for blocker in files_at_parent_paths(&repo, &entries)? {
         checkout.path(blocker).map_err(|err| staging_err("restore_paths", err))?;
     }
+    let pending = restore_paths_capture_candidates(&repo, &index, &entries)?;
+    if !pending.is_empty() {
+        capture_discard(
+            &repo,
+            DiscardOperation::Paths,
+            pending,
+            Vec::new(),
+            unix_now()?,
+            GitEnvironmentPolicy::ScrubInherited,
+        )?;
+    }
     require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?
         .checkout_index(Some(&mut index), Some(&mut checkout))
         .map_err(|err| staging_err("restore_paths", err))?;
     Ok(paths.to_vec())
+}
+
+// see NGG-4365: snapshots the worktree content restore_paths is about to
+// discard so it can be brought back from the private discard ledger.
+const RESTORE_GITLINK_MODE: u32 = 0o160_000;
+
+fn restore_paths_capture_candidates(
+    repo: &Repository,
+    index: &Index,
+    entries: &BTreeSet<Vec<u8>>,
+) -> Result<Vec<PendingDiscardFile>, Error> {
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
+    let mut pending = Vec::new();
+    for raw_path in entries {
+        let Some(baseline) = index.get_path(Path::new(OsStr::from_bytes(raw_path)), 0) else {
+            continue;
+        };
+        if baseline.mode == RESTORE_GITLINK_MODE {
+            continue;
+        }
+        let absolute = workdir.join(Path::new(OsStr::from_bytes(raw_path)));
+        let metadata = match std::fs::symlink_metadata(&absolute) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(snapshot_io(error)),
+        };
+        if !metadata.is_file() && !metadata.file_type().is_symlink() {
+            continue;
+        }
+        pending.push(PendingDiscardFile {
+            path: crate::path_identity::encode(raw_path),
+            side: DiscardSide::Unstaged,
+            original: ContentSource::WorkdirFile { absolute, mode: disk_mode(&metadata) },
+            baseline: Some(ContentSource::ExistingBlob { oid: baseline.id, mode: baseline.mode }),
+        });
+    }
+    Ok(pending)
 }
 
 fn files_at_parent_paths<'entries>(
@@ -1077,7 +1128,40 @@ fn write_partial_workdir(
         return Err(selection_error());
     }
     validate_partial_path(repo, path)?;
+    capture_hunk_discard(repo, path, &target, preimage, content)?;
     publish_partial_workdir(&target, path, content, preimage)
+}
+
+// see NGG-4365: snapshots the whole pre-discard file (preimage) and the
+// content the hunk/line discard is about to write (content) so discard_hunk
+// can be undone from the private discard ledger.
+fn capture_hunk_discard(
+    repo: &Repository,
+    path: &str,
+    target: &Path,
+    preimage: &[u8],
+    content: &[u8],
+) -> Result<(), Error> {
+    let mode = match std::fs::symlink_metadata(target) {
+        Ok(metadata) => disk_mode(&metadata),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(snapshot_io(error)),
+    };
+    let pending = PendingDiscardFile {
+        path: path.to_owned(),
+        side: DiscardSide::Unstaged,
+        original: ContentSource::Bytes { bytes: preimage.to_vec(), mode },
+        baseline: Some(ContentSource::Bytes { bytes: content.to_vec(), mode }),
+    };
+    capture_discard(
+        repo,
+        DiscardOperation::Hunk,
+        vec![pending],
+        Vec::new(),
+        unix_now()?,
+        GitEnvironmentPolicy::ScrubInherited,
+    )?;
+    Ok(())
 }
 
 fn discard_selected_diff(
@@ -1107,6 +1191,7 @@ fn discard_selected_diff(
         return Err(selection_error());
     }
     validate_partial_path(repo, path)?;
+    capture_hunk_discard(repo, path, &target, &content, blob.content())?;
     publish_partial_workdir(&target, path, blob.content(), &content)
 }
 

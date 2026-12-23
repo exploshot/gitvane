@@ -1,4 +1,3 @@
-use shared_types::StashListing;
 use shared_types::SubtreeListing;
 use shared_types::WorktreeUnavailableReason;
 use shared_types::history_purge::{PurgeManifest, RefScope};
@@ -16,6 +15,7 @@ use shared_types::{
     CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange,
     HistoryIndexStatus, RemoteEntry,
 };
+use shared_types::{DiscardListing, StashListing};
 use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing};
 use shared_types::{
     SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
@@ -258,6 +258,7 @@ pub enum ReadOperation {
     },
     Subtrees {},
     Stashes {},
+    Discards {},
     HistoryPurges {},
     HistorySize {
         scope: RefScope,
@@ -528,6 +529,7 @@ pub enum ReadResult {
     SubmoduleInspection(SubmoduleInspection),
     Subtrees(SubtreeListing),
     Stashes(StashListing),
+    Discards(DiscardListing),
     HistoryPurges(Vec<PurgeManifest>),
     HistorySize(HistorySizeOutcome),
     DependencyInventory(DependencyInventoryOutcome),
@@ -646,6 +648,7 @@ impl ReadOperation {
             Self::SubmoduleHistory { .. } => "get_submodule_history",
             Self::Subtrees { .. } => "list_subtrees",
             Self::Stashes { .. } => "list_stashes",
+            Self::Discards { .. } => "list_discards",
             Self::HistoryPurges { .. } => "list_history_purges",
             Self::HistorySize { .. } => "get_history_size",
             Self::DependencyInventory { .. } => "get_dependency_inventory",
@@ -878,6 +881,7 @@ impl ReadResult {
         into_inspect_submodule => SubmoduleInspection: SubmoduleInspection,
         into_list_subtrees => Subtrees: SubtreeListing,
         into_list_stashes => Stashes: StashListing,
+        into_list_discards => Discards: DiscardListing,
         into_list_history_purges => HistoryPurges: Vec<PurgeManifest>,
         into_history_size => HistorySize: HistorySizeOutcome,
         into_dependency_inventory => DependencyInventory: DependencyInventoryOutcome,
@@ -1847,6 +1851,7 @@ fn dispatch_read(
             git_engine::list_subtrees(path, checkpoint).map(ReadResult::Subtrees)
         }
         ReadOperation::Stashes {} => git_engine::list_stashes(path).map(ReadResult::Stashes),
+        ReadOperation::Discards {} => git_engine::list_discards(path).map(ReadResult::Discards),
         ReadOperation::HistoryPurges {} => {
             git_engine::history_purge::list_history_purges(Path::new(path))
                 .map(ReadResult::HistoryPurges)

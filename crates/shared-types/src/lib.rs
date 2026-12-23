@@ -366,6 +366,14 @@ pub use stash::{
     StashSaveRequest,
 };
 
+pub mod discard;
+
+pub use discard::{
+    DiscardCleanupReport, DiscardFileEntry, DiscardFileState, DiscardListing, DiscardManifest,
+    DiscardOperation, DiscardPayload, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSide,
+    DiscardSummary,
+};
+
 pub mod branch_integration;
 pub mod durable;
 pub mod shortcut_ids;
@@ -1114,6 +1122,14 @@ pub struct CommitOutcome {
     pub stdout: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stderr: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetOutcome {
+    pub commit: CommitOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discard_id: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

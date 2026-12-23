@@ -8,6 +8,7 @@ pub use git_engine::WorktreePlacement;
 use git_engine::{GitEnvironmentPolicy, StagePathspecOutcome, WorktreePruneResult};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
+use shared_types::DiscardRestoreOutcome;
 use shared_types::history_purge::{PurgeReport, PurgeRequest};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchFastForwardOutcome, BranchFastForwardRequest,
@@ -18,7 +19,7 @@ use shared_types::{
 use shared_types::{BranchIntegrationOutcome, BranchIntegrationRequest};
 use shared_types::{
     BundleCreateRequest, BundleFetchRequest, BundleReport, HistoryEdit, RebaseExecution,
-    RefDeleteRequest, RefSetRequest, RefWriteOutcome, ResetRequest, RevertRequest,
+    RefDeleteRequest, RefSetRequest, RefWriteOutcome, ResetOutcome, ResetRequest, RevertRequest,
     TagCreateOutcome, TagCreateRequest,
 };
 use shared_types::{
@@ -79,6 +80,12 @@ pub enum MutationOperation {
     },
     RestorePaths {
         paths: Vec<String>,
+    },
+    RestoreDiscard {
+        id: String,
+    },
+    DeleteDiscard {
+        id: String,
     },
     ApplyPatch {
         request: PatchApplyRequest,
@@ -392,6 +399,8 @@ pub enum MutationResult {
     WriteDependencyBump(usize),
     DiscardHunk(()),
     RestorePaths(Vec<String>),
+    RestoreDiscard(DiscardRestoreOutcome),
+    DeleteDiscard(()),
     ApplyPatch(PatchApplyOutcome),
     ExecuteRebase(RebaseExecution),
     RunNativeRebase(RebaseExecution),
@@ -430,7 +439,7 @@ pub enum MutationResult {
     BundleFetch(BundleReport),
     SetRef(RefWriteOutcome),
     DeleteRef(RefWriteOutcome),
-    ResetBranch(CommitOutcome),
+    ResetBranch(ResetOutcome),
     RevertCommit(CommitOutcome),
     RevertCommitRecoverable(CommitOutcome),
     RevertNoCommit(CommitOutcome),
@@ -535,6 +544,8 @@ impl MutationOperation {
             Self::WriteDependencyBump { .. } => "write_dependency_bump",
             Self::DiscardHunk { .. } => "discard_hunk",
             Self::RestorePaths { .. } => "restore_paths",
+            Self::RestoreDiscard { .. } => "restore_discard",
+            Self::DeleteDiscard { .. } => "delete_discard",
             Self::ApplyPatch { .. } => "apply_patch",
             Self::RevertHunk { .. } => "revert_hunk",
             Self::ExecuteRebase { .. } => "execute_rebase_plan",
@@ -658,6 +669,8 @@ impl MutationResult {
         into_write_dependency_bump => WriteDependencyBump: usize,
         into_discard_hunk => DiscardHunk: (),
         into_restore_paths => RestorePaths: Vec<String>,
+        into_restore_discard => RestoreDiscard: DiscardRestoreOutcome,
+        into_delete_discard => DeleteDiscard: (),
         into_apply_patch => ApplyPatch: PatchApplyOutcome,
         into_execute_rebase_plan => ExecuteRebase: RebaseExecution,
         into_run_native_rebase => RunNativeRebase: RebaseExecution,
@@ -688,7 +701,7 @@ impl MutationResult {
         into_bundle_fetch => BundleFetch: BundleReport,
         into_set_ref => SetRef: RefWriteOutcome,
         into_delete_ref => DeleteRef: RefWriteOutcome,
-        into_reset_branch => ResetBranch: CommitOutcome,
+        into_reset_branch => ResetBranch: ResetOutcome,
         into_revert_commit => RevertCommit: CommitOutcome,
         into_revert_commit_recoverable => RevertCommitRecoverable: CommitOutcome,
         into_revert_no_commit => RevertNoCommit: CommitOutcome,
@@ -1101,6 +1114,12 @@ fn dispatch_mutation(
         }
         MutationOperation::RestorePaths { paths } => {
             git_engine::restore_paths(path, &paths).map(MutationResult::RestorePaths)
+        }
+        MutationOperation::RestoreDiscard { id } => {
+            git_engine::restore_discard(path, &id).map(MutationResult::RestoreDiscard)
+        }
+        MutationOperation::DeleteDiscard { id } => {
+            git_engine::delete_discard(path, &id, environment).map(MutationResult::DeleteDiscard)
         }
         MutationOperation::DiscardHunk { selection } => {
             git_engine::discard_hunk(path, &selection).map(MutationResult::DiscardHunk)

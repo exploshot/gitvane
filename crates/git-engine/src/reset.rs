@@ -1,10 +1,12 @@
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::process::{Output, Stdio};
 
-use git2::{Commit, Diff, ErrorCode, Oid, Repository, Revwalk, Sort};
-use shared_errors::{BranchIntegrationRejection, Error};
+use git2::{Commit, Diff, DiffOptions, ErrorCode, Oid, Repository, Revwalk, Sort, Tree};
+use shared_errors::{BranchIntegrationRejection, DiscardRejection, Error};
 use shared_types::{
-    CommitNode, CommitOutcome, DestructiveOperation, OperationConsequence, ResetMode, ResetRequest,
+    CommitNode, CommitOutcome, DestructiveOperation, DiscardOperation, DiscardSide,
+    OperationConsequence, ResetMode, ResetOutcome, ResetRequest,
 };
 
 use crate::{
@@ -12,6 +14,7 @@ use crate::{
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
+    discard::{ContentSource, PendingDiscardFile, capture_discard, disk_mode, unix_now},
     git_environment::{
         GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
     },
@@ -47,12 +50,13 @@ const GIT_RESET_FAILED: &str = "git reset failed without diagnostic output";
 const HEAD_REF: &str = "HEAD";
 const MISSING_RESET_REFLOG_ENTRY: &str = "missing reset reflog entry";
 const MAX_ERROR_CHARS: usize = 4096;
+const RESET_REQUIRES_WORKDIR: &str = "reset --hard requires a working directory";
 
 pub fn reset_branch(
     repo_path: &str,
     request: &ResetRequest,
     environment: GitEnvironmentPolicy,
-) -> Result<CommitOutcome, Error> {
+) -> Result<ResetOutcome, Error> {
     validate_branch_name(&request.branch_name, &request.target_oid)?;
     let holder = reset_holder(repo_path, request)?;
     let repo_path = match &holder {
@@ -89,9 +93,13 @@ pub fn reset_branch(
         }
         None => &request.target_oid,
     };
-    if request.mode != ResetMode::Hard {
+    let discard_id = if request.mode != ResetMode::Hard {
         require_dropped_commits_unpushed(&repo, request, target.id())?;
-    }
+        None
+    } else {
+        let target_tree = target.tree().map_err(|err| git_err(RESET, err))?;
+        capture_reset_hard_discard(&repo, &target_tree, environment)?
+    };
     if let Some(expected) = expected {
         swap_tip(&repo, request, expected, target.id())?;
     }
@@ -118,7 +126,9 @@ pub fn reset_branch(
         operation: RESET,
         detail: MISSING_RESET_REFLOG_ENTRY.to_string(),
     })?;
-    Ok(CommitOutcome { commit_oid: entry.id_new().to_string(), stdout: None, stderr: None })
+    let commit =
+        CommitOutcome { commit_oid: entry.id_new().to_string(), stdout: None, stderr: None };
+    Ok(ResetOutcome { commit, discard_id })
 }
 
 pub fn reset_holder(repo_path: &str, request: &ResetRequest) -> Result<Option<String>, Error> {
@@ -249,6 +259,102 @@ pub fn reset_hard_consequence(
         truncated: commits_truncated || paths_truncated,
         blockers: Vec::new(),
     })
+}
+
+const RESET_GITLINK_MODE: u32 = 0o160_000;
+
+// see NGG-4365: snapshots what `git reset --hard` is about to discard,
+// before the subprocess mutates anything. Refuses instead of saving a
+// partial snapshot when `bounded_diff_paths` truncates past its limit.
+fn capture_reset_hard_discard(
+    repo: &Repository,
+    target_tree: &Tree<'_>,
+    environment: GitEnvironmentPolicy,
+) -> Result<Option<String>, Error> {
+    let head_tree = repo
+        .head()
+        .map_err(|err| git_err(RESET, err))?
+        .peel_to_commit()
+        .map_err(|err| git_err(RESET, err))?
+        .tree()
+        .map_err(|err| git_err(RESET, err))?;
+    let index = repo.index().map_err(|err| git_err(RESET, err))?;
+    let mut pending = Vec::new();
+
+    let staged_diff = repo
+        .diff_tree_to_index(Some(&head_tree), Some(&index), None)
+        .map_err(|err| git_err(RESET, err))?;
+    let (staged_paths, staged_truncated) = bounded_diff_paths(&staged_diff)?;
+
+    let mut unstaged_options = DiffOptions::new();
+    let unstaged_diff = repo
+        .diff_index_to_workdir(Some(&index), Some(&mut unstaged_options))
+        .map_err(|err| git_err(RESET, err))?;
+    let (unstaged_paths, unstaged_truncated) = bounded_diff_paths(&unstaged_diff)?;
+
+    if staged_truncated || unstaged_truncated {
+        return Err(Error::Discard {
+            reason: Box::new(DiscardRejection::TooManyChangedPaths {
+                limit: MAX_CONSEQUENCE_ENTRIES,
+            }),
+        });
+    }
+
+    for path in staged_paths {
+        let Some(entry) = index.get_path(Path::new(&path), 0) else { continue };
+        if entry.mode == RESET_GITLINK_MODE {
+            continue;
+        }
+        pending.push(PendingDiscardFile {
+            baseline: reset_baseline(target_tree, &path)?,
+            path,
+            side: DiscardSide::Staged,
+            original: ContentSource::ExistingBlob { oid: entry.id, mode: entry.mode },
+        });
+    }
+
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: RESET_REQUIRES_WORKDIR.to_owned() })?;
+    for path in unstaged_paths {
+        let absolute = workdir.join(&path);
+        let metadata = match std::fs::symlink_metadata(&absolute) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(Error::Git { operation: RESET, detail: error.to_string() }),
+        };
+        if !metadata.is_file() && !metadata.file_type().is_symlink() {
+            continue;
+        }
+        pending.push(PendingDiscardFile {
+            baseline: reset_baseline(target_tree, &path)?,
+            path,
+            side: DiscardSide::Unstaged,
+            original: ContentSource::WorkdirFile { absolute, mode: disk_mode(&metadata) },
+        });
+    }
+
+    if pending.is_empty() {
+        return Ok(None);
+    }
+    capture_discard(
+        repo,
+        DiscardOperation::ResetHard,
+        pending,
+        Vec::new(),
+        unix_now()?,
+        environment,
+    )
+}
+
+fn reset_baseline(target_tree: &Tree<'_>, path: &str) -> Result<Option<ContentSource>, Error> {
+    match target_tree.get_path(Path::new(path)) {
+        Ok(entry) => {
+            Ok(Some(ContentSource::ExistingBlob { oid: entry.id(), mode: entry.filemode() as u32 }))
+        }
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(RESET, error)),
+    }
 }
 
 pub(crate) fn bounded_diff_paths(diff: &Diff<'_>) -> Result<(Vec<String>, bool), Error> {

@@ -12,6 +12,8 @@ pub use worktree_path::WorktreePathState;
 use worktree_path::registered_worktree_message;
 mod merge_recovery;
 pub use merge_recovery::MergeRecoveryRejection;
+mod discard;
+pub use discard::DiscardRejection;
 mod branch_upstream;
 mod conflict_agent;
 mod flow;
@@ -800,6 +802,9 @@ pub enum Error {
 
     #[error("merge recovery refused: {reason}")]
     MergeRecovery { reason: MergeRecoveryRejection },
+
+    #[error("discard refused: {reason}")]
+    Discard { reason: Box<DiscardRejection> },
 
     #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
     StackRestackConflict { operation_id: String, branches: Vec<String> },

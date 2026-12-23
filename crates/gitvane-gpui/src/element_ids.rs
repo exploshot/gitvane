@@ -2433,7 +2433,7 @@ pub const SPACE_DIALOG_SELECTOR: &str = "space-dialog";
 pub const SPACE_DIALOG_CANCEL_ID: &str = "space-dialog-cancel";
 pub const SPACE_DIALOG_SUBMIT_ID: &str = "space-dialog-submit";
 pub const SPACE_DIALOG_CONFIRM_ID: &str = "space-dialog-confirm";
-pub const SPACE_DIALOG_COPY_ID: &str = "space-dialog-copy";
 pub const SPACE_FINGERPRINT_SELECTOR: &str = "space-fingerprint";
+pub const SPACE_DIALOG_CODE_ID: &str = "space-dialog-code";
 
 formatted_id!(space_control_id(control: &str, target: &str) -> SharedString, "space-{control}-{target}");

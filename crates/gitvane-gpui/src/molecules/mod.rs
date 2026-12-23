@@ -101,6 +101,7 @@ mod ref_row;
 mod review_header_controls;
 mod review_mark_toggle;
 mod row_columns;
+mod secret_field;
 mod section_caption;
 mod section_header;
 mod selectable_tab;
@@ -275,6 +276,7 @@ pub use ref_row::{ref_row, ref_row_highlighted};
 pub use review_header_controls::{ReviewHeaderControls, review_header_controls};
 pub use review_mark_toggle::review_mark_toggle;
 pub use row_columns::{faded, fixed_column, graph_cell, graph_row_states, name_column};
+pub use secret_field::{SecretField, secret_field};
 pub use section_caption::section_caption;
 pub use section_header::{
     SectionAction, SectionArrange, SectionMenu, SectionMove, arrangeable_section, section_header,

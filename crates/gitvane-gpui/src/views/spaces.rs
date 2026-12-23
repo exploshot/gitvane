@@ -4,10 +4,7 @@ use std::sync::Arc;
 
 use gitvane_core::space_service::{RepositoryLink, SpaceService};
 use gpui::prelude::*;
-use gpui::{
-    App, AsyncApp, ClipboardItem, Context, Div, Entity, EventEmitter, Render, WeakEntity, Window,
-    div,
-};
+use gpui::{App, AsyncApp, Context, Div, Entity, EventEmitter, Render, WeakEntity, Window, div};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
 use team_docs::SpaceId;
 use tokio::sync::broadcast::error::RecvError;
@@ -247,11 +244,6 @@ impl SpacesView {
                 }
             }
             SpaceAction::Submit => self.submit(cx),
-            SpaceAction::Copy => {
-                if let Some(code) = self.dialog().and_then(SpaceDialog::shown_code) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
-                }
-            }
             SpaceAction::Edit(text) => self.change_dialog(|dialog| dialog.text = text),
             SpaceAction::Choose(index) => self.change_dialog(|dialog| dialog.choose(index)),
             SpaceAction::ToggleConfirmed => {

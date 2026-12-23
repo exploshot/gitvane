@@ -7,16 +7,16 @@ use team_docs::{DeviceId, Zeroizing};
 use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, edit_action, meta_text, mono_text, muted_text,
-    press, press_if, section_title, text_action, text_input, toggle,
+    press, press_if, section_title, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    SPACE_DIALOG_CANCEL_ID, SPACE_DIALOG_CONFIRM_ID, SPACE_DIALOG_COPY_ID, SPACE_DIALOG_SELECTOR,
+    SPACE_DIALOG_CANCEL_ID, SPACE_DIALOG_CODE_ID, SPACE_DIALOG_CONFIRM_ID, SPACE_DIALOG_SELECTOR,
     SPACE_DIALOG_SUBMIT_ID, SPACE_FINGERPRINT_SELECTOR, space_control_id,
 };
 use crate::messages::escape_control;
 use crate::model::{SpaceAction, SpaceDialog, SpaceStep};
-use crate::molecules::radio_row;
+use crate::molecules::{radio_row, secret_field};
 use crate::theme;
 
 fn fingerprint_block(title: &'static str, device: DeviceId) -> Div {
@@ -59,15 +59,9 @@ pub fn space_dialog(
 ) -> AnyElement {
     let lines = copy::space_step(&dialog.step);
     let code = dialog.shown_code().map(|code| {
-        let copying = press(action_click(on_action, SpaceAction::Copy));
         layout::column(layout::COMPACT)
-            .child(
-                layout::inline(layout::NORMAL)
-                    .justify_between()
-                    .child(section_title(lines.shown))
-                    .child(text_action(SPACE_DIALOG_COPY_ID, copy::SPACE_COPY_CODE, copying)),
-            )
-            .child(mono_text(code.to_string(), theme::palette().text).min_w_0().whitespace_normal())
+            .child(section_title(lines.shown))
+            .child(secret_field(SPACE_DIALOG_CODE_ID, code))
     });
     let masked = matches!(dialog.step, SpaceStep::JoinCode { .. } | SpaceStep::RecoverCode { .. });
     let input = lines.field.map(|(label, placeholder)| {

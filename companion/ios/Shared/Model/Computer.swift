@@ -50,7 +50,7 @@ extension CompanionCapability: CaseIterable {
     public static var allCases: [Self] {
         [
             .decideApprovals, .cancelRuns, .steerRuns, .writeReviews, .submitReviews, .readToolOutput,
-            .decideToolCalls,
+            .decideToolCalls, .managePullRequests, .mergePullRequests,
         ]
     }
 }

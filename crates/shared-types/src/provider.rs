@@ -968,7 +968,7 @@ pub enum ProviderMergeMode {
 
 pub const REVIEWER_CANDIDATE_LIMIT: u32 = 20;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderReviewerCandidate {
     pub login: String,

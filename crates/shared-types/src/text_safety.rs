@@ -76,16 +76,19 @@ fn joins_emoji(
 }
 
 pub fn bounded_line(text: &str, limit: usize) -> String {
-    bounded(text, limit, |_| false)
+    bounded(text.trim(), limit, |_| false)
 }
 
 pub fn bounded_passage(text: &str, limit: usize) -> String {
-    bounded(text, limit, |character| matches!(character, '\n' | '\t'))
+    bounded(text.trim(), limit, |character| matches!(character, '\n' | '\t'))
+}
+
+pub fn bounded_indented_line(text: &str, limit: usize) -> String {
+    bounded(text, limit, |character| character == '\t')
 }
 
 fn bounded(text: &str, limit: usize, kept: impl Fn(char) -> bool) -> String {
-    text.trim()
-        .chars()
+    text.chars()
         .filter(|character| {
             kept(*character) || !(character.is_control() || is_invisible_format(*character))
         })

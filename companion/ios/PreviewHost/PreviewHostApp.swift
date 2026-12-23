@@ -35,6 +35,7 @@ struct FixtureOwner: OwnerCheck {
     var answer = OwnerAnswer.confirmed
 
     func confirm(_ reason: String) async -> OwnerAnswer { answer }
+    func confirmByBiometry(_ reason: String) async -> OwnerAnswer { answer }
 }
 
 @MainActor
@@ -62,6 +63,8 @@ enum PreviewHost {
             ?? settings.string(forKey: "answers").flatMap { Self.scripted[$0] }
         var world = isQuiet ? FixtureWorld.quiet : .busy
         world.draft = drafts[settings.string(forKey: "draft") ?? ""] ?? []
+        if screen == "failing" { world.pull = FixtureWorld.failingPull }
+        if let pull = pulls[settings.string(forKey: "pull") ?? ""] { world.pull = pull }
         let made = world
         let fileRefusal = settings.string(forKey: "fileRefusal")
         let open: OpenConnection = { _, _ in
@@ -95,6 +98,10 @@ enum PreviewHost {
                 path: FixtureWorld.filePaths[0], oldSide: false, line: 88, start: nil),
             body: body, editable: !cut, outdated: outdated, cut: cut)
     }
+
+    private static let pulls: [String: CompanionPullRequest] = [
+        "scheduled": FixtureWorld.scheduledPull, "unallowed": FixtureWorld.unallowedPull,
+    ]
 
     private static let states: [String: ConnectionState] = [
         "connected": .connected, "connecting": .connecting, "silent": .silent,
@@ -131,6 +138,17 @@ enum PreviewHost {
         case "review":
             app.tab = .reviews
             app.paths[.reviews] = [.review(ReviewReference(repository: "a", number: 412))]
+        case "checks", "failing":
+            app.tab = .reviews
+            let review = ReviewReference(repository: "a", number: 412)
+            app.paths[.reviews] = [.review(review), .pullRequest(review)]
+        case "log":
+            app.tab = .reviews
+            let review = ReviewReference(repository: "a", number: 412)
+            app.paths[.reviews] = [
+                .review(review), .pullRequest(review),
+                .jobLog(repository: "a", check: FixtureWorld.openPull.checks[1]),
+            ]
         case "diff":
             app.tab = .reviews
             let review = ReviewReference(repository: "a", number: 412)

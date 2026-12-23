@@ -10,10 +10,12 @@ use shared_errors::{CompanionRejection, Error, Result, TransportCause};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionApproval, CompanionCapability,
-    CompanionDeviceInfo, CompanionFileDiff, CompanionReply, CompanionRepository, CompanionRequest,
-    CompanionReview, CompanionReviewSummary, CompanionRun, CompanionStatus, CompanionToolCall,
-    CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS, bounded_host_addresses, valid_relay_scheme,
+    CompanionDeviceInfo, CompanionFileDiff, CompanionJobLog, CompanionPullRequest, CompanionReply,
+    CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewSummary, CompanionRun,
+    CompanionStatus, CompanionToolCall, CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS,
+    bounded_host_addresses, valid_relay_scheme,
 };
+use shared_types::provider::ProviderReviewerCandidate;
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex, Notify, watch};
 use zeroize::Zeroize;
@@ -658,6 +660,35 @@ impl CompanionClient {
         let request = CompanionRequest::ReviewFile { repository, number, head, file, from };
         match self.request(request).await? {
             CompanionReply::ReviewFile { file } => Ok(file),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn pull_request(
+        &self,
+        repository: String,
+        number: u64,
+    ) -> Result<CompanionPullRequest> {
+        match self.request(CompanionRequest::PullRequest { repository, number }).await? {
+            CompanionReply::PullRequest { pull_request } => Ok(pull_request),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn job_log(&self, repository: String, check: String) -> Result<CompanionJobLog> {
+        match self.request(CompanionRequest::JobLog { repository, check }).await? {
+            CompanionReply::JobLog { log } => Ok(log),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn reviewer_candidates(
+        &self,
+        repository: String,
+        query: String,
+    ) -> Result<Vec<ProviderReviewerCandidate>> {
+        match self.request(CompanionRequest::ReviewerCandidates { repository, query }).await? {
+            CompanionReply::ReviewerCandidates { candidates } => Ok(candidates),
             _ => self.unexpected(),
         }
     }

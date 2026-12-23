@@ -3468,8 +3468,9 @@ fn provider_state_notice(state: ProviderState) -> Option<&'static str> {
 
 fn saas_state_notice(state: SaasState) -> Option<&'static str> {
     match state {
-        SaasState::Ok | SaasState::Disabled => None,
+        SaasState::Ok | SaasState::SignedOut => None,
         SaasState::Down => Some(copy::REVIEW_SYNC_SAAS_DOWN),
+        SaasState::Refused => Some(copy::REVIEW_SYNC_SAAS_REFUSED),
     }
 }
 

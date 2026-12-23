@@ -342,7 +342,7 @@ async fn sign_out_interrupts_connected_session_and_new_enrollment_restarts_it() 
     next(&mut hints).await;
     fixture.service.disconnect().await.unwrap();
     timeout(WATCH_RETRY_BASE, closed).await.unwrap().unwrap();
-    assert_eq!(fixture.saas(), SaasState::Disabled);
+    assert_eq!(fixture.saas(), SaasState::SignedOut);
     fixture.service.begin().await.unwrap();
     let (events, closed) = accept(fixture.attempt().await);
     events.send(Ok(Some(AccountEvent::Watch(RelayWatchEvent::Watching)))).unwrap();
@@ -393,7 +393,7 @@ async fn disconnect_prevents_an_older_status_from_republishing_connected() {
     wait_closed(closed).await;
     release.send(()).unwrap();
     assert_eq!(checking.await.unwrap().state, GitVaneConnectionState::Disconnected);
-    assert_eq!(fixture.saas(), SaasState::Disabled);
+    assert_eq!(fixture.saas(), SaasState::SignedOut);
     assert!(fixture.attempts.try_recv().is_err());
     stop(&fixture.service).await;
 }

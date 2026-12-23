@@ -458,7 +458,7 @@ async fn run_watch(
     loop {
         let connected = account.borrow().state == GitVaneConnectionState::Connected;
         if !connected {
-            coordinator.report_saas(SaasState::Disabled)?;
+            coordinator.report_saas(SaasState::SignedOut)?;
         }
         tokio::select! {
             biased;
@@ -526,7 +526,7 @@ async fn watch_connected(
             _ => None,
         };
         if reason == Some(RelayWatchError::Unauthorized) {
-            coordinator.report_saas(SaasState::Disabled)?;
+            coordinator.report_saas(SaasState::Refused)?;
             return Ok(());
         }
         let unsupported = reason == Some(RelayWatchError::WatchNotSupported);

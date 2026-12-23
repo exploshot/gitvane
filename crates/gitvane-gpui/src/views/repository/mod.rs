@@ -4853,8 +4853,8 @@ impl RepositoryView {
         let head = self.shown().head_sha();
         let staged = self.shown().staged_count();
         let committing = self.shown().committing();
-        let commit_blocked = self.shown().mutating()
-            || self.composer.checked(staged, self.identity.as_ref(), head).is_err();
+        let refusal = self.composer.checked(staged, self.identity.as_ref(), head).err();
+        let commit_blocked = self.shown().mutating() || refusal.is_some();
         let docked = commit_composer(
             summary,
             description,
@@ -4869,6 +4869,7 @@ impl RepositoryView {
                 staged,
                 committing,
                 commit_blocked,
+                identity_missing: matches!(refusal, Some(ComposerRefusal::IdentityMissing)),
                 amend_available: head.is_some(),
                 author_editing: self.composer.author_editing(),
                 identity,

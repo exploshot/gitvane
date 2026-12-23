@@ -2976,10 +2976,13 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut checkout_parents = HashSet::new();
     let opened_checkout = repo.workdir().map(Path::to_path_buf);
+    let mut unproved_listing_parents = HashSet::new();
     if let Some(workdir) = &opened_checkout {
         checkout_parents.insert(workdir.clone());
+        unproved_listing_parents.insert(workdir.clone());
         if let Some(parent) = workdir.parent() {
             checkout_parents.insert(parent.to_path_buf());
+            unproved_listing_parents.insert(parent.to_path_buf());
         }
     }
     for name in names.iter() {
@@ -2987,6 +2990,9 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         if let Some(parent) = worktree.path().parent() {
             checkout_parents.insert(parent.to_path_buf());
+            if opened_checkout.as_deref().and_then(Path::parent) == Some(parent) {
+                unproved_listing_parents.remove(parent);
+            }
         }
     }
 
@@ -2995,7 +3001,7 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
         unrecovered: mut unrecovered_staged_paths,
         depth_capped,
         in_progress,
-    } = recover_staged_removals(&common, &mut checkout_parents)?;
+    } = recover_staged_removals(&common, &mut checkout_parents, &mut unproved_listing_parents)?;
     let mut completed_legacy_roots = Vec::new();
     for parent in &checkout_parents {
         if opened_checkout.as_deref() != Some(parent.as_path()) {
@@ -3069,7 +3075,11 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
         }
     }
 
-    unrecovered_staged_paths.extend(list_unrecovered_staged_removals(&common, &checkout_parents)?);
+    unrecovered_staged_paths.extend(list_unrecovered_staged_removals(
+        &common,
+        &checkout_parents,
+        &unproved_listing_parents,
+    )?);
     unrecovered_staged_paths
         .retain(|path| Path::new(path).file_name().is_none_or(|name| !in_progress.contains(name)));
     unrecovered_staged_paths.sort();
@@ -3108,6 +3118,7 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
 fn recover_staged_removals(
     common: &Path,
     checkout_parents: &mut HashSet<PathBuf>,
+    unproved_listing_parents: &mut HashSet<PathBuf>,
 ) -> Result<StagedRemovalRecovery, Error> {
     let recovery = common.join(REMOVAL_RECOVERY_DIRECTORY);
     match std::fs::symlink_metadata(&recovery) {
@@ -3155,6 +3166,7 @@ fn recover_staged_removals(
                     invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
                 })?;
                 checkout_parents.insert(parent.to_path_buf());
+                unproved_listing_parents.insert(parent.to_path_buf());
                 let result = record_staged_depth_refusal(
                     recover_staged_removal(&record, &marker),
                     &marker,
@@ -3175,11 +3187,18 @@ fn recover_staged_removals(
                     invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
                 })?;
                 checkout_parents.insert(parent.to_path_buf());
+                unproved_listing_parents.insert(parent.to_path_buf());
                 recover_staged_admin(&record, &marker)?
             }
             RemovalRecordRead::Provenance(provenance) => {
                 let result = record_staged_depth_refusal(
-                    recover_provenance_removal(common, &marker, &provenance, checkout_parents),
+                    recover_provenance_removal(
+                        common,
+                        &marker,
+                        &provenance,
+                        checkout_parents,
+                        unproved_listing_parents,
+                    ),
                     &marker,
                     &mut depth_capped,
                 )?;
@@ -3802,6 +3821,7 @@ fn recover_provenance_removal(
     marker: &Path,
     provenance: &RemovalProvenance,
     checkout_parents: &mut HashSet<PathBuf>,
+    unproved_listing_parents: &mut HashSet<PathBuf>,
 ) -> Result<Option<String>, Error> {
     if !provenance_paths_match(common, marker, provenance)? {
         return Ok(None);
@@ -3814,6 +3834,7 @@ fn recover_provenance_removal(
         .parent()
         .ok_or_else(|| invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
     checkout_parents.insert(parent.to_path_buf());
+    unproved_listing_parents.insert(parent.to_path_buf());
     #[cfg(unix)]
     if let Some(quarantine) = &provenance.quarantine {
         let quarantine_present = present(std::fs::symlink_metadata(&quarantine.path))?.is_some();
@@ -4304,6 +4325,7 @@ fn absolute_normal_path(path: &Path) -> bool {
 fn list_unrecovered_staged_removals(
     common: &Path,
     checkout_parents: &HashSet<PathBuf>,
+    unproved_listing_parents: &HashSet<PathBuf>,
 ) -> Result<Vec<String>, Error> {
     let mut paths = HashSet::new();
     for entry in std::fs::read_dir(common).map_err(prune_error)? {
@@ -4314,7 +4336,7 @@ fn list_unrecovered_staged_removals(
             || (name != REMOVAL_RECOVERY_DIRECTORY
                 && name != REMOVAL_STAGING_DIRECTORY
                 && name.starts_with(REMOVAL_STAGING_PREFIX)
-                && listed_staging_belongs_to_repository(common, &entry.path())?)
+                && listed_staging_belongs_to_repository(common, &entry.path(), &name, false)?)
         {
             paths.insert(path_as_string(&entry.path(), PRUNE_OPERATION)?);
         }
@@ -4348,7 +4370,12 @@ fn list_unrecovered_staged_removals(
                 {
                     continue;
                 }
-                if !listed_staging_belongs_to_repository(common, &entry.path())? {
+                if !listed_staging_belongs_to_repository(
+                    common,
+                    &entry.path(),
+                    &name,
+                    root == staging_root.as_path() || !unproved_listing_parents.contains(parent),
+                )? {
                     continue;
                 }
                 paths.insert(path_as_string(&entry.path(), PRUNE_OPERATION)?);
@@ -4360,9 +4387,19 @@ fn list_unrecovered_staged_removals(
     Ok(paths)
 }
 
-fn listed_staging_belongs_to_repository(common: &Path, path: &Path) -> Result<bool, Error> {
+fn listed_staging_belongs_to_repository(
+    common: &Path,
+    path: &Path,
+    name: &str,
+    require_proof: bool,
+) -> Result<bool, Error> {
     let entry_metadata = std::fs::symlink_metadata(path).map_err(prune_error)?;
+    let mut just_created = false;
     if entry_metadata.is_dir() {
+        just_created = match present(std::fs::read_dir(path))? {
+            Some(mut entries) => entries.next().transpose().map_err(prune_error)?.is_none(),
+            None => true,
+        };
         let identity = path.join(REMOVAL_REPOSITORY_IDENTITY_FILE);
         if present(std::fs::symlink_metadata(&identity))?.is_some() {
             return staging_repository_identity_matches(&identity, common);
@@ -4411,7 +4448,10 @@ fn listed_staging_belongs_to_repository(common: &Path, path: &Path) -> Result<bo
             }
         }
     }
-    Ok(false)
+    if require_proof || just_created || !name.starts_with(REMOVAL_STAGING_PREFIX) {
+        return Ok(false);
+    }
+    Ok(present(std::fs::symlink_metadata(path.join(REMOVAL_PROVENANCE_FILE)))?.is_none())
 }
 
 fn staging_repository_identity_matches(path: &Path, common: &Path) -> Result<bool, Error> {

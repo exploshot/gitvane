@@ -263,7 +263,7 @@ pub(crate) fn parse_tree<F: Fn() -> bool>(
     if let Some(reason) = interrupted.or_else(|| interruption(started, cancelled)) {
         return Ok(Parsed::Declined(reason));
     }
-    let tree = tree.ok_or_else(|| Error::CodeIndexSkipped {
+    let tree = tree.ok_or(Error::CodeIndexSkipped {
         reason: shared_errors::CodeIndexSkip::TreeInconsistent,
     })?;
     Ok(Parsed::Tree { tree, started })

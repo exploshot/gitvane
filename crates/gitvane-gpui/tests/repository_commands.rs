@@ -241,7 +241,13 @@ fn open_rejected_push(window: &mut gpui::VisualTestContext) {
 
     let push = gitvane_gpui::element_ids::command_run_id("push").to_string();
     wait_until(window, "push toolbar", |window| support::bounds(window, push.clone()).is_some());
-    click(window, push);
+    wait_until(window, "rejected push dialog", |window| {
+        let shown = support::bounds(window, "rejected-push-modal".into()).is_some();
+        if !shown {
+            click(window, push.clone());
+        }
+        shown
+    });
     wait_until(window, "rejected push comparison", |window| {
         support::bounds(window, "rejected-push-pull".into()).is_some()
     });

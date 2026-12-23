@@ -15,7 +15,7 @@ use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
-use git_engine::GitEnvironmentPolicy;
+use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
 use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
 };
@@ -2968,13 +2968,16 @@ impl RepositoryRuntime {
             ReadOperation::ConfiguredPullPolicy {},
             ReadResult::into_configured_pull_policy,
         );
-        let loading = self.read_operation(
-            path,
-            ReadOperation::RejectedPush { request, list_limit },
-            ReadResult::into_rejected_push,
-        );
-        self.on_session(move |_| async move {
-            let report = loading.await?;
+        self.on_session(move |session| async move {
+            let credentials = GitConfigCredentials.for_repository(&path, Arc::default());
+            let report = session
+                .read_from_remote(
+                    path,
+                    ReadOperation::RejectedPush { request, list_limit },
+                    credentials,
+                )
+                .await?
+                .into_rejected_push()?;
             let policy = policy.await;
             let protection = async {
                 let providers = providers.ok_or_else(|| Error::Validation {

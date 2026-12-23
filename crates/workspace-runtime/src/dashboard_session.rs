@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use agents::{LeaseService, SystemLeaseClock};
 use futures_util::StreamExt;
-use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
+use git_engine::{CredentialSource, GitEnvironmentPolicy, RepositoryCredentials};
 use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::ProviderAccount;
@@ -674,10 +674,34 @@ impl DashboardSession {
         if let Some(endpoint) = remote_endpoint(&path) {
             return self.reopen.read(endpoint, operation, JobLane::Interactive).await;
         }
+        self.execute_local_read(path, operation, job, self.services.clone()).await
+    }
+
+    pub async fn read_from_remote(
+        &self,
+        path: PathBuf,
+        operation: ReadOperation,
+        credentials: Arc<dyn CredentialSource>,
+    ) -> Result<ReadResult> {
+        if let Some(endpoint) = remote_endpoint(&path) {
+            return self.reopen.read(endpoint, operation, JobLane::Interactive).await;
+        }
+        let services =
+            ReadServices { remote_credentials: Some(credentials), ..self.services.clone() };
+        self.execute_local_read(path, operation, None, services).await
+    }
+
+    async fn execute_local_read(
+        &self,
+        path: PathBuf,
+        operation: ReadOperation,
+        job: Option<JobId>,
+        services: ReadServices,
+    ) -> Result<ReadResult> {
         execute_read(
             Arc::clone(&self.scope),
             &self.scheduler,
-            self.services.clone(),
+            services,
             path,
             operation,
             job,

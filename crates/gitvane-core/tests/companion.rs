@@ -67,6 +67,7 @@ use tokio::sync::mpsc;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::multiplan::now_ms;
 use workspace_runtime::operational_settings::update_app_settings;
 use workspace_runtime::waiting_tool_calls::CallAnswer;
 
@@ -1486,6 +1487,13 @@ async fn an_action_left_open_by_an_earlier_run_of_the_computer_is_reported_unkno
         outcome: CompanionOutcome::Started,
     };
     store::begin_companion_action(store, &left).unwrap();
+    let running = CompanionActionRecord {
+        sequence: 2,
+        target: "still running".to_owned(),
+        at_ms: now_ms().unwrap(),
+        ..left.clone()
+    };
+    store::begin_companion_action(store, &running).unwrap();
 
     let CompanionReply::Actions { actions } =
         reviewed.reply(CompanionRequest::Actions).await.unwrap()
@@ -1495,4 +1503,13 @@ async fn an_action_left_open_by_an_earlier_run_of_the_computer_is_reported_unkno
     let held = actions.iter().find(|action| action.sequence == 1).unwrap();
     let code = "companion_outcome_unknown".to_owned();
     assert_eq!(held.outcome, CompanionOutcome::Failed { code });
+    let open = actions.iter().find(|action| action.sequence == 2).unwrap();
+    assert_eq!(open.outcome, CompanionOutcome::Started);
+
+    let done = CompanionActionRecord { outcome: CompanionOutcome::Done, ..running };
+    store::finish_companion_action(store, &done).unwrap();
+    let code = "companion_outcome_unknown".to_owned();
+    let late = CompanionActionRecord { outcome: CompanionOutcome::Failed { code }, ..done };
+    let kept = store::settle_companion_action(store, &late).unwrap();
+    assert_eq!(kept.outcome, CompanionOutcome::Done);
 }

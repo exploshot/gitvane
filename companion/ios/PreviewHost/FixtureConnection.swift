@@ -19,6 +19,7 @@ actor FixtureConnection: CompanionConnection {
     private(set) var acted: [(sequence: UInt64, action: CompanionAction)] = []
     private var statesGiven = 0
     private var losesNextRead = false
+    private var pushedHead: String?
     private var watches: [UInt64: [RunEvent]] = [:]
     private var closed = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -97,7 +98,9 @@ actor FixtureConnection: CompanionConnection {
         guard let review = world.reviews[repository]?.first(where: { $0.number == number }) else {
             throw CompanionError.Refused(code: "companion_review_unknown")
         }
-        return world.summary(review)
+        var summary = world.summary(review)
+        if let pushedHead { summary.head = pushedHead }
+        return summary
     }
 
     func reviewFile(repository: String, number: UInt64, head: String, file: String, from: UInt64)
@@ -108,6 +111,10 @@ actor FixtureConnection: CompanionConnection {
             throw CompanionError.Refused(code: "companion_review_unknown")
         }
         return diff
+    }
+
+    func push(head: String) {
+        pushedHead = head
     }
 
     func replaceActionsWithNewerOnes() {

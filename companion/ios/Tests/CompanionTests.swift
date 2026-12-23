@@ -254,6 +254,25 @@ struct CompanionTests {
         #expect(host.unsent[summary] == nil)
     }
 
+    @Test func aReviewOfANewerCommitIsNotTakenForTheOneSentBefore() async throws {
+        let connection = FixtureConnection(answers: [.answerAndReadLost])
+        let host = try await writer(connection)
+        let summary = UnsentKey(Self.reviewed, .summary)
+        host.keep("looks good", for: summary)
+        func submit(on head: String) async -> Bool {
+            await host.write(
+                .submit(verdict: .comment, body: "looks good", revision: nil), on: Self.reviewed,
+                head: head, keeping: summary)
+        }
+        #expect(await !submit(on: Self.reviewedHead))
+        await connection.push(head: "9d52a1cf3388")
+        await host.refreshSummary(Self.reviewed)
+        #expect(await !submit(on: "9d52a1cf3388"))
+        #expect(await connection.acted.count == 1)
+        #expect(await submit(on: "9d52a1cf3388"))
+        #expect(await connection.acted.count == 2)
+    }
+
     @Test func textTypedAfterTheSentOneStaysWhenTheEarlierOneTurnsOutSent() async throws {
         let connection = FixtureConnection(answers: [.answerAndReadLost])
         let host = try await writer(connection)

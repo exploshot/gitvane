@@ -91,10 +91,11 @@ extension [CompanionReviewComment] {
 extension CompanionAction {
     func isSameRequest(as other: CompanionAction) -> Bool {
         guard
-            case .review(let repository, let number, _, .submit(let verdict, let body, _)) = self,
-            case .review(let asked, let askedNumber, _, .submit(let askedVerdict, let askedBody, _)) = other
+            case .review(let repository, let number, let head, .submit(let verdict, let body, _)) = self,
+            case .review(let asked, let askedNumber, let askedHead, .submit(let askedVerdict, let askedBody, _)) =
+                other
         else { return self == other }
-        return repository == asked && number == askedNumber && verdict == askedVerdict
-            && body == askedBody
+        return repository == asked && number == askedNumber && head == askedHead
+            && verdict == askedVerdict && body == askedBody
     }
 }

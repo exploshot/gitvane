@@ -173,7 +173,10 @@ impl AgentsView {
                 copy::AGENT_ACCESS_GROUP,
             ),
             work,
-            |view, (), cx| view.retry_pending_start(cx),
+            move |view, (), cx| {
+                view.runs.set_repository_choice(Some(choice));
+                view.retry_pending_start(cx);
+            },
             cx,
         );
     }
@@ -229,11 +232,11 @@ impl AgentsView {
                 if let Some(draft) = self.task.as_mut() {
                     draft.set_pending(true);
                 }
-                self.perform_submit(path, submission, false, cx);
+                self.continue_submit(path, submission, cx);
             }
             Some(PendingAgentStart::Rerun { run_id, .. }) => {
                 self.rerun_pending = true;
-                self.perform_rerun(run_id, false, cx);
+                self.perform_rerun(run_id, cx);
             }
             Some(PendingAgentStart::Inspect { .. }) | None => {}
         }

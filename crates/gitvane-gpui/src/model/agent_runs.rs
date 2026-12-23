@@ -236,6 +236,7 @@ pub fn failure_line(failure: &RunFailure) -> String {
         RunFailure::SubscriptionRefreshFailed => copy::AGENT_RUN_FAILURE_SIGN_IN_EXPIRED,
         RunFailure::ModelAccountRefused { refusal } => return refusal.to_string(),
         RunFailure::ModelRejected => copy::AGENT_RUN_FAILURE_MODEL_REJECTED,
+        RunFailure::KeyAccountAnswerRequired => copy::AGENT_RUN_FAILURE_KEY_ACCOUNT_ANSWER_REQUIRED,
         RunFailure::ToolDenied | RunFailure::ToolStaleGrant => copy::AGENT_RUN_FAILURE_TOOL_DENIED,
         RunFailure::ToolTimedOut | RunFailure::ToolCancelled | RunFailure::ToolLimitExceeded => {
             copy::AGENT_RUN_FAILURE_TOOL_STOPPED
@@ -696,6 +697,10 @@ impl AgentRunsModel {
     pub fn set_repository_choice(&mut self, choice: Option<RepositoryAgentChoice>) {
         self.repository_choice = choice;
         self.repository_choice_loaded = true;
+    }
+
+    pub fn repository_choice_known(&self) -> bool {
+        self.repository_choice_loaded && self.repository_choice.is_some()
     }
 
     pub fn repository_choice_unset(&self, state: RunState) -> bool {

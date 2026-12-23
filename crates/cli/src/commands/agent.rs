@@ -1090,20 +1090,36 @@ fn step_line(step: &AgentRunStep) -> String {
 struct AgentRunListRow<'a> {
     #[serde(flatten)]
     run: &'a AgentRun,
+    #[serde(skip_serializing_if = "Option::is_none")]
     waiting: Option<&'static str>,
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AgentRunListPayload<'a> {
     rows: Vec<AgentRunListRow<'a>>,
     next_cursor: Option<&'a str>,
+}
+
+fn list_payload(
+    page: &AgentRunPage,
+    repository_choice: Option<RepositoryAgentChoice>,
+) -> AgentRunListPayload<'_> {
+    AgentRunListPayload {
+        rows: page
+            .rows()
+            .iter()
+            .map(|run| AgentRunListRow { run, waiting: waiting_reason(run, repository_choice) })
+            .collect(),
+        next_cursor: page.next_cursor(),
+    }
 }
 
 fn list_output(
     page: AgentRunPage,
     repository_choice: Option<RepositoryAgentChoice>,
 ) -> Result<Output, Failure> {
-    let page = bounded_run_page(page)?;
+    let page = bounded_run_page(page, repository_choice)?;
     let text = page
         .rows()
         .iter()
@@ -1111,14 +1127,7 @@ fn list_output(
         .map(|run| run_line(run, repository_choice))
         .collect::<Vec<_>>()
         .join("\n");
-    let payload = AgentRunListPayload {
-        rows: page
-            .rows()
-            .iter()
-            .map(|run| AgentRunListRow { run, waiting: waiting_reason(run, repository_choice) })
-            .collect(),
-        next_cursor: page.next_cursor(),
-    };
+    let payload = list_payload(&page, repository_choice);
     bounded_output(LIST_COMMAND, &payload, paged_text(text, page.next_cursor()))
 }
 
@@ -1680,11 +1689,15 @@ fn session_output(session: &SessionDescription) -> Result<Output, Failure> {
     bounded_output(SESSION_COMMAND, session, text)
 }
 
-fn bounded_run_page(page: AgentRunPage) -> Result<AgentRunPage, Failure> {
+fn bounded_run_page(
+    page: AgentRunPage,
+    repository_choice: Option<RepositoryAgentChoice>,
+) -> Result<AgentRunPage, Failure> {
     let (mut rows, mut next_cursor) = page.into_parts();
     loop {
         let page = AgentRunPage::new(rows, next_cursor)?;
-        if serialized_result_size(&page)? <= MAX_JSON_RESULT_BYTES {
+        if serialized_result_size(&list_payload(&page, repository_choice))? <= MAX_JSON_RESULT_BYTES
+        {
             return Ok(page);
         }
         let (mut current, _) = page.into_parts();

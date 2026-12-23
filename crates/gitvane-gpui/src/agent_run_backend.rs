@@ -39,6 +39,7 @@ use workspace_runtime::agent_environment::{
     environment_host_approval, environment_status, environment_target, prune_environment,
     rebuild_environment,
 };
+use workspace_runtime::agent_run_accounts::account_usable;
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::app_data::app_data_dir;
@@ -160,6 +161,7 @@ impl AgentRunBackend {
                     account.enabled
                         && account.paid_by_key()
                         && account.key_account_use == KeyAccountUse::Unasked
+                        && account_usable(account)
                 })
                 .map(|account| account.id.clone())
                 .collect();

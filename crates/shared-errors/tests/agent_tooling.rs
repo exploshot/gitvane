@@ -3,7 +3,7 @@ use shared_errors::{
     AgentStreamTransition, AgentToolingRejection, CLI_EVENT_DIGEST_BYTES, CliEventDigest, Error,
 };
 
-const EXPECTED_TOOLING_REJECTIONS: usize = 21;
+const EXPECTED_TOOLING_REJECTIONS: usize = 22;
 const SENSITIVE_VALUES: [&str; 3] = ["token=secret", "cli-event-secret", "mcp-payload-secret"];
 
 #[test]
@@ -30,6 +30,7 @@ fn agent_tooling_errors_expose_no_token_cli_event_or_mcp_payload() {
         AgentToolingRejection::HostKeyCredentialInvalid,
         AgentToolingRejection::HostKeyProgramUnsupported,
         AgentToolingRejection::HostKeyConfigurationRejected,
+        AgentToolingRejection::KeyAccountAnswerRequired,
     ];
     assert_eq!(reasons.len(), EXPECTED_TOOLING_REJECTIONS);
     assert!(!SENSITIVE_VALUES.is_empty());

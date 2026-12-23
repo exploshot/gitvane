@@ -112,9 +112,8 @@ enum PreviewHost {
         case "diff":
             app.tab = .reviews
             let review = ReviewReference(repository: "a", number: 412)
-            let paths = FixtureWorld.filePaths
             let file = ReviewFileReference(
-                review: review, head: "8c41f0be2277", paths: paths, path: paths[0])
+                review: review, head: "8c41f0be2277", files: FixtureWorld.listedFiles, index: 0)
             app.paths[.reviews] = [.review(review), .file(file)]
         case "approval": app.paths[.overview] = [.approval(world.approvals[1])]
         case "stale":

@@ -16,7 +16,7 @@ use crate::text_safety::bounded_line;
 use crate::{DiffFileStatus, PrReviewDecision};
 
 pub const COMPANION_ALPN: &[u8] = b"gitvane/rpc/0";
-pub const MAX_COMPANION_REQUEST_BYTES: usize = 4 * 1024;
+pub const MAX_COMPANION_REQUEST_BYTES: usize = 16 * 1024;
 pub const MAX_COMPANION_REPLY_BYTES: usize = 512 * 1024;
 pub const COMPANION_FRAME_LENGTH_BYTES: usize = size_of::<u32>();
 pub const COMPANION_CLOSE_REFUSED: u32 = 1;
@@ -95,6 +95,13 @@ pub struct CompanionDeviceInfo {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum AddressKind {
+    Vpn,
+    PrivateNetwork,
+    Other,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum AddressReach {
     Vpn,
     PrivateV4,
@@ -102,8 +109,17 @@ enum AddressReach {
     Public,
 }
 
+impl AddressReach {
+    fn kind(self) -> AddressKind {
+        match self {
+            Self::Vpn => AddressKind::Vpn,
+            Self::PrivateV4 | Self::UniqueLocalV6 => AddressKind::PrivateNetwork,
+            Self::Public => AddressKind::Other,
+        }
+    }
+}
+
 fn address_reach(address: IpAddr) -> Option<AddressReach> {
-    let address = address.to_canonical();
     if address.is_loopback() || address.is_unspecified() {
         return None;
     }
@@ -139,19 +155,33 @@ fn v6_reach(address: Ipv6Addr) -> Option<AddressReach> {
     }
 }
 
-pub fn bounded_host_addresses(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
-    let mut reachable = addresses
+fn ranked_addresses(addresses: Vec<SocketAddr>) -> Vec<(AddressReach, SocketAddr)> {
+    let mut seen = BTreeSet::new();
+    let mut ranked = addresses
         .into_iter()
+        .map(|address| SocketAddr::new(address.ip().to_canonical(), address.port()))
+        .filter(|address| seen.insert(*address))
         .filter_map(|address| address_reach(address.ip()).map(|reach| (reach, address)))
         .collect::<Vec<_>>();
-    reachable.sort_by_key(|(reach, _)| *reach);
-    reachable.into_iter().map(|(_, address)| address).take(MAX_DEVICE_ADDRESSES).collect()
+    ranked.sort_by_key(|(reach, _)| *reach);
+    ranked
+}
+
+pub fn bounded_host_addresses(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let ranked = ranked_addresses(addresses).into_iter().map(|(_, address)| address);
+    ranked.take(MAX_DEVICE_ADDRESSES).collect()
 }
 
 pub fn pairing_addresses(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
-    let mut addresses = bounded_host_addresses(addresses);
-    addresses.truncate(MAX_PAIRING_ADDRESSES);
-    addresses
+    let mut kinds = BTreeSet::new();
+    let (mut picked, others): (Vec<_>, Vec<_>) = ranked_addresses(addresses)
+        .into_iter()
+        .enumerate()
+        .partition(|(_, (reach, _))| kinds.insert(reach.kind()));
+    picked.extend(others);
+    picked.truncate(MAX_PAIRING_ADDRESSES);
+    picked.sort_by_key(|(rank, _)| *rank);
+    picked.into_iter().map(|(_, (_, address))| address).collect()
 }
 
 #[derive(Deserialize)]
@@ -211,7 +241,7 @@ pub enum CompanionRequest {
     Runs { repository: String },
     Reviews { repository: String },
     ReviewSummary { repository: String, number: u64 },
-    ReviewFile { repository: String, number: u64, head: String, path: String, from: u64 },
+    ReviewFile { repository: String, number: u64, head: String, file: String, from: u64 },
     Approvals,
     PendingToolCalls,
     Device,
@@ -456,6 +486,8 @@ pub struct CompanionReviewSummary {
     pub comments: Vec<CompanionReviewComment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default)]
+    pub files_loading: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -510,6 +542,8 @@ pub struct CompanionFileComment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompanionReviewFile {
+    #[serde(default)]
+    pub key: String,
     pub path: String,
     pub kind: DiffFileStatus,
     pub additions: Option<u64>,

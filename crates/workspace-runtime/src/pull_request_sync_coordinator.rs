@@ -10,16 +10,21 @@ use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, SnapshotResour
 use tokio::runtime::Handle;
 use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
+use tokio::time::Instant;
 
 use crate::blocking::run_blocking;
 use crate::pull_request_snapshot::{
-    DeltaSource, SnapshotFuture, SnapshotPriority, sync_pull_request_snapshot_reporting,
+    DeltaSource, SnapshotFuture, SnapshotPriority, files_complete,
+    sync_pull_request_snapshot_reporting,
 };
 
 const EVENT_CAPACITY: usize = 256;
 const EXTERNAL_SNAPSHOT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const LEASE_OPERATION: &str = "pull_request_sync_lease";
 const LEASE_PREFIX: &str = "pr-sync";
+const FILES_RETRY_INITIAL: Duration = Duration::from_secs(30);
+const FILES_RETRY_MAX: Duration = Duration::from_secs(15 * 60);
+const FILES_RETRY_GROWTH: u32 = 2;
 const LIST_NUMBER_INVALID: &str = "provider returned a negative pull request number";
 const COORDINATOR_POISONED: &str = "pull request sync coordinator state is poisoned";
 
@@ -121,7 +126,14 @@ struct RunningSync {
     rerun: bool,
 }
 
+struct FilesRetry {
+    head: String,
+    at: Instant,
+    delay: Duration,
+}
+
 struct CoordinatorState {
+    files_retry: HashMap<PullRequestSnapshotKey, FilesRetry>,
     heap: BinaryHeap<QueuedSync>,
     queued: HashSet<PullRequestSnapshotKey>,
     running: HashMap<PullRequestSnapshotKey, RunningSync>,
@@ -165,6 +177,7 @@ impl PullRequestSyncCoordinator {
             concurrency,
             events: broadcast::channel(EVENT_CAPACITY).0,
             state: Mutex::new(CoordinatorState {
+                files_retry: HashMap::new(),
                 heap: BinaryHeap::new(),
                 queued: HashSet::new(),
                 running: HashMap::new(),
@@ -221,6 +234,9 @@ impl PullRequestSyncCoordinator {
                     if is_stale(&manifest.head_oid, &manifest.resources, observation) =>
                 {
                     self.enqueue(key.clone())
+                }
+                Ok(Some(manifest)) if !files_complete(Some(&manifest), &manifest.head_oid) => {
+                    self.retry_files(key.clone(), manifest.head_oid)
                 }
                 Ok(_) => Ok(false),
                 Err(error) => Err(error),
@@ -374,6 +390,21 @@ impl PullRequestSyncCoordinator {
         Ok(self.enqueue_locked(&mut state, key))
     }
 
+    fn retry_files(&self, key: PullRequestSnapshotKey, head: String) -> Result<bool, Error> {
+        let mut state = self.locked()?;
+        let now = Instant::now();
+        let delay = match state.files_retry.get(&key).filter(|retry| retry.head == head) {
+            Some(retry) if now < retry.at => return Ok(false),
+            Some(retry) => retry.delay.saturating_mul(FILES_RETRY_GROWTH).min(FILES_RETRY_MAX),
+            None => FILES_RETRY_INITIAL,
+        };
+        let queued = self.enqueue_locked(&mut state, key.clone());
+        if queued {
+            state.files_retry.insert(key, FilesRetry { head, at: now + delay, delay });
+        }
+        Ok(queued)
+    }
+
     fn enqueue_locked(&self, state: &mut CoordinatorState, key: PullRequestSnapshotKey) -> bool {
         let priority = if state.visible.as_ref() == Some(&key) {
             SyncPriority::Visible
@@ -447,6 +478,9 @@ impl PullRequestSyncCoordinator {
         let outcome = self.sync(&key).await;
         let current = self.locked().map(|mut state| {
             let owned = state.running.get(&key).is_some_and(|run| run.generation == generation);
+            if owned && outcome.is_ok() {
+                state.files_retry.remove(&key);
+            }
             if owned
                 && let Some(running) = state.running.remove(&key)
                 && running.rerun

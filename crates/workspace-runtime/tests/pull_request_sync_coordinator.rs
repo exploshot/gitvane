@@ -399,6 +399,96 @@ async fn factory_error_emits_failed_and_the_next_queued_key_still_runs() {
     );
 }
 
+struct FilesFail;
+
+struct FilesFailOnce;
+
+impl DeltaSourceFactory for FilesFailOnce {
+    fn source_for(&self, _key: PullRequestSnapshotKey) -> SnapshotFuture<'_, Arc<dyn DeltaSource>> {
+        Box::pin(async { Ok(Arc::new(FilesFail) as Arc<dyn DeltaSource>) })
+    }
+}
+
+impl DeltaSource for FilesFail {
+    fn health(&self) -> SnapshotFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn metadata(
+        &self,
+        head_oid: String,
+        mark: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<SnapshotMetadata>> {
+        Box::pin(async move { CompleteSource.metadata(head_oid, mark).await })
+    }
+
+    fn files_page(
+        &self,
+        _head_oid: String,
+        _base_oid: Option<String>,
+        _mark: Option<SnapshotMark>,
+        _page: Option<String>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderChangedFile>> {
+        unused()
+    }
+
+    fn threads_since(
+        &self,
+        _mark: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>> {
+        unused()
+    }
+
+    fn checks(
+        &self,
+        _head_oid: String,
+        _mark: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderCheck>> {
+        unused()
+    }
+
+    fn commits_since(
+        &self,
+        _from: Option<String>,
+        _head_oid: String,
+        _base_oid: String,
+    ) -> SnapshotFuture<'_, SnapshotDelta<CommitNode>> {
+        unused()
+    }
+}
+
+#[tokio::test]
+async fn a_failed_files_fetch_is_tried_again_with_the_next_list_and_then_waits() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let repository = seed_repository(&store).await;
+    cache_pull_request(&store, &repository, CACHED_NUMBER).await;
+    open_pull_request_snapshot(
+        &store,
+        key(&repository, CACHED_NUMBER),
+        "account".to_owned(),
+        OPENED_AT,
+    )
+    .await
+    .expect("open");
+    let coordinator = PullRequestSyncCoordinator::new(
+        Arc::clone(&store),
+        Arc::new(FilesFailOnce),
+        Arc::new(OpenBudget),
+        Arc::new(NoopEnforcer),
+        tokio::runtime::Handle::current(),
+        NonZeroUsize::new(1).expect("concurrency"),
+    );
+    let mut events = coordinator.subscribe();
+    let listed = [observation(CACHED_NUMBER)];
+
+    assert_eq!(coordinator.on_list_page(repository.as_str(), &listed).await, 1);
+    assert!(matches!(next_terminal(&mut events).await, SyncEvent::Failed { .. }));
+    assert_eq!(coordinator.on_list_page(repository.as_str(), &listed).await, 1);
+    assert!(matches!(next_terminal(&mut events).await, SyncEvent::Failed { .. }));
+    assert_eq!(coordinator.on_list_page(repository.as_str(), &listed).await, 0);
+}
+
 #[tokio::test]
 async fn list_row_enqueues_a_sync_only_when_updated_at_moved() {
     let directory = tempfile::tempdir().expect("scratch");

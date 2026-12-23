@@ -120,11 +120,7 @@ struct FixtureWorld: Sendable {
     func summary(_ review: CompanionReview) -> CompanionReviewSummary {
         CompanionReviewSummary(
             review: review, head: "8c41f0be2277", fileCount: 41,
-            files: [
-                CompanionReviewFile(path: "crates/git-engine/src/graph_pages.rs", kind: .modified, additions: 182, deletions: 64),
-                CompanionReviewFile(path: "crates/git-engine/src/commit_graph.rs", kind: .modified, additions: 12, deletions: 90),
-                CompanionReviewFile(path: "crates/git-engine/tests/pages.rs", kind: .added, additions: 77, deletions: 0),
-            ],
+            files: Self.listedFiles,
             commentCount: 6,
             comments: [
                 CompanionReviewComment(
@@ -138,7 +134,20 @@ struct FixtureWorld: Sendable {
             description: "Pages of the commit graph are now **shared** instead of copied.\n\n"
                 + "- Readers keep a page alive while they scroll.\n"
                 + "- `graph_pages.rs` hands out `Arc` slices.\n\n"
-                + "> [!NOTE]\n> See the [design notes](https://example.org/design).")
+                + "> [!NOTE]\n> See the [design notes](https://example.org/design).",
+            filesLoading: false)
+    }
+
+    static let listedFiles = [
+        listed(filePaths[0], .modified, additions: 182, deletions: 64),
+        listed(filePaths[1], .modified, additions: 12, deletions: 90),
+        listed(filePaths[2], .added, additions: 77, deletions: 0),
+    ]
+
+    private static func listed(
+        _ path: String, _ kind: FileChange, additions: UInt64, deletions: UInt64
+    ) -> CompanionReviewFile {
+        CompanionReviewFile(key: path, path: path, kind: kind, additions: additions, deletions: deletions)
     }
 
     func file(_ path: String, from: UInt64) -> CompanionFileDiff? {

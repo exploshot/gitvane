@@ -89,14 +89,14 @@ actor FixtureConnection: CompanionConnection {
         return world.summary(review)
     }
 
-    func reviewFile(repository: String, number: UInt64, head: String, path: String, from: UInt64)
+    func reviewFile(repository: String, number: UInt64, head: String, file: String, from: UInt64)
         async throws -> CompanionFileDiff
     {
         if let fileRefusal { throw CompanionError.Refused(code: fileRefusal) }
-        guard let file = world.file(path, from: from) else {
+        guard let diff = world.file(file, from: from) else {
             throw CompanionError.Refused(code: "companion_review_unknown")
         }
-        return file
+        return diff
     }
 
     private func countNetworkChange() {

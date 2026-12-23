@@ -561,6 +561,42 @@ pub async fn stored_files_at_head(
         .await
 }
 
+pub(crate) fn files_complete(manifest: Option<&PullRequestSnapshotManifest>, head_oid: &str) -> bool {
+    manifest.is_some_and(|manifest| {
+        manifest.head_oid == head_oid
+            && manifest.resources.iter().any(|state| {
+                state.resource == SnapshotResource::FilesAndDiff
+                    && is_current(state, head_oid)
+                    && holds_only(state, head_oid)
+            })
+    })
+}
+
+pub async fn complete_files_at_head(
+    store: &store::SqlStore,
+    key: PullRequestSnapshotKey,
+    head_oid: String,
+) -> Result<Option<Vec<ProviderChangedFile>>, Error> {
+    store
+        .read_admitted_pull_request_snapshot_bodies(key, move |manifest| {
+            files_complete(manifest, &head_oid)
+        })
+        .await
+}
+
+pub async fn complete_file_at_head(
+    store: &store::SqlStore,
+    key: PullRequestSnapshotKey,
+    head_oid: String,
+    path: String,
+) -> Result<Option<Option<ProviderChangedFile>>, Error> {
+    store
+        .read_admitted_pull_request_snapshot_body(key, path, move |manifest| {
+            files_complete(manifest, &head_oid)
+        })
+        .await
+}
+
 async fn fetch_files_page(
     store: &store::SqlStore,
     source: &dyn DeltaSource,

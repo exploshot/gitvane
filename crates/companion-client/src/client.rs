@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use iroh::endpoint::{Connection, VarInt};
@@ -107,6 +107,7 @@ struct Link {
     network: watch::Sender<()>,
     running: AtomicBool,
     closed: AtomicBool,
+    open_requests: AtomicUsize,
     driver_started: AtomicBool,
 }
 
@@ -119,6 +120,21 @@ enum HoldOutcome {
     Suspended,
     Lost(Phase),
     Moved,
+}
+
+struct OpenRequest(Arc<Link>);
+
+impl OpenRequest {
+    fn new(link: &Arc<Link>) -> Self {
+        link.open_requests.fetch_add(1, Ordering::AcqRel);
+        Self(Arc::clone(link))
+    }
+}
+
+impl Drop for OpenRequest {
+    fn drop(&mut self) {
+        self.0.open_requests.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 async fn following_network<T>(
@@ -199,12 +215,12 @@ impl Link {
             Ok::<_, Error>(connection)
         })
         .await;
+        if moved {
+            network.mark_changed();
+        }
         match dialed {
             Ok(connection) => Ok((endpoint, connection)),
             Err(error) => {
-                if moved {
-                    network.mark_changed();
-                }
                 endpoint.close().await;
                 Err(DialOutcome::Failed(after_dial_failure(&error)))
             }
@@ -226,6 +242,16 @@ impl Link {
             .await
             .map_err(|_| lost(&self.fingerprint, TransportCause::TimedOut))??;
         accepted(reply)
+    }
+
+    async fn probe(&self, connection: &Connection) -> Result<CompanionReply> {
+        let request = CompanionRequest::Repositories;
+        match self.exchange(connection, &request, PROBE_LIMIT).await {
+            Err(Error::Transport { .. }) if self.open_requests.load(Ordering::Acquire) > 0 => {
+                self.exchange(connection, &request, LOST_AFTER).await
+            }
+            answer => answer,
+        }
     }
 
     async fn learn_device(&self, connection: &Connection) -> Result<()> {
@@ -271,8 +297,7 @@ impl Link {
                 }
                 Ok(()) = network.changed() => {
                     endpoint.network_change().await;
-                    let probe = CompanionRequest::Repositories;
-                    match self.exchange(connection, &probe, PROBE_LIMIT).await {
+                    match self.probe(connection).await {
                         Ok(_) => {}
                         Err(Error::Transport { .. }) => {
                             connection.close(VarInt::from_u32(CLIENT_CLOSE), &[]);
@@ -383,6 +408,7 @@ impl CompanionClient {
             network: watch::Sender::new(()),
             running: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            open_requests: AtomicUsize::new(0),
             driver_started: AtomicBool::new(false),
         });
         Ok(Self {
@@ -552,6 +578,7 @@ impl CompanionClient {
     async fn request(&self, request: CompanionRequest) -> Result<CompanionReply> {
         self.link.ensure_driver();
         let connection = self.live_connection()?;
+        let _open = OpenRequest::new(&self.link);
         self.link.exchange(&connection, &request, REPLY_LIMIT).await
     }
 
@@ -624,10 +651,10 @@ impl CompanionClient {
         repository: String,
         number: u64,
         head: String,
-        path: String,
+        file: String,
         from: u64,
     ) -> Result<CompanionFileDiff> {
-        let request = CompanionRequest::ReviewFile { repository, number, head, path, from };
+        let request = CompanionRequest::ReviewFile { repository, number, head, file, from };
         match self.request(request).await? {
             CompanionReply::ReviewFile { file } => Ok(file),
             _ => self.unexpected(),
@@ -645,6 +672,7 @@ impl CompanionClient {
         self.link.ensure_driver();
         let connection = self.live_connection()?;
         let frame = encode(&CompanionRequest::Act { sequence, action })?;
+        let _open = OpenRequest::new(&self.link);
         let (send, answers) = Answers::open(&connection, &self.link.fingerprint).await?;
         answers.send(send, &frame).await?;
         match tokio::time::timeout(REPLY_LIMIT, answers.one()).await {

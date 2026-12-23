@@ -605,6 +605,7 @@ impl From<CoreFileChange> for FileChange {
 
 #[derive(uniffi::Record)]
 pub struct CompanionReviewFile {
+    pub key: String,
     pub path: String,
     pub kind: FileChange,
     pub additions: Option<u64>,
@@ -614,6 +615,7 @@ pub struct CompanionReviewFile {
 impl From<CoreReviewFile> for CompanionReviewFile {
     fn from(file: CoreReviewFile) -> Self {
         Self {
+            key: file.key,
             path: file.path,
             kind: file.kind.into(),
             additions: file.additions,
@@ -656,6 +658,7 @@ pub struct CompanionReviewSummary {
     pub comment_count: u64,
     pub comments: Vec<CompanionReviewComment>,
     pub description: Option<String>,
+    pub files_loading: bool,
 }
 
 impl From<CoreReviewSummary> for CompanionReviewSummary {
@@ -668,6 +671,7 @@ impl From<CoreReviewSummary> for CompanionReviewSummary {
             comment_count: summary.comment_count as u64,
             comments: summary.comments.into_iter().map(CompanionReviewComment::from).collect(),
             description: summary.description,
+            files_loading: summary.files_loading,
         }
     }
 }
@@ -955,11 +959,11 @@ impl CompanionClient {
         repository: String,
         number: u64,
         head: String,
-        path: String,
+        file: String,
         from: u64,
     ) -> Result<CompanionFileDiff, CompanionError> {
         self.core
-            .review_file(repository, number, head, path, from)
+            .review_file(repository, number, head, file, from)
             .await
             .map(CompanionFileDiff::from)
             .map_err(map_error)

@@ -32,6 +32,42 @@ enum HostText {
         return (String(shown), max(0, text.unicodeScalars.count - passageLimit))
     }
 
+    static func revealed(_ text: String) -> String {
+        let scalars = Array(text.unicodeScalars)
+        var shown = String.UnicodeScalarView()
+        var followsEmoji = false
+        for (index, scalar) in scalars.enumerated() {
+            let joins = joinsEmoji(
+                scalar, previous: index > 0 ? scalars[index - 1] : nil, followsEmoji: followsEmoji,
+                next: index + 1 < scalars.count ? scalars[index + 1] : nil)
+            if !joins, isHidden(scalar) || scalar.properties.isDefaultIgnorableCodePoint {
+                shown.append(contentsOf: "\\u{\(String(scalar.value, radix: 16))}".unicodeScalars)
+            } else {
+                shown.append(scalar)
+            }
+            followsEmoji = isEmojiBase(scalar) || joins
+        }
+        return String(shown)
+    }
+
+    private static func isEmojiBase(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.isEmoji && !scalar.isASCII
+    }
+
+    private static func joinsEmoji(
+        _ scalar: Unicode.Scalar, previous: Unicode.Scalar?, followsEmoji: Bool, next: Unicode.Scalar?
+    ) -> Bool {
+        switch scalar {
+        case "\u{fe0e}", "\u{fe0f}":
+            guard let previous else { return false }
+            return isEmojiBase(previous) || (previous.properties.isEmoji && next == "\u{20e3}")
+        case "\u{200d}":
+            return followsEmoji && next.map(isEmojiBase) == true
+        default:
+            return false
+        }
+    }
+
     static func output(_ text: Substring) -> String {
         bounded(withoutTerminalCodes(text), limit: lineLimit) { $0 == "\t" }
     }

@@ -84,15 +84,20 @@ struct ReviewView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task(id: host.isConnected) { await load() }
+        .task(id: FilesWait(isWaiting: shown?.filesLoading == true, isConnected: host.isConnected)) {
+            await waitForFiles()
+        }
         .toolbarVisibility(.hidden, for: .tabBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let shown, shown.review.state == .open {
                 ActionBar {
                     WideButton(title: .requestChanges, role: .dangerous) {
-                        decision = ReviewDraft(approve: false, head: shown.head)
+                        decision = ReviewDraft(approve: false, summary: shown)
                     }
-                    WideButton(title: .approve, role: .primary, isBusy: host.isActing) {
-                        decision = ReviewDraft(approve: true, head: shown.head)
+                    if !shown.filesLoading, latest?.filesLoading != true {
+                        WideButton(title: .approve, role: .primary, isBusy: host.isActing) {
+                            decision = ReviewDraft(approve: true, summary: shown)
+                        }
                     }
                 }
                 .disabled(!host.isConnected || !isCurrent || host.isActing)
@@ -100,6 +105,24 @@ struct ReviewView: View {
         }
         .sheet(item: $decision) { draft in
             ReviewDecisionView(host: host, reference: reference, draft: draft)
+        }
+    }
+
+    private struct FilesWait: Equatable {
+        let isWaiting: Bool
+        let isConnected: Bool
+    }
+
+    private static let firstPause = Duration.seconds(3)
+    private static let longestPause = Duration.seconds(30)
+
+    private func waitForFiles() async {
+        guard shown?.filesLoading == true else { return }
+        var pause = Self.firstPause
+        while host.isConnected, latest?.filesLoading == true {
+            do { try await Task.sleep(for: pause) } catch { return }
+            await load()
+            pause = min(pause * 2, Self.longestPause)
         }
     }
 
@@ -137,12 +160,26 @@ struct ReviewView: View {
         .surfaceRow()
     }
 
+    @ViewBuilder
     private func files(_ summary: CompanionReviewSummary) -> some View {
+        if summary.filesLoading {
+            Section {
+                Label { Text(.filesLoading) } icon: { Image(systemName: "hourglass") }
+                    .font(.callout)
+                    .foregroundStyle(Palette.muted)
+            }
+            .surfaceRow()
+        } else {
+            fileList(summary)
+        }
+    }
+
+    private func fileList(_ summary: CompanionReviewSummary) -> some View {
         Section {
-            ForEach(summary.files, id: \.path) { file in
-                NavigationLink(value: Destination.file(destination(of: file, in: summary))) {
+            ForEach(Array(summary.files.enumerated()), id: \.offset) { index, file in
+                NavigationLink(value: Destination.file(destination(of: index, in: summary))) {
                     VStack(alignment: .leading, spacing: Spacing.hairline) {
-                        HostLine(file.path).font(.footnote.monospaced())
+                        Text(verbatim: HostText.revealed(file.path)).font(.footnote.monospaced())
                         HStack(spacing: Spacing.medium) {
                             Text(file.kind.label).foregroundStyle(Palette.muted)
                             LineCounts(additions: file.additions, deletions: file.deletions)
@@ -162,11 +199,8 @@ struct ReviewView: View {
         .surfaceRow()
     }
 
-    private func destination(
-        of file: CompanionReviewFile, in summary: CompanionReviewSummary
-    ) -> ReviewFileReference {
-        ReviewFileReference(
-            review: reference, head: summary.head, paths: summary.files.map(\.path), path: file.path)
+    private func destination(of index: Int, in summary: CompanionReviewSummary) -> ReviewFileReference {
+        ReviewFileReference(review: reference, head: summary.head, files: summary.files, index: index)
     }
 
     private func comments(_ summary: CompanionReviewSummary) -> some View {
@@ -213,6 +247,15 @@ struct CommentRow: View {
 struct ReviewDraft: Identifiable {
     let approve: Bool
     let head: String
+    let shownFiles: Int
+    let fileCount: Int
+
+    init(approve: Bool, summary: CompanionReviewSummary) {
+        self.approve = approve
+        head = summary.head
+        shownFiles = summary.files.count
+        fileCount = Int(clamping: summary.fileCount)
+    }
 
     var id: Bool { approve }
 }
@@ -229,6 +272,14 @@ private struct ReviewDecisionView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if draft.approve, draft.shownFiles < draft.fileCount {
+                    Section {
+                        Label { Text(.filesShortened(draft.shownFiles, draft.fileCount)) } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warning)
+                        }
+                    }
+                    .surfaceRow()
+                }
                 Section {
                     TextField(text: $text, axis: .vertical) {
                         Text(draft.approve ? .reviewCommentOptional : .reviewCommentNeeded)

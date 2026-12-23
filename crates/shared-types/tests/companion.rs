@@ -5,9 +5,20 @@ use shared_types::companion::{
     CompanionCapability, CompanionReply, CompanionReviewSummary, MAX_DEVICE_ADDRESSES,
     MAX_PAIRING_ADDRESSES, bounded_host_addresses, pairing_addresses,
 };
+use shared_types::text_safety::revealed;
 
 fn addresses(list: &[&str]) -> Vec<SocketAddr> {
     list.iter().map(|address| address.parse().unwrap()).collect()
+}
+
+#[test]
+fn hidden_characters_are_shown_and_emoji_stay_whole() {
+    let shown = |text: &str| revealed(text, 200, |_| false).0;
+    let emoji = "\u{2764}\u{fe0f} \u{1f469}\u{200d}\u{1f4bb} \u{1f3f3}\u{fe0f}\u{200d}\u{1f308} 1\u{fe0f}\u{20e3}";
+    assert_eq!(shown(emoji), emoji);
+    assert_eq!(shown("a\u{fe0f}b\u{34f}c"), "a\\u{fe0f}b\\u{34f}c");
+    assert_eq!(shown("x\u{200d}y 1\u{fe0f}"), "x\\u{200d}y 1\\u{fe0f}");
+    assert_eq!(shown("\u{2764}\u{fe0f}\u{fe0f}"), "\u{2764}\u{fe0f}\\u{fe0f}");
 }
 
 #[test]
@@ -36,7 +47,27 @@ fn only_addresses_of_use_are_sent_and_the_most_useful_come_first() {
         "100.128.0.1:1",
     ]);
     assert_eq!(bounded_host_addresses(found.clone()), ordered);
-    assert_eq!(pairing_addresses(found), ordered[..MAX_PAIRING_ADDRESSES]);
+    let code = addresses(&[
+        "100.101.102.103:1",
+        "[fd7a:115c:a1e0::5]:1",
+        "192.0.2.117:1",
+        "203.0.113.7:1",
+    ]);
+    assert_eq!(pairing_addresses(found), code);
+
+    let crowded = addresses(&[
+        "100.64.0.1:1",
+        "100.64.0.2:1",
+        "100.64.0.3:1",
+        "100.64.0.4:1",
+        "192.168.1.2:1",
+        "[::ffff:192.168.1.2]:1",
+        "203.0.113.7:1",
+    ]);
+    let one_of_each =
+        addresses(&["100.64.0.1:1", "100.64.0.2:1", "192.168.1.2:1", "203.0.113.7:1"]);
+    assert_eq!(pairing_addresses(crowded), one_of_each);
+    assert_eq!(one_of_each.len(), MAX_PAIRING_ADDRESSES);
 
     let many = (1..=20).map(|host| SocketAddr::from(([10, 0, 0, host], 1))).collect();
     assert_eq!(bounded_host_addresses(many).len(), MAX_DEVICE_ADDRESSES);
@@ -73,4 +104,5 @@ fn a_summary_without_a_description_is_still_read() {
         "commentCount":0,"comments":[]}"#;
     let summary: CompanionReviewSummary = serde_json::from_str(older).unwrap();
     assert_eq!(summary.description, None);
+    assert!(!summary.files_loading);
 }

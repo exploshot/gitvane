@@ -1,5 +1,4 @@
 import Foundation
-import Network
 import Observation
 import SwiftUI
 
@@ -51,7 +50,7 @@ final class HostModel {
     @ObservationIgnored private let owner: any OwnerCheck
     @ObservationIgnored private let sequences: SequenceBook
     @ObservationIgnored private let files: SnapshotFiles
-    @ObservationIgnored private let network = NWPathMonitor()
+    @ObservationIgnored private let network: any NetworkWatch
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     @ObservationIgnored private var hasStopped = false
     private var link: Reachability
@@ -59,15 +58,20 @@ final class HostModel {
     private var isSettling = false
     @ObservationIgnored private let lossGrace: Duration
     @ObservationIgnored private var grace: Task<Void, Never>?
+    @ObservationIgnored private var lostSince: ContinuousClock.Instant?
+    @ObservationIgnored private var offlineSince: ContinuousClock.Instant?
     @ObservationIgnored private var networkShape: NetworkShape?
 
     static let lossGrace = Duration.seconds(10)
+    private static let longestGrace = 2
     private static let parallelReads = 4
 
     init(
         _ computer: Computer, connection: any CompanionConnection, owner: any OwnerCheck,
-        sequences: SequenceBook, files: SnapshotFiles, lossGrace: Duration = HostModel.lossGrace
+        sequences: SequenceBook, files: SnapshotFiles, lossGrace: Duration = HostModel.lossGrace,
+        network: any NetworkWatch = PathWatch()
     ) {
+        self.network = network
         self.lossGrace = lossGrace
         self.computer = computer
         self.connection = connection
@@ -103,11 +107,7 @@ final class HostModel {
 
     func start() {
         let connection = connection
-        network.pathUpdateHandler = { [weak self] path in
-            let shape = NetworkShape(path)
-            MainActor.assumeIsolated { self?.observe(shape) }
-        }
-        network.start(queue: .main)
+        network.start { [weak self] shape in self?.observe(shape) }
         startGrace()
         connection.start()
         Task { [weak self] in
@@ -122,26 +122,42 @@ final class HostModel {
         }
     }
 
-    func observe(_ shape: NetworkShape) {
+    private func observe(_ shape: NetworkShape) {
         guard shape != networkShape else { return }
         let changed = networkShape != nil
         networkShape = shape
         phoneHasNetwork = shape.isUsable
+        noteOffline(!shape.isUsable)
         guard changed else { return }
         if !isConnected, shape.isUsable, grace != nil { startGrace() }
         connection.networkChanged()
     }
 
+    private func noteOffline(_ isOffline: Bool) {
+        let now = ContinuousClock.now
+        if isOffline {
+            offlineSince = offlineSince ?? now
+            return
+        }
+        if let offlineSince, now - offlineSince > lossGrace { lostSince = nil }
+        offlineSince = nil
+    }
+
     func resume() {
+        lostSince = nil
         if !isConnected { startGrace() }
         connection.resume()
     }
 
     private func startGrace() {
         grace?.cancel()
-        isSettling = true
-        grace = Task { [weak self, lossGrace] in
-            do { try await Task.sleep(for: lossGrace) } catch { return }
+        let now = ContinuousClock.now
+        let since = lostSince ?? now
+        lostSince = since
+        let end = min(now + lossGrace, since + lossGrace * Self.longestGrace)
+        isSettling = end > now
+        grace = Task { [weak self] in
+            do { try await Task.sleep(until: end, clock: .continuous) } catch { return }
             self?.isSettling = false
         }
     }
@@ -149,6 +165,7 @@ final class HostModel {
     private func endGrace() {
         grace?.cancel()
         grace = nil
+        lostSince = nil
         isSettling = false
     }
 
@@ -309,8 +326,8 @@ final class HostModel {
         case .cancelRun(let run, let revision), .triggerAgentStep(let run, let revision, _):
             snapshot.run(run)?.revision == revision
         case .submitReviewDecision(let decision):
-            summaries[ReviewReference(repository: decision.repository, number: decision.number)]?.head
-                == decision.head
+            summaries[ReviewReference(repository: decision.repository, number: decision.number)]
+                .map { $0.head == decision.head && !(decision.approve && $0.filesLoading) } ?? false
         case .decideToolCall(let call, let arguments, _):
             toolCalls.contains { $0.callId == call && $0.argumentSha256 == arguments }
         }

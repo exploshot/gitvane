@@ -171,6 +171,8 @@ mod source_open_split;
 mod space_dialog;
 #[path = "../stack_agent_gating.rs"]
 mod stack_agent_gating;
+#[path = "../stack_order.rs"]
+mod stack_order;
 #[path = "../stack_panel.rs"]
 mod stack_panel;
 #[path = "../stash_preview.rs"]

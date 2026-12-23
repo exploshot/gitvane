@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use gitvane_core::remote_stacks::{RemoteStack, RemoteStackGap};
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
-use gitvane_core::stack_plan::owned_branches;
+use gitvane_core::stack_plan::{owned_branches, stack_order};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::check_outcome::CheckOutcome;
 use shared_types::{
@@ -20,7 +20,7 @@ use shared_types::{
     StackSubmissionRemoteTip, StackSyntheticAnchorVerdict,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use workspace_runtime::graph_rows::{RailStyle, RowRail};
+use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -1306,7 +1306,7 @@ fn checkout_action(summary: Option<&StackBranchSummary>, index: usize) -> Option
 
 fn visible_order(stack: &Stack, collapsed: &[String]) -> Vec<usize> {
     let (nodes, edges, kept) = pruned(stack, &hidden_branches(stack, collapsed));
-    stack_rails(&nodes, &edges, None).into_iter().map(|(index, _)| kept[index]).collect()
+    stack_order(&nodes, &edges).into_iter().map(|index| kept[index]).collect()
 }
 
 fn node_index(stack: &Stack, branch: &str) -> Option<usize> {
@@ -1314,7 +1314,7 @@ fn node_index(stack: &Stack, branch: &str) -> Option<usize> {
 }
 
 fn walk_order(stack: &Stack) -> Vec<usize> {
-    stack_rails(&stack.nodes, &stack.edges, None).into_iter().map(|(index, _)| index).collect()
+    stack_order(&stack.nodes, &stack.edges)
 }
 
 fn tally(chips: impl Iterator<Item = StackChip>) -> Vec<StackChip> {
@@ -2629,7 +2629,7 @@ impl StackModel {
             sections.menu_open = self.menu_open;
             sections.out_of_sync = out_of_sync(data);
             sections.title = Some(self.title(selected, now));
-            sections.table = self.table_rows(
+            let (table, trunk_rail) = self.table_rows(
                 data,
                 selected,
                 &self.collapsed,
@@ -2637,14 +2637,9 @@ impl StackModel {
                 pull_requests_linked,
                 trunk,
             );
-            sections.overview = overview_groups(&self.table_rows(
-                data,
-                selected,
-                &[],
-                pull_requests,
-                pull_requests_linked,
-                trunk,
-            ));
+            sections.overview = overview_groups(
+                &self.table_rows(data, selected, &[], pull_requests, pull_requests_linked, trunk).0,
+            );
             sections.inspector = self.inspector(data, selected);
             sections.branches = self.branch_entries(data, selected, trunk);
             sections.can_preview = !selected.nodes.is_empty();
@@ -2655,13 +2650,13 @@ impl StackModel {
             }
             sections.trunk = Some(StackTrunkRow {
                 branch: selected.trunk_branch.clone(),
-                rail: DisplayRail::new(
-                    RowRail { style: RailStyle::Committed, node_lane: 0, segments: Vec::new() },
-                    sections.table.len(),
-                    std::rc::Rc::default(),
-                )
-                .with_node_color(crate::theme::branch_color_index(&selected.trunk_branch, trunk)),
+                rail: DisplayRail::new(trunk_rail, table.len(), std::rc::Rc::default())
+                    .with_node_color(crate::theme::branch_color_index(
+                        &selected.trunk_branch,
+                        trunk,
+                    )),
             });
+            sections.table = table;
         }
         if let (Some(preview), Some(stack)) = (&self.preview, &data.selected) {
             let scoped = scoped_preview(preview, stack);
@@ -2681,7 +2676,7 @@ impl StackModel {
 
     fn title(&self, selected: &Stack, now: i64) -> StackTitle {
         let root = walk_order(selected)
-            .first()
+            .last()
             .and_then(|index| fork_point(selected, &selected.nodes[*index].branch_name));
         StackTitle {
             name: stack_label(selected),
@@ -2706,7 +2701,7 @@ impl StackModel {
         pull_requests: &[PullRequestRowView],
         pull_requests_linked: bool,
         trunk: Option<&str>,
-    ) -> Vec<StackTableRow> {
+    ) -> (Vec<StackTableRow>, RowRail) {
         let focused = self.focused_index(selected);
         let paused: Vec<&str> = data
             .operations
@@ -2718,7 +2713,9 @@ impl StackModel {
         let children = primary_children(selected);
         let hidden = hidden_branches(selected, collapsed);
         let (nodes, edges, kept) = pruned(selected, &hidden);
-        stack_rails(&nodes, &edges, trunk)
+        let (rails, trunk_rail) = stack_rails(&nodes, &edges, trunk);
+        let total = rails.len();
+        let table = rails
             .into_iter()
             .enumerate()
             .map(|(position, (visible_index, rail))| {
@@ -2729,7 +2726,7 @@ impl StackModel {
                 let summary = node_summary(data, &node.branch_name);
                 let linked = linked_pull_request(node, pull_requests);
                 StackTableRow {
-                    number: (position + 1).to_string(),
+                    number: (total - position).to_string(),
                     rail,
                     title: layer_title(node, summary),
                     branch: node.branch_name.clone(),
@@ -2748,14 +2745,15 @@ impl StackModel {
                     focused: focused == Some(index),
                     paused: paused.contains(&node.branch_name.as_str()),
                     select: StackAction::SelectBranch(index),
-                    fold: (below > 0).then(|| StackFold {
+                    fold: (child_count(selected, &node.branch_name) > 1).then(|| StackFold {
                         collapsed: self.collapsed.contains(&node.branch_name),
                         toggle: StackAction::ToggleLane(index),
                         hidden: copy::stack_folded(below),
                     }),
                 }
             })
-            .collect()
+            .collect();
+        (table, trunk_rail)
     }
 
     fn inspector(&self, data: &StackPanelData, selected: &Stack) -> Option<StackInspector> {
@@ -2863,6 +2861,7 @@ impl StackModel {
     ) -> Vec<StackBranchRow> {
         let focused = self.focused_index(selected);
         stack_rails(&selected.nodes, &selected.edges, trunk)
+            .0
             .into_iter()
             .map(|(index, rail)| {
                 let node = &selected.nodes[index];

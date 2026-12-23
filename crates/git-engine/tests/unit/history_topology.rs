@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn damaged_commit_graph_files_are_left_out() {
-    let (directory, repo) = test_support::repository();
+    let (_directory, repo) = test_support::repository();
     assert!(CommitGraphFile::open(&repo).unwrap().is_none());
     let info = repo.path().join(INFO_DIRECTORY);
     std::fs::create_dir_all(&info).unwrap();

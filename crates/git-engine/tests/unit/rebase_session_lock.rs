@@ -94,7 +94,7 @@ fn sequencer_publication_refuses_an_existing_destination() {
 #[cfg(unix)]
 #[test]
 fn closing_one_descriptor_keeps_a_duplicated_file_lock_owned() {
-    let (directory, repository) = test_support::repository();
+    let (_directory, repository) = test_support::repository();
     let first = open(&repository);
     first.try_lock().unwrap();
     let duplicate = first.try_clone().unwrap();

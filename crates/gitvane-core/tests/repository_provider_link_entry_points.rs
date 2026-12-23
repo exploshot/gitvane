@@ -213,7 +213,7 @@ async fn local_id_resolution_validates_the_stored_repository_worktree() {
 
 #[test]
 fn invalid_remote_reference_is_a_typed_unavailable_snapshot() {
-    let (directory, repository) = test_support::repository();
+    let (_directory, repository) = test_support::repository();
 
     let snapshot =
         snapshot_remote_branch_review_at(repository.path(), INVALID_REMOTE_REF.to_string())

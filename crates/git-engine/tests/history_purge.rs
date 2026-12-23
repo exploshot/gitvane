@@ -1,6 +1,6 @@
 use std::{cell::Cell, fs, os::unix::fs::symlink, path::Path, process::Command};
 
-use git2::{ObjectType, Repository};
+use git2::ObjectType;
 
 use git_engine::history_purge::{
     finalize_history_purge, list_history_purges, purge_history, purge_history_with_checkpoint,

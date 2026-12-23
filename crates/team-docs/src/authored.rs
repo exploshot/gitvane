@@ -79,10 +79,9 @@ pub(crate) fn verify_records<T: Record>(records: &Records) -> Result<()> {
     for key in keys {
         let [author, revision, ..] = split::<AUTHORED_PARTS>(key)?;
         let stated = parse::<T>(key)?;
-        require(
-            DeviceId::from_hex(author)?.to_hex() == author,
-            TeamDocumentRejection::invalid_identifier(author),
-        )?;
+        if DeviceId::from_hex(author)?.to_hex() != author {
+            return Err(rejected(TeamDocumentRejection::invalid_identifier(author)));
+        }
         require(
             position_text(stated.revision) == revision && stated.revision <= records.operations(),
             TeamDocumentRejection::MalformedRecord,

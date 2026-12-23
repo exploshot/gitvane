@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -39,6 +40,7 @@ pub struct ForgeCloneView {
     folder: String,
     scroll: ScrollHandle,
     debounce: Option<Task<()>>,
+    reported_paths: BTreeSet<String>,
 }
 
 tracked_view!(ForgeCloneView);
@@ -63,6 +65,7 @@ impl ForgeCloneView {
             folder,
             scroll: ScrollHandle::new(),
             debounce: None,
+            reported_paths: BTreeSet::new(),
         };
         view.refresh_accounts(cx);
         view
@@ -102,6 +105,9 @@ impl ForgeCloneView {
                     move |view, outcome, cx| match outcome {
                         Ok(page) => {
                             for failure in &page.unavailable_local_repositories {
+                                if !view.reported_paths.insert(failure.path.clone()) {
+                                    continue;
+                                }
                                 view.messages.update(cx, |messages, cx| {
                                     messages.push_severity(
                                         MessageSeverity::Warning,

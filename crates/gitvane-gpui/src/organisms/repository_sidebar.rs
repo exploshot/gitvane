@@ -262,7 +262,7 @@ fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str, 
         RefSectionKind::Subtrees => Some((
             IconName::Plus,
             copy::ACTION_ADD_SUBTREE,
-            ManagementAction::Open(ManagementTab::Subtrees),
+            ManagementAction::ToggleSubtreeForm,
         )),
         RefSectionKind::RemoteHost
         | RefSectionKind::PullRequests

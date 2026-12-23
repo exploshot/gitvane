@@ -157,7 +157,12 @@ impl RepositoryView {
             }
             ManagementAction::RefreshSubmodules => self.reload(cx),
             ManagementAction::AddSubtree => self.spawn_or_refuse(self.management.add_subtree(), cx),
-            ManagementAction::ToggleSubtreeForm => self.management.toggle_subtree_form(),
+            ManagementAction::ToggleSubtreeForm => {
+                if self.management.tab() != Some(ManagementTab::Subtrees) {
+                    self.management_action(ManagementAction::Open(ManagementTab::Subtrees), cx);
+                }
+                self.management.toggle_subtree_form();
+            }
             ManagementAction::CopySubtreeSplit(index) => self.copy_subtree_oid(index, false, cx),
             ManagementAction::CopySubtreeLastSync(index) => self.copy_subtree_oid(index, true, cx),
             ManagementAction::Confirm => {

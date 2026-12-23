@@ -1360,10 +1360,10 @@ impl RepositoryView {
             }
             PageEffect::Prepended => {
                 self.abandoned_reloads = 0;
-                self.follow_head(cx);
                 let added = self.graph.display_len().saturating_sub(shown_before);
                 let shifted = self.graph_scroll.offset().y - px(row_scroll_offset_px(added));
                 self.graph_scroll.set_offset(gpui::point(px(0.0), shifted));
+                self.follow_head(cx);
             }
             PageEffect::Applied if self.graph.staging() => self.load_page(cx),
             PageEffect::Applied => {

@@ -959,7 +959,13 @@ impl ManagementModel {
             }
             Pending::Prune => !self.leases_confirmed(),
             Pending::BreakLease(index) => self.pending_worktree(index).is_none(),
-            _ => false,
+            Pending::DropStash(_)
+            | Pending::RemoveBranch(_)
+            | Pending::RemoveSelectedBranches
+            | Pending::RemoveSubmodule(_)
+            | Pending::CheckoutSubmoduleCommit(_)
+            | Pending::RemoveRemote(_)
+            | Pending::RebindTeamDocuments => false,
         }
     }
 
@@ -1984,7 +1990,10 @@ fn checkout_fields(checkout: &SubmoduleCheckout) -> Vec<InspectorField> {
             answer_field(copy::SUBMODULE_FIELD_MATCHES_INDEX, *matches_index_pin),
             plain_field(copy::SUBMODULE_FIELD_DIRTY, dirty_line(dirty)),
         ],
-        _ => vec![state],
+        SubmoduleCheckout::Missing
+        | SubmoduleCheckout::NotARepository
+        | SubmoduleCheckout::Refused { .. }
+        | SubmoduleCheckout::Unreadable { .. } => vec![state],
     }
 }
 
@@ -2129,7 +2138,9 @@ fn safe_verdict(verdict: &BranchHygieneVerdict) -> bool {
         BranchHygieneVerdict::Gone { content, unique_content, .. } => {
             unique_content.is_none() && matches!(content, BranchContentVerdict::Landed { .. })
         }
-        _ => false,
+        BranchHygieneVerdict::Fresh
+        | BranchHygieneVerdict::Diverged { .. }
+        | BranchHygieneVerdict::Unclassified { .. } => false,
     }
 }
 

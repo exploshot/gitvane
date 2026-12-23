@@ -1864,7 +1864,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `sed -e "s/@APP_ID@/${APP_ID}/" -e "s/@MINIMUM_SYSTEM_VERSION@/${MACOS_DEPLOYMENT_TARGET}/" -e "s/@REVISION@/${sourceRevision}/" -e "s/@VERSION@/$version/" packaging/macos/Info.plist.template > ${contents}/Info.plist`,
     ]
     let packaged = this.gpuiReleaseOutput(builder, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
-      .withDirectory(GPUI_CLI_DIRECTORY, builder.withExec(['sh', '-ec', cliSchemaFromSource(GPUI_MACOS_OUTPUT)]).directory(GPUI_MACOS_OUTPUT), { include: [CLI_BINARY, STRUCTURAL_HELPER, CLI_SCHEMA_FILE] })
+      .withDirectory(GPUI_CLI_DIRECTORY, builder.withExec(['sh', '-ec', cliSchemaFromSource(GPUI_MACOS_OUTPUT)]).directory(GPUI_MACOS_OUTPUT), { include: [CLI_SCHEMA_FILE] })
     await timedStep(GPUI_BINARY_STEP, () => builder.sync())
     const nativeTarget = await this.nativeMuslTarget()
     for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS) {
@@ -1910,6 +1910,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const assemble = [`install -D -m 0644 packaging/linux/gitvane.desktop ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/applications/gitvane.desktop`, ...icons]
     await timedStep(GPUI_BINARY_STEP, () => builder.sync())
     const bundled = this.gpuiReleaseOutput(builder, GPUI_LINUX_OUTPUT, metadata, sourceRevision, assemble, LINUX_SHARE_DIRECTORY)
+      .withFile(GPUI_PACKAGE, builder.file(`${GPUI_LINUX_OUTPUT}/${GPUI_PACKAGE}`))
     await timedStep(PACKAGE_STEP, () => bundled.sync())
     return bundled
   }
@@ -2004,7 +2005,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withWorkdir(output)
       .withExec(['sh', '-ec', `sha256sum ${GPUI_PACKAGE} > ${GPUI_CHECKSUM_FILE}`])
     return dag.directory()
-      .withFile(GPUI_PACKAGE, installed.file(`${output}/${GPUI_PACKAGE}`))
       .withFile(GPUI_CHECKSUM_FILE, installed.file(`${output}/${GPUI_CHECKSUM_FILE}`))
       .withDirectory(bundle, installed.directory(`${output}/${bundle}`))
       .withNewFile(GPUI_METADATA_FILE, `${JSON.stringify(metadata, null, 2)}\n`)

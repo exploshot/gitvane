@@ -14,7 +14,7 @@ const SECOND_CHANGED: &[u8] = b"first\nold-a\nmiddle\nnew-b\nlast\n";
 type Operation = fn(&str, &HunkSelection) -> Result<(), Error>;
 
 fn discard_hunk_unit(path: &str, selection: &HunkSelection) -> Result<(), Error> {
-    git_engine::discard_hunk(path, selection).map(|_| ())
+    git_engine::discard_hunk(path, selection, false).map(|_| ())
 }
 
 struct Fixture {
@@ -156,7 +156,7 @@ fn discard_subset_leaves_complement_and_index_untouched() {
     let fixture = Fixture::new(OLD, NEW);
     let index = std::fs::read(fixture.repo.path().join("index")).unwrap();
     let selection = fixture.select(false, &[b"old-a\n", b"new-a\n"]);
-    git_engine::discard_hunk(fixture.path(), &selection).unwrap();
+    git_engine::discard_hunk(fixture.path(), &selection, false).unwrap();
     assert_eq!(fixture.workdir(), SECOND_CHANGED);
     assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index);
 }
@@ -171,7 +171,7 @@ fn byte_round_trip(old: &[u8], new: &[u8], partial: &[u8], discarded: &[u8], cho
     git_engine::unstage_hunk(fixture.path(), &selection).unwrap();
     assert_eq!(fixture.index(), old);
     let selection = fixture.select(false, chosen);
-    git_engine::discard_hunk(fixture.path(), &selection).unwrap();
+    git_engine::discard_hunk(fixture.path(), &selection, false).unwrap();
     assert_eq!(fixture.workdir(), discarded);
     assert_eq!(fixture.index(), old);
 }
@@ -231,7 +231,7 @@ fn adjacent_replacement_discard_preserves_unselected_row_order() {
     let fixture = Fixture::new(ADJACENT_OLD, ADJACENT_NEW);
     let before = std::fs::read(fixture.repo.path().join("index")).unwrap();
     let selection = fixture.select(false, &[b"old20\n", b"edit20\n"]);
-    git_engine::discard_hunk(fixture.path(), &selection).unwrap();
+    git_engine::discard_hunk(fixture.path(), &selection, false).unwrap();
     assert_eq!(fixture.workdir(), ADJACENT_SECOND);
     assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), before);
 }

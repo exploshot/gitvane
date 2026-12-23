@@ -641,8 +641,7 @@ fn collect_seed_tip_views(
         let mut counted = 0usize;
         for reference_result in references {
             let reference = reference_result.map_err(|err| git_err("reference", err))?;
-            let Ok(name) = reference.name() else { continue };
-            if name.starts_with(crate::discard::DISCARD_REF_PREFIX) {
+            if reference.name_bytes().starts_with(crate::discard::DISCARD_REF_PREFIX.as_bytes()) {
                 continue;
             }
             if counted >= reference_limit {
@@ -650,6 +649,8 @@ fn collect_seed_tip_views(
             }
             counted += 1;
             if reference.is_branch() || reference.is_remote() || reference.is_tag() {
+                let name =
+                    reference.name().map_err(|err| git_err(REFERENCE_NAME_OPERATION, err))?;
                 let resolved = reference
                     .resolve()
                     .map_err(|error| git_err(RESOLVE_REFERENCE_TIP_OPERATION, error))?;

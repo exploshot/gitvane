@@ -170,7 +170,8 @@ macro_rules! define_error_codes {
                 match self {
                     Error::Dispatch { source, .. } => source.code(),
                     Error::RemoteCall { code, .. } => code,
-                    Error::PrimaryCleanup { primary, .. } => primary.code(),
+                    Error::PrimaryCleanup { primary, .. }
+                    | Error::DiscardInterrupted { primary, .. } => primary.code(),
                     Error::TeamDocumentRef { reason, .. }
                     | Error::TeamDocumentDevice { reason, .. } => {
                         Error::TeamDocument { reason: *reason }.code()
@@ -183,7 +184,8 @@ macro_rules! define_error_codes {
                 match self {
                     Error::Dispatch { source, .. } => source.class(),
                     Error::RemoteCall { class, .. } => *class,
-                    Error::PrimaryCleanup { primary, .. } => primary.class(),
+                    Error::PrimaryCleanup { primary, .. }
+                    | Error::DiscardInterrupted { primary, .. } => primary.class(),
                     Error::TeamDocumentRef { reason, .. }
                     | Error::TeamDocumentDevice { reason, .. } => {
                         Error::TeamDocument { reason: *reason }.class()

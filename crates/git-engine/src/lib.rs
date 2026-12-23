@@ -35,7 +35,7 @@ mod credentials;
 mod diff;
 mod diff_context;
 mod diff_stats;
-pub mod discard;
+mod discard;
 mod external_filter;
 mod file_inspection;
 mod git_directory_case;
@@ -202,10 +202,7 @@ pub use diff::{
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::{MAX_STATS_PATHS, get_diff_file_stats, get_diff_file_stats_with_checkpoint};
-pub use discard::{
-    DISCARD_MAX_FILE_BYTES, DISCARD_MAX_PATHS, DISCARD_MAX_REPO_BYTES, delete_discard,
-    list_discards, restore_discard,
-};
+pub use discard::{DISCARD_MAX_FILE_BYTES, delete_discard, list_discards, restore_discard};
 pub use file_inspection::{
     file_at_revision, file_blame, file_history, file_history_with_index, list_files,
 };
@@ -366,8 +363,7 @@ pub use stack_submission::{
     verify_submission_preview_is_current_for_creation,
 };
 pub use staging::{
-    discard_hunk, discard_hunk_confirmed, ignore_file, restore_paths, restore_paths_confirmed,
-    stage_file, stage_hunk, unstage_file, unstage_hunk,
+    discard_hunk, ignore_file, restore_paths, stage_file, stage_hunk, unstage_file, unstage_hunk,
 };
 pub use stash::{
     StashShowConfig, apply_stash, drop_stash, list_stashes, pop_stash, save_stash,

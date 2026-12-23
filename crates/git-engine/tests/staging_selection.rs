@@ -189,7 +189,7 @@ impl Fixture {
 type Operation = fn(&str, &HunkSelection) -> Result<(), shared_errors::Error>;
 
 fn discard_hunk_unit(path: &str, selection: &HunkSelection) -> Result<(), shared_errors::Error> {
-    git_engine::discard_hunk(path, selection).map(|_| ())
+    git_engine::discard_hunk(path, selection, false).map(|_| ())
 }
 
 fn round_trip(name: &str, old: &[u8], new: &[u8]) {
@@ -208,7 +208,7 @@ fn round_trip(name: &str, old: &[u8], new: &[u8]) {
     assert_eq!(fixture.unselected(), untouched);
     let selection = fixture.selection(false);
     let index = std::fs::read(fixture.repo.path().join("index")).unwrap();
-    git_engine::discard_hunk(fixture.path(), &selection).unwrap();
+    git_engine::discard_hunk(fixture.path(), &selection, false).unwrap();
     assert_eq!(std::fs::read(fixture.directory.path().join(name)).unwrap(), old);
     assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index);
     assert_eq!(fixture.unselected(), untouched);
@@ -255,7 +255,7 @@ fn discard_bytes(name: &str, old: &[u8], new: &[u8]) {
     let entries = fixture.index_entries();
     let index = std::fs::read(fixture.repo.path().join("index")).unwrap();
     let selection = fixture.selection(false);
-    git_engine::discard_hunk(fixture.path(), &selection).unwrap();
+    git_engine::discard_hunk(fixture.path(), &selection, false).unwrap();
     assert_eq!(std::fs::read(fixture.directory.path().join(name)).unwrap(), old);
     assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index);
     assert_eq!(fixture.index_entries(), entries);

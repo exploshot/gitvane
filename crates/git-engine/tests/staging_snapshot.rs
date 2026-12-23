@@ -25,7 +25,7 @@ impl Operation {
         match self {
             Self::Stage => git_engine::stage_hunk(fixture.path(), selection),
             Self::Unstage => git_engine::unstage_hunk(fixture.path(), selection),
-            Self::Discard => git_engine::discard_hunk(fixture.path(), selection).map(|_| ()),
+            Self::Discard => git_engine::discard_hunk(fixture.path(), selection, false).map(|_| ()),
         }
     }
 }

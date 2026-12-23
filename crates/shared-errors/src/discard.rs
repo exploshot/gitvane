@@ -10,6 +10,9 @@ pub enum DiscardRejection {
     ForeignWorktree { id: String },
     #[error("repository has an operation in progress; restore is refused")]
     OperationInProgress,
-    #[error("the change cannot be saved before it runs: {reason}")]
-    SaveRequired { reason: String },
+    #[error(
+        "nothing was changed because no backup can be saved of the changes{location}: {reason}; `--confirm-without-backup` goes on without one",
+        location = crate::render_conflict_location(paths)
+    )]
+    SaveRequired { paths: Vec<String>, reason: String },
 }

@@ -1119,7 +1119,7 @@ fn dispatch_mutation(
                 .map(MutationResult::WriteDependencyBump)
         }
         MutationOperation::RestorePaths { paths, confirm_without_backup } => {
-            git_engine::restore_paths_confirmed(path, &paths, confirm_without_backup)
+            git_engine::restore_paths(path, &paths, confirm_without_backup)
                 .map(MutationResult::RestorePaths)
         }
         MutationOperation::RestoreDiscard { id } => {
@@ -1129,7 +1129,7 @@ fn dispatch_mutation(
             git_engine::delete_discard(path, &id, environment).map(MutationResult::DeleteDiscard)
         }
         MutationOperation::DiscardHunk { selection, confirm_without_backup } => {
-            git_engine::discard_hunk_confirmed(path, &selection, confirm_without_backup)
+            git_engine::discard_hunk(path, &selection, confirm_without_backup)
                 .map(MutationResult::DiscardHunk)
         }
         MutationOperation::ApplyPatch { request } => {

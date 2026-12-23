@@ -537,7 +537,7 @@ fn global_lfs_without_attributes_preserves_git_operations() {
             fixture.repository.index().unwrap().get_path(Path::new(".gitattributes"), 0).is_none()
         );
         fs::write(fixture.directory.path().join("file.txt"), b"edited\n").unwrap();
-        git_engine::restore_paths(fixture.path(), &["file.txt".into()]).unwrap();
+        git_engine::restore_paths(fixture.path(), &["file.txt".into()], false).unwrap();
         assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
         let base = fixture.repository.head().unwrap().target().unwrap();
         fixture.checkout().unwrap();

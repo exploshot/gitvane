@@ -60,9 +60,11 @@ pub fn restored(outcome: &DiscardRestoreOutcome) -> String {
             outcome.restored_paths.len()
         ),
         DiscardRestoreStatus::Conflicted => format!(
-            "{CONFLICTED_PREFIX}{} could not be restored: {} file(s) changed since the discard and were left alone\n",
+            "{CONFLICTED_PREFIX}{}: {} file(s) restored, {} left alone because they changed since or could not be written: {}\n",
             sanitize(&outcome.id),
-            outcome.conflicted_paths.len()
+            outcome.restored_paths.len(),
+            outcome.conflicted_paths.len(),
+            joined(&outcome.conflicted_paths)
         ),
     };
     if !outcome.unstaged_paths.is_empty() {
@@ -109,7 +111,7 @@ pub fn note(capture: &DiscardCaptureOutcome) -> String {
         });
     }
     if let Some(warning) = &capture.cleanup_warning {
-        text.push_str(&format!("Cleaning up old discards failed: {}\n", sanitize(warning)));
+        text.push_str(&format!("Old discards were not fully cleaned up: {}\n", sanitize(warning)));
     }
     text
 }

@@ -4,11 +4,13 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Output, Stdio};
 
-use git2::{Commit, Diff, DiffOptions, ErrorCode, Oid, Repository, Revwalk, Sort, Tree};
+use git2::{
+    Commit, Delta, Diff, ErrorCode, FileMode, ObjectType, Oid, Repository, Revwalk, Sort, Tree,
+};
 use shared_errors::{BranchIntegrationRejection, Error};
 use shared_types::{
-    CommitNode, CommitOutcome, DestructiveOperation, DiscardCaptureOutcome, DiscardNotSavedReason,
-    DiscardOperation, OperationConsequence, ResetMode, ResetOutcome, ResetRequest,
+    CommitNode, CommitOutcome, DestructiveOperation, DiscardCaptureOutcome, DiscardOperation,
+    OperationConsequence, ResetMode, ResetOutcome, ResetRequest,
 };
 
 use crate::{
@@ -16,14 +18,14 @@ use crate::{
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
-    discard::{DISCARD_MAX_PATHS, DiscardRequest, cannot_save, capture_around},
+    discard::{DiscardRequest, Files, capture_around, standing},
     git_environment::{
         GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
     },
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
-    validation::{is_absent, local_branch_name_is_valid, validated_oid},
+    validation::{local_branch_name_is_valid, validated_oid},
     worktrees::list_worktrees,
 };
 
@@ -52,9 +54,6 @@ const GIT_RESET_FAILED: &str = "git reset failed without diagnostic output";
 const HEAD_REF: &str = "HEAD";
 const MISSING_RESET_REFLOG_ENTRY: &str = "missing reset reflog entry";
 const MAX_ERROR_CHARS: usize = 4096;
-const RESET_REQUIRES_WORKDIR: &str = "reset --hard requires a working directory";
-const DIRECTORY_PATH_ESCAPE: &str = "directory entry resolved outside the working directory";
-const GIT_DIRECTORY_NAME: &str = ".git";
 
 pub fn reset_branch(
     repo_path: &str,
@@ -109,24 +108,29 @@ pub fn reset_branch(
         .and_then(|commit| commit.tree())
         .map_err(|err| git_err(RESET, err))?;
     let target_tree = target.tree().map_err(|err| git_err(RESET, err))?;
-    let affected = reset_hard_affected_paths(&repo, &head_tree, &target_tree)?;
-    let run = || reset_and_land(&repo, request, environment, expected, target.id(), expression);
-    if let Some(reason) = affected.not_saved {
-        let (commit, discard) =
-            cannot_save(reason, Vec::new(), request.confirm_without_backup, run)?;
-        return Ok(ResetOutcome { commit, discard });
+    let (workdir_paths, staged_paths) = reset_hard_affected_paths(&repo, &head_tree, &target_tree)?;
+    let mut after = Files::new();
+    for path in workdir_paths.union(&staged_paths) {
+        match target_tree.get_path(Path::new(OsStr::from_bytes(path))) {
+            Ok(entry) if entry.kind() != Some(ObjectType::Tree) => {
+                after.insert(path.clone(), (entry.id(), entry.filemode() as u32));
+            }
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(RESET, error)),
+        }
     }
     let (commit, discard) = capture_around(
-        repo_path,
         &repo,
         DiscardRequest {
             operation: DiscardOperation::ResetHard,
-            workdir_paths: affected.workdir,
-            staged_paths: affected.staged,
+            workdir_paths,
+            staged_paths,
+            after,
             environment,
             confirm_without_backup: request.confirm_without_backup,
         },
-        run,
+        || reset_and_land(&repo, request, environment, expected, target.id(), expression),
     )?;
     Ok(ResetOutcome { commit, discard })
 }
@@ -298,138 +302,72 @@ pub fn reset_hard_consequence(
     })
 }
 
-pub(crate) struct AffectedPaths {
-    pub workdir: Vec<Vec<u8>>,
-    pub staged: Vec<Vec<u8>>,
-    pub not_saved: Option<DiscardNotSavedReason>,
-}
-
-fn too_many_affected() -> Result<AffectedPaths, Error> {
-    Ok(AffectedPaths {
-        workdir: Vec::new(),
-        staged: Vec::new(),
-        not_saved: Some(DiscardNotSavedReason::TooManyPaths),
-    })
-}
+type PathSet = BTreeSet<Vec<u8>>;
 
 fn reset_hard_affected_paths(
     repo: &Repository,
     head_tree: &Tree<'_>,
     target_tree: &Tree<'_>,
-) -> Result<AffectedPaths, Error> {
+) -> Result<(PathSet, PathSet), Error> {
     let index = repo.index().map_err(|err| git_err(RESET, err))?;
-    let staged_diff = repo
-        .diff_tree_to_index(Some(head_tree), Some(&index), None)
-        .map_err(|err| git_err(RESET, err))?;
-    let (staged_paths, staged_truncated) = bounded_diff_paths(&staged_diff)?;
-
-    let mut workdir_options = DiffOptions::new();
-    let workdir_diff = repo
-        .diff_tree_to_workdir_with_index(Some(head_tree), Some(&mut workdir_options))
-        .map_err(|err| git_err(RESET, err))?;
-    let (unstaged_paths, unstaged_truncated) = bounded_diff_paths(&workdir_diff)?;
-
-    let change_diff = repo
+    let staged = diff_paths(
+        &repo
+            .diff_tree_to_index(Some(head_tree), Some(&index), None)
+            .map_err(|err| git_err(RESET, err))?,
+    );
+    let mut dirty = diff_paths(
+        &repo
+            .diff_tree_to_workdir_with_index(Some(head_tree), None)
+            .map_err(|err| git_err(RESET, err))?,
+    );
+    dirty.extend(staged.iter().cloned());
+    let mut workdir = dirty.clone();
+    for path in &dirty {
+        workdir.extend(standing(repo, path)?);
+    }
+    let change = repo
         .diff_tree_to_tree(Some(head_tree), Some(target_tree), None)
         .map_err(|err| git_err(RESET, err))?;
-    let (changed_paths, changed_truncated) = new_paths_from_change(&change_diff, head_tree)?;
-
-    if staged_truncated || unstaged_truncated || changed_truncated {
-        return too_many_affected();
-    }
-
-    let workdir = repo
-        .workdir()
-        .ok_or_else(|| Error::Validation { reason: RESET_REQUIRES_WORKDIR.to_owned() })?;
-    let mut workdir_set: BTreeSet<Vec<u8>> = BTreeSet::new();
-    for path in &unstaged_paths {
-        workdir_set.insert(crate::path_identity::decode(path)?);
-    }
-    let tracked: BTreeSet<&String> = staged_paths.iter().chain(unstaged_paths.iter()).collect();
-    for path in &changed_paths {
-        if tracked.contains(path) {
+    for delta in change.deltas().filter(|delta| delta.status() == Delta::Added) {
+        let Some(path) = delta.new_file().path_bytes().filter(|path| !dirty.contains(*path)) else {
+            continue;
+        };
+        if delta.new_file().mode() == FileMode::Commit && is_directory(repo, path) {
             continue;
         }
-        let relative = crate::path_identity::decode(path)?;
-        let absolute = workdir.join(OsStr::from_bytes(&relative));
-        match std::fs::symlink_metadata(&absolute) {
-            Ok(metadata) if metadata.is_dir() => {
-                if !collect_directory_paths(repo, workdir, &absolute, &mut workdir_set)? {
-                    return too_many_affected();
-                }
-                workdir_set.insert(relative);
+        for overwritten in standing(repo, path)? {
+            if dirty.contains(&overwritten) || !is_tracked(head_tree, &overwritten)? {
+                workdir.extend([path.to_vec(), overwritten]);
             }
-            Ok(_) => {
-                workdir_set.insert(relative);
-            }
-            Err(error) if is_absent(&error) => {}
-            Err(error) => return Err(Error::Git { operation: RESET, detail: error.to_string() }),
         }
     }
-
-    let mut staged = Vec::with_capacity(staged_paths.len());
-    for path in &staged_paths {
-        staged.push(crate::path_identity::decode(path)?);
-    }
-    Ok(AffectedPaths { workdir: workdir_set.into_iter().collect(), staged, not_saved: None })
+    Ok((workdir, staged))
 }
 
-fn collect_directory_paths(
-    repo: &Repository,
-    workdir: &Path,
-    directory: &Path,
-    out: &mut BTreeSet<Vec<u8>>,
-) -> Result<bool, Error> {
-    let mut pending = vec![directory.to_path_buf()];
-    while let Some(current) = pending.pop() {
-        let entries = std::fs::read_dir(&current)
-            .map_err(|error| Error::Git { operation: RESET, detail: error.to_string() })?;
-        for entry in entries {
-            let entry = entry
-                .map_err(|error| Error::Git { operation: RESET, detail: error.to_string() })?;
-            let path = entry.path();
-            let relative = path
-                .strip_prefix(workdir)
-                .map_err(|_| Error::Validation { reason: DIRECTORY_PATH_ESCAPE.to_owned() })?;
-            if repo.is_path_ignored(relative).map_err(|err| git_err(RESET, err))? {
-                continue;
-            }
-            let file_type = entry
-                .file_type()
-                .map_err(|error| Error::Git { operation: RESET, detail: error.to_string() })?;
-            if file_type.is_dir() {
-                if path.file_name() == Some(OsStr::new(GIT_DIRECTORY_NAME)) {
-                    continue;
-                }
-                pending.push(path);
-                continue;
-            }
-            if out.len() >= DISCARD_MAX_PATHS {
-                return Ok(false);
-            }
-            out.insert(relative.as_os_str().as_bytes().to_vec());
-        }
-    }
-    Ok(true)
-}
-
-pub(crate) fn bounded_diff_paths(diff: &Diff<'_>) -> Result<(Vec<String>, bool), Error> {
-    bounded_diff_paths_kept(diff, |_| true)
-}
-
-fn new_paths_from_change(
-    diff: &Diff<'_>,
-    head_tree: &Tree<'_>,
-) -> Result<(Vec<String>, bool), Error> {
-    bounded_diff_paths_kept(diff, |path| {
-        head_tree.get_path(Path::new(OsStr::from_bytes(path))).is_err()
+fn is_directory(repo: &Repository, path: &[u8]) -> bool {
+    repo.workdir().is_some_and(|root| {
+        std::fs::symlink_metadata(root.join(OsStr::from_bytes(path)))
+            .is_ok_and(|metadata| metadata.is_dir())
     })
 }
 
-fn bounded_diff_paths_kept(
-    diff: &Diff<'_>,
-    keep: impl Fn(&[u8]) -> bool,
-) -> Result<(Vec<String>, bool), Error> {
+fn is_tracked(tree: &Tree<'_>, path: &[u8]) -> Result<bool, Error> {
+    match tree.get_path(Path::new(OsStr::from_bytes(path))) {
+        Ok(_) => Ok(true),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
+        Err(error) => Err(git_err(RESET, error)),
+    }
+}
+
+fn diff_paths(diff: &Diff<'_>) -> PathSet {
+    diff.deltas()
+        .flat_map(|delta| [delta.old_file().path_bytes(), delta.new_file().path_bytes()])
+        .flatten()
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
+pub(crate) fn bounded_diff_paths(diff: &Diff<'_>) -> Result<(Vec<String>, bool), Error> {
     let mut paths = BTreeSet::new();
     let mut truncated = false;
     for delta in diff.deltas() {
@@ -442,7 +380,7 @@ fn bounded_diff_paths_kept(
         if old_path.is_none() && new_path.is_none() {
             return Err(Error::Diff { detail: MISSING_DELTA_PATH.to_string() });
         }
-        for path in old_path.into_iter().chain(new_path).filter(|&path| keep(path)) {
+        for path in old_path.into_iter().chain(new_path) {
             paths.insert(crate::path_identity::encode(path));
         }
     }

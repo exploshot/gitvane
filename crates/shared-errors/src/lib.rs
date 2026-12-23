@@ -806,6 +806,13 @@ pub enum Error {
     #[error("discard refused: {reason}")]
     Discard { reason: DiscardRejection },
 
+    #[error("{primary}; the state before it is saved, `gv discard restore {id}` brings it back")]
+    DiscardInterrupted {
+        #[source]
+        primary: Box<Error>,
+        id: String,
+    },
+
     #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
     StackRestackConflict { operation_id: String, branches: Vec<String> },
 
@@ -1512,7 +1519,9 @@ impl Error {
 
     pub fn root_cause(&self) -> &Error {
         match self {
-            Self::PrimaryCleanup { primary, .. } => primary.root_cause(),
+            Self::PrimaryCleanup { primary, .. } | Self::DiscardInterrupted { primary, .. } => {
+                primary.root_cause()
+            }
             _ => self,
         }
     }

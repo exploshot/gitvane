@@ -1,6 +1,7 @@
 use crate::repository::git_err;
 use git2::{ErrorCode, Oid, Repository, Sort};
 use shared_errors::Error;
+use shared_types::text_safety::bounded_line;
 use shared_types::{RemoteCommitLoss, RemoteOnlyCommit};
 use std::{
     collections::BTreeSet,
@@ -66,7 +67,7 @@ fn compare(
 }
 
 fn bounded(text: &[u8]) -> String {
-    String::from_utf8_lossy(text).chars().take(TEXT_CHARS).collect()
+    bounded_line(&String::from_utf8_lossy(text), TEXT_CHARS)
 }
 
 fn missing_text() -> git2::Error {

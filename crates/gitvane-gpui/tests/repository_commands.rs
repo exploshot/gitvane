@@ -1,7 +1,9 @@
+use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     CommandKind, CommandRefusal, CommandsModel, command_unavailable, default_remote_name,
 };
+use gpui::Entity;
 use shared_errors::Error;
 use shared_types::{
     FetchOutcome, PullPolicy, PushOutcome, PushWarning, RefUpdate, RemoteEntry,
@@ -236,17 +238,44 @@ fn rejected_push_fixture()
     (root, tokio::runtime::Runtime::new().unwrap(), repository, remote_oid)
 }
 
-fn open_rejected_push(window: &mut gpui::VisualTestContext) {
+fn rejected_push_feature_fixture()
+-> (tempfile::TempDir, tokio::runtime::Runtime, std::path::PathBuf, String) {
+    use crate::git_fixture::git;
+    use crate::repository_mount::commit_files;
+
+    let root = tempfile::tempdir().unwrap();
+    git(root.path(), &["init", "--quiet", "--initial-branch", "main", "seed"]);
+    let seed = root.path().join("seed");
+    commit_files(&seed, &[("base.txt".into(), "base\n".into())], "base");
+    git(root.path(), &["clone", "--quiet", "--bare", "seed", "remote.git"]);
+    git(&seed, &["checkout", "--quiet", "-b", "feature"]);
+    git(root.path(), &["clone", "--quiet", "remote.git", "repository"]);
+    let repository = root.path().join("repository");
+    git(&repository, &["config", "user.name", "Pull fixture"]);
+    git(&repository, &["config", "user.email", "pull@example.test"]);
+    git(&repository, &["checkout", "--quiet", "-b", "feature"]);
+    commit_files(&seed, &[("remote.txt".into(), "remote\n".into())], "remote");
+    git(&seed, &["push", "--quiet", "../remote.git", "HEAD:refs/heads/feature"]);
+    let remote_oid = git(&seed, &["rev-parse", "HEAD"]);
+    commit_files(&repository, &[("local.txt".into(), "local\n".into())], "local");
+    (root, tokio::runtime::Runtime::new().unwrap(), repository, remote_oid)
+}
+
+fn open_rejected_push(window: &mut gpui::VisualTestContext, jobs: &Entity<BackgroundJobs>) {
     use crate::{click_support::click, repository_mount::wait_until, support};
 
     let push = gitvane_gpui::element_ids::command_run_id("push").to_string();
-    wait_until(window, "push toolbar", |window| support::bounds(window, push.clone()).is_some());
+    wait_until(window, "push command options ready", |window| {
+        support::bounds(window, push.clone()).is_some()
+            && jobs.read_with(&*window, |jobs, _| {
+                jobs.finished()
+                    .iter()
+                    .any(|job| job.label == gitvane_gpui::copy::JOB_LOADING_COMMAND_OPTIONS)
+            })
+    });
+    click(window, push.clone());
     wait_until(window, "rejected push dialog", |window| {
-        let shown = support::bounds(window, "rejected-push-modal".into()).is_some();
-        if !shown {
-            click(window, push.clone());
-        }
-        shown
+        support::bounds(window, "rejected-push-modal".into()).is_some()
     });
     wait_until(window, "rejected push comparison", |window| {
         support::bounds(window, "rejected-push-pull".into()).is_some()
@@ -259,8 +288,9 @@ fn rejected_push_without_configured_pull_policy_merges_and_pushes() {
 
     let (root, tokio, repository, remote_oid) = rejected_push_fixture();
     let mut cx = gpui::TestAppContext::single();
-    let (_, _, window) = repository_mount::mount(&mut cx, &tokio, root.path());
-    open_rejected_push(window);
+    let (_, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let jobs = dashboard.read_with(&*window, |view, _| view.jobs().clone());
+    open_rejected_push(window, &jobs);
     let before = git(&repository, &["rev-parse", "HEAD"]);
     click(window, "rejected-push-pull".into());
     repository_mount::wait_until(window, "merged result was not pushed", |_| {
@@ -282,8 +312,8 @@ fn rejected_push_pull_failure_keeps_dialog_and_does_not_push() {
     let before = git(&repository, &["rev-parse", "HEAD"]);
     let mut cx = gpui::TestAppContext::single();
     let (_, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
-    open_rejected_push(window);
     let jobs = dashboard.read_with(&*window, |view, _| view.jobs().clone());
+    open_rejected_push(window, &jobs);
     let pushes = jobs.read_with(&*window, |jobs, _| {
         jobs.finished().iter().filter(|job| job.label == gitvane_gpui::copy::JOB_PUSHING).count()
     });
@@ -310,6 +340,68 @@ fn rejected_push_pull_failure_keeps_dialog_and_does_not_push() {
     );
     assert_eq!(git(&repository, &["rev-parse", "HEAD"]), before);
     assert_eq!(git(&root.path().join("remote.git"), &["rev-parse", "refs/heads/main"]), remote_oid);
+    support::redraw(window);
+    assert!(support::bounds(window, "rejected-push-modal".into()).is_some());
+}
+
+#[test]
+fn rejected_push_overwrite_confirms_and_replaces_the_remote_branch() {
+    use crate::{click_support::click, git_fixture::git, repository_mount, support};
+    use gitvane_gpui::element_ids::DISCARD_CONFIRM_ID;
+
+    let (root, tokio, repository, remote_oid) = rejected_push_feature_fixture();
+    let local_head = git(&repository, &["rev-parse", "HEAD"]);
+    let mut cx = gpui::TestAppContext::single();
+    let (_, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let jobs = dashboard.read_with(&*window, |view, _| view.jobs().clone());
+    open_rejected_push(window, &jobs);
+    click(window, "rejected-push-overwrite".into());
+    repository_mount::wait_until(window, "overwrite confirmation shown", |window| {
+        support::bounds(window, DISCARD_CONFIRM_ID.into()).is_some()
+    });
+    click(window, DISCARD_CONFIRM_ID.into());
+    repository_mount::wait_until(window, "remote branch was overwritten", |_| {
+        git(&root.path().join("remote.git"), &["rev-parse", "refs/heads/feature"]) == local_head
+    });
+    assert_ne!(local_head, remote_oid);
+    support::redraw(window);
+    assert!(support::bounds(window, "rejected-push-modal".into()).is_none());
+}
+
+#[test]
+fn rejected_push_overwrite_reloads_when_remote_moves_before_confirm() {
+    use crate::repository_mount::commit_files;
+    use crate::{click_support::click, git_fixture::git, repository_mount, support};
+    use gitvane_gpui::element_ids::DISCARD_CONFIRM_ID;
+
+    let (root, tokio, repository, remote_oid) = rejected_push_feature_fixture();
+    let local_head = git(&repository, &["rev-parse", "HEAD"]);
+    let mut cx = gpui::TestAppContext::single();
+    let (_, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let jobs = dashboard.read_with(&*window, |view, _| view.jobs().clone());
+    open_rejected_push(window, &jobs);
+    click(window, "rejected-push-overwrite".into());
+    repository_mount::wait_until(window, "overwrite confirmation shown", |window| {
+        support::bounds(window, DISCARD_CONFIRM_ID.into()).is_some()
+    });
+    assert_eq!(
+        git(&root.path().join("remote.git"), &["rev-parse", "refs/heads/feature"]),
+        remote_oid
+    );
+    let seed = root.path().join("seed");
+    commit_files(&seed, &[("remote2.txt".into(), "remote again\n".into())], "remote again");
+    git(&seed, &["push", "--quiet", "../remote.git", "HEAD:refs/heads/feature"]);
+    let moved_oid = git(&seed, &["rev-parse", "HEAD"]);
+    click(window, DISCARD_CONFIRM_ID.into());
+    repository_mount::wait_until(window, "dialog reloaded with the moved remote", |window| {
+        jobs.read_with(&*window, |jobs, _| jobs.active_count() == 0)
+            && support::bounds(window, "rejected-push-overwrite".into()).is_some()
+    });
+    assert_eq!(
+        git(&root.path().join("remote.git"), &["rev-parse", "refs/heads/feature"]),
+        moved_oid
+    );
+    assert_eq!(git(&repository, &["rev-parse", "HEAD"]), local_head);
     support::redraw(window);
     assert!(support::bounds(window, "rejected-push-modal".into()).is_some());
 }

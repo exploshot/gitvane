@@ -206,6 +206,9 @@ impl RepositoryView {
             Ok(job) => job,
             Err(error) => {
                 self.commands.finish();
+                if let Some(pull_plan) = plans.iter().find(|plan| plan.kind == CommandKind::Pull) {
+                    self.finish_rejected_pull(pull_plan, &Err(error.clone()), true, false, cx);
+                }
                 self.report_command_error(CommandKind::Pull.failure(&error), &error, cx);
                 return;
             }

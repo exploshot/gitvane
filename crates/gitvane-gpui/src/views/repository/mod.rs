@@ -4343,6 +4343,7 @@ impl RepositoryView {
                     ready: matches!(self.state, RepositoryState::Ready(_)),
                     running: self.commands.running(),
                 },
+                command_options_ready: self.commands.options().is_some(),
                 compact,
                 remote_host: self.remote_host.clone(),
                 open_menu: self.toolbar_menu,

@@ -7,7 +7,7 @@ use shared_types::{PullPolicy, PullTarget, RejectedPush, RemoteCommitLoss};
 use workspace_runtime::transport::TransportOperation;
 
 use super::{RepositoryView, modal_focus::ModalFocus};
-use crate::atoms::{ButtonKind, ScrollRegion, button, muted_text, press, press_if};
+use crate::atoms::{ButtonKind, button, muted_text, press, press_if};
 use crate::model::{CommandKind, CommandPlan, CommandReport, short_oid};
 use crate::molecules::{Segment, segmented_control};
 use crate::organisms::{ModalSections, ModalShell, discard_confirmation, modal_bar, modal_shell};
@@ -208,6 +208,9 @@ impl RepositoryView {
         let summary;
         let mut rows = Vec::new();
         let mut own = false;
+        let mut default_branch = None;
+        let mut needs_expand = false;
+        let mut has_comparison = false;
         match &self.rejected_push.report {
             None => summary = copy::REJECTED_PUSH_LOADING.to_owned(),
             Some(Ok(report)) if report.remote_oid.is_none() => {
@@ -216,6 +219,7 @@ impl RepositoryView {
             }
             Some(Ok(RejectedPush {
                 comparison: RemoteCommitLoss::Known { commits, total, lost_total },
+                is_default_branch,
                 ..
             })) => {
                 summary = if *lost_total == 0 {
@@ -229,6 +233,10 @@ impl RepositoryView {
                     )
                 };
                 own = *lost_total == 0;
+                has_comparison = true;
+                default_branch = *is_default_branch;
+                needs_expand =
+                    commits.iter().filter(|commit| commit.would_be_lost).count() != *lost_total;
                 rows = commits
                     .iter()
                     .map(|commit| {
@@ -308,7 +316,78 @@ impl RepositoryView {
                     })
                 }),
             )));
-        let body = if self.rejected_push.confirming {
+        let notice = if self.rejected_push.loading {
+            Some(copy::REJECTED_PUSH_LOADING.to_owned())
+        } else if let Some(reason) = &self.rejected_push.failure {
+            Some(reason.clone())
+        } else if matches!(&self.rejected_push.report, Some(Ok(RejectedPush {
+            comparison: RemoteCommitLoss::Known { lost_total, .. }, ..
+        })) if *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT)
+        {
+            Some(copy::rejected_push_limit(git_engine::PUSH_LOSS_EXPANDED_LIMIT))
+        } else if has_comparison && !own && default_branch == Some(true) {
+            Some(copy::rejected_push_default_branch(
+                &request.remote_name,
+                &request.destination_branch,
+            ))
+        } else if has_comparison && !own && default_branch.is_none() {
+            Some(copy::REJECTED_PUSH_DEFAULT_BRANCH_UNKNOWN.to_owned())
+        } else if has_comparison && !own && needs_expand {
+            Some(copy::REJECTED_PUSH_EXPAND_FIRST.to_owned())
+        } else if self.rejected_push.protection == Ok(true) {
+            Some(copy::rejected_push_protected(&request.remote_name, &request.destination_branch))
+        } else if can_overwrite && self.rejected_push.protection.is_err() {
+            self.rejected_push
+                .protection
+                .as_ref()
+                .err()
+                .map(|reason| copy::rejected_push_protection_unknown(reason))
+        } else if !can_pull {
+            Some(copy::REJECTED_PUSH_NO_TARGET.to_owned())
+        } else if own {
+            Some(copy::REJECTED_PUSH_PULL_OWN.to_owned())
+        } else {
+            None
+        };
+        let policy = div().p_3().child(match &self.rejected_push.configured_policy {
+            Err(error) => muted_text(error.to_string()).into_any_element(),
+            Ok(Some(policy)) => muted_text(if *policy == PullPolicy::FastForwardOnly {
+                copy::REJECTED_PUSH_FF_ONLY.to_owned()
+            } else {
+                copy::rejected_push_policy(crate::model::policy_label(*policy))
+            })
+            .into_any_element(),
+            Ok(None) => segmented_control(
+                [
+                    (PullPolicy::Merge, "rejected-push-merge", copy::REJECTED_PUSH_MERGE),
+                    (PullPolicy::Rebase, "rejected-push-rebase", copy::REJECTED_PUSH_REBASE),
+                ]
+                .into_iter()
+                .map(|(policy, id, label)| {
+                    let select = cx.entity();
+                    Segment {
+                        id: id.into(),
+                        label: label.into(),
+                        active: self.rejected_push.selected_policy == policy,
+                        focus: None,
+                        on_click: press_if(
+                            enabled && self.rejected_push.report.is_some(),
+                            move |_, _, cx| {
+                                select.update(cx, |view, cx| {
+                                    view.rejected_push.selected_policy = policy;
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                    }
+                })
+                .collect(),
+            )
+            .into_any_element(),
+        });
+        let summary_row = div().p_3().child(muted_text(summary));
+        let notice_row = notice.map(|text| div().p_3().child(muted_text(text)));
+        let list_section = if self.rejected_push.confirming {
             let confirm = cx.entity();
             let cancel = cx.entity();
             discard_confirmation(
@@ -331,72 +410,11 @@ impl RepositoryView {
         } else {
             v_flex().gap_2().p_3().children(rows).into_any_element()
         };
-        let body = crate::atoms::scroll_column("rejected-push-body").child(body);
-        let notice = if self.rejected_push.loading {
-            Some(copy::REJECTED_PUSH_LOADING.to_owned())
-        } else if let Some(reason) = &self.rejected_push.failure {
-            Some(reason.clone())
-        } else if matches!(&self.rejected_push.report, Some(Ok(RejectedPush {
-            comparison: RemoteCommitLoss::Known { lost_total, .. }, ..
-        })) if *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT)
-        {
-            Some(copy::rejected_push_limit(git_engine::PUSH_LOSS_EXPANDED_LIMIT))
-        } else if self.rejected_push.protection == Ok(true) {
-            Some(copy::rejected_push_protected(&request.remote_name, &request.destination_branch))
-        } else if can_overwrite && self.rejected_push.protection.is_err() {
-            self.rejected_push
-                .protection
-                .as_ref()
-                .err()
-                .map(|reason| copy::rejected_push_protection_unknown(reason))
-        } else if !can_pull {
-            Some(copy::REJECTED_PUSH_NO_TARGET.to_owned())
-        } else if own {
-            Some(copy::REJECTED_PUSH_PULL_OWN.to_owned())
-        } else {
-            None
-        };
-        let policy = div()
-            .flex_none()
-            .h(px(theme::REJECTED_PUSH_TEXT_HEIGHT_PX))
-            .p_3()
-            .scroll_y("rejected-push-policy")
-            .child(match &self.rejected_push.configured_policy {
-                Err(error) => muted_text(error.to_string()).into_any_element(),
-                Ok(Some(policy)) => muted_text(if *policy == PullPolicy::FastForwardOnly {
-                    copy::REJECTED_PUSH_FF_ONLY.to_owned()
-                } else {
-                    copy::rejected_push_policy(crate::model::policy_label(*policy))
-                })
-                .into_any_element(),
-                Ok(None) => segmented_control(
-                    [
-                        (PullPolicy::Merge, "rejected-push-merge", copy::REJECTED_PUSH_MERGE),
-                        (PullPolicy::Rebase, "rejected-push-rebase", copy::REJECTED_PUSH_REBASE),
-                    ]
-                    .into_iter()
-                    .map(|(policy, id, label)| {
-                        let select = cx.entity();
-                        Segment {
-                            id: id.into(),
-                            label: label.into(),
-                            active: self.rejected_push.selected_policy == policy,
-                            focus: None,
-                            on_click: press_if(
-                                enabled && self.rejected_push.report.is_some(),
-                                move |_, _, cx| {
-                                    select.update(cx, |view, cx| {
-                                        view.rejected_push.selected_policy = policy;
-                                        cx.notify();
-                                    });
-                                },
-                            ),
-                        }
-                    })
-                    .collect(),
-                )
-                .into_any_element(),
-            });
+        let body = crate::atoms::scroll_column("rejected-push-body")
+            .child(policy)
+            .child(summary_row)
+            .children(notice_row)
+            .child(list_section);
         Some(modal_shell(
             &ModalShell {
                 selector: "rejected-push-modal",
@@ -406,18 +424,7 @@ impl RepositoryView {
             },
             ModalSections {
                 header: modal_bar().flex_none().child(copy::REJECTED_PUSH_TITLE),
-                toolbar: v_flex().flex_none().child(policy).children(
-                    [(Some(summary), "rejected-push-summary"), (notice, "rejected-push-notice")]
-                        .into_iter()
-                        .map(|(text, id)| {
-                            div()
-                                .flex_none()
-                                .h(px(theme::REJECTED_PUSH_TEXT_HEIGHT_PX))
-                                .p_3()
-                                .children(text.map(muted_text))
-                                .scroll_y(id)
-                        }),
-                ),
+                toolbar: div(),
                 body: v_flex().flex_1().min_h_0().child(body),
                 footer: actions,
             },

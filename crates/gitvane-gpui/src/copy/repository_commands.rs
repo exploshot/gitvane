@@ -187,6 +187,16 @@ pub fn rejected_push_protected(remote: &str, branch: &str) -> String {
     format!("{remote} protects {branch}. Use a pull request instead.")
 }
 
+pub fn rejected_push_default_branch(remote: &str, branch: &str) -> String {
+    format!("{branch} is the default branch on {remote}. Use a pull request instead.")
+}
+
+pub const REJECTED_PUSH_DEFAULT_BRANCH_UNKNOWN: &str =
+    "GitVane could not tell whether this is the default branch, so overwrite is unavailable.";
+
+pub const REJECTED_PUSH_EXPAND_FIRST: &str =
+    "More commits would be lost than are listed below. Expand the list first.";
+
 pub const REJECTED_PUSH_PROTECTION_UNKNOWN: &str =
     "GitVane could not check whether this branch is protected";
 pub const REJECTED_PUSH_NO_PROVIDER: &str = "No provider is available";

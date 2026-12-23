@@ -193,6 +193,9 @@ fn conflict_choices_survive_an_unrelated_finished_operation() {
     let (_shell, dashboard, window) = mount_with_a_choice(&mut cx, &tokio, root.path());
 
     let tag_row = ref_row_selector(&format!("tag:{UNRELATED_TAG}"));
+    repository_mount::wait_until(window, "the tag row never rendered", |window| {
+        support::bounds(window, tag_row.clone()).is_some()
+    });
     let tag = support::bounds(window, tag_row).expect("tag row");
     window.simulate_mouse_down(tag.center(), MouseButton::Right, Modifiers::none());
     support::redraw(window);

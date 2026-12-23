@@ -10,6 +10,7 @@ use shared_types::{
     ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
 };
 use std::borrow::Cow;
+use std::path::PathBuf;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
@@ -222,10 +223,9 @@ async fn resolve(target: &Target, args: ResolveArgs) -> Result<Output, Failure> 
     let path = target.conflict_path_argument(&args.path)?;
     let result = target.read(ReadOperation::MergeConflicts {}).await?;
     expect_read!(&result, MergeConflicts(conflicts), RESOLVE_COMMAND);
-    let conflict = conflicts
-        .iter()
-        .find(|conflict| conflict.path == path)
-        .ok_or_else(|| Error::Validation { reason: NO_CONFLICT_AT_PATH.to_owned() })?;
+    let conflict = conflicts.iter().find(|conflict| conflict.path == path).ok_or_else(|| {
+        Error::Conflict { path: PathBuf::from(&path), detail: NO_CONFLICT_AT_PATH.to_owned() }
+    })?;
     let choice = match (args.ours, args.theirs, args.both_ours_first, args.both_theirs_first) {
         (true, false, false, false) => ConflictResolutionChoice::Ours,
         (false, true, false, false) => ConflictResolutionChoice::Theirs,

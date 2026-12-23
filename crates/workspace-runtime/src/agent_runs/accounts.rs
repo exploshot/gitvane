@@ -243,9 +243,10 @@ impl RunServices {
         account_id: AccountId,
         run_id: AgentRunId,
     ) -> Result<agents::HostKeyRunCredential> {
-        let opener = self.key_lease_opener.as_ref().ok_or_else(|| Error::ModelKeyRefused {
-            reason: ModelKeyRefusal::LocalAddressUnavailable,
-        })?;
+        let opener = self
+            .key_lease_opener
+            .as_ref()
+            .ok_or(Error::ModelKeyRefused { reason: ModelKeyRefusal::LocalAddressUnavailable })?;
         let profile_root = self.lane_profile_root.as_deref().ok_or_else(persistence)?;
         let registry = self.store.load_configured_account_registry()?;
         let profile = registry

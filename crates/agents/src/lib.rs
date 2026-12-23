@@ -38,8 +38,9 @@ pub use host_launch::{
     HostCliLocations, HostKeyLease, HostKeyLeaseOpener, HostKeyRunCredential, PreparedLaneLaunch,
     host_cli_environment, host_cli_locations_for, host_executable, locate_host_cli,
 };
+mod host_bundle_reader;
 mod host_relay;
-pub use host_relay::{HostRelayListener, relay_connect_streams, run_host_relay_helper};
+pub use host_relay::{HostRelayListener, run_host_relay_helper};
 mod host_runner;
 pub use host_runner::{
     HostContainedWorkerBackend, HostIdentityLookup, HostRunner, PersistedHostProcessIdentity,

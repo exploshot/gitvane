@@ -5,6 +5,7 @@ use agents::{
 };
 pub use agents::{
     cli_launch_paths, cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
+    run_host_relay_helper,
 };
 
 use shared_errors::{

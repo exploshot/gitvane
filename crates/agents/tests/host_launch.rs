@@ -114,6 +114,10 @@ impl HostKeyLease for TestLease {
     }
 
     fn revoke(&self) {}
+
+    fn refusal(&self) -> tokio::sync::watch::Receiver<Option<shared_errors::Error>> {
+        tokio::sync::watch::channel(None).1
+    }
 }
 
 fn assert_key_environment(

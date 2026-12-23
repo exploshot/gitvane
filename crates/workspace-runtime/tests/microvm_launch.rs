@@ -170,6 +170,12 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
         launch,
     )
     .expect("run services");
+    services
+        .set_repository_choice(
+            path.to_str().expect("path UTF-8"),
+            shared_types::RepositoryAgentChoice::InMicroVm,
+        )
+        .expect("repository choice");
     assert!(matches!(
         services.select_runner(IsolationClass::MicroVm),
         Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
@@ -184,7 +190,11 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
     for reason in reasons {
         services.set_micro_vm_refusal(Some(reason));
         assert!(matches!(
-            services.effective_isolation_for(RunKind::LocalTask, None),
+            services.effective_isolation_for(
+                RunKind::LocalTask,
+                None,
+                path.to_str().expect("path UTF-8")
+            ),
             Err(Error::AgentRun {
                 reason: AgentRunError::IsolationUnavailable {
                     required,

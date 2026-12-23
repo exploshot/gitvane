@@ -131,7 +131,7 @@ async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revok
     let body: serde_json::Value = serde_json::from_slice(body).expect("client error envelope");
     assert_eq!(body["type"], "error");
     assert_eq!(body["error"]["type"], "permission_error");
-    assert!(address.last_error().is_none());
+    assert!(address.refusal().borrow().is_none());
     let reason =
         Error::MicroVmRefused { stage: MicroVmStage::Egress, reason: MicroVmRefusal::EgressDenied };
     assert_eq!(body["error"]["code"], reason.code());
@@ -158,7 +158,7 @@ async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revok
         if request.contains("wrong-value") || !request.contains(value) {
             assert!(reply.ends_with(b"\r\n\r\n"));
         }
-        assert!(address.last_error().is_none());
+        assert!(address.refusal().borrow().is_none());
     }
     assert_eq!(calls.load(Ordering::SeqCst), admitted_calls);
     let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
@@ -260,7 +260,7 @@ async fn host_key_address_separates_headers_and_queues_authenticated_requests() 
             queued.try_read(&mut byte).expect_err("authenticated request remains queued").kind(),
             std::io::ErrorKind::WouldBlock
         );
-        assert!(address.last_error().is_none());
+        assert!(address.refusal().borrow().is_none());
         let mut reply = Vec::new();
         let mut first = streams.pop().expect("active authenticated request");
         first.write_all(b"x").await.expect("finish body");
@@ -464,12 +464,15 @@ async fn unauthenticated_request_preserves_recorded_spending_limit() {
     );
     let reply = exchange(authority, &request).await;
     assert!(reply.starts_with(b"HTTP/1.1 429 Too Many Requests\r\n"));
-    let reason = address.last_error().expect("spending limit recorded");
+    let reason = address.refusal().borrow().clone().expect("spending limit recorded");
     assert!(matches!(
         reason,
         Error::ModelKeyRefused { reason: shared_errors::ModelKeyRefusal::SpendingLimit }
     ));
     refused(authority, &format!("GET / HTTP/1.1\r\nHost: {authority}\r\n\r\n")).await;
-    assert_eq!(address.last_error().expect("reason retained").to_string(), reason.to_string());
+    assert_eq!(
+        address.refusal().borrow().as_ref().expect("reason retained").to_string(),
+        reason.to_string()
+    );
     address.close().await.expect("close");
 }

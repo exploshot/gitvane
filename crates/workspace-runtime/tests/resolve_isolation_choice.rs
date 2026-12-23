@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
@@ -10,9 +11,19 @@ use shared_types::{RepositoryAgentChoice, RepositoryIdentity};
 use store::{
     AgentRunRecord, get_repository_agent_choice, open_app_sql_store, set_repository_agent_choice,
 };
-use workspace_runtime::agent_runs::resolve_repository_choice;
+use workspace_runtime::agent_runs::{
+    confirm_fork_commit, resolve_repository_choice, set_repository_choice,
+};
+use workspace_runtime::local_checks::repository_check_guest;
 
 const SET_AT_MS: i64 = 10_000;
+const OWN_REMOTE: &str = "origin";
+const OWN_BRANCH: &str = "refs/remotes/origin/main";
+const WORK_BRANCH: &str = "refs/heads/work";
+const HEAD: &str = "HEAD";
+const PULL_REQUEST_FETCH: &str = "+refs/pull/*/head:refs/remotes/origin/pr/*";
+const FOREIGN_REFS: [&str; 3] =
+    ["refs/remotes/fork/main", "refs/remotes/origin/pr/7", "refs/remotes/bundle/main"];
 
 fn repository(root: &Path) -> std::path::PathBuf {
     let path = root.join("repo");
@@ -159,4 +170,75 @@ async fn an_earlier_host_run_does_not_default_to_micro_vm() {
 
     let error = resolve_repository_choice(&store, &repo).expect_err("choice still required");
     assert!(matches!(error, Error::AgentRun { reason: AgentRunError::ChoiceRequired { .. } }));
+}
+
+#[test]
+fn checks_on_this_computer_ask_for_commits_from_outside() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let (_directory, repository) = git_fixtures::repository();
+    let path = repository.workdir().expect("checkout").to_str().expect("UTF-8 path").to_owned();
+    let common = repository.commondir().canonicalize().expect("common directory");
+    let signature = git_fixtures::test_signature();
+    let commit = |reference: Option<&str>, parents: &[git2::Oid], body: &str| {
+        let files = [("tracked", body)];
+        git_fixtures::commit_blob_tree(&repository, reference, parents, &files, body, &signature)
+    };
+    let published = commit(None, &[], "published");
+    let foreign = commit(None, &[published], "foreign");
+    for remote in [OWN_REMOTE, "fork"] {
+        repository.remote(remote, "https://example.invalid/repository.git").expect("remote");
+    }
+    repository.remote_add_fetch(OWN_REMOTE, PULL_REQUEST_FETCH).expect("pull request line");
+    let point = |reference: &str, target: git2::Oid| {
+        repository.reference(reference, target, true, "fixture").expect("reference");
+    };
+    point(OWN_BRANCH, published);
+    let no_micro_vm = || panic!("a check on this computer looked for a microVM");
+
+    assert!(matches!(
+        repository_check_guest(&store, &common, no_micro_vm),
+        Err(Error::AgentRun { reason: AgentRunError::ChoiceRequired { .. } })
+    ));
+    set_repository_choice(&store, &common, RepositoryAgentChoice::OnThisComputer).expect("choice");
+    let guest = repository_check_guest(&store, &common, no_micro_vm).expect("guest").expect("host");
+    let admit = |oid: git2::Oid| guest.admit_commit(&path, &oid.to_string());
+    let assert_asks = |oid: git2::Oid, case: &str| {
+        assert!(
+            matches!(
+                admit(oid),
+                Err(Error::AgentRun {
+                    reason: AgentRunError::ForkConfirmationRequired { head_commit, .. },
+                }) if head_commit == oid.to_string()
+            ),
+            "{case}"
+        );
+    };
+    admit(published).expect("published commit");
+    let mut refused = 0;
+    for reference in FOREIGN_REFS {
+        point(reference, foreign);
+        assert_asks(foreign, reference);
+        refused += 1;
+    }
+    assert_eq!(refused, 3);
+
+    point(WORK_BRANCH, published);
+    repository.set_head(WORK_BRANCH).expect("work branch");
+    let local = commit(Some(HEAD), &[published], "local");
+    admit(local).expect("commit made in this checkout");
+    assert_asks(commit(Some(HEAD), &[local, foreign], "merge"), "merge of a fork branch");
+    point(WORK_BRANCH, foreign);
+    assert_asks(commit(Some(HEAD), &[foreign], "on top"), "commit on top of a fork commit");
+    point(WORK_BRANCH, foreign);
+    let amended = repository
+        .find_commit(foreign)
+        .and_then(|commit| commit.amend(Some(HEAD), None, None, None, Some("amended"), None))
+        .expect("amended fork commit");
+    assert_asks(amended, "amended fork commit");
+    confirm_fork_commit(&store, &common, &amended.to_string()).expect("confirmed commit");
+    admit(amended).expect("confirmed commit runs");
+
+    repository.remote_delete(OWN_REMOTE).expect("one remote left");
+    admit(foreign).expect("commit on a branch of the only remote");
 }

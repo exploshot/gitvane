@@ -1194,10 +1194,11 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             let directory = data_dir::app_data_dir()?;
             let store = store::open_peer_sql_store(&directory)?;
             confirm_fork_commit(&store, metadata.common(), &commit)?;
-            let short = &commit[..commit.len().min(7)];
             let text = format!(
                 "{}\n",
-                gitvane_core::agent_run_choice_copy::agent_run_fork_confirmation_prompt(short)
+                gitvane_core::agent_run_choice_copy::agent_run_fork_confirmed_text(
+                    &crate::views::short_sha(&commit)
+                )
             );
             Output::new(CONFIRM_FORK_COMMAND, &commit, text)
         }

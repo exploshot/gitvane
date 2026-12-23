@@ -111,8 +111,10 @@ mod submit;
 mod terminal;
 
 pub use artifacts::*;
+pub(crate) use choice::admit_agent_commit;
 pub use choice::{
-    confirm_fork_commit, resolve_repository_choice, set_repository_choice, show_repository_choice,
+    confirm_fork_commit, require_fork_confirmation, resolve_repository_choice,
+    set_repository_choice, show_repository_choice,
 };
 pub use egress::*;
 use inbox::*;
@@ -857,7 +859,7 @@ fn launch_error_transition(error: &Error) -> RunTransition {
                 | AgentRunError::RunsNotAllowed { .. },
         } => RunTransition::Failed(RunFailure::IsolationUnavailable),
         Error::AgentRun { reason: AgentRunError::ForkConfirmationRequired { .. } } => {
-            RunTransition::Failed(RunFailure::IsolationUnavailable)
+            RunTransition::Failed(RunFailure::ForkConfirmationRequired)
         }
         _ => RunTransition::Failed(RunFailure::RunnerLost),
     }

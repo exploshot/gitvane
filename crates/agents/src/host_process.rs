@@ -283,10 +283,7 @@ impl ProcessGroupGuard {
             let _ = child
                 .try_wait()
                 .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?;
-            if tokio::task::spawn_blocking(move || group_is_empty(group))
-                .await
-                .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))??
-            {
+            if group_settled(group).await? {
                 self.group = None;
                 return Ok(true);
             }
@@ -303,21 +300,21 @@ impl ProcessGroupGuard {
     }
 }
 
-pub(crate) async fn stop_orphaned_process_group(group: Pid, grace: Duration) -> Result<bool> {
-    if tokio::task::spawn_blocking(move || group_is_empty(group))
+pub(crate) async fn group_settled(group: Pid) -> Result<bool> {
+    tokio::task::spawn_blocking(move || group_is_empty(group))
         .await
-        .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))??
-    {
+        .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?
+}
+
+pub(crate) async fn stop_orphaned_process_group(group: Pid, grace: Duration) -> Result<bool> {
+    if group_settled(group).await? {
         return Ok(true);
     }
     signal_group(group, Signal::TERM)?;
     let mut deadline = tokio::time::Instant::now() + grace;
     let mut killed = false;
     loop {
-        if tokio::task::spawn_blocking(move || group_is_empty(group))
-            .await
-            .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))??
-        {
+        if group_settled(group).await? {
             return Ok(true);
         }
         if tokio::time::Instant::now() >= deadline {

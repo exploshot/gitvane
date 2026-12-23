@@ -1,7 +1,13 @@
+use crate::conflict_delivery::place_host_conflict_bundle;
 use crate::host_launch::HostKeyRunCredential;
-use crate::host_process::{HostProcessIo, ProcessGroupGuard, spawn_host_run};
+use crate::host_process::{
+    HostProcessIo, ProcessGroupGuard, group_settled, process_group_from_pid, spawn_host_run,
+    stop_orphaned_process_group,
+};
+use crate::microvm::session::failed_guest_exit;
 use crate::microvm::session::helpers::{failed, lock};
 use crate::microvm::task_protocol::MAX_OUTPUT_BYTES;
+use crate::process::{RecordedProcess, recorded_process};
 use crate::run_lifecycle::runner_lost;
 use crate::run_value_redaction::RunValueRedactor;
 use crate::{
@@ -93,10 +99,29 @@ fn spawn_guarded(
     environment: Vec<(OsString, OsString)>,
     input: Vec<u8>,
     session: &SessionId,
-) -> Result<(ProcessGroupGuard, HostProcessIo)> {
+) -> Result<GuardedHostProcess> {
     let refused = |_: Error| failed(Stage::Preflight, session);
     let io = spawn_host_run(program, arguments, directory, environment, input).map_err(refused)?;
-    Ok((ProcessGroupGuard::new(&io.child).map_err(refused)?, io))
+    let guard = ProcessGroupGuard::new(&io.child).map_err(refused)?;
+    let identity_json = crate::process::child_identity_json(&io.child)
+        .map_err(|_| failed(Stage::Preflight, session))?;
+    Ok(GuardedHostProcess { guard, io, identity_json })
+}
+
+struct GuardedHostProcess {
+    guard: ProcessGroupGuard,
+    io: HostProcessIo,
+    identity_json: String,
+}
+
+async fn run_refused(refusal: Option<&mut watch::Receiver<Option<Error>>>) {
+    if let Some(refusal) = refusal {
+        let open = refusal.wait_for(Option::is_some).await.is_ok();
+        if open {
+            return;
+        }
+    }
+    std::future::pending().await
 }
 
 fn classify_exit_status(status: std::process::ExitStatus) -> GuestExit {
@@ -225,6 +250,7 @@ struct SupervisedHost {
     guard: ProcessGroupGuard,
     child: tokio::process::Child,
     host_key: Option<HostKeyRunCredential>,
+    conflict_bundle: Option<tempfile::TempDir>,
 }
 
 impl SupervisedHost {
@@ -233,6 +259,7 @@ impl SupervisedHost {
         let confirmed_empty = self.guard.stop_group(&mut self.child, grace).await?;
         if confirmed_empty {
             self.host_key = None;
+            drop(self.conflict_bundle.take());
         }
         Ok(confirmed_empty)
     }
@@ -262,7 +289,7 @@ struct HostSession {
     stop_signal: Arc<Notify>,
     supervisor: tokio::sync::Mutex<SupervisorState>,
     events: StdMutex<Option<mpsc::Receiver<Event>>>,
-    identity_json: Option<String>,
+    identity_json: String,
     host_relay: StdMutex<Option<crate::host_relay::HostRelayListener>>,
 }
 
@@ -273,31 +300,26 @@ fn run_value_redactor(host_key: Option<&HostKeyRunCredential>) -> RunValueRedact
     }
 }
 
-fn captured_identity_json(child: &tokio::process::Child) -> Option<String> {
-    let pid = child.id()?;
-    let identity = crate::process::process_identity_with_executable(pid).ok()?;
-    serde_json::to_string(&identity).ok()
-}
-
 impl HostSession {
     fn spawn(
-        guard: ProcessGroupGuard,
-        io: HostProcessIo,
+        spawned: GuardedHostProcess,
         session_id: SessionId,
         limits: WorkerProcessLimits,
         output_bytes: u64,
         host_relay: Option<crate::host_relay::HostRelayListener>,
         host_key: Option<HostKeyRunCredential>,
+        conflict_bundle: Option<tempfile::TempDir>,
     ) -> Arc<Self> {
+        let GuardedHostProcess { guard, io, identity_json } = spawned;
         let HostProcessIo { child, input, stdout, stderr } = io;
         let redactor = run_value_redactor(host_key.as_ref());
-        let identity_json = captured_identity_json(&child);
+        let mut refusal = host_key.as_ref().map(HostKeyRunCredential::refusal);
         let (events_tx, events_rx) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
         let (status_tx, status) = watch::channel(RunnerLiveness::Alive);
         let stop_signal = Arc::new(Notify::new());
         let signal = Arc::clone(&stop_signal);
         let id = session_id.clone();
-        let mut supervised = SupervisedHost { guard, child, host_key };
+        let mut supervised = SupervisedHost { guard, child, host_key, conflict_bundle };
         let handle = tokio::spawn(async move {
             let progress = Arc::new(OutputProgress::default());
             let mut delivery = tokio::task::JoinSet::new();
@@ -324,6 +346,7 @@ impl HostSession {
                     result = supervised.child.wait() => Some(result),
                     () = tokio::time::sleep(limits.max_runtime) => None,
                     () = signal.notified() => None,
+                    () = run_refused(refusal.as_mut()) => None,
                 };
                 let confirmed_empty = supervised.stop_group(limits.termination_grace).await?;
                 delivery.abort_all();
@@ -381,6 +404,9 @@ impl HostSession {
                             exit = GuestExit::Failed { stage: Stage::Stream };
                         }
                     }
+                }
+                if let Some(error) = refusal.as_ref().and_then(|refusal| refusal.borrow().clone()) {
+                    exit = failed_guest_exit(&error, Stage::Egress);
                 }
                 progress
                     .send(&events_tx, |sequence| Event::Exited { sequence, outcome: exit.clone() })
@@ -459,7 +485,7 @@ impl RunBackendHandle for Arc<HostSession> {
         Box::pin(async move { session.finish().await })
     }
     fn process_identity_json(&self) -> Option<String> {
-        self.identity_json.clone()
+        Some(self.identity_json.clone())
     }
     fn open_host_mcp_channel(
         &self,
@@ -530,6 +556,7 @@ impl AgentRunner for HostRunner {
             let directory = context.worktree.canonical_path.clone();
             let fence = context.lease_fence;
             let RunContext { run_id, attempt, launch_fence, launch, host_relay, .. } = context;
+            let mut conflict_bundle = None;
             let (executable_path, arguments, environment, input, session_id, relay, host_key) =
                 match host_relay {
                     Some(mut prepared) => {
@@ -549,6 +576,7 @@ impl AgentRunner for HostRunner {
                         };
                         let locations =
                             crate::host_launch::host_cli_locations_for(command.program)?;
+                        conflict_bundle = place_host_conflict_bundle(&mut command)?;
                         let environment = crate::host_launch::host_cli_environment(
                             &mut command,
                             &directory,
@@ -621,17 +649,17 @@ impl AgentRunner for HostRunner {
                 credential.revoke();
             }
             published?;
-            let (guard, io) = spawned.ok_or_else(|| {
+            let spawned = spawned.ok_or_else(|| {
                 Error::invalid_agent_run(InvalidRequestSite::WorkerProfileInvalid)
             })?;
             let session = HostSession::spawn(
-                guard,
-                io,
+                spawned,
                 session_id,
                 launch.limits,
                 output_bytes,
                 relay,
                 host_key,
+                conflict_bundle,
             );
             tracked
                 .insert(run_id, TrackedHostRun { attempt, fence, session: Arc::clone(&session) });
@@ -694,19 +722,15 @@ async fn recover_lost_across_restart(
     let Some(identity_json) = persisted.identity_json else {
         return Ok(None);
     };
-    let alive = crate::process::process_identity_live_json(&identity_json)
-        .map_err(|_| runner_lost(run_id))?;
-    if !alive {
-        return Ok(Some(RunnerStopProof::recovery_stopped(run_id, attempt, fence)));
-    }
-    let pid =
-        crate::process::process_identity_pid(&identity_json).map_err(|_| runner_lost(run_id))?;
-    let group = crate::host_process::process_group_from_pid(pid)?;
-    if crate::host_process::stop_orphaned_process_group(group, HOST_GROUP_RECOVERY_GRACE).await? {
-        Ok(Some(RunnerStopProof::recovery_stopped(run_id, attempt, fence)))
-    } else {
-        Ok(None)
-    }
+    let stopped = match recorded_process(&identity_json).map_err(|_| runner_lost(run_id))? {
+        RecordedProcess::Ended => true,
+        RecordedProcess::LeaderGone(pid) => group_settled(process_group_from_pid(pid)?).await?,
+        RecordedProcess::Live(pid) => {
+            stop_orphaned_process_group(process_group_from_pid(pid)?, HOST_GROUP_RECOVERY_GRACE)
+                .await?
+        }
+    };
+    Ok(stopped.then(|| RunnerStopProof::recovery_stopped(run_id, attempt, fence)))
 }
 
 struct HostContainedSession {
@@ -735,7 +759,7 @@ impl ContainedWorkerSession for HostContainedSession {
                 .collect::<Result<_>>()?;
             let environment = filtered_host_environment(profile.environment()).await?;
             let mut sessions = lock(&self.sessions, &self.id)?;
-            let (guard, io) = spawn_guarded(
+            let spawned = spawn_guarded(
                 profile.executable(),
                 &arguments,
                 &self.directory,
@@ -744,11 +768,11 @@ impl ContainedWorkerSession for HostContainedSession {
                 &self.id,
             )?;
             let session = HostSession::spawn(
-                guard,
-                io,
+                spawned,
                 self.id.clone(),
                 limits,
                 MAX_OUTPUT_BYTES as u64,
+                None,
                 None,
                 None,
             );

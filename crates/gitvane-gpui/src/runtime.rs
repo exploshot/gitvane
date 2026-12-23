@@ -1333,11 +1333,16 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn flow_isolation(&self, definition: FlowDefinition) -> RuntimeFuture<IsolationPreflight> {
+    pub fn flow_isolation(
+        &self,
+        path: PathBuf,
+        definition: FlowDefinition,
+    ) -> RuntimeFuture<IsolationPreflight> {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             run_blocking(FLOW_ISOLATION_OPERATION, move || {
-                resolve_run_services(&cell, &session)?.flow_isolation_preflight(&definition)
+                resolve_run_services(&cell, &session)?
+                    .flow_isolation_preflight(&definition, repository_text(&path)?)
             })
             .await
         })

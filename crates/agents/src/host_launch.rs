@@ -2,9 +2,11 @@ use crate::GuestCommandSpec;
 use crate::cli_driver::{
     ANTHROPIC_BASE_URL_KEY, CLAUDE_CONFIG_DIR_KEY, CLAUDE_ENV_KEY, CLAUDE_PROGRAM, CODEX_ENV_KEY,
     CODEX_HOME_KEY, CODEX_PROGRAM, CODEX_STDIN_ARGUMENT, codex_key_config_args,
+    codex_writable_roots,
 };
 use crate::conflict_delivery::STAGED_CONFLICT_BUNDLE_PATH_ENV;
 use crate::host_runner::filtered_host_environment;
+use crate::microvm::protocol::SHARE_MOUNT_POINT;
 use crate::{HostRelayListener, LaneLaunch};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::account_registry::AccountId;
@@ -13,6 +15,7 @@ use std::ffi::OsString;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use tokio::sync::watch;
 
 const CLAUDE_RESUME_ARGUMENT: &str = "--resume";
 const CODEX_RESUME_COMMAND: &str = "resume";
@@ -62,6 +65,7 @@ pub trait HostKeyLease: Send + Sync {
     fn base_url(&self) -> &str;
     fn run_value(&self) -> &str;
     fn revoke(&self);
+    fn refusal(&self) -> watch::Receiver<Option<Error>>;
 }
 
 pub type HostKeyLeaseOpener = Arc<
@@ -91,6 +95,10 @@ impl HostKeyRunCredential {
 
     pub fn revoke(&self) {
         self.lease.revoke();
+    }
+
+    pub fn refusal(&self) -> watch::Receiver<Option<Error>> {
+        self.lease.refusal()
     }
 
     pub fn config_directory(&self) -> &Path {
@@ -178,6 +186,10 @@ pub async fn host_cli_environment(
     ));
     environment.push((OsString::from(GIT_WORK_TREE_ENV), worktree.as_os_str().to_owned()));
     git_engine::stage_microvm_worktree_gitdir(worktree)?;
+    let guest_roots = codex_writable_roots(Path::new(SHARE_MOUNT_POINT))?;
+    for argument in spec.arguments.iter_mut().filter(|argument| **argument == guest_roots) {
+        *argument = codex_writable_roots(worktree)?;
+    }
     spec.arguments.splice(0..0, key_arguments);
     add_resume_arguments(spec)?;
     Ok(environment)

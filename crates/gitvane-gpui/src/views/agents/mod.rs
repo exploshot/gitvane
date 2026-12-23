@@ -999,7 +999,7 @@ impl AgentsView {
         let Some((path, definition)) = self.model.preflight_request() else {
             return;
         };
-        let work = self.backend.isolation(definition);
+        let work = self.backend.isolation(path.clone(), definition);
         let job = RunsJob::flow(
             copy::JOB_CHECKING_ISOLATION,
             copy::FLOW_ISOLATION_FAILED,

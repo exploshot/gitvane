@@ -21,6 +21,7 @@ use sha1::Sha1;
 use sha2::digest::DynDigest;
 use sha2::{Digest, Sha256, Sha512};
 use shared_errors::{Error, MicroVmStage, WorkerError};
+use shared_types::agent_runtime::IsolationClass;
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate};
 use shared_types::{
     BUILTIN_LOCAL_CHECK_RESULTS, DEPENDENCY_ECOSYSTEMS, DependencyInsight, Ecosystem,
@@ -31,6 +32,7 @@ use shared_types::{
     ResolutionState, RunLocalChecksOutcome,
 };
 
+use crate::agent_runs::{require_fork_confirmation, resolve_repository_choice};
 use crate::flow_execution::FlowProgress;
 
 const OWNER: &str = "local-check-runner";
@@ -225,15 +227,48 @@ struct ReviewNpmManifest {
 
 pub struct BackendGuest {
     backend: Arc<dyn ContainedWorkerBackend>,
+    fork_confirmation: Option<ForkConfirmation>,
+}
+
+struct ForkConfirmation {
+    store: Arc<store::SqlStore>,
+    common: PathBuf,
 }
 
 impl BackendGuest {
     pub fn new(backend: Arc<dyn ContainedWorkerBackend>) -> Self {
-        Self { backend }
+        Self { backend, fork_confirmation: None }
     }
 }
 
+pub fn repository_check_guest(
+    store: &Arc<store::SqlStore>,
+    common: &Path,
+    micro_vm: impl FnOnce() -> Result<Option<Arc<dyn ContainedWorkerBackend>>, Error>,
+) -> Result<Option<Arc<dyn LocalCheckGuest>>, Error> {
+    let guest = match resolve_repository_choice(store, common)? {
+        IsolationClass::Host => Some(BackendGuest {
+            backend: Arc::new(agents::HostContainedWorkerBackend::default()),
+            fork_confirmation: Some(ForkConfirmation {
+                store: Arc::clone(store),
+                common: common.to_path_buf(),
+            }),
+        }),
+        IsolationClass::MicroVm => micro_vm()?.map(BackendGuest::new),
+    };
+    Ok(guest.map(|guest| Arc::new(guest) as Arc<dyn LocalCheckGuest>))
+}
+
 impl LocalCheckGuest for BackendGuest {
+    fn admit_commit(&self, repo_path: &str, head_oid: &str) -> Result<(), Error> {
+        match &self.fork_confirmation {
+            Some(ForkConfirmation { store, common }) => {
+                require_fork_confirmation(store, common, repo_path, head_oid)
+            }
+            None => Ok(()),
+        }
+    }
+
     fn program_path(&self, program: &str) -> Option<PathBuf> {
         (program == GUEST_SHELL_NAME).then(|| PathBuf::from(GUEST_SHELL))
     }
@@ -247,6 +282,7 @@ impl LocalCheckGuest for BackendGuest {
 }
 
 pub trait LocalCheckGuest: Send + Sync {
+    fn admit_commit(&self, repo_path: &str, head_oid: &str) -> Result<(), Error>;
     fn program_path(&self, program: &str) -> Option<PathBuf>;
     fn backend(
         &self,
@@ -989,6 +1025,7 @@ async fn run_one(
 ) -> Result<LocalCheckResult, Error> {
     let LocalCheckSource { repo_path, head_oid } = source;
     let LocalCheckRunHooks { sources, dependencies, gate, progress } = hooks;
+    guest.admit_commit(repo_path, head_oid)?;
     let creation = match gate {
         Some(gate) => gate.create(repo_path, head_oid).await,
         None => git_engine::create_local_check_worktree(

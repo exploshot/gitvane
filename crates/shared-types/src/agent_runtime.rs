@@ -441,6 +441,7 @@ pub enum RunFailure {
     EnvironmentRestoreUnavailable,
     EnvironmentOverlayUnavailable,
     IsolationUnavailable,
+    ForkConfirmationRequired,
     LeaseOccupied,
     LeaseFenced,
     WorktreeChanged,

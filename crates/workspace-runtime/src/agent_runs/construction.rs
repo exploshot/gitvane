@@ -32,32 +32,29 @@ impl RunServices {
         Ok(())
     }
 
-    pub fn conflict_available(&self) -> Result<bool> {
-        Ok(self.conflict_model_family()?.is_some())
+    pub fn conflict_available(&self, path: &str) -> Result<bool> {
+        Ok(self.conflict_model_family(path)?.is_some())
     }
 
-    pub fn conflict_model_family(&self) -> Result<Option<String>> {
-        self.refresh_micro_vm()?;
+    pub fn conflict_model_family(&self, path: &str) -> Result<Option<String>> {
+        let class = self.resolve_isolation_choice_for_path(path)?;
         let account_pool_available = self.current_account_pool()?.is_some();
         if !(self.reconciled.load(Ordering::Acquire)
             && self.history_root.is_some()
-            && self.runner_configured()
             && account_pool_available
             && self.account_lanes_configured())
         {
             return Ok(None);
         }
         let cli = self.cli_for_run(RunKind::Conflict, None)?;
-        match self
-            .current_launch()?
-            .resolve_guest_run(cli)
-            .and_then(|_| self.validate_micro_vm_model(cli, None))
-        {
-            Ok(_) => {}
-            Err(Error::MicroVmRefused { .. }) => return Ok(None),
-            Err(error) => return Err(error),
+        match self.admit_launch(class, cli, None) {
+            Ok(launch) => Ok(Some(launch.profile.program)),
+            Err(
+                Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }
+                | Error::MicroVmRefused { .. },
+            ) => Ok(None),
+            Err(error) => Err(error),
         }
-        Ok(Some(self.current_launch()?.resolve_guest_run(cli)?.profile.program))
     }
 
     pub fn new_isolated(

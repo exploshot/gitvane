@@ -273,7 +273,8 @@ impl ModelLaneAdapter for ApiKeyLane {
             AccountCredentialReference::OpenAiCompatible { model, .. } => {
                 let model = ModelField::new(model.clone())?;
                 let input = request.input().clone().with_provider_model(model.clone());
-                let request = AgentLaunchRequest::new(input, vec![model.clone()], environment)?;
+                let request = AgentLaunchRequest::new(input, vec![model.clone()], environment)?
+                    .with_relay(request.relay().clone());
                 cli_driver_for(profile.tool, &model).guest_launch(&request)?
             }
             _ => cli_driver_for(profile.tool, model)

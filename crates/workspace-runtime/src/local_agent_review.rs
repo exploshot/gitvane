@@ -164,18 +164,13 @@ pub async fn await_review_output(
     }
 }
 
-async fn submit_review(services: &RunServices, mut request: AgentRunRequest) -> Result<AgentRunId> {
-    request.required_isolation = services.effective_isolation()?;
-    Ok(services.submit(request).await?.run_id)
-}
-
 impl LocalReviewer for RunServices {
     fn review<'a>(
         &'a self,
         request: AgentRunRequest,
     ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>> {
         Box::pin(async move {
-            let run_id = submit_review(self, request).await?;
+            let run_id = self.submit(request).await?.run_id;
             await_review_output(self, run_id, RUN_WAIT, QUEUED_POLL).await
         })
     }

@@ -537,14 +537,7 @@ impl RunServices {
                 self.fail_queued(record.run.run_id, RunFailure::SourceUnavailable).await?;
                 continue;
             };
-            match git_engine::get_repository_status(status_path).and_then(|status| {
-                self.require_fork_confirmation(
-                    record.run.required_isolation,
-                    Path::new(&record.run.repository_id),
-                    status_path,
-                    status.head_sha.as_deref(),
-                )
-            }) {
+            match self.admit_queued_commit(&record, status_path) {
                 Ok(()) => {}
                 Err(Error::AgentRun { reason: AgentRunError::ForkConfirmationRequired { .. } }) => {
                     pending = true;
@@ -572,7 +565,7 @@ impl RunServices {
                     continue;
                 }
             };
-            let launch = match self.resolve_run_launch(cli) {
+            let launch = match self.resolve_run_launch(record.run.required_isolation, cli) {
                 Ok(launch) => launch,
                 Err(
                     Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }
@@ -633,6 +626,16 @@ impl RunServices {
                 ) => {
                     pending = true;
                     continue;
+                }
+                Err(
+                    error @ Error::AgentRun {
+                        reason:
+                            AgentRunError::ChoiceRequired { .. }
+                            | AgentRunError::ForkConfirmationRequired { .. },
+                    },
+                ) => {
+                    self.settle_dispatch_error(run_id, &error).await?;
+                    pending = true;
                 }
                 Err(
                     error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } },

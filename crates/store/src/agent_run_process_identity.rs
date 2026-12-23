@@ -54,8 +54,3 @@ pub fn get_agent_run_process_identity(
         identity_json: stored.identity_json,
     }))
 }
-
-pub fn clear_agent_run_process_identity(store: &SqlStore, run_id: AgentRunId) -> Result<()> {
-    store.durable().delete_if_present(&AGENT_RUN_PROCESS_IDENTITY, &identity_key(run_id))?;
-    Ok(())
-}

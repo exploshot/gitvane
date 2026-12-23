@@ -1,7 +1,7 @@
 use crate::agent_run_egress::ProviderSessionGateway;
 use agents::microvm::session::{
     GatewayEgressBody, GatewayEgressMethod, GatewayEgressRequest, GatewayEgressVerdict,
-    SessionGateway,
+    SessionGateway, ends_run,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::stream;
@@ -29,7 +29,7 @@ use std::{
     convert::Infallible,
     io::ErrorKind,
     net::Ipv4Addr,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use subtle::ConstantTimeEq;
@@ -73,7 +73,7 @@ struct AddressState {
     value: HostRunValue,
     authority: String,
     revoked: watch::Sender<bool>,
-    last_error: OnceLock<Error>,
+    refusal: watch::Sender<Option<Error>>,
 }
 
 pub struct HostKeyAddress {
@@ -107,7 +107,7 @@ impl HostKeyAddress {
             value: HostRunValue(URL_SAFE_NO_PAD.encode(nonce)),
             authority,
             revoked: watch::channel(false).0,
-            last_error: OnceLock::new(),
+            refusal: watch::channel(None).0,
         });
         let (shutdown, stopping) = watch::channel(false);
         let task = tokio::spawn(listen(listener, Arc::clone(&state), stopping));
@@ -123,8 +123,8 @@ impl HostKeyAddress {
     pub fn revoke(&self) {
         self.state.revoked.send_replace(true);
     }
-    pub fn last_error(&self) -> Option<Error> {
-        self.state.last_error.get().cloned()
+    pub fn refusal(&self) -> watch::Receiver<Option<Error>> {
+        self.state.refusal.subscribe()
     }
 
     pub async fn close(mut self) -> Result<()> {
@@ -136,8 +136,14 @@ impl HostKeyAddress {
 }
 
 impl AddressState {
-    fn record(&self, error: Error) {
-        self.last_error.get_or_init(|| error);
+    fn record(&self, error: &Error) {
+        if ends_run(error) {
+            self.refusal.send_if_modified(|refusal| {
+                let first = refusal.is_none();
+                refusal.get_or_insert_with(|| error.clone());
+                first
+            });
+        }
     }
 
     fn require_active(&self) -> Result<()> {
@@ -145,20 +151,6 @@ impl AddressState {
             return Err(denied());
         }
         Ok(())
-    }
-
-    fn record_request(&self, error: &Error) {
-        if !matches!(
-            error,
-            Error::MicroVmRefused { .. }
-                | Error::MicroVmFailed { .. }
-                | Error::MicroVmHostRejected { .. }
-                | Error::ModelKeyRefused {
-                    reason: ModelKeyRefusal::Unreachable | ModelKeyRefusal::RateLimited,
-                }
-        ) {
-            self.record(error.clone());
-        }
     }
 }
 
@@ -182,6 +174,10 @@ impl agents::HostKeyLease for HostKeyLeaseAdapter {
 
     fn revoke(&self) {
         self.0.revoke();
+    }
+
+    fn refusal(&self) -> watch::Receiver<Option<Error>> {
+        self.0.refusal()
     }
 }
 
@@ -249,7 +245,7 @@ async fn listen(
     state.revoked.send_replace(true);
     connections.abort_all();
     while connections.join_next().await.is_some() {}
-    result.inspect_err(|error| state.record(error.clone()))
+    result
 }
 
 fn temporary_accept_error(error: &std::io::Error) -> bool {
@@ -366,7 +362,7 @@ async fn respond(
     let permit = slots.acquire_owned().await.map_err(|_| denied())?;
     state.require_active()?;
     let (account, _, credentials) =
-        state.gateway.host_key_configuration().inspect_err(|error| state.record(error.clone()))?;
+        state.gateway.host_key_configuration().inspect_err(|error| state.record(error))?;
     let url = credentials.model_request_url(account.id.as_str(), &request.uri().to_string())?;
     let mut forwarded = Vec::new();
     for (name, value) in headers {
@@ -410,7 +406,7 @@ async fn respond(
             },
         )
         .await
-        .inspect_err(|error| state.record_request(error))?;
+        .inspect_err(|error| state.record(error))?;
     let reply = outcome
         .response
         .map_err(|error| {
@@ -427,7 +423,7 @@ async fn respond(
                 error
             }
         })
-        .inspect_err(|error| state.record_request(error))?;
+        .inspect_err(|error| state.record(error))?;
     let (body, events) = match reply.body {
         GatewayEgressBody::Complete(bytes) if bytes.len() <= MAX_RESPONSE_BYTES => {
             (full(bytes), false)
@@ -444,7 +440,7 @@ async fn respond(
     let stream_state = Arc::clone(state);
     let body = body
         .map_err(move |error| {
-            stream_state.record_request(&error);
+            stream_state.record(&error);
             error
         })
         .map_frame(move |frame| {

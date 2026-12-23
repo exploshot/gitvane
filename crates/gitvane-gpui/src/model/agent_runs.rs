@@ -283,6 +283,7 @@ pub fn failure_line(failure: &RunFailure) -> String {
         | RunFailure::EnvironmentRestoreUnavailable
         | RunFailure::EnvironmentOverlayUnavailable => copy::AGENT_RUN_FAILURE_ENVIRONMENT_LAYER,
         RunFailure::IsolationUnavailable => copy::AGENT_RUN_FAILURE_ISOLATION_UNAVAILABLE,
+        RunFailure::ForkConfirmationRequired => copy::AGENT_RUN_FAILURE_FORK_CONFIRMATION,
         RunFailure::LeaseOccupied => copy::AGENT_RUN_FAILURE_LEASE_OCCUPIED,
         RunFailure::LeaseFenced => copy::AGENT_RUN_FAILURE_LEASE_FENCED,
         RunFailure::WorktreeChanged => copy::AGENT_RUN_FAILURE_WORKTREE_CHANGED,

@@ -388,6 +388,19 @@ pub(super) async fn monitor(
     let _ = stop_inner_with_failure(&inner, DEFAULT_STOP_GRACE, failure).await;
 }
 
+pub fn ends_run(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }
+            | Error::ModelKeyRefused {
+                reason: ModelKeyRefusal::SpendingLimit
+                    | ModelKeyRefusal::PriceUnknown
+                    | ModelKeyRefusal::InvalidKey
+                    | ModelKeyRefusal::NoCredit
+            }
+    )
+}
+
 pub fn failed_guest_exit(error: &Error, stage: MicroVmStage) -> GuestExit {
     match error.root_cause() {
         Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {

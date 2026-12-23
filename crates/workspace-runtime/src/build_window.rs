@@ -86,7 +86,7 @@ pub struct DueBuildReport {
     pub waiting: Vec<DueBuildWaiting>,
 }
 
-fn waits_on_agent_choice(error: &Error) -> bool {
+pub(crate) fn waits_on_agent_choice(error: &Error) -> bool {
     matches!(
         error,
         Error::AgentRun {

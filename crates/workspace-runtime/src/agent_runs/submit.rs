@@ -1,3 +1,5 @@
+use crate::agent_author::planned_run_commit;
+
 use super::*;
 
 impl RunServices {
@@ -104,6 +106,8 @@ impl RunServices {
                         | AgentRunError::OutputRetentionCapacity
                         | AgentRunError::LeaseOccupied { .. }
                         | AgentRunError::RevisionConflict { .. }
+                        | AgentRunError::ChoiceRequired { .. }
+                        | AgentRunError::ForkConfirmationRequired { .. }
                 } | Error::RepositoryLeaseBusy { .. }
                     | Error::RepositoryScopeBusy
             )
@@ -193,13 +197,15 @@ impl RunServices {
             request.input = request.input.with_selected_cli(cli);
             request.input = self.chosen_antigravity_account(request.input)?;
         }
-        if self.micro_vm_runner_attached() && request.input.provider_model().is_none() {
+        if (request.required_isolation == IsolationClass::Host || self.micro_vm_runner_attached())
+            && request.input.provider_model().is_none()
+        {
             let cli = self.cli_for_run(request.kind, Some(&request.input))?;
             request.input = request.input.with_provider_model(self.model_for(cli)?);
         }
         self.select_runner(request.required_isolation)?;
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
-        self.resolve_run_launch(cli)?;
+        self.resolve_run_launch(request.required_isolation, cli)?;
         if self.require_account_pool && !injected && self.current_account_pool()?.is_none() {
             return Err(run_error(AgentRunError::PoolNoAccounts));
         }
@@ -346,7 +352,11 @@ impl RunServices {
     pub(super) fn authorize_request(&self, request: AgentRunRequest) -> Result<AgentRunRequest> {
         self.current_launch()?;
         let required = self.resolve_isolation_choice_for_path(&request.repository_path)?;
-        self.require_fork_confirmation_for_path(required, &request.repository_path)?;
+        if required == IsolationClass::Host {
+            let commit =
+                planned_run_commit(&request.repository_path, request.kind, &request.task_ref)?;
+            self.require_fork_confirmation_for_path(&request.repository_path, commit.as_deref())?;
+        }
         AgentRunRequest::new(
             request.run_id,
             request.repository_path,

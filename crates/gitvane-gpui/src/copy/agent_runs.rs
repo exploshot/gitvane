@@ -248,6 +248,7 @@ pub const AGENT_RUN_FAILURE_ENVIRONMENT_CONFIGURATION: &str = "Environment confi
 pub const AGENT_RUN_FAILURE_ENVIRONMENT_SETUP: &str = "Environment setup failed";
 pub const AGENT_RUN_FAILURE_ENVIRONMENT_LAYER: &str = "Environment layer unavailable";
 pub const AGENT_RUN_FAILURE_ISOLATION_UNAVAILABLE: &str = "Isolation unavailable";
+pub const AGENT_RUN_FAILURE_FORK_CONFIRMATION: &str = "Commit from a fork not confirmed";
 pub const AGENT_RUN_FAILURE_LEASE_OCCUPIED: &str = "Worktree is leased by another run";
 pub const AGENT_RUN_FAILURE_LEASE_FENCED: &str = "Worktree lease was fenced";
 pub const AGENT_RUN_FAILURE_WORKTREE_CHANGED: &str = "Worktree changed";

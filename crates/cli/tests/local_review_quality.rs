@@ -142,6 +142,10 @@ impl agents::ContainedWorkerSession for AdmittedCheckSession {
 }
 
 impl workspace_runtime::local_checks::LocalCheckGuest for AdmittedCheckGuest {
+    fn admit_commit(&self, _repo_path: &str, _head_oid: &str) -> Result<(), shared_errors::Error> {
+        Ok(())
+    }
+
     fn program_path(&self, program: &str) -> Option<PathBuf> {
         (program == CHECK_PROGRAM).then(|| PathBuf::from(CHECK_PROGRAM_PATH))
     }
@@ -698,6 +702,9 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
 
     let checks =
         request(json!({"repository_path":path,"id":REVIEW_ID,"expected_head_oid":second_text}));
+    let (code, chosen) =
+        json_command(&fixture.path, &data, &["repo", "settings", "set", "agents.runs", "microvm"]);
+    assert_eq!(code, 0, "{chosen}");
     let (code, run) = json_command(
         &fixture.path,
         &data,

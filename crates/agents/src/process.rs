@@ -265,6 +265,11 @@ pub(crate) fn process_identity_with_executable(pid: u32) -> WorkerResult<Process
     Ok(identity)
 }
 
+pub(crate) fn child_identity_json(child: &tokio::process::Child) -> WorkerResult<String> {
+    serde_json::to_string(&process_identity(child.id().ok_or_else(leader_unreaped)?)?)
+        .map_err(wait_fault)
+}
+
 pub fn current_process_identity_json() -> WorkerResult<String> {
     serde_json::to_string(&process_identity_with_executable(std::process::id())?)
         .map_err(wait_fault)
@@ -284,23 +289,35 @@ fn parsed_identity_json(identity: &str) -> WorkerResult<ProcessIdentity> {
     Ok(identity)
 }
 
-pub fn process_identity_live_json(identity: &str) -> WorkerResult<bool> {
+pub(crate) enum RecordedProcess {
+    Live(u32),
+    LeaderGone(u32),
+    Ended,
+}
+
+pub(crate) fn recorded_process(identity: &str) -> WorkerResult<RecordedProcess> {
     let identity = parsed_identity_json(identity)?;
-    if boot_id_differs(&identity.boot_id)?
-        || process_start_time(identity.pid)? != Some(identity.start_time)
-    {
-        return Ok(false);
+    if boot_id_differs(&identity.boot_id)? {
+        return Ok(RecordedProcess::Ended);
+    }
+    match process_start_time(identity.pid)? {
+        None => return Ok(RecordedProcess::LeaderGone(identity.pid)),
+        Some(start) if start != identity.start_time => return Ok(RecordedProcess::Ended),
+        Some(_) => {}
     }
     if let Some(executable) = identity.executable
         && process_executable_identity(identity.pid)? != Some(executable)
     {
-        return Ok(false);
+        return Ok(RecordedProcess::LeaderGone(identity.pid));
     }
-    Ok(process_start_time(identity.pid)? == Some(identity.start_time))
+    if process_start_time(identity.pid)? != Some(identity.start_time) {
+        return Ok(RecordedProcess::LeaderGone(identity.pid));
+    }
+    Ok(RecordedProcess::Live(identity.pid))
 }
 
-pub(crate) fn process_identity_pid(identity: &str) -> WorkerResult<u32> {
-    Ok(parsed_identity_json(identity)?.pid)
+pub fn process_identity_live_json(identity: &str) -> WorkerResult<bool> {
+    Ok(matches!(recorded_process(identity)?, RecordedProcess::Live(_)))
 }
 
 pub type WorkerOutputReceiver = Receiver<WorkerOutputUpdate>;

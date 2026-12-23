@@ -12,8 +12,9 @@ pub const AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT: &str = "The agent runs as you: it
      Stop.";
 pub const AGENT_RUN_CHOICE_MICROVM_TEXT: &str = "The agent runs in a small virtual machine and works on a copy of this repository's \
      files. This needs virtualization on this computer and a download.";
-const AGENT_RUN_FORK_CONFIRMATION_PREFIX: &str = "This code comes from a pull request outside this repository. The agent or check runs \
+const AGENT_RUN_FORK_CONFIRMATION_PREFIX: &str = "GitVane cannot tell that this code is yours or on your remote. The agent or check runs \
      it as you. Run it for commit ";
+const AGENT_RUN_FORK_CONFIRMED_PREFIX: &str = "Agents and checks may now run as you on commit ";
 
 pub fn agent_run_choice_key(choice: RepositoryAgentChoice) -> &'static str {
     match choice {
@@ -42,4 +43,8 @@ pub fn agent_run_choice_text(choice: RepositoryAgentChoice) -> &'static str {
 
 pub fn agent_run_fork_confirmation_prompt(short_commit: &str) -> String {
     format!("{AGENT_RUN_FORK_CONFIRMATION_PREFIX}{short_commit}?")
+}
+
+pub fn agent_run_fork_confirmed_text(short_commit: &str) -> String {
+    format!("{AGENT_RUN_FORK_CONFIRMED_PREFIX}{short_commit}.")
 }

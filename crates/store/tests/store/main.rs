@@ -9,6 +9,8 @@ mod agent_records_migration;
 mod agent_run_choice;
 #[path = "../agent_run_choice_migration.rs"]
 mod agent_run_choice_migration;
+#[path = "../agent_run_process_identity.rs"]
+mod agent_run_process_identity;
 #[path = "../agent_tooling.rs"]
 mod agent_tooling;
 #[path = "../authorized_repository.rs"]

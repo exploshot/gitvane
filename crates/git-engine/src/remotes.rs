@@ -7,9 +7,9 @@ use std::{
 };
 
 use git2::{
-    AutotagOption, Branch, BranchType, Direction, ErrorCode, FetchOptions, FetchPrune, IntoCString,
-    Oid, ProxyOptions, PushOptions, ReferenceType, Remote, RemoteCallbacks, RemoteHead,
-    RemoteRedirect, RemoteUpdateFlags, Repository,
+    AutotagOption, Branch, Direction, ErrorCode, FetchOptions, FetchPrune, IntoCString, Oid,
+    ProxyOptions, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect,
+    RemoteUpdateFlags, Repository,
 };
 use shared_errors::{DispatchPhase, Error, PushRejection};
 use shared_types::branch_push_ref;
@@ -93,7 +93,6 @@ const OP_GRAPH_DESCENDANT: &str = "graph_descendant_of";
 const OP_BRANCH_NAME_IS_VALID: &str = "branch_name_is_valid";
 const OP_REMOTE_TRACKING_SNAPSHOT: &str = "remote_tracking_snapshot";
 const OP_FIND_REVIEW_COMMIT: &str = "find_review_commit";
-const OP_COMMIT_ON_REMOTE_TRACKING_BRANCH: &str = "commit_on_remote_tracking_branch";
 const FULL_REF_PREFIX: &str = "refs/";
 const REVIEW_REFSPEC_WILDCARD: char = '*';
 const REVIEW_REFSPEC_SEPARATOR: char = ':';
@@ -1962,28 +1961,6 @@ pub fn remote_tip(
     advertised_oid
         .map(|oid| oid.to_string())
         .ok_or(Error::GitRefNotFound { operation: OP_LIST_REMOTE_HEADS, git_ref: branch_ref })
-}
-
-pub fn commit_on_remote_tracking_branch(repo_path: &str, commit_oid: &str) -> Result<bool, Error> {
-    let operation = OP_COMMIT_ON_REMOTE_TRACKING_BRANCH;
-    let failed = |err| git_err(operation, err);
-    let repo = open_repository(repo_path)?;
-    let target = Oid::from_str(commit_oid).map_err(failed)?;
-    repo.find_commit(target).map_err(failed)?;
-    for remote in repo.branches(Some(BranchType::Remote)).map_err(failed)? {
-        let (remote, _) = remote.map_err(failed)?;
-        if remote.get().kind() != Some(ReferenceType::Direct) {
-            continue;
-        }
-        let tip = match remote.get().peel_to_commit() {
-            Ok(commit) => commit.id(),
-            Err(_) => continue,
-        };
-        if tip == target || repo.graph_descendant_of(tip, target).map_err(failed)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 pub fn delete_remote_branch(

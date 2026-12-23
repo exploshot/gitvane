@@ -68,6 +68,7 @@ mod native_rebase;
 pub mod network_timeouts;
 mod object_inspection;
 mod overlap;
+mod own_commits;
 mod patch;
 mod path_identity;
 mod pre_push_hook;
@@ -278,6 +279,7 @@ pub use object_inspection::{ObjectRead, read_object};
 pub use overlap::{
     BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges_bounded,
 };
+pub use own_commits::is_own_commit;
 pub use patch::{HunkRange, MAX_PATCH_BYTES, apply_patch, create_patch_from_commit, revert_hunk};
 pub use path_identity::{is_raw_path_identity, literal_path_identity};
 pub use preview_configuration_export::{
@@ -311,8 +313,7 @@ pub use remotes::{
     RemoteEntry, RemoteMutationOutcome, RemotePushUrl, RemoteShowOutcome, RemoteTrackingSnapshot,
     RemoteTrackingSnapshotOutcome, RemoteUrlViews, ReviewCommitFetch, TransportCheckpointPhase,
     add_remote, capture_remote_tracking_snapshot, checkout_of_git_directory,
-    commit_on_remote_tracking_branch, configured_fetch_refspecs,
-    configured_remote_credential_identity, delete_remote_branch,
+    configured_fetch_refspecs, configured_remote_credential_identity, delete_remote_branch,
     delete_remote_branch_with_checkpoint, fetch_missing_review_commits,
     fetch_preserves_local_branches, fetch_remote, fetch_remote_with_checkpoint,
     list_remote_push_urls, list_remote_url_views, list_remote_url_views_pinned, list_remotes,

@@ -15,14 +15,14 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::redact_tool_text_credentials;
 use shared_types::flow::{
-    FlowDefinition, FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole, FlowNodeState,
-    FlowNodeType,
+    FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole, FlowNodeState, FlowNodeType,
 };
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
 use shared_types::{
     LocalCheckResult, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy,
     LocalPullRequestId, LocalPullRequestRevisionOid, MergeLocalPullRequestOutcome,
-    MergeLocalPullRequestRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
+    MergeLocalPullRequestRequest, RepositoryAgentChoice, RunLocalChecksOutcome,
+    RunLocalChecksRequest,
 };
 
 use tokio::sync::watch;
@@ -31,7 +31,9 @@ use crate::agent_author::{
     AuthorArtifact as RuntimeAuthorArtifact, AuthorArtifactUnavailableReason, author_delivery,
 };
 use crate::agent_deliveries::record_delivery;
-use crate::agent_runs::RunServices;
+use crate::agent_runs::{
+    RunServices, admit_agent_commit, confirm_fork_commit, show_repository_choice,
+};
 use crate::flow_execution::{
     FlowNodeResult, FlowNodeRunner, FlowProgress, OUTCOME_ACCEPTED, OUTCOME_CHANGES_NEEDED,
     OUTCOME_COMPLETED, OUTCOME_FAILED, OUTCOME_PASSED, OUTCOME_TASK_COMPLETED,
@@ -774,7 +776,11 @@ impl LiveFlowRunner {
             execution.package.repository_path.clone(),
             kind,
             task_ref,
-            self.runs.effective_isolation_for(kind, Some(&input))?,
+            self.runs.effective_isolation_for(
+                kind,
+                Some(&input),
+                &execution.package.repository_path,
+            )?,
             input,
         )
     }
@@ -1080,7 +1086,9 @@ impl LiveFlowRunner {
                 RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
             }
         }
-        let delivery = author_delivery(&self.store.get_agent_run(run_id).await?, &artifact)?;
+        let record = self.store.get_agent_run(run_id).await?;
+        let delivery = author_delivery(&record, &artifact)?;
+        admit_agent_commit(self.store.as_ref(), &record.run, &artifact)?;
         let local_pull_request_id = match artifact {
             RuntimeAuthorArtifact::New { id, title, base_oid, head_oid } => {
                 let request = git_engine::CreateLocalPullRequestRequest {
@@ -1342,6 +1350,8 @@ impl LiveFlowRunner {
         if target_oid != expected_start {
             return Err(unavailable());
         }
+        let on_this_computer = show_repository_choice(self.store.as_ref(), &common)?
+            == Some(RepositoryAgentChoice::OnThisComputer);
         for pull_request in pull_requests {
             progress.ensure_active()?;
             if pull_request.state == git_engine::LocalPullRequestState::Merged {
@@ -1411,6 +1421,9 @@ impl LiveFlowRunner {
             {
                 MergeLocalPullRequestOutcome::Merged { merge_oid, .. } => {
                     target_oid = merge_oid.as_str().to_owned();
+                    if on_this_computer {
+                        confirm_fork_commit(self.store.as_ref(), &common, &target_oid)?;
+                    }
                 }
                 MergeLocalPullRequestOutcome::Refused { .. } => return Err(unavailable()),
             }
@@ -1510,8 +1523,10 @@ impl FlowNodeRunner for LiveFlowRunner {
         self.with_repository_path(repository_path, || Ok(()))
     }
 
-    fn admit_agents(&self, definition: &FlowDefinition) -> Result<()> {
-        self.runs.admit_chosen_agents(definition)
+    fn admit_agents(&self, execution: &FlowExecution) -> Result<()> {
+        let package = &execution.package;
+        self.runs.admit_flow_commits(&package.repository_path, &package.target_branch)?;
+        self.runs.admit_chosen_agents(&execution.definition, &package.repository_path)
     }
 
     fn execute<'a>(

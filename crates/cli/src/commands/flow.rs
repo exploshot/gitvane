@@ -452,8 +452,9 @@ async fn preflight(
     let result = async {
         let local = target.local()?;
         let runs = review_local::services(local, store, None)?;
+        let path = local.repository_path()?.to_owned();
         let checked =
-            run_blocking(FLOW_PREFLIGHT, move || runs.flow_isolation_preflight(&definition))
+            run_blocking(FLOW_PREFLIGHT, move || runs.flow_isolation_preflight(&definition, &path))
                 .await?;
         let report = PreflightReport {
             ready: checked.ready(),

@@ -1100,7 +1100,7 @@ impl RunServices {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
         let cli = self.cli_for_run(record.run.kind, record.input.as_ref())?;
-        self.resolve_run_launch(cli)?;
+        self.resolve_run_launch(record.run.required_isolation, cli)?;
         let _dispatch = self.dispatch_lock.lock().await;
         let unread = self.store.agent_run_has_unread_output(run_id).await?;
         let retain_unread = record.run.state == RunState::Idle && unread;

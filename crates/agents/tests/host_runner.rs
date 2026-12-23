@@ -4,21 +4,23 @@ mod run_context;
 use agents::{
     AgentRunner, ContainedVmLaunch, ContainedWorkerBackend, GuestCommandSpec, GuestStdinMode,
     GuestTask, HostContainedWorkerBackend, HostKeyLease, HostKeyRunCredential, HostRelayListener,
-    HostRunner, LaneLaunch, PreparedLaneLaunch, RunContext, RunnerControlFrame, RunnerExitEvidence,
-    RunnerOutputFrame, RunnerStopVerdict, WorkerProcessLaunch, WorkerProcessLimits,
-    WorkerProcessProfile,
+    HostRunner, LaneLaunch, PersistedHostProcessIdentity, PreparedLaneLaunch, RepositoryLeaseFence,
+    RunContext, RunnerControlFrame, RunnerExitEvidence, RunnerOutputFrame, RunnerStopVerdict,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
 };
 use git_engine::AgentWorktreeIdentity;
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
-use shared_types::agent_runtime::WorktreeId;
+use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, ModelKeyRefusal};
+use shared_types::agent_runtime::{AgentRunId, RunAttempt, WorktreeId};
 use shared_types::microvm::{GuestExit, SessionEvent};
 use std::ffi::OsString;
 use std::fs::File;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use tokio::sync::watch;
 
 const OUTPUT_CAPACITY: usize = 4;
 const TEST_OUTPUT_BYTES: u64 = 2 * 1024 * 1024;
@@ -232,6 +234,7 @@ while :; do sleep 0.05; done
 struct RecordingLease {
     directory: PathBuf,
     closed_after_group: Arc<AtomicBool>,
+    refusal: watch::Sender<Option<Error>>,
 }
 
 impl HostKeyLease for RecordingLease {
@@ -245,6 +248,10 @@ impl HostKeyLease for RecordingLease {
 
     fn revoke(&self) {
         std::fs::write(self.directory.join("revoked"), "").expect("revocation record");
+    }
+
+    fn refusal(&self) -> watch::Receiver<Option<Error>> {
+        self.refusal.subscribe()
     }
 }
 
@@ -284,7 +291,9 @@ async fn host_key_run_hides_its_value_and_keeps_the_address_until_the_group_ende
     let (_config, config) = canonical_tempdir();
     std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o700)).expect("private");
     let closed_after_group = Arc::new(AtomicBool::new(false));
+    let refusal = watch::channel(None).0;
     let lease = RecordingLease {
+        refusal: refusal.clone(),
         directory: config.clone(),
         closed_after_group: Arc::clone(&closed_after_group),
     };
@@ -330,9 +339,78 @@ async fn host_key_run_hides_its_value_and_keeps_the_address_until_the_group_ende
     let expected = format!("{written}task:{KEY_RUN_BYTES}:out:[redacted]:end\n");
     assert!(stdout == expected.as_bytes(), "{} bytes of output", stdout.len());
     assert_eq!(String::from_utf8_lossy(&stderr), "err:[redacted]:end\n");
-    assert!(runner.stop(&handle).await.expect("stop proof").confirmed());
+    let reason = ModelKeyRefusal::SpendingLimit;
+    refusal.send_replace(Some(Error::ModelKeyRefused { reason }));
+    let ended = tokio::time::timeout(Duration::from_secs(10), output.recv())
+        .await
+        .expect("the spending limit ends the run");
+    assert!(matches!(ended, Err(Error::ModelKeyRefused { reason: ended }) if ended == reason));
+    let report = runner.stop(&handle).await.expect("stop proof");
+    assert!(report.confirmed());
+    assert_eq!(
+        report.verdict(),
+        RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::ModelKeyRefused {
+            reason
+        }))
+    );
     assert!(config.join("revoked-first").exists(), "a signal arrived before the revocation");
     assert!(closed_after_group.load(Ordering::SeqCst), "the address closed before the group");
+}
+
+#[tokio::test]
+async fn a_restart_counts_a_run_as_stopped_only_when_its_whole_group_is_gone() {
+    let mut leader = std::process::Command::new("/bin/sh")
+        .args(["-c", "sleep 60 >/dev/null 2>&1 & exit 0"])
+        .process_group(0)
+        .spawn()
+        .expect("leader");
+    let leader_pid = leader.id();
+    leader.wait().expect("leader reaped");
+    let recover = |pid: u32, start_offset: u64| {
+        let mut identity: serde_json::Value = serde_json::from_str(
+            &agents::current_process_identity_json().expect("process identity"),
+        )
+        .expect("identity json");
+        let start = identity["start_time"].as_u64().expect("start time");
+        identity["pid"] = pid.into();
+        identity["start_time"] = (start + start_offset).into();
+        let identity_json = identity.to_string();
+        let runner = HostRunner::new(
+            Arc::new(|| Ok(TEST_OUTPUT_BYTES)),
+            Arc::new(move |_run_id| {
+                Ok(Some(PersistedHostProcessIdentity {
+                    attempt: RunAttempt::new(0),
+                    fence: 1,
+                    identity_json: Some(identity_json.clone()),
+                }))
+            }),
+        );
+        async move {
+            runner
+                .recover_lost(
+                    AgentRunId::generate().expect("run id"),
+                    RunAttempt::new(0),
+                    RepositoryLeaseFence::new(1).expect("fence"),
+                )
+                .await
+                .expect("recovery check")
+                .is_some()
+        }
+    };
+    let group = rustix::process::Pid::from_raw(leader_pid.try_into().expect("pid")).expect("pid");
+    assert!(!recover(leader_pid, 0).await, "a child of the run is still working");
+    rustix::process::test_kill_process_group(group).expect("the check signals nothing");
+    rustix::process::kill_process_group(group, rustix::process::Signal::KILL).expect("group ends");
+    let mut stopped = false;
+    for _ in 0..100 {
+        stopped = recover(leader_pid, 0).await;
+        if stopped {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(stopped, "an empty group is a stopped run");
+    assert!(recover(std::process::id(), 1).await, "a reused number is not the run");
 }
 
 #[cfg(target_os = "linux")]

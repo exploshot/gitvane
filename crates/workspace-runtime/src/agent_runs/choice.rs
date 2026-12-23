@@ -1,5 +1,8 @@
 use shared_types::RepositoryAgentChoice;
 
+use crate::agent_author::planned_run_commit;
+use crate::local_checks::{LocalCheckGuest, repository_check_guest};
+
 use super::*;
 
 impl RunServices {
@@ -10,6 +13,15 @@ impl RunServices {
     pub fn resolve_isolation_choice_for_path(&self, path: &str) -> Result<IsolationClass> {
         let admission = self.scope.admit(Path::new(path))?;
         self.resolve_isolation_choice(admission.common())
+    }
+
+    pub fn check_guest(
+        &self,
+        path: &str,
+        micro_vm: impl FnOnce() -> Result<Option<Arc<dyn agents::ContainedWorkerBackend>>>,
+    ) -> Result<Option<Arc<dyn LocalCheckGuest>>> {
+        let admission = self.scope.admit(Path::new(path))?;
+        repository_check_guest(&self.store, admission.common(), micro_vm)
     }
 
     pub fn require_fork_confirmation(
@@ -25,42 +37,43 @@ impl RunServices {
         let Some(head_commit) = head_commit else {
             return Ok(());
         };
-        if git_engine::is_full_oid_hex(head_commit) {
-            let repository_id = repository_id(common)?;
-            let identity = repository_identity_from_directory(common)?;
-            let confirmed = store::has_confirmed_fork_run(
-                self.store.as_ref(),
-                &repository_id,
-                &identity,
-                head_commit,
-            )?;
-            if confirmed || git_engine::commit_on_remote_tracking_branch(status_path, head_commit)?
-            {
-                return Ok(());
-            }
-        }
-        Err(run_error(AgentRunError::ForkConfirmationRequired {
-            repository_id: repository_id(common)?,
-            head_commit: head_commit.to_owned(),
-        }))
+        require_fork_confirmation(self.store.as_ref(), common, status_path, head_commit)
     }
 
-    pub fn require_fork_confirmation_for_path(
+    pub(super) fn require_fork_confirmation_for_path(
         &self,
-        required: IsolationClass,
-        status_path: &str,
+        path: &str,
+        head_commit: Option<&str>,
     ) -> Result<()> {
-        if required != IsolationClass::Host {
+        let admission = self.scope.admit(Path::new(path))?;
+        self.require_fork_confirmation(IsolationClass::Host, admission.common(), path, head_commit)
+    }
+
+    pub(super) fn admit_queued_commit(&self, record: &AgentRunRecord, source: &str) -> Result<()> {
+        if record.run.required_isolation != IsolationClass::Host || self.worktree_changed(record) {
             return Ok(());
         }
-        let admission = self.scope.admit(Path::new(status_path))?;
-        let head_commit = git_engine::get_repository_status(status_path)?.head_sha;
+        let commit = match record.run.worktree_path.as_deref() {
+            Some(_) if record.resume_session_id.is_some() => return Ok(()),
+            Some(worktree) => git_engine::get_repository_status(worktree)?.head_sha,
+            None => planned_run_commit(source, record.run.kind, &record.task_ref)?,
+        };
         self.require_fork_confirmation(
-            required,
-            admission.common(),
-            status_path,
-            head_commit.as_deref(),
+            IsolationClass::Host,
+            Path::new(&record.run.repository_id),
+            source,
+            commit.as_deref(),
         )
+    }
+
+    pub(crate) fn admit_flow_commits(&self, path: &str, target_branch: &str) -> Result<()> {
+        if self.resolve_isolation_choice_for_path(path)? != IsolationClass::Host {
+            return Ok(());
+        }
+        let head = git_engine::get_repository_status(path)?.head_sha;
+        self.require_fork_confirmation_for_path(path, head.as_deref())?;
+        let target = git_engine::resolve_revision(path, target_branch)?;
+        self.require_fork_confirmation_for_path(path, Some(&target))
     }
 
     pub fn repository_choice(&self, path: &str) -> Result<Option<RepositoryAgentChoice>> {
@@ -107,6 +120,42 @@ pub fn resolve_repository_choice(store: &SqlStore, common: &Path) -> Result<Isol
         return Ok(IsolationClass::MicroVm);
     }
     Err(run_error(AgentRunError::ChoiceRequired { repository_id }))
+}
+
+pub fn require_fork_confirmation(
+    store: &SqlStore,
+    common: &Path,
+    status_path: &str,
+    head_commit: &str,
+) -> Result<()> {
+    let repository_id = repository_id(common)?;
+    if git_engine::is_full_oid_hex(head_commit) {
+        let identity = repository_identity_from_directory(common)?;
+        if store::has_confirmed_fork_run(store, &repository_id, &identity, head_commit)?
+            || git_engine::is_own_commit(status_path, head_commit)?
+        {
+            return Ok(());
+        }
+    }
+    Err(run_error(AgentRunError::ForkConfirmationRequired {
+        repository_id,
+        head_commit: head_commit.to_owned(),
+    }))
+}
+
+pub(crate) fn admit_agent_commit(
+    store: &SqlStore,
+    run: &AgentRun,
+    artifact: &AuthorArtifact,
+) -> Result<()> {
+    match artifact {
+        AuthorArtifact::New { head_oid, .. } | AuthorArtifact::Revision { head_oid, .. }
+            if run.required_isolation == IsolationClass::Host =>
+        {
+            confirm_fork_commit(store, Path::new(&run.repository_id), head_oid)
+        }
+        _ => Ok(()),
+    }
 }
 
 const FORK_COMMIT_NOT_FULL_OID: &str = "fork commit id must be a full hexadecimal object id";

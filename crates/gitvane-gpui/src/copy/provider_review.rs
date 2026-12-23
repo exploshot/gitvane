@@ -183,3 +183,5 @@ pub const REVIEW_SYNC_RATE_LIMITED: &str =
     "The provider is rate limiting requests; review sync resumes automatically";
 pub const REVIEW_SYNC_OFFLINE: &str = "The provider is unreachable; showing cached pull requests";
 pub const REVIEW_SYNC_SAAS_DOWN: &str = "The GitVane service is unreachable; team sync is paused";
+pub const REVIEW_SYNC_SAAS_REFUSED: &str =
+    "The GitVane service refused this device; sign in again to resume team sync";

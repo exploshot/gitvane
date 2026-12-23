@@ -23,6 +23,7 @@ pub struct CommitComposer {
     pub staged: usize,
     pub committing: bool,
     pub commit_blocked: bool,
+    pub identity_missing: bool,
     pub amend_available: bool,
     pub author_editing: bool,
     pub identity: Option<SharedString>,
@@ -211,6 +212,7 @@ pub fn commit_composer(
                     )))
             }))
             .child(options)
+            .children(props.identity_missing.then(|| muted_text(copy::COMPOSER_IDENTITY_MISSING)))
             .child(primary_action(
                 COMPOSER_COMMIT_ID,
                 commit_label,

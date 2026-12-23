@@ -1318,6 +1318,9 @@ fn staged_bundle_publication_collision_preserves_the_new_destination() {
         ".gitvane-staging-",
     )
     .expect("staging directories");
+    assert_eq!(directories.len(), 1);
+    let private = &directories[0];
+    share.release().expect("release private staging");
     assert!(!private.exists());
     assert_eq!(fs::read(&staged).expect("collision preserved"), UNVERIFIED_BUNDLE_BYTES);
 }

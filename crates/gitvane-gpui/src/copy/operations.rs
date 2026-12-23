@@ -111,7 +111,6 @@ pub const CONFLICT_STATE_THEIRS: &str = "theirs";
 pub const CONFLICT_STATE_EDITED: &str = "edited";
 
 pub const MARK_DONE: &str = "\u{2713}";
-pub const MARK_CURRENT: &str = ">";
 pub const REBASE_DROPPED_NOTE: &str = "removed";
 pub const REBASE_FOLDS_NOTE: &str = "folds into previous";
 pub const REBASE_TITLE: &str = "Rebase plan";

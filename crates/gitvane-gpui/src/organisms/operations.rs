@@ -429,11 +429,7 @@ pub fn conflicts_panel(
         }),
     );
     let result_pane = match result_field {
-        Some(field) => conflict_editor_pane(
-            conflict_pane_id(CONFLICT_PANE_RESULT_SLUG),
-            copy::CONFLICT_RESULT,
-            field,
-        ),
+        Some(field) => conflict_editor_pane(copy::CONFLICT_RESULT, field),
         None => conflict_pane(
             conflict_pane_id(CONFLICT_PANE_RESULT_SLUG),
             copy::CONFLICT_RESULT,
@@ -474,7 +470,8 @@ pub fn conflicts_panel(
             Some(&selected.theirs),
             &scrolls.theirs,
         ));
-    let toolbar = layout::inline(layout::LOOSE)
+    let toolbar = layout::wrap(layout::LOOSE)
+        .items_center()
         .child(hunk_navigation(selected, on_action))
         .child(secondary_button(
             CONFLICT_OURS_ID,
@@ -491,17 +488,26 @@ pub fn conflicts_panel(
             ancestor_label,
             press(action_click(on_action, OperationAction::ToggleAncestor)),
         ))
-        .child(div().flex_1())
-        .child(text_action(
-            CONFLICTS_CLOSE_ID,
-            copy::OPS_CLOSE,
-            press(action_click(on_action, OperationAction::CloseConflicts)),
-        ))
-        .child(conflict_submit(model, on_action));
+        .child(
+            layout::inline(layout::LOOSE)
+                .ml_auto()
+                .child(text_action(
+                    CONFLICTS_CLOSE_ID,
+                    copy::OPS_CLOSE,
+                    press(action_click(on_action, OperationAction::CloseConflicts)),
+                ))
+                .child(conflict_submit(model, on_action)),
+        );
     panel_frame(CONFLICTS_PANEL_SELECTOR)
         .child(header)
         .child(case_notice(selected))
-        .child(layout::row(layout::NORMAL).flex_1().min_h_0().child(files).child(panes))
+        .child(
+            layout::row(layout::NORMAL)
+                .flex_1()
+                .min_h(px(theme::CONFLICT_PANES_MIN_HEIGHT_PX))
+                .child(files)
+                .child(panes),
+        )
         .child(toolbar)
         .children(selected.editor.as_ref().map(|editor| {
             scrollbar_frame(

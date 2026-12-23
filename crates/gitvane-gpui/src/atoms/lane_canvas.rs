@@ -5,7 +5,7 @@ use gpui::{
     BorderStyle, Bounds, Canvas, Hsla, Path, Pixels, Point, Window, canvas, fill, outline, point,
     px, rgb, size,
 };
-use workspace_runtime::graph_rows::{RailSegment, RailStyle};
+use workspace_runtime::graph_rows::{RailLevel, RailSegment, RailStyle};
 
 use crate::model::{
     Dimming, DisplayRail, GraphHover, HALF, NodeShape, Vertex, edge_dash, lane_color, lane_x,
@@ -155,6 +155,30 @@ pub fn lane_canvas(
     .flex_none()
     .w(px(width))
     .h(px(theme::COMMIT_ROW_HEIGHT_PX))
+}
+
+pub fn lane_tail(rail: DisplayRail) -> Canvas<()> {
+    canvas(
+        |_, _, _| (),
+        move |area, (), window, _| {
+            let height = f32::from(area.size.height);
+            for segment in rail.segments.iter().filter(|segment| segment.to == RailLevel::Bottom) {
+                let x = lane_x(segment.to_lane);
+                for (a, b) in spans(&[(x, 0.0), (x, height)], edge_dash(segment)) {
+                    if let Some(path) =
+                        stroke(translated(area, a), translated(area, b), theme::GRAPH_EDGE_WIDTH_PX)
+                    {
+                        window.paint_path(path, tinted(segment.color_lane, 1.0));
+                    }
+                }
+            }
+        },
+    )
+    .absolute()
+    .top(px(theme::COMMIT_ROW_HEIGHT_PX))
+    .bottom_0()
+    .left_0()
+    .w(px(theme::GRAPH_RAIL_WIDTH_PX))
 }
 
 pub fn diamond_layer(surface: Hsla, border: Hsla) -> impl IntoElement + use<> {

@@ -7,8 +7,8 @@ use super::common::pull_request_trigger;
 use super::{StackCards, StackHandler};
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, IconSize, action_click, action_press, badge, button,
-    icon_sized, lane_canvas, meta_text, muted_text, press, pressable, section_title, soft_badge,
-    text_action,
+    icon_sized, lane_canvas, lane_tail, meta_text, muted_text, press, pressable, section_title,
+    soft_badge, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -135,8 +135,11 @@ pub fn branch_section(
     Some(
         layout::column(layout::COMPACT)
             .child(section_title(copy::STACK_BUILT_ON))
-            .children(rows.iter().enumerate().map(|(index, row)| {
+            .child(v_flex().children(rows.iter().enumerate().map(|(index, row)| {
                 v_flex()
+                    .relative()
+                    .pb(layout::COMPACT)
+                    .child(lane_tail(row.rail.clone()))
                     .child(pressable(
                         gpui_base::h_flex()
                             .when(row.focused, |element| {
@@ -216,7 +219,7 @@ pub fn branch_section(
                             .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
                             .child(muted_text(copy::STACK_MORE_COMMITS))
                     }))
-            }))
+            })))
             .children(trunk.map(|trunk| {
                 gpui_base::h_flex()
                     .child(lane_canvas(

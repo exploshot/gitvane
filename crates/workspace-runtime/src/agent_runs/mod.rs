@@ -96,6 +96,7 @@ use crate::repository_scope::RepositoryAdmission;
 
 mod accounts;
 mod artifacts;
+mod choice;
 mod construction;
 mod control;
 mod dispatch;
@@ -110,6 +111,7 @@ mod submit;
 mod terminal;
 
 pub use artifacts::*;
+pub use choice::resolve_repository_choice;
 pub use egress::*;
 use inbox::*;
 pub use isolation::IsolationPreflight;

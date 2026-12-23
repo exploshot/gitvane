@@ -1416,6 +1416,15 @@ impl RunServices {
             now_ms()?.max(prepared.run.updated_at_ms),
         ))
         .await?;
+        if prepared.run.required_isolation == IsolationClass::Host {
+            store::put_agent_run_process_identity(
+                self.store.as_ref(),
+                run_id,
+                prepared.run.attempt,
+                grant.permit.grant().record().fence().get(),
+                handle.process_identity_json(),
+            )?;
+        }
         Ok((record, handle, host_mcp, Arc::clone(&grant.permit)))
     }
 }

@@ -32,6 +32,7 @@ pub use commit_index::{
 mod account_registry;
 mod agent_records;
 mod agent_run_choice;
+mod agent_run_process_identity;
 mod authorized_repository;
 mod branch_health_cache;
 mod issue_cache_store;
@@ -110,6 +111,10 @@ mod stack_resolution;
 pub use agent_run_choice::{
     confirm_fork_run, get_repository_agent_choice, has_confirmed_fork_run,
     set_repository_agent_choice,
+};
+pub use agent_run_process_identity::{
+    AgentRunProcessIdentity, clear_agent_run_process_identity, get_agent_run_process_identity,
+    put_agent_run_process_identity,
 };
 pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};
 pub use durable_engine::DURABLE_ENGINE_FILE_NAME;

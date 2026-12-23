@@ -35,9 +35,11 @@ pub use host_launch::{
     HostCliLocations, HostKeyRunCredential, HostKeyRunValue, host_cli_environment, host_executable,
 };
 mod host_relay;
-pub use host_relay::{HostRelayListener, run_host_relay_helper};
+pub use host_relay::{HostRelayListener, relay_connect_streams, run_host_relay_helper};
 mod host_runner;
-pub use host_runner::{HostContainedWorkerBackend, HostRunner};
+pub use host_runner::{
+    HostContainedWorkerBackend, HostIdentityLookup, HostRunner, PersistedHostProcessIdentity,
+};
 pub use process::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerCompletion,
     ContainedWorkerSession, GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME,

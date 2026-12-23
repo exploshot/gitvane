@@ -155,6 +155,14 @@ fn exit_relay(result: Result<()>) -> ! {
 }
 
 fn relay_connect(socket: &std::path::Path) -> Result<()> {
+    relay_connect_streams(socket, std::io::stdin(), std::io::stdout())
+}
+
+pub fn relay_connect_streams(
+    socket: &std::path::Path,
+    mut input: impl std::io::Read,
+    output: impl std::io::Write + Send + 'static,
+) -> Result<()> {
     if !socket.is_absolute() {
         return Err(relay_refused());
     }
@@ -185,17 +193,14 @@ fn relay_connect(socket: &std::path::Path) -> Result<()> {
     stream.write_all(hello.as_bytes()).map_err(|_| relay_refused())?;
     stream.write_all(b"\n").map_err(|_| relay_refused())?;
     let mut upstream = stream.try_clone().map_err(|_| relay_refused())?;
+    let mut output = output;
     let forward = std::thread::Builder::new()
         .spawn(move || {
-            exit_relay(
-                std::io::copy(&mut upstream, &mut std::io::stdout())
-                    .map(|_| ())
-                    .map_err(|_| relay_failed()),
-            );
+            std::io::copy(&mut upstream, &mut output).map(|_| ()).map_err(|_| relay_failed())
         })
         .map_err(|_| relay_failed())?;
-    std::io::copy(&mut std::io::stdin(), &mut stream).map_err(|_| relay_failed())?;
+    std::io::copy(&mut input, &mut stream).map_err(|_| relay_failed())?;
     stream.shutdown(std::net::Shutdown::Both).map_err(|_| relay_failed())?;
-    forward.join().map_err(|_| relay_failed())?;
+    forward.join().map_err(|_| relay_failed())??;
     Ok(())
 }

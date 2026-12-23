@@ -270,7 +270,7 @@ pub fn current_process_identity_json() -> WorkerResult<String> {
         .map_err(wait_fault)
 }
 
-pub fn process_identity_live_json(identity: &str) -> WorkerResult<bool> {
+fn parsed_identity_json(identity: &str) -> WorkerResult<ProcessIdentity> {
     if identity.len() > PROCESS_IDENTITY_JSON_MAX_BYTES {
         return Err(leader_unreaped());
     }
@@ -281,6 +281,11 @@ pub fn process_identity_live_json(identity: &str) -> WorkerResult<bool> {
     if let Some(executable) = &identity.executable {
         executable.validate()?;
     }
+    Ok(identity)
+}
+
+pub fn process_identity_live_json(identity: &str) -> WorkerResult<bool> {
+    let identity = parsed_identity_json(identity)?;
     if boot_id_differs(&identity.boot_id)?
         || process_start_time(identity.pid)? != Some(identity.start_time)
     {
@@ -292,6 +297,10 @@ pub fn process_identity_live_json(identity: &str) -> WorkerResult<bool> {
         return Ok(false);
     }
     Ok(process_start_time(identity.pid)? == Some(identity.start_time))
+}
+
+pub(crate) fn process_identity_pid(identity: &str) -> WorkerResult<u32> {
+    Ok(parsed_identity_json(identity)?.pid)
 }
 
 pub type WorkerOutputReceiver = Receiver<WorkerOutputUpdate>;

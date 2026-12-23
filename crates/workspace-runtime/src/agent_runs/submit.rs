@@ -2,7 +2,6 @@ use super::*;
 
 impl RunServices {
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
-        self.refresh_micro_vm()?;
         let dispatch = Arc::clone(&self.dispatch_lock).lock_owned().await;
         let run = Box::pin(self.admit_submission(request, false)).await?;
         if run.state != RunState::Queued {
@@ -346,7 +345,7 @@ impl RunServices {
 
     pub(super) fn authorize_request(&self, request: AgentRunRequest) -> Result<AgentRunRequest> {
         self.current_launch()?;
-        let required = IsolationClass::MicroVm;
+        let required = self.resolve_isolation_choice_for_path(&request.repository_path)?;
         AgentRunRequest::new(
             request.run_id,
             request.repository_path,

@@ -511,6 +511,28 @@ impl RunServices {
                 self.fail_queued(record.run.run_id, RunFailure::SourceUnavailable).await?;
                 continue;
             }
+            match self.resolve_isolation_choice(Path::new(&record.run.repository_id)) {
+                Ok(class) if class == record.run.required_isolation => {}
+                Ok(_) => {
+                    self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
+                    continue;
+                }
+                Err(Error::AgentRun { reason: AgentRunError::ChoiceRequired { .. } }) => {
+                    pending = true;
+                    continue;
+                }
+                Err(Error::AgentRun { reason: AgentRunError::RunsNotAllowed { .. } }) => {
+                    self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
+                    continue;
+                }
+                Err(error) => {
+                    self.settle_dispatch_error(record.run.run_id, &error).await?;
+                    if submitted_run == Some(record.run.run_id) {
+                        return Err(error);
+                    }
+                    continue;
+                }
+            }
             if self.select_runner(record.run.required_isolation).is_err() {
                 self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
                 continue;

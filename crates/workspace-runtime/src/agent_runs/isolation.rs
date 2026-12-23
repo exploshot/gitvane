@@ -122,12 +122,14 @@ impl RunServices {
         &self,
         isolation: IsolationClass,
     ) -> Result<(Arc<dyn AgentRunner>, Arc<RunLifecycle>)> {
-        self.refresh_micro_vm()?;
-        if let Some(reason) = self.micro_vm_refusal() {
-            return Err(run_error(AgentRunError::IsolationUnavailable {
-                required: isolation.to_string(),
-                micro_vm_refusal: Some(reason),
-            }));
+        if isolation == IsolationClass::MicroVm {
+            self.refresh_micro_vm()?;
+            if let Some(reason) = self.micro_vm_refusal() {
+                return Err(run_error(AgentRunError::IsolationUnavailable {
+                    required: isolation.to_string(),
+                    micro_vm_refusal: Some(reason),
+                }));
+            }
         }
         let backend = self.backend.borrow();
         let runner = backend.runner_for(isolation).ok_or_else(|| {

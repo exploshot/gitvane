@@ -32,6 +32,7 @@ use tokio::sync::{Notify, mpsc, watch};
 const HOST_READ_CHUNK_BYTES: usize = 8 * 1024;
 const HOST_EVENT_QUEUE_CAPACITY: usize = 64;
 const HOST_OUTPUT_DRAIN_GRACE: Duration = Duration::from_secs(5);
+const HOST_GROUP_RECOVERY_GRACE: Duration = Duration::from_secs(5);
 const HOST_ENVIRONMENT_ALLOW: &[&str] = &[
     "HOME",
     "USER",
@@ -218,6 +219,13 @@ struct HostSession {
     stop_signal: Arc<Notify>,
     supervisor: tokio::sync::Mutex<SupervisorState>,
     events: StdMutex<Option<mpsc::Receiver<Event>>>,
+    identity_json: Option<String>,
+}
+
+fn captured_identity_json(child: &tokio::process::Child) -> Option<String> {
+    let pid = child.id()?;
+    let identity = crate::process::process_identity_with_executable(pid).ok()?;
+    serde_json::to_string(&identity).ok()
 }
 
 impl HostSession {
@@ -229,6 +237,7 @@ impl HostSession {
         output_bytes: u64,
     ) -> Result<Arc<Self>> {
         let HostProcessIo { mut child, stdout, stderr } = io;
+        let identity_json = captured_identity_json(&child);
         let (events_tx, events_rx) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
         let (status_tx, status) = watch::channel(RunnerLiveness::Alive);
         let stop_signal = Arc::new(Notify::new());
@@ -297,6 +306,7 @@ impl HostSession {
             stop_signal,
             supervisor: tokio::sync::Mutex::new(SupervisorState::Running(handle)),
             events: StdMutex::new(Some(events_rx)),
+            identity_json,
         }))
     }
 
@@ -353,6 +363,9 @@ impl RunBackendHandle for Arc<HostSession> {
         let session = Arc::clone(self);
         Box::pin(async move { session.finish().await })
     }
+    fn process_identity_json(&self) -> Option<String> {
+        self.identity_json.clone()
+    }
 }
 
 #[derive(Clone)]
@@ -362,14 +375,27 @@ struct TrackedHostRun {
     session: Arc<HostSession>,
 }
 
+pub struct PersistedHostProcessIdentity {
+    pub attempt: RunAttempt,
+    pub fence: u64,
+    pub identity_json: Option<String>,
+}
+
+pub type HostIdentityLookup =
+    Arc<dyn Fn(AgentRunId) -> Result<Option<PersistedHostProcessIdentity>> + Send + Sync>;
+
 pub struct HostRunner {
     tracked: Arc<StdMutex<HashMap<AgentRunId, TrackedHostRun>>>,
     output_limit: Arc<dyn Fn() -> Result<u64> + Send + Sync>,
+    identity_lookup: HostIdentityLookup,
 }
 
 impl HostRunner {
-    pub fn new(output_limit: Arc<dyn Fn() -> Result<u64> + Send + Sync>) -> Self {
-        Self { tracked: Arc::new(StdMutex::new(HashMap::new())), output_limit }
+    pub fn new(
+        output_limit: Arc<dyn Fn() -> Result<u64> + Send + Sync>,
+        identity_lookup: HostIdentityLookup,
+    ) -> Self {
+        Self { tracked: Arc::new(StdMutex::new(HashMap::new())), output_limit, identity_lookup }
     }
 }
 
@@ -462,21 +488,52 @@ impl AgentRunner for HostRunner {
         fence: RepositoryLeaseFence,
     ) -> AgentRunFuture<Option<RunnerStopProof>> {
         let tracked = Arc::clone(&self.tracked);
+        let identity_lookup = Arc::clone(&self.identity_lookup);
         Box::pin(async move {
             let entry = tracked.lock().map_err(|_| runner_lost(run_id))?.get(&run_id).cloned();
-            let Some(entry) = entry else {
-                return Ok(None);
-            };
-            if entry.attempt != attempt || entry.fence != fence {
-                return Ok(None);
+            if let Some(entry) = entry {
+                if entry.attempt != attempt || entry.fence != fence {
+                    return Ok(None);
+                }
+                let report = entry.session.finish().await?;
+                if !report.sidecars_reaped || !report.residue.is_empty() {
+                    return Ok(None);
+                }
+                tracked.lock().map_err(|_| runner_lost(run_id))?.remove(&run_id);
+                return Ok(Some(RunnerStopProof::recovery_stopped(run_id, attempt, fence)));
             }
-            let report = entry.session.finish().await?;
-            if !report.sidecars_reaped || !report.residue.is_empty() {
-                return Ok(None);
-            }
-            tracked.lock().map_err(|_| runner_lost(run_id))?.remove(&run_id);
-            Ok(Some(RunnerStopProof::recovery_stopped(run_id, attempt, fence)))
+            recover_lost_across_restart(run_id, attempt, fence, identity_lookup).await
         })
+    }
+}
+
+async fn recover_lost_across_restart(
+    run_id: AgentRunId,
+    attempt: RunAttempt,
+    fence: RepositoryLeaseFence,
+    identity_lookup: HostIdentityLookup,
+) -> Result<Option<RunnerStopProof>> {
+    let Some(persisted) = identity_lookup(run_id)? else {
+        return Ok(None);
+    };
+    if persisted.attempt != attempt || fence.get() != persisted.fence {
+        return Ok(None);
+    }
+    let Some(identity_json) = persisted.identity_json else {
+        return Ok(None);
+    };
+    let alive = crate::process::process_identity_live_json(&identity_json)
+        .map_err(|_| runner_lost(run_id))?;
+    if !alive {
+        return Ok(Some(RunnerStopProof::recovery_stopped(run_id, attempt, fence)));
+    }
+    let pid =
+        crate::process::process_identity_pid(&identity_json).map_err(|_| runner_lost(run_id))?;
+    let group = crate::host_process::process_group_from_pid(pid)?;
+    if crate::host_process::stop_orphaned_process_group(group, HOST_GROUP_RECOVERY_GRACE).await? {
+        Ok(Some(RunnerStopProof::recovery_stopped(run_id, attempt, fence)))
+    } else {
+        Ok(None)
     }
 }
 

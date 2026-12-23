@@ -232,6 +232,39 @@ impl ProcessGroupGuard {
     }
 }
 
+pub(crate) async fn stop_orphaned_process_group(group: Pid, grace: Duration) -> Result<bool> {
+    if tokio::task::spawn_blocking(move || group_is_empty(group))
+        .await
+        .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))??
+    {
+        return Ok(true);
+    }
+    signal_group(group, Signal::TERM)?;
+    let mut deadline = tokio::time::Instant::now() + grace;
+    let mut killed = false;
+    loop {
+        if tokio::task::spawn_blocking(move || group_is_empty(group))
+            .await
+            .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))??
+        {
+            return Ok(true);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            if killed {
+                return Ok(false);
+            }
+            signal_group(group, Signal::KILL)?;
+            killed = true;
+            deadline = tokio::time::Instant::now() + HOST_GROUP_KILL_BOUND;
+        }
+        tokio::time::sleep(HOST_GROUP_POLL_INTERVAL).await;
+    }
+}
+
+pub(crate) fn process_group_from_pid(pid: u32) -> Result<Pid> {
+    i32::try_from(pid).ok().and_then(Pid::from_raw).ok_or(Error::ModelProviderLoginFailed)
+}
+
 impl Drop for ProcessGroupGuard {
     fn drop(&mut self) {
         if let Some(group) = self.group

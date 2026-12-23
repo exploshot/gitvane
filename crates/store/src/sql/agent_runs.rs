@@ -1302,6 +1302,20 @@ impl SqlStore {
         self.read_runs(list_queued_in_admission_order).await
     }
 
+    pub fn repository_has_microvm_agent_run(&self, repository_id: &str) -> Result<bool> {
+        validate_repository_id(repository_id)?;
+        let snapshot = self.durable().snapshot()?;
+        for run in all_runs(&snapshot)? {
+            if run.repository_id == repository_id
+                && decode_stored_isolation(run.required_isolation.clone())?
+                    == IsolationClass::MicroVm
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub async fn agent_run_events_since(
         &self,
         repository_id: String,

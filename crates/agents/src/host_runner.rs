@@ -533,10 +533,9 @@ impl AgentRunner for HostRunner {
             let (executable_path, arguments, environment, input, session_id, relay, host_key) =
                 match host_relay {
                     Some(mut prepared) => {
-                        let mut relay =
-                            prepared.relay.take().ok_or_else(|| Error::AgentTooling {
-                                reason: AgentToolingRejection::HostProfileRequired,
-                            })?;
+                        let mut relay = prepared.relay.take().ok_or(Error::AgentTooling {
+                            reason: AgentToolingRejection::HostProfileRequired,
+                        })?;
                         let host_key = prepared.host_key.take();
                         relay.redactor = run_value_redactor(host_key.as_ref());
                         let mut command = match (prepared.launch, &host_key) {

@@ -10,7 +10,7 @@ use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::AgentRunId;
 use std::ffi::OsString;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

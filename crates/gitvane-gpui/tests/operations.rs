@@ -815,6 +815,10 @@ fn only_finishing_the_shown_conflict_target_closes_it() {
         repository,
         &ConflictScope::Session(Box::new(integration.clone()))
     ));
+    let recovery = MutationOperation::AbortRebase { pause: pause() };
+    let shown = ConflictScope::Session(Box::new(integration.clone()));
+    assert!(ends_conflicts(&recovery, repository, repository, &shown));
+    assert!(!ends_conflicts(&recovery, repository, worktree, &shown));
     let mut other_pause = integration;
     other_pause.pause.as_mut().unwrap().sequencer_path = "/another-sequencer".to_owned();
     assert!(!ends_conflicts(
@@ -827,5 +831,18 @@ fn only_finishing_the_shown_conflict_target_closes_it() {
     let opening = operations.begin_conflicts_load();
     assert!(operations.finish_conflicts_load(opening, scope.clone(), &[editable_conflict()]));
     operations.close_finished(ends_conflicts(&native, repository, worktree, &scope));
+    assert!(operations.conflicts.is_none());
+}
+
+#[test]
+fn opening_another_surface_closes_a_conflict_panel_without_choices() {
+    let mut operations = OperationsModel::default();
+    let opening = operations.begin_conflicts_load();
+    assert!(operations.finish_conflicts_load(
+        opening,
+        ConflictScope::Repository,
+        &[editable_conflict()]
+    ));
+    operations.close_all_keeping_choices();
     assert!(operations.conflicts.is_none());
 }

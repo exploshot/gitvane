@@ -781,6 +781,13 @@ pub fn ends_conflicts(
                 && session.source_worktree_path.as_ref() == Some(source_worktree_path)
                 && *request == session.request;
         }
+        (
+            MutationOperation::ContinueRebase { pause } | MutationOperation::AbortRebase { pause },
+            ConflictScope::Session(session),
+        ) => {
+            return session.pause.as_ref() == Some(pause)
+                && session.source_worktree_path.as_deref().map(Path::new) == Some(target);
+        }
         (_, ConflictScope::Session(_)) => return false,
         (_, ConflictScope::Repository) if target != repository => return false,
         (_, ConflictScope::Worktree(path)) if target != path => return false,
@@ -850,10 +857,17 @@ impl OperationsModel {
 
     pub fn close_all(&mut self) {
         self.close_conflicts();
-        self.close_all_keeping_conflicts();
+        self.close_others();
     }
 
-    pub fn close_all_keeping_conflicts(&mut self) {
+    pub fn close_all_keeping_choices(&mut self) {
+        if self.conflicts.as_ref().is_some_and(|shown| !shown.has_choices()) {
+            self.close_conflicts();
+        }
+        self.close_others();
+    }
+
+    fn close_others(&mut self) {
         self.dialog = None;
         self.conflicts_leave_confirm = false;
         self.abort_confirmation = None;
@@ -897,7 +911,7 @@ impl OperationsModel {
         if ends_conflicts {
             self.close_all();
         } else {
-            self.close_all_keeping_conflicts();
+            self.close_others();
         }
     }
 

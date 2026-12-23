@@ -22,8 +22,7 @@ use crate::model::{
     TASK_FIELD_COUNT, TASK_KINDS, TaskField, TaskKind, TaskKindOption, account_name,
 };
 use crate::molecules::{
-    FocusTrap, SelectState, disabled_radio_row, inspector_field_row, labeled_input, radio_row,
-    select_row,
+    SelectState, disabled_radio_row, inspector_field_row, labeled_input, radio_row, select_row,
 };
 use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_footer, modal_shell};
 use crate::theme;

@@ -19,7 +19,7 @@ use gpui_base::v_flex;
 use tokio::runtime::Handle;
 
 use crate::{
-    atoms::markdown_text,
+    atoms::written_markdown,
     copy,
     lru::Lru,
     messages::{
@@ -227,7 +227,7 @@ impl RenderOnce for Description {
                     BodySegment::Markdown(prose) => {
                         let open = open.clone();
                         let scope = scope.clone();
-                        markdown_text((id.clone(), index), prose.clone())
+                        written_markdown((id.clone(), index), prose.clone())
                             .on_image_click(move |source, window, cx| {
                                 let Some(source) = scope.cached(source, window, cx) else { return };
                                 open.update(cx, |parsed, cx| {

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, Div, ElementId, SharedString, Window, div};
 
-use crate::atoms::markdown_text;
+use crate::atoms::written_markdown;
 use crate::model::{BodySegment, body_segments};
 use crate::molecules::suggestion_block;
 use crate::organisms::diagram_block;
@@ -13,7 +13,7 @@ pub fn comment_body(id: SharedString, segments: &[BodySegment]) -> Div {
         match segment {
             BodySegment::Markdown(text) => div()
                 .type_primary()
-                .child(markdown_text(ElementId::from((id.clone(), index)), text.clone()))
+                .child(written_markdown(ElementId::from((id.clone(), index)), text.clone()))
                 .into_any_element(),
             BodySegment::Suggestion {
                 original,

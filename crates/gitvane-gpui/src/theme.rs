@@ -591,6 +591,7 @@ pub const BUTTON_H_PX: f32 = 30.0;
 pub const BUTTON_TEXT_PX: f32 = 12.5;
 pub const TYPE_TITLE_PX: f32 = 14.0;
 pub const TYPE_CAPTION_PX: f32 = 11.0;
+pub const MARKDOWN_HEADING_PX: f32 = 15.0;
 pub const TYPE_ROW_PRIMARY_PX: f32 = 13.0;
 pub const TYPE_ROW_SECONDARY_PX: f32 = 12.0;
 pub const TYPE_BODY_LINE: f32 = 1.55;

@@ -24,7 +24,8 @@ use crate::model::{
     CARD_GUTTERS, CardEdge, CardHunk, CardNote, CardThread, DetailLevel, FoldView, LineAnchor,
     LineRange, NEAR_DIFF_LINES, NodeProgress, RangeGesture, Rect, diff_text,
 };
-use crate::molecules::{ThreadAction, TicketLinks, icon_label, inline_thread, review_mark_toggle};
+use crate::molecules::{TicketLinks, icon_label, review_mark_toggle};
+use crate::organisms::{ThreadAction, inline_thread};
 use crate::theme::{self, ThemeStyle};
 
 const RESIZE_EDGES: [CardEdge; 3] = [CardEdge::Right, CardEdge::Bottom, CardEdge::Corner];

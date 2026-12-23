@@ -41,11 +41,11 @@ use crate::model::{
     grouped_threads, updated_ago,
 };
 use crate::molecules::{
-    CentreTabView, DraftEditor, ThreadAction, ThreadFace, ThreadIntent, changed_file_row,
-    dismissable_overlay, draft_editor, empty_state, icon_empty_state, open_run_control,
-    ownership_section, plain_comment_body, section_caption, thread_header,
+    CentreTabView, DraftEditor, changed_file_row, dismissable_overlay, draft_editor, empty_state,
+    icon_empty_state, open_run_control, ownership_section, section_caption,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
+use crate::organisms::{ThreadAction, ThreadFace, ThreadIntent, plain_comment_body, thread_header};
 use crate::organisms::{ci_insights_content, danger_tint_panel};
 use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
 use crate::theme::{self, ThemeStyle};

@@ -11,17 +11,14 @@ mod centre_bar;
 mod changed_file_row;
 mod ci_tables;
 mod code_search_hit;
-mod comment_body;
 mod commit_hash;
 mod commit_header;
 mod commit_hovercard;
 mod commit_identity;
 mod commit_row;
 mod conflict_pane;
-mod constellation_card;
 pub mod content_layout;
 mod context_gap;
-mod conversation_comment_row;
 mod dashboard_panel;
 mod dependency_facet_row;
 mod dependency_hovercard;
@@ -31,7 +28,6 @@ mod dependency_row;
 mod dependency_status_pills;
 mod derivation_editor;
 mod device_code_panel;
-mod diagram_block;
 mod diagram_source_block;
 mod directory_row;
 mod draft_editor;
@@ -48,15 +44,12 @@ mod flow_port_chip;
 mod flow_rail_row;
 mod flow_run_row;
 mod flow_stepper_row;
-mod full_size_view;
 mod graph_column_header;
 mod head_chip;
 mod hovercard_frame;
 mod hunk_actions;
 mod hunk_header;
 mod hunk_stepper;
-mod image_compare;
-mod inline_thread;
 mod insight_charts;
 mod inspection_row;
 mod inspector_field_row;
@@ -116,11 +109,9 @@ mod stat_tile;
 mod suggestion_block;
 mod switcher;
 mod syntax_colors_editor;
-mod thread_comment;
 mod timeline_row;
 mod titled_section;
 mod toast_card;
-mod uasset_compare;
 mod uncommitted_row;
 mod window_controls;
 mod window_frame;
@@ -139,7 +130,6 @@ pub use centre_bar::{CentreTabView, centre_bar, centre_tab, tab_track};
 pub use changed_file_row::{RowReveal, changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_rows, ci_slow_rows, ci_slow_table};
 pub use code_search_hit::{code_file_header, code_line_hit, code_search_hit};
-pub use comment_body::{comment_body, plain_comment_body};
 pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
 pub use commit_hovercard::{
@@ -151,11 +141,7 @@ pub use commit_row::{
     branch_name_field, commit_row, sha_text, subject_text, when_text,
 };
 pub use conflict_pane::{conflict_editor_pane, conflict_file_row, conflict_pane};
-pub use constellation_card::{
-    CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, constellation_card,
-};
 pub use context_gap::{GapAction, context_gap};
-pub use conversation_comment_row::conversation_comment_row;
 pub use dashboard_panel::{
     PanelHeader, PanelState, dashboard_panel, dashboard_row, panel, panel_title, skeleton,
 };
@@ -172,7 +158,6 @@ pub use dependency_row::{
 pub use dependency_status_pills::{dependency_status_pills, severity_badge, update_badge};
 pub use derivation_editor::derivation_editor;
 pub use device_code_panel::{DeviceCodeActions, DeviceCodeIds, device_code_panel};
-pub use diagram_block::diagram_block;
 pub use diagram_source_block::diagram_source_block;
 pub use directory_row::directory_row;
 pub use draft_editor::{DraftEditor, DraftEditorExtra, draft_editor};
@@ -192,7 +177,6 @@ pub use flow_port_chip::{FlowPortChip, flow_port_chip};
 pub use flow_rail_row::{RailRowView, flow_rail_row, flow_rail_row_with_footer};
 pub use flow_run_row::{flow_run_header, flow_run_row};
 pub use flow_stepper_row::flow_stepper_row;
-pub use full_size_view::FullSizeView;
 pub use graph_column_header::{
     ColumnGesture, ColumnGestureHandler, InsightsToggle, InsightsToggleAction, graph_column_header,
 };
@@ -201,8 +185,6 @@ pub use hovercard_frame::{hovercard_field, hovercard_frame, hovercard_header};
 pub use hunk_actions::hunk_actions;
 pub use hunk_header::{hunk_band, hunk_header};
 pub use hunk_stepper::{HunkStep, HunkStepper, hunk_stepper};
-pub use image_compare::{image_compare, image_sheet};
-pub use inline_thread::{ThreadAction, ThreadIntent, inline_thread};
 pub use insight_charts::{
     BarKind, InsightsHandler, bar_chart, churn_legend, commit_lines, heat_calendar, heat_legend,
     punch_grid,
@@ -301,11 +283,9 @@ pub use switcher::{
 pub use syntax_colors_editor::{
     SyntaxEditorHandlers, SyntaxEditorState, SyntaxHexTypedHandler, syntax_colors_editor,
 };
-pub use thread_comment::{ThreadFace, thread_header};
 pub use timeline_row::{pickable_timeline_rows, timeline_rows};
 pub use titled_section::{ruled_section, titled_section};
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
-pub use uasset_compare::uasset_compare;
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};
 pub use window_controls::{
     ControlSpec, WindowControlHandler, control_specs, perform_window_control, window_controls,

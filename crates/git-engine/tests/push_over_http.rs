@@ -146,7 +146,7 @@ fn push_one_commit(
     let server = std::thread::spawn(move || serve(server));
     let result = git_engine::push_branch(
         worktree.to_str().expect("utf8 path"),
-        &PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false },
+        &PushRequest { remote_name: "origin".into(), branch_name: "main".into() },
         &Credentials::default(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
@@ -188,7 +188,7 @@ fn a_bare_repository_can_push() {
 
     git_engine::push_branch(
         bare_path.to_str().expect("utf8 path"),
-        &PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false },
+        &PushRequest { remote_name: "origin".into(), branch_name: "main".into() },
         &Credentials::default(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )

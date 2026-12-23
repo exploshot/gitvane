@@ -4,7 +4,7 @@ use agents::microvm::session::{
     GatewayEgressVerdict, SessionGateway,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use futures_util::{FutureExt, stream};
+use futures_util::stream;
 use http_body_util::{BodyExt, Full, Limited, StreamBody, combinators::UnsyncBoxBody};
 use hyper::{
     Request, Response, StatusCode,
@@ -23,19 +23,18 @@ use shared_errors::{
 };
 use shared_types::{account_registry::AccountId, agent_runtime::AgentRunId};
 use std::{
+    cell::Cell,
     convert::Infallible,
-    io::{Cursor, ErrorKind},
+    io::ErrorKind,
     net::Ipv4Addr,
-    panic::AssertUnwindSafe,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 use subtle::ConstantTimeEq;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::{OwnedSemaphorePermit, Semaphore, watch},
     task::{JoinError, JoinHandle, JoinSet},
@@ -54,7 +53,6 @@ const AUTHENTICATION_ERROR: &str = "authentication_error";
 const PERMISSION_ERROR: &str = "permission_error";
 const RATE_LIMIT_ERROR: &str = "rate_limit_error";
 const API_ERROR: &str = "api_error";
-const REFUSAL: &[u8] = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const FORWARDED_HEADERS: [&str; 3] = ["accept", "anthropic-version", "anthropic-beta"];
 
 type Body = UnsyncBoxBody<Bytes, Error>;
@@ -75,7 +73,7 @@ struct AddressState {
     value: HostRunValue,
     authority: String,
     revoked: AtomicBool,
-    last_error: watch::Sender<Option<Error>>,
+    last_error: OnceLock<Error>,
 }
 
 pub struct HostKeyAddress {
@@ -109,24 +107,10 @@ impl HostKeyAddress {
             value: HostRunValue(URL_SAFE_NO_PAD.encode(nonce)),
             authority,
             revoked: AtomicBool::new(false),
-            last_error: watch::channel(None).0,
+            last_error: OnceLock::new(),
         });
-        let task_state = Arc::clone(&state);
         let (shutdown, stopping) = watch::channel(false);
-        let task = tokio::spawn(async move {
-            let result = match AssertUnwindSafe(listen(listener, Arc::clone(&task_state), stopping))
-                .catch_unwind()
-                .await
-            {
-                Ok(result) => result,
-                Err(_) => Err(task_failure(HostFailureSource::TaskPanicked)),
-            };
-            if let Err(error) = &result {
-                task_state.record(error.clone());
-            }
-            task_state.revoked.store(true, Ordering::SeqCst);
-            result
-        });
+        let task = tokio::spawn(listen(listener, Arc::clone(&state), stopping));
         Ok(Self { state, base_url, shutdown, task: Some(task) })
     }
 
@@ -140,24 +124,41 @@ impl HostKeyAddress {
         self.state.revoked.store(true, Ordering::SeqCst);
     }
     pub fn last_error(&self) -> Option<Error> {
-        self.state.last_error.borrow().clone()
+        self.state.last_error.get().cloned()
     }
 
     pub async fn close(mut self) -> Result<()> {
         self.revoke();
         self.shutdown.send_replace(true);
         let task = self.task.take().ok_or_else(denied)?;
-        task.await.map_err(|error| {
-            let error = join_failure(&error);
-            self.state.record(error.clone());
-            error
-        })?
+        task.await.map_err(|error| join_failure(&error))?
     }
 }
 
 impl AddressState {
     fn record(&self, error: Error) {
-        self.last_error.send_replace(Some(error));
+        self.last_error.get_or_init(|| error);
+    }
+
+    fn require_active(&self) -> Result<()> {
+        if self.revoked.load(Ordering::SeqCst) {
+            return Err(denied());
+        }
+        Ok(())
+    }
+
+    fn record_request(&self, error: &Error) {
+        if !matches!(
+            error,
+            Error::MicroVmRefused { .. }
+                | Error::MicroVmFailed { .. }
+                | Error::MicroVmHostRejected { .. }
+                | Error::ModelKeyRefused {
+                    reason: ModelKeyRefusal::Unreachable | ModelKeyRefusal::RateLimited,
+                }
+        ) {
+            self.record(error.clone());
+        }
     }
 }
 
@@ -181,16 +182,19 @@ async fn listen(
             changed = stopping.changed() => {
                 break changed.map_err(|_| denied());
             }
-            Some(result) = connections.join_next(), if !connections.is_empty() => {
-                record_connection(&state, result);
-            }
-            accepted = listener.accept() => {
+            Some(_) = connections.join_next(), if !connections.is_empty() => {}
+            accepted = async {
+                let permit = Arc::clone(&headers).acquire_owned().await.map_err(|_| denied())?;
+                Ok::<_, Error>((listener.accept().await, permit))
+            } => {
+                let (accepted, permit) = match accepted {
+                    Ok(accepted) => accepted,
+                    Err(error) => break Err(error),
+                };
                 let (socket, _) = match accepted {
                     Ok(accepted) => accepted,
                     Err(error) => {
-                        let failure = io_failure(&error, HostPredicate::Open);
                         if temporary_accept_error(&error) {
-                            state.record(failure);
                             tokio::select! {
                                 changed = stopping.changed() => {
                                     break changed.map_err(|_| denied());
@@ -199,20 +203,8 @@ async fn listen(
                             }
                             continue;
                         }
-                        break Err(failure);
+                        break Err(io_failure(&error));
                     }
-                };
-                let permit = match Arc::clone(&headers).try_acquire_owned() {
-                    Ok(permit) => permit,
-                    Err(tokio::sync::TryAcquireError::NoPermits) => {
-                        state.record(io_failure(
-                            &std::io::Error::from_raw_os_error(libc::EBUSY),
-                            HostPredicate::Open,
-                        ));
-                        drop(socket);
-                        continue;
-                    }
-                    Err(tokio::sync::TryAcquireError::Closed) => break Err(denied()),
                 };
                 connections.spawn(serve(
                     socket,
@@ -226,18 +218,8 @@ async fn listen(
     drop(listener);
     state.revoked.store(true, Ordering::SeqCst);
     connections.abort_all();
-    while let Some(result) = connections.join_next().await {
-        record_connection(&state, result);
-    }
-    result
-}
-
-fn record_connection(state: &AddressState, result: std::result::Result<Result<()>, JoinError>) {
-    match result {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => state.record(error),
-        Err(error) => state.record(join_failure(&error)),
-    }
+    while connections.join_next().await.is_some() {}
+    result.inspect_err(|error| state.record(error.clone()))
 }
 
 fn temporary_accept_error(error: &std::io::Error) -> bool {
@@ -251,32 +233,11 @@ fn temporary_accept_error(error: &std::io::Error) -> bool {
 }
 
 async fn serve(
-    mut socket: TcpStream,
+    socket: TcpStream,
     state: Arc<AddressState>,
     permit: OwnedSemaphorePermit,
     slots: Arc<Semaphore>,
 ) -> Result<()> {
-    let prefix = match tokio::time::timeout(CLIENT_TIMEOUT, read_headers(&mut socket)).await {
-        Ok(Ok(prefix)) => prefix,
-        Ok(Err(error)) => {
-            state.record(error);
-            tokio::time::timeout(CLIENT_TIMEOUT, socket.write_all(REFUSAL))
-                .await
-                .map_err(|_| stalled())?
-                .map_err(|error| io_failure(&error, HostPredicate::OperationSucceeded))?;
-            return Ok(());
-        }
-        Err(_) => {
-            state.record(stalled());
-            tokio::time::timeout(CLIENT_TIMEOUT, socket.write_all(REFUSAL))
-                .await
-                .map_err(|_| stalled())?
-                .map_err(|error| io_failure(&error, HostPredicate::OperationSucceeded))?;
-            return Ok(());
-        }
-    };
-    let (reader, writer) = socket.into_split();
-    let io = tokio::io::join(Cursor::new(prefix).chain(reader), writer);
     let (progress, mut activity) = tokio::sync::watch::channel(());
     let contract = egress_timeout_contract()?;
     let idle_timeout = Duration::from_secs(
@@ -292,82 +253,33 @@ async fn serve(
             timeout = idle_timeout;
         }
     };
-    let permit = Arc::new(tokio::sync::Mutex::new(Some(permit)));
-    let mut builder = http1::Builder::new();
-    let connection = builder
+    let permit = Cell::new(Some(permit));
+    let service = service_fn(move |request| {
+        drop(permit.take());
+        let state = Arc::clone(&state);
+        let progress = progress.clone();
+        let slots = Arc::clone(&slots);
+        async move {
+            let authenticated = authenticates(&request, &state);
+            let response = respond(request, &state, progress.clone(), authenticated, slots).await;
+            progress.send_replace(());
+            Ok::<_, Infallible>(match response {
+                Ok(response) => response,
+                Err(error) => refusal_response(&error, authenticated),
+            })
+        }
+    });
+    let connection = http1::Builder::new()
         .keep_alive(false)
         .max_headers(MAX_HTTP_HEADERS)
         .max_buf_size(MAX_HEADER_BYTES)
         .timer(TokioTimer::new())
         .header_read_timeout(CLIENT_TIMEOUT)
-        .serve_connection(
-            TokioIo::new(io),
-            service_fn(move |request| {
-                let state = Arc::clone(&state);
-                let progress = progress.clone();
-                let permit = Arc::clone(&permit);
-                let slots = Arc::clone(&slots);
-                async move {
-                    let authenticated = authenticates(&request, &state);
-                    let permit = permit.lock().await.take();
-                    let response = match respond(
-                        request,
-                        &state,
-                        progress.clone(),
-                        authenticated,
-                        permit,
-                        slots,
-                    )
-                    .await
-                    {
-                        Ok(response) => response,
-                        Err(error) => {
-                            let reply = refusal_response(&error, authenticated);
-                            state.record(error);
-                            reply
-                        }
-                    };
-                    progress.send_replace(());
-                    Ok::<_, Infallible>(response)
-                }
-            }),
-        );
+        .serve_connection(TokioIo::new(socket), service);
     tokio::select! {
-        result = connection => result.map_err(connection_failure),
+        result = connection => result.map_err(|_| denied()),
         result = inactivity => result,
     }
-}
-
-async fn read_headers(socket: &mut TcpStream) -> Result<Vec<u8>> {
-    let mut prefix = Vec::new();
-    while !prefix.ends_with(b"\r\n\r\n") {
-        if prefix.len() == MAX_HEADER_BYTES {
-            return Err(denied());
-        }
-        prefix.push(
-            socket
-                .read_u8()
-                .await
-                .map_err(|error| io_failure(&error, HostPredicate::OperationSucceeded))?,
-        );
-    }
-    let mut headers = [httparse::EMPTY_HEADER; MAX_HTTP_HEADERS];
-    let mut request = httparse::Request::new(&mut headers);
-    if !request.parse(&prefix).map_err(|_| denied())?.is_complete()
-        || request.headers.iter().any(|header| {
-            header.value.len() > MAX_GUEST_HEADER_VALUE_BYTES
-                || header.name.eq_ignore_ascii_case("transfer-encoding")
-        })
-        || request
-            .headers
-            .iter()
-            .filter(|header| header.name.eq_ignore_ascii_case("content-length"))
-            .count()
-            > 1
-    {
-        return Err(denied());
-    }
-    Ok(prefix)
 }
 
 async fn respond(
@@ -375,13 +287,14 @@ async fn respond(
     state: &Arc<AddressState>,
     progress: tokio::sync::watch::Sender<()>,
     authenticated: bool,
-    permit: Option<OwnedSemaphorePermit>,
     slots: Arc<Semaphore>,
 ) -> Result<Response<Body>> {
     let headers = request.headers();
-    if !authenticated
-        || state.revoked.load(Ordering::SeqCst)
-        || request.version() != hyper::Version::HTTP_11
+    if !authenticated {
+        return Err(denied());
+    }
+    state.require_active()?;
+    if request.version() != hyper::Version::HTTP_11
         || request.uri().scheme().is_some()
         || request.uri().authority().is_some()
         || headers.get_all("host").iter().count() != 1
@@ -404,17 +317,13 @@ async fn respond(
         hyper::Method::POST => GatewayEgressMethod::Post,
         _ => return Err(denied()),
     };
-    if headers.values().any(|value| value.len() > MAX_GUEST_HEADER_VALUE_BYTES)
-        || headers.get_all("content-length").iter().count() > 1
-    {
+    if headers.values().any(|value| value.len() > MAX_GUEST_HEADER_VALUE_BYTES) {
         return Err(denied());
     }
-    drop(permit.ok_or_else(denied)?);
     let permit = slots.acquire_owned().await.map_err(|_| denied())?;
-    if state.revoked.load(Ordering::SeqCst) {
-        return Err(denied());
-    }
-    let (account, _, credentials) = state.gateway.host_key_configuration()?;
+    state.require_active()?;
+    let (account, _, credentials) =
+        state.gateway.host_key_configuration().inspect_err(|error| state.record(error.clone()))?;
     let url = credentials.model_request_url(account.id.as_str(), &request.uri().to_string())?;
     let mut forwarded = Vec::new();
     for (name, value) in headers {
@@ -441,9 +350,7 @@ async fn respond(
     .map_err(|_| denied())?
     .to_bytes()
     .to_vec();
-    if state.revoked.load(Ordering::SeqCst) {
-        return Err(denied());
-    }
+    state.require_active()?;
     let outcome = state
         .gateway
         .request(
@@ -459,21 +366,25 @@ async fn respond(
                 headers: forwarded,
             },
         )
-        .await?;
-    let reply = outcome.response.map_err(|error| {
-        if matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::EgressDenied, .. })
-            && outcome.decisions.iter().any(|decision| {
-                matches!(
-                    decision.verdict,
-                    GatewayEgressVerdict::Denied(EgressDenyReason::CredentialUnavailable)
-                )
-            })
-        {
-            Error::ModelKeyMissing
-        } else {
-            error
-        }
-    })?;
+        .await
+        .inspect_err(|error| state.record_request(error))?;
+    let reply = outcome
+        .response
+        .map_err(|error| {
+            if matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::EgressDenied, .. })
+                && outcome.decisions.iter().any(|decision| {
+                    matches!(
+                        decision.verdict,
+                        GatewayEgressVerdict::Denied(EgressDenyReason::CredentialUnavailable)
+                    )
+                })
+            {
+                Error::ModelKeyMissing
+            } else {
+                error
+            }
+        })
+        .inspect_err(|error| state.record_request(error))?;
     let (body, events) = match reply.body {
         GatewayEgressBody::Complete(bytes) if bytes.len() <= MAX_RESPONSE_BYTES => {
             (full(bytes), false)
@@ -486,7 +397,7 @@ async fn respond(
     let stream_state = Arc::clone(state);
     let body = body
         .map_err(move |error| {
-            stream_state.record(error.clone());
+            stream_state.record_request(&error);
             error
         })
         .map_frame(move |frame| {
@@ -565,42 +476,34 @@ fn refusal_response(error: &Error, authenticated: bool) -> Response<Body> {
     if !authenticated {
         return response(StatusCode::FORBIDDEN, full(Vec::new()), false);
     }
-    let (status, kind, public_error) = match error {
+    let (status, kind) = match error {
         Error::ModelKeyRefused {
             reason:
                 ModelKeyRefusal::SpendingLimit
                 | ModelKeyRefusal::NoCredit
                 | ModelKeyRefusal::RateLimited,
-        } => (StatusCode::TOO_MANY_REQUESTS, RATE_LIMIT_ERROR, error.clone()),
+        } => (StatusCode::TOO_MANY_REQUESTS, RATE_LIMIT_ERROR),
         Error::ModelKeyMissing
         | Error::ModelKeyInvalid
         | Error::ModelKeyRefused { reason: ModelKeyRefusal::InvalidKey } => {
-            (StatusCode::UNAUTHORIZED, AUTHENTICATION_ERROR, error.clone())
+            (StatusCode::UNAUTHORIZED, AUTHENTICATION_ERROR)
+        }
+        Error::ModelKeyRefused { reason: ModelKeyRefusal::Unreachable } => {
+            (StatusCode::SERVICE_UNAVAILABLE, API_ERROR)
         }
         Error::OpenAiKeysDisabled
-        | Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable } => {
-            (StatusCode::FORBIDDEN, PERMISSION_ERROR, error.clone())
-        }
-        Error::ModelKeyRefused { reason: ModelKeyRefusal::Unreachable }
-        | Error::MicroVmFailed { stage: MicroVmStage::Egress, .. }
+        | Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable }
+        | Error::ModelKeyRefused { .. }
         | Error::MicroVmRefused {
             stage: MicroVmStage::Egress,
-            reason: MicroVmRefusal::EgressDnsTimedOut | MicroVmRefusal::EgressSocketStalled,
-        } => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            API_ERROR,
-            Error::ModelKeyRefused { reason: ModelKeyRefusal::Unreachable },
-        ),
-        Error::ModelKeyRefused { .. } => (StatusCode::FORBIDDEN, PERMISSION_ERROR, error.clone()),
-        Error::MicroVmRefused {
-            stage: MicroVmStage::Egress,
             reason: MicroVmRefusal::EgressDenied,
-        } => (StatusCode::FORBIDDEN, PERMISSION_ERROR, denied()),
-        _ => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            API_ERROR,
-            Error::ModelKeyRefused { reason: ModelKeyRefusal::Unreachable },
-        ),
+        } => (StatusCode::FORBIDDEN, PERMISSION_ERROR),
+        _ => (StatusCode::SERVICE_UNAVAILABLE, API_ERROR),
+    };
+    let public_error = if status == StatusCode::SERVICE_UNAVAILABLE {
+        Error::ModelKeyRefused { reason: ModelKeyRefusal::Unreachable }
+    } else {
+        error.clone()
     };
     let body = serde_json::json!({
         "type": "error",
@@ -618,45 +521,28 @@ fn stalled() -> Error {
     }
 }
 
-fn io_failure(error: &std::io::Error, predicate: HostPredicate) -> Error {
-    let mut cause = HostFailureCause::new(HostOperation::Egress, MicroVmStage::Egress, predicate);
+fn io_failure(error: &std::io::Error) -> Error {
+    let mut cause =
+        HostFailureCause::new(HostOperation::Egress, MicroVmStage::Egress, HostPredicate::Open);
     cause.source = HostFailureSource::Io;
     cause.os_error = error.raw_os_error();
     Error::MicroVmHostRejected { cause: Box::new(cause) }
 }
 
-fn task_failure(source: HostFailureSource) -> Error {
+fn join_failure(error: &JoinError) -> Error {
     let mut cause = HostFailureCause::new(
         HostOperation::EgressJoin,
         MicroVmStage::Egress,
         HostPredicate::TaskCompleted,
     );
-    cause.source = source;
-    Error::MicroVmHostRejected { cause: Box::new(cause) }
-}
-
-fn join_failure(error: &JoinError) -> Error {
-    task_failure(if error.is_cancelled() {
+    cause.source = if error.is_cancelled() {
         HostFailureSource::TaskCancelled
     } else {
         HostFailureSource::TaskPanicked
-    })
+    };
+    Error::MicroVmHostRejected { cause: Box::new(cause) }
 }
 
 fn address_unavailable() -> Error {
     Error::ModelKeyRefused { reason: ModelKeyRefusal::LocalAddressUnavailable }
-}
-
-fn connection_failure(error: hyper::Error) -> Error {
-    let mut source = std::error::Error::source(&error);
-    while let Some(cause) = source {
-        if let Some(error) = cause.downcast_ref::<Error>() {
-            return error.clone();
-        }
-        if let Some(error) = cause.downcast_ref::<std::io::Error>() {
-            return io_failure(error, HostPredicate::OperationSucceeded);
-        }
-        source = cause.source();
-    }
-    if error.is_timeout() { stalled() } else { denied() }
 }

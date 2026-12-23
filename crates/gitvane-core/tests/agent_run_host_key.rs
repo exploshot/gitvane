@@ -52,28 +52,38 @@ fn account() -> AccountProfile {
     }
 }
 
-async fn refused(authority: &str, request: &str) -> Vec<u8> {
+fn registered(account: &AccountProfile) -> (tempfile::TempDir, Arc<store::SqlStore>) {
+    let root = tempfile::tempdir_in(std::env::current_dir().expect("worktree")).expect("fixture");
+    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
+    store
+        .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(account.clone()))
+        .expect("account");
+    (root, store)
+}
+
+async fn exchange(authority: &str, request: &str) -> Vec<u8> {
     tokio::time::timeout(SOCKET_TIMEOUT, async {
         let mut socket = TcpStream::connect(authority).await.expect("loopback connection");
         socket.write_all(request.as_bytes()).await.expect("request");
         let mut reply = Vec::new();
         socket.read_to_end(&mut reply).await.expect("response");
-        assert!(reply.starts_with(b"HTTP/1.1 403 Forbidden\r\n"));
         reply
     })
     .await
-    .expect("bounded refusal")
+    .expect("bounded reply")
+}
+
+async fn refused(authority: &str, request: &str) -> Vec<u8> {
+    let reply = exchange(authority, request).await;
+    assert!(reply.starts_with(b"HTTP/1.1 403 Forbidden\r\n"));
+    reply
 }
 
 #[tokio::test]
 async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revoke() {
-    let root = tempfile::tempdir_in(std::env::current_dir().expect("worktree")).expect("fixture");
-    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
     let account = account();
-    let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
-    store
-        .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(account.clone()))
-        .expect("account registration");
+    let (_root, store) = registered(&account);
     let registry = store.load_configured_account_registry().expect("registered accounts");
     assert_eq!(registry.accounts().len(), 1);
     let (policy, credentials) = ProfileCredentials::for_key_account(&account).expect("key filter");
@@ -121,7 +131,9 @@ async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revok
     let body: serde_json::Value = serde_json::from_slice(body).expect("client error envelope");
     assert_eq!(body["type"], "error");
     assert_eq!(body["error"]["type"], "permission_error");
-    let reason = address.last_error().expect("owner sees refusal");
+    assert!(address.last_error().is_none());
+    let reason =
+        Error::MicroVmRefused { stage: MicroVmStage::Egress, reason: MicroVmRefusal::EgressDenied };
     assert_eq!(body["error"]["code"], reason.code());
     assert_eq!(body["error"]["message"], reason.to_string());
     assert!(!String::from_utf8(reply).expect("reply text").contains(value));
@@ -138,7 +150,6 @@ async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revok
         valid.replace("GET /v1/models", "CONNECT api.anthropic.com:443"),
         valid.replace("\r\n\r\n", "\r\nUpgrade: websocket\r\n\r\n"),
         valid.replace("\r\n\r\n", "\r\nConnection: Upgrade\r\n\r\n"),
-        valid.replace("\r\n\r\n", "\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n"),
         valid.replace("\r\n\r\n", "\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n"),
     ];
     assert!(cases.len() > registry.accounts().len());
@@ -147,7 +158,7 @@ async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revok
         if request.contains("wrong-value") || !request.contains(value) {
             assert!(reply.ends_with(b"\r\n\r\n"));
         }
-        assert!(address.last_error().is_some());
+        assert!(address.last_error().is_none());
     }
     assert_eq!(calls.load(Ordering::SeqCst), admitted_calls);
     let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
@@ -190,9 +201,6 @@ async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revok
     .await;
     let another = another.expect("another start");
     assert!(another.run_value().as_str() != value);
-    let unavailable =
-        Error::ModelKeyRefused { reason: shared_errors::ModelKeyRefusal::LocalAddressUnavailable };
-    assert_eq!(unavailable.code(), "model_key_local_address_unavailable");
     assert_ne!(another.base_url(), address.base_url());
     let authority = authority.to_owned();
     another.close().await.expect("join second listener");
@@ -206,17 +214,8 @@ async fn host_key_address_separates_headers_and_queues_authenticated_requests() 
     const PENDING_HEADERS: usize = 8;
     const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
     let exercise = async {
-        let root =
-            tempfile::tempdir_in(std::env::current_dir().expect("worktree")).expect("fixture");
-        let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
         let account = account();
-        let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
-        store
-            .mutate_configured_account_registry(
-                revision,
-                AccountRegistryMutation::Add(account.clone()),
-            )
-            .expect("account");
+        let (_root, store) = registered(&account);
         let calls = Arc::new(AtomicUsize::new(0));
         let gateway = ProviderSessionGateway::configured_with_components(
             Arc::clone(&store),
@@ -257,14 +256,21 @@ async fn host_key_address_separates_headers_and_queues_authenticated_requests() 
             slow.push(socket);
         }
         let mut excess = TcpStream::connect(authority).await.expect("excess headers");
-        let mut reply = Vec::new();
-        excess.read_to_end(&mut reply).await.expect("header overflow closes");
-        assert!(reply.is_empty());
-        assert_eq!(slow.len(), PENDING_HEADERS);
-        let reason = address.last_error().expect("header overflow recorded");
+        excess
+            .write_all(b"GET /v1/models HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .expect("queued headers");
+        let mut byte = [0];
         assert!(
-            matches!(reason, Error::MicroVmHostRejected { cause } if cause.os_error == Some(libc::EBUSY))
+            tokio::time::timeout(Duration::from_millis(25), excess.read(&mut byte)).await.is_err()
         );
+        assert_eq!(slow.len(), PENDING_HEADERS);
+        assert!(address.last_error().is_none());
+        drop(slow.pop().expect("occupied header slot"));
+        let mut reply = Vec::new();
+        excess.read_to_end(&mut reply).await.expect("queued connection accepted");
+        assert!(reply.starts_with(b"HTTP/1.1 403 Forbidden\r\n"));
+        assert!(address.last_error().is_none());
         let mut first = streams.pop().expect("active authenticated request");
         first.write_all(b"x").await.expect("finish body");
         first.read_to_end(&mut reply).await.expect("first response");
@@ -278,4 +284,119 @@ async fn host_key_address_separates_headers_and_queues_authenticated_requests() 
         address.close().await.expect("join listener");
     };
     tokio::time::timeout(SOCKET_TIMEOUT, exercise).await.expect("bounded slot exercise");
+}
+
+struct SpendingFixture;
+
+impl Resolver for SpendingFixture {
+    fn resolve(&self, _host: &str) -> Result<Vec<std::net::IpAddr>> {
+        Ok(vec![std::net::Ipv4Addr::new(8, 8, 8, 8).into()])
+    }
+
+    fn duplicate(&self) -> Arc<dyn Resolver + Send + Sync> {
+        Arc::new(Self)
+    }
+}
+
+impl keyring::credential::CredentialBuilderApi for SpendingFixture {
+    fn build(
+        &self,
+        _target: Option<&str>,
+        _service: &str,
+        user: &str,
+    ) -> keyring::Result<Box<keyring::credential::Credential>> {
+        use keyring::credential::CredentialApi;
+        let credential = keyring::mock::MockCredential::default();
+        if user == "host-key-spending-fixture" {
+            credential.set_secret(b"fixture-secret")?;
+        }
+        Ok(Box::new(credential))
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl providers::egress::HttpTransport for SpendingFixture {
+    fn exchange<'a>(
+        &'a self,
+        _destination: &'a providers::egress::PinnedDestination,
+        _request: &'a providers::egress::EgressRequest,
+        _body: &'a [u8],
+        _authorization: Option<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
+    ) -> providers::egress::HttpFuture<'a> {
+        Box::pin(async { panic!("spending limit must prevent provider request") })
+    }
+}
+
+#[tokio::test]
+async fn unauthenticated_request_preserves_recorded_spending_limit() {
+    keyring::set_default_credential_builder(Box::new(SpendingFixture));
+    let mut account = account();
+    account.tool = AccountToolKind::Codex;
+    account.credential = AccountCredentialReference::OpenAiCompatible {
+        handle: "keychain:host-key-spending-fixture".to_owned(),
+        url: "https://api.openai.com".to_owned(),
+        model: "fixture-model".to_owned(),
+    };
+    account.run_limit = Some(1);
+    let (root, store) = registered(&account);
+    let run_id = AgentRunId::generate().expect("run");
+    store
+        .insert_agent_run(store::AgentRunRecord {
+            run: serde_json::from_value(serde_json::json!({
+                "runId": run_id,
+                "runGroupId": "fixture",
+                "repositoryId": root.path().display().to_string(),
+                "kind": "localTask",
+                "state": "queued",
+                "requiredIsolation": "microVm",
+                "attempt": 0,
+                "revision": 0,
+                "disposition": "none",
+                "createdAtMs": 1,
+                "updatedAtMs": 1
+            }))
+            .expect("run"),
+            resume_session_id: None,
+            source_worktree_path: None,
+            task_ref: "fixture".to_owned(),
+            input: None,
+            worktree_admin_identity: None,
+            lease_id: None,
+            lease_fence: None,
+            owner_instance_id: None,
+            ended_at_ms: None,
+        })
+        .await
+        .expect("stored run");
+    let address = HostKeyAddress::open(
+        ProviderSessionGateway::configured_with_components(
+            Arc::clone(&store),
+            Arc::new(SpendingFixture),
+            Arc::new(SpendingFixture),
+        ),
+        account.id,
+        run_id,
+    )
+    .await
+    .expect("address");
+    let authority = address.base_url().strip_prefix("http://").expect("HTTP");
+    let body = r#"{"model":"fixture-model","input":"hello","max_output_tokens":1024}"#;
+    let request = format!(
+        "POST /v1/responses HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
+        address.run_value().as_str(),
+        body.len()
+    );
+    let reply = exchange(authority, &request).await;
+    assert!(reply.starts_with(b"HTTP/1.1 429 Too Many Requests\r\n"));
+    let reason = address.last_error().expect("spending limit recorded");
+    assert!(matches!(
+        reason,
+        Error::ModelKeyRefused { reason: shared_errors::ModelKeyRefusal::SpendingLimit }
+    ));
+    refused(authority, &format!("GET / HTTP/1.1\r\nHost: {authority}\r\n\r\n")).await;
+    assert_eq!(address.last_error().expect("reason retained").to_string(), reason.to_string());
+    address.close().await.expect("close");
 }

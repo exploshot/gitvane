@@ -453,7 +453,7 @@ pub struct RepositoryView {
     drafts: Rc<RefCell<CommitDrafts>>,
     discard_focus: FocusHandle,
     composer_focus: Option<ComposerField>,
-    rebase_modal: ModalFocus,
+    rebase_modal: modal_focus::ModalFocus,
     identity: Option<CommitIdentity>,
     remote_host: Option<String>,
     host: RemoteHostState,

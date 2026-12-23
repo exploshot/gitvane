@@ -1,7 +1,7 @@
 use super::discard_confirmation;
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, ElementId, ScrollHandle, SharedString, Stateful, div, px};
+use gpui::{Div, ElementId, ScrollHandle, SharedString, Stateful, div, px};
 use shared_types::RebaseAction;
 use std::rc::Rc;
 

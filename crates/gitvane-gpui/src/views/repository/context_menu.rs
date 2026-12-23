@@ -23,9 +23,9 @@ use crate::jobs::{JobOutcome, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
-    Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, ReviewTarget,
-    TipCommit, apply_patch_plan, items as context_items, mutation_unavailable_reason, names_folder,
-    names_remote, push_warning_lines, saved_view_id, short_oid,
+    Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, OperationRefusal,
+    ReviewTarget, TipCommit, apply_patch_plan, items as context_items, mutation_unavailable_reason,
+    names_folder, names_remote, push_warning_lines, saved_view_id, short_oid,
 };
 use crate::organisms::{
     ContextHandler, DetailIntent, confirmation_modal, context_menu, reword_modal,

@@ -1017,7 +1017,7 @@ impl RepositoryView {
                 crate::organisms::ModalSections {
                     header: gpui::div(),
                     toolbar: gpui::div(),
-                    body,
+                    body: gpui::div().flex().flex_col().flex_1().min_h_0().child(body),
                     footer: crate::organisms::modal_footer()
                         .h(gpui::px(theme::REBASE_FOOTER_HEIGHT_PX))
                         .flex_shrink_0()

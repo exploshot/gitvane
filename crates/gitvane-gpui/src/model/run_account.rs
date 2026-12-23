@@ -19,7 +19,6 @@ fn unavailable(antigravity: AntigravityAvailability) -> Option<&'static str> {
         AntigravityAvailability::DownloadRequired => {
             Some(copy::MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED)
         }
-        AntigravityAvailability::GuestImageOutdated => Some(copy::MODEL_ANTIGRAVITY_IMAGE_OUTDATED),
     }
 }
 

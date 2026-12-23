@@ -43,9 +43,9 @@ const TEST_REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
 const OTHER_REVISION: &str = "abcdef0123456789abcdef0123456789abcdef01";
 const LEGACY_ACTIVE_FILE: &str = "guest-layers/active-user-v1";
 const INSTALLED_INDEX: &str = "guest-layers/installed-v2.json";
-const STATUS_ARTIFACTS: [&str; 5] =
-    ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
-const COMMITTED_PIN_COUNT: usize = 10;
+const STATUS_ARTIFACTS: [&str; 6] =
+    ["base", "codex", "claude-code", "rust-toolchain", "nix-builder", "antigravity"];
+const COMMITTED_PIN_COUNT: usize = 12;
 
 #[test]
 fn install_and_activation_bind_each_build_to_its_own_digest() {

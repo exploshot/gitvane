@@ -207,7 +207,6 @@ pub enum MicroVmRefusal {
     StaleFence,
     HarvestRefused,
     GuestImageUnreadable(GuestImageProbeFailure),
-    GuestImageOutdated,
     AccountDiskUnavailable,
     AccountDiskInUse,
     AccountChoiceRequired,
@@ -447,9 +446,6 @@ impl fmt::Display for MicroVmRefusal {
             Self::HarvestRefused => formatter.write_str("harvest refused"),
             Self::GuestImageUnreadable(failure) => {
                 write!(formatter, "guest image unreadable: {failure}")
-            }
-            Self::GuestImageOutdated => {
-                formatter.write_str("this agent needs the newer guest image")
             }
             Self::AccountDiskUnavailable => formatter
                 .write_str("the saved sign-in of this account is unavailable, sign in again"),

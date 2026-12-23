@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +10,7 @@ use super::reload_state::RunsJob;
 use crate::copy;
 use crate::jobs::{JobCanceller, JobOutcome, JobTracking};
 use crate::messages::failure_detail;
-use crate::model::AgentTaskDraft;
+use crate::model::{AgentTaskDraft, PendingAgentStart, TaskSubmission};
 use crate::runtime::RuntimeFuture;
 use shared_errors::Error;
 use shared_types::{AgentRun, AgentRunId};
@@ -20,9 +21,15 @@ impl AgentsView {
             return;
         }
         self.rerun_pending = true;
+        self.perform_rerun(run_id, true, cx);
+    }
+
+    pub(super) fn perform_rerun(&mut self, run_id: AgentRunId, ask: bool, cx: &mut Context<Self>) {
         let work = self.runs_backend.rerun(run_id);
+        let start = ask.then(|| PendingAgentStart::Rerun { run_id });
         self.begin_agent_run(
             work,
+            start,
             |view| view.rerun_pending = false,
             |view| view.rerun_pending = false,
             cx,
@@ -82,13 +89,25 @@ impl AgentsView {
             return;
         };
         draft.set_pending(true);
-        let work = self.runs_backend.submit(path, submission);
-        self.begin_agent_run(work, |view| view.task = None, Self::release_task, cx);
+        self.perform_submit(path, submission, true, cx);
+    }
+
+    pub(super) fn perform_submit(
+        &mut self,
+        path: PathBuf,
+        submission: TaskSubmission,
+        ask: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let work = self.runs_backend.submit(path.clone(), submission.clone());
+        let start = ask.then(|| PendingAgentStart::Submit { path, submission });
+        self.begin_agent_run(work, start, |view| view.task = None, Self::release_task, cx);
     }
 
     fn begin_agent_run(
         &mut self,
         work: RuntimeFuture<AgentRun>,
+        start: Option<PendingAgentStart>,
         on_started: fn(&mut Self),
         on_failed: fn(&mut Self),
         cx: &mut Context<Self>,
@@ -113,13 +132,17 @@ impl AgentsView {
                 Err(error) => StartedRun { run, cancelled: false, cancel_error: Some(error) },
             })
         });
+        let mut job = RunsJob::new(
+            Some(copy::JOB_STARTING_AGENT_RUN),
+            copy::AGENT_RUNS_START_FAILED,
+            copy::AGENT_RUNS_START_GROUP,
+        )
+        .failing(on_failed);
+        if let Some(start) = start {
+            job = job.starting(start);
+        }
         self.runs_job_cancellable(
-            RunsJob::new(
-                Some(copy::JOB_STARTING_AGENT_RUN),
-                copy::AGENT_RUNS_START_FAILED,
-                copy::AGENT_RUNS_START_GROUP,
-            )
-            .failing(on_failed),
+            job,
             JobTracking {
                 routine: false,
                 canceller: Some(canceller),

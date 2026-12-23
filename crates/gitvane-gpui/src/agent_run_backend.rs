@@ -431,6 +431,30 @@ impl AgentRunBackend {
         })
     }
 
+    pub fn set_repository_choice(
+        &self,
+        path: PathBuf,
+        choice: shared_types::RepositoryAgentChoice,
+    ) -> RuntimeFuture<()> {
+        self.with_services(move |services| async move {
+            let path = path
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            services.set_repository_choice(&path, choice)
+        })
+    }
+
+    pub fn confirm_fork_run(&self, path: PathBuf, head_commit: String) -> RuntimeFuture<()> {
+        self.with_services(move |services| async move {
+            let path = path
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            services.confirm_fork_run(&path, &head_commit)
+        })
+    }
+
     pub fn cancel(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
             run_host::cancel(&services, run_id, revision, |_| Ok(())).await

@@ -2,6 +2,8 @@ use shared_types::RepositoryAgentChoice;
 
 use super::*;
 
+const FORK_COMMIT_INVALID: &str = "the fork commit id is not a resolved full commit id";
+
 impl RunServices {
     pub fn resolve_isolation_choice(&self, common: &Path) -> Result<IsolationClass> {
         resolve_repository_choice(self.store.as_ref(), common)
@@ -60,6 +62,42 @@ impl RunServices {
             admission.common(),
             status_path,
             head_commit.as_deref(),
+        )
+    }
+
+    pub fn repository_choice(&self, path: &str) -> Result<Option<RepositoryAgentChoice>> {
+        let admission = self.scope.admit(Path::new(path))?;
+        let common = admission.common();
+        let identity = repository_identity_from_directory(common)?;
+        store::get_repository_agent_choice(self.store.as_ref(), &repository_id(common)?, &identity)
+    }
+
+    pub fn set_repository_choice(&self, path: &str, choice: RepositoryAgentChoice) -> Result<()> {
+        let admission = self.scope.admit(Path::new(path))?;
+        let common = admission.common();
+        let identity = repository_identity_from_directory(common)?;
+        store::set_repository_agent_choice(
+            self.store.as_ref(),
+            &repository_id(common)?,
+            &identity,
+            choice,
+            now_ms()?,
+        )
+    }
+
+    pub fn confirm_fork_run(&self, path: &str, head_commit: &str) -> Result<()> {
+        if !git_engine::is_full_oid_hex(head_commit) {
+            return Err(Error::Validation { reason: FORK_COMMIT_INVALID.to_owned() });
+        }
+        let admission = self.scope.admit(Path::new(path))?;
+        let common = admission.common();
+        let identity = repository_identity_from_directory(common)?;
+        store::confirm_fork_run(
+            self.store.as_ref(),
+            &repository_id(common)?,
+            &identity,
+            head_commit,
+            now_ms()?,
         )
     }
 }

@@ -125,7 +125,7 @@ pub const AGENT_RUN_FACT_TICKET: &str = "Ticket";
 pub const AGENT_RUN_FACT_REPOSITORY: &str = "Repository";
 pub const AGENT_RUN_FACT_WORKTREE: &str = "Worktree";
 pub const AGENT_RUN_FACT_LEASE: &str = "Lease holder";
-pub const AGENT_RUN_FACT_ISOLATION: &str = "Isolation";
+pub const AGENT_RUN_FACT_ISOLATION: &str = "Runs";
 pub const AGENT_RUN_FACT_ATTEMPT: &str = "Attempt";
 pub const AGENT_RUN_FACT_STARTED: &str = "Started";
 pub const AGENT_RUN_FACT_FLOW: &str = "Flow";
@@ -205,6 +205,34 @@ pub const AGENT_RUNS_WATCH_FAILED: &str = "Agent runs no longer update; restart 
 pub const AGENT_RUNS_CONTROL_FAILED: &str = "Run control failed";
 pub const AGENT_RUNS_CANCEL_AFTER_START_FAILED: &str = "Run started; cancel failed";
 pub const AGENT_RUNS_START_FAILED: &str = "Agent could not be started";
+
+pub const AGENT_ACCESS_GROUP: &str = "agent-runs-access";
+pub const JOB_SAVING_AGENT_ACCESS: &str = "Saving";
+pub const AGENT_ACCESS_SAVE_FAILED: &str = "The setting could not be saved";
+
+pub const AGENT_ACCESS_CHOICE_TITLE: &str = "Agent runs";
+pub const AGENT_ACCESS_CHOICE_CLOSE: &str = "Cancel";
+pub const AGENT_ACCESS_NOT_ALLOWED_LABEL: &str = "Not allowed";
+pub const AGENT_ACCESS_NOT_ALLOWED_DETAIL: &str = "No agent starts in this repository.";
+pub const AGENT_ACCESS_ON_THIS_COMPUTER_LABEL: &str = "On this computer";
+pub const AGENT_ACCESS_ON_THIS_COMPUTER_DETAIL: &str = "The agent runs as you: it can read and change your files, use your keys and your network, and \
+    change GitVane's own settings. A separate worktree only avoids mix-ups; it does not protect \
+    you. A program it leaves in the background can keep running after Stop.";
+pub const AGENT_ACCESS_IN_MICRO_VM_LABEL: &str = "In a microVM";
+pub const AGENT_ACCESS_IN_MICRO_VM_DETAIL: &str = "The agent runs in a small virtual machine and works on a copy of this repository's files. \
+    This needs virtualization on this computer and a download.";
+
+pub const AGENT_ACCESS_FORK_TITLE: &str = "Code from a pull request";
+pub const AGENT_ACCESS_FORK_CLOSE: &str = "Cancel";
+pub const AGENT_ACCESS_FORK_RUN: &str = "Run";
+
+pub fn agent_access_fork_body(short_commit: &str) -> String {
+    format!(
+        "This code comes from a pull request outside this repository. The agent or check runs \
+         it as you. Run it for commit {short_commit}?"
+    )
+}
+
 pub const AGENT_RUNS_RERUN_FLOW_OWNED: &str =
     "This run belongs to a flow and cannot be run again here. Use Open flow, then Run flow.";
 pub const AGENT_RUNS_FLOW_DECISION_FAILED: &str = "Flow decision failed";

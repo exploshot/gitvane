@@ -717,6 +717,7 @@ define_error_codes! {
     Error::Commit { cause: CommitCause::Other, .. } => "commit", Internal,
     Error::Signing { .. } => "signing", Refused,
     Error::PushNonFastForward { .. } => "push_non_fast_forward", Conflict,
+    Error::PushOverwriteRefused { .. } => "push_overwrite_refused", Conflict,
     Error::PushRejected { .. } => "push_rejected", Conflict,
     Error::PushHookRejected { .. } => "push_hook_rejected", Refused,
     Error::ReferenceTransactionHookRejected { .. } => "reference_transaction_hook_rejected", Refused,

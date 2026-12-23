@@ -43,8 +43,8 @@ fn repo_path(fixture: &BareRemoteFixture) -> &str {
     fixture.local.workdir().unwrap().to_str().unwrap()
 }
 
-fn request(branch: &str, force: bool) -> PushRequest {
-    PushRequest { remote_name: ORIGIN.to_owned(), branch_name: branch.to_owned(), force }
+fn request(branch: &str) -> PushRequest {
+    PushRequest { remote_name: ORIGIN.to_owned(), branch_name: branch.to_owned() }
 }
 
 fn fixture_with_topic(remote_branch: bool, file: &str) -> BareRemoteFixture {
@@ -62,10 +62,10 @@ fn fixture_with_topic(remote_branch: bool, file: &str) -> BareRemoteFixture {
     fixture
 }
 
-fn refused(fixture: &BareRemoteFixture, branch: &str, force: bool) {
+fn refused(fixture: &BareRemoteFixture, branch: &str) {
     let error = push_branch(
         repo_path(fixture),
-        &request(branch, force),
+        &request(branch),
         &NoCredentials,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -116,7 +116,7 @@ fn relative_core_hooks_path_is_resolved_from_the_worktree() {
     assert!(!body_path(&installed).exists());
     fixture.local.config().unwrap().set_str("core.hooksPath", ".local-hooks").unwrap();
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
-    refused(&fixture, TOPIC, false);
+    refused(&fixture, TOPIC);
     assert_eq!(
         fs::read_to_string(root.join(HOOK_INPUT)).unwrap(),
         format!(
@@ -132,7 +132,7 @@ fn failing_hook_refuses_without_moving_the_remote_ref() {
     let fixture = fixture_with_topic(true, CODE_FILE);
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
     install_pre_push_hook(&fixture.local, REFUSING_HOOK);
-    refused(&fixture, TOPIC, false);
+    refused(&fixture, TOPIC);
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
 }
 
@@ -163,17 +163,6 @@ fn remote_branch_delete_is_refused_by_the_hook() {
         format!("{ORIGIN}\n{}\n", fixture.local.find_remote(ORIGIN).unwrap().url().unwrap())
     );
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), before);
-}
-
-#[test]
-fn forced_non_fast_forward_is_refused_by_the_hook() {
-    let fixture = fixture_with_topic(true, CODE_FILE);
-    install_pre_push_hook(&fixture.local, REFUSING_HOOK);
-    let remote = fixture.advance_remote();
-    fixture.remote.reference(TOPIC_REF, remote, true, COMMIT_MESSAGE).unwrap();
-    fixture.local.find_remote(ORIGIN).unwrap().fetch(&[TOPIC_REF], None, None).unwrap();
-    refused(&fixture, TOPIC, true);
-    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), remote);
 }
 
 fn diverge_remote_topic(fixture: &BareRemoteFixture) -> git2::Oid {
@@ -220,6 +209,6 @@ fn lease_mismatch_still_refuses_with_no_verify() {
     assert_ne!(stale, diverged);
     let error =
         push_leased(&fixture, &leased_request(stale, true)).expect_err("a stale lease must refuse");
-    assert!(matches!(error, Error::PushRejected { .. }));
+    assert!(matches!(error, Error::PushOverwriteRefused { .. }));
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), diverged);
 }

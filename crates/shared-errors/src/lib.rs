@@ -977,8 +977,7 @@ pub enum Error {
     Signing { detail: String },
 
     #[error(
-        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid}); to overwrite deliberately pass --expected-remote-oid {}",
-        remote_oid_display(remote_oid),
+        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid})",
         remote_oid_display(remote_oid)
     )]
     PushNonFastForward {
@@ -986,6 +985,16 @@ pub enum Error {
         branch_name: String,
         remote_oid: Option<String>,
         local_oid: String,
+    },
+
+    #[error(
+        "overwrite of '{branch_name}' on '{remote_name}' refused: the remote branch moved (remote {})",
+        remote_oid_display(observed_remote_oid)
+    )]
+    PushOverwriteRefused {
+        remote_name: String,
+        branch_name: String,
+        observed_remote_oid: Option<String>,
     },
 
     #[error(

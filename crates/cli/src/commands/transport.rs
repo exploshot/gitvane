@@ -8,7 +8,7 @@ use shared_errors::Error;
 use shared_errors::ErrorClass;
 use shared_types::{
     BranchRef, BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy,
-    PullRefusalReason, PullRequest, PullStatus, PushRefspecRequest, RefKind,
+    PullRefusalReason, PullRequest, PullStatus, PushRefspecRequest, RefKind, RemoteCommitLoss,
 };
 use std::path::PathBuf;
 use workspace_runtime::mutations::MutationOperation;
@@ -379,7 +379,16 @@ async fn publish(
         }
     };
     let operation = TransportOperation::PushRefspec { request: request.clone() };
-    let response = target.transport(operation, token).await?;
+    let response = match target.transport(operation, token).await {
+        Ok(response) => response,
+        Err(error)
+            if error.code() == "push_non_fast_forward"
+                || error.code() == "push_overwrite_refused" =>
+        {
+            return Err(explain_rejected_push(target, &request, &error, token).await);
+        }
+        Err(error) => return Err(error),
+    };
     let result = &response.result;
     expect_variant!(result, TransportResult::PushRefspec(outcome), PUSH_COMMAND);
     let upstream_warning = async {
@@ -475,4 +484,62 @@ pub(super) async fn delete_remote_branch(
     expect_variant!(result, TransportResult::DeleteRemoteBranch(outcome), PUSH_DELETE_COMMAND);
     Ok(Output::new(PUSH_DELETE_COMMAND, result, views::push_delete(outcome))?
         .with_warning(response.warning))
+}
+
+const LOSS_UNKNOWN: &str = "It is not known which remote commits an overwrite would drop.\n";
+const PULL_FIRST: &str = "To keep them, run gv pull and then gv push.\n";
+
+async fn explain_rejected_push(
+    target: &Target,
+    request: &PushRefspecRequest,
+    error: &Failure,
+    token: &TokenArgs,
+) -> Failure {
+    let detail = match rejected_push_text(target, request, token).await {
+        Ok(text) => text,
+        Err(failure) => failure.message(),
+    };
+    Failure::Host {
+        code: error.code().to_owned(),
+        class: error.class(),
+        message: format!("{}\n{}", error.message(), detail.trim_end()),
+    }
+}
+
+async fn rejected_push_text(
+    target: &Target,
+    request: &PushRefspecRequest,
+    token: &TokenArgs,
+) -> Result<String, Failure> {
+    let read = target.rejected_push(request.clone(), token).await?;
+    expect_read!(read, RejectedPush(report), PUSH_COMMAND);
+    let mut text = String::new();
+    match &report.comparison {
+        RemoteCommitLoss::Unknown => text.push_str(LOSS_UNKNOWN),
+        RemoteCommitLoss::Known { commits, total, lost_total } => {
+            text.push_str(&format!(
+                "{total} commits are only on the remote, an overwrite would drop {lost_total}:\n"
+            ));
+            for commit in commits.iter().filter(|commit| commit.would_be_lost) {
+                text.push_str(&format!(
+                    "{}\t{}\t{}\n",
+                    commit.oid,
+                    commit.subject.escape_debug(),
+                    commit.author.escape_debug()
+                ));
+            }
+        }
+    }
+    text.push_str(PULL_FIRST);
+    if report.is_default_branch == Some(false)
+        && let Some(oid) = &report.remote_oid
+    {
+        let remote = views::shell_quote(&request.remote_name);
+        let refspec = format!("{}:{}", request.source_branch, request.destination_branch);
+        let branch = views::shell_quote(&refspec);
+        text.push_str(&format!(
+            "To overwrite: gv push --expected-remote-oid {oid} -- {remote} {branch}\n"
+        ));
+    }
+    Ok(text)
 }

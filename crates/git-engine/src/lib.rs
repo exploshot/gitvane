@@ -316,8 +316,8 @@ pub use remotes::{
     fetch_preserves_local_branches, fetch_remote, fetch_remote_with_checkpoint,
     list_remote_push_urls, list_remote_url_views, list_remote_url_views_pinned, list_remotes,
     missing_review_commits, push_branch, push_branch_with_checkpoint, push_refspec_with_checkpoint,
-    remote_credential_identity, remote_tip, remove_remote, rename_remote, show_remote,
-    ssh_login_user,
+    rejected_push, remote_credential_identity, remote_tip, remove_remote, rename_remote,
+    show_remote, ssh_login_user,
 };
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,
@@ -549,3 +549,6 @@ pub use managed_review::{
 };
 #[cfg(unix)]
 pub use managed_review_commits::{ManagedReviewCommitDelta, managed_review_commit_nodes_since};
+
+mod push_loss;
+pub use push_loss::{PUSH_LOSS_LIST_LIMIT, PUSH_LOSS_MAX_COMMITS, remote_commit_loss};

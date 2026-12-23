@@ -1601,7 +1601,6 @@ pub struct FetchOutcome {
 pub struct PushRequest {
     pub remote_name: String,
     pub branch_name: String,
-    pub force: bool,
 }
 
 pub fn branch_push_ref(branch_name: &str) -> String {
@@ -1621,6 +1620,31 @@ pub struct PushRefspecRequest {
     pub expected_remote_oid: Option<String>,
     #[serde(default)]
     pub no_verify: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RejectedPush {
+    pub remote_oid: Option<String>,
+    pub is_default_branch: Option<bool>,
+    pub comparison: RemoteCommitLoss,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum RemoteCommitLoss {
+    Unknown,
+    Known { commits: Vec<RemoteOnlyCommit>, total: usize, lost_total: usize },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteOnlyCommit {
+    pub oid: String,
+    pub subject: String,
+    pub author: String,
+    pub time: i64,
+    pub would_be_lost: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

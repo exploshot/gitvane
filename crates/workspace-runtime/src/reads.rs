@@ -178,6 +178,9 @@ pub enum ReadOperation {
     },
     Remotes {},
     ResolveRepositoryProviderLink {},
+    RejectedPush {
+        request: shared_types::PushRefspecRequest,
+    },
     RemoteShow {
         name: String,
     },
@@ -500,6 +503,7 @@ pub enum ReadResult {
     GraphHeatRange(GraphHeatRange),
     Remotes(Vec<RemoteEntry>),
     ResolveRepositoryProviderLink(Vec<RemoteEntry>),
+    RejectedPush(shared_types::RejectedPush),
     RemoteShow(git_engine::RemoteShowOutcome),
     ConfiguredFetchRefspecs(Vec<String>),
     ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
@@ -617,6 +621,7 @@ impl ReadOperation {
             Self::GraphHeatRange { .. } => "get_graph_heat_range",
             Self::Remotes { .. } => "list_remotes",
             Self::ResolveRepositoryProviderLink { .. } => "resolve_repository_provider_link",
+            Self::RejectedPush { .. } => "rejected_push",
             Self::RemoteShow { .. } => "show_remote",
             Self::ConfiguredFetchRefspecs { .. } => "configured_fetch_refspecs",
             Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
@@ -735,6 +740,7 @@ impl ReadOperation {
             Self::Remotes { .. } | Self::ResolveRepositoryProviderLink { .. } => {
                 GitOperationKind::Read
             }
+            Self::RejectedPush { .. } => GitOperationKind::HeavyRead,
             Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
             Self::ConfiguredFetchRefspecs { .. }
             | Self::ConfiguredPullPolicy {}
@@ -855,6 +861,7 @@ impl ReadResult {
         into_graph_heat_range => GraphHeatRange: GraphHeatRange,
         into_list_remotes => Remotes: Vec<RemoteEntry>,
         into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
+        into_rejected_push => RejectedPush: shared_types::RejectedPush,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_history_reorder_preflight => HistoryReorderPreflight: shared_types::history_reorder::HistoryReorderPreflight,
@@ -983,6 +990,7 @@ impl ReadResult {
                     Self::ResolveRepositoryProviderLink(_),
                     ReadOperation::ResolveRepositoryProviderLink {},
                 )
+                | (Self::RejectedPush(_), ReadOperation::RejectedPush { .. })
                 | (Self::RemoteShow(_), ReadOperation::RemoteShow { .. })
                 | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
                 | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy {})
@@ -1659,6 +1667,13 @@ fn dispatch_read(
         ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
         ReadOperation::ResolveRepositoryProviderLink {} => {
             git_engine::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
+        }
+        ReadOperation::RejectedPush { request } => {
+            let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {
+                reason: git_engine::REMOTE_SHOW_CREDENTIALS_REQUIRED,
+            })?;
+            git_engine::rejected_push(path, &request, source, environment)
+                .map(ReadResult::RejectedPush)
         }
         ReadOperation::RemoteShow { name } => {
             let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {

@@ -103,11 +103,7 @@ impl Fixture {
     }
     fn push() -> TransportOperation {
         TransportOperation::Push {
-            request: PushRequest {
-                remote_name: "origin".into(),
-                branch_name: "main".into(),
-                force: false,
-            },
+            request: PushRequest { remote_name: "origin".into(), branch_name: "main".into() },
         }
     }
     fn unchanged(&self) {

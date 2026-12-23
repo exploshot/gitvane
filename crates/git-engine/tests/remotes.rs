@@ -16,7 +16,7 @@ use common::{
 };
 use git_engine::{
     CredentialRequest, CredentialSource, DeleteRemoteBranchRequest, FetchRequest, GitCredential,
-    PushRefspecRequest, PushRequest, TransportCheckpointPhase, delete_remote_branch,
+    PushOutcome, PushRefspecRequest, PushRequest, TransportCheckpointPhase, delete_remote_branch,
     delete_remote_branch_with_checkpoint, fetch_remote, fetch_remote_with_checkpoint,
     list_remote_push_urls, list_remotes, push_branch, push_branch_with_checkpoint,
     push_refspec_with_checkpoint,
@@ -25,6 +25,7 @@ use git_engine::{
 use git_engine::{list_remote_url_views_pinned, repository_metadata, with_repository_binding};
 use git2::{Oid, WorktreeAddOptions};
 use shared_errors::{Error, Result};
+use shared_types::{RejectedPush, RemoteCommitLoss};
 
 const DELETE_FIXTURE: &str = "remotes-delete";
 const ORIGIN_FETCH_CONFIG_KEY: &str = "remote.origin.fetch";
@@ -139,7 +140,7 @@ fn caller_only_remote_pushes_like_stock_git() {
     assert!(stock_output.status.success(), "{stock_output:?}");
     let pushed = push_branch(
         repo_path(&fixture),
-        &PushRequest { remote_name: CALLER.into(), branch_name: MAIN_BRANCH.into(), force: false },
+        &PushRequest { remote_name: CALLER.into(), branch_name: MAIN_BRANCH.into() },
         &CountingCredentialSource::default(),
         git_engine::GitEnvironmentPolicy::HonourCaller,
     )
@@ -280,10 +281,10 @@ impl CountingCredentialSource {
         )
     }
 
-    fn push(&self, fixture: &BareRemoteFixture, force: bool) -> Result<git_engine::PushOutcome> {
+    fn push(&self, fixture: &BareRemoteFixture) -> Result<PushOutcome> {
         push_branch(
             repo_path(fixture),
-            &push_request(force),
+            &push_request(),
             self,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
@@ -325,8 +326,8 @@ fn fetch_request() -> FetchRequest {
     }
 }
 
-fn push_request(force: bool) -> PushRequest {
-    PushRequest { remote_name: ORIGIN.to_string(), branch_name: MAIN_BRANCH.to_string(), force }
+fn push_request() -> PushRequest {
+    PushRequest { remote_name: ORIGIN.to_string(), branch_name: MAIN_BRANCH.to_string() }
 }
 
 #[test]
@@ -653,7 +654,7 @@ fn successful_push_updates_tracking_ref_and_branch_list() {
     let branch = before.iter().find(|branch| branch.full_name == MAIN_REF).unwrap();
     assert_eq!(branch.ahead, 1);
 
-    CountingCredentialSource::default().push(&fixture, false).unwrap();
+    CountingCredentialSource::default().push(&fixture).unwrap();
 
     assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), local);
     let after = git_engine::list_branches_with_checkpoint(repo_path(&fixture), &|| Ok(())).unwrap();
@@ -725,7 +726,7 @@ fn diverged_push_is_refused_as_non_fast_forward() {
     assert_ne!(local, remote);
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), remote);
     let source = CountingCredentialSource::default();
-    let error = source.push(&fixture, false).expect_err("non-fast-forward push must be refused");
+    let error = source.push(&fixture).expect_err("non-fast-forward push must be refused");
     match error {
         Error::PushNonFastForward { remote_name, branch_name, remote_oid, local_oid } => {
             assert_eq!(remote_name, ORIGIN);
@@ -741,16 +742,13 @@ fn diverged_push_is_refused_as_non_fast_forward() {
 }
 
 #[test]
-fn explicit_force_overwrites_a_diverged_remote_branch() {
+fn an_expected_tip_overwrites_a_diverged_remote_branch() {
     let fixture = BareRemoteFixture::new(FORCE_FIXTURE);
     let (local, remote) = fixture.diverge();
     assert_ne!(local, remote);
-    let source = CountingCredentialSource::default();
-    let outcome = source.push(&fixture, true).unwrap();
-    assert_eq!(outcome.local_oid, local.to_string());
+    let outcome = overwrite(&fixture, &overwrite_request(remote)).unwrap();
     assert_eq!(outcome.advertised_remote_oid, Some(remote.to_string()));
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
-    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
 
 #[test]
@@ -774,8 +772,7 @@ fn malformed_remote_and_ref_names_are_rejected_before_any_transport() {
         ("invalid branch name", ORIGIN, INVALID_BRANCH_NAME),
         ("invalid push remote name", INVALID_REMOTE_NAME, MAIN_BRANCH),
     ] {
-        let request =
-            PushRequest { remote_name: remote.into(), branch_name: branch.into(), force: false };
+        let request = PushRequest { remote_name: remote.into(), branch_name: branch.into() };
         let error =
             push_branch(path, &request, &source, git_engine::GitEnvironmentPolicy::ScrubInherited)
                 .expect_err(name);
@@ -806,7 +803,7 @@ fn branch_push_ignores_a_same_named_local_tag() {
     let local = advance_local(&fixture);
     let source = CountingCredentialSource::default();
 
-    let outcome = source.push(&fixture, false).unwrap();
+    let outcome = source.push(&fixture).unwrap();
     assert_eq!(outcome.branch_name, MAIN_BRANCH);
     assert_eq!(outcome.local_oid, local.to_string());
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
@@ -926,7 +923,7 @@ fn first_push_to_an_empty_bare_remote_advertises_no_previous_oid() {
         fixture.local.remote_set_url(ORIGIN, &url).unwrap();
         let local = fixture.local.refname_to_id(MAIN_REF).unwrap();
         let source = CountingCredentialSource::default();
-        let outcome = source.push(&fixture, false).unwrap();
+        let outcome = source.push(&fixture).unwrap();
         assert_eq!(outcome.advertised_remote_oid, None);
         assert_eq!(outcome.remote_oid, local.to_string());
         assert_eq!(outcome.local_oid, local.to_string());
@@ -1051,3 +1048,88 @@ fn delete_remote_branch_checkpoint_refusal_preserves_remote_branch() {
 const FETCH_CONFIG_REPETITIONS: usize = 8_000;
 
 const FETCH_CONFIG_OUTPUT_LIMIT_BYTES: usize = 256 * 1024;
+
+fn overwrite_request(tip: Oid) -> PushRefspecRequest {
+    PushRefspecRequest {
+        remote_name: ORIGIN.into(),
+        source_branch: MAIN_BRANCH.into(),
+        destination_branch: MAIN_BRANCH.into(),
+        expected_remote_oid: Some(tip.to_string()),
+        no_verify: false,
+    }
+}
+
+fn overwrite(fixture: &BareRemoteFixture, request: &PushRefspecRequest) -> Result<PushOutcome> {
+    push_refspec_with_checkpoint(
+        repo_path(fixture),
+        request,
+        &CountingCredentialSource::default(),
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+}
+
+fn rejection_read(fixture: &BareRemoteFixture, request: &PushRefspecRequest) -> RejectedPush {
+    git_engine::rejected_push(
+        repo_path(fixture),
+        request,
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+}
+
+#[test]
+fn remote_move_after_read_preserves_the_new_tip() {
+    let fixture = BareRemoteFixture::new("overwrite-moved");
+    let (_, tip) = fixture.diverge();
+    let mut request = overwrite_request(tip);
+    request.destination_branch = "feature".into();
+    fixture.remote.reference("refs/heads/feature", tip, true, FIXTURE_REFLOG).unwrap();
+    let read = rejection_read(&fixture, &request);
+    request.expected_remote_oid = read.remote_oid;
+    let moved = fixture.advance_remote();
+    fixture.remote.reference("refs/heads/feature", moved, true, FIXTURE_REFLOG).unwrap();
+    assert_ne!(tip, moved);
+    assert!(matches!(overwrite(&fixture, &request), Err(Error::PushOverwriteRefused {
+        observed_remote_oid: Some(oid), ..
+    }) if oid == moved.to_string()));
+    assert_eq!(fixture.remote.refname_to_id("refs/heads/feature").unwrap(), moved);
+}
+
+#[test]
+fn own_rebased_patch_has_no_lost_commits() {
+    let fixture = BareRemoteFixture::new("overwrite-own-rebase");
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let old = fixture.advance_remote();
+    let root = fixture.local.workdir().unwrap();
+    write_file(root, "other.txt", "base change");
+    test_support::stage(&fixture.local, "other.txt");
+    let onto = commit_all(&fixture.local, "new base", Some(base));
+    write_file(root, TRACKED_FILE, common::bare_remote::REMOTE_CONTENT);
+    test_support::stage(&fixture.local, TRACKED_FILE);
+    commit_all(&fixture.local, "rebased", Some(onto));
+    let read = rejection_read(&fixture, &overwrite_request(old));
+    let RemoteCommitLoss::Known { commits, total, lost_total } = read.comparison else {
+        panic!("unknown comparison")
+    };
+    assert!(total > 0);
+    assert_eq!(commits.len(), total);
+    assert_eq!(lost_total, 0);
+    assert!(commits.iter().all(|commit| !commit.would_be_lost));
+}
+
+#[test]
+fn foreign_remote_commit_is_listed_as_lost() {
+    let fixture = BareRemoteFixture::new("overwrite-foreign");
+    let (_, tip) = fixture.diverge();
+    let read = rejection_read(&fixture, &overwrite_request(tip));
+    assert_eq!(read.remote_oid, Some(tip.to_string()));
+    let RemoteCommitLoss::Known { commits, total, lost_total } = read.comparison else {
+        panic!("unknown comparison")
+    };
+    assert!(total > 0);
+    assert_eq!(commits.len(), total);
+    assert_eq!(lost_total, 1);
+    assert!(commits.iter().any(|commit| commit.oid == tip.to_string() && commit.would_be_lost));
+}

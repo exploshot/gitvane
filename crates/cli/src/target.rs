@@ -536,6 +536,33 @@ impl Target {
         Failure::settle(read, closed)
     }
 
+    pub async fn rejected_push(
+        &self,
+        request: shared_types::PushRefspecRequest,
+        token: &TokenArgs,
+    ) -> Result<ReadResult, Failure> {
+        let operation = ReadOperation::RejectedPush { request: request.clone() };
+        let Self::Local(local) = self else { return self.read(operation).await };
+        let transport = TransportOperation::PushRefspec { request };
+        let credentials =
+            if token.selected() { local.credentials(&transport, token)? } else { None };
+        let mut services = local.services.clone();
+        services.remote_credentials = Some(match credentials {
+            Some(source) => source,
+            None => local.default_credentials(&transport)?,
+        });
+        Ok(execute_read(
+            local.scope(),
+            &local.scheduler,
+            services,
+            local.path.clone(),
+            operation,
+            None,
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+        )
+        .await?)
+    }
+
     pub async fn read(&self, operation: ReadOperation) -> Result<ReadResult, Failure> {
         match self {
             Self::Local(local) => local.read(operation).await,

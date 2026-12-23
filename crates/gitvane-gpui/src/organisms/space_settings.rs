@@ -167,11 +167,33 @@ fn device_group(
     on_action: &Handler,
 ) -> AnyElement {
     let open = SpaceAction::OpenSettings(ManagedPage::GitAccounts);
-    let account = row(
+    let control = match account {
+        GitVaneConnectionState::Unconfigured => None,
+        GitVaneConnectionState::Disconnected
+        | GitVaneConnectionState::Denied
+        | GitVaneConnectionState::Expired
+        | GitVaneConnectionState::Cancelled => Some(control(
+            copy::ACCOUNT_GITVANE_CONNECT,
+            copy::SPACE_ACCOUNT_TITLE,
+            true,
+            on_action,
+            open,
+        )),
+        GitVaneConnectionState::Pending
+        | GitVaneConnectionState::Connected
+        | GitVaneConnectionState::Revoked => Some(control(
+            copy::SPACE_OPEN_ACCOUNTS,
+            copy::SPACE_ACCOUNT_TITLE,
+            true,
+            on_action,
+            open,
+        )),
+    };
+    let account_row = row(
         copy::SPACE_ACCOUNT_TITLE,
         section_title(copy::SPACE_ACCOUNT_TITLE),
         muted_text(copy::gitvane_state_line(account)),
-        [control(copy::SPACE_OPEN_ACCOUNTS, copy::SPACE_ACCOUNT_TITLE, true, on_action, open)],
+        control,
     );
     let fingerprint = own.map(|own| {
         row(
@@ -181,7 +203,7 @@ fn device_group(
             [],
         )
     });
-    let rows = [account].into_iter().chain(fingerprint);
+    let rows = [account_row].into_iter().chain(fingerprint);
     settings_group(copy::SPACE_GROUP_DEVICE, None, None, rows).into_any_element()
 }
 

@@ -758,8 +758,7 @@ pub fn remove_snapshot_directory_bound_all_recorded(
     let cleanup = unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from);
     match (removal, cleanup) {
         (Ok(()), Ok(())) => Ok(()),
-        (Err(error), Ok(())) => Err(error),
-        (Ok(()), Err(error)) => Err(error),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
         (Err(error), Err(cleanup_error)) => Err(io::Error::new(
             error.kind(),
             format!(

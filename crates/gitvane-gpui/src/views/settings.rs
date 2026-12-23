@@ -532,38 +532,33 @@ impl SettingsView {
     }
 
     pub fn run_managed(&mut self, command: ManagedCommand, cx: &mut Context<Self>) {
-        if let ManagedCommand::BeginRemoveTracker(tracker) = &command {
-            self.accounts.begin_tracker_removal(tracker.clone());
-            cx.notify();
-            return;
+        match &command {
+            ManagedCommand::BeginRemoveTracker(tracker) => {
+                self.accounts.begin_tracker_removal(tracker.clone());
+            }
+            ManagedCommand::BeginEditTracker(tracker) => {
+                self.accounts.begin_tracker_edit(tracker);
+                self.load_tracker_email(tracker.clone(), cx);
+            }
+            ManagedCommand::BeginRevokeConsent { key, destination } => {
+                self.engine.begin_revoke(
+                    ManagementConfirmation::revoke_consent(destination.clone()),
+                    ManagedCommand::RevokeConsent(key.clone()),
+                );
+            }
+            ManagedCommand::BeginRevokeCompanion { device, name } => {
+                self.engine.begin_revoke(
+                    ManagementConfirmation::revoke_companion(name.clone()),
+                    ManagedCommand::RevokeCompanion(device.clone()),
+                );
+            }
+            ManagedCommand::SetModelMenu(row) => self.models.set_menu(row.clone()),
+            _ => return self.execute_managed(command, cx),
         }
-        if let ManagedCommand::BeginEditTracker(tracker) = &command {
-            self.accounts.begin_tracker_edit(tracker);
-            self.load_tracker_email(tracker.clone(), cx);
-            cx.notify();
-            return;
-        }
-        if let ManagedCommand::BeginRevokeConsent { key, destination } = &command {
-            self.engine.begin_revoke(
-                ManagementConfirmation::revoke_consent(destination.clone()),
-                ManagedCommand::RevokeConsent(key.clone()),
-            );
-            cx.notify();
-            return;
-        }
-        if let ManagedCommand::BeginRevokeCompanion { device, name } = &command {
-            self.engine.begin_revoke(
-                ManagementConfirmation::revoke_companion(name.clone()),
-                ManagedCommand::RevokeCompanion(device.clone()),
-            );
-            cx.notify();
-            return;
-        }
-        if let ManagedCommand::SetModelMenu(row) = &command {
-            self.models.set_menu(row.clone());
-            cx.notify();
-            return;
-        }
+        cx.notify();
+    }
+
+    fn execute_managed(&mut self, command: ManagedCommand, cx: &mut Context<Self>) {
         if self.models.busy.blocks(&command) || self.run_model_view_command(&command, cx) {
             return;
         }
@@ -1651,7 +1646,8 @@ impl SettingsView {
         }
         let scope = self.model.scope();
         let body = match (scope, self.model.target(), self.model.state()) {
-            (_, _, SettingsState::Unavailable) => {
+            (_, _, SettingsState::Unavailable)
+            | (SettingScope::Repository, RepositoryTarget::Unresolved, _) => {
                 div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
             }
             (SettingScope::Repository, RepositoryTarget::None, _) => {
@@ -1662,9 +1658,6 @@ impl SettingsView {
                 None,
                 SETTINGS_UNAVAILABLE_SELECTOR,
             ),
-            (SettingScope::Repository, RepositoryTarget::Unresolved, _) => {
-                div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
-            }
             _ => {
                 let handlers = Self::handlers(cx);
                 let state = |key: &str| SettingRowState {

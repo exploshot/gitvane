@@ -42,8 +42,7 @@ pub(crate) fn dependency_token_hover<V: 'static>(
 
 pub(crate) fn dependency_card_host<V: 'static>(
     state: &CommitCard,
-    key: String,
-    card: &DependencyCardView,
+    (key, card): (String, &DependencyCardView),
     slot: CardSlot<V>,
     dismiss: fn(&mut V),
     details: Option<DetailsAction>,

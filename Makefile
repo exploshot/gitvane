@@ -624,7 +624,8 @@ endef
 
 .PHONY: gpui-macos-binary gpui-linux-binary gpui-bundle
 gpui-macos-binary:
-	@$(GPUI_MACOS_PREPARE) $(call GPUI_BINARY_BEGIN,macos) $(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) export --path="$$temporary/binary"; $(call GPUI_BINARY_END,macos)
+	@$(GPUI_MACOS_PREPARE) $(call GPUI_BINARY_BEGIN,macos) $(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) export --path="$$temporary/binary"; \
+	app="$$temporary/binary/GitVane.app/Contents/MacOS"; ln "$$app/gitvane-gpui" "$$temporary/binary/"; ln "$$app/gv" "$$app/gitvane-structural-helper" "$$temporary/binary/cli/"; $(call GPUI_BINARY_END,macos)
 
 gpui-linux-binary:
 	@$(call GPUI_BINARY_BEGIN,linux) $(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) export --path="$$temporary/binary"; $(call GPUI_BINARY_END,linux)

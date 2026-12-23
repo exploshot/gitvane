@@ -37,12 +37,13 @@ pub fn dependency_status_pills(
         .map(|(kind, tone, major)| update_badge(copy::dependency_update_pill(kind), tone, major));
     div()
         .flex()
-        .flex_wrap()
         .items_center()
         .gap_2()
         .child(pill)
         .children(marker.map(|(text, tone)| {
             outline_chip(SharedString::from(text.clone()), tone, ChipSize::Compact)
+                .flex_shrink_1()
+                .min_w_0()
         }))
         .children(update)
 }

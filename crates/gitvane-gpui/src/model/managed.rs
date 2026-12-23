@@ -990,11 +990,11 @@ pub fn cli_gate(
     if !id.is_some_and(|id| AGENT_CLI_KEYS.contains(&id)) {
         return CliGate { enabled: true, status: None };
     }
-    let installed = status.and_then(|status| match option {
-        SettingChoice::Codex => status.codex_installed,
-        SettingChoice::ClaudeCode => status.claude_code_installed,
-        _ => None,
-    });
+    let installed = match (option, status) {
+        (SettingChoice::Codex, Some(status)) => status.codex_installed,
+        (SettingChoice::ClaudeCode, Some(status)) => status.claude_code_installed,
+        _ => return CliGate { enabled: false, status: None },
+    };
     let guest =
         status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm));
     let label = match (installed, guest) {
@@ -1002,9 +1002,9 @@ pub fn cli_gate(
         (Some(true), false) => Some(copy::AGENT_CLI_INSTALLED),
         (Some(false), true) => Some(copy::AGENT_CLI_GUEST_MISSING),
         (Some(false), false) => Some(copy::AGENT_CLI_MISSING),
-        (None, _) => None,
+        (None, _) => Some(copy::MODEL_CLI_CHECK_FAILED),
     };
-    CliGate { enabled: installed == Some(true), status: label }
+    CliGate { enabled: installed != Some(false), status: label }
 }
 
 pub fn snapshot_usage_rows(usage: &PullRequestSnapshotUsage) -> Vec<ManagedRow> {

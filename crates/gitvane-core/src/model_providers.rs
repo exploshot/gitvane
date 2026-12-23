@@ -666,6 +666,12 @@ pub fn tool_available_from_resolution(resolution: Result<Option<PathBuf>>) -> Re
 }
 
 fn cli_availability_for_settings() -> Result<(Option<bool>, Option<bool>)> {
+    let known = cli_search_paths_without_shell();
+    let [claude, codex] =
+        [CLAUDE_PROGRAM, CODEX_PROGRAM].map(|program| resolve_cli_in(program, &known).is_some());
+    if claude && codex {
+        return Ok((Some(true), Some(true)));
+    }
     match cli_search_paths() {
         Ok(paths) => Ok((
             Some(resolve_cli_in(CLAUDE_PROGRAM, &paths).is_some()),
@@ -673,7 +679,7 @@ fn cli_availability_for_settings() -> Result<(Option<bool>, Option<bool>)> {
         )),
         Err(Error::MicroVmRefused {
             reason: MicroVmRefusal::LaunchPathDiscoveryFailed(_), ..
-        }) => Ok((None, None)),
+        }) => Ok((claude.then_some(true), codex.then_some(true))),
         Err(error) => Err(error),
     }
 }

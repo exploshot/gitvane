@@ -356,8 +356,12 @@ pub fn cli_search_paths() -> Result<Vec<PathBuf>> {
 pub fn cli_launch_paths() -> Result<Vec<PathBuf>> {
     match cli_search_paths() {
         Err(Error::MicroVmRefused {
-            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(_), ..
-        }) => Ok(cli_search_paths_without_shell()),
+            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(failure),
+            ..
+        }) => {
+            eprintln!("agent programs start without the login shell PATH: {failure}");
+            Ok(cli_search_paths_without_shell())
+        }
         paths => paths,
     }
 }

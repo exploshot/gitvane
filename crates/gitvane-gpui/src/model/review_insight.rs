@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gitvane_core::stack_panel::StackPanelData;
+use gitvane_core::stack_plan::stack_order;
 use shared_types::stack::{Stack, StackId, StackNode};
 use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage, ReviewFile};
 
@@ -175,10 +176,10 @@ impl ReviewStack {
         Some(Self {
             id: stack.id.clone(),
             label: stack_label(stack),
-            layers: stack
-                .nodes
-                .iter()
-                .map(|node| {
+            layers: stack_order(&stack.nodes, &stack.edges)
+                .into_iter()
+                .map(|index| {
+                    let node = &stack.nodes[index];
                     let binding = node
                         .provider_binding
                         .as_ref()

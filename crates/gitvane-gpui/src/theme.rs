@@ -924,13 +924,15 @@ pub fn branch_name(name: &str) -> &str {
     local.or(remote.map(|(_, branch)| branch)).map_or(name, |branch| branch)
 }
 
+pub const TRUNK_COLOR: usize = 0;
+
 pub fn branch_color_index(name: &str, default_branch: Option<&str>) -> usize {
     let name = branch_name(name);
     if default_branch.map_or_else(
         || git_engine::DEFAULT_BRANCH_NAMES.contains(&name),
         |default| branch_name(default) == name,
     ) {
-        return 0;
+        return TRUNK_COLOR;
     }
     let hash = name.bytes().fold(BRANCH_HASH_OFFSET, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(BRANCH_HASH_PRIME)

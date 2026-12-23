@@ -593,7 +593,20 @@ fn read_image_blob_in(
         return Ok(ImageBlobRead::TooLarge { size: size as u64 });
     }
     let blob = repo.find_blob(oid).map_err(|error| git_err("image_blob_read", error))?;
-    Ok(image_blob_read(blob.content()))
+    match crate::lfs_pointer::resolve_pointer_content(&repo, blob.content(), MAX_IMAGE_BLOB_BYTES)?
+    {
+        crate::lfs_pointer::PointerContent::NotAPointer => Ok(image_blob_read(blob.content())),
+        crate::lfs_pointer::PointerContent::Found { bytes, .. } => Ok(image_blob_read(&bytes)),
+        crate::lfs_pointer::PointerContent::NotOnComputer { size } => {
+            Ok(ImageBlobRead::LfsNotDownloaded { size })
+        }
+        crate::lfs_pointer::PointerContent::Damaged { size } => {
+            Ok(ImageBlobRead::LfsDamaged { size })
+        }
+        crate::lfs_pointer::PointerContent::TooLarge { size } => {
+            Ok(ImageBlobRead::TooLarge { size })
+        }
+    }
 }
 
 pub(crate) fn image_blob_read(bytes: &[u8]) -> ImageBlobRead {

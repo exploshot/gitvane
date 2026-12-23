@@ -1,15 +1,21 @@
+#[path = "private/run_support.rs"]
+mod run_support;
+use run_support::{TestPermit, queued_record};
+#[path = "private/lost_runner.rs"]
+mod lost_runner;
+use lost_runner::LostRunner;
+
 use agents::{
-    AgentRunFuture, AgentRunner, LeaseError, LeaseId, MicroVmBackendHandle, PublicationPermit,
-    ReconcileObservation, RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
-    RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus,
-    RunContext, RunHandle, RunLifecycle, RunTransition, RunnerLiveness, RunnerStopReport,
-    RunnerStopVerdict, apply_run_transition,
+    AgentRunFuture, AgentRunner, LeaseId, MicroVmBackendHandle, ReconcileObservation,
+    RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
+    RepositoryLeaseHolder, RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle,
+    RunLifecycle, RunTransition, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
+    apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error, MicroVmRefusal};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
-    WorktreeDisposition, WorktreeId,
+    AgentRunId, IsolationClass, RunFailure, RunState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::microvm::{
     GuestExit, MicroVmSessionId, ResidueKind, TeardownReport, TeardownResidue,
@@ -42,38 +48,7 @@ fn worktree_id() -> WorktreeId {
 }
 
 fn queued() -> AgentRunRecord {
-    AgentRunRecord {
-        run: AgentRun {
-            run_id: run_id(),
-            run_group_id: RunGroupId::new("group".to_owned()).expect("group"),
-            repository_id: REPOSITORY.to_owned(),
-            display_name: None,
-            provider: None,
-            ticket_ref: None,
-            worktree_id: None,
-            worktree_path: None,
-            kind: RunKind::LocalTask,
-            state: RunState::Queued,
-            required_isolation: IsolationClass::MicroVm,
-            actual_isolation: None,
-            attempt: RunAttempt::new(0),
-            revision: 0,
-            disposition: WorktreeDisposition::None,
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: FIRST_TIME,
-            updated_at_ms: FIRST_TIME,
-        },
-        resume_session_id: None,
-        source_worktree_path: None,
-        task_ref: TASK.to_owned(),
-        input: None,
-        worktree_admin_identity: None,
-        lease_id: None,
-        lease_fence: None,
-        owner_instance_id: None,
-        ended_at_ms: None,
-    }
+    queued_record(run_id(), "group", REPOSITORY, TASK, FIRST_TIME)
 }
 
 async fn prepared(store: &SqlStore, with_worktree: bool) -> AgentRunRecord {
@@ -132,39 +107,6 @@ async fn prepared_from(
     recorded
 }
 
-struct TestPublication;
-
-impl PublicationPermit for TestPublication {
-    fn checkpoint(&self) -> Result<(), LeaseError> {
-        Ok(())
-    }
-
-    fn release(self) -> Result<(), LeaseError> {
-        Ok(())
-    }
-}
-
-struct TestPermit(RepositoryLeaseGrant);
-
-impl RepositoryLeasePermit for TestPermit {
-    type Publication<'permit>
-        = TestPublication
-    where
-        Self: 'permit;
-
-    fn grant(&self) -> &RepositoryLeaseGrant {
-        &self.0
-    }
-
-    fn enter_publication(&self) -> Result<Self::Publication<'_>, LeaseError> {
-        Ok(TestPublication)
-    }
-
-    fn release(self) -> Result<(), LeaseError> {
-        Ok(())
-    }
-}
-
 fn permit() -> Arc<TestPermit> {
     permit_with_fence(NEXT_FENCE)
 }
@@ -188,38 +130,6 @@ fn permit_with_fence(fence: u64) -> Arc<TestPermit> {
     ))
 }
 
-struct ProviderRunner;
-
-impl AgentRunner for ProviderRunner {
-    fn isolation(&self) -> IsolationClass {
-        IsolationClass::MicroVm
-    }
-
-    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
-        Box::pin(async move {
-            Err(Error::AgentRun {
-                reason: AgentRunError::RunnerLost { run_id: context.run_id.to_hex() },
-            })
-        })
-    }
-
-    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
-        let run_id = handle.run_id();
-        Box::pin(async move {
-            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
-        })
-    }
-
-    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
-        let run_id = handle.run_id();
-        Box::pin(async move {
-            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
-        })
-    }
-
-    git_fixtures::recover_nothing!();
-}
-
 fn scope(permit: &Arc<TestPermit>) -> RepositoryLeaseScope<'_, TestPermit> {
     RepositoryLeaseScope { repository_path: REPOSITORY, permit }
 }
@@ -229,7 +139,7 @@ async fn unknown_liveness_never_settles_or_releases_worktree() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let current = prepared(&store, true).await;
-    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(ProviderRunner));
+    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(LostRunner));
     let grant = permit();
     let blocked = lifecycle
         .reconcile_one(current, scope(&grant), ReconcileObservation::LostHandle, NEXT_TIME)
@@ -486,7 +396,7 @@ async fn unconfirmed_cancel_keeps_runner_lost_blocked_until_retry_proves_stop() 
         .transition_agent_run(run_id(), retained.run.revision, interrupted.clone(), step)
         .await
         .expect("persist interrupted cancel");
-    let recovery = RunLifecycle::new(Arc::clone(&store), Arc::new(ProviderRunner));
+    let recovery = RunLifecycle::new(Arc::clone(&store), Arc::new(LostRunner));
     let recovery_grant = permit();
     let retained = recovery
         .reconcile_one(

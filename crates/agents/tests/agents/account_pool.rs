@@ -163,6 +163,16 @@ fn fixture() -> (AccountPool, Arc<FakeClock>) {
     (pool, clock)
 }
 
+fn durable_fixture()
+-> (tempfile::TempDir, Arc<SqlStore>, Arc<FakeClock>, AccountRegistry, Vec<ModelAccount>) {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (registry, accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
+    (scratch, store, clock, registry, accounts)
+}
+
 fn persist_registry(store: &SqlStore, registry: &AccountRegistry) {
     assert_eq!(registry.accounts().len(), ACCOUNT_COUNT);
     let (_, mut revision) = store.load_configured_account_registry_revision().expect("empty");
@@ -372,11 +382,7 @@ fn crash_reconciliation_releases_only_stale_leases() {
 
 #[test]
 fn durable_restart_reconciles_held_leases_against_live_agents() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
-    let (registry, accounts) = definitions();
-    persist_registry(store.as_ref(), &registry);
+    let (_scratch, store, clock, registry, accounts) = durable_fixture();
     let pool = AccountPool::new_durable(&registry, accounts, clock.clone(), store.clone())
         .expect("durable pool");
     let lost = lease(pool.acquire(&package(1, Some(FIRST_ACCOUNT), true)).expect("lost"));
@@ -396,11 +402,7 @@ fn durable_restart_reconciles_held_leases_against_live_agents() {
 
 #[test]
 fn lowering_cap_below_live_leases_queues_next_admission() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
-    let (registry, mut accounts) = definitions();
-    persist_registry(store.as_ref(), &registry);
+    let (_scratch, store, clock, registry, mut accounts) = durable_fixture();
     assert_eq!(accounts.len(), ACCOUNT_COUNT);
     accounts[1].enabled = false;
     let pool =
@@ -476,11 +478,7 @@ fn vendor_stated_reset_is_preserved_beyond_estimated_backoff() {
 
 #[test]
 fn durable_instances_admit_one_last_slot_once() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
-    let (registry, mut accounts) = definitions();
-    persist_registry(store.as_ref(), &registry);
+    let (_scratch, store, clock, registry, mut accounts) = durable_fixture();
     assert_eq!(accounts.len(), ACCOUNT_COUNT);
     accounts[0].concurrency_cap = 1;
     accounts[1].enabled = false;
@@ -500,11 +498,7 @@ fn durable_instances_admit_one_last_slot_once() {
 
 #[test]
 fn unconfirmed_stop_keeps_durable_lease_until_reconciliation() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
-    let (registry, mut accounts) = definitions();
-    persist_registry(store.as_ref(), &registry);
+    let (_scratch, store, clock, registry, mut accounts) = durable_fixture();
     assert_eq!(accounts.len(), ACCOUNT_COUNT);
     accounts[0].concurrency_cap = 1;
     accounts[1].enabled = false;
@@ -555,11 +549,7 @@ fn all_cooling_after_a_limit_releases_the_guard_and_reports_the_limit() {
 
 #[test]
 fn run_at_the_binding_cap_is_refused_without_a_lease_and_other_runs_still_admit() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let (registry, accounts) = definitions();
-    persist_registry(store.as_ref(), &registry);
-    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (scratch, store, clock, registry, accounts) = durable_fixture();
     let pool = AccountPool::new_durable(&registry, accounts, clock, store).expect("durable pool");
     let capped = package(FIRST_RUN_ID, None, true);
     let bindings: Vec<_> = (0..i64::from(MAX_POOL_BINDINGS_PER_RUN) - 1)

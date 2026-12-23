@@ -354,89 +354,51 @@ fn discarding_an_unstarted_share_restores_a_clean_worktree() {
 
 #[test]
 fn reconcile_refuses_a_host_index_changed_during_guest_run() {
-    let fixture = Fixture::new();
-    let _share = fixture.share();
-    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
-    advance_staged_guest(&staged);
-    let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
-    let before_head = fs::read(host.path().join(GIT_HEAD)).expect("host head");
-    fs::write(fixture.identity.canonical_path.join("host-staged"), b"host change\n")
-        .expect("host change");
-    let mut index = host.index().expect("host index");
-    index.add_path(Path::new("host-staged")).expect("stage host change");
-    index.write().expect("write host index");
-    let before_index = fs::read(host.path().join(GIT_INDEX)).expect("changed host index");
-    let result = git_engine::reconcile_microvm_worktree_gitdir(&fixture.identity.canonical_path);
-    assert!(matches!(
-        result,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Reconcile,
-            reason: MicroVmRefusal::HarvestRefused
-        })
-    ));
-    assert_eq!(fs::read(host.path().join(GIT_HEAD)).expect("host head after refusal"), before_head);
-    assert_eq!(
-        fs::read(host.path().join(GIT_INDEX)).expect("host index after refusal"),
-        before_index
-    );
-    assert!(staged.exists());
-    assert!(host.path().join(STAGE_INDEX_BASELINE).exists());
-    assert!(!host.path().join(RECONCILE_JOURNAL).exists());
-}
-
-#[test]
-fn failed_head_update_keeps_the_host_index() {
-    let fixture = Fixture::new();
-    let _share = fixture.share();
-    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
-    advance_staged_guest(&staged);
-    let mut guest_index = Index::open(&staged.join(GIT_INDEX)).expect("guest index");
-    guest_index.clear().expect("clear guest index");
-    guest_index.write().expect("write guest index");
-    let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
-    let before_index = fs::read(host.path().join(GIT_INDEX)).expect("host index");
-    let before_head = fs::read(host.path().join(GIT_HEAD)).expect("host head");
-    fs::write(host.path().join(GIT_HEAD_LOCK), b"occupied").expect("head lock");
-    let result = git_engine::reconcile_microvm_worktree_gitdir(&fixture.identity.canonical_path);
-    assert!(matches!(
-        result,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Reconcile,
-            reason: MicroVmRefusal::HarvestRefused
-        })
-    ));
-    assert_eq!(
-        fs::read(host.path().join(GIT_INDEX)).expect("host index after refusal"),
-        before_index
-    );
-    assert_eq!(fs::read(host.path().join(GIT_HEAD)).expect("host head after refusal"), before_head);
-    assert!(staged.exists());
-}
-
-#[test]
-fn failed_index_write_restores_the_host_head() {
-    let fixture = Fixture::new();
-    let _share = fixture.share();
-    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
-    advance_staged_guest(&staged);
-    let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
-    let before_index = fs::read(host.path().join(GIT_INDEX)).expect("host index");
-    let before_head = fs::read(host.path().join(GIT_HEAD)).expect("host head");
-    fs::write(host.path().join(GIT_INDEX_LOCK), b"occupied").expect("index lock");
-    let result = git_engine::reconcile_microvm_worktree_gitdir(&fixture.identity.canonical_path);
-    assert!(matches!(
-        result,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Reconcile,
-            reason: MicroVmRefusal::HarvestRefused
-        })
-    ));
-    assert_eq!(
-        fs::read(host.path().join(GIT_INDEX)).expect("host index after refusal"),
-        before_index
-    );
-    assert_eq!(fs::read(host.path().join(GIT_HEAD)).expect("host head after refusal"), before_head);
-    assert!(staged.exists());
+    for case in ["changed index", "head lock", "index lock"] {
+        let fixture = Fixture::new();
+        let _share = fixture.share();
+        let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+        advance_staged_guest(&staged);
+        if case == "head lock" {
+            let mut index = Index::open(&staged.join(GIT_INDEX)).expect(case);
+            index.clear().expect(case);
+            index.write().expect(case);
+        }
+        let host = Repository::open(&fixture.identity.canonical_path).expect(case);
+        let before_head = fs::read(host.path().join(GIT_HEAD)).expect(case);
+        match case {
+            "changed index" => {
+                fs::write(fixture.identity.canonical_path.join("host-staged"), b"host change\n")
+                    .expect(case);
+                let mut index = host.index().expect(case);
+                index.add_path(Path::new("host-staged")).expect(case);
+                index.write().expect(case);
+            }
+            "head lock" => fs::write(host.path().join(GIT_HEAD_LOCK), b"occupied").expect(case),
+            "index lock" => fs::write(host.path().join(GIT_INDEX_LOCK), b"occupied").expect(case),
+            _ => panic!("unknown case: {case}"),
+        }
+        let before_index = fs::read(host.path().join(GIT_INDEX)).expect(case);
+        let result =
+            git_engine::reconcile_microvm_worktree_gitdir(&fixture.identity.canonical_path);
+        assert!(
+            matches!(
+                result,
+                Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Reconcile,
+                    reason: MicroVmRefusal::HarvestRefused,
+                })
+            ),
+            "{case}"
+        );
+        assert_eq!(fs::read(host.path().join(GIT_HEAD)).expect(case), before_head, "{case}");
+        assert_eq!(fs::read(host.path().join(GIT_INDEX)).expect(case), before_index, "{case}");
+        assert!(staged.exists(), "{case}");
+        if case == "changed index" {
+            assert!(host.path().join(STAGE_INDEX_BASELINE).exists(), "{case}");
+            assert!(!host.path().join(RECONCILE_JOURNAL).exists(), "{case}");
+        }
+    }
 }
 
 fn simulate_interrupted_reconcile(fixture: &Fixture, write_index: bool) -> git2::Oid {
@@ -1283,6 +1245,16 @@ fn stage_file_refuses_names_outside_the_share() {
     assert!(!share.has_staged_file("../outside-staged-bundle"));
 }
 
+fn prefixed_entries(directory: &Path, prefix: &str) -> io::Result<Vec<PathBuf>> {
+    fs::read_dir(directory)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .filter(|entry| match entry {
+            Ok(path) => path.file_name().expect("entry name").to_string_lossy().starts_with(prefix),
+            Err(_) => true,
+        })
+        .collect()
+}
+
 #[test]
 fn replacing_the_temporary_name_cannot_publish_unverified_bytes() {
     let fixture = Fixture::new();
@@ -1299,29 +1271,10 @@ fn replacing_the_temporary_name_cannot_publish_unverified_bytes() {
             ATOMIC_BUNDLE_BYTES.len(),
             |file| {
                 file.write_all(ATOMIC_BUNDLE_BYTES)?;
-                let directories: Vec<_> = fs::read_dir(root.parent().expect("share parent"))?
-                    .map(|entry| entry.map(|entry| entry.path()))
-                    .collect::<io::Result<Vec<_>>>()?
-                    .into_iter()
-                    .filter(|path| {
-                        path.file_name()
-                            .expect("directory name")
-                            .to_string_lossy()
-                            .starts_with(".gitvane-staging-")
-                    })
-                    .collect();
+                let directories =
+                    prefixed_entries(root.parent().expect("share parent"), ".gitvane-staging-")?;
                 assert_eq!(directories.len(), 1);
-                let temporaries: Vec<_> = fs::read_dir(&directories[0])?
-                    .map(|entry| entry.map(|entry| entry.path()))
-                    .collect::<io::Result<Vec<_>>>()?
-                    .into_iter()
-                    .filter(|path| {
-                        path.file_name()
-                            .expect("temporary name")
-                            .to_string_lossy()
-                            .starts_with(TEMPORARY_STAGED_FILE_PREFIX)
-                    })
-                    .collect();
+                let temporaries = prefixed_entries(&directories[0], TEMPORARY_STAGED_FILE_PREFIX)?;
                 assert_eq!(temporaries.len(), 1);
                 fs::rename(&temporaries[0], &displaced)?;
                 fs::write(&temporaries[0], UNVERIFIED_BUNDLE_BYTES)?;
@@ -1360,17 +1313,11 @@ fn staged_bundle_publication_collision_preserves_the_new_destination() {
         ),
         MicroVmStage::Mount,
     );
-    let directories: Vec<_> =
-        fs::read_dir(fixture.identity.canonical_path.parent().expect("parent"))
-            .expect("staging parent")
-            .map(|entry| entry.expect("staging entry").path())
-            .filter(|path| {
-                path.file_name()
-                    .expect("staging name")
-                    .to_string_lossy()
-                    .starts_with(".gitvane-staging-")
-            })
-            .collect();
+    let directories = prefixed_entries(
+        fixture.identity.canonical_path.parent().expect("parent"),
+        ".gitvane-staging-",
+    )
+    .expect("staging directories");
     assert_eq!(directories.len(), 1);
     let private = &directories[0];
     share.release().expect("release private staging");

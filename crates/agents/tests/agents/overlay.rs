@@ -61,6 +61,14 @@ fn temp() -> tempfile::TempDir {
     tempfile::Builder::new().prefix("gitvane-preview-").tempdir_in(parent).expect("temp")
 }
 
+fn scratch_fixture(id: &str) -> (tempfile::TempDir, ScratchRoot, BaseImage, ScratchLayer) {
+    let temp = temp();
+    let root = root(&temp.path().join("scratch"));
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(id), &root, &base, quota()).expect("scratch layer");
+    (temp, root, base, layer)
+}
+
 fn root_entries(path: &Path) -> BTreeSet<PathBuf> {
     fn visit(root: &Path, path: &Path, entries: &mut BTreeSet<PathBuf>) {
         for entry in fs::read_dir(path).expect("scratch root inventory") {
@@ -127,10 +135,7 @@ fn verified_base_device_retains_hashed_bytes_after_source_changes() {
 
 #[test]
 fn create_discard_round_trip() {
-    let temp = temp();
-    let root = root(&temp.path().join("scratch"));
-    let base = base(&temp.path().join("base.img"));
-    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
+    let (temp, _root, _base, layer) = scratch_fixture(SESSION_A);
     assert!(layer.base_device().read_only());
     assert!(!layer.scratch_device().read_only());
     let mut base_file = layer.base_device().file().try_clone().expect("clone base");
@@ -263,11 +268,8 @@ fn quota_and_existing_session_are_refused() {
 
 #[test]
 fn undeletable_layer_reports_residue() {
-    let temp = temp();
+    let (temp, _root, _base, layer) = scratch_fixture(SESSION_A);
     let root_path = temp.path().join("scratch");
-    let root = root(&root_path);
-    let base = base(&temp.path().join("base.img"));
-    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
     let retry = layer.clone();
     let session_path = root_path.join(SESSION_A);
     fs::write(session_path.join("unexpected"), b"retain").expect("unexpected file");
@@ -290,11 +292,8 @@ fn reclaim(root: &ScratchRoot, id: &str) -> Vec<shared_errors::microvm::Teardown
 
 #[test]
 fn reclaim_leaves_a_layer_with_a_copied_owner_marker() {
-    let temp = temp();
+    let (temp, root, _base, layer) = scratch_fixture(SESSION_B);
     let root_path = temp.path().join("scratch");
-    let root = root(&root_path);
-    let base = base(&temp.path().join("base.img"));
-    let layer = ScratchLayer::create(&session(SESSION_B), &root, &base, quota()).expect("layer");
     let copy = root_path.join(SESSION_C);
     fs::create_dir(&copy).expect("unowned");
     let copied_marker = fs::read_to_string(root_path.join(SESSION_B).join(".owner"))
@@ -311,11 +310,8 @@ fn reclaim_leaves_a_layer_with_a_copied_owner_marker() {
 
 #[test]
 fn reclaim_orphan_after_scratch_staging_crash() {
-    let temp = temp();
+    let (temp, root, _base, layer) = scratch_fixture(SESSION_A);
     let root_path = temp.path().join("scratch");
-    let root = root(&root_path);
-    let base = base(&temp.path().join("base.img"));
-    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
     let scratch_path = layer.scratch_path();
     let device = layer.scratch_device();
     let staged = StagedScratch::create(&scratch_path, device.file()).expect("stage scratch");
@@ -337,11 +333,8 @@ fn reclaim_orphan_after_scratch_staging_crash() {
 
 #[test]
 fn reclaim_preserves_unexpected_staging_entry() {
-    let temp = temp();
+    let (temp, root, _base, layer) = scratch_fixture(SESSION_A);
     let root_path = temp.path().join("scratch");
-    let root = root(&root_path);
-    let base = base(&temp.path().join("base.img"));
-    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
     let scratch_path = layer.scratch_path();
     let device = layer.scratch_device();
     let staged = StagedScratch::create(&scratch_path, device.file()).expect("stage scratch");
@@ -402,11 +395,8 @@ fn swapped_root_is_refused_without_touching_replacement() {
 
 #[test]
 fn discard_retains_a_replaced_session_directory() {
-    let temp = temp();
+    let (temp, _root, _base, layer) = scratch_fixture(SESSION_A);
     let root_path = temp.path().join("scratch");
-    let root = root(&root_path);
-    let base = base(&temp.path().join("base.img"));
-    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
     let retry = layer.clone();
     let original = root_path.join(SESSION_A);
     let moved = root_path.join("moved-session");

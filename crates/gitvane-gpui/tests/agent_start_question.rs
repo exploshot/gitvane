@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use gitvane_gpui::model::{AgentStartQuestionModel, PendingAgentStart};
 use shared_errors::{AgentRunError, Error};
 use shared_types::AgentRunId;
@@ -8,8 +10,12 @@ fn run_id() -> AgentRunId {
     AgentRunId::from_bytes([RUN_BYTE; 16])
 }
 
+fn repository_path() -> PathBuf {
+    PathBuf::from("/repos/started-here")
+}
+
 fn pending() -> PendingAgentStart {
-    PendingAgentStart::Rerun { run_id: run_id() }
+    PendingAgentStart::Rerun { path: repository_path(), run_id: run_id() }
 }
 
 fn choice_required() -> Error {
@@ -32,4 +38,13 @@ fn cancel_starts_nothing() {
     model.cancel();
     assert_eq!(model.question(), None);
     assert_eq!(model.take_retry(), None);
+}
+
+#[test]
+fn pending_path_stays_the_refused_starts_path() {
+    let mut model = AgentStartQuestionModel::default();
+    assert!(model.offer(pending(), &choice_required()));
+    assert_eq!(model.pending_path(), Some(repository_path().as_path()));
+    let other = Path::new("/repos/switched-to-while-waiting");
+    assert_ne!(model.pending_path(), Some(other));
 }

@@ -81,6 +81,7 @@ use gitvane_core::review_analysis_start::{
 use gitvane_core::review_marks::{
     clear_review_mark_impl, list_review_marks_impl, set_review_mark_impl,
 };
+use gitvane_core::run_host;
 use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
@@ -212,8 +213,8 @@ use crate::model::{
     ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft,
     MarkChange, PageRequest, ParsedSources, PictureId, PreviewTarget, ProviderReference,
     PullRequestCheckoutTarget, RangeSummary, RepositoryData, RepositoryOfflineMarks,
-    ReviewMarksSnapshot, ReviewTarget, SourceOrigin, SourceRequest, SourceSyntax, StackOutcome,
-    StackPlan, SubmodulePage, commit_range, conversation_comments, image_preview,
+    ReviewMarksSnapshot, ReviewTarget, RunGroup, SourceOrigin, SourceRequest, SourceSyntax,
+    StackOutcome, StackPlan, SubmodulePage, commit_range, conversation_comments, image_preview,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -1083,6 +1084,29 @@ fn resolve_run_services(
     Ok(Arc::clone(slot.cell.get_or_init(|| built)))
 }
 
+async fn active_agent_runs(
+    slot: &RunServicesSlot,
+    session: &DashboardSession,
+    path: PathBuf,
+) -> Result<Vec<(AgentRunId, u64)>> {
+    local_path(&path)?;
+    let repository = repository_path_str(&path)?;
+    let services = resolve_run_services(slot, session)?;
+    let page = services.list(repository, None, store::AGENT_RUN_PAGE_LIMIT).await?;
+    Ok(page
+        .rows()
+        .iter()
+        .filter(|run| RunGroup::of(run.state) != RunGroup::Finished)
+        .map(|run| (run.run_id, run.revision))
+        .collect())
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StopActiveRunsOutcome {
+    pub stopped: usize,
+    pub failed: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReleaseSource {
     Cache,
@@ -1374,6 +1398,29 @@ impl RepositoryRuntime {
             local_path(&path)?;
             let path = repository_path_str(&path)?;
             resolve_run_services(&cell, &session)?.confirm_fork_run(&path, &head_commit)
+        })
+    }
+
+    pub fn repository_active_agent_runs(&self, path: PathBuf) -> RuntimeFuture<usize> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            Ok(active_agent_runs(&cell, &session, path).await?.len())
+        })
+    }
+
+    pub fn stop_active_agent_runs(&self, path: PathBuf) -> RuntimeFuture<StopActiveRunsOutcome> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            let services = resolve_run_services(&cell, &session)?;
+            let active = active_agent_runs(&cell, &session, path).await?;
+            let mut outcome = StopActiveRunsOutcome::default();
+            for (run_id, revision) in active {
+                match run_host::cancel(&services, run_id, revision, |_| Ok(())).await {
+                    Ok(_) => outcome.stopped += 1,
+                    Err(_) => outcome.failed += 1,
+                }
+            }
+            Ok(outcome)
         })
     }
 

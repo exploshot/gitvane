@@ -132,6 +132,7 @@ pub const AGENT_RUN_FACT_FLOW: &str = "Flow";
 pub const AGENT_RUN_FACT_UPDATED: &str = "Updated";
 pub const AGENT_RUN_FACT_PROGRESS: &str = "Progress";
 pub const AGENT_RUN_FACT_TOKENS: &str = "Tokens";
+pub const AGENT_RUN_FACT_REASON: &str = "Reason";
 pub const AGENT_RUN_NO_LEASE: &str = "No lease";
 
 pub fn agent_runs_lease_holder(owner: &str, task: &str) -> String {
@@ -219,6 +220,29 @@ pub const AGENT_ACCESS_IN_MICRO_VM_LABEL: &str = "In a microVM";
 pub const AGENT_ACCESS_FORK_TITLE: &str = "Code from a pull request";
 pub const AGENT_ACCESS_FORK_CLOSE: &str = "Cancel";
 pub const AGENT_ACCESS_FORK_RUN: &str = "Run";
+
+pub fn agent_access_repository(name: &str) -> String {
+    format!("Repository: {name}")
+}
+
+pub const AGENT_ACCESS_SETTINGS_NOT_SET: &str = "No choice has been made yet for this repository";
+pub const AGENT_ACCESS_REMOTE_NOTICE: &str = "This choice belongs to the computer where this repository lives. Set it there with \
+     gv repo agents set.";
+pub const AGENT_ACCESS_LOAD_FAILED: &str = "Could not load where agents may run";
+pub const AGENT_ACCESS_CHANGE_SETTING: &str = "Change setting";
+pub const AGENT_ACCESS_WAITING_FOR_CHOICE: &str =
+    "Waiting for you to choose where agents may run in this repository";
+
+pub const AGENT_ACCESS_STOP_ACTIVE_RUNS_TITLE: &str = "Stop active runs?";
+pub const AGENT_ACCESS_STOP_ACTIVE_RUNS_WARNING: &str =
+    "These runs keep the setting they started with; they do not stop on their own.";
+pub const AGENT_ACCESS_STOP_ACTIVE_RUNS_CONFIRM: &str = "Stop active runs";
+pub const JOB_STOPPING_AGENT_RUNS: &str = "Stopping active runs";
+pub const AGENT_ACCESS_STOP_FAILED: &str = "Some active runs could not be stopped";
+
+pub fn agent_access_active_run_count(count: usize) -> String {
+    super::plural(count, "active run", "active runs")
+}
 
 pub const AGENT_RUNS_RERUN_FLOW_OWNED: &str =
     "This run belongs to a flow and cannot be run again here. Use Open flow, then Run flow.";

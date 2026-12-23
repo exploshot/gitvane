@@ -1,8 +1,10 @@
+use std::path::Path;
+
 use gitvane_core::agent_run_choice_copy::{
     AGENT_RUN_CHOICE_MICROVM_TEXT, AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
     AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT, agent_run_fork_confirmation_prompt,
 };
-use gpui::{AnyElement, Context};
+use gpui::{AnyElement, Context, SharedString};
 use shared_types::RepositoryAgentChoice;
 
 use super::AgentsView;
@@ -13,7 +15,9 @@ use crate::element_ids::{
     AGENT_ACCESS_CHOICE_MODAL_SELECTOR, AGENT_ACCESS_FORK_MODAL_SELECTOR, AGENT_ACCESS_FORK_RUN_ID,
     AGENT_ACCESS_IN_MICRO_VM_ID, AGENT_ACCESS_NOT_ALLOWED_ID, AGENT_ACCESS_ON_THIS_COMPUTER_ID,
 };
-use crate::model::{AgentRunAction, AgentStartQuestion, PendingAgentStart, short_oid};
+use crate::model::{
+    AgentRunAction, AgentStartQuestion, PendingAgentStart, repository_name, short_oid,
+};
 use crate::organisms::{AgentAccessModal, AgentAccessOption, agent_access_modal};
 
 const CHOICE_OPTIONS: [AgentAccessOption<AgentRunAction>; 3] = [
@@ -42,12 +46,17 @@ impl AgentsView {
         &self,
         on_action: &ActionHandler<AgentRunAction>,
     ) -> Option<AnyElement> {
+        let repository_label = self
+            .start_question
+            .pending_path()
+            .and_then(repository_name)
+            .map(copy::agent_access_repository);
         match self.start_question.question()? {
             AgentStartQuestion::Choice => Some(agent_access_modal(
                 AgentAccessModal {
                     selector: AGENT_ACCESS_CHOICE_MODAL_SELECTOR,
                     title: copy::AGENT_ACCESS_CHOICE_TITLE,
-                    body: None,
+                    body: repository_label.map(SharedString::from),
                     options: &CHOICE_OPTIONS,
                     close_label: copy::AGENT_ACCESS_CHOICE_CLOSE,
                     focus: &self.question_focus,
@@ -62,13 +71,16 @@ impl AgentsView {
                     detail: "",
                     action: AgentRunAction::ConfirmForkRun,
                 }];
+                let prompt = agent_run_fork_confirmation_prompt(&short_oid(head_commit));
+                let body = match repository_label {
+                    Some(label) => format!("{label}{}{prompt}", copy::AGENT_RUNS_SEPARATOR),
+                    None => prompt,
+                };
                 Some(agent_access_modal(
                     AgentAccessModal {
                         selector: AGENT_ACCESS_FORK_MODAL_SELECTOR,
                         title: copy::AGENT_ACCESS_FORK_TITLE,
-                        body: Some(
-                            agent_run_fork_confirmation_prompt(&short_oid(head_commit)).into(),
-                        ),
+                        body: Some(body.into()),
                         options: &options,
                         close_label: copy::AGENT_ACCESS_FORK_CLOSE,
                         focus: &self.question_focus,
@@ -85,7 +97,7 @@ impl AgentsView {
         choice: RepositoryAgentChoice,
         cx: &mut Context<Self>,
     ) {
-        let Some(path) = self.repository.clone() else {
+        let Some(path) = self.start_question.pending_path().map(Path::to_path_buf) else {
             self.start_question.cancel();
             return;
         };
@@ -103,9 +115,10 @@ impl AgentsView {
     }
 
     pub(super) fn confirm_fork_run(&mut self, cx: &mut Context<Self>) {
-        let (Some(path), Some(AgentStartQuestion::Fork { head_commit })) =
-            (self.repository.clone(), self.start_question.question().cloned())
-        else {
+        let (Some(path), Some(AgentStartQuestion::Fork { head_commit })) = (
+            self.start_question.pending_path().map(Path::to_path_buf),
+            self.start_question.question().cloned(),
+        ) else {
             self.start_question.cancel();
             return;
         };
@@ -130,11 +143,11 @@ impl AgentsView {
                 }
                 self.perform_submit(path, submission, false, cx);
             }
-            Some(PendingAgentStart::Rerun { run_id }) => {
+            Some(PendingAgentStart::Rerun { run_id, .. }) => {
                 self.rerun_pending = true;
                 self.perform_rerun(run_id, false, cx);
             }
-            None => {}
+            Some(PendingAgentStart::Inspect { .. }) | None => {}
         }
     }
 }

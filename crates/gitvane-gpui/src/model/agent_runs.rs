@@ -467,6 +467,7 @@ pub enum AgentRunAction {
     ChooseAgentAccess(RepositoryAgentChoice),
     ConfirmForkRun,
     CancelStartQuestion,
+    OpenAgentAccessQuestion,
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
@@ -561,6 +562,8 @@ pub struct AgentRunsModel {
     metrics_ticket: u64,
     loaded: bool,
     unavailable: Option<AgentRunsUnavailableReason>,
+    repository_choice: Option<RepositoryAgentChoice>,
+    repository_choice_loaded: bool,
 }
 
 impl Default for AgentRunsModel {
@@ -590,6 +593,8 @@ impl Default for AgentRunsModel {
             metrics_ticket: 0,
             loaded: false,
             unavailable: None,
+            repository_choice: None,
+            repository_choice_loaded: false,
         }
     }
 }
@@ -686,6 +691,15 @@ impl AgentRunsModel {
         self.unavailable = repository_unavailable_reason(repository);
     }
 
+    pub fn set_repository_choice(&mut self, choice: Option<RepositoryAgentChoice>) {
+        self.repository_choice = choice;
+        self.repository_choice_loaded = true;
+    }
+
+    pub fn repository_choice_unset(&self) -> bool {
+        self.repository_choice_loaded && self.repository_choice.is_none()
+    }
+
     pub fn reset(&mut self) {
         let mode = self.mode;
         let query = std::mem::take(&mut self.query);
@@ -732,6 +746,9 @@ impl AgentRunsModel {
         let run = self.selected_run()?;
         match run.state {
             RunState::Cancelled => Some((copy::AGENT_RUN_TAIL_STOPPED.into(), BadgeTone::Neutral)),
+            RunState::Queued if self.repository_choice_unset() => {
+                Some((copy::AGENT_ACCESS_WAITING_FOR_CHOICE.into(), BadgeTone::Warning))
+            }
             RunState::Queued | RunState::WaitingForAccount => {
                 Some((copy::AGENT_RUN_TAIL_WAITING.into(), BadgeTone::Neutral))
             }
@@ -745,6 +762,9 @@ impl AgentRunsModel {
 
     pub fn attention(&self) -> Option<String> {
         let run = self.selected_run()?;
+        if run.state == RunState::Queued && self.repository_choice_unset() {
+            return Some(copy::AGENT_ACCESS_WAITING_FOR_CHOICE.to_owned());
+        }
         let flagged = run.failure.is_some() || RunGroup::of(run.state) == RunGroup::NeedsYou;
         flagged.then(|| state_reason(run))
     }
@@ -1307,7 +1327,15 @@ impl AgentRunsModel {
             .selected_detail()
             .and_then(|detail| detail.repository_conflict_run_id)
             .map(|other| (copy::AGENT_RUN_FACT_CONFLICT, short_id(other)));
-        [id, kind, repository].into_iter().chain(flow).chain(conflict).chain(trailing).collect()
+        let reason =
+            run.failure.is_some().then(|| (copy::AGENT_RUN_FACT_REASON, state_reason(run)));
+        [id, kind, repository]
+            .into_iter()
+            .chain(flow)
+            .chain(conflict)
+            .chain(reason)
+            .chain(trailing)
+            .collect()
     }
 
     pub fn timeline(&self, now_seconds: i64) -> Vec<TimelineRow> {

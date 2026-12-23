@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use shared_errors::{AgentRunError, Error};
 use shared_types::AgentRunId;
@@ -8,7 +8,16 @@ use super::agent_task_draft::TaskSubmission;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingAgentStart {
     Submit { path: PathBuf, submission: TaskSubmission },
-    Rerun { run_id: AgentRunId },
+    Rerun { path: PathBuf, run_id: AgentRunId },
+    Inspect { path: PathBuf },
+}
+
+impl PendingAgentStart {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Submit { path, .. } | Self::Rerun { path, .. } | Self::Inspect { path } => path,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,8 +54,16 @@ impl AgentStartQuestionModel {
         }
     }
 
+    pub fn open_choice(&mut self, path: PathBuf) {
+        self.pending = Some((PendingAgentStart::Inspect { path }, AgentStartQuestion::Choice));
+    }
+
     pub fn question(&self) -> Option<&AgentStartQuestion> {
         self.pending.as_ref().map(|(_, question)| question)
+    }
+
+    pub fn pending_path(&self) -> Option<&Path> {
+        self.pending.as_ref().map(|(start, _)| start.path())
     }
 
     pub fn cancel(&mut self) {

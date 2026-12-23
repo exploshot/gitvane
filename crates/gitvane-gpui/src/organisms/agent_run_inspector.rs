@@ -2,9 +2,10 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, Entity, ListState, SharedString, div, px, rgb};
 use gpui_component::input::InputState;
-use shared_types::AgentRun;
 use shared_types::agent_history::AgentArtifact;
+use shared_types::agent_runtime::RunFailure;
 use shared_types::agent_tooling::WaitingToolCall;
+use shared_types::{AgentRun, RunState};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, ScrollRegion, SurfaceVariant, action_click, badge, button,
@@ -14,12 +15,12 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     AGENT_MAP_CONSOLE_ID, AGENT_MAP_OPEN_RUN_ID, AGENT_RUN_ARTIFACT_LOAD_MORE_ID,
-    AGENT_RUN_CONFIRMATION, AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_FOLLOW_ID,
-    AGENT_RUN_HISTORY_LOAD_MORE_ID, AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR,
-    AGENT_RUN_MISSING_SELECTOR, AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_WORKTREE_ID,
-    AGENT_RUNS_EMPTY_SELECTOR, agent_run_artifact_id, agent_run_console_tab_id,
-    agent_run_detail_tab_id, agent_run_toolbar_id, agent_tool_call_allow_id,
-    agent_tool_call_deny_id,
+    AGENT_RUN_CHANGE_AGENT_ACCESS_ID, AGENT_RUN_CONFIRMATION, AGENT_RUN_CONSOLE_ID,
+    AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_FOLLOW_ID, AGENT_RUN_HISTORY_LOAD_MORE_ID,
+    AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR, AGENT_RUN_MISSING_SELECTOR,
+    AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_WORKTREE_ID, AGENT_RUNS_EMPTY_SELECTOR,
+    agent_run_artifact_id, agent_run_console_tab_id, agent_run_detail_tab_id, agent_run_toolbar_id,
+    agent_tool_call_allow_id, agent_tool_call_deny_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
@@ -62,7 +63,25 @@ fn idle_state(model: &AgentRunsModel) -> Div {
     )
 }
 
-fn toolbar(run: &AgentRun, on_action: &Handler) -> Div {
+fn agent_access_action(
+    run: &AgentRun,
+    model: &AgentRunsModel,
+    on_action: &Handler,
+) -> Option<AnyElement> {
+    let show = run.failure == Some(RunFailure::IsolationUnavailable)
+        || (run.state == RunState::Queued && model.repository_choice_unset());
+    show.then(|| {
+        button(
+            ButtonKind::Secondary,
+            AGENT_RUN_CHANGE_AGENT_ACCESS_ID,
+            copy::AGENT_ACCESS_CHANGE_SETTING,
+            press(action_click(on_action, AgentRunAction::OpenAgentAccessQuestion)),
+        )
+        .into_any_element()
+    })
+}
+
+fn toolbar(run: &AgentRun, model: &AgentRunsModel, on_action: &Handler) -> Div {
     let palette = theme::palette();
     let id = run.run_id;
     h_flex()
@@ -84,6 +103,7 @@ fn toolbar(run: &AgentRun, on_action: &Handler) -> Div {
                 press(action_click(on_action, AgentRunAction::Control(id, control))),
             )
         }))
+        .children(agent_access_action(run, model, on_action))
 }
 
 fn waiting_call(call: &WaitingToolCall, now_seconds: i64, on_action: &Handler) -> Div {
@@ -373,7 +393,7 @@ pub fn agent_run_inspector(
             .into_any_element()
     };
     let calls = model.calls_of(run.run_id).map(|call| waiting_call(call, now_seconds, on_action));
-    pane.child(toolbar(run, on_action)).child(
+    pane.child(toolbar(run, model, on_action)).child(
         div()
             .flex_1()
             .min_h_0()

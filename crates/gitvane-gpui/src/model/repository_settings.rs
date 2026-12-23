@@ -10,8 +10,8 @@ use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
 use shared_types::repository_settings::{RepositorySettings, RepositorySettingsOperation};
 use shared_types::{
-    RemoteEntry, RepositoryTrackerBinding, TrackerConnection, TrackerProjectLookupFailure,
-    TrackerSource,
+    RemoteEntry, RepositoryAgentChoice, RepositoryTrackerBinding, TrackerConnection,
+    TrackerProjectLookupFailure, TrackerSource,
 };
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
@@ -58,6 +58,12 @@ super::enum_metadata! {
             copy::REPO_SETTINGS_GROUP_GRANTS,
             element_ids::REPO_SETTINGS_SLUG_ACCESS,
         ),
+        Agents => (
+            copy::REPO_SETTINGS_TAB_AGENTS,
+            copy::REPO_SETTINGS_DESCRIPTION_AGENTS,
+            copy::REPO_SETTINGS_GROUP_AGENTS,
+            element_ids::REPO_SETTINGS_SLUG_AGENTS,
+        ),
     }
     label: &'static str = 0;
     description: &'static str = 1;
@@ -66,7 +72,8 @@ super::enum_metadata! {
 }
 
 impl RepositorySettingsTab {
-    pub const ALL: [Self; 4] = [Self::General, Self::Integrations, Self::Rules, Self::Access];
+    pub const ALL: [Self; 5] =
+        [Self::General, Self::Integrations, Self::Rules, Self::Access, Self::Agents];
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +89,7 @@ pub enum RepositorySettingsAction {
     DisconnectRemote(String),
     RemoveTracker(String),
     EditTracker(String),
+    SetAgentChoice(RepositoryAgentChoice),
 }
 
 super::enum_metadata! {
@@ -132,18 +140,25 @@ pub struct RepositoryAccessBody {
     pub grants: Option<Rc<[RepositoryGrantRow]>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentAccessSettingsBody {
+    pub current: Option<RepositoryAgentChoice>,
+    pub active_runs: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositorySettingsBody {
     Notice(&'static str),
     Rows(Vec<RepositorySettingsRow>),
     Access(RepositoryAccessBody),
+    AgentAccess(AgentAccessSettingsBody),
 }
 
 impl RepositorySettingsBody {
     pub fn row_count(&self) -> usize {
         match self {
             Self::Rows(rows) => rows.len(),
-            Self::Notice(_) | Self::Access(_) => 0,
+            Self::Notice(_) | Self::Access(_) | Self::AgentAccess(_) => 0,
         }
     }
 }
@@ -199,6 +214,9 @@ pub struct RepositorySettingsModel {
     pending_change: Option<PendingChange>,
     authorizing: bool,
     unavailable: bool,
+    agent_choice: Option<RepositoryAgentChoice>,
+    agent_choice_remote: bool,
+    active_agent_runs: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,6 +224,15 @@ pub enum PendingChange {
     Revoke(String),
     Disconnect(String),
     RemoveTracker(String),
+    StopActiveAgentRuns,
+}
+
+pub fn agent_choice_label(choice: RepositoryAgentChoice) -> &'static str {
+    match choice {
+        RepositoryAgentChoice::NotAllowed => copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
+        RepositoryAgentChoice::OnThisComputer => copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
+        RepositoryAgentChoice::InMicroVm => copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
+    }
 }
 
 fn provider_label(kind: ProviderKind) -> &'static str {
@@ -236,6 +263,18 @@ fn integration_line(status: &RemoteIntegrationStatus) -> String {
 
 fn state_text(enabled: bool) -> &'static str {
     if enabled { copy::EFFECT_ENABLED } else { copy::EFFECT_DISABLED }
+}
+
+fn agent_choice_rank(choice: RepositoryAgentChoice) -> u8 {
+    match choice {
+        RepositoryAgentChoice::OnThisComputer => 0,
+        RepositoryAgentChoice::InMicroVm => 1,
+        RepositoryAgentChoice::NotAllowed => 2,
+    }
+}
+
+fn is_stricter_agent_choice(previous: RepositoryAgentChoice, next: RepositoryAgentChoice) -> bool {
+    agent_choice_rank(next) > agent_choice_rank(previous)
 }
 
 fn grant_entry(grant: &RepositoryGrantView) -> Result<RepositoryGrantRow> {
@@ -376,6 +415,38 @@ impl RepositorySettingsModel {
         }))
     }
 
+    pub fn agent_choice(&self) -> Option<RepositoryAgentChoice> {
+        self.agent_choice
+    }
+
+    pub fn agent_choice_remote(&self) -> bool {
+        self.agent_choice_remote
+    }
+
+    pub fn set_agent_choice_loaded(&mut self, choice: Option<RepositoryAgentChoice>) {
+        self.agent_choice_remote = false;
+        self.agent_choice = choice;
+    }
+
+    pub fn mark_agent_choice_remote(&mut self) {
+        self.agent_choice_remote = true;
+        self.agent_choice = None;
+    }
+
+    pub fn set_active_agent_runs(&mut self, count: usize) {
+        self.active_agent_runs = count;
+    }
+
+    pub fn set_agent_choice(&mut self, choice: RepositoryAgentChoice) {
+        let previous = self.agent_choice;
+        self.agent_choice = Some(choice);
+        if self.active_agent_runs > 0
+            && previous.is_some_and(|previous| is_stricter_agent_choice(previous, choice))
+        {
+            self.pending_change = Some(PendingChange::StopActiveAgentRuns);
+        }
+    }
+
     pub fn set_grants(&mut self, grants: RepositoryGrantList) -> Result<()> {
         let entries = grants.grants.iter().map(grant_entry).collect::<Result<Vec<_>>>()?;
         self.pending_change = None;
@@ -454,6 +525,7 @@ impl RepositorySettingsModel {
             PendingChange::Revoke(identity) => self.grant(identity).is_some(),
             PendingChange::Disconnect(_) => true,
             PendingChange::RemoveTracker(id) => self.tracker(id).is_some(),
+            PendingChange::StopActiveAgentRuns => self.active_agent_runs > 0,
         };
         if present {
             Ok(Some(change))
@@ -479,6 +551,9 @@ impl RepositorySettingsModel {
             PendingChange::RemoveTracker(id) => {
                 Some(ManagementConfirmation::remove_tracker(self.tracker(id)?.label.clone()))
             }
+            PendingChange::StopActiveAgentRuns => {
+                Some(ManagementConfirmation::stop_active_agent_runs(self.active_agent_runs))
+            }
         }
     }
 
@@ -500,6 +575,17 @@ impl RepositorySettingsModel {
                 Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_RULES_UNAVAILABLE))
             }
             RepositorySettingsTab::Access => Some(RepositorySettingsBody::Access(self.access())),
+            RepositorySettingsTab::Agents => Some(self.agent_access_body()),
+        })
+    }
+
+    fn agent_access_body(&self) -> RepositorySettingsBody {
+        if self.agent_choice_remote {
+            return RepositorySettingsBody::Notice(copy::AGENT_ACCESS_REMOTE_NOTICE);
+        }
+        RepositorySettingsBody::AgentAccess(AgentAccessSettingsBody {
+            current: self.agent_choice,
+            active_runs: self.active_agent_runs,
         })
     }
 

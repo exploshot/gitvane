@@ -1607,7 +1607,7 @@ fn push_named_branch_with_checkpoint(
     if target.expected_oid.is_some() && (push_result.is_err() || !rejected.is_empty()) {
         let observed =
             advertised_branch_oid(&mut remote, &destination_ref, &session, RemoteIntent::Push)?;
-        if observed != target.expected_oid {
+        if observed != target.expected_oid && observed != Some(local_oid) {
             return Err(overwrite_refusal(observed));
         }
     }
@@ -2463,9 +2463,9 @@ pub fn rejected_push(
     };
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch}");
     let (source_ref, local, _) = resolve_push_source(&repo, &request.source_branch, true)?;
-    let local_branch = match source_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
-        Some(branch) => branch,
-        None => &source_ref,
+    let known = match source_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
+        Some(branch) => crate::stack_repository::branch_positions(&repo, branch, local)?,
+        None => vec![local],
     };
     let url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
@@ -2488,7 +2488,7 @@ pub fn rejected_push(
             closed.map_err(|error| session.error(OP_FETCH, error))?;
             session.authenticated()?;
         }
-        crate::remote_commit_loss(&repo, local_branch, local, tip)?
+        crate::push_loss::remote_commit_loss(&repo, known, local, tip)?
     } else {
         shared_types::RemoteCommitLoss::Unknown
     };

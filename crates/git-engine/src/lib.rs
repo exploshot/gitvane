@@ -551,4 +551,4 @@ pub use managed_review::{
 pub use managed_review_commits::{ManagedReviewCommitDelta, managed_review_commit_nodes_since};
 
 mod push_loss;
-pub use push_loss::{PUSH_LOSS_LIST_LIMIT, PUSH_LOSS_MAX_COMMITS, remote_commit_loss};
+pub use push_loss::{PUSH_LOSS_LIST_LIMIT, PUSH_LOSS_MAX_COMMITS};

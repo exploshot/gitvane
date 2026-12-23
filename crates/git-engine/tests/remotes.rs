@@ -1098,25 +1098,36 @@ fn remote_move_after_read_preserves_the_new_tip() {
 }
 
 #[test]
-fn own_rebased_patch_has_no_lost_commits() {
-    let fixture = BareRemoteFixture::new("overwrite-own-rebase");
+fn the_same_change_with_other_white_space_from_someone_else_is_lost() {
+    let fixture = BareRemoteFixture::new("overwrite-white-space");
     let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
-    let old = fixture.advance_remote();
+    let foreign = fixture.advance_remote();
     let root = fixture.local.workdir().unwrap();
-    write_file(root, "other.txt", "base change");
-    test_support::stage(&fixture.local, "other.txt");
-    let onto = commit_all(&fixture.local, "new base", Some(base));
-    write_file(root, TRACKED_FILE, common::bare_remote::REMOTE_CONTENT);
+    let content = common::bare_remote::REMOTE_CONTENT.replace('\n', "  \n");
+    write_file(root, TRACKED_FILE, &content);
     test_support::stage(&fixture.local, TRACKED_FILE);
-    commit_all(&fixture.local, "rebased", Some(onto));
+    commit_all(&fixture.local, "own", Some(base));
+    let read = rejection_read(&fixture, &overwrite_request(foreign));
+    let RemoteCommitLoss::Known { commits, lost_total, .. } = read.comparison else {
+        panic!("unknown comparison")
+    };
+    assert_eq!(lost_total, 1);
+    assert!(commits[0].would_be_lost && commits[0].oid == foreign.to_string());
+}
+
+#[test]
+fn an_own_amended_commit_is_not_lost() {
+    let fixture = BareRemoteFixture::new("overwrite-own-amend");
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let old = advance_local(&fixture);
+    CountingCredentialSource::default().push(&fixture).unwrap();
+    fixture.local.reference(MAIN_REF, base, true, FIXTURE_REFLOG).unwrap();
+    commit_all(&fixture.local, "amended", Some(base));
     let read = rejection_read(&fixture, &overwrite_request(old));
     let RemoteCommitLoss::Known { commits, total, lost_total } = read.comparison else {
         panic!("unknown comparison")
     };
-    assert!(total > 0);
-    assert_eq!(commits.len(), total);
-    assert_eq!(lost_total, 0);
-    assert!(commits.iter().all(|commit| !commit.would_be_lost));
+    assert_eq!((commits.len(), total, lost_total), (1, 1, 0));
 }
 
 #[test]

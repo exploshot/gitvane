@@ -103,7 +103,7 @@ impl AgentsView {
         cx: &mut Context<Self>,
     ) {
         let work = self.runs_backend.submit(path.clone(), submission.clone());
-        let start = ask.then(|| PendingAgentStart::Submit { path, submission });
+        let start = ask.then_some(PendingAgentStart::Submit { path, submission });
         self.begin_agent_run(work, start, |view| view.task = None, Self::release_task, cx);
     }
 

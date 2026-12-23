@@ -634,7 +634,11 @@ async fn receive_upstream_response(
                 Some(total_deadline) => total_deadline.min(inter_chunk_deadline),
                 None => inter_chunk_deadline,
             };
-            let chunk = tokio::time::timeout_at(chunk_deadline, response.chunk()).await;
+            let chunk = tokio::select! {
+                biased;
+                () = sender.closed() => return,
+                chunk = tokio::time::timeout_at(chunk_deadline, response.chunk()) => chunk,
+            };
             let chunk = match chunk {
                 Ok(Ok(Some(chunk))) => chunk,
                 Ok(Ok(None)) => break,

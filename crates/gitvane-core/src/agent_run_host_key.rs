@@ -23,21 +23,18 @@ use shared_errors::{
 };
 use shared_types::{account_registry::AccountId, agent_runtime::AgentRunId};
 use std::{
-    cell::Cell,
+    collections::VecDeque,
     convert::Infallible,
     io::ErrorKind,
     net::Ipv4Addr,
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 use subtle::ConstantTimeEq;
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{OwnedSemaphorePermit, Semaphore, watch},
-    task::{JoinError, JoinHandle, JoinSet},
+    sync::{Semaphore, watch},
+    task::{AbortHandle, JoinError, JoinHandle, JoinSet},
 };
 
 const RANDOM_BYTES: usize = 32;
@@ -46,7 +43,7 @@ const BEARER: &[u8] = b"Bearer ";
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_HTTP_HEADERS: usize = 99;
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(2);
-const MAX_PENDING_HEADERS: usize = 8;
+const MAX_PENDING_HEADERS: usize = 64;
 const MAX_AUTHENTICATED_REQUESTS: usize = 32;
 const ACCEPT_RETRY_PAUSE: Duration = Duration::from_millis(100);
 const AUTHENTICATION_ERROR: &str = "authentication_error";
@@ -56,6 +53,7 @@ const API_ERROR: &str = "api_error";
 const FORWARDED_HEADERS: [&str; 3] = ["accept", "anthropic-version", "anthropic-beta"];
 
 type Body = UnsyncBoxBody<Bytes, Error>;
+type PendingHeaders = Arc<Mutex<VecDeque<AbortHandle>>>;
 
 pub struct HostRunValue(String);
 
@@ -72,7 +70,7 @@ struct AddressState {
     capability: Vec<u8>,
     value: HostRunValue,
     authority: String,
-    revoked: AtomicBool,
+    revoked: watch::Sender<bool>,
     last_error: OnceLock<Error>,
 }
 
@@ -106,7 +104,7 @@ impl HostKeyAddress {
             capability,
             value: HostRunValue(URL_SAFE_NO_PAD.encode(nonce)),
             authority,
-            revoked: AtomicBool::new(false),
+            revoked: watch::channel(false).0,
             last_error: OnceLock::new(),
         });
         let (shutdown, stopping) = watch::channel(false);
@@ -121,7 +119,7 @@ impl HostKeyAddress {
         &self.state.value
     }
     pub fn revoke(&self) {
-        self.state.revoked.store(true, Ordering::SeqCst);
+        self.state.revoked.send_replace(true);
     }
     pub fn last_error(&self) -> Option<Error> {
         self.state.last_error.get().cloned()
@@ -141,7 +139,7 @@ impl AddressState {
     }
 
     fn require_active(&self) -> Result<()> {
-        if self.revoked.load(Ordering::SeqCst) {
+        if *self.revoked.borrow() {
             return Err(denied());
         }
         Ok(())
@@ -174,7 +172,7 @@ async fn listen(
     state: Arc<AddressState>,
     mut stopping: watch::Receiver<bool>,
 ) -> Result<()> {
-    let headers = Arc::new(Semaphore::new(MAX_PENDING_HEADERS));
+    let headers: PendingHeaders = Arc::new(Mutex::new(VecDeque::new()));
     let authenticated = Arc::new(Semaphore::new(MAX_AUTHENTICATED_REQUESTS));
     let mut connections = JoinSet::new();
     let result = loop {
@@ -183,14 +181,7 @@ async fn listen(
                 break changed.map_err(|_| denied());
             }
             Some(_) = connections.join_next(), if !connections.is_empty() => {}
-            accepted = async {
-                let permit = Arc::clone(&headers).acquire_owned().await.map_err(|_| denied())?;
-                Ok::<_, Error>((listener.accept().await, permit))
-            } => {
-                let (accepted, permit) = match accepted {
-                    Ok(accepted) => accepted,
-                    Err(error) => break Err(error),
-                };
+            accepted = listener.accept() => {
                 let (socket, _) = match accepted {
                     Ok(accepted) => accepted,
                     Err(error) => {
@@ -206,17 +197,22 @@ async fn listen(
                         break Err(io_failure(&error));
                     }
                 };
-                connections.spawn(serve(
+                let mut pending = headers.lock().map_err(|_| denied())?;
+                pending.retain(|connection| !connection.is_finished());
+                if pending.len() == MAX_PENDING_HEADERS {
+                    pending.pop_front().ok_or_else(denied)?.abort();
+                }
+                pending.push_back(connections.spawn(serve(
                     socket,
                     Arc::clone(&state),
-                    permit,
+                    Arc::clone(&headers),
                     Arc::clone(&authenticated),
-                ));
+                )));
             }
         }
     };
     drop(listener);
-    state.revoked.store(true, Ordering::SeqCst);
+    state.revoked.send_replace(true);
     connections.abort_all();
     while connections.join_next().await.is_some() {}
     result.inspect_err(|error| state.record(error.clone()))
@@ -235,7 +231,7 @@ fn temporary_accept_error(error: &std::io::Error) -> bool {
 async fn serve(
     socket: TcpStream,
     state: Arc<AddressState>,
-    permit: OwnedSemaphorePermit,
+    headers: PendingHeaders,
     slots: Arc<Semaphore>,
 ) -> Result<()> {
     let (progress, mut activity) = tokio::sync::watch::channel(());
@@ -253,15 +249,28 @@ async fn serve(
             timeout = idle_timeout;
         }
     };
-    let permit = Cell::new(Some(permit));
+    let connection_id = tokio::task::try_id().ok_or_else(denied)?;
     let service = service_fn(move |request| {
-        drop(permit.take());
         let state = Arc::clone(&state);
+        let headers = Arc::clone(&headers);
         let progress = progress.clone();
         let slots = Arc::clone(&slots);
         async move {
-            let authenticated = authenticates(&request, &state);
-            let response = respond(request, &state, progress.clone(), authenticated, slots).await;
+            let authenticated = {
+                let mut pending = match headers.lock() {
+                    Ok(pending) => pending,
+                    Err(_) => return Ok::<_, Infallible>(refusal_response(&denied(), false)),
+                };
+                let authenticated = authenticates(&request, &state);
+                pending.retain(|connection| connection.id() != connection_id);
+                authenticated
+            };
+            let mut revoked = state.revoked.subscribe();
+            let response = tokio::select! {
+                biased;
+                _ = revoked.wait_for(|revoked| *revoked) => Err(denied()),
+                response = respond(request, &state, progress.clone(), authenticated, slots) => response,
+            };
             progress.send_replace(());
             Ok::<_, Infallible>(match response {
                 Ok(response) => response,
@@ -389,8 +398,12 @@ async fn respond(
         GatewayEgressBody::Complete(bytes) if bytes.len() <= MAX_RESPONSE_BYTES => {
             (full(bytes), false)
         }
-        GatewayEgressBody::Streaming(receiver) => (stream_body(receiver, progress), true),
-        GatewayEgressBody::Chunked(receiver) => (stream_body(receiver, progress), false),
+        GatewayEgressBody::Streaming(receiver) => {
+            (stream_body(receiver, progress, state.revoked.subscribe()), true)
+        }
+        GatewayEgressBody::Chunked(receiver) => {
+            (stream_body(receiver, progress, state.revoked.subscribe()), false)
+        }
         GatewayEgressBody::Complete(_) => return Err(denied()),
         GatewayEgressBody::WebSocket { .. } => return Err(denied()),
     };
@@ -415,11 +428,17 @@ fn full(bytes: Vec<u8>) -> Body {
 fn stream_body(
     receiver: tokio::sync::mpsc::Receiver<Result<Option<Vec<u8>>>>,
     progress: tokio::sync::watch::Sender<()>,
+    revoked: watch::Receiver<bool>,
 ) -> Body {
     let chunks = stream::try_unfold(
-        (receiver, progress, 0_usize),
-        move |(mut receiver, progress, total)| async move {
-            match receiver.recv().await.ok_or_else(denied)?? {
+        (receiver, progress, 0_usize, revoked),
+        move |(mut receiver, progress, total, mut revoked)| async move {
+            let chunk = tokio::select! {
+                biased;
+                _ = revoked.wait_for(|revoked| *revoked) => return Err(denied()),
+                chunk = receiver.recv() => chunk.ok_or_else(denied)??,
+            };
+            match chunk {
                 Some(bytes) => {
                     let total = total
                         .checked_add(bytes.len())
@@ -429,7 +448,10 @@ fn stream_body(
                         return Err(denied());
                     }
                     progress.send_replace(());
-                    Ok(Some((Frame::data(Bytes::from(bytes)), (receiver, progress, total))))
+                    Ok(Some((
+                        Frame::data(Bytes::from(bytes)),
+                        (receiver, progress, total, revoked),
+                    )))
                 }
                 None => Ok(None),
             }

@@ -143,7 +143,8 @@ pub async fn pull(
     let (policy, policy_missing) = match policy {
         Some(policy) => (policy.into(), false),
         None => {
-            let configured = target.read(ReadOperation::ConfiguredPullPolicy {}).await?;
+            let configured =
+                target.read(ReadOperation::ConfiguredPullPolicy { branch: None }).await?;
             expect_read!(configured, ConfiguredPullPolicy(configured_policy), PULL_COMMAND);
             match configured_policy {
                 Some(policy) => (policy, false),
@@ -151,7 +152,7 @@ pub async fn pull(
             }
         }
     };
-    let request = PullRequest { policy };
+    let request = PullRequest { expected_branch: None, policy };
     let response = target.transport(TransportOperation::Pull { request }, token).await?;
     let result = &response.result;
     expect_variant!(result, TransportResult::Pull(outcome), PULL_COMMAND);
@@ -206,6 +207,7 @@ pub async fn push(
                 .into());
             }
             let request = PushRefspecRequest {
+                expected_local_oid: None,
                 remote_name,
                 source_branch,
                 destination_branch,
@@ -224,6 +226,7 @@ pub async fn push(
             let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
             expect_read!(configured, ConfiguredPushTarget(configured), PUSH_COMMAND);
             let request = PushRefspecRequest {
+                expected_local_oid: None,
                 remote_name: configured.remote_name,
                 source_branch: configured.source_branch,
                 destination_branch: configured.destination_branch,
@@ -244,7 +247,12 @@ async fn publish_request(
 ) -> Result<(PushRefspecRequest, Option<Vec<BranchRef>>), Failure> {
     let published = target.read(ReadOperation::PublishPushTarget { remote_name }).await?;
     expect_read!(published, PublishPushTarget(published), PUSH_COMMAND);
-    let request = PushRefspecRequest { expected_remote_oid, no_verify, ..published };
+    let request = PushRefspecRequest {
+        expected_local_oid: None,
+        expected_remote_oid,
+        no_verify,
+        ..published
+    };
     Ok((request, Some(push_branch_refs(target).await?)))
 }
 
@@ -276,6 +284,7 @@ pub async fn push_all_remotes(
             configured.source_branch.clone()
         };
         let request = PushRefspecRequest {
+            expected_local_oid: None,
             remote_name: remote.name.clone(),
             source_branch: configured.source_branch.clone(),
             destination_branch,

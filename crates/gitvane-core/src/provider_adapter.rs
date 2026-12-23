@@ -193,6 +193,18 @@ macro_rules! forward_async_adapter_methods_via_forgejo_rest {
 }
 
 impl Adapter {
+    pub async fn branch_protected(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        branch: &str,
+    ) -> Result<Option<bool>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.branch_protected(repository, branch).await.map(Some),
+            Self::GitLab(adapter) => adapter.branch_protected(repository, branch).await.map(Some),
+            Self::Forgejo(_) => Ok(None),
+        }
+    }
+
     forward_async_adapter_methods! {
         async fn list_forge_repositories(
             query: &shared_types::forge_repository::ForgeRepositoryQuery,

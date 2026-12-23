@@ -343,7 +343,10 @@ fn trusted_tls_transport_regressions() {
     }
     let error = git_engine::pull_branch(
         fixture.local.workdir().unwrap().to_str().unwrap(),
-        &shared_types::PullRequest { policy: shared_types::PullPolicy::FastForwardOnly },
+        &shared_types::PullRequest {
+            expected_branch: None,
+            policy: shared_types::PullPolicy::FastForwardOnly,
+        },
         &Missing,
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,

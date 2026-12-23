@@ -530,6 +530,7 @@ fn expected_oid_lease_refuses_a_remote_move_before_upload() {
     let result = push_refspec_with_checkpoint(
         fixture_path(&fixture),
         &PushRefspecRequest {
+            expected_local_oid: None,
             remote_name: "origin".to_owned(),
             source_branch: "main".to_owned(),
             destination_branch: "main".to_owned(),
@@ -654,7 +655,7 @@ fn ssh_pull_cancellation_stops_an_active_transfer() {
     let start = std::time::Instant::now();
     let outcome = git_engine::pull_branch(
         fixture_path(&fixture),
-        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &PullRequest { expected_branch: None, policy: PullPolicy::FastForwardOnly },
         &NoCredential,
         &|| invoked.exists(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -1042,6 +1043,7 @@ fn ssh_no_verify_skips_the_user_hook_but_keeps_the_upload_fence() {
         &format!("#!/bin/sh\nprintf invoked > '{}'\nexit 1\n", invoked.display()),
     );
     let request = PushRefspecRequest {
+        expected_local_oid: None,
         remote_name: "origin".to_owned(),
         source_branch: "main".to_owned(),
         destination_branch: "main".to_owned(),
@@ -1090,6 +1092,7 @@ fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
     let commit = fixture.local.find_commit(local).unwrap();
     fixture.local.tag_lightweight(SSH_TAG_NAME, commit.as_object(), false).unwrap();
     let request = PushRefspecRequest {
+        expected_local_oid: None,
         remote_name: "origin".to_owned(),
         source_branch: SSH_TAG_NAME.to_owned(),
         destination_branch: SSH_TAG_NAME.to_owned(),

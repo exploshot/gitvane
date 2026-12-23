@@ -151,11 +151,9 @@ pub const BRANCHES_LABEL: &str = "Branches";
 pub const NO_REMOTES: &str = "No remotes";
 pub const NO_BRANCHES: &str = "No branches";
 
-pub const REJECTED_PUSH_CLOSE: &str = "Close";
 pub const REJECTED_PUSH_TITLE: &str = "Push needs your attention";
 pub const REJECTED_PUSH_LOADING: &str = "Comparing the remote branch…";
-pub const REJECTED_PUSH_UNKNOWN: &str =
-    "The remote has commits that you do not have and could not be compared.";
+pub const REJECTED_PUSH_UNKNOWN: &str = "The remote branch could not be compared.";
 pub const REJECTED_PUSH_OWN: &str =
     "The remote commits are only older versions of your own commits. No commits would be lost.";
 pub const REJECTED_PUSH_PULL: &str = "Pull and push again";
@@ -184,4 +182,15 @@ pub fn rejected_push_author(author: &str, lost: bool) -> String {
 
 pub fn rejected_push_commit(oid: &str, subject: &str) -> String {
     format!("{oid}  {subject}")
+}
+
+pub const REJECTED_PUSH_PULL_OWN: &str = "This brings the older versions of your commits back.";
+pub const REJECTED_PUSH_PROTECTION_FAILED: &str = "Could not read branch protection";
+
+pub fn rejected_push_deleted(remote: &str, branch: &str) -> String {
+    format!("{remote}/{branch} does not exist any more.")
+}
+
+pub fn rejected_push_protected(remote: &str, branch: &str) -> String {
+    format!("{remote} protects {branch}. Use a pull request instead.")
 }

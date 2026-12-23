@@ -187,7 +187,10 @@ pub enum ReadOperation {
     ConfiguredFetchRefspecs {
         remote_name: String,
     },
-    ConfiguredPullPolicy {},
+    ConfiguredPullPolicy {
+        #[serde(default)]
+        branch: Option<String>,
+    },
     ConfiguredPushTarget {},
     PublishPushTarget {
         remote_name: Option<String>,
@@ -743,7 +746,7 @@ impl ReadOperation {
             Self::RejectedPush { .. } => GitOperationKind::HeavyRead,
             Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
             Self::ConfiguredFetchRefspecs { .. }
-            | Self::ConfiguredPullPolicy {}
+            | Self::ConfiguredPullPolicy { .. }
             | Self::ConfiguredPushTarget {}
             | Self::PublishPushTarget { .. }
             | Self::PushMappedRemote { .. } => GitOperationKind::Read,
@@ -993,7 +996,7 @@ impl ReadResult {
                 | (Self::RejectedPush(_), ReadOperation::RejectedPush { .. })
                 | (Self::RemoteShow(_), ReadOperation::RemoteShow { .. })
                 | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
-                | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy {})
+                | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy { .. })
                 | (Self::ConfiguredPushTarget(_), ReadOperation::ConfiguredPushTarget {})
                 | (Self::PublishPushTarget(_), ReadOperation::PublishPushTarget { .. })
                 | (Self::PushMappedRemote(_), ReadOperation::PushMappedRemote { .. })
@@ -1686,8 +1689,8 @@ fn dispatch_read(
             git_engine::configured_fetch_refspecs(path, &remote_name, environment)
                 .map(ReadResult::ConfiguredFetchRefspecs)
         }
-        ReadOperation::ConfiguredPullPolicy {} => {
-            git_engine::configured_pull_policy(path, environment)
+        ReadOperation::ConfiguredPullPolicy { branch } => {
+            git_engine::configured_pull_policy(path, branch.as_deref(), environment)
                 .map(ReadResult::ConfiguredPullPolicy)
         }
         ReadOperation::ConfiguredPushTarget {} => {

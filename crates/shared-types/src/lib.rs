@@ -1614,6 +1614,8 @@ pub fn branch_push_ref(branch_name: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PushRefspecRequest {
+    #[serde(default)]
+    pub expected_local_oid: Option<String>,
     pub remote_name: String,
     pub source_branch: String,
     pub destination_branch: String,
@@ -1625,6 +1627,8 @@ pub struct PushRefspecRequest {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RejectedPush {
+    pub local_oid: String,
+    pub remote_url: String,
     pub remote_oid: Option<String>,
     pub is_default_branch: Option<bool>,
     pub comparison: RemoteCommitLoss,

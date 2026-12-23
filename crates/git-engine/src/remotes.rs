@@ -11,7 +11,7 @@ use git2::{
     ProxyOptions, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect,
     RemoteUpdateFlags, Repository,
 };
-use shared_errors::{DispatchPhase, Error, PushRejection};
+use shared_errors::{DispatchPhase, Error, PushRejection, StackRejection};
 use shared_types::branch_push_ref;
 
 use crate::{
@@ -158,6 +158,7 @@ struct PushTarget<'a> {
     source_branch: &'a str,
     destination_branch: &'a str,
     expected_oid: Option<Oid>,
+    expected_local_oid: Option<Oid>,
     allow_non_branch_source: bool,
     no_verify: bool,
 }
@@ -1416,6 +1417,7 @@ pub fn push_branch_with_checkpoint(
             source_branch: &request.branch_name,
             destination_branch: &branch_push_ref(&request.branch_name),
             expected_oid: None,
+            expected_local_oid: None,
             allow_non_branch_source: false,
             no_verify: false,
         },
@@ -1452,6 +1454,7 @@ pub fn push_refspec_with_checkpoint(
             source_branch: &request.source_branch,
             destination_branch: &request.destination_branch,
             expected_oid: expected,
+            expected_local_oid: expected_remote_oid(request.expected_local_oid.as_deref())?,
             allow_non_branch_source: true,
             no_verify: request.no_verify,
         },
@@ -1474,6 +1477,17 @@ fn push_named_branch_with_checkpoint(
     let destination_branch = target.destination_branch;
     let (source_ref, local_oid, source_is_tag) =
         resolve_push_source(&repo, source_branch, target.allow_non_branch_source)?;
+    if let Some(expected) = target.expected_local_oid
+        && expected != local_oid
+    {
+        return Err(Error::Stack {
+            reason: StackRejection::ExpectedTipMismatch {
+                branch_name: source_branch.to_owned(),
+                expected_oid: expected.to_string(),
+                observed_oid: local_oid.to_string(),
+            },
+        });
+    }
     let local_oid_text = local_oid.to_string();
     let (destination_ref, branch_name, is_tag) =
         if let Some(short_name) = destination_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
@@ -1490,8 +1504,10 @@ fn push_named_branch_with_checkpoint(
         };
     let refspec_prefix =
         if target.expected_oid.is_some() { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
+    let upload_source =
+        if target.expected_local_oid.is_some() { &local_oid_text } else { &source_ref };
     let refspec =
-        validated_push_refspec(&format!("{refspec_prefix}{source_ref}:{destination_ref}"))?;
+        validated_push_refspec(&format!("{refspec_prefix}{upload_source}:{destination_ref}"))?;
     let effective_url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
     let context = SshContext {
@@ -1557,6 +1573,22 @@ fn push_named_branch_with_checkpoint(
             },
         )?
     };
+    let require_local_tip = || {
+        if let Some(expected) = target.expected_local_oid {
+            let observed =
+                resolve_push_source(&repo, source_branch, target.allow_non_branch_source)?.1;
+            if observed != expected {
+                return Err(Error::Stack {
+                    reason: StackRejection::ExpectedTipMismatch {
+                        branch_name: source_branch.to_owned(),
+                        expected_oid: expected.to_string(),
+                        observed_oid: observed.to_string(),
+                    },
+                });
+            }
+        }
+        Ok(())
+    };
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let non_fast_forward = Cell::new(false);
     let checkpoint_failure: RefCell<Option<Error>> = RefCell::new(None);
@@ -1571,8 +1603,10 @@ fn push_named_branch_with_checkpoint(
             let result = if target.expected_oid.is_some() && observed != target.expected_oid {
                 Err(overwrite_refusal(observed))
             } else {
-                checkpoint(TransportCheckpointPhase::PushBeforeUpload)
+                require_local_tip()
                     .and_then(|()| checkpoint(TransportCheckpointPhase::PushBeforeUpload))
+                    .and_then(|()| checkpoint(TransportCheckpointPhase::PushBeforeUpload))
+                    .and_then(|()| require_local_tip())
             };
             match result {
                 Ok(()) => Ok(()),
@@ -2500,6 +2534,8 @@ pub fn rejected_push(
         shared_types::RemoteCommitLoss::Unknown
     };
     Ok(shared_types::RejectedPush {
+        local_oid: local.to_string(),
+        remote_url: url_without_userinfo(&url),
         remote_oid: tip.map(|oid| oid.to_string()),
         is_default_branch,
         comparison,

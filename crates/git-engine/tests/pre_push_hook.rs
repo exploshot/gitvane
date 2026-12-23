@@ -79,6 +79,7 @@ fn refspec_push_hook_receives_distinct_source_and_destination_refs() {
     install_pre_push_hook(&fixture.local, RECORDING_HOOK);
     let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
     let request = PushRefspecRequest {
+        expected_local_oid: None,
         remote_name: ORIGIN.to_owned(),
         source_branch: TOPIC.to_owned(),
         destination_branch: PUBLISHED.to_owned(),
@@ -179,6 +180,7 @@ fn diverge_remote_topic(fixture: &BareRemoteFixture) -> git2::Oid {
 
 fn leased_request(expected: git2::Oid, no_verify: bool) -> PushRefspecRequest {
     PushRefspecRequest {
+        expected_local_oid: None,
         remote_name: ORIGIN.to_owned(),
         source_branch: TOPIC.to_owned(),
         destination_branch: TOPIC.to_owned(),

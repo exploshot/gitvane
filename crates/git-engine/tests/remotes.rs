@@ -24,7 +24,7 @@ use git_engine::{
 #[cfg(unix)]
 use git_engine::{list_remote_url_views_pinned, repository_metadata, with_repository_binding};
 use git2::{Oid, WorktreeAddOptions};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, StackRejection};
 use shared_types::{RejectedPush, RemoteCommitLoss};
 
 const DELETE_FIXTURE: &str = "remotes-delete";
@@ -336,6 +336,7 @@ fn refspec_push_refuses_a_non_fast_forward_destination() {
     let (local, remote) = fixture.diverge();
     let source = CountingCredentialSource::default();
     let request = PushRefspecRequest {
+        expected_local_oid: None,
         remote_name: ORIGIN.to_string(),
         source_branch: MAIN_BRANCH.to_string(),
         destination_branch: MAIN_BRANCH.to_string(),
@@ -366,6 +367,7 @@ fn push_refspec_accepts_a_full_ref_destination_outside_heads_and_tags() {
     let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
     let local = advance_local(&fixture);
     let request = PushRefspecRequest {
+        expected_local_oid: None,
         remote_name: ORIGIN.to_string(),
         source_branch: MAIN_BRANCH.to_string(),
         destination_branch: STUDIO_TRACKING_REF.to_string(),
@@ -393,6 +395,7 @@ fn push_refspec_refuses_a_non_fast_forward_full_ref_destination() {
     let (local, remote) = fixture.diverge();
     fixture.remote.reference(STUDIO_TRACKING_REF, remote, true, FIXTURE_REFLOG).unwrap();
     let request = PushRefspecRequest {
+        expected_local_oid: None,
         remote_name: ORIGIN.to_string(),
         source_branch: MAIN_BRANCH.to_string(),
         destination_branch: STUDIO_TRACKING_REF.to_string(),
@@ -422,6 +425,7 @@ fn push_refspec_full_ref_heads_destination_matches_short_branch_name_protection(
         remote_name: ORIGIN.to_string(),
         source_branch: MAIN_BRANCH.to_string(),
         destination_branch: format!("refs/heads/{MAIN_BRANCH}"),
+        expected_local_oid: None,
         expected_remote_oid: None,
         no_verify: false,
     };
@@ -448,6 +452,7 @@ fn push_refspec_refuses_an_existing_tag_and_case_variants_of_guarded_refs() {
     fixture.remote.reference(TAG_REF, remote, true, FIXTURE_REFLOG).unwrap();
     for destination in [TAG_REF, "refs/Tags/v1", "refs/Heads/main"] {
         let request = PushRefspecRequest {
+            expected_local_oid: None,
             remote_name: ORIGIN.to_string(),
             source_branch: MAIN_BRANCH.to_string(),
             destination_branch: destination.to_string(),
@@ -476,6 +481,7 @@ fn push_refspec_refuses_an_existing_tag_and_case_variants_of_guarded_refs() {
 fn push_refspec_refuses_an_empty_source_against_a_full_ref_destination() {
     let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
     let request = PushRefspecRequest {
+        expected_local_oid: None,
         remote_name: ORIGIN.to_string(),
         source_branch: String::new(),
         destination_branch: STUDIO_TRACKING_REF.to_string(),
@@ -671,6 +677,7 @@ fn rejected_push_preserves_tracking_ref() {
     let tracking = fixture.local.refname_to_id(TRACKING_REF).unwrap();
     fixture.diverge();
     let request = PushRefspecRequest {
+        expected_local_oid: None,
         remote_name: ORIGIN.to_string(),
         source_branch: MAIN_BRANCH.to_string(),
         destination_branch: MAIN_BRANCH.to_string(),
@@ -813,6 +820,7 @@ fn branch_push_ignores_a_same_named_local_tag() {
 
 fn tag_push_refspec(tag_name: &str) -> PushRefspecRequest {
     PushRefspecRequest {
+        expected_local_oid: None,
         remote_name: ORIGIN.to_string(),
         source_branch: tag_name.to_string(),
         destination_branch: tag_name.to_string(),
@@ -1051,6 +1059,7 @@ const FETCH_CONFIG_OUTPUT_LIMIT_BYTES: usize = 256 * 1024;
 
 fn overwrite_request(tip: Oid) -> PushRefspecRequest {
     PushRefspecRequest {
+        expected_local_oid: None,
         remote_name: ORIGIN.into(),
         source_branch: MAIN_BRANCH.into(),
         destination_branch: MAIN_BRANCH.into(),
@@ -1143,4 +1152,22 @@ fn foreign_remote_commit_is_listed_as_lost() {
     assert_eq!(commits.len(), total);
     assert_eq!(lost_total, 1);
     assert!(commits.iter().any(|commit| commit.oid == tip.to_string() && commit.would_be_lost));
+}
+
+#[test]
+fn overwrite_refuses_a_local_tip_moved_after_the_comparison() {
+    let fixture = BareRemoteFixture::new("overwrite-local-moved");
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let (_, tip) = fixture.diverge();
+    let mut request = overwrite_request(tip);
+    let report = rejection_read(&fixture, &request);
+    request.expected_remote_oid = report.remote_oid;
+    request.expected_local_oid = Some(report.local_oid.clone());
+    fixture.local.reference(MAIN_REF, base, true, FIXTURE_REFLOG).unwrap();
+    assert_ne!(base.to_string(), report.local_oid);
+    assert!(
+        matches!(overwrite(&fixture, &request), Err(Error::Stack { reason: StackRejection::ExpectedTipMismatch { expected_oid, observed_oid, .. } }) if expected_oid == report.local_oid && observed_oid == base.to_string())
+    );
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), tip);
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), base);
 }

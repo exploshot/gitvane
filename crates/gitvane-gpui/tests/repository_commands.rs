@@ -152,3 +152,38 @@ fn command_unavailable_maps_only_missing_and_denied_paths() {
     let git = Error::Git { operation: "fetch", detail: "failed".to_owned() };
     assert_eq!(command_unavailable(&git), None);
 }
+
+#[test]
+fn overwrite_requires_a_known_nondefault_unprotected_comparison() {
+    use shared_types::{RejectedPush, RemoteCommitLoss};
+
+    let plan = model(RepositoryCommandOptions::default())
+        .run(CommandKind::Push, &remotes(), Some("feature"))
+        .unwrap();
+    let report = RejectedPush {
+        local_oid: OID.into(),
+        remote_url: "https://example.com/origin.git".into(),
+        remote_oid: Some(OTHER_OID.into()),
+        is_default_branch: Some(false),
+        comparison: RemoteCommitLoss::Known { commits: Vec::new(), total: 0, lost_total: 0 },
+    };
+    let allowed = plan.overwrite(&report, false).unwrap();
+    let TransportOperation::PushRefspec { request } = allowed.operation else {
+        panic!("expected push")
+    };
+    assert_eq!(request.expected_local_oid.as_deref(), Some(OID));
+    assert_eq!(request.expected_remote_oid.as_deref(), Some(OTHER_OID));
+    for (default, known, protected) in [
+        (Some(true), true, false),
+        (None, true, false),
+        (Some(false), false, false),
+        (Some(false), true, true),
+    ] {
+        let mut report = report.clone();
+        report.is_default_branch = default;
+        if !known {
+            report.comparison = RemoteCommitLoss::Unknown;
+        }
+        assert!(plan.overwrite(&report, protected).is_none(), "{default:?} {known} {protected}");
+    }
+}

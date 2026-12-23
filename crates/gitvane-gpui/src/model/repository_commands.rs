@@ -334,6 +334,7 @@ impl CommandReport {
 #[derive(Debug, Clone)]
 pub struct CommandPlan {
     pub kind: CommandKind,
+    pub use_branch_pull_policy: bool,
     pub operation: TransportOperation,
     remote: Option<String>,
     branch: Option<String>,
@@ -351,6 +352,7 @@ impl CommandPlan {
 
     pub fn overwrite(&self, report: &shared_types::RejectedPush, protected: bool) -> Option<Self> {
         if protected
+            || !valid_oid(&report.local_oid)
             || report.is_default_branch != Some(false)
             || !matches!(report.comparison, shared_types::RemoteCommitLoss::Known { .. })
         {
@@ -362,6 +364,7 @@ impl CommandPlan {
             return None;
         };
         request.expected_remote_oid = Some(oid.clone());
+        request.expected_local_oid = Some(report.local_oid.clone());
         Some(plan)
     }
 
@@ -547,8 +550,18 @@ impl CommandsModel {
         self.pull_outcome = None;
     }
 
-    pub fn set_running(&mut self, kind: Option<CommandKind>) {
-        self.running = kind;
+    pub fn overwrite(
+        &mut self,
+        plan: &CommandPlan,
+        report: &shared_types::RejectedPush,
+        protected: bool,
+    ) -> Option<CommandPlan> {
+        if self.running.is_some() {
+            return None;
+        }
+        let plan = plan.overwrite(report, protected)?;
+        self.running = Some(plan.kind);
+        Some(plan)
     }
 
     pub fn set_pull_job(&mut self, job: Option<u64>) {
@@ -668,6 +681,7 @@ impl CommandsModel {
 fn fetch_plan(remote_name: String, prune: bool, download_tags: bool) -> CommandPlan {
     CommandPlan {
         kind: CommandKind::Fetch,
+        use_branch_pull_policy: false,
         operation: TransportOperation::Fetch {
             request: FetchRequest {
                 remote_name: remote_name.clone(),
@@ -703,8 +717,12 @@ fn build_plan(
             branch.ok_or(CommandRefusal::NoBranch(kind))?;
             Ok(CommandPlan {
                 kind,
+                use_branch_pull_policy: false,
                 operation: TransportOperation::Pull {
-                    request: PullRequest { policy: options.pull_policy },
+                    request: PullRequest {
+                        expected_branch: branch.map(str::to_owned),
+                        policy: options.pull_policy,
+                    },
                 },
                 remote: None,
                 branch: branch.map(str::to_owned),
@@ -718,8 +736,10 @@ fn build_plan(
             let push_ref = branch_push_ref(&branch_name);
             Ok(CommandPlan {
                 kind,
+                use_branch_pull_policy: false,
                 operation: TransportOperation::PushRefspec {
                     request: PushRefspecRequest {
+                        expected_local_oid: None,
                         remote_name: remote_name.clone(),
                         source_branch: push_ref.clone(),
                         destination_branch: push_ref,

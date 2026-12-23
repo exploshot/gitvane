@@ -253,6 +253,7 @@ const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
 const DEPENDENCY_CONFIG_OPERATION: &str = "dependency_config";
 const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
 const DEPENDENCY_RELEASE_SUPERSEDED: &str = "superseded by a newer release fetch";
+const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const COMMENT_PAGES_QUERY_KEY: &str = "review-comment-pages";
 const COMMENT_PAGES_CLOSED: &str = "review comment pages are no longer awaited";
@@ -2953,8 +2954,10 @@ impl RepositoryRuntime {
     pub fn configured_pull_policy(
         &self,
         path: PathBuf,
+        branch: Option<String>,
     ) -> RuntimeFuture<Option<shared_types::PullPolicy>> {
-        self.read_operation(path, ReadOperation::ConfiguredPullPolicy {}, |read| match read {
+        self.read_operation(path, ReadOperation::ConfiguredPullPolicy { branch }, |read| match read
+        {
             ReadResult::ConfiguredPullPolicy(policy) => Ok(policy),
             _ => Err(Error::Validation { reason: crate::copy::COMMAND_OUTCOME_INVALID.to_owned() }),
         })
@@ -2964,12 +2967,41 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         request: shared_types::PushRefspecRequest,
-    ) -> RuntimeFuture<shared_types::RejectedPush> {
-        self.read_operation(
+    ) -> RuntimeFuture<(shared_types::RejectedPush, Result<Option<bool>>)> {
+        let providers = self.providers.clone();
+        let remote_name = request.remote_name.clone();
+        let branch = match request.destination_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
+            Some(branch) => branch.to_owned(),
+            None => request.destination_branch.clone(),
+        };
+        let loading = self.read_operation(
             path,
             ReadOperation::RejectedPush { request },
             ReadResult::into_rejected_push,
-        )
+        );
+        self.on_session(move |_| async move {
+            let report = loading.await?;
+            let protection = async {
+                let Some(providers) = providers else { return Ok(None) };
+                let source = RepositorySource::Remote {
+                    remotes: vec![shared_types::RemoteEntry {
+                        name: remote_name,
+                        sanitized_url: report.remote_url.clone(),
+                    }],
+                };
+                let Some(repository) =
+                    resolve_linked_repository(&providers.environment, source).await?
+                else {
+                    return Ok(None);
+                };
+                let connection =
+                    providers.environment.provider().connection(&repository.connection_id).await?;
+                let identity = repository_identity(connection.adapter.scope(), &repository)?;
+                connection.adapter.branch_protected(&identity, &branch).await
+            }
+            .await;
+            Ok((report, protection))
+        })
     }
 
     pub fn load_remotes(&self, path: PathBuf) -> RuntimeFuture<Vec<shared_types::RemoteEntry>> {

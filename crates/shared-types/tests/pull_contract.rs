@@ -11,7 +11,9 @@ fn pull_contract_requires_explicit_policy_and_preserves_every_outcome_field() {
     let policies = [PullPolicy::FastForwardOnly, PullPolicy::Merge, PullPolicy::Rebase];
     let serialized: Vec<Value> = policies
         .iter()
-        .map(|policy| serde_json::to_value(PullRequest { policy: *policy }).unwrap())
+        .map(|policy| {
+            serde_json::to_value(PullRequest { expected_branch: None, policy: *policy }).unwrap()
+        })
         .collect();
     assert_eq!(serialized.len(), 3);
     assert_eq!(

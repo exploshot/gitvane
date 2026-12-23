@@ -224,11 +224,15 @@ impl ReadOperation {
 
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
+            Self::ConfiguredPullPolicy { branch } => {
+                branch.as_deref().is_none_or(|branch| optional_revision(Some(branch)))
+            }
             Self::RejectedPush { request } => {
                 [&request.remote_name, &request.source_branch, &request.destination_branch]
                     .iter()
                     .all(|value| optional_revision(Some(value.as_str())))
                     && request.expected_remote_oid.as_deref().is_none_or(sha)
+                    && request.expected_local_oid.as_deref().is_none_or(sha)
             }
             Self::MessageInsights { message } => message
                 .as_ref()
@@ -328,7 +332,6 @@ impl ReadOperation {
             | Self::ResolveRepositoryProviderLink { .. }
             | Self::RemoteShow { .. }
             | Self::ConfiguredFetchRefspecs { .. }
-            | Self::ConfiguredPullPolicy {}
             | Self::ConfiguredPushTarget {}
             | Self::PublishPushTarget { .. }
             | Self::PushMappedRemote { .. }
@@ -766,7 +769,9 @@ impl ReadResult {
                         == page.refs.len()
             }
             (Self::RejectedPush(value), ReadOperation::RejectedPush { .. }) => {
-                value.remote_oid.as_deref().is_none_or(sha)
+                sha(&value.local_oid)
+                    && !value.remote_url.is_empty()
+                    && value.remote_oid.as_deref().is_none_or(sha)
                     && match &value.comparison {
                         shared_types::RemoteCommitLoss::Unknown => true,
                         shared_types::RemoteCommitLoss::Known { commits, total, lost_total } => {

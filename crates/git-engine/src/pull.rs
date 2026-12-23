@@ -60,6 +60,7 @@ fn configured_pull_ff(config: &Config) -> Result<PullFastForward, Error> {
 
 pub fn configured_pull_policy(
     repo_path: &str,
+    branch: Option<&str>,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Option<PullPolicy>, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
@@ -68,9 +69,18 @@ pub fn configured_pull_policy(
     if ff == PullFastForward::Only {
         return Ok(Some(PullPolicy::FastForwardOnly));
     }
-    let head = repo.head().map_err(|error| git_err(PULL, error))?;
-    if head.is_branch() {
-        let branch = head.shorthand().map_err(|_| validation(INVALID_UTF8))?;
+    let branch = match branch {
+        Some(branch) => Some(crate::remotes::validated_branch_name(branch)?),
+        None => {
+            let head = repo.head().map_err(|error| git_err(PULL, error))?;
+            if head.is_branch() {
+                Some(head.shorthand().map_err(|_| validation(INVALID_UTF8))?.to_owned())
+            } else {
+                None
+            }
+        }
+    };
+    if let Some(branch) = branch {
         let key = format!("branch.{branch}{BRANCH_REBASE_CONFIG_SUFFIX}");
         match configured_pull_bool(&config, &key)? {
             Some(true) => return Ok(Some(PullPolicy::Rebase)),
@@ -247,6 +257,9 @@ fn pull_branch_with_conflict_policy(
     let branch_name = branch_ref
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         .ok_or_else(|| validation(INVALID_UPSTREAM))?;
+    if request.expected_branch.as_deref().is_some_and(|expected| expected != branch_name) {
+        return Ok(refused(outcome, PullRefusalReason::HeadChanged));
+    }
     outcome.branch_name = Some(branch_name.to_string());
     if repository_operation_in_progress(&repo)? {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));

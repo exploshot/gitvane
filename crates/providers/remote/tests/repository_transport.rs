@@ -129,7 +129,9 @@ fn operations() -> [TransportOperation; 3] {
                 download_tags: false,
             },
         },
-        TransportOperation::Pull { request: PullRequest { policy: PullPolicy::FastForwardOnly } },
+        TransportOperation::Pull {
+            request: PullRequest { expected_branch: None, policy: PullPolicy::FastForwardOnly },
+        },
         TransportOperation::Push {
             request: PushRequest {
                 remote_name: "origin".to_owned(),

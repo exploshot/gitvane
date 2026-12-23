@@ -413,6 +413,19 @@ impl GithubAdapter {
         Ok(ForgeRepositoryListing { items, has_more })
     }
 
+    pub async fn branch_protected(
+        &self,
+        repository: &RepositoryIdentity,
+        branch: &str,
+    ) -> Result<bool> {
+        let (owner, name) = repository.locator().require_flat()?;
+        if repository.scope() != self.scope() {
+            return Err(wire::rejected("repository account scope"));
+        }
+        let value = self.client.get(&["repos", owner, name, "branches", branch]).await?;
+        wire::flag(&value, "protected")
+    }
+
     pub async fn repository(&self, locator: &RepositoryLocator) -> Result<RepositorySummary> {
         let (owner, name) = locator.require_flat()?;
         parse_repository(&self.client.get(&["repos", owner, name]).await?, self.scope().instance())

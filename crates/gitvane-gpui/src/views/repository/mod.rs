@@ -92,13 +92,14 @@ use crate::model::{
     RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft,
     SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SourceEditModel,
     SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, StackPlanModel,
-    StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu, TaskBase, ToolbarAction,
-    ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
-    WorktreeRowView, commit_prefix, contains_revision, current_worktree, message_notices, next_hit,
-    reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, stash_label,
-    tracker_index, unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts,
-    worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    StashCommand, StashDropStep, StashPart, StashPreview, SwitchDialogAction, SwitchDialogState,
+    SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
+    current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
+    saved_view_id, short_oid, sidebar_sections, stash_label, tracker_index, unavailable_line,
+    watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Revised, Unavailable, diff_read};
 use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
@@ -195,6 +196,7 @@ mod sidebar_layout;
 mod stack;
 mod stack_plan;
 mod submodule_modal;
+mod switch_dialog;
 mod tracked;
 mod triage;
 mod worktrees_modal;
@@ -498,6 +500,9 @@ pub struct RepositoryView {
     dependency_config_focus: FocusHandle,
     dependency_config_focus_pending: bool,
     dependency_table_focus: FocusHandle,
+    switch_dialog: Option<SwitchDialogState>,
+    switch_dialog_focus: FocusHandle,
+    switch_dialog_focus_pending: bool,
     history_purge: HistoryPurgeModel,
     release: ReleaseModel,
     branch_review: BranchReviewModel,
@@ -730,6 +735,9 @@ impl RepositoryView {
             dependency_config_focus: cx.focus_handle(),
             dependency_config_focus_pending: false,
             dependency_table_focus: cx.focus_handle(),
+            switch_dialog: None,
+            switch_dialog_focus: cx.focus_handle(),
+            switch_dialog_focus_pending: false,
             history_purge: HistoryPurgeModel::default(),
             release: ReleaseModel::default(),
             branch_review: BranchReviewModel::default(),
@@ -6551,6 +6559,10 @@ impl Render for RepositoryView {
             self.dependency_config_focus_pending = false;
             window.focus(&self.dependency_config_focus, cx);
         }
+        if self.switch_dialog_focus_pending {
+            self.switch_dialog_focus_pending = false;
+            window.focus(&self.switch_dialog_focus, cx);
+        }
         self.sync_searches(window, cx);
         self.sync_source_editor(window, cx);
         self.observe_issue_activation(window, cx);
@@ -6665,6 +6677,7 @@ impl Render for RepositoryView {
             .child(body)
             .children(self.discard_modal(cx))
             .children(self.dependency_config_modal(cx))
+            .children(self.switch_dialog_modal(cx))
             .children(self.preview_form(&Self::preview_handler(&cx.entity())))
             .children(self.workers_modal(cx))
             .children(self.worktrees_modal(cx))

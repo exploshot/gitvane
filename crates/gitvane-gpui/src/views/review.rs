@@ -2848,6 +2848,7 @@ impl ReviewView {
             work,
             self.jobs.clone(),
             self.messages.clone(),
+            |_: &mut Self, _: &Error, _: &mut Context<Self>| false,
             move |view: &mut Self, delivered, cx| {
                 view.model.end_rerun(&settled_job, delivered);
                 if delivered {
@@ -2918,6 +2919,7 @@ impl ReviewView {
                 work,
                 self.jobs.clone(),
                 self.messages.clone(),
+                |_: &mut Self, _: &Error, _: &mut Context<Self>| false,
                 |view: &mut Self, delivered, cx| {
                     view.bar.finish(delivered);
                     view.refresh_merge_options(true, cx);

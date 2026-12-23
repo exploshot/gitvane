@@ -1301,12 +1301,21 @@ impl RepositoryView {
     }
 
     fn run_pull_request_command(&mut self, command: PullRequestCommand, cx: &mut Context<Self>) {
+        let blocked_branch = match &command {
+            PullRequestCommand::Checkout(target) => target.head_branch.clone(),
+            _ => None,
+        };
         match pull_request_command_work(&self.runtime, Some(&self.path), command.clone()) {
             Ok(work) => spawn_pull_request_command(
                 &command,
                 work,
                 self.jobs.clone(),
                 self.messages.clone(),
+                move |view: &mut Self, error: &Error, cx: &mut Context<Self>| match &blocked_branch
+                {
+                    Some(name) => view.switch_blocked(name.clone(), None, error, cx),
+                    None => false,
+                },
                 |view: &mut Self, delivered, cx| {
                     let posted = view.repository_pull_requests.bar_mut().finish(delivered);
                     view.refresh_merge_options(true, cx);

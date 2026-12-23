@@ -177,6 +177,8 @@ mod stack_panel;
 mod stash_preview;
 #[path = "../support/mod.rs"]
 mod support;
+#[path = "../switch_dialog.rs"]
+mod switch_dialog;
 #[path = "../tab_model.rs"]
 mod tab_model;
 #[path = "../triage_l3715.rs"]

@@ -983,6 +983,7 @@ impl PullRequestPanel {
                 work,
                 self.jobs.clone(),
                 self.messages.clone(),
+                |_: &mut Self, _: &Error, _: &mut Context<Self>| false,
                 |panel: &mut Self, delivered, cx| {
                     let posted = panel.bar.finish(delivered);
                     panel.refresh_merge_options(true, cx);

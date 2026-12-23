@@ -136,7 +136,6 @@ pub enum StackPlan {
     AdoptRemote { remote_name: String, branches: Vec<String> },
     Import(ForeignStackTool, Box<StackImportPreview>),
     Rename(Stack, String),
-    Checkout(String),
     CheckoutRemote { remote_name: String, branch_name: String },
     AdoptTip(Stack),
 }
@@ -176,7 +175,7 @@ impl StackPlan {
             Self::Adopt(..) | Self::AdoptRemote { .. } => copy::JOB_ADOPTING_STACK,
             Self::Import(..) => copy::JOB_IMPORTING_STACKS,
             Self::Rename(..) => copy::JOB_RENAMING_STACK,
-            Self::Checkout(_) | Self::CheckoutRemote { .. } => copy::JOB_CHECKING_OUT_STACK_BRANCH,
+            Self::CheckoutRemote { .. } => copy::JOB_CHECKING_OUT_STACK_BRANCH,
             Self::AdoptTip(_) => copy::JOB_ADOPTING_TIP,
         }
     }
@@ -201,7 +200,7 @@ impl StackPlan {
             Self::Adopt(..) | Self::AdoptRemote { .. } => copy::STACK_ADOPT_FAILED,
             Self::Import(..) => copy::STACK_IMPORT_FAILED,
             Self::Rename(..) => copy::STACK_RENAME_FAILED,
-            Self::Checkout(_) | Self::CheckoutRemote { .. } => copy::STACK_CHECKOUT_FAILED,
+            Self::CheckoutRemote { .. } => copy::STACK_CHECKOUT_FAILED,
             Self::AdoptTip(_) => copy::STACK_ADOPT_TIP_FAILED,
         }
     }
@@ -3335,10 +3334,6 @@ impl StackModel {
             remote_name: remote_name.to_owned(),
             branches: stack.branches.iter().map(|branch| branch.branch_name.clone()).collect(),
         })
-    }
-
-    pub fn checkout_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
-        Ok(StackPlan::Checkout(self.node(index)?.branch_name.clone()))
     }
 
     pub fn rename_plan(&self) -> Result<StackPlan, StackRefusal> {

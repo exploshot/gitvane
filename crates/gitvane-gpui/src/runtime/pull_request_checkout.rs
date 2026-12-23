@@ -5,8 +5,8 @@ use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    BranchCreateRequest, CheckoutRefusalReason, CheckoutRequest, FetchOutcome, FetchRequest,
-    RefKind,
+    BranchCreateRequest, CheckoutRequest, FetchOutcome, FetchRequest, RefKind, SwitchChangesChoice,
+    SwitchWithChangesRequest,
 };
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::mutations::MutationOperation;
@@ -71,17 +71,26 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
     }
 
     async fn checkout(&self, request: CheckoutRequest) -> Result<()> {
-        let outcome = self
-            .session
-            .mutate(self.path.clone(), MutationOperation::Checkout { request })
+        let expected_head_oid = match self.resolve(super::HEAD_REVISION.to_owned()).await {
+            Ok(oid) => Some(oid),
+            Err(Error::RevisionNotFound { .. }) => None,
+            Err(error) => return Err(error),
+        };
+        self.session
+            .mutate(
+                self.path.clone(),
+                MutationOperation::SwitchWithChanges {
+                    request: SwitchWithChangesRequest {
+                        target: request.target,
+                        choice: SwitchChangesChoice::Unspecified,
+                        include_untracked: false,
+                        expected_head_oid,
+                    },
+                },
+            )
             .await?
-            .into_checkout_branch()?;
-        match outcome.refusal_reason {
-            None => Ok(()),
-            Some(CheckoutRefusalReason::DirtyWorktree) => {
-                Err(Error::Validation { reason: copy::PR_CHECKOUT_DIRTY.to_owned() })
-            }
-        }
+            .into_switch_with_changes()?;
+        Ok(())
     }
 }
 

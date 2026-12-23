@@ -127,7 +127,10 @@ impl RepositoryView {
             StackAction::AdoptRemote(index) => {
                 self.run_stack(self.stack.remote_adopt_plan(index), cx)
             }
-            StackAction::Checkout(index) => self.run_stack(self.stack.checkout_plan(index), cx),
+            StackAction::Checkout(index) => match self.stack.branch_name(index) {
+                Ok(name) => self.spawn_switch(name, None, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             StackAction::AdoptTip(index) => self.run_stack(self.stack.adopt_tip_plan(index), cx),
             StackAction::OpenPullRequest(index) => match self.stack.pull_request_number(index) {
                 Ok(number) => {

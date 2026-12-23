@@ -2,6 +2,7 @@ mod account_watch;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -873,20 +874,21 @@ impl AppShell {
         let Some(store) = self.store.clone() else {
             return;
         };
-        let messages = self.messages.clone();
         let jobs = self.dashboard.read(cx).jobs().clone();
         let saving = Arc::clone(&store);
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let write = cx.background_spawn(async move { zoom_interface(&saving, zoom) });
-            let outcome = track(&jobs, &messages, copy::JOB_SAVING_SETTING, write, cx).await;
-            if let Some(shell) = this.upgrade() {
-                shell.update(cx, |shell, cx| match outcome {
-                    Ok(_) => shell.apply_settings(&store, cx),
-                    Err(error) => shell.report(copy::SETTINGS_WRITE_FAILED, error, cx),
-                });
-            }
-        })
-        .detach();
+        let write = cx.background_spawn(async move { zoom_interface(&saving, zoom) });
+        spawn_tracked_with(
+            jobs,
+            self.messages.clone(),
+            Some(copy::JOB_SAVING_SETTING),
+            JobTracking::finished(),
+            write,
+            cx,
+            move |shell, outcome, cx| match outcome {
+                Ok(_) => shell.apply_settings(&store, cx),
+                Err(error) => shell.report(copy::SETTINGS_WRITE_FAILED, error, cx),
+            },
+        );
     }
 
     fn plan_stack(&mut self, cx: &mut Context<Self>) {
@@ -1593,17 +1595,17 @@ impl AppShell {
     }
 
     fn restore_grants(&mut self, runtime: RepositoryRuntime, cx: &mut Context<Self>) {
-        let messages = self.messages.clone();
         let jobs = self.dashboard.read(cx).jobs().clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_RESTORING_ACCESS, runtime.restore_grants(), cx)
-                    .await;
-            if let Some(shell) = this.upgrade() {
-                shell.update(cx, |shell, cx| shell.grants_restored(&runtime, outcome, cx));
-            }
-        })
-        .detach();
+        let restoring = runtime.restore_grants();
+        spawn_tracked_with(
+            jobs,
+            self.messages.clone(),
+            Some(copy::JOB_RESTORING_ACCESS),
+            JobTracking::finished(),
+            restoring,
+            cx,
+            move |shell, outcome, cx| shell.grants_restored(&runtime, outcome, cx),
+        );
     }
 
     fn grants_restored(
@@ -1995,30 +1997,41 @@ impl AppShell {
         self.repository_runtime.as_ref().and_then(RepositoryRuntime::remote).cloned()
     }
 
+    fn spawn_remote_job<T: 'static>(
+        &self,
+        label: &'static str,
+        failure: &'static str,
+        work: impl Future<Output = Result<T, Error>> + 'static,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        let messages = self.messages.clone();
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            match track(&jobs, &messages, label, work, cx).await {
+                Ok(value) => {
+                    if let Some(shell) = this.upgrade() {
+                        shell.update(cx, |shell, cx| apply(shell, value, cx));
+                    }
+                }
+                Err(error) => deliver_from_task(&messages, failure, Some(error.to_string()), cx),
+            }
+        })
+        .detach();
+    }
+
     fn load_hosts(&mut self, cx: &mut Context<Self>) {
         let Some(remote) = self.remote_runtime() else {
             return;
         };
         let listing = remote.ssh_config_hosts();
-        let messages = self.messages.clone();
-        let jobs = self.dashboard.read(cx).jobs().clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LISTING_HOSTS, listing, cx).await;
-            match outcome {
-                Ok(listed) => {
-                    if let Some(shell) = this.upgrade() {
-                        shell.update(cx, |shell, cx| shell.hosts_listed(listed.hosts, cx));
-                    }
-                }
-                Err(error) => deliver_from_task(
-                    &messages,
-                    copy::REMOTE_HOSTS_FAILED,
-                    Some(error.to_string()),
-                    cx,
-                ),
-            }
-        })
-        .detach();
+        self.spawn_remote_job(
+            copy::JOB_LISTING_HOSTS,
+            copy::REMOTE_HOSTS_FAILED,
+            listing,
+            cx,
+            |shell, listed, cx| shell.hosts_listed(listed.hosts, cx),
+        );
     }
 
     fn hosts_listed(&mut self, hosts: Vec<SshConfigHost>, cx: &mut Context<Self>) {
@@ -2075,25 +2088,13 @@ impl AppShell {
                 return;
             }
         };
-        let messages = self.messages.clone();
-        let jobs = self.dashboard.read(cx).jobs().clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            match track(&jobs, &messages, copy::JOB_LISTING_DIRECTORY, listing, cx).await {
-                Ok(listed) => {
-                    if let Some(shell) = this.upgrade() {
-                        shell
-                            .update(cx, |shell, cx| shell.directory_listed(generation, listed, cx));
-                    }
-                }
-                Err(error) => deliver_from_task(
-                    &messages,
-                    copy::REMOTE_DIRECTORY_FAILED,
-                    Some(error.to_string()),
-                    cx,
-                ),
-            }
-        })
-        .detach();
+        self.spawn_remote_job(
+            copy::JOB_LISTING_DIRECTORY,
+            copy::REMOTE_DIRECTORY_FAILED,
+            listing,
+            cx,
+            move |shell, listed, cx| shell.directory_listed(generation, listed, cx),
+        );
     }
 
     fn directory_listed(
@@ -2143,29 +2144,18 @@ impl AppShell {
             }
         };
         let resolving = remote.effective_ssh_user(target.clone());
-        let messages = self.messages.clone();
-        let jobs = self.dashboard.read(cx).jobs().clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            match track(&jobs, &messages, copy::JOB_RESOLVING_SSH_USER, resolving, cx).await {
-                Ok(user) => {
-                    if let Some(shell) = this.upgrade() {
-                        shell.update(cx, |shell, cx| {
-                            if let Some(form) = shell.source_dialog.as_mut() {
-                                form.resolved_user(&target, user);
-                            }
-                            cx.notify();
-                        });
-                    }
+        self.spawn_remote_job(
+            copy::JOB_RESOLVING_SSH_USER,
+            copy::REMOTE_USER_FAILED,
+            resolving,
+            cx,
+            move |shell, user, cx| {
+                if let Some(form) = shell.source_dialog.as_mut() {
+                    form.resolved_user(&target, user);
                 }
-                Err(error) => deliver_from_task(
-                    &messages,
-                    copy::REMOTE_USER_FAILED,
-                    Some(error.to_string()),
-                    cx,
-                ),
-            }
-        })
-        .detach();
+                cx.notify();
+            },
+        );
     }
 
     fn source_enter(&mut self, cx: &mut Context<Self>) {
@@ -2927,10 +2917,6 @@ impl AppShell {
 
     pub fn repository_view(&self) -> Option<&Entity<RepositoryView>> {
         self.tabs.active().and_then(OpenRepository::view)
-    }
-
-    pub fn footer(&self) -> &Entity<StatusFooter> {
-        &self.footer
     }
 }
 

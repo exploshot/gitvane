@@ -11,7 +11,6 @@ use shared_types::{
 };
 
 const SNAPSHOT: &str = "snapshot";
-const NOW_SECONDS: i64 = 1_700_000_000 + 7_200;
 
 fn sha(index: usize) -> String {
     format!("{:x}{:039}", index + 1, 0)
@@ -80,7 +79,7 @@ fn summary(path: &str, status: DiffFileStatus) -> DiffFileSummary {
 
 fn header(model: &GraphModel, index: usize) -> CommitHeader {
     let (node, _) = model.detail(&sha(index)).unwrap();
-    CommitHeader::new(node, NOW_SECONDS)
+    CommitHeader::new(node)
 }
 
 #[test]

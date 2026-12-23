@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
@@ -8,6 +9,7 @@ use gpui::{
 };
 
 use super::{RepositoryState, RepositoryView};
+use crate::model::times::epoch_seconds;
 use crate::model::{DetailModel, SplitLayout};
 use crate::molecules::IssueClick;
 use crate::organisms::{CommitDetail, DetailActions, DetailIntent, commit_detail, inspector_panel};
@@ -72,6 +74,7 @@ impl Render for HistoryDetail {
                     prefixes: &props.issue_prefixes,
                     provider_path: props.issue_provider_path.as_deref(),
                 },
+                now: epoch_seconds(SystemTime::now()),
             },
             &actions,
         )

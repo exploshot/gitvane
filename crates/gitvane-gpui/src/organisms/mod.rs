@@ -171,7 +171,7 @@ pub(crate) use flow_side_panel::flow_decision_button;
 pub use flow_side_panel::flow_side_panel;
 pub use flow_workspace::flow_workspace;
 pub use forge_repositories::{ForgeHandler, ForgeRowMode, forge_repositories};
-pub use gitvane_account::gitvane_account_row;
+pub use gitvane_account::{GitVaneSignInModal, gitvane_account_row, gitvane_sign_in_modal};
 pub use graph_insights::{BinPick, GraphInsightsProps, InsightsClear, graph_insights};
 pub use history_purge::{PurgeHandler, history_purge_panel};
 pub use icon_rail::icon_rail;

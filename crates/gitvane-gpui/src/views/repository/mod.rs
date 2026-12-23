@@ -124,7 +124,6 @@ use crate::organisms::{
     repository_loading_body, repository_recovery, repository_toolbar_actions, revert_hunk_action,
     source_editor, stash_page, step_hunk, working_tree,
 };
-use crate::pull_requests::now_seconds;
 use crate::runtime::{
     DeferredListings, RepositoryRuntime, RuntimeFuture, SavedGraphView, StatusRequest,
     WatchBaseline, both_started,
@@ -2768,18 +2767,9 @@ impl RepositoryView {
             return;
         };
         let parents = node.parents.clone();
-        let now = match now_seconds() {
-            Ok(now) => now,
-            Err(error) => {
-                self.detail_mut().mark_clock_failed();
-                self.settle_commit_diff(DiffModel::fail);
-                push_note(&self.messages, copy::DETAIL_LOAD_FAILED, Some(error.to_string()), cx);
-                return;
-            }
-        };
         let header = CommitHeader {
             picture: self.graph.picture_of(&node.author.email),
-            ..CommitHeader::new(node, now)
+            ..CommitHeader::new(node)
         };
         let generation = self.detail_mut().begin(header);
         self.detail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));

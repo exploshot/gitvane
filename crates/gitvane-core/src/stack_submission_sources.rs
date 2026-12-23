@@ -93,10 +93,15 @@ pub async fn persist_observed_sources(
     }
     let expected = stored.clone();
     for (saved, observed) in stored.stack.nodes.iter_mut().zip(&enriched.nodes) {
-        if let (Some(saved_binding), Some(observed_binding)) =
-            (&mut saved.provider_binding, &observed.provider_binding)
-        {
-            saved_binding.source_repository_id = observed_binding.source_repository_id.clone();
+        match (&mut saved.provider_binding, &observed.provider_binding) {
+            (Some(saved_binding), Some(observed_binding)) => {
+                saved_binding.source_repository_id = observed_binding.source_repository_id.clone();
+            }
+            (None, Some(found)) => {
+                saved.provider_binding =
+                    Some(crate::stack_convert::provider_binding_to_stored(found)?);
+            }
+            (_, None) => {}
         }
     }
     stored.stack.updated_at_unix_ms = updated_at_unix_ms;

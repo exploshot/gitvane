@@ -215,7 +215,7 @@ pub use pull_request_centre::{
     PullRequestCentreHandlers, browser_groups, pull_request_centre, pull_request_list,
 };
 pub use pull_request_detail::{
-    OutboxConflicts, PullRequestDetail, detail_frame, pull_request_detail,
+    DetailPlacement, OutboxConflicts, PullRequestDetail, detail_frame, pull_request_detail,
     pull_request_detail_empty, pull_request_detail_pane,
 };
 pub use pull_request_header::{

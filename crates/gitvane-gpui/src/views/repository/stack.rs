@@ -21,7 +21,8 @@ use crate::model::{
 };
 use crate::molecules::{IssueHover, hovercard_host, keyed_hover, pull_request_hovercard};
 use crate::organisms::{
-    IntentAction, StackCards, StackFormView, StackHandler, StackSide, StackTree, stack_panel,
+    DetailPlacement, IntentAction, StackCards, StackFormView, StackHandler, StackSide, StackTree,
+    stack_panel,
 };
 use crate::runtime::{credential_warning_sink, drain_warnings};
 use crate::theme;
@@ -632,7 +633,8 @@ impl RepositoryView {
     fn focused_pull_request_detail(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let focused = self.stack.focused_pull_request_number(self.stack_pull_requests())?;
         let selected = self.repository_pull_requests.selected_row()?;
-        (selected.number == focused).then(|| self.pull_request_detail_body(cx))
+        (selected.number == focused)
+            .then(|| self.pull_request_detail_body(DetailPlacement::Inline, cx))
     }
 
     fn select_focused_stack_pull_request(&mut self, cx: &mut Context<Self>) {

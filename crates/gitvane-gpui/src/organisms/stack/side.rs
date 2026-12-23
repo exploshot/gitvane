@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, SharedString, div, px};
+use gpui::{AnyElement, Div, FontWeight, SharedString, div};
 use gpui_component::scroll::Scrollable;
 
 use super::StackHandler;
@@ -42,8 +42,8 @@ fn inspector_header(inspector: &StackInspector, pull_request: Option<AnyElement>
                 })),
         )
         .child(match pull_request {
-            Some(detail) => div().h(px(theme::STACK_PULL_REQUEST_DETAIL_HEIGHT_PX)).child(detail),
-            None => div().child(muted_text(inspector.pull_request.clone())),
+            Some(detail) => detail,
+            None => muted_text(inspector.pull_request.clone()).into_any_element(),
         })
 }
 

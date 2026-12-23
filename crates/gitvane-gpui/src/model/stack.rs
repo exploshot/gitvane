@@ -1860,7 +1860,9 @@ fn submission_actions(submission: &StackSubmissionPreview) -> Vec<String> {
         .planned_actions
         .iter()
         .filter(|action| match action {
-            StackSubmissionAction::LeasePush { .. } => false,
+            StackSubmissionAction::LeasePush { layer, .. } => {
+                submission_in_scope(submission, &layer.branch_name)
+            }
             StackSubmissionAction::CreateNativeStack { projected_chain, .. } => {
                 let branches = &projected_chain.bottom_to_top_branches;
                 !branches.is_empty()

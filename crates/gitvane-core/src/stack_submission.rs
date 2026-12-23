@@ -8,6 +8,7 @@ use providers::contract::dto::{
     ChangeRequest, ChangeRequestState, StackPullRequestState, WriteOutcome,
 };
 use providers::contract::identity::{RemoteRepositoryId, RepositoryIdentity, RepositoryLocator};
+use providers::transport::pagination::PageCursor;
 use shared_errors::{DispatchPhase, Error, StackRejection};
 use shared_types::provider::ProviderRequestState;
 use shared_types::{
@@ -31,6 +32,8 @@ pub const STACK_NOT_FOUND: &str = "stack is not present in the local store; stac
      storage-engine migration (S5) were not carried over";
 const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the local store";
 const REPOSITORY_NOT_CACHED: &str = "bound provider repository is not cached";
+const OPEN_REQUEST_PAGE_LIMIT: &str = "the repository has too many open change requests to match";
+const MAX_OPEN_REQUEST_PAGES: usize = 100;
 const PREFERRED_REMOTE: &str = "origin";
 const CLOCK_OPERATION: &str = "stack_submission_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
@@ -361,6 +364,71 @@ pub async fn submission_observed_and_enriched_stack(
     Ok((enriched, observed))
 }
 
+pub(crate) async fn open_requests(
+    bound: &BoundRepository,
+) -> shared_errors::Result<Vec<ChangeRequest>> {
+    let mut requests = Vec::new();
+    let mut cursor = PageCursor::First;
+    for _ in 0..MAX_OPEN_REQUEST_PAGES {
+        let page = bound.connection.adapter().requests(&bound.identity, cursor).await?;
+        let next = page.cursor();
+        requests.extend(page.items);
+        match next {
+            Some(next) => cursor = next,
+            None => return Ok(requests),
+        }
+    }
+    Err(Error::Validation { reason: OPEN_REQUEST_PAGE_LIMIT.to_owned() })
+}
+
+pub(crate) fn is_open_request_of(
+    request: &ChangeRequest,
+    bound: &BoundRepository,
+    branch_name: &str,
+) -> bool {
+    request.source.ref_name == branch_name
+        && request.source.repository_id.as_ref() == Some(bound.identity.remote_id())
+        && request.state == ChangeRequestState::Open
+        && request.number > 0
+}
+
+async fn bind_open_requests(
+    stack: &Stack,
+    repositories: &BoundRepositories,
+    creation: Option<&git_engine::SubmissionCreateTarget>,
+) -> shared_errors::Result<Stack> {
+    let mut linked = stack.clone();
+    let Some(target) = creation else { return Ok(linked) };
+    if linked.nodes.iter().all(|node| node.provider_binding.is_some()) {
+        return Ok(linked);
+    }
+    let bound = repositories
+        .get(&(target.account_id.clone(), target.repository.clone()))
+        .ok_or_else(|| {
+            rejected(StackRejection::StackSubmissionProviderAccountUnavailable {
+                account_id: target.account_id.clone(),
+            })
+        })?;
+    let requests = open_requests(bound).await?;
+    for node in linked.nodes.iter_mut().filter(|node| node.provider_binding.is_none()) {
+        let mut matching =
+            requests.iter().filter(|request| is_open_request_of(request, bound, &node.branch_name));
+        let Some(request) = matching.next() else { continue };
+        if matching.next().is_some() {
+            return Err(rejected(StackRejection::StackSubmissionAmbiguousChangeRequest {
+                branch_name: node.branch_name.clone(),
+            }));
+        }
+        node.provider_binding = Some(created_change_request_binding(
+            &target.repository,
+            &target.account_id,
+            &request.target.ref_name,
+            request.clone(),
+        ));
+    }
+    Ok(linked)
+}
+
 pub fn preview_stack_submission_impl(
     store: &Arc<store::SqlStore>,
     provider: &dyn SubmissionProvider,
@@ -377,6 +445,8 @@ pub fn preview_stack_submission_impl(
     repository_identity(&stack, &requested_identity, PREVIEW_COMMAND)?;
     let repo_path = request.repo_path;
     let remote = submission_push_remote(&repo_path, &stack, &repositories)?;
+    let creation = creation_target(provider);
+    let stack = block_on(bind_open_requests(&stack, &repositories, creation.as_ref()))?;
     let (stack, observed) =
         block_on(submission_observed_and_enriched_stack(&stack, &repositories))?;
     let repository =
@@ -395,8 +465,7 @@ pub fn preview_stack_submission_impl(
         provider.report_credential_warning(warning);
     }
     let tips = settlement.result?;
-    let creation = creation_target(provider);
-    git_engine::plan_stack_subtree_submission_for_creation(
+    let preview = git_engine::plan_stack_subtree_submission_for_creation(
         &validated,
         &projection,
         &sync,
@@ -404,7 +473,9 @@ pub fn preview_stack_submission_impl(
         &tips,
         request.root_branch.as_deref(),
         creation.as_ref(),
-    )
+    )?;
+    git_engine::refuse_pushes_over_unseen_commits(&repo_path, &preview.planned_actions)?;
+    Ok(preview)
 }
 
 fn action_step(action: &StackSubmissionAction, remote_name: &str) -> StackStepAction {
@@ -967,12 +1038,13 @@ pub fn confirm_stack_submission_impl(
     let expected_remote = submission_push_remote(&repo_path, &stack, &repositories)?;
     let repository =
         git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+    let creation = creation_target(provider.as_ref());
+    let bound = block_on(bind_open_requests(&stack, &repositories, creation.as_ref()))?;
     let (enriched, observed) =
-        block_on(submission_observed_and_enriched_stack(&stack, &repositories))?;
+        block_on(submission_observed_and_enriched_stack(&bound, &repositories))?;
     let validated = git_engine::validate_stack(&enriched, &repository)?;
     let projection = git_engine::project_for_providers(&validated);
     let sync = git_engine::diff_against_observed(&validated, &projection, &observed)?;
-    let creation = creation_target(provider.as_ref());
     git_engine::verify_submission_preview_is_current_for_creation(
         &repo_path,
         &validated,
@@ -982,6 +1054,7 @@ pub fn confirm_stack_submission_impl(
         &expected_remote,
         creation.as_ref(),
     )?;
+    git_engine::refuse_pushes_over_unseen_commits(&repo_path, &preview.planned_actions)?;
     block_on(crate::stack_submission_sources::persist_observed_sources(
         &store,
         &stack,

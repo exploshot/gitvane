@@ -34,9 +34,10 @@ use crate::model::{
 };
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
-    OutboxConflicts, PullRequestDetail, RepositoryHeaderInputs, RepositoryPullRequestsHandler,
-    RepositoryPullRequestsView, pull_request_detail, pull_request_detail_empty,
-    pull_request_detail_pane, repository_pull_request_header, repository_pull_requests_panel,
+    DetailPlacement, OutboxConflicts, PullRequestDetail, RepositoryHeaderInputs,
+    RepositoryPullRequestsHandler, RepositoryPullRequestsView, pull_request_detail,
+    pull_request_detail_empty, pull_request_detail_pane, repository_pull_request_header,
+    repository_pull_requests_panel,
 };
 use crate::pull_requests::now_seconds;
 use crate::pull_requests::{OfflineSet, ProviderRequestMode};
@@ -1328,11 +1329,15 @@ impl RepositoryView {
     pub(super) fn pull_request_detail_surface(&self, cx: &mut Context<Self>) -> Div {
         pull_request_detail_pane(
             self.pull_request_detail.width(),
-            self.pull_request_detail_body(cx),
+            self.pull_request_detail_body(DetailPlacement::Pane, cx),
         )
     }
 
-    pub(super) fn pull_request_detail_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn pull_request_detail_body(
+        &self,
+        placement: DetailPlacement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let entity = cx.entity();
         let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
             Rc::new(move |operation, cx| {
@@ -1345,6 +1350,7 @@ impl RepositoryView {
         match model.selected_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
+                    placement,
                     row,
                     ci: model.ci(),
                     preview: preview.as_ref(),

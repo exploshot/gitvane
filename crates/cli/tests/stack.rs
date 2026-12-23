@@ -1353,6 +1353,85 @@ fn adopted_remote_stack_branches_link_to_their_pull_requests() {
     assert!(warnings.is_empty());
 }
 
+fn submission_preview_error(
+    replies: Vec<providers::transport::TransportResult>,
+    stacked: &StackedFixture,
+) -> (Error, Vec<String>) {
+    stacked.fixture.repo.remote("origin", "https://github.com/group/project.git").unwrap();
+    let transport = SubmissionTransport::new(replies);
+    let (store, provider, canonical, runtime) =
+        bind_provider_fixture(stacked, Arc::clone(&transport));
+    let _runtime_guard = runtime.enter();
+    let error = gitvane_core::stack_submission::preview_stack_submission_impl(
+        &store,
+        &provider,
+        &gitvane_core::stack_submission_session::SingleSourceCredentials(Arc::new(
+            NoSubmissionCredentials,
+        )),
+        &canonical,
+        shared_types::StackSubmissionPreviewRequest {
+            repo_path: stacked.fixture.path.to_str().unwrap().to_owned(),
+            stack_id: shared_types::StackId::new(stacked.stack_id.clone()),
+            root_branch: None,
+        },
+    )
+    .unwrap_err();
+    let paths = transport
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| request.url().path().to_owned())
+        .collect();
+    (error, paths)
+}
+
+#[test]
+fn submission_preview_links_an_unbound_branch_to_its_open_pull_request() {
+    let stacked = stacked_fixture();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let list = submission_list_response(
+        &stacked.node_branch,
+        &stacked.trunk_branch,
+        tip,
+        BIND_OPEN_PR_NUMBER,
+    );
+    let moved = submission_response("renamed", &stacked.trunk_branch, tip, BIND_OPEN_PR_NUMBER);
+    let (error, paths) =
+        submission_preview_error(vec![submission_repository_response(), list, moved], &stacked);
+    assert!(
+        matches!(
+            error,
+            Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } }
+        ),
+        "{error:?}"
+    );
+    assert!(paths.last().unwrap().ends_with(&format!("/pulls/{BIND_OPEN_PR_NUMBER}")), "{paths:?}");
+}
+
+#[test]
+fn submission_preview_refuses_a_branch_with_two_open_pull_requests() {
+    let stacked = stacked_fixture();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let list = submission_stack_list_response(&[
+        (&stacked.node_branch, &stacked.trunk_branch, tip, BIND_OPEN_PR_NUMBER),
+        (&stacked.node_branch, "release", tip, BIND_SECOND_PR_NUMBER),
+    ]);
+    let (error, _) =
+        submission_preview_error(vec![submission_repository_response(), list], &stacked);
+    assert!(
+        matches!(
+            &error,
+            Error::Stack {
+                reason: StackRejection::StackSubmissionAmbiguousChangeRequest { branch_name }
+            } if *branch_name == stacked.node_branch
+        ),
+        "{error:?}"
+    );
+}
+
 #[test]
 fn bind_provider_preview_refuses_a_fork_head() {
     use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;

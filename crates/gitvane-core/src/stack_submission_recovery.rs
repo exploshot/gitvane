@@ -1,7 +1,6 @@
 use std::path::Path;
 
 use providers::contract::dto::ChangeRequestState;
-use providers::transport::pagination::PageCursor;
 use shared_errors::{Error, Result};
 use shared_types::{
     StackOperation, StackOperationKind, StackOperationState, StackStepAction, StackStepState,
@@ -17,7 +16,6 @@ const INVALID_RECOVERY_STEP: &str = "operation has no single uncertain submissio
 const INVALID_REMOTE_OBSERVATION: &str = "remote observation does not match the uncertain branch";
 const RECOVERY_CLOCK_FAILURE: &str = "stack submission recovery time could not be represented";
 const CREATE_RECOVERY_UNRESOLVED: &str = "provider pull request creation is still uncertain";
-const MAX_CREATE_RECOVERY_PAGES: usize = 100;
 
 pub fn classify_submission_tip(
     observed: &StackSubmissionRemoteTip,
@@ -232,34 +230,15 @@ pub fn recover_uncertain_submission_with_provider(
     let bound = repositories
         .get(&(account_id.clone(), repository.clone()))
         .ok_or_else(|| invalid(INVALID_RECOVERY_STEP))?;
-    let request = block_on(async {
-        let mut cursor = PageCursor::First;
-        let mut match_found = None;
-        for _ in 0..MAX_CREATE_RECOVERY_PAGES {
-            let page = bound.connection.adapter().requests(&bound.identity, cursor).await?;
-            let next = page.cursor();
-            for candidate in page.items {
-                if candidate.source.ref_name == *branch_name
-                    && candidate.source.repository_id.as_ref() == Some(bound.identity.remote_id())
-                    && candidate.target.ref_name == *target_branch
-                    && candidate.head_oid == node.tip_oid
-                    && candidate.state == ChangeRequestState::Open
-                    && candidate.number > 0
-                {
-                    if match_found.is_some() {
-                        return Err(invalid(CREATE_RECOVERY_UNRESOLVED));
-                    }
-                    match_found = Some(candidate);
-                }
-            }
-            match next {
-                Some(next) => cursor = next,
-                None => return Ok(match_found),
-            }
-        }
-        Err(invalid(CREATE_RECOVERY_UNRESOLVED))
-    })?;
-    let request = request.ok_or_else(|| invalid(CREATE_RECOVERY_UNRESOLVED))?;
+    let requests = block_on(crate::stack_submission::open_requests(bound))?;
+    let mut matching = requests.into_iter().filter(|candidate| {
+        crate::stack_submission::is_open_request_of(candidate, bound, branch_name)
+            && candidate.target.ref_name == *target_branch
+            && candidate.head_oid == node.tip_oid
+    });
+    let (Some(request), None) = (matching.next(), matching.next()) else {
+        return Err(invalid(CREATE_RECOVERY_UNRESOLVED));
+    };
     let binding = crate::stack_submission::created_change_request_binding(
         repository,
         account_id,

@@ -42,7 +42,14 @@ pub struct OutboxConflicts<'a> {
     pub on_action: &'a ActionHandler<PullRequestSnapshotOperation>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DetailPlacement {
+    Pane,
+    Inline,
+}
+
 pub struct PullRequestDetail<'a> {
+    pub placement: DetailPlacement,
     pub row: &'a PullRequestRowView,
     pub ci: Option<&'a CiInsightsBody>,
     pub preview: Option<&'a PreviewPanelView>,
@@ -373,12 +380,14 @@ fn sections(
     .collect()
 }
 
-pub fn detail_frame(header: Div, body: Div) -> Stateful<Div> {
+pub fn detail_frame(placement: DetailPlacement, header: Div, body: Div) -> Stateful<Div> {
+    let body = body.flex().flex_col().gap(px(theme::SPACE_12_PX)).p(px(theme::SPACE_16_PX));
     div()
         .id(REPO_PR_DETAIL_ID)
         .flex()
         .flex_col()
-        .size_full()
+        .w_full()
+        .when(placement == DetailPlacement::Pane, |frame| frame.h_full())
         .child(
             header
                 .flex()
@@ -389,15 +398,26 @@ pub fn detail_frame(header: Div, body: Div) -> Stateful<Div> {
                 .border_b_1()
                 .border_color(rgb(theme::palette().border)),
         )
-        .child(
-            body.flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .gap(px(theme::SPACE_12_PX))
-                .p(px(theme::SPACE_16_PX))
-                .scroll_y(REPO_PR_DETAIL_SCROLL_ID),
-        )
+        .child(match placement {
+            DetailPlacement::Pane => {
+                body.flex_1().min_h_0().scroll_y(REPO_PR_DETAIL_SCROLL_ID).into_any_element()
+            }
+            DetailPlacement::Inline => body.into_any_element(),
+        })
+}
+
+fn detail_overlay(placement: DetailPlacement, modal: AnyElement) -> AnyElement {
+    match placement {
+        DetailPlacement::Pane => modal,
+        DetailPlacement::Inline => div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .h(px(theme::STACK_PULL_REQUEST_DETAIL_HEIGHT_PX))
+            .child(modal)
+            .into_any_element(),
+    }
 }
 
 pub fn pull_request_detail(
@@ -406,6 +426,7 @@ pub fn pull_request_detail(
 ) -> AnyElement {
     let row = detail.row;
     detail_frame(
+        detail.placement,
         div().child(pull_request_summary(row)).child(pull_request_action_bar(
             row,
             &detail.bar,
@@ -431,10 +452,15 @@ pub fn pull_request_detail(
                 detail.comparison.map(|comparison| preview_comparison_panel(comparison, on_action)),
             ),
     )
-    .children(detail.confirmation.as_ref().map(|text| action_confirmation(text, on_action)))
     .children(
-        detail.bar.verdict.verdict().map(|verdict| verdict_dialog(&detail.bar, verdict, on_action)),
+        detail
+            .confirmation
+            .as_ref()
+            .map(|text| detail_overlay(detail.placement, action_confirmation(text, on_action))),
     )
+    .children(detail.bar.verdict.verdict().map(|verdict| {
+        detail_overlay(detail.placement, verdict_dialog(&detail.bar, verdict, on_action))
+    }))
     .into_any_element()
 }
 

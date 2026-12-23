@@ -535,6 +535,8 @@ ipc_refusal!(IpcStackRefusal, StackRejection {
     StackSubmissionProviderAccountUnavailable { .. },
     StackSubmissionUnboundChangeRequest { .. },
     StackSubmissionBaseUnavailable { .. },
+    StackSubmissionRemoteAhead { .. },
+    StackSubmissionAmbiguousChangeRequest { .. },
 });
 
 ipc_refusal!(IpcSavedPrViewRefusal, SavedPrViewRejection {

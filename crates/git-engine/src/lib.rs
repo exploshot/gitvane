@@ -354,7 +354,7 @@ pub use revision::{
 pub use signing::{get_signing_settings, set_global_signing_value};
 pub use stack_push::{
     SubmissionLeasePushOutcome, decide_submission_lease, lease_push_submission_layer,
-    observe_remote_branch_tips,
+    observe_remote_branch_tips, refuse_pushes_over_unseen_commits,
 };
 pub use stack_submission::{
     SubmissionCreateTarget, plan_stack_subtree_submission_for_creation,

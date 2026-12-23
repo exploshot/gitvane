@@ -26,7 +26,7 @@ use crate::model::{
 };
 use crate::molecules::{copy_button, identified_branch_chip, radio_row};
 use crate::organisms::multiplan_edit::{WaitLinks, card_editor, step_editor};
-use crate::organisms::{detail_frame, pull_request_detail_empty};
+use crate::organisms::{DetailPlacement, detail_frame, pull_request_detail_empty};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -405,5 +405,5 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
             &panel.unblocks,
             on_pick,
         ));
-    detail_frame(div().child(toolbar), body).into_any_element()
+    detail_frame(DetailPlacement::Pane, div().child(toolbar), body).into_any_element()
 }

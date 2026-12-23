@@ -68,13 +68,13 @@ use crate::molecules::{
 };
 use crate::organisms::{
     BlameTools, CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction,
-    ComposerBuilder, DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction,
-    LayoutAction, NodeCanvas, PendingEdit, PullRequestDetail, RepositoryPullRequestsHandler,
-    RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl, ReviewSide,
-    ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
-    discard_confirmation, node_canvas, pull_request_detail, pull_request_detail_loading,
-    revert_hunk_action, review_preview_dock, review_submit_dialog, review_workspace, scrim_modal,
-    stack_modal, step_hunk,
+    ComposerBuilder, DependencyLens, DetailPlacement, DiffViewer, FocusAction, HunkAction,
+    HunkStepAction, LayoutAction, NodeCanvas, PendingEdit, PullRequestDetail,
+    RepositoryPullRequestsHandler, RerunUi, ReviewAction, ReviewGutters, ReviewHandler,
+    ReviewMarkControl, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
+    check_log_modal, diff_viewer, discard_confirmation, node_canvas, pull_request_detail,
+    pull_request_detail_loading, revert_hunk_action, review_preview_dock, review_submit_dialog,
+    review_workspace, scrim_modal, stack_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
@@ -4080,6 +4080,7 @@ impl Render for ReviewView {
         let overview = match self.model.pull_request_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
+                    placement: DetailPlacement::Pane,
                     confirmation: self.bar.confirmation(row),
                     row,
                     ci: None,

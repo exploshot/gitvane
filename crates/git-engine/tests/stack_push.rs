@@ -20,7 +20,7 @@ use std::{
 use common::{bare_remote::BareRemoteFixture, test_signature};
 use git_engine::{
     CredentialRequest, CredentialSource, GitCredential, SubmissionLeasePushOutcome,
-    lease_push_submission_layer, observe_remote_branch_tips,
+    lease_push_submission_layer, observe_remote_branch_tips, refuse_pushes_over_unseen_commits,
 };
 use git2::{Oid, Repository};
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -37,7 +37,7 @@ use openssl::{
     },
 };
 use shared_errors::{DispatchPhase, Error, Result, StackRejection};
-use shared_types::{StackSubmissionLayer, StackSubmissionRemoteTip};
+use shared_types::{StackSubmissionAction, StackSubmissionLayer, StackSubmissionRemoteTip};
 
 const ORIGIN: &str = "origin";
 const MAIN_REF: &str = "refs/heads/main";
@@ -55,6 +55,9 @@ const UNCHANGED_FIXTURE: &str = "stack-push-unchanged";
 const ADVANCED_FIXTURE: &str = "stack-push-advanced";
 const VALIDATION_FIXTURE: &str = "stack-push-validation";
 const CREATE_ONLY_FIXTURE: &str = "stack-push-create-only";
+const BEHIND_FIXTURE: &str = "stack-push-behind";
+const DIVERGED_FIXTURE: &str = "stack-push-diverged";
+const INCLUDED_FIXTURE: &str = "stack-push-included";
 const RESUME_FIXTURE: &str = "stack-push-resume";
 const INVALID_BRANCH_NAME: &str = "bad..name";
 const LOCAL_PRS_FIXTURE: &str = "stack-push-local-prs";
@@ -780,4 +783,81 @@ fn local_tip_drift_reports_the_expected_and_observed_tips() {
                 if branch_name == BRANCH_A && *expected_oid == original.to_string() && *observed_oid == moved.to_string())
     ));
     assert!(fixture.remote.find_reference(&branch_ref(BRANCH_A)).is_err());
+}
+
+fn fetch_branch(fixture: &BareRemoteFixture, branch: &str) {
+    fixture
+        .local
+        .find_remote(ORIGIN)
+        .unwrap()
+        .fetch(&[branch_ref(branch).as_str()], None, None)
+        .unwrap();
+}
+
+fn assert_remote_ahead(error: &Error, remote_oid: Oid) {
+    assert!(
+        matches!(
+            error,
+            Error::Stack {
+                reason: StackRejection::StackSubmissionRemoteAhead { branch_name, remote_oid: named }
+            } if branch_name == BRANCH_A && *named == remote_oid.to_string()
+        ),
+        "{error:?}"
+    );
+}
+
+fn assert_push_over_newer_commits_is_refused(fixture: &BareRemoteFixture, local: Oid, newer: Oid) {
+    for fetched in [false, true] {
+        if fetched {
+            fetch_branch(fixture, BRANCH_A);
+        }
+        assert_eq!(fixture.local.find_commit(newer).is_ok(), fetched);
+        let planned = [StackSubmissionAction::LeasePush {
+            layer: layer(BRANCH_A, local),
+            lease_fence: at(newer),
+        }];
+        assert_remote_ahead(
+            &refuse_pushes_over_unseen_commits(repo_path(fixture), &planned).unwrap_err(),
+            newer,
+        );
+        match push(fixture, BRANCH_A, local, at(newer)).unwrap_err() {
+            Error::Dispatch { phase: DispatchPhase::PreSend, source } => {
+                assert_remote_ahead(&source, newer);
+            }
+            other => panic!("expected a refusal before sending, got {other:?}"),
+        }
+        assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), newer);
+    }
+}
+
+#[test]
+fn a_branch_behind_the_remote_is_never_pushed_over_the_newer_commits() {
+    let fixture = BareRemoteFixture::new(BEHIND_FIXTURE);
+    let published = publish(&fixture, &[BRANCH_A])[0];
+    let newer = advance_from_other_clone(&fixture, BRANCH_A);
+    assert_push_over_newer_commits_is_refused(&fixture, published, newer);
+}
+
+#[test]
+fn a_diverged_branch_is_never_pushed_over_the_newer_commits() {
+    let fixture = BareRemoteFixture::new(DIVERGED_FIXTURE);
+    publish(&fixture, &[BRANCH_A]);
+    let newer = advance_from_other_clone(&fixture, BRANCH_A);
+    let restacked = restack(&fixture, BRANCH_A);
+    assert_push_over_newer_commits_is_refused(&fixture, restacked, newer);
+}
+
+#[test]
+fn a_branch_that_took_the_newer_commits_can_be_restacked_and_pushed() {
+    let fixture = BareRemoteFixture::new(INCLUDED_FIXTURE);
+    publish(&fixture, &[BRANCH_A]);
+    let newer = advance_from_other_clone(&fixture, BRANCH_A);
+    fetch_branch(&fixture, BRANCH_A);
+    fixture.local.reference(&branch_ref(BRANCH_A), newer, true, REF_LOG_MESSAGE).unwrap();
+    let restacked = restack(&fixture, BRANCH_A);
+    assert_eq!(
+        push(&fixture, BRANCH_A, restacked, at(newer)).unwrap(),
+        SubmissionLeasePushOutcome::Pushed
+    );
+    assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), restacked);
 }

@@ -28,7 +28,7 @@ jobs:
   approved-commit:
     name: Approved commit
     if: inputs.commit != ''
-    runs-on: [arc-next-git-gui]
+    runs-on: [arc-gitvane]
     timeout-minutes: 5
     permissions:
       contents: read
@@ -46,7 +46,7 @@ jobs:
     name: Dagger verification shard (${{ matrix.shard }})
     needs: [approved-commit]
     if: ${{ !failure() && !cancelled() }}
-    runs-on: [arc-next-git-gui]
+    runs-on: [arc-gitvane]
     environment: ci
     env:
       DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
@@ -111,7 +111,7 @@ jobs:
 
   verify:
     name: Dagger verification
-    runs-on: [arc-next-git-gui]
+    runs-on: [arc-gitvane]
     needs: [verify-shard]
     if: ${{ always() }}
     timeout-minutes: 5

@@ -47,7 +47,7 @@ jobs:
           - arch: aarch64-linux
             output: aarch64_pins
             platform: linux/arm64
-    runs-on: [arc-next-git-gui]
+    runs-on: [arc-gitvane]
     timeout-minutes: 30
     outputs:
       x86_64_pins: ${{ steps.registry.outputs.x86_64_pins }}
@@ -127,7 +127,7 @@ jobs:
   publish:
     needs: guest-image
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    runs-on: [arc-next-git-gui]
+    runs-on: [arc-gitvane]
     timeout-minutes: 30
     outputs:
       pins: ${{ steps.release.outputs.pins }}

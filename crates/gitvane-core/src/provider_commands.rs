@@ -1193,35 +1193,9 @@ pub async fn get_provider_review_status_impl(
     repository: ProviderRepository,
     number: u64,
 ) -> Result<ProviderReviewStatus, Error> {
-    review_status_of(source, repository, number, ChecksOf::Source).await
-}
-
-pub async fn get_provider_target_status_impl(
-    source: &impl ProviderCommandSource,
-    repository: ProviderRepository,
-    number: u64,
-) -> Result<ProviderReviewStatus, Error> {
-    review_status_of(source, repository, number, ChecksOf::Target).await
-}
-
-#[derive(Clone, Copy)]
-enum ChecksOf {
-    Source,
-    Target,
-}
-
-async fn review_status_of(
-    source: &impl ProviderCommandSource,
-    repository: ProviderRepository,
-    number: u64,
-    checks_of: ChecksOf,
-) -> Result<ProviderReviewStatus, Error> {
     let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
-    let mut request = connection.request(&repository, number).await?;
+    let request = connection.request(&repository, number).await?;
     ensure_review_request_number(&request, number)?;
-    if matches!(checks_of, ChecksOf::Target) {
-        request.from_fork = false;
-    }
     Ok(review_status(connection.as_ref(), &repository, &request, number).await)
 }
 

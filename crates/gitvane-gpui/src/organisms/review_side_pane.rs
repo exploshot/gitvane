@@ -76,6 +76,7 @@ pub struct ReviewSide<'a> {
     pub pending_busy: bool,
     pub pending_stale: bool,
     pub checks: &'a [ReviewCheck],
+    pub checks_empty: &'static str,
     pub check_runs: &'a [CheckRun],
     pub now_seconds: i64,
     pub ci: Option<&'a CiInsightsBody>,
@@ -501,7 +502,7 @@ fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
         return body
             .child(icon_empty_state(
                 IconName::CircleDot,
-                copy::REVIEW_CHECKS_EMPTY,
+                props.checks_empty,
                 REVIEW_CHECKS_EMPTY_SELECTOR,
             ))
             .children(trends);

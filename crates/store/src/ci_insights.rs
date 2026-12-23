@@ -14,6 +14,7 @@ use crate::schema::CI_INSIGHTS_CACHE_TABLE;
 const CACHE_ENCODING_VERSION: u8 = 1;
 const CACHE_RECORD_MAX_BYTES: usize = 512 * 1024;
 const CACHE_KEY_SEPARATOR: u8 = 0;
+const RECEIVING_REPOSITORY_SCOPE: &[u8] = b"receiving-repository";
 const INVALID_CACHE_SCOPE: &str = "CI cache repository or branch is invalid";
 const INVALID_CACHE_RECORD: &str = "CI cache record is invalid";
 
@@ -26,6 +27,8 @@ fn key(repository_id: &str, branch: &str, number: u64) -> Result<Vec<u8>> {
         return Err(Error::Validation { reason: INVALID_CACHE_SCOPE.to_owned() });
     }
     let mut digest = Sha256::new();
+    digest.update(RECEIVING_REPOSITORY_SCOPE);
+    digest.update([CACHE_KEY_SEPARATOR]);
     digest.update(repository_id.as_bytes());
     digest.update([CACHE_KEY_SEPARATOR]);
     digest.update(branch.as_bytes());

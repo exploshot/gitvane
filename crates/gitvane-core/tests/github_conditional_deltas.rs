@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex};
 
+use gitvane_core::ci_insights::head_attempts;
 use gitvane_core::provider_adapter::Adapter;
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::dto::{BranchAnchor, ChangeRequest, ChangeRequestState};
@@ -74,6 +75,17 @@ impl RoutedTransport {
                 "default_branch": "main",
                 "permissions": {"pull": true, "push": false, "admin": false},
                 "html_url": "https://github.com/group/project"})
+        } else if path == "/repos/outsider/project" {
+            json!({"id": 99, "full_name": "outsider/project", "fork": true,
+                "default_branch": "main",
+                "permissions": {"pull": true, "push": false, "admin": false},
+                "html_url": "https://github.com/outsider/project"})
+        } else if path.ends_with("/check-runs") {
+            json!({"total_count": 0, "check_runs": []})
+        } else if path.ends_with("/statuses") {
+            let state = if path.starts_with("/repositories/42/") { "failure" } else { "success" };
+            json!([{"id": 1, "context": "build", "state": state, "target_url": null,
+                "created_at": TIMESTAMP, "updated_at": TIMESTAMP}])
         } else {
             json!([])
         };
@@ -189,4 +201,34 @@ async fn github_checks_not_modified_report_the_date_header_as_server_time() {
         fetched,
         ConditionalFetch::NotModified { server_at: Some(SERVER_DATE_SECONDS) }
     ));
+}
+
+#[tokio::test]
+async fn checks_of_a_fork_pull_request_come_from_the_receiving_repository() {
+    let transport = RoutedTransport::new(None);
+    let (adapter, repository) = adapter(transport.clone());
+    let mut request = change_request();
+    request.from_fork = true;
+    request.source.repository_id = Some(RemoteRepositoryId::from_number(99));
+    request.source.full_path = Some("outsider/project".to_owned());
+
+    let page = adapter.checks(&repository, &request, PageCursor::First, true).await.unwrap();
+    let ConditionalFetch::Fresh { value, .. } =
+        adapter.checks_if_changed(&repository, &request, None).await.unwrap()
+    else {
+        panic!("a first fetch must be fresh");
+    };
+    let attempts = head_attempts(&adapter, &repository, &request).await.unwrap().attempts;
+
+    let conclusions: Vec<_> = page
+        .items
+        .iter()
+        .chain(&value.statuses.items)
+        .map(|check| check.conclusion.as_deref())
+        .chain(attempts.iter().map(|attempt| attempt.conclusion.as_deref()))
+        .collect();
+    assert_eq!(conclusions, [Some("failure"); 3]);
+    let requests = transport.requests.lock().unwrap();
+    assert!(!requests.is_empty());
+    assert!(requests.iter().all(|path| !path.contains("outsider") && !path.contains("99/")));
 }

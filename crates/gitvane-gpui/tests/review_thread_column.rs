@@ -77,6 +77,7 @@ impl Render for ThreadsHost {
             pending_busy: false,
             pending_stale: false,
             checks: &[],
+            checks_empty: "",
             check_runs: &[],
             now_seconds: 0,
             ci: None,

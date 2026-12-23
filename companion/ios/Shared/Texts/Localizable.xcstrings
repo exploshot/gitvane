@@ -3979,6 +3979,17 @@
           }
         }
       }
+    },
+    "refusedOutcomeUnknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It is not known whether this was carried out. Check the pull request before you send it again."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

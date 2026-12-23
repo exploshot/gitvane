@@ -87,3 +87,14 @@ extension [CompanionReviewComment] {
         return Set(last.values)
     }
 }
+
+extension CompanionAction {
+    func isSameRequest(as other: CompanionAction) -> Bool {
+        guard
+            case .review(let repository, let number, _, .submit(let verdict, let body, _)) = self,
+            case .review(let asked, let askedNumber, _, .submit(let askedVerdict, let askedBody, _)) = other
+        else { return self == other }
+        return repository == asked && number == askedNumber && verdict == askedVerdict
+            && body == askedBody
+    }
+}

@@ -16,9 +16,15 @@ use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
+use gitvane_core::review_checkout::{DraftSubmission, submit_review_draft_for_checkout};
+use gitvane_core::review_drafts::{
+    DraftChange, DraftPlace, change_review_draft_impl, load_review_draft_impl,
+    remove_review_draft_comment_impl,
+};
 use providers::companion_iroh::{CompanionAdmission, CompanionService};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
+use providers::contract::time::SystemClock;
 use providers::gitvane_account::{
     DeviceCredential, OsGitVaneAccountStore, RelayClient, RelayOrigin,
 };
@@ -43,16 +49,18 @@ use shared_types::companion::{
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions, ProviderConnectRequest,
-    ProviderDeployment, ProviderKind, ProviderProfile, ProviderReviewComment, ProviderTokenKind,
+    ProviderDeployment, ProviderKind, ProviderProfile, ProviderRepository, ProviderReviewComment,
+    ProviderTokenKind,
 };
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotDelta, SnapshotMark,
     SnapshotResource, SnapshotUpsert,
 };
 use shared_types::recent_repositories::RecentRepositoryProfile;
+use shared_types::review_draft_ipc::{ReviewDraftDto, ReviewDraftVerdictDto};
 use store::{
-    AgentRunRecord, CommitOid, LocalDirectoryPath, ProviderRepositoryRecord, PullRequestRecord,
-    PullRequestState, RecordId, RepositoryRecord, SqlStore,
+    AgentRunRecord, CommitOid, LocalDirectoryPath, OutboxState, ProviderRepositoryRecord,
+    PullRequestRecord, PullRequestState, RecordId, RepositoryRecord, SqlStore,
 };
 use team_docs::{DeviceId, KeyVault};
 use tokio::sync::mpsc;
@@ -68,6 +76,7 @@ mod memory_keychain;
 use memory_keychain::MemoryKeychain;
 
 const REPLIES: usize = 4;
+const TOO_LONG_TO_SHOW: usize = 4001;
 const LEFT_AFTER: Duration = Duration::from_millis(20);
 const WATCH_ENDS_WITHIN: Duration = Duration::from_secs(20);
 const ONLY_SHOWN: &str = "only-shown-while-it-waits.txt";
@@ -425,7 +434,9 @@ async fn a_paired_phone_reads_its_own_rights_and_the_computers_address() {
     allow_companion(&store, &phone.to_hex(), CompanionCapability::SubmitReviews, true).unwrap();
 
     let (replies, mut queued) = mpsc::channel(REPLIES);
-    host.answer(phone, CompanionRequest::Device, replies).await.unwrap();
+    allow_companion(&store, &phone.to_hex(), CompanionCapability::WriteReviews, true).unwrap();
+    let older = CompanionRequest::Device { knows: BTreeSet::new() };
+    host.answer(phone, older, replies).await.unwrap();
     match queued.recv().await {
         Some(CompanionReply::Device { device }) => {
             assert_eq!(device.host, format!("GitVane {}", own.fingerprint()));
@@ -1277,6 +1288,12 @@ async fn a_right_to_approve_alone_does_not_send_pending_comments() {
     };
     let unallowed = sent(&reviewed, 2, &head, approve).await;
     refused(unallowed, CompanionRejection::CapabilityMissing);
+    let unseen = CompanionWrite::Submit {
+        verdict: CompanionVerdict::Approve,
+        body: String::new(),
+        revision: None,
+    };
+    refused(sent(&reviewed, 3, &head, unseen).await, CompanionRejection::CapabilityMissing);
     assert_eq!(reviewed.summary().await.writing.unwrap().draft, None);
     may_write(&reviewed, CompanionCapability::WriteReviews);
     let draft = reviewed.summary().await.writing.unwrap().draft.unwrap();
@@ -1310,4 +1327,172 @@ async fn comments_written_on_an_older_commit_are_marked_and_not_submitted() {
         revision: Some(draft.revision),
     };
     refused(sent(&reviewed, 2, &head, submit).await, CompanionRejection::DraftOutdated);
+}
+
+async fn pending_comment(reviewed: &Reviewed) -> (String, ReviewDraftDto) {
+    may_write(reviewed, CompanionCapability::WriteReviews);
+    let head = committed_head(reviewed).await;
+    let add = CompanionWrite::AddDraft {
+        anchor: CompanionAnchor { path: NOTES.to_owned(), old_side: false, line: 1, start: None },
+        body: "why?".to_owned(),
+    };
+    sent(reviewed, 1, &head, add).await.unwrap();
+    let store = &reviewed.desktop.store;
+    let repository = RecordId::parse(&reviewed.key.provider_repository_id).unwrap();
+    let held = store.find_pull_request_by_provider_repository_and_number(repository, 7).await;
+    let record = held.unwrap().unwrap().id;
+    let draft = load_review_draft_impl(store, record.as_str()).await.unwrap().unwrap();
+    (head, draft)
+}
+
+fn submit_of(verdict: CompanionVerdict, revision: Option<String>) -> CompanionWrite {
+    CompanionWrite::Submit { verdict, body: String::new(), revision }
+}
+
+#[tokio::test]
+async fn an_empty_draft_that_is_locked_takes_no_approval() {
+    let reviewed = reviewed().await;
+    let (head, draft) = pending_comment(&reviewed).await;
+    may_write(&reviewed, CompanionCapability::SubmitReviews);
+    let comment = draft.comments[0].id.clone();
+    let remove = CompanionWrite::RemoveDraft { comment, revision: draft.revision };
+    sent(&reviewed, 2, &head, remove).await.unwrap();
+    let id = RecordId::parse(&draft.id).unwrap();
+    let store = &reviewed.desktop.store;
+    store
+        .transition_review_draft_state(id, OutboxState::Queued, OutboxState::Sending, 5)
+        .await
+        .unwrap();
+
+    let approve = submit_of(CompanionVerdict::Approve, None);
+    refused(sent(&reviewed, 3, &head, approve).await, CompanionRejection::DraftLocked);
+}
+
+#[tokio::test]
+async fn a_comment_too_long_to_show_whole_is_not_submitted_from_the_phone() {
+    let reviewed = reviewed().await;
+    let (head, draft) = pending_comment(&reviewed).await;
+    let store = &reviewed.desktop.store;
+    let place = DraftPlace {
+        pull_request_id: draft.pull_request_id.clone(),
+        local_repository_id: draft.local_repository_id.clone(),
+        repo_path: String::new(),
+        base_oid: None,
+        head_oid: head.clone(),
+    };
+    let change = DraftChange::Replace {
+        id: draft.comments[0].id.clone(),
+        body: "a".repeat(TOO_LONG_TO_SHOW),
+        revision: None,
+    };
+    change_review_draft_impl(store, &SystemClock, place, change).await.unwrap();
+
+    let shown = reviewed.summary().await.writing.unwrap().draft.unwrap();
+    assert!(shown.comments[0].cut);
+    let submit = submit_of(CompanionVerdict::Comment, Some(shown.revision));
+    refused(sent(&reviewed, 2, &head, submit).await, CompanionRejection::DraftUnshown);
+}
+
+#[tokio::test]
+async fn a_draft_that_changes_after_it_was_saved_for_submission_is_not_sent() {
+    let reviewed = reviewed().await;
+    let (_, draft) = pending_comment(&reviewed).await;
+    let Desktop { store, session, .. } = &reviewed.desktop;
+    let (late, pull_request) = (Arc::clone(store), draft.pull_request_id.clone());
+    let comment = draft.comments[0].id.clone();
+    let admit = move || {
+        std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+                let held = load_review_draft_impl(&late, &pull_request).await.unwrap().unwrap();
+                let revision = &held.revision;
+                remove_review_draft_comment_impl(
+                    &late,
+                    &SystemClock,
+                    &pull_request,
+                    &comment,
+                    revision,
+                )
+                .await
+                .unwrap();
+            });
+        })
+        .join()
+        .unwrap();
+        Ok(())
+    };
+    let account = store
+        .find_provider_repository(RecordId::parse(&reviewed.key.provider_repository_id).unwrap())
+        .await
+        .unwrap()
+        .unwrap()
+        .provider_account_id;
+    let provider = ProviderService::with_dependencies(
+        Arc::clone(store),
+        Arc::clone(store),
+        Arc::new(Credentials),
+        Arc::new(Credentials),
+        Arc::new(Transports(Arc::new(GitHub {
+            store: Arc::clone(store),
+            phone: None,
+            sent: Mutex::new(Vec::new()),
+        }))),
+        SpendCaller::ManualRefresh,
+    )
+    .unwrap();
+    let submission = DraftSubmission {
+        path: reviewed.directory.path().to_path_buf(),
+        draft,
+        verdict: ReviewDraftVerdictDto::Commented,
+        body: String::new(),
+        repository: ProviderRepository {
+            connection_id: account.as_str().to_owned(),
+            remote_id: "42".to_owned(),
+            full_path: "group/project".to_owned(),
+            web_url: "https://github.com/group/project".to_owned(),
+            can_write: true,
+        },
+        number: 7,
+    };
+
+    let outcome = submit_review_draft_for_checkout(
+        session,
+        Arc::clone(store),
+        Arc::new(provider),
+        submission,
+        admit,
+    )
+    .await;
+
+    let reason = outcome.err().map(|error| error.to_string());
+    let conflict = store::REVIEW_DRAFT_REVISION_CONFLICT;
+    assert!(reason.as_ref().is_some_and(|reason| reason.contains(conflict)), "{reason:?}");
+}
+
+#[tokio::test]
+async fn an_action_left_open_by_an_earlier_run_of_the_computer_is_reported_unknown() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::WriteReviews);
+    let device = reviewed.phone.to_hex();
+    let store = &reviewed.desktop.store;
+    let left = CompanionActionRecord {
+        device: device.clone(),
+        fingerprint: reviewed.phone.fingerprint(),
+        name: "phone".to_owned(),
+        sequence: 1,
+        capability: CompanionCapability::WriteReviews,
+        approve: None,
+        target: "left open".to_owned(),
+        at_ms: 1,
+        outcome: CompanionOutcome::Started,
+    };
+    store::begin_companion_action(store, &left).unwrap();
+
+    let CompanionReply::Actions { actions } =
+        reviewed.reply(CompanionRequest::Actions).await.unwrap()
+    else {
+        panic!("no actions");
+    };
+    let held = actions.iter().find(|action| action.sequence == 1).unwrap();
+    let code = "companion_outcome_unknown".to_owned();
+    assert_eq!(held.outcome, CompanionOutcome::Failed { code });
 }

@@ -36,6 +36,7 @@ use shared_types::{
 };
 use store::AgentRunRecord;
 use team_docs::{DeviceId, encode_hex};
+use tokio::sync::OnceCell;
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use workspace_runtime::agent_history::AgentHistoryService;
@@ -207,6 +208,7 @@ pub struct CompanionHost {
     phones_changed: Notify,
     phone_revoked: AtomicBool,
     registration_failure: watch::Sender<Option<Arc<Error>>>,
+    serving_since_ms: OnceCell<i64>,
 }
 
 type PhoneList = (String, Vec<DeviceId>);
@@ -324,6 +326,7 @@ impl CompanionHost {
             phones_changed: Notify::new(),
             phone_revoked: AtomicBool::new(false),
             registration_failure: watch::Sender::new(None),
+            serving_since_ms: OnceCell::new(),
         }
     }
 
@@ -515,10 +518,11 @@ impl CompanionHost {
         let (expires, host) =
             self.take_offer(digest(secret.as_bytes()), phone, confirm).ok_or_else(refused)?;
         deliver(replies, CompanionReply::Waiting).await?;
-        let capabilities = tokio::time::timeout_at(expires, confirmed)
+        let mut capabilities = tokio::time::timeout_at(expires, confirmed)
             .await
             .map_err(|_| refused())?
             .map_err(|_| refused())?;
+        capabilities.retain(|held| CompanionCapability::UNANNOUNCED.contains(held));
         deliver(replies, CompanionReply::Paired { host, capabilities }).await
     }
 
@@ -1120,8 +1124,15 @@ impl CompanionHost {
         .await
     }
 
-    async fn device(&self, device: &DeviceId) -> Result<CompanionReply> {
-        let phone = self.require(device)?;
+    async fn device(
+        &self,
+        device: &DeviceId,
+        knows: &BTreeSet<CompanionCapability>,
+    ) -> Result<CompanionReply> {
+        let mut phone = self.require(device)?;
+        phone
+            .capabilities
+            .retain(|held| knows.contains(held) || CompanionCapability::UNANNOUNCED.contains(held));
         let (own, relay, addresses) = (self.routes)().await?;
         let relay = relay.filter(|relay| valid_relay_scheme(relay));
         let addresses = bounded_host_addresses(addresses);
@@ -1135,14 +1146,27 @@ impl CompanionHost {
         })
     }
 
+    async fn serving_since_ms(&self) -> Result<i64> {
+        self.serving_since_ms.get_or_try_init(|| async { now_ms() }).await.copied()
+    }
+
     async fn actions(&self, device: String) -> Result<Vec<CompanionActionRecord>> {
+        let since = self.serving_since_ms().await?;
         let store = self.session.store();
-        let mut actions = run_blocking(COMPANION_OPERATION, move || {
-            store::list_companion_actions(&store, Some(&device))
+        run_blocking(COMPANION_OPERATION, move || {
+            let mut actions = store::list_companion_actions(&store, Some(&device))?;
+            actions.truncate(MAX_ACTIONS_SHOWN);
+            let interrupted = actions.iter_mut().filter(|action| {
+                action.outcome == CompanionOutcome::Started && action.at_ms < since
+            });
+            for action in interrupted {
+                let code = rejected(CompanionRejection::OutcomeUnknown).code().to_owned();
+                action.outcome = CompanionOutcome::Failed { code };
+                store::finish_companion_action(&store, action)?;
+            }
+            Ok(actions)
         })
-        .await?;
-        actions.truncate(MAX_ACTIONS_SHOWN);
-        Ok(actions)
+        .await
     }
 
     async fn reply(
@@ -1154,6 +1178,7 @@ impl CompanionHost {
         if let CompanionRequest::Pair { secret, name } = &request {
             return self.pair(device, secret, name, &replies).await;
         }
+        self.serving_since_ms().await?;
         self.record_activity(self.require(&device)?).await?;
         let reply = match request {
             CompanionRequest::Pair { .. } => {
@@ -1174,7 +1199,7 @@ impl CompanionHost {
             }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,
-            CompanionRequest::Device => self.device(&device).await?,
+            CompanionRequest::Device { knows } => self.device(&device, &knows).await?,
             CompanionRequest::WatchRun { run_id } => {
                 return self.watch(&device, run_id, &replies).await;
             }

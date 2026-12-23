@@ -255,7 +255,8 @@ impl Link {
     }
 
     async fn learn_device(&self, connection: &Connection) -> Result<()> {
-        match self.exchange(connection, &CompanionRequest::Device, REPLY_LIMIT).await {
+        let request = CompanionRequest::Device { knows: CompanionCapability::ALL.into() };
+        match self.exchange(connection, &request, REPLY_LIMIT).await {
             Ok(CompanionReply::Device { device }) => {
                 self.apply_device(device).await;
                 Ok(())

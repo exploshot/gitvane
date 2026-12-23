@@ -47,6 +47,7 @@ fn segment(
         to_lane,
         from: flip(from),
         to: flip(to),
+        child_lane: from_lane,
         color_lane: from_lane.max(to_lane),
         child_row: row,
         parent_row: row,

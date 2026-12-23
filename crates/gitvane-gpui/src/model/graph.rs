@@ -114,6 +114,7 @@ fn lane_segment(lane: usize, anchor: usize, from: RailLevel, to: RailLevel) -> R
         to_lane: lane,
         from,
         to,
+        child_lane: lane,
         color_lane: lane,
         child_row: anchor,
         parent_row: anchor,

@@ -9,8 +9,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, IconSize, TooltipExt, action_click, icon, icon_button,
-    icon_sized, named, press, press_if, pressable, scrollbar_frame_x,
+    ActionHandler, IconButtonKind, IconName, IconSize, TooltipExt, action_click, action_press,
+    action_press_if, icon, icon_button, icon_sized, named, press, pressable, scrollbar_frame_x,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -153,24 +153,21 @@ fn window_drag_exempt<E: InteractiveElement + IntoElement>(element: E) -> E {
 }
 
 fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div {
-    div()
-        .flex()
+    layout::inline(px(theme::SPACE_HAIRLINE_PX))
         .flex_none()
-        .items_center()
-        .gap(px(theme::SPACE_HAIRLINE_PX))
         .child(icon_button(
             NAV_BACK_ID,
             IconName::ChevronLeft,
             copy::NAV_BACK,
             IconButtonKind::Chrome,
-            press_if(props.can_go_back, action_click(on_action, ChromeAction::Back)),
+            action_press_if(props.can_go_back, on_action, ChromeAction::Back),
         ))
         .child(icon_button(
             NAV_FORWARD_ID,
             IconName::ChevronRight,
             copy::NAV_FORWARD,
             IconButtonKind::Chrome,
-            press_if(props.can_go_forward, action_click(on_action, ChromeAction::Forward)),
+            action_press_if(props.can_go_forward, on_action, ChromeAction::Forward),
         ))
 }
 
@@ -218,7 +215,7 @@ fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<An
                     icon_sized(glyph, IconSize::Control, theme::palette().text),
                     label,
                     false,
-                    press(action_click(on_action, action)),
+                    action_press(on_action, action),
                 ))
             }))
             .into_any_element()
@@ -236,7 +233,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
             .child(icon(IconName::Folder, palette.text_secondary))
             .child(copy::SOURCE_OPEN),
         SOURCE_OPEN_ID,
-        press_if(!opening, action_click(on_action, ChromeAction::OpenRepository)),
+        action_press_if(!opening, on_action, ChromeAction::OpenRepository),
     )
     .debug_selector(|| SOURCE_OPEN_ID.to_owned());
     let chevron = pressable(
@@ -247,7 +244,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
             .bg(rgb(palette.surface_raised))
             .child(icon(IconName::ChevronDown, palette.text_secondary)),
         SOURCE_MENU_ID,
-        press(action_click(on_action, ChromeAction::ToggleSourceMenu)),
+        action_press(on_action, ChromeAction::ToggleSourceMenu),
     )
     .debug_selector(|| SOURCE_MENU_ID.to_owned())
     .hint(copy::SOURCE_MENU);
@@ -306,12 +303,10 @@ pub fn tab_strip(
     }
     props.scroll.revealed.set(reveal);
     let overflow = overflow(&tabs, props.tab_menu_open, on_action);
-    let strip = div()
+    let strip = layout::row(px(theme::SPACE_8_PX))
         .debug_selector(|| TAB_STRIP_SELECTOR.to_owned())
-        .flex()
         .flex_1()
         .min_w_0()
-        .gap(px(theme::SPACE_8_PX))
         .id(TAB_STRIP_SCROLL_ID)
         .children(tabs.into_iter().map(|tab| {
             let press = Rc::clone(on_press);

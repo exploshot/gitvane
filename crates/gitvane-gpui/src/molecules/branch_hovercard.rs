@@ -31,10 +31,8 @@ pub fn branch_hovercard(card: &BranchCardView) -> impl IntoElement {
         .tracking
         .sentence()
         .map(|line| div().text_color(rgb(palette.text_secondary)).child(SharedString::from(line)));
-    let tip = div()
-        .flex()
+    let tip = layout::row(px(theme::SPACE_6_PX))
         .items_baseline()
-        .gap(px(theme::SPACE_6_PX))
         .child(
             div()
                 .flex_none()

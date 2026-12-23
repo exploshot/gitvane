@@ -1,7 +1,8 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, div, px, rgb};
+use gpui::{Div, FontWeight, px, rgb};
 
-use crate::atoms::{ActionHandler, ButtonKind, action_click, button, press};
+use crate::atoms::{ActionHandler, ButtonKind, action_press, button};
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_CHIPS_SELECTOR, DEPENDENCIES_CLEAR_ID, DEPENDENCIES_DELTA_SUMMARY_SELECTOR,
@@ -14,12 +15,9 @@ use crate::theme;
 
 fn summary_row(summary: &DependencyCompareSummary) -> Div {
     let palette = theme::palette();
-    div()
+    layout::inline(layout::LOOSE)
         .debug_selector(|| DEPENDENCIES_DELTA_SUMMARY_SELECTOR.to_owned())
         .ml_auto()
-        .flex()
-        .items_center()
-        .gap_3()
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(theme::TEXT_DETAIL_PX))
         .text_color(rgb(palette.text_secondary))
@@ -45,12 +43,9 @@ pub fn dependency_chips(
     view: &DependencyInventoryView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    div()
+    layout::inline(layout::COMPACT)
         .debug_selector(|| DEPENDENCIES_CHIPS_SELECTOR.to_owned())
-        .flex()
         .flex_wrap()
-        .items_center()
-        .gap_1()
         .children(CHIP_FACETS.into_iter().filter_map(|(value, label)| {
             let row =
                 view.facets.iter().flat_map(|group| &group.rows).find(|row| row.value == value)?;
@@ -62,7 +57,7 @@ pub fn dependency_chips(
                 ButtonKind::Ghost,
                 DEPENDENCIES_CLEAR_ID,
                 copy::DEPENDENCY_CLEAR_FILTERS,
-                press(action_click(on_action, DependencyAction::ClearFilters)),
+                action_press(on_action, DependencyAction::ClearFilters),
             ))
         })
 }

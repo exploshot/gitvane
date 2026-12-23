@@ -217,11 +217,8 @@ pub fn repository_row(
             theme::REPOSITORY_PATH_MAX_CHARS,
         ))))
         .child(
-            div()
-                .flex()
+            layout::inline(layout::NORMAL)
                 .flex_wrap()
-                .items_center()
-                .gap_2()
                 .child(state_badge(row))
                 .children(sync_chip(row))
                 .children(checked_line(row).map(|line| meta_text(SharedString::from(line))))

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gitvane_core::issue_references::ReferenceBinding;
@@ -175,11 +176,8 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(theme::palette().text_muted))
         .child(copy::DETAIL_FILES_EYEBROW);
-    let toolbar = div()
+    let toolbar = layout::inline(px(theme::SPACE_8_PX))
         .debug_selector(|| DETAIL_TOOLBAR_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_8_PX))
         .px(px(theme::SPACE_16_PX))
         .py(px(theme::SPACE_4_PX))
         .child(text_action(

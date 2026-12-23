@@ -6,7 +6,7 @@ use shared_types::PolicyKind;
 use super::dependency_policy_row::policy_header;
 use super::outlined_card::outlined_card;
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, meta_text, muted_text, press, press_if,
+    ActionHandler, ButtonKind, action_press, action_press_if, button, meta_text, muted_text,
 };
 use crate::copy;
 use crate::element_ids::{dependency_policy_extend_id, dependency_policy_remove_id};
@@ -21,16 +21,13 @@ fn card_actions(card: &PolicyCardView, on_action: &ActionHandler<DependencyActio
             ButtonKind::Secondary,
             dependency_policy_extend_id(card.index),
             copy::DEPENDENCY_POLICY_EXTEND,
-            press_if(
-                card.extendable,
-                action_click(on_action, DependencyAction::ExtendPolicy(card.index)),
-            ),
+            action_press_if(card.extendable, on_action, DependencyAction::ExtendPolicy(card.index)),
         ))
         .child(button(
             ButtonKind::Danger,
             dependency_policy_remove_id(card.index),
             copy::DEPENDENCY_POLICY_REMOVE,
-            press(action_click(on_action, DependencyAction::RemovePolicy(card.index))),
+            action_press(on_action, DependencyAction::RemovePolicy(card.index)),
         ))
 }
 

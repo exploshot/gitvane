@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, px, rgb};
 
@@ -44,10 +45,8 @@ pub fn centre_tab(
 
 pub fn tab_track(tabs: Vec<AnyElement>) -> Div {
     let palette = theme::palette();
-    div()
-        .flex()
+    layout::row(px(theme::SPACE_HAIRLINE_PX))
         .flex_none()
-        .gap(px(theme::SPACE_HAIRLINE_PX))
         .p(px(theme::SPACE_HAIRLINE_PX))
         .border_1()
         .border_color(rgb(palette.border))
@@ -58,16 +57,13 @@ pub fn tab_track(tabs: Vec<AnyElement>) -> Div {
 
 pub fn centre_bar(lead: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
     let palette = theme::palette();
-    div()
+    layout::inline(px(theme::SPACE_8_PX))
         .debug_selector(|| CENTRE_BAR_SELECTOR.to_owned())
-        .flex()
-        .items_center()
         .justify_between()
-        .gap(px(theme::SPACE_8_PX))
         .flex_none()
         .p(px(theme::SPACE_8_PX))
         .border_b_1()
         .border_color(rgb(palette.border))
         .children(lead)
-        .child(div().flex().items_center().flex_none().gap(px(theme::SPACE_8_PX)).children(actions))
+        .child(layout::inline(px(theme::SPACE_8_PX)).flex_none().children(actions))
 }

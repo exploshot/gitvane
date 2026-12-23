@@ -97,11 +97,8 @@ fn job_row(
     actions: Vec<Stateful<Div>>,
 ) -> Div {
     let selector = job_row_selector(id);
-    div()
+    layout::inline(layout::NORMAL)
         .debug_selector(move || selector)
-        .flex()
-        .items_center()
-        .gap_2()
         .py_1()
         .child(mark)
         .child(layout::flexible().truncate().child(label))
@@ -202,10 +199,8 @@ pub fn jobs_panel(jobs: &BackgroundJobs, on_cancel: &JobCanceller, on_open: &Job
     let idle = !jobs.visible();
     let running = jobs.running().collect::<Vec<_>>();
     let queued = jobs.queued().collect::<Vec<_>>();
-    div()
+    gpui_base::v_flex()
         .debug_selector(|| JOBS_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .p_3()
         .child(
             div()

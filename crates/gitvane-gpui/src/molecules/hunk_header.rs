@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
@@ -5,10 +6,8 @@ use crate::theme;
 
 pub fn hunk_band() -> Div {
     let palette = theme::palette();
-    div()
+    layout::flexible()
         .flex()
-        .flex_1()
-        .min_w_0()
         .h_full()
         .items_center()
         .px(px(theme::SPACE_12_PX))
@@ -23,12 +22,7 @@ pub fn hunk_header(
     text: SharedString,
     action: Option<AnyElement>,
 ) -> Div {
-    let title = div()
-        .flex()
-        .min_w_0()
-        .items_center()
-        .gap_2()
-        .children(fold)
-        .child(div().truncate().child(text));
+    let title =
+        layout::inline(layout::NORMAL).min_w_0().children(fold).child(div().truncate().child(text));
     hunk_band().justify_between().gap_2().child(title).children(action)
 }

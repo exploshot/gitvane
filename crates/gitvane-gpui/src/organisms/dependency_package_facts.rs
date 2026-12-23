@@ -5,8 +5,8 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use super::dependency_explore::{dependency_explore_sections, dependency_fix_section};
 use super::dependency_policy_form::{PolicyHost, dependency_policy_form, kind_segments};
 use crate::atoms::{
-    ActionHandler, ChipSize, action_click, caps_title, meta_text, mono_text, muted_text,
-    outline_chip, press, pressable, ring_dot,
+    ActionHandler, ChipSize, action_press, caps_title, meta_text, mono_text, muted_text,
+    outline_chip, pressable, ring_dot,
 };
 use crate::copy;
 use crate::element_ids::dependencies_part_id;
@@ -89,11 +89,8 @@ fn timeline_entry(entry: &TimelineEntryView) -> AnyElement {
     } else {
         ring_dot(palette.text_faint, false)
     };
-    div()
-        .flex()
+    layout::inline(layout::NORMAL)
         .flex_wrap()
-        .items_center()
-        .gap_2()
         .child(dot)
         .child(mono_text(SharedString::from(entry.version.clone()), palette.text_secondary))
         .children(entry.released.clone().map(|date| mono_text(date, palette.text_faint)))
@@ -136,7 +133,7 @@ fn advisory_card(
         Some(_) => pressable(
             body,
             dependencies_part_id(DEPENDENCY_ADVISORY_PART, index),
-            press(action_click(on_action, DependencyAction::OpenAdvisory(index))),
+            action_press(on_action, DependencyAction::OpenAdvisory(index)),
         )
         .into_any_element(),
         None => body.into_any_element(),
@@ -160,7 +157,7 @@ fn manifest_section(
         pressable(
             muted_text(copy::dependency_manifests_more(facts.hidden_manifests)),
             DEPENDENCY_MANIFESTS_MORE_ID,
-            press(action_click(on_action, DependencyAction::ShowManifests)),
+            action_press(on_action, DependencyAction::ShowManifests),
         )
         .into_any_element()
     });

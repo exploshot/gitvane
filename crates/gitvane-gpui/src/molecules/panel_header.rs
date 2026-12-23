@@ -1,19 +1,17 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{Div, SharedString, px, rgb};
 
 use crate::atoms::section_title;
 use crate::theme;
 
 pub fn untitled_panel_header() -> Div {
-    div().flex().items_center().justify_between().gap_3().px(gpui::px(theme::SPACE_16_PX)).py_3()
+    layout::inline(layout::LOOSE).justify_between().px(gpui::px(theme::SPACE_16_PX)).py_3()
 }
 
 pub fn panel_frame(selector: &'static str) -> Div {
-    div()
+    layout::column(layout::NORMAL)
         .debug_selector(|| selector.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
         .px(px(theme::SPACE_16_PX))
         .py_2()
         .border_b_1()

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
@@ -107,16 +108,13 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
                 .child(SharedString::from(props.meta.clone())),
         )
     });
-    div()
+    layout::column(px(theme::SPACE_4_PX * scale))
         .debug_selector(move || selector.to_string())
         .absolute()
         .left(px(props.rect.x))
         .top(px(props.rect.y))
         .w(px(props.rect.width))
         .h(px(props.rect.height))
-        .flex()
-        .flex_col()
-        .gap(px(theme::SPACE_4_PX * scale))
         .overflow_hidden()
         .p(px(theme::SPACE_8_PX * scale))
         .rounded(px(theme::RADIUS_MD_PX * scale))

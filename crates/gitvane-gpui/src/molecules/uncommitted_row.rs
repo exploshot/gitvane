@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, Stateful, div, px, rgb};
 
@@ -66,11 +67,9 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
         },
     ];
     let selector = uncommitted_counts_selector(path);
-    div()
+    layout::row(px(theme::SPACE_8_PX))
         .debug_selector(move || selector)
-        .flex()
         .flex_none()
-        .gap(px(theme::SPACE_8_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::TEXT_10_PX))
         .children(

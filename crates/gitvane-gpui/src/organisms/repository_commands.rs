@@ -9,9 +9,9 @@ use gpui::{
 use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, FocusRing, IconName, TooltipExt, action_click, button,
-    caps_title, control_button, icon_badge, meta_text, muted_text, press, press_if, ref_chip,
-    secondary_button, section_title, text_action, toggle, toolbar_divider,
+    ActionHandler, BadgeTone, ButtonKind, FocusRing, IconName, TooltipExt, action_click,
+    action_press, button, caps_title, control_button, icon_badge, meta_text, muted_text, press_if,
+    ref_chip, secondary_button, section_title, text_action, toggle, toolbar_divider,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -255,11 +255,8 @@ pub fn repository_toolbar_actions(
             .map(|kind| command_button(kind, state, handlers).into_any_element())
             .collect()
     };
-    div()
-        .flex()
+    layout::inline(px(theme::SPACE_8_PX))
         .flex_none()
-        .items_center()
-        .gap(px(theme::SPACE_8_PX))
         .children(state.remote_host.clone().map(|location| {
             div()
                 .id(REMOTE_HOST_SELECTOR)
@@ -351,11 +348,8 @@ fn command_panel(
         ],
     };
     let submit_remote = (kind == CommandKind::Push).then_some(chosen).flatten();
-    div()
+    layout::column(px(theme::SPACE_12_PX))
         .debug_selector(|| COMMAND_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap(px(theme::SPACE_12_PX))
         .px(px(theme::SPACE_16_PX))
         .py(px(theme::SPACE_12_PX))
         .child(
@@ -377,10 +371,8 @@ fn command_panel(
         }))
         .children(groups)
         .child(
-            div()
-                .flex()
+            layout::row(px(theme::SPACE_8_PX))
                 .justify_end()
-                .gap(px(theme::SPACE_8_PX))
                 .child(state.focusable(
                     secondary_button(
                         COMMAND_CANCEL_ID,
@@ -394,7 +386,7 @@ fn command_panel(
                         ButtonKind::Primary,
                         COMMAND_SUBMIT_ID,
                         copy::command_submit(kind.label(), submit_remote),
-                        press(action_click(on_action, CommandAction::Submit)),
+                        action_press(on_action, CommandAction::Submit),
                     ),
                     COMMAND_SUBMIT_ID,
                 )),
@@ -418,11 +410,8 @@ fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
         CommandKind::Push => chosen.map(|remote| copy::remote_ref(remote, branch)),
     };
     Some(
-        div()
-            .flex()
+        layout::inline(px(theme::SPACE_8_PX))
             .min_w_0()
-            .items_center()
-            .gap(px(theme::SPACE_8_PX))
             .child(ref_chip(branch.to_owned(), RefTone::Head, RefRowKind::LocalBranch))
             .children(target.into_iter().flat_map(|target| {
                 [
@@ -452,7 +441,7 @@ fn remote_group(
                         text_action(
                             COMMAND_RETRY_ID,
                             copy::MANAGED_RETRY,
-                            press(action_click(handlers.command, CommandAction::Retry)),
+                            action_press(handlers.command, CommandAction::Retry),
                         ),
                         COMMAND_RETRY_ID,
                     )
@@ -486,7 +475,7 @@ fn toggle_row(
     state: &ToolbarState,
     handlers: &ToolbarHandlers,
 ) -> Div {
-    let switch = toggle(id, on, press(action_click(handlers.command, action)))
+    let switch = toggle(id, on, action_press(handlers.command, action))
         .debug_selector(move || id.to_owned());
     option_row(label, state.focusable(switch, id))
         .justify_between()

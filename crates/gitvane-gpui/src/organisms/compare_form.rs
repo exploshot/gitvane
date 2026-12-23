@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -21,12 +22,10 @@ pub fn compare_form_panel(
 ) -> Div {
     let run = Rc::clone(run);
     let close = Rc::clone(close);
-    div()
+    layout::row(layout::NORMAL)
         .debug_selector(|| COMPARE_FORM_SELECTOR.to_owned())
-        .flex()
         .flex_none()
         .items_end()
-        .gap_2()
         .p_2()
         .border_b_1()
         .border_color(rgb(theme::palette().border))

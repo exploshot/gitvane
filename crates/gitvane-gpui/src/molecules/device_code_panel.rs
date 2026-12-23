@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
+use gpui::Div;
 use gpui::prelude::*;
-use gpui::{Div, div};
 
 use crate::atoms::{ClickHandler, muted_text, section_title, text_action};
 use crate::copy;
@@ -27,11 +27,8 @@ pub fn device_code_panel(
     let selector = ids.code_selector;
     let code = code.map(|code| {
         let code = code.to_owned();
-        div()
+        layout::column(layout::COMPACT)
             .debug_selector(|| selector.to_owned())
-            .flex()
-            .flex_col()
-            .gap_1()
             .child(muted_text(copy::ACCOUNT_SIGN_IN_CODE))
             .child(section_title(code))
             .child(muted_text(copy::ACCOUNT_SIGN_IN_CODE_HELP))

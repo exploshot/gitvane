@@ -19,10 +19,8 @@ fn hit_row(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     pressable(
-        div()
+        layout::row(layout::NORMAL)
             .debug_selector(move || selector)
-            .flex()
-            .gap_2()
             .px_2()
             .py_0p5()
             .type_primary()

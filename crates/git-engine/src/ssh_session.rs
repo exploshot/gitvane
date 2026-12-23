@@ -36,7 +36,7 @@ const SHELL: &str = "sh";
 const SHELL_COMMAND_FLAG: &str = "-c";
 const SHELL_ARGUMENTS: &str = " \"$@\"";
 const UNATTENDED_SSH_OPTIONS: &str =
-    " -o BatchMode=yes -o StrictHostKeyChecking=yes -o PKCS11Provider=none";
+    " -o BatchMode=yes -o StrictHostKeyChecking=yes -o PKCS11Provider=none -o ControlPath=none";
 const SSH_BATCH_COMMAND: &str = "ssh -o BatchMode=yes";
 const GIT_SSH_COMMAND: &str = "GIT_SSH_COMMAND";
 const GIT_SSH: &str = "GIT_SSH";
@@ -353,15 +353,17 @@ fn unattended_ssh_command(
         quoted.push("'");
         quoted
     };
+    let refused = || Error::AutomaticFetchRefused {
+        remote_name: remote_name.to_owned(),
+        reason: AutomaticFetchRefusal::SshMayAsk,
+    };
     let options = unattended_ssh_config(&line, url, directory, environment)?
-        .unattended_options(url, directory)?;
+        .unattended_options(url, directory)?
+        .ok_or_else(refused)?;
     line.push(UNATTENDED_SSH_OPTIONS);
     line.push(options);
     if unattended_ssh_config(&line, url, directory, environment)?.may_ask()? {
-        return Err(Error::AutomaticFetchRefused {
-            remote_name: remote_name.to_owned(),
-            reason: AutomaticFetchRefusal::SshMayAsk,
-        });
+        return Err(refused());
     }
     Ok(SshCommand { line, shell: true })
 }

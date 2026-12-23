@@ -1705,10 +1705,17 @@ fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command()
                         assert!(arguments.contains("BatchMode=yes\n"));
                         assert!(arguments.contains("StrictHostKeyChecking=yes\n"));
                         assert!(arguments.contains("PKCS11Provider=none\n"));
+                        assert!(arguments.contains("ControlPath=none\n"));
                         assert!(!arguments.contains("-*sk-*"));
                     } else {
                         assert!(
-                            matches!(result, Err(Error::MissingCredential { .. })),
+                            matches!(
+                                result,
+                                Err(Error::AutomaticFetchRefused {
+                                    reason: AutomaticFetchRefusal::SshMayAsk,
+                                    ..
+                                })
+                            ),
                             "{result:?}"
                         );
                         assert!(!arguments.contains("git-upload-pack"), "{arguments}");

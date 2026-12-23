@@ -179,12 +179,12 @@ impl SshConfig {
                 .any(|(key, value)| SSH_PROXY_KEYS.contains(&key) && value != SSH_NONE))
     }
 
-    pub(super) fn unattended_options(&self, url: &str, directory: &Path) -> Result<String, Error> {
+    pub(super) fn unattended_options(
+        &self,
+        url: &str,
+        directory: &Path,
+    ) -> Result<Option<String>, Error> {
         let identity = RemoteIdentity::parse(url)?;
-        let missing = || Error::MissingCredential {
-            host: identity.host().to_owned(),
-            username: ssh_url_options(url).0.map(str::to_owned),
-        };
         let socket = match self.0.lines().find_map(|line| line.strip_prefix(SSH_IDENTITY_AGENT_KEY))
         {
             Some(SSH_NONE) => None,
@@ -192,15 +192,18 @@ impl SshConfig {
                 std::env::var_os(SSH_AGENT_VARIABLE).map(PathBuf::from)
             }
             Some(path) => {
-                Some(expand_identity(path, self, identity.host(), directory)?.ok_or_else(missing)?)
+                let Some(socket) = expand_identity(path, self, identity.host(), directory)? else {
+                    return Ok(None);
+                };
+                Some(socket)
             }
         };
         if let Some(socket) = socket {
             if named_interactive_agent(&socket) {
-                return Err(missing());
+                return Ok(None);
             }
             match std::fs::canonicalize(&socket) {
-                Ok(resolved) if named_interactive_agent(&resolved) => return Err(missing()),
+                Ok(resolved) if named_interactive_agent(&resolved) => return Ok(None),
                 Ok(_) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => {
@@ -224,7 +227,7 @@ impl SshConfig {
         if self.0.lines().any(|line| line.starts_with(SSH_SECURITY_PROVIDER_KEY)) {
             options.push_str(SSH_DISABLE_SECURITY_PROVIDER);
         }
-        Ok(options)
+        Ok(Some(options))
     }
 }
 

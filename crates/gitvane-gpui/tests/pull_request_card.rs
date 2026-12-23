@@ -110,6 +110,7 @@ fn row_view_of(row: DashboardPullRequestRow, shows_account_login: bool) -> PullR
         shows_account_login,
         accounts_exist: true,
         needs_initial_sweep: false,
+        complete_since: None,
         hidden_by_filter: HiddenByFilter::NotFiltered,
     };
     let PullRequestCardState::Ready(view) = PullRequestCardState::from_pull_requests(
@@ -137,6 +138,7 @@ fn pull_requests(accounts_exist: bool) -> DashboardPullRequests {
         shows_account_login: true,
         accounts_exist,
         needs_initial_sweep: false,
+        complete_since: None,
         hidden_by_filter: HiddenByFilter::NotFiltered,
     }
 }
@@ -182,6 +184,7 @@ fn a_single_failure_cause_produces_one_notice_not_two() {
         shows_account_login: true,
         accounts_exist: true,
         needs_initial_sweep: false,
+        complete_since: None,
         hidden_by_filter: HiddenByFilter::NotFiltered,
     };
     let notices = pull_request_notices(&source, false);

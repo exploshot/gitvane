@@ -34,6 +34,12 @@ impl Drop for Turn {
     }
 }
 
+pub(super) enum Claim {
+    Turn(Turn),
+    Recent,
+    Spent,
+}
+
 #[derive(Default)]
 pub(super) struct Refreshes {
     slots: Mutex<BTreeMap<String, Arc<Slot>>>,
@@ -41,15 +47,19 @@ pub(super) struct Refreshes {
 }
 
 impl Refreshes {
-    pub(super) async fn turn(&self, key: &str) -> Option<Turn> {
+    pub(super) async fn turn(&self, key: &str) -> Claim {
         let slot = Arc::clone(self.slots.lock().await.entry(key.to_owned()).or_default());
-        let finished = Arc::clone(&slot.finished).try_lock_owned().ok()?;
-        let recent = finished.is_some_and(|at| at.elapsed() < MIN_REFRESH_INTERVAL);
-        if recent || !self.admit().await {
-            return None;
+        let Ok(finished) = Arc::clone(&slot.finished).try_lock_owned() else {
+            return Claim::Recent;
+        };
+        if finished.is_some_and(|at| at.elapsed() < MIN_REFRESH_INTERVAL) {
+            return Claim::Recent;
+        }
+        if !self.admit().await {
+            return Claim::Spent;
         }
         *slot.started.lock().await = Some(Instant::now());
-        Some(Turn { slot, finished })
+        Claim::Turn(Turn { slot, finished })
     }
 
     pub(super) async fn admit(&self) -> bool {
@@ -73,15 +83,23 @@ impl Refreshes {
         }
     }
 
-    pub(super) async fn troubled(&self, key: &str, patience: Duration) -> bool {
+    pub(super) async fn troubled(
+        &self,
+        key: &str,
+        patience: Duration,
+        stored_age: Option<Duration>,
+    ) -> bool {
         let Some(slot) = self.slot(key).await else { return false };
-        if slot.failed.load(Ordering::Acquire) {
-            return true;
+        let failed = slot.failed.load(Ordering::Acquire);
+        match slot.finished.try_lock() {
+            Ok(finished) => {
+                failed
+                    && !finished.is_some_and(|at| stored_age.is_some_and(|age| age < at.elapsed()))
+            }
+            Err(_) => {
+                failed || slot.started.lock().await.is_some_and(|at| at.elapsed() >= patience)
+            }
         }
-        if slot.finished.try_lock().is_ok() {
-            return false;
-        }
-        slot.started.lock().await.is_some_and(|at| at.elapsed() >= patience)
     }
 
     pub(super) async fn forget(&self, prefix: &str) {

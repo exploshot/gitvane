@@ -70,6 +70,7 @@ fn failing_check_item_targets_a_review_listing_every_dashboard_row() {
         shows_account_login: false,
         accounts_exist: true,
         needs_initial_sweep: false,
+        complete_since: None,
         hidden_by_filter: HiddenByFilter::NotFiltered,
     };
     let items = check_items(&loaded, NOW);

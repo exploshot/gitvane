@@ -237,6 +237,27 @@ pub async fn save<T: IssuePage>(store: &SqlStore, key: &CacheKey, page: &T) -> R
     .await
 }
 
+pub async fn revise<T: IssuePage>(
+    store: &SqlStore,
+    key: &CacheKey,
+    change: impl FnOnce(&mut T) -> bool + Send + 'static,
+) -> Result<Option<Option<String>>> {
+    let source = key.clone();
+    key.access(store, move |cache, keys, cursor| {
+        let page_key = keys.key(cursor.as_deref());
+        let Some(bytes) = issue_cache_store::get(cache, &page_key)? else {
+            return Ok(None);
+        };
+        let mut page: T = issue_cache_store::decode(&bytes)?;
+        if change(&mut page) {
+            let value = issue_cache_store::encode(&page)?;
+            issue_cache_store::put(cache, &keys.scope, keys.fence.as_ref(), &page_key, &value)?;
+        }
+        page.next(&source).map(Some)
+    })
+    .await
+}
+
 pub async fn invalidate(store: &SqlStore, key: &CacheKey) -> Result<()> {
     key.access(store, |cache, keys, _| issue_cache_store::remove(cache, &keys.scope, &keys.query))
         .await

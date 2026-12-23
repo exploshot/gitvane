@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::sync::Arc;
+use std::time::Duration;
 
 use providers::issue_tracker::{MAX_COMMENT_BYTES, STATE_NOT_ADMITTED, WRITE_REJECTED};
 
@@ -20,7 +21,7 @@ use team_docs::{DeviceId, encode_hex};
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
-use super::refresh::Refreshes;
+use super::refresh::{Claim, Refreshes};
 use super::writing::required;
 use super::{
     CompanionHost, MAX_DIFF_REPLY_BYTES, OpenRepository, Right, Work, description_passage, digest,
@@ -39,6 +40,7 @@ use crate::provider_environment::ProviderEnvironment;
 use crate::repository_pull_requests::{CachedRepository, RepositorySource, cached_repository};
 
 const ISSUE_PAGE: usize = 50;
+const LIST_PATIENCE: Duration = Duration::from_secs(20);
 const MAX_ISSUE_COMMENTS: usize = 100;
 const MAX_ISSUE_MOVES: usize = 30;
 const MAX_ASSIGNEES: usize = 10;
@@ -217,34 +219,56 @@ impl CompanionHost {
         let forge_turn = format!("{prefix}forge/{}", query.closed);
         let tracker_turn = format!("{prefix}tracker/{}", query.mine);
         if query.refresh {
-            if let Some(forge) = &forge
-                && let Some(turn) = self.refreshes.turn(&forge_turn).await
-            {
-                let target = forge.repository.clone();
-                let refreshed =
-                    refresh_provider_issue_page(&self.providers, target, None, state).await;
-                let failed = refreshed.is_err();
-                if let Err(error) = refreshed {
-                    tracing::warn!(code = error.code(), "a phone could not refresh issues");
-                }
-                problem |= failed;
-                turn.finish(failed);
-            }
-            if tracked && let Some(turn) = self.refreshes.turn(&tracker_turn).await {
-                let listed = trackers
-                    .intake
-                    .list(&trackers.path, scope, &IssueCursor::new(), trackers.bindings.clone())
-                    .await;
-                let failed = match listed {
-                    Ok(listing) => !listing.failures.is_empty(),
-                    Err(error) => {
-                        tracing::warn!(code = error.code(), "a phone could not refresh a tracker");
-                        true
+            if let Some(forge) = &forge {
+                match self.refreshes.turn(&forge_turn).await {
+                    Claim::Turn(turn) => {
+                        let target = forge.repository.clone();
+                        let refreshed =
+                            refresh_provider_issue_page(&self.providers, target, None, state).await;
+                        let failed = refreshed.is_err();
+                        if let Err(error) = refreshed {
+                            tracing::warn!(code = error.code(), "a phone could not refresh issues");
+                        }
+                        turn.finish(failed);
                     }
-                };
-                problem |= failed;
-                turn.finish(failed);
+                    Claim::Spent => problem = true,
+                    Claim::Recent => {}
+                }
             }
+            if tracked {
+                match self.refreshes.turn(&tracker_turn).await {
+                    Claim::Turn(turn) => {
+                        let listed = trackers
+                            .intake
+                            .list(
+                                &trackers.path,
+                                scope,
+                                &IssueCursor::new(),
+                                trackers.bindings.clone(),
+                            )
+                            .await;
+                        let failed = match listed {
+                            Ok(listing) => !listing.failures.is_empty(),
+                            Err(error) => {
+                                tracing::warn!(
+                                    code = error.code(),
+                                    "a phone could not refresh a tracker"
+                                );
+                                true
+                            }
+                        };
+                        turn.finish(failed);
+                    }
+                    Claim::Spent => problem = true,
+                    Claim::Recent => {}
+                }
+            }
+        }
+        if forge.is_some() {
+            problem |= self.refreshes.troubled(&forge_turn, LIST_PATIENCE, None).await;
+        }
+        if tracked {
+            problem |= self.refreshes.troubled(&tracker_turn, LIST_PATIENCE, None).await;
         }
         let mut never_loaded = false;
         let mut rows = Vec::new();
@@ -501,16 +525,17 @@ impl IssueDesk {
                     return Err(rejected(CompanionRejection::StateChanged));
                 }
                 let prefix = issue_prefix(&key)?.to_owned();
+                let moved = key.clone();
                 right.require()?;
                 service
                     .issue_transition((*connection).clone(), key, id)
                     .await
                     .map_err(unconfirmed)?;
-                let forgotten = trackers
+                let dropped = trackers
                     .intake
-                    .forget_tracker_pages(&trackers.path, &connection, &prefix)
+                    .drop_cached_tracker_issue(&trackers.path, &connection, &prefix, &moved)
                     .await;
-                if let Err(error) = forgotten {
+                if let Err(error) = dropped {
                     tracing::warn!(code = error.code(), "a stored issue list was kept");
                 }
                 Ok(())

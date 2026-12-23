@@ -15,6 +15,7 @@ use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use workspace_runtime::dashboard::{DashboardRow, RepositoryReport, RowState};
 use workspace_runtime::multiplan::now_ms;
 
+use super::refresh::Claim;
 use super::{CompanionHost, OpenRepository, file_name, text};
 use crate::dashboard_pull_requests::{
     DashboardPullRequestRow, DashboardPullRequests, dashboard_default_filter,
@@ -28,6 +29,7 @@ const MAX_DASHBOARD_REPOSITORIES: usize = 100;
 const SWEEP_WAIT: Duration = Duration::from_secs(20);
 const SWEEP_LIMIT: Duration = Duration::from_secs(5 * 60);
 const INBOX_REFRESH: &str = "inbox";
+const MILLISECONDS_PER_SECOND: i64 = 1_000;
 
 struct Waiting<'loaded> {
     bucket: PrInboxBucket,
@@ -43,9 +45,7 @@ impl Waiting<'_> {
 
 impl CompanionHost {
     pub(super) async fn inbox(&self, from: u32, refresh: bool) -> Result<CompanionReply> {
-        if refresh {
-            self.sweep_inbox().await;
-        }
+        let spent = refresh && self.sweep_inbox().await;
         let loaded = self.loaded_inbox().await?;
         let waiting = self.waiting(&loaded).await?;
         let open = self.stored_open_repositories().await?;
@@ -92,14 +92,18 @@ impl CompanionHost {
                 .chain(group.account_notices.iter().map(|account| &account.notice))
                 .any(|notice| !notice.is_informational())
         });
-        let troubled = self.refreshes.troubled(INBOX_REFRESH, SWEEP_WAIT).await;
+        let now = now_ms()? / MILLISECONDS_PER_SECOND;
+        let stored_age = loaded
+            .complete_since
+            .map(|since| Duration::from_secs(now.saturating_sub(since).max(0).unsigned_abs()));
+        let troubled = self.refreshes.troubled(INBOX_REFRESH, SWEEP_WAIT, stored_age).await;
         Ok(CompanionReply::Inbox {
             inbox: CompanionInbox {
                 items,
                 total,
                 next,
                 never_loaded: loaded.needs_initial_sweep,
-                problem: problem || troubled,
+                problem: problem || troubled || spent,
             },
         })
     }
@@ -217,8 +221,12 @@ impl CompanionHost {
         Ok(stored)
     }
 
-    async fn sweep_inbox(&self) {
-        let Some(turn) = self.refreshes.turn(INBOX_REFRESH).await else { return };
+    async fn sweep_inbox(&self) -> bool {
+        let turn = match self.refreshes.turn(INBOX_REFRESH).await {
+            Claim::Turn(turn) => turn,
+            Claim::Recent => return false,
+            Claim::Spent => return true,
+        };
         let providers = Arc::clone(&self.providers);
         let sweep = tokio::spawn(async move {
             let work = async {
@@ -242,6 +250,7 @@ impl CompanionHost {
         if let Ok(Err(error)) = tokio::time::timeout(SWEEP_WAIT, sweep).await {
             tracing::warn!(%error, "the inbox refresh for a phone stopped");
         }
+        false
     }
 }
 

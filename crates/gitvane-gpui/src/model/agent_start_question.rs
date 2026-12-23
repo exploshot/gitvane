@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use shared_errors::{AgentRunError, Error};
 use shared_types::AgentRunId;
+use shared_types::account_registry::AccountId;
 
 use super::agent_task_draft::TaskSubmission;
 
@@ -21,9 +22,16 @@ impl PendingAgentStart {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountPreferenceQuestion {
+    pub key_accounts: Vec<AccountId>,
+    pub has_subscription: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentStartQuestion {
     Choice,
     Fork { head_commit: String },
+    AccountPreference(AccountPreferenceQuestion),
 }
 
 fn question_for(error: &Error) -> Option<AgentStartQuestion> {
@@ -56,6 +64,18 @@ impl AgentStartQuestionModel {
 
     pub fn open_choice(&mut self, path: PathBuf) {
         self.pending = Some((PendingAgentStart::Inspect { path }, AgentStartQuestion::Choice));
+    }
+
+    pub fn open_account_preference(
+        &mut self,
+        path: PathBuf,
+        submission: TaskSubmission,
+        question: AccountPreferenceQuestion,
+    ) {
+        self.pending = Some((
+            PendingAgentStart::Submit { path, submission },
+            AgentStartQuestion::AccountPreference(question),
+        ));
     }
 
     pub fn question(&self) -> Option<&AgentStartQuestion> {

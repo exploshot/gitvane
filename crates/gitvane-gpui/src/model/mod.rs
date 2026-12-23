@@ -235,7 +235,9 @@ pub use agent_runs::{
     run_title, tool_call_deadline,
 };
 pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupStep};
-pub use agent_start_question::{AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart};
+pub use agent_start_question::{
+    AccountPreferenceQuestion, AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart,
+};
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
     TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,

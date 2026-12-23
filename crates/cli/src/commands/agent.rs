@@ -13,6 +13,7 @@ use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
+use shared_types::RepositoryAgentChoice;
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::agent_history::AgentArtifactChunk;
 use shared_types::agent_history::{
@@ -47,7 +48,9 @@ pub use workspace_runtime::agent_run_ownership::{
 use workspace_runtime::agent_run_remote::{
     AgentRunOperation, AgentRunResult, PERSISTENT_AGENT_RUN_HOST,
 };
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::agent_runs::{
+    DEFAULT_RUN_CAPACITY, RunServices, is_queued_waiting_for_choice,
+};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_lease_admin::repair_repository_lease;
@@ -63,6 +66,9 @@ const INJECT_ACCOUNT_LOCAL_ONLY: &str = "an Antigravity account runs only on thi
 const INJECT_REMOTE_ONLY: &str = "credential injection requires --remote";
 const REQUEST_INVALID: &str = "agent run request is invalid";
 const FAILURE_LABEL: &str = "\tfailure=";
+const WAITING_LABEL: &str = "\twaiting=";
+const WAITING_FOR_CHOICE_REASON: &str =
+    "no choice has been made yet for where agents may run in this repository";
 const PROFILE_INVALID: &str = "model account profile is invalid";
 const ORDER_INVALID: &str = "model account order is invalid";
 const RETENTION_INVALID: &str = "model pool history retention settings are invalid";
@@ -907,7 +913,7 @@ async fn run_remote(
             bounded_output(DETAIL_COMMAND, &detail, detail_text(&detail))
         }
         AgentRunResult::Output(output) => validated_output(&output),
-        AgentRunResult::List(page) => list_output(page),
+        AgentRunResult::List(page) => list_output(page, None),
         AgentRunResult::Stats(stats) => stats_output(&stats),
         AgentRunResult::Replay(replay) => replay_output(&replay),
         AgentRunResult::Artifact(chunk) => {
@@ -1080,10 +1086,40 @@ fn step_line(step: &AgentRunStep) -> String {
     format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
 }
 
-fn list_output(page: AgentRunPage) -> Result<Output, Failure> {
+#[derive(Serialize)]
+struct AgentRunListRow<'a> {
+    #[serde(flatten)]
+    run: &'a AgentRun,
+    waiting: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct AgentRunListPayload<'a> {
+    rows: Vec<AgentRunListRow<'a>>,
+    next_cursor: Option<&'a str>,
+}
+
+fn list_output(
+    page: AgentRunPage,
+    repository_choice: Option<RepositoryAgentChoice>,
+) -> Result<Output, Failure> {
     let page = bounded_run_page(page)?;
-    let text = page.rows().iter().take(MAX_HUMAN_ROWS).map(run_line).collect::<Vec<_>>().join("\n");
-    bounded_output(LIST_COMMAND, &page, paged_text(text, page.next_cursor()))
+    let text = page
+        .rows()
+        .iter()
+        .take(MAX_HUMAN_ROWS)
+        .map(|run| run_line(run, repository_choice))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let payload = AgentRunListPayload {
+        rows: page
+            .rows()
+            .iter()
+            .map(|run| AgentRunListRow { run, waiting: waiting_reason(run, repository_choice) })
+            .collect(),
+        next_cursor: page.next_cursor(),
+    };
+    bounded_output(LIST_COMMAND, &payload, paged_text(text, page.next_cursor()))
 }
 
 fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failure> {
@@ -1251,8 +1287,9 @@ pub async fn run_with_services(
             attach(RunSource::Store(services), run_id, after_step_sequence).await
         }
         RunCommand::List { cursor, limit } => {
+            let repository_choice = services.repository_choice(&repository)?;
             let page = services.list(repository, cursor, limit).await?;
-            list_output(page)
+            list_output(page, repository_choice)
         }
         RunCommand::Stats => {
             let stats = workspace_runtime::agent_stats::repository_agent_run_stats(
@@ -1512,7 +1549,14 @@ fn field(value: &str) -> String {
     views::sanitize(&value.chars().take(MAX_HUMAN_FIELD_CHARS).collect::<String>())
 }
 
-fn run_line(run: &AgentRun) -> String {
+fn waiting_reason(
+    run: &AgentRun,
+    repository_choice: Option<RepositoryAgentChoice>,
+) -> Option<&'static str> {
+    is_queued_waiting_for_choice(run.state, repository_choice).then_some(WAITING_FOR_CHOICE_REASON)
+}
+
+fn run_line(run: &AgentRun, repository_choice: Option<RepositoryAgentChoice>) -> String {
     let failure = run.failure.as_ref().map_or_else(String::new, |failure| {
         let reason = match failure {
             shared_types::agent_runtime::RunFailure::SubscriptionRefreshFailed => {
@@ -1522,8 +1566,10 @@ fn run_line(run: &AgentRun) -> String {
         };
         format!("{FAILURE_LABEL}{}", views::sanitize(&reason))
     });
+    let waiting = waiting_reason(run, repository_choice)
+        .map_or_else(String::new, |reason| format!("{WAITING_LABEL}{reason}"));
     format!(
-        "{}\t{:?}\t{:?}\t{}\t{}\t{:?}{}",
+        "{}\t{:?}\t{:?}\t{}\t{}\t{:?}{}{}",
         run.run_id,
         run.kind,
         run.state,
@@ -1531,11 +1577,12 @@ fn run_line(run: &AgentRun) -> String {
         run.worktree_path.as_deref().map_or_else(String::new, field),
         run.disposition,
         failure,
+        waiting,
     )
 }
 
 fn run_output(name: &'static str, run: &AgentRun) -> Result<Output, Failure> {
-    bounded_output(name, run, run_line(run))
+    bounded_output(name, run, run_line(run, None))
 }
 
 fn artifact_continuation_offset(chunk: &AgentArtifactChunk) -> Result<Option<u64>, Failure> {
@@ -1750,7 +1797,7 @@ fn bounded_output<T: Serialize>(
 }
 
 fn run_detail_line(detail: &AgentRunDetail) -> String {
-    let mut line = run_line(&detail.run);
+    let mut line = run_line(&detail.run, None);
     if let Some(conflict) = detail.repository_conflict_run_id {
         line.push_str(&format!("\n{REPOSITORY_CONFLICT_LABEL}\t{conflict}"));
     }

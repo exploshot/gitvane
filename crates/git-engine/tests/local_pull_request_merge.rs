@@ -2,7 +2,8 @@ use crate::common;
 use crate::common::local_pull_request_signature as signature;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use git_engine::{
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, LocalCheckVerdict,
@@ -546,6 +547,58 @@ fn squash_creates_one_commit_with_requested_message_and_pr_tree() {
     assert_eq!(commit.message().expect("squash message"), format!("{SQUASH_MESSAGE}\n"));
     let head = fixture.repository.find_commit(fixture.head).expect("head");
     assert_eq!(commit.tree_id(), head.tree_id());
+}
+
+fn leftover_detached_worktree(fixture: &Fixture) -> PathBuf {
+    let path = fixture._directory.path().join("leftover-merge-worktree");
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(fixture.path())
+        .args(["worktree", "add", "--detach", "--"])
+        .arg(&path)
+        .arg(fixture.base.to_string())
+        .status()
+        .expect("spawn git worktree add");
+    assert!(status.success());
+    path
+}
+
+fn commit_in_leftover_worktree(path: &Path, reflog_action: Option<&str>) -> Oid {
+    fs::write(path.join(FILE_NAME), "stray squash output\n").expect("write stray content");
+    let mut command = Command::new("git");
+    command.arg("-C").arg(path);
+    if let Some(action) = reflog_action {
+        command.env("GIT_REFLOG_ACTION", action);
+    }
+    command.args(["commit", "--allow-empty", "-am", "stray squash output"]);
+    assert!(command.status().expect("spawn git commit").success());
+    Repository::open(path)
+        .expect("open leftover worktree")
+        .head()
+        .expect("leftover worktree head")
+        .peel_to_commit()
+        .expect("leftover worktree head commit")
+        .id()
+}
+
+#[test]
+fn leftover_merge_worktree_commit_with_own_reflog_action_is_not_own_commit() {
+    let fixture = Fixture::linear();
+    let worktree_path = leftover_detached_worktree(&fixture);
+    let oid = commit_in_leftover_worktree(&worktree_path, Some("gitvane-local-merge-worktree"));
+    let is_own =
+        git_engine::is_own_commit(fixture.path(), &oid.to_string()).expect("is_own_commit");
+    assert!(!is_own, "a surviving temporary merge worktree must never vouch for its own commit");
+}
+
+#[test]
+fn leftover_merge_worktree_commit_with_default_reflog_action_is_own_commit() {
+    let fixture = Fixture::linear();
+    let worktree_path = leftover_detached_worktree(&fixture);
+    let oid = commit_in_leftover_worktree(&worktree_path, None);
+    let is_own =
+        git_engine::is_own_commit(fixture.path(), &oid.to_string()).expect("is_own_commit");
+    assert!(is_own, "a plain git commit reflog message must still be recognised as made here");
 }
 
 #[test]

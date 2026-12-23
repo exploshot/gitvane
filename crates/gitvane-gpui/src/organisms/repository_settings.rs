@@ -185,17 +185,16 @@ fn agent_access_option(
 }
 
 fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHandler) -> Div {
-    let current_line = match body.current {
-        Some(choice) => agent_choice_label(choice).to_owned(),
-        None => copy::AGENT_ACCESS_SETTINGS_NOT_SET.to_owned(),
+    let current_line = match (body.loaded, body.current) {
+        (false, _) => copy::AGENT_ACCESS_SETTINGS_LOADING.to_owned(),
+        (true, Some(choice)) => agent_choice_label(choice).to_owned(),
+        (true, None) => copy::AGENT_ACCESS_SETTINGS_NOT_SET.to_owned(),
     };
     let help = div().py_3().child(muted_text(current_line)).into_any_element();
-    let active_runs = (body.active_runs > 0).then(|| {
-        div()
-            .py_3()
-            .child(muted_text(copy::agent_access_active_run_count(body.active_runs)))
-            .into_any_element()
-    });
+    let active_runs = div()
+        .py_3()
+        .child(muted_text(copy::agent_access_active_run_count(body.active_runs)))
+        .into_any_element();
     let options = [
         agent_access_option(
             AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER,
@@ -226,7 +225,7 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
         RepositorySettingsTab::Agents.group_title(),
         None,
         None,
-        std::iter::once(help).chain(active_runs).chain(options),
+        [help, active_runs].into_iter().chain(options),
     )
 }
 

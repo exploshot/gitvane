@@ -6,14 +6,18 @@ use gitvane_core::agent_run_choice_copy::{
 };
 use gpui::{AnyElement, Context, SharedString};
 use shared_types::RepositoryAgentChoice;
+use shared_types::account_registry::KeyAccountUse;
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::element_ids::{
-    AGENT_ACCESS_CHOICE_MODAL_SELECTOR, AGENT_ACCESS_FORK_MODAL_SELECTOR, AGENT_ACCESS_FORK_RUN_ID,
-    AGENT_ACCESS_IN_MICRO_VM_ID, AGENT_ACCESS_NOT_ALLOWED_ID, AGENT_ACCESS_ON_THIS_COMPUTER_ID,
+    ACCOUNT_PREFERENCE_ALLOW_ID, ACCOUNT_PREFERENCE_DENY_ID, ACCOUNT_PREFERENCE_KEY_FIRST_ID,
+    ACCOUNT_PREFERENCE_MODAL_SELECTOR, ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_ID,
+    ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_ID, AGENT_ACCESS_CHOICE_MODAL_SELECTOR,
+    AGENT_ACCESS_FORK_MODAL_SELECTOR, AGENT_ACCESS_FORK_RUN_ID, AGENT_ACCESS_IN_MICRO_VM_ID,
+    AGENT_ACCESS_NOT_ALLOWED_ID, AGENT_ACCESS_ON_THIS_COMPUTER_ID,
 };
 use crate::model::{
     AgentRunAction, AgentStartQuestion, PendingAgentStart, repository_name, short_oid,
@@ -38,6 +42,42 @@ const CHOICE_OPTIONS: [AgentAccessOption<AgentRunAction>; 3] = [
         label: copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
         detail: AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
         action: AgentRunAction::ChooseAgentAccess(RepositoryAgentChoice::NotAllowed),
+    },
+];
+
+const ACCOUNT_PREFERENCE_BOTH_OPTIONS: [AgentAccessOption<AgentRunAction>; 3] = [
+    AgentAccessOption {
+        id: ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_ID,
+        label: copy::ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_LABEL,
+        detail: copy::ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_DETAIL,
+        action: AgentRunAction::ChooseAccountPreference(KeyAccountUse::WhenNeeded),
+    },
+    AgentAccessOption {
+        id: ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_ID,
+        label: copy::ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_LABEL,
+        detail: copy::ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_DETAIL,
+        action: AgentRunAction::ChooseAccountPreference(KeyAccountUse::OnlyWhenChosen),
+    },
+    AgentAccessOption {
+        id: ACCOUNT_PREFERENCE_KEY_FIRST_ID,
+        label: copy::ACCOUNT_PREFERENCE_KEY_FIRST_LABEL,
+        detail: copy::ACCOUNT_PREFERENCE_KEY_FIRST_DETAIL,
+        action: AgentRunAction::ChooseAccountPreference(KeyAccountUse::First),
+    },
+];
+
+const ACCOUNT_PREFERENCE_SOLO_OPTIONS: [AgentAccessOption<AgentRunAction>; 2] = [
+    AgentAccessOption {
+        id: ACCOUNT_PREFERENCE_ALLOW_ID,
+        label: copy::ACCOUNT_PREFERENCE_ALLOW_LABEL,
+        detail: "",
+        action: AgentRunAction::ChooseAccountPreference(KeyAccountUse::WhenNeeded),
+    },
+    AgentAccessOption {
+        id: ACCOUNT_PREFERENCE_DENY_ID,
+        label: copy::ACCOUNT_PREFERENCE_DENY_LABEL,
+        detail: "",
+        action: AgentRunAction::ChooseAccountPreference(KeyAccountUse::OnlyWhenChosen),
     },
 ];
 
@@ -89,6 +129,30 @@ impl AgentsView {
                     AgentRunAction::CancelStartQuestion,
                 ))
             }
+            AgentStartQuestion::AccountPreference(question) => {
+                let options: &[AgentAccessOption<AgentRunAction>] = if question.has_subscription {
+                    &ACCOUNT_PREFERENCE_BOTH_OPTIONS
+                } else {
+                    &ACCOUNT_PREFERENCE_SOLO_OPTIONS
+                };
+                let prompt = if question.has_subscription {
+                    copy::ACCOUNT_PREFERENCE_BOTH_BODY
+                } else {
+                    copy::ACCOUNT_PREFERENCE_SOLO_BODY
+                };
+                Some(agent_access_modal(
+                    AgentAccessModal {
+                        selector: ACCOUNT_PREFERENCE_MODAL_SELECTOR,
+                        title: copy::ACCOUNT_PREFERENCE_TITLE,
+                        body: Some(prompt.into()),
+                        options,
+                        close_label: copy::ACCOUNT_PREFERENCE_CLOSE,
+                        focus: &self.question_focus,
+                    },
+                    on_action,
+                    AgentRunAction::CancelStartQuestion,
+                ))
+            }
         }
     }
 
@@ -123,6 +187,30 @@ impl AgentsView {
             return;
         };
         let work = self.runs_backend.confirm_fork_run(path, head_commit);
+        self.runs_job(
+            RunsJob::new(
+                Some(copy::JOB_SAVING_AGENT_ACCESS),
+                copy::AGENT_ACCESS_SAVE_FAILED,
+                copy::AGENT_ACCESS_GROUP,
+            ),
+            work,
+            |view, (), cx| view.retry_pending_start(cx),
+            cx,
+        );
+    }
+
+    pub(super) fn answer_account_preference(
+        &mut self,
+        key_account_use: KeyAccountUse,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(AgentStartQuestion::AccountPreference(question)) =
+            self.start_question.question().cloned()
+        else {
+            self.start_question.cancel();
+            return;
+        };
+        let work = self.runs_backend.set_account_preference(question.key_accounts, key_account_use);
         self.runs_job(
             RunsJob::new(
                 Some(copy::JOB_SAVING_AGENT_ACCESS),

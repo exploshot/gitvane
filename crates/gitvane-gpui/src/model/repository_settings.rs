@@ -143,6 +143,7 @@ pub struct RepositoryAccessBody {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentAccessSettingsBody {
     pub current: Option<RepositoryAgentChoice>,
+    pub loaded: bool,
     pub active_runs: usize,
 }
 
@@ -216,6 +217,7 @@ pub struct RepositorySettingsModel {
     unavailable: bool,
     agent_choice: Option<RepositoryAgentChoice>,
     agent_choice_remote: bool,
+    agent_choice_loaded: bool,
     active_agent_runs: usize,
 }
 
@@ -425,11 +427,13 @@ impl RepositorySettingsModel {
 
     pub fn set_agent_choice_loaded(&mut self, choice: Option<RepositoryAgentChoice>) {
         self.agent_choice_remote = false;
+        self.agent_choice_loaded = true;
         self.agent_choice = choice;
     }
 
     pub fn mark_agent_choice_remote(&mut self) {
         self.agent_choice_remote = true;
+        self.agent_choice_loaded = true;
         self.agent_choice = None;
     }
 
@@ -585,6 +589,7 @@ impl RepositorySettingsModel {
         }
         RepositorySettingsBody::AgentAccess(AgentAccessSettingsBody {
             current: self.agent_choice,
+            loaded: self.agent_choice_loaded,
             active_runs: self.active_agent_runs,
         })
     }

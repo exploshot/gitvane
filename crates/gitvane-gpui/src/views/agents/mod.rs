@@ -287,6 +287,9 @@ impl AgentsView {
 
     fn store_checked(&mut self, changed: bool, cx: &mut Context<Self>) {
         self.store_changed |= changed;
+        if changed {
+            self.reload_repository_choice(cx);
+        }
         if self.store_changed || !self.runs.loaded() {
             self.refresh_changed_runs(cx);
         }
@@ -901,6 +904,9 @@ impl AgentsView {
                 if let Some(path) = self.repository.clone() {
                     self.start_question.open_choice(path);
                 }
+            }
+            AgentRunAction::ChooseAccountPreference(key_account_use) => {
+                self.answer_account_preference(key_account_use, cx)
             }
         }
         cx.notify();

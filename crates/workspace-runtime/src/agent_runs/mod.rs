@@ -113,8 +113,9 @@ mod terminal;
 pub use artifacts::*;
 pub(crate) use choice::admit_agent_commit;
 pub use choice::{
-    confirm_fork_commit, require_fork_confirmation, resolve_repository_choice,
-    set_repository_choice, show_repository_choice,
+    confirm_fork_commit, is_commit_confirmed_or_own, is_queued_waiting_for_choice,
+    require_fork_confirmation, resolve_repository_choice, set_repository_choice,
+    show_repository_choice,
 };
 pub use egress::*;
 use inbox::*;

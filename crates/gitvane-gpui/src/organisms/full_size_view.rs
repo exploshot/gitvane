@@ -178,6 +178,7 @@ impl RenderOnce for FullSizeView {
                 div()
                     .w(px(theme::CANVAS_ZOOM_LABEL_WIDTH_PX))
                     .flex_none()
+                    .whitespace_nowrap()
                     .child(copy::full_size_zoom(viewport.scale * PERCENT)),
             )
             .child(secondary_button(

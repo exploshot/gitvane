@@ -477,10 +477,19 @@ fn stat_for_delta(
     let delta = diff.get_delta(index).ok_or_else(|| Error::Diff {
         detail: "The selected changed file is no longer available".to_string(),
     })?;
-    let old_bytes = file_bytes(repo, odb, delta.old_file(), false, options.core_symlinks)?;
     let workdir_side = options.workdir_new
         && delta.status() != Delta::Deleted
         && !matches!(delta.new_file().mode(), FileMode::Commit | FileMode::Tree);
+    let pointer = match crate::lfs_pointer::committed_pointer(odb, delta.old_file().id())? {
+        Some(pointer) => Some(pointer),
+        None if !workdir_side => crate::lfs_pointer::committed_pointer(odb, delta.new_file().id())?,
+        None => None,
+    };
+    if let Some(pointer) = pointer {
+        let status = crate::lfs_pointer::probe_lfs_object(repo, &pointer)?;
+        return Ok(DiffFileStats::Lfs { path, status });
+    }
+    let old_bytes = file_bytes(repo, odb, delta.old_file(), false, options.core_symlinks)?;
     let mut new_bytes =
         file_bytes(repo, odb, delta.new_file(), workdir_side, options.core_symlinks)?;
     (options.checkpoint)()?;

@@ -1,8 +1,8 @@
 use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use git2::{
@@ -335,6 +335,10 @@ fn selectable_diff(
         } else if snapshot != crate::staging::snapshot(repo)? {
             return Err(crate::staging::selection_error());
         }
+        augment_lfs_metadata(repo, &mut files, checkpoint)?;
+        if !staged {
+            mark_unchanged_lfs_files(repo, &diff, &mut files, checkpoint)?;
+        }
         Ok(files)
     })
 }
@@ -504,6 +508,7 @@ fn tree_diff_files(
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
+        augment_lfs_metadata(repo, &mut files, checkpoint)?;
         Ok(files)
     })
 }
@@ -559,6 +564,8 @@ fn workdir_diff_files(
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
+        augment_lfs_metadata(repo, &mut files, checkpoint)?;
+        mark_unchanged_lfs_files(repo, &diff, &mut files, checkpoint)?;
         Ok(files)
     })
 }
@@ -692,6 +699,8 @@ pub fn get_worktree_wip_diff_with_progress(
         progress(first_pass_units + completed, total_units)?;
     }
     checkpoint()?;
+    augment_lfs_metadata(&repo, &mut retained, checkpoint)?;
+    mark_unchanged_lfs_files(&repo, &diff, &mut retained, checkpoint)?;
     Ok(retained)
 }
 
@@ -1122,6 +1131,10 @@ fn get_diff_path_validated(
         }
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, target, None, selected, None)?;
+        augment_lfs_metadata(repo, &mut files, checkpoint)?;
+        if matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. }) {
+            mark_unchanged_lfs_files(repo, &diff, &mut files, checkpoint)?;
+        }
         Ok(files)
     })
 }
@@ -1443,9 +1456,269 @@ fn attach_working_blobs(
             ),
             oid,
             bytes: size,
+            lfs: None,
         });
     }
     Ok(())
+}
+
+pub(crate) fn augment_lfs_status(
+    repo: &Repository,
+    files: &mut [DiffFile],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    for file in files.iter_mut() {
+        checkpoint()?;
+        let mut tracked = false;
+        for blob in [&mut file.old_blob, &mut file.new_blob].into_iter().flatten() {
+            blob.lfs = lfs_blob_status(repo, blob)?;
+            tracked |= blob.lfs.is_some();
+        }
+        if tracked {
+            file.binary = true;
+        }
+    }
+    Ok(())
+}
+
+const MAX_LFS_TEXT_REWRITES_PER_DIFF: usize = 50;
+
+pub(crate) fn augment_lfs_metadata(
+    repo: &Repository,
+    files: &mut [DiffFile],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    augment_lfs_status(repo, files, checkpoint)?;
+    let root = crate::working_file::working_root_or_none(repo)?;
+    let Some(root) = root.as_deref() else { return Ok(()) };
+    let mut rewritten = 0;
+    for file in files.iter_mut() {
+        checkpoint()?;
+        if rewritten >= MAX_LFS_TEXT_REWRITES_PER_DIFF {
+            break;
+        }
+        if lfs_text_eligible(file) {
+            rewritten += 1;
+        }
+        rewrite_lfs_text_hunks_for(repo, root, file, checkpoint)?;
+    }
+    Ok(())
+}
+
+const LFS_TEXT_PATCH_MAX_BYTES: usize = 4 * 1024 * 1024;
+const LFS_REWRITTEN_CONTEXT_REASON: &str =
+    "Unchanged context is unavailable for rewritten Git LFS content.";
+
+fn lfs_text_eligible(file: &DiffFile) -> bool {
+    let tracked =
+        [&file.old_blob, &file.new_blob].into_iter().flatten().any(|blob| blob.lfs.is_some());
+    if !tracked {
+        return false;
+    }
+    let Some(path) = file.new_path.as_deref().or(file.old_path.as_deref()) else {
+        return false;
+    };
+    let bytes = path.as_bytes();
+    !crate::image_blob::is_image_path(bytes)
+        && !crate::image_blob::is_drawing_path(bytes)
+        && !crate::uasset::is_uasset_path(bytes)
+}
+
+fn lfs_text_content(
+    repo: &Repository,
+    root: &Path,
+    blob: &mut DiffBlob,
+    path: &str,
+) -> Result<Option<Vec<u8>>, Error> {
+    if blob.working.is_some() {
+        return match crate::working_file::inspect_working_blob_at(
+            root,
+            path,
+            LFS_TEXT_PATCH_MAX_BYTES,
+        ) {
+            Ok(crate::working_file::WorkingImageInspection::Ready(inspection)) => {
+                Ok(Some(inspection.bytes))
+            }
+            Ok(_) => Ok(None),
+            Err(Error::WorkingFileStale { .. }) => Ok(None),
+            Err(error) => Err(error),
+        };
+    }
+    if !matches!(blob.lfs, Some(shared_types::LfsBlobStatus::Found { .. })) {
+        return Ok(None);
+    }
+    let Some(oid) = &blob.oid else { return Ok(None) };
+    let oid = validated_oid(oid)?;
+    let found = repo.find_blob(oid).map_err(|error| git_err("lfs_text_blob", error))?;
+    match crate::lfs_pointer::resolve_pointer_content(
+        repo,
+        found.content(),
+        LFS_TEXT_PATCH_MAX_BYTES,
+    )? {
+        crate::lfs_pointer::PointerContent::Found { bytes } => Ok(Some(bytes)),
+        crate::lfs_pointer::PointerContent::Damaged { size } => {
+            blob.lfs = Some(shared_types::LfsBlobStatus::Damaged { size });
+            Ok(None)
+        }
+        _ => Ok(None),
+    }
+}
+
+fn rewrite_lfs_text_hunks_for(
+    repo: &Repository,
+    root: &Path,
+    file: &mut DiffFile,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    if !lfs_text_eligible(file) {
+        return Ok(());
+    }
+    let old_path = file.old_path.clone();
+    let old_bytes = match (&mut file.old_blob, old_path) {
+        (Some(blob), Some(path)) => match lfs_text_content(repo, root, blob, &path)? {
+            Some(bytes) => bytes,
+            None => return Ok(()),
+        },
+        _ => Vec::new(),
+    };
+    let new_path = file.new_path.clone();
+    let new_bytes = match (&mut file.new_blob, new_path) {
+        (Some(blob), Some(path)) => match lfs_text_content(repo, root, blob, &path)? {
+            Some(bytes) => bytes,
+            None => return Ok(()),
+        },
+        _ => Vec::new(),
+    };
+    apply_lfs_text_patch(file, &old_bytes, &new_bytes, checkpoint)
+}
+
+fn apply_lfs_text_patch(
+    file: &mut DiffFile,
+    old_bytes: &[u8],
+    new_bytes: &[u8],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let old_path = file.old_path.as_deref().map(Path::new);
+    let new_path = file.new_path.as_deref().map(Path::new);
+    let mut options = DiffOptions::new();
+    let patch =
+        git2::Patch::from_buffers(old_bytes, old_path, new_bytes, new_path, Some(&mut options))
+            .map_err(|error| git_err("lfs_text_patch", error))?;
+    let delta = patch.delta();
+    if delta.old_file().is_binary() || delta.new_file().is_binary() {
+        return Ok(());
+    }
+    let mut hunks = Vec::with_capacity(patch.num_hunks());
+    for hunk_index in 0..patch.num_hunks() {
+        checkpoint()?;
+        let (hunk, line_count) =
+            patch.hunk(hunk_index).map_err(|error| git_err("lfs_text_hunk", error))?;
+        let mut lines = Vec::with_capacity(line_count);
+        for line_index in 0..line_count {
+            checkpoint()?;
+            let line = patch
+                .line_in_hunk(hunk_index, line_index)
+                .map_err(|error| git_err("lfs_text_line", error))?;
+            if let Some(origin) = line_origin(line.origin()) {
+                lines.push(DiffLine {
+                    origin,
+                    old_lineno: line.old_lineno(),
+                    new_lineno: line.new_lineno(),
+                    content: String::from_utf8_lossy(line.content()).into_owned(),
+                    raw_content: line.content().to_vec(),
+                });
+            }
+        }
+        hunks.push(DiffHunk {
+            selection: None,
+            header: String::from_utf8_lossy(hunk.header()).into_owned(),
+            old_start: hunk.old_start(),
+            old_lines: hunk.old_lines(),
+            new_start: hunk.new_start(),
+            new_lines: hunk.new_lines(),
+            lines,
+        });
+    }
+    file.hunks = hunks;
+    file.binary = false;
+    file.context = None;
+    file.context_unavailable_reason = Some(LFS_REWRITTEN_CONTEXT_REASON.to_owned());
+    Ok(())
+}
+
+fn committed_lfs_pointer(
+    repo: &Repository,
+    blob: &DiffBlob,
+) -> Result<Option<crate::lfs_pointer::LfsPointer>, Error> {
+    if blob.working.is_some() {
+        return Ok(None);
+    }
+    let Some(oid) = &blob.oid else { return Ok(None) };
+    let oid = validated_oid(oid)?;
+    let odb = repo.odb().map_err(|error| git_err("lfs_status_odb", error))?;
+    crate::lfs_pointer::committed_pointer(&odb, oid)
+}
+
+fn lfs_blob_status(
+    repo: &Repository,
+    blob: &DiffBlob,
+) -> Result<Option<shared_types::LfsBlobStatus>, Error> {
+    let Some(pointer) = committed_lfs_pointer(repo, blob)? else { return Ok(None) };
+    crate::lfs_pointer::probe_lfs_object(repo, &pointer).map(Some)
+}
+
+fn delta_modes_by_path(diff: &Diff<'_>) -> HashMap<Vec<u8>, (FileMode, FileMode)> {
+    let mut modes = HashMap::new();
+    for delta in diff.deltas() {
+        let path = delta.new_file().path_bytes().or_else(|| delta.old_file().path_bytes());
+        if let Some(path) = path {
+            modes.insert(path.to_vec(), (delta.old_file().mode(), delta.new_file().mode()));
+        }
+    }
+    modes
+}
+
+fn mark_unchanged_lfs_files(
+    repo: &Repository,
+    diff: &Diff<'_>,
+    files: &mut [DiffFile],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let modes = delta_modes_by_path(diff);
+    for file in files.iter_mut() {
+        checkpoint()?;
+        let mode_changed =
+            match file.new_path.as_deref().and_then(|path| modes.get(path.as_bytes())) {
+                Some((old_mode, new_mode)) => old_mode != new_mode,
+                None => false,
+            };
+        if !mode_changed && unchanged_lfs_file(repo, file, checkpoint)? {
+            file.content_unchanged = true;
+            file.hunks.clear();
+        }
+    }
+    Ok(())
+}
+
+fn unchanged_lfs_file(
+    repo: &Repository,
+    file: &DiffFile,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<bool, Error> {
+    if file.status != DiffFileStatus::Modified {
+        return Ok(false);
+    }
+    let (Some(old_blob), Some(path)) = (&file.old_blob, &file.new_path) else {
+        return Ok(false);
+    };
+    let Some(pointer) = committed_lfs_pointer(repo, old_blob)? else { return Ok(false) };
+    crate::working_file::working_file_matches_lfs_pointer(
+        repo,
+        path,
+        pointer.size,
+        &pointer.oid,
+        checkpoint,
+    )
 }
 
 pub(crate) fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {
@@ -1484,16 +1757,19 @@ impl DiffAccumulator {
                 working: None,
                 oid: (!delta.old_file().id().is_zero()).then(|| delta.old_file().id().to_string()),
                 bytes: delta.old_file().size(),
+                lfs: None,
             }),
             new_blob: (status != DiffFileStatus::Deleted).then(|| DiffBlob {
                 working: None,
                 oid: (!delta.new_file().id().is_zero()).then(|| delta.new_file().id().to_string()),
                 bytes: delta.new_file().size(),
+                lfs: None,
             }),
             encoding: None,
             hunks: Vec::new(),
             context: None,
             context_unavailable_reason: None,
+            content_unchanged: false,
         });
     }
 

@@ -82,6 +82,8 @@ mod diff_cancellation;
 mod diff_context;
 #[path = "../diff_lazy_files.rs"]
 mod diff_lazy_files;
+#[path = "../diff_lfs.rs"]
+mod diff_lfs;
 #[path = "../diff_parser.rs"]
 mod diff_parser;
 #[path = "../diff_renames.rs"]

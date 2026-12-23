@@ -787,9 +787,15 @@ fn parse_paragraph(
             // so a CRLF document still carries its carriage return here. Take
             // the CR with the newline: dropping only the newline would strand
             // the CR in the middle of the reflowed line.
-            let line_break =
-                if cx.markdown_extensions.preserves_hard_wraps() { "\n" } else { " " };
-            text = val.value.replace("\r\n", "\n").replace(['\n', '\r'], line_break);
+            let line_break = if cx.markdown_extensions.preserves_hard_wraps() {
+                "\n"
+            } else {
+                " "
+            };
+            text = val
+                .value
+                .replace("\r\n", "\n")
+                .replace(['\n', '\r'], line_break);
             paragraph.push(mapped_inline(source, text.clone(), node, cx))
         }
         Node::Emphasis(val) => {

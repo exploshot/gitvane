@@ -258,7 +258,6 @@ pub enum CompanionAction {
     Decide { execution: String, revision: u64, approve: bool },
     CancelRun { run_id: AgentRunId, revision: u64 },
     TriggerAgentStep { run_id: AgentRunId, revision: u64, text: String },
-    SubmitReviewDecision(CompanionReviewDecision),
     DecideToolCall { call_id: String, argument_sha256: String, approve: bool },
     Review(CompanionReviewWrite),
 }
@@ -269,8 +268,11 @@ impl CompanionAction {
             Self::Decide { .. } => CompanionCapability::DecideApprovals,
             Self::CancelRun { .. } => CompanionCapability::CancelRuns,
             Self::TriggerAgentStep { .. } => CompanionCapability::SteerRuns,
-            Self::SubmitReviewDecision(_) => CompanionCapability::SubmitReviews,
             Self::DecideToolCall { .. } => CompanionCapability::DecideToolCalls,
+            Self::Review(CompanionReviewWrite {
+                write: CompanionWrite::Submit { verdict, .. },
+                ..
+            }) if verdict.approves().is_some() => CompanionCapability::SubmitReviews,
             Self::Review(_) => CompanionCapability::WriteReviews,
         }
     }
@@ -278,7 +280,6 @@ impl CompanionAction {
     pub fn approves(&self) -> Option<bool> {
         match self {
             Self::Decide { approve, .. } | Self::DecideToolCall { approve, .. } => Some(*approve),
-            Self::SubmitReviewDecision(decision) => Some(decision.approve),
             Self::Review(CompanionReviewWrite {
                 write: CompanionWrite::Submit { verdict, .. },
                 ..
@@ -286,16 +287,6 @@ impl CompanionAction {
             Self::CancelRun { .. } | Self::TriggerAgentStep { .. } | Self::Review(_) => None,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompanionReviewDecision {
-    pub repository: String,
-    pub number: u64,
-    pub head: String,
-    pub approve: bool,
-    pub body: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

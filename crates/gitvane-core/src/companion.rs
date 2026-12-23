@@ -21,10 +21,10 @@ use shared_types::companion::{
     CompanionCapability, CompanionDevice, CompanionDeviceInfo, CompanionDiffContent,
     CompanionDiffLine, CompanionDiffLineKind, CompanionFile, CompanionFileComment,
     CompanionFileDiff, CompanionOutcome, CompanionReply, CompanionRepository, CompanionRequest,
-    CompanionReview, CompanionReviewComment, CompanionReviewDecision, CompanionReviewFile,
-    CompanionReviewSummary, CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall,
-    CompanionVerdict, CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS,
-    PairingLink, bounded_host_addresses, pairing_addresses, valid_relay_scheme,
+    CompanionReview, CompanionReviewComment, CompanionReviewFile, CompanionReviewSummary,
+    CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall, CompanionWorktree,
+    CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS, PairingLink, bounded_host_addresses,
+    pairing_addresses, valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{ProviderChangedFile, ProviderReviewComment};
@@ -69,7 +69,7 @@ use crate::waiting_tool_calls::{
 
 mod writing;
 
-use writing::{HeldReview, comment_rights};
+use writing::comment_rights;
 
 const COMPANION_OPERATION: &str = "companion";
 const HOST_NAME_PREFIX: &str = "GitVane ";
@@ -1002,20 +1002,6 @@ impl CompanionHost {
         }))
     }
 
-    async fn submit_review(&self, decision: CompanionReviewDecision, right: Right) -> Result<Work> {
-        let CompanionReviewDecision { repository, number, head, approve, body } = decision;
-        let (source, stored) = self.stored_repository(&repository).await?;
-        let (key, held) = self.held_head(&stored, number).await?;
-        if held != head {
-            return Err(rejected(CompanionRejection::StateChanged));
-        }
-        let verdict =
-            if approve { CompanionVerdict::Approve } else { CompanionVerdict::RequestChanges };
-        let body = bounded_passage(&body, MAX_COMMENT_CHARACTERS);
-        let held = HeldReview { source, stored, key, number, head };
-        self.submit_verdict(held, verdict, body, None, right).await
-    }
-
     fn repository_name(&self, id: &str) -> Result<String> {
         let known = self.repositories()?.into_iter().find(|held| held.id == id);
         Ok(known.map_or_else(|| text(id), |held| file_name(&held.path)))
@@ -1028,10 +1014,6 @@ impl CompanionHost {
             CompanionAction::TriggerAgentStep { run_id, text, .. } => {
                 let instruction = bounded_passage(text, MAX_COMMENT_CHARACTERS);
                 format!("{}: {instruction:?}", run_id.to_hex())
-            }
-            CompanionAction::SubmitReviewDecision(decision) => {
-                let repository = self.repository_name(&decision.repository)?;
-                text(&format!("{repository} #{} {}", decision.number, decision.head))
             }
             CompanionAction::DecideToolCall { call_id, .. } => text(call_id),
             CompanionAction::Review(review) => {
@@ -1069,9 +1051,6 @@ impl CompanionHost {
             }
             CompanionAction::TriggerAgentStep { run_id, revision, text } => {
                 self.steer(run_id, revision, &text, right, idempotency_key).await
-            }
-            CompanionAction::SubmitReviewDecision(decision) => {
-                self.submit_review(decision, right).await
             }
             CompanionAction::DecideToolCall { call_id, argument_sha256, approve } => {
                 self.decide_tool_call(&call_id, &argument_sha256, approve, right, target).await

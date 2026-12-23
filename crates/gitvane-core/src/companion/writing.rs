@@ -46,7 +46,7 @@ use crate::review_drafts::{
     load_review_draft_impl,
 };
 
-pub(super) struct HeldReview {
+struct HeldReview {
     pub source: RepositorySource,
     pub stored: RecordId,
     pub key: PullRequestSnapshotKey,
@@ -555,7 +555,7 @@ impl CompanionHost {
         }
     }
 
-    pub(super) async fn submit_verdict(
+    async fn submit_verdict(
         &self,
         held: HeldReview,
         verdict: CompanionVerdict,
@@ -563,8 +563,8 @@ impl CompanionHost {
         draft: Option<ReviewDraftDto>,
         right: Right,
     ) -> Result<Work> {
-        let commented = draft.as_ref().is_some_and(|draft| !draft.comments.is_empty());
-        if verdict == CompanionVerdict::Comment && !commented && body.trim().is_empty() {
+        let draft = draft.filter(|draft| !draft.comments.is_empty());
+        if verdict == CompanionVerdict::Comment && draft.is_none() && body.trim().is_empty() {
             return Err(rejected(CompanionRejection::MalformedRequest));
         }
         let store = self.session.store();
@@ -577,14 +577,17 @@ impl CompanionHost {
             Some(_) => Some(self.linked_checkout(&held.stored).await?.path),
             None => None,
         };
-        let decides = verdict.approves().map(|_| Right {
+        let comments = draft.as_ref().map(|_| Right {
             store: Arc::clone(&right.store),
             device: right.device.clone(),
-            capability: CompanionCapability::SubmitReviews,
+            capability: CompanionCapability::WriteReviews,
         });
+        if let Some(comments) = &comments {
+            comments.require()?;
+        }
         let admit = move || {
-            if let Some(decides) = &decides {
-                decides.require()?;
+            if let Some(comments) = &comments {
+                comments.require()?;
             }
             right.require().map(drop)
         };

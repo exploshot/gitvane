@@ -14,8 +14,7 @@ use shared_types::companion::{
     CompanionDiffLineKind as CoreDiffLineKind, CompanionFileComment as CoreFileComment,
     CompanionFileDiff as CoreFileDiff, CompanionOutcome as CoreOutcome,
     CompanionRepository as CoreRepository, CompanionReview as CoreReview,
-    CompanionReviewComment as CoreReviewComment,
-    CompanionReviewDecision as CoreReviewDecisionInput, CompanionReviewFile as CoreReviewFile,
+    CompanionReviewComment as CoreReviewComment, CompanionReviewFile as CoreReviewFile,
     CompanionReviewSummary as CoreReviewSummary, CompanionReviewWrite as CoreReviewWrite,
     CompanionRun as CoreRun, CompanionRunStep as CoreRunStep, CompanionStatus as CoreStatus,
     CompanionToolCall as CoreToolCall, CompanionVerdict as CoreVerdict,
@@ -794,25 +793,6 @@ impl From<CoreFileDiff> for CompanionFileDiff {
 }
 
 #[derive(uniffi::Record)]
-pub struct CompanionReviewDecision {
-    pub repository: String,
-    pub number: u64,
-    pub head: String,
-    pub approve: bool,
-    pub body: String,
-}
-
-fn to_review_decision(decision: CompanionReviewDecision) -> CoreReviewDecisionInput {
-    CoreReviewDecisionInput {
-        repository: decision.repository,
-        number: decision.number,
-        head: decision.head,
-        approve: decision.approve,
-        body: decision.body,
-    }
-}
-
-#[derive(uniffi::Record)]
 pub struct CompanionAnchor {
     pub path: String,
     pub old_side: bool,
@@ -935,7 +915,6 @@ pub enum CompanionAction {
     Decide { execution: String, revision: u64, approve: bool },
     CancelRun { run_id: String, revision: u64 },
     TriggerAgentStep { run_id: String, revision: u64, text: String },
-    SubmitReviewDecision(CompanionReviewDecision),
     DecideToolCall { call_id: String, argument_sha256: String, approve: bool },
     Review { repository: String, number: u64, head: String, write: CompanionWrite },
 }
@@ -958,9 +937,6 @@ fn to_core_action(action: CompanionAction) -> Result<CoreAction, CompanionError>
         }
         CompanionAction::TriggerAgentStep { run_id, revision, text } => {
             CoreAction::TriggerAgentStep { run_id: to_run_id(run_id)?, revision, text }
-        }
-        CompanionAction::SubmitReviewDecision(decision) => {
-            CoreAction::SubmitReviewDecision(to_review_decision(decision))
         }
         CompanionAction::DecideToolCall { call_id, argument_sha256, approve } => {
             CoreAction::DecideToolCall { call_id, argument_sha256, approve }

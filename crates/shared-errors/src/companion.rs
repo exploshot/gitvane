@@ -32,7 +32,7 @@ pub enum CompanionRejection {
     RunNotListening,
     #[error("the provider does not offer this on the review")]
     ReviewActionUnavailable,
-    #[error("a review with unsent comments is open; send or discard it on the computer first")]
+    #[error("the provider holds an unsent review; submit or discard the open review first")]
     ReviewStarted,
     #[error("the provider did not confirm it; check the review on the computer")]
     ReviewUnconfirmed,

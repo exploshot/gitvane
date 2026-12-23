@@ -95,11 +95,7 @@ pub fn companion_action_title(
         (CompanionCapability::SteerRuns, _) => "Phone action: instruct agent",
         (CompanionCapability::SubmitReviews, Some(false)) => "Phone action: request changes",
         (CompanionCapability::SubmitReviews, _) => "Phone action: approve pull request",
-        (CompanionCapability::WriteReviews, Some(true)) => "Phone action: approve with comments",
-        (CompanionCapability::WriteReviews, Some(false)) => {
-            "Phone action: request changes with comments"
-        }
-        (CompanionCapability::WriteReviews, None) => "Phone action: write review comment",
+        (CompanionCapability::WriteReviews, _) => "Phone action: write review comment",
         (CompanionCapability::ReadToolOutput, _) => "Phone action: read tool results",
         (CompanionCapability::DecideToolCalls, Some(false)) => "Phone action: deny tool call",
         (CompanionCapability::DecideToolCalls, _) => "Phone action: allow tool call once",

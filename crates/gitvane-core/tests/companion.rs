@@ -38,9 +38,8 @@ use shared_types::agent_tooling::{RunToolGrant, ToolCallAnswerer, ToolCallInput}
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionCapability, CompanionDevice,
     CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff, CompanionOutcome,
-    CompanionReply, CompanionRequest, CompanionReviewDecision, CompanionReviewSummary,
-    CompanionReviewWrite, CompanionToolCall, CompanionVerdict, CompanionWrite,
-    MAX_COMPANION_REPLY_BYTES, PairingLink,
+    CompanionReply, CompanionRequest, CompanionReviewSummary, CompanionReviewWrite,
+    CompanionToolCall, CompanionVerdict, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions, ProviderConnectRequest,
@@ -140,6 +139,20 @@ fn refused(outcome: Result<()>, reason: CompanionRejection) {
 
 fn pair(secret: &str) -> CompanionRequest {
     CompanionRequest::Pair { secret: secret.to_owned(), name: "Phone".to_owned() }
+}
+
+fn approval(repository: String, head: &str) -> CompanionAction {
+    let write = CompanionWrite::Submit {
+        verdict: CompanionVerdict::Approve,
+        body: String::new(),
+        revision: None,
+    };
+    CompanionAction::Review(CompanionReviewWrite {
+        repository,
+        number: 7,
+        head: head.to_owned(),
+        write,
+    })
 }
 
 fn act(sequence: u64, action: CompanionAction) -> CompanionRequest {
@@ -271,13 +284,7 @@ async fn an_action_is_refused_without_its_right_on_stale_state_and_when_sent_twi
     let (_repository, phone, run_id) = phone_with_run(&desktop).await;
     let Desktop { store, host, .. } = &desktop;
     let device = phone.to_hex();
-    let review = CompanionReviewDecision {
-        repository: first_repository(host, phone).await,
-        number: 1,
-        head: "head".to_owned(),
-        approve: true,
-        body: String::new(),
-    };
+    let repository = first_repository(host, phone).await;
     let instruction = "go on\n".repeat(100) + "end";
     let cancel = CompanionAction::CancelRun { run_id, revision: 1 };
     let step = CompanionAction::TriggerAgentStep { run_id, revision: 1, text: instruction.clone() };
@@ -285,7 +292,7 @@ async fn an_action_is_refused_without_its_right_on_stale_state_and_when_sent_twi
         CompanionAction::Decide { execution: "flow".to_owned(), revision: 1, approve: true },
         cancel.clone(),
         step.clone(),
-        CompanionAction::SubmitReviewDecision(review),
+        approval(repository, "head"),
     ];
     for (sequence, action) in (1..).zip(actions) {
         let answer = ask(host, phone, act(sequence, action)).await;
@@ -696,7 +703,7 @@ async fn reviewed() -> Reviewed {
     let desktop = desktop_with(|store| {
         let github = Arc::new(GitHub {
             store: Arc::clone(&store),
-            phone: Some(DeviceId::from_bytes([1; 32]).to_hex()),
+            phone: None,
             sent: Mutex::new(Vec::new()),
         });
         let provider = Arc::new(
@@ -901,14 +908,7 @@ async fn a_head_without_its_files_shows_no_diff_and_takes_no_approval() {
 
     let right = CompanionCapability::SubmitReviews;
     allow_companion(store, &reviewed.phone.to_hex(), right, true).unwrap();
-    let review = CompanionReviewDecision {
-        repository: reviewed.repository.clone(),
-        number: 7,
-        head: moved,
-        approve: true,
-        body: String::new(),
-    };
-    let action = CompanionAction::SubmitReviewDecision(review);
+    let action = approval(reviewed.repository.clone(), &moved);
     refused(
         ask(&reviewed.desktop.host, reviewed.phone, act(1, action)).await,
         CompanionRejection::FilesNotLoaded,
@@ -921,7 +921,7 @@ async fn a_phone_revoked_while_the_provider_is_read_submits_no_review() {
     let desktop = desktop_with(|store| {
         let github = Arc::new(GitHub {
             store: Arc::clone(&store),
-            phone: None,
+            phone: Some(DeviceId::from_bytes([1; 32]).to_hex()),
             sent: Mutex::new(Vec::new()),
         });
         let provider = Arc::new(
@@ -948,14 +948,8 @@ async fn a_phone_revoked_while_the_provider_is_read_submits_no_review() {
     let right = CompanionCapability::SubmitReviews;
     allow_companion(&desktop.store, &phone.to_hex(), right, true).unwrap();
 
-    let review = CompanionReviewDecision {
-        repository: first_repository(&desktop.host, phone).await,
-        number: 7,
-        head: HEAD.to_owned(),
-        approve: true,
-        body: String::new(),
-    };
-    let action = CompanionAction::SubmitReviewDecision(review);
+    let repository = first_repository(&desktop.host, phone).await;
+    let action = approval(repository, HEAD);
     refused(ask(&desktop.host, phone, act(1, action)).await, CompanionRejection::NotPaired);
     let sent = github.sent.lock().unwrap();
     assert!(sent.iter().any(|(_, path)| path == PULL_PATH));
@@ -1222,7 +1216,7 @@ async fn a_pending_comment_sent_twice_is_held_once_in_the_computers_draft() {
     assert_eq!((held.anchor.line, held.body.as_str(), held.editable), (2, "why two?", true));
 
     let submit = |revision| CompanionWrite::Submit {
-        verdict: CompanionVerdict::Approve,
+        verdict: CompanionVerdict::Comment,
         body: String::new(),
         revision,
     };
@@ -1238,13 +1232,40 @@ async fn a_pending_comment_sent_twice_is_held_once_in_the_computers_draft() {
 }
 
 #[tokio::test]
-async fn a_verdict_needs_its_own_right_and_posts_nothing_without_it() {
+async fn a_verdict_and_a_comment_review_each_need_their_own_right() {
     let reviewed = reviewed().await;
-    may_write(&reviewed, CompanionCapability::WriteReviews);
     let submit = |verdict| CompanionWrite::Submit { verdict, body: String::new(), revision: None };
 
-    let empty = sent(&reviewed, 1, HEAD, submit(CompanionVerdict::Comment)).await;
-    refused(empty, CompanionRejection::MalformedRequest);
-    let approved = sent(&reviewed, 2, HEAD, submit(CompanionVerdict::Approve)).await;
+    may_write(&reviewed, CompanionCapability::WriteReviews);
+    let approved = sent(&reviewed, 1, HEAD, submit(CompanionVerdict::Approve)).await;
     refused(approved, CompanionRejection::CapabilityMissing);
+    let empty = sent(&reviewed, 2, HEAD, submit(CompanionVerdict::Comment)).await;
+    refused(empty, CompanionRejection::MalformedRequest);
+}
+
+#[tokio::test]
+async fn a_right_to_approve_alone_does_not_send_pending_comments() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::WriteReviews);
+    let head = committed_head(&reviewed).await;
+    let add = CompanionWrite::AddDraft {
+        anchor: CompanionAnchor { path: NOTES.to_owned(), old_side: false, line: 1, start: None },
+        body: "why?".to_owned(),
+    };
+    sent(&reviewed, 1, &head, add).await.unwrap();
+    let revision = reviewed.summary().await.writing.unwrap().draft.unwrap().revision;
+    let device = reviewed.phone.to_hex();
+    let store = &reviewed.desktop.store;
+    allow_companion(store, &device, CompanionCapability::WriteReviews, false).unwrap();
+    may_write(&reviewed, CompanionCapability::SubmitReviews);
+
+    let approve = CompanionWrite::Submit {
+        verdict: CompanionVerdict::Approve,
+        body: String::new(),
+        revision: Some(revision),
+    };
+    let unallowed = sent(&reviewed, 2, &head, approve).await;
+    refused(unallowed, CompanionRejection::CapabilityMissing);
+    let draft = reviewed.summary().await.writing.unwrap().draft.unwrap();
+    assert_eq!((draft.locked, draft.comment_count), (false, 1));
 }

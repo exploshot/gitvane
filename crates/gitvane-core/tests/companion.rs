@@ -165,6 +165,7 @@ fn approval(repository: String, head: &str) -> CompanionAction {
         verdict: CompanionVerdict::Approve,
         body: String::new(),
         revision: None,
+        merge_shown: false,
     };
     CompanionAction::Review(CompanionReviewWrite {
         repository,
@@ -609,7 +610,7 @@ impl HttpTransport for GitHub {
                     .iter()
                     .map(|run| {
                         json!({"id": 5, "workflow_id": 3, "event": "pull_request",
-                            "head_sha": HEAD, "status": run.0, "conclusion": run.1})
+                            "name": "release", "head_sha": HEAD, "status": run.0, "conclusion": run.1})
                     })
                     .collect();
                 json!({"total_count": runs.len(), "workflow_runs": runs})
@@ -1335,6 +1336,7 @@ async fn a_pending_comment_sent_twice_is_held_once_in_the_computers_draft() {
         verdict: CompanionVerdict::Comment,
         body: String::new(),
         revision,
+        merge_shown: false,
     };
     let stale = sent(&reviewed, 3, &head, submit(Some("seen-before".to_owned()))).await;
     refused(stale, CompanionRejection::StateChanged);
@@ -1361,7 +1363,12 @@ async fn a_pending_comment_sent_twice_is_held_once_in_the_computers_draft() {
 #[tokio::test]
 async fn a_verdict_and_a_comment_review_each_need_their_own_right() {
     let reviewed = reviewed().await;
-    let submit = |verdict| CompanionWrite::Submit { verdict, body: String::new(), revision: None };
+    let submit = |verdict| CompanionWrite::Submit {
+        verdict,
+        body: String::new(),
+        revision: None,
+        merge_shown: false,
+    };
 
     may_write(&reviewed, CompanionCapability::WriteReviews);
     let approved = sent(&reviewed, 1, HEAD, submit(CompanionVerdict::Approve)).await;
@@ -1390,6 +1397,7 @@ async fn a_right_to_approve_alone_does_not_send_pending_comments() {
         verdict: CompanionVerdict::Approve,
         body: String::new(),
         revision: Some(revision),
+        merge_shown: false,
     };
     let unallowed = sent(&reviewed, 2, &head, approve).await;
     refused(unallowed, CompanionRejection::CapabilityMissing);
@@ -1397,6 +1405,7 @@ async fn a_right_to_approve_alone_does_not_send_pending_comments() {
         verdict: CompanionVerdict::Approve,
         body: String::new(),
         revision: None,
+        merge_shown: false,
     };
     refused(sent(&reviewed, 3, &head, unseen).await, CompanionRejection::CapabilityMissing);
     assert_eq!(reviewed.summary().await.writing.unwrap().draft, None);
@@ -1430,6 +1439,7 @@ async fn comments_written_on_an_older_commit_are_marked_and_not_submitted() {
         verdict: CompanionVerdict::Comment,
         body: String::new(),
         revision: Some(draft.revision),
+        merge_shown: false,
     };
     refused(sent(&reviewed, 2, &head, submit).await, CompanionRejection::DraftOutdated);
 }
@@ -1451,7 +1461,7 @@ async fn pending_comment(reviewed: &Reviewed) -> (String, ReviewDraftDto) {
 }
 
 fn submit_of(verdict: CompanionVerdict, revision: Option<String>) -> CompanionWrite {
-    CompanionWrite::Submit { verdict, body: String::new(), revision }
+    CompanionWrite::Submit { verdict, body: String::new(), revision, merge_shown: false }
 }
 
 #[tokio::test]
@@ -1755,11 +1765,27 @@ async fn a_phone_resolves_no_thread_while_a_merge_is_scheduled() {
 async fn an_approval_that_would_merge_by_itself_needs_the_right_to_merge() {
     let reviewed = reviewed_with(Provided { auto_merge: true, ..PROVIDED }).await;
     may_write(&reviewed, CompanionCapability::SubmitReviews);
-    let approve = || submit_of(CompanionVerdict::Approve, None);
-    refused(sent(&reviewed, 1, HEAD, approve()).await, CompanionRejection::CapabilityMissing);
-    assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
+    let approve = |merge_shown| CompanionWrite::Submit {
+        verdict: CompanionVerdict::Approve,
+        body: String::new(),
+        revision: None,
+        merge_shown,
+    };
+    refused(sent(&reviewed, 1, HEAD, approve(true)).await, CompanionRejection::CapabilityMissing);
 
     may_write(&reviewed, CompanionCapability::MergePullRequests);
-    sent(&reviewed, 2, HEAD, approve()).await.unwrap();
+    refused(sent(&reviewed, 2, HEAD, approve(false)).await, CompanionRejection::AutoMergeOn);
+    assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
+
+    sent(&reviewed, 3, HEAD, approve(true)).await.unwrap();
+    assert_eq!(provider_writes(&reviewed).len(), 1);
+}
+
+#[tokio::test]
+async fn an_approval_without_a_scheduled_merge_needs_only_the_right_to_submit() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::SubmitReviews);
+    let approve = submit_of(CompanionVerdict::Approve, None);
+    sent(&reviewed, 1, HEAD, approve).await.unwrap();
     assert_eq!(provider_writes(&reviewed).len(), 1);
 }

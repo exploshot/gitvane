@@ -894,7 +894,7 @@ pub enum CompanionWrite {
     AddDraft { anchor: CompanionAnchor, body: String },
     EditDraft { comment: String, body: String, revision: String },
     RemoveDraft { comment: String, revision: String },
-    Submit { verdict: CompanionVerdict, body: String, revision: Option<String> },
+    Submit { verdict: CompanionVerdict, body: String, revision: Option<String>, merge_shown: bool },
 }
 
 fn to_core_write(write: CompanionWrite) -> CoreWrite {
@@ -915,13 +915,13 @@ fn to_core_write(write: CompanionWrite) -> CoreWrite {
         CompanionWrite::RemoveDraft { comment, revision } => {
             CoreWrite::RemoveDraft { comment, revision }
         }
-        CompanionWrite::Submit { verdict, body, revision } => {
+        CompanionWrite::Submit { verdict, body, revision, merge_shown } => {
             let verdict = match verdict {
                 CompanionVerdict::Comment => CoreVerdict::Comment,
                 CompanionVerdict::Approve => CoreVerdict::Approve,
                 CompanionVerdict::RequestChanges => CoreVerdict::RequestChanges,
             };
-            CoreWrite::Submit { verdict, body, revision }
+            CoreWrite::Submit { verdict, body, revision, merge_shown }
         }
     }
 }

@@ -50,6 +50,12 @@ use crate::review_drafts::{
     load_review_draft_impl, remove_review_draft_comment_impl,
 };
 
+struct Decision {
+    verdict: CompanionVerdict,
+    body: String,
+    merge_shown: bool,
+}
+
 struct HeldReview {
     pub source: RepositorySource,
     pub stored: RecordId,
@@ -522,12 +528,13 @@ impl CompanionHost {
                     .map_err(draft_changed)
                 }))
             }
-            CompanionWrite::Submit { verdict, body, revision } => {
+            CompanionWrite::Submit { verdict, body, revision, merge_shown } => {
                 let phone = store::companion_device(&right.store, &right.device)?
                     .ok_or_else(|| rejected(CompanionRejection::NotPaired))?;
                 let writes = phone.capabilities.contains(&CompanionCapability::WriteReviews);
                 let draft = self.shown_to_submit(&held, revision, writes).await?;
-                self.submit_verdict(held, verdict, written(&body)?, draft, right).await
+                let decision = Decision { verdict, body: written(&body)?, merge_shown };
+                self.submit_verdict(held, decision, draft, right).await
             }
         }
     }
@@ -628,11 +635,11 @@ impl CompanionHost {
     async fn submit_verdict(
         &self,
         held: HeldReview,
-        verdict: CompanionVerdict,
-        body: String,
+        decision: Decision,
         draft: Option<ReviewDraftDto>,
         right: Right,
     ) -> Result<Work> {
+        let Decision { verdict, body, merge_shown } = decision;
         let draft = draft.filter(|draft| !draft.comments.is_empty());
         if verdict == CompanionVerdict::Comment && draft.is_none() && body.trim().is_empty() {
             return Err(rejected(CompanionRejection::MalformedRequest));
@@ -692,6 +699,9 @@ impl CompanionHost {
                     .await?
                     .auto_merge;
             if merges {
+                if !merge_shown {
+                    return Err(rejected(CompanionRejection::AutoMergeOn));
+                }
                 merge_right.require()?;
             }
             let admit = move || {

@@ -434,15 +434,45 @@ pub struct CompanionReviewWrite {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum CompanionWrite {
-    Reply { thread: String, body: String },
-    Resolve { thread: String, resolved: bool },
-    Edit { comment: String, body: String },
-    Delete { comment: String },
-    Comment { anchor: CompanionAnchor, body: String },
-    AddDraft { anchor: CompanionAnchor, body: String },
-    EditDraft { comment: String, body: String, revision: String },
-    RemoveDraft { comment: String, revision: String },
-    Submit { verdict: CompanionVerdict, body: String, revision: Option<String> },
+    Reply {
+        thread: String,
+        body: String,
+    },
+    Resolve {
+        thread: String,
+        resolved: bool,
+    },
+    Edit {
+        comment: String,
+        body: String,
+    },
+    Delete {
+        comment: String,
+    },
+    Comment {
+        anchor: CompanionAnchor,
+        body: String,
+    },
+    AddDraft {
+        anchor: CompanionAnchor,
+        body: String,
+    },
+    EditDraft {
+        comment: String,
+        body: String,
+        revision: String,
+    },
+    RemoveDraft {
+        comment: String,
+        revision: String,
+    },
+    Submit {
+        verdict: CompanionVerdict,
+        body: String,
+        revision: Option<String>,
+        #[serde(default)]
+        merge_shown: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -121,8 +121,8 @@ extension CompanionAction {
 
     func isSameRequest(as other: CompanionAction) -> Bool {
         guard
-            case .review(let repository, let number, let head, .submit(let verdict, let body, _)) = self,
-            case .review(let asked, let askedNumber, let askedHead, .submit(let askedVerdict, let askedBody, _)) =
+            case .review(let repository, let number, let head, .submit(let verdict, let body, _, _)) = self,
+            case .review(let asked, let askedNumber, let askedHead, .submit(let askedVerdict, let askedBody, _, _)) =
                 other
         else { return self == other }
         return repository == asked && number == askedNumber && head == askedHead

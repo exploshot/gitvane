@@ -297,7 +297,8 @@ struct CompanionTests {
         host.keep("looks good", for: summary)
         func submit(_ revision: String?) async -> Bool {
             await host.write(
-                .submit(verdict: .comment, body: "looks good", revision: revision), on: Self.reviewed,
+                .submit(
+                    verdict: .comment, body: "looks good", revision: revision, mergeShown: false), on: Self.reviewed,
                 head: Self.reviewedHead, keeping: summary)
         }
         #expect(await !submit("r1"))
@@ -314,7 +315,8 @@ struct CompanionTests {
         host.keep("looks good", for: summary)
         func submit(on head: String) async -> Bool {
             await host.write(
-                .submit(verdict: .comment, body: "looks good", revision: nil), on: Self.reviewed,
+                .submit(
+                    verdict: .comment, body: "looks good", revision: nil, mergeShown: false), on: Self.reviewed,
                 head: head, keeping: summary)
         }
         #expect(await !submit(on: Self.reviewedHead))

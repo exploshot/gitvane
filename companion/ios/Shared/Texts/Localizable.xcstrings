@@ -2954,6 +2954,17 @@
         }
       }
     },
+    "reviewApproveMayMerge" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Whether an automatic merge is scheduled could not be read. If one is, your approval will merge this pull request."
+          }
+        }
+      }
+    },
     "reviewApproveMerges" : {
       "extractionState" : "manual",
       "localizations" : {

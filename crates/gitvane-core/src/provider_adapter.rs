@@ -725,16 +725,17 @@ impl Adapter {
         }
     }
 
-    pub async fn head_runs_passed(
+    pub async fn unpassed_head_runs(
         &self,
         repository: &identity::RepositoryIdentity,
         expected_head: &str,
-    ) -> Result<Option<bool>, Error> {
+    ) -> Result<Vec<ProviderCheck>, Error> {
         match self {
             Self::GitHub(adapter) => {
-                adapter.head_runs_passed(repository, expected_head).await.map(Some)
+                let runs = adapter.unpassed_head_runs(repository, expected_head).await?;
+                Ok(runs.into_iter().map(check_dto).collect())
             }
-            Self::GitLab(_) | Self::Forgejo(_) => Ok(None),
+            Self::GitLab(_) | Self::Forgejo(_) => Ok(Vec::new()),
         }
     }
 

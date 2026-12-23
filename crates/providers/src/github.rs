@@ -83,6 +83,7 @@ const RERUNNABLE_CONCLUSIONS: [(&str, &str); 4] = [
     ("startup_failure", GITHUB_RERUN_SEGMENT),
 ];
 const COMPLETED_RUN_STATUS: &str = "completed";
+const RUNNING_RUN_STATUS: &str = "in_progress";
 const PASSING_CONCLUSIONS: [&str; 3] = ["success", "neutral", "skipped"];
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
 const FIRST_RUN_ATTEMPT: u32 = 1;
@@ -117,6 +118,7 @@ struct HeadRun {
     id: u64,
     completed: bool,
     conclusion: Option<String>,
+    raw: Value,
 }
 
 impl HeadRun {
@@ -126,6 +128,46 @@ impl HeadRun {
                 .conclusion
                 .as_deref()
                 .is_some_and(|conclusion| PASSING_CONCLUSIONS.contains(&conclusion))
+    }
+
+    fn check(&self, head_oid: &str) -> Result<CheckRun> {
+        let status = match wire::text(&self.raw, "status")?.as_str() {
+            COMPLETED_RUN_STATUS => CheckStatus::Completed,
+            RUNNING_RUN_STATUS => CheckStatus::Running,
+            _ => CheckStatus::Queued,
+        };
+        let conclusion = match self.conclusion.as_deref() {
+            Some("success") => Some(CheckConclusion::Success),
+            Some("failure" | "startup_failure") => Some(CheckConclusion::Failure),
+            Some("cancelled") => Some(CheckConclusion::Cancelled),
+            Some("skipped") => Some(CheckConclusion::Skipped),
+            Some("timed_out") => Some(CheckConclusion::TimedOut),
+            Some("action_required") => Some(CheckConclusion::ActionRequired),
+            Some("neutral") => Some(CheckConclusion::Neutral),
+            Some("stale") => Some(CheckConclusion::Stale),
+            Some(_) | None => None,
+        };
+        let completed_at = match status {
+            CheckStatus::Completed => Timestamp::optional_from_field(&self.raw, "updated_at")?,
+            CheckStatus::Queued | CheckStatus::Running | CheckStatus::Manual => None,
+        };
+        let name = wire::ci_name(&self.raw, "name")?;
+        Ok(CheckRun {
+            id: self.id.to_string(),
+            name: name.clone(),
+            workflow: Some(name),
+            job_id: None,
+            status,
+            conclusion,
+            head_oid: head_oid.to_owned(),
+            web_url: wire::optional_https_url(&self.raw, "html_url")?,
+            started_at: Timestamp::optional_from_field(&self.raw, "run_started_at")?,
+            completed_at,
+            run_id: Some(self.id.to_string()),
+            run_number: None,
+            attempt: None,
+            failure_excerpt: None,
+        })
     }
 }
 
@@ -1368,15 +1410,15 @@ impl GithubAdapter {
         Err(wire::rejected("workflow runs page limit"))
     }
 
-    pub async fn head_runs_passed(
+    pub async fn unpassed_head_runs(
         &self,
         repository: &RepositoryIdentity,
         expected_head: &str,
-    ) -> Result<bool> {
+    ) -> Result<Vec<CheckRun>> {
         let mut runs_path = self.repository_path(repository).await?;
         runs_path.extend(["actions".into(), "runs".into()]);
         let newest = self.newest_head_runs(&runs_path, expected_head).await?;
-        Ok(newest.values().all(HeadRun::passed))
+        newest.values().filter(|run| !run.passed()).map(|run| run.check(expected_head)).collect()
     }
 
     async fn rerun_failed_workflow_runs(
@@ -1798,6 +1840,7 @@ fn parse_head_run(run: &Value, expected_head: &str) -> Result<HeadRun> {
             id,
             completed: wire::optional_text(run, "status")?.as_deref() == Some(COMPLETED_RUN_STATUS),
             conclusion: wire::optional_text(run, "conclusion")?,
+            raw: run.clone(),
         }),
     }
 }

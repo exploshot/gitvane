@@ -305,24 +305,24 @@ final class HostModel {
         }
     }
 
-    func refreshPull(_ review: ReviewReference, reports: Bool = true) async {
-        guard isConnected else { return }
+    @discardableResult
+    func refreshPull(_ review: ReviewReference, reports: Bool = true) async -> CompanionPullRequest? {
+        guard isConnected else { return nil }
+        var read: CompanionPullRequest?
         await reading(reports: reports) {
-            pulls[review] = try await connection.pullRequest(
+            read = try await connection.pullRequest(
                 repository: review.repository, number: review.number)
         }
-    }
-
-    func mergesByItself(_ review: ReviewReference) -> Bool {
-        pulls[review]?.autoMerge == true
+        if let read { pulls[review] = read }
+        return read
     }
 
     private func merges(_ action: CompanionAction) -> Bool {
         if action.isMerge { return true }
-        guard
-            case .review(let repository, let number, _, .submit(verdict: .approve, _, _)) = action
-        else { return false }
-        return mergesByItself(ReviewReference(repository: repository, number: number))
+        guard case .review(_, _, _, .submit(.approve, _, _, let mergeShown)) = action else {
+            return false
+        }
+        return mergeShown
     }
 
     func jobLog(_ check: String, in repository: String) async -> CompanionJobLog? {
@@ -669,7 +669,7 @@ final class HostModel {
 
 private extension CompanionWrite {
     var approves: Bool {
-        if case .submit(.approve, _, _) = self { return true }
+        if case .submit(.approve, _, _, _) = self { return true }
         return false
     }
 }

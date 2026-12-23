@@ -27,10 +27,12 @@ use crate::provider_commands::{
 };
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::{
-    ProviderService, change_standing_on_provider, head_runs_on_provider, merge_options_on_provider,
-    pipeline_checks_on_provider, reviewer_candidates_on_provider,
+    ProviderService, change_standing_on_provider, merge_options_on_provider,
+    pipeline_checks_on_provider, reviewer_candidates_on_provider, unpassed_head_runs_on_provider,
 };
 
+const UNREAD_WORKFLOW_RUNS: &str = "workflow runs could not be read";
+const UNKNOWN_CHECK_STATUS: &str = "unknown";
 const MAX_CHECKS: usize = 100;
 const MAX_NAMES: usize = 100;
 const MAX_LOG_LINES: usize = 2_000;
@@ -109,13 +111,34 @@ async fn deciding_checks(
     if status.head_oid != head {
         return Err(rejected(CompanionRejection::StateChanged));
     }
-    let green = all_green(&status, head)
-        && matches!(
-            head_runs_on_provider(provider, repository.clone(), head).await,
-            Ok(None | Some(true))
-        );
-    let runs: Vec<_> = status.checks.items.into_iter().chain(status.statuses.items).collect();
-    Ok(Checks { green, rerunnable: runs.iter().any(failed_job), count: runs.len(), runs })
+    let unpassed = unpassed_head_runs_on_provider(provider, repository.clone(), head).await;
+    let green = all_green(&status, head) && matches!(&unpassed, Ok(held_up) if held_up.is_empty());
+    let mut runs: Vec<_> = status.checks.items.into_iter().chain(status.statuses.items).collect();
+    let rerunnable = runs.iter().any(failed_job);
+    match unpassed {
+        Ok(held_up) => runs.extend(held_up),
+        Err(_) => runs.push(unread_workflow_runs(head)),
+    }
+    Ok(Checks { green, rerunnable, count: runs.len(), runs })
+}
+
+fn unread_workflow_runs(head: &str) -> ProviderCheck {
+    ProviderCheck {
+        id: UNREAD_WORKFLOW_RUNS.to_owned(),
+        name: UNREAD_WORKFLOW_RUNS.to_owned(),
+        workflow: None,
+        job_id: None,
+        status: UNKNOWN_CHECK_STATUS.to_owned(),
+        conclusion: None,
+        head_oid: head.to_owned(),
+        web_url: None,
+        started_at: None,
+        completed_at: None,
+        run_id: None,
+        run_number: None,
+        attempt: None,
+        failure_excerpt: None,
+    }
 }
 
 async fn look(

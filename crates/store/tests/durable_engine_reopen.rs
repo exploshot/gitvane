@@ -5,7 +5,7 @@ use shared_errors::Error;
 use shared_types::{LocalCheckDefinition, LocalRepositoryIdentity};
 use store::{JobSequenceLedger, SqlStore, durable_engine_path, open_peer_sql_store};
 
-const CHILD_ROOT: &str = "NGG3915_CHILD_ROOT";
+const CHILD_ROOT: &str = "GITVANE_TEST_CHILD_ROOT";
 const LEDGER_FILE: &str = "job-sequences/sequences.redb";
 const TEST_NAME: &str = "durable_engine_reopen::engine_reopens_after_a_disk_full_write_failure";
 const FSIZE_SLACK_BYTES: u64 = 4096;

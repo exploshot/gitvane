@@ -585,7 +585,7 @@ fn worktree_removal_accepts_a_remote_branch_from_a_lagging_linked_checkout() {
     let lagging_path = add_lagging_worktree(&fixture);
     commit_ahead_of_main(&worktree_path);
     let tip = feature_tip(&fixture);
-    fixture.repo.reference(REMOTE_BRANCH_REF, tip, false, "NGG-3019").unwrap();
+    fixture.repo.reference(REMOTE_BRANCH_REF, tip, false, "PROJ-3019").unwrap();
     let lagging = Repository::open(&lagging_path).unwrap();
     assert_ne!(lagging.head().unwrap().target(), Some(tip));
 

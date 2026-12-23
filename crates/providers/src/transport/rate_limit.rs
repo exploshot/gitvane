@@ -340,7 +340,7 @@ impl RateLimitLedger {
         )
     }
 
-    // see NGG-336: a body-only GitHub secondary limit gets the minimum cool-off.
+    // A body-only GitHub secondary limit gets the minimum cool-off.
     pub fn observe_secondary_limit_for(
         &self,
         scope: &AccountScope,

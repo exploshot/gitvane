@@ -75,7 +75,6 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
             div().truncate().font_family(theme::MONO_FONT_FAMILY).child(state.repository)
         }
     };
-    // see NGG-2313
     let shortcuts = pressable(
         div().debug_selector(|| FOOTER_SHORTCUTS_SELECTOR.to_owned()).flex_none(),
         FOOTER_SHORTCUTS_ID,

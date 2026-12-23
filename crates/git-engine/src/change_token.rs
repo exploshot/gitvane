@@ -9,7 +9,6 @@ use crate::repository::{git_err, open_repository, with_read_repository};
 use crate::watch_snapshot::head_oid;
 use crate::worktrees::list_worktrees;
 
-// see NGG-172
 const CHANGE_TOKEN_OPERATION: &str = "repository_change_token";
 
 pub(crate) const WORKTREE_ENTRIES: [&str; 15] = [

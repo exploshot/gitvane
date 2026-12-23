@@ -1,4 +1,4 @@
-# Standalone CLI (NGG-476)
+# Standalone CLI
 
 `gv worktree list --repo <directory>` lists the main and linked local
 worktrees through the same `workspace-runtime::reads::execute_read` operation
@@ -87,7 +87,8 @@ command lists the current error codes and exit classes; messages are not stable
 codes. Exit status is 0 for success/help/version, 2 for invalid input, 3 for not
 found, 4 for refusal, 5 for conflict, 6 for busy, 7 for credentials, 8 for
 transport errors, 9 for unavailable, 10 for partial busy, and 11 for internal
-errors. `gv merge-base --is-ancestor` exits 1 for a false answer only. An
+errors. Git-compatible pathspec and missing-mainline refusals can exit 128; a
+closed output pipe exits 141. `gv merge-base --is-ancestor` exits 1 for a false answer only. An
 unknown revision returns `revision_not_found` with exit 3; a malformed
 revision returns `invalid_input` with exit 2. The JSON envelope remains at schema version 1. Argument errors
 without `--json` use conventional Clap diagnostics on stderr; help/version use
@@ -125,12 +126,9 @@ The JSON data includes the request paths and refs, matching commits, and an
 optional next cursor. `gv show <REV>:<PATH>` prints a text file from a revision;
 binary files are refused and absent paths return a typed not-found error.
 
-Orchestrator validation on the sanctioned remote gate:
-
-```sh
-cargo test --locked -p gitvane-cli
-cargo clippy --locked -p gitvane-cli --all-targets -- -D warnings
-```
+From the repository root, `make verify-fast` checks format and lints and runs
+the selected tests for changed crates on the configured engine. `make verify`
+runs the full gate.
 
 The binary integration test creates a disposable real linked worktree, checks
 runtime-derived population and commit identities, and compares recursive file

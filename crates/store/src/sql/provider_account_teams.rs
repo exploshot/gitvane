@@ -1,4 +1,3 @@
-// see NGG-359
 use shared_errors::{Error, Result};
 use shared_types::{ViewerTeam, ViewerTeams};
 

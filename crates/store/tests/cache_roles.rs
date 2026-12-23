@@ -2,8 +2,8 @@ use shared_types::{CommitNode, Signature};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 
-const CHILD_ROOT: &str = "NGG473_CACHE_CHILD_ROOT";
-const CHILD_ROLE: &str = "NGG473_CACHE_CHILD_ROLE";
+const CHILD_ROOT: &str = "GITVANE_TEST_CACHE_CHILD_ROOT";
+const CHILD_ROLE: &str = "GITVANE_TEST_CACHE_CHILD_ROLE";
 const _: () = assert!(
     store::COMMIT_INDEX_MAX_BYTES * store::COMMIT_INDEX_MAX_NAMESPACES
         > store::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES

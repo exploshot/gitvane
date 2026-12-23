@@ -1442,7 +1442,6 @@ fn remove_journal_entry(directory: &Path, entry: &Path) -> Result<(), Error> {
     sync_recovery_directory(directory)
 }
 
-// NGG-194
 fn registration_display_path(path: &Path) -> String {
     match path.to_str() {
         Some(path) => path.to_string(),
@@ -1556,7 +1555,6 @@ fn recovery_directory(source: &Repository) -> Result<PathBuf, Error> {
     Ok(canonical_repository_path(source)?.join(RECOVERY_DIRECTORY))
 }
 
-// NGG-302
 pub(crate) fn rebase_recovery_metadata_roots(
     source: &Repository,
 ) -> Result<(PathBuf, PathBuf), Error> {

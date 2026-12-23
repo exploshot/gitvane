@@ -358,7 +358,7 @@ fn refspec_push_refuses_a_non_fast_forward_destination() {
 
 const STUDIO_TRACKING_REF: &str = "refs/remotes/studio/NAME";
 
-// NGG-3710: a destination starting with refs/ outside heads/tags is pushed
+// A destination starting with refs/ outside heads/tags is pushed
 // as the literal full ref, like real git push, with no local tracking ref.
 #[test]
 fn push_refspec_accepts_a_full_ref_destination_outside_heads_and_tags() {

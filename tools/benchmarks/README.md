@@ -1,6 +1,6 @@
-# Native benchmarks (NGG-37)
+# Native benchmarks
 
-## Remote Tailscale latency (NGG-264)
+## Remote Tailscale latency
 
 On a Linux client joined to the tailnet, configure the live SSH fixture variables
 listed in `crates/providers/remote/tests/live_remote.rs`. Point
@@ -14,17 +14,18 @@ p50 below 50 ms and p99 below 200 ms. Record the peer, client, commit, daemon
 build, and complete command output when claiming acceptance. Loopback VM
 figures do not establish the Tailscale budget.
 
-## MicroVM lifecycle measurement (NGG-76)
+## MicroVM lifecycle measurement
 
 The dev-only harness is `tools/benchmarks/microvm/harness.rs`. The KVM-free
 contract tests run under `measurement::` in `agents_integration`.
-Run the KVM-free tests with `agents_integration measurement::`. The live
+Run the KVM-free tests with `"$MICROVM_TEST_BIN" measurement::` after selecting
+the exported binary. The live
 runner executes the ignored native tests listed in `LIVE_TESTS` from the
 `agents_integration` binary. On x86_64 Linux, the orchestrator exports it with
 `make microvm-measurement-testbin` to `dist/microvm/agents_integration`. On
 Apple Silicon, `make microvm-measurement-macos-testbin` exports
 `dist/microvm/agents_integration-macos-arm64`; sign it with
-`tools/macos-dev-codesign-runner.sh --sign-only` before running it. Set
+`tools/macos-dev-codesign-runner.sh --sign-only dist/microvm/agents_integration-macos-arm64` before running it. Set
 `MICROVM_TEST_BIN` to the appropriate binary and run it manually on that host.
 Stage the manifest, kernel, base rootfs and Codex layer together in a fresh directory. Set each
 file to mode `0444` and the staging directory to a non-writable mode such as `0555`.
@@ -46,7 +47,7 @@ chmod 0555 "$STAGE"
 The runner checks paths, file and directory modes, and all four SHA-256 values
 before launching the test binary. The lifecycle sample runs `/bin/sh` from the base
 image to produce its first byte; it does not require a CLI profile or optional
-agent layer. Two session tests mount the Codex layer (NGG-2029). One needs no
+agent layer. Session tests mount the Codex layer. One needs no
 account. The last entry of `LIVE_TESTS` runs `codex exec` against the real model and
 fails without `NGG_MICROVM_CODEX_AUTH_FILE` and `NGG_MICROVM_CODEX_MODEL`. It works on
 a temporary copy of the login. A token refresh rotates only that copy, so use a
@@ -64,6 +65,8 @@ export NGG_MICROVM_BENCH_ROOTFS_SHA256="$(sha "$STAGE/rootfs.squashfs")"
 export NGG_MICROVM_BENCH_CODEX_LAYER="$STAGE/codex.squashfs"
 export NGG_MICROVM_BENCH_CODEX_LAYER_SHA256="$(sha "$STAGE/codex.squashfs")"
 export MICROVM_TEST_BIN=/absolute/path/to/agents_integration
+export GITVANE_MICROVM_SCRATCH_ROOT=/absolute/path/to/private-scratch
+export NGG_MICROVM_REAL_REPOSITORY=/absolute/path/to/disposable-repository
 export NGG_MICROVM_BENCH_KEEP_DIR=/absolute/path/to/console-and-fixture-output
 python3 tools/benchmarks/microvm/run_live_tests.py
 ```
@@ -71,6 +74,8 @@ python3 tools/benchmarks/microvm/run_live_tests.py
 | Variable | Value |
 |---|---|
 | `MICROVM_TEST_BIN` | Absolute executable path to the signed native integration binary. |
+| `GITVANE_MICROVM_SCRATCH_ROOT` | Existing directory owned by the current user, mode `0700`; on macOS it must be on an external volume. |
+| `NGG_MICROVM_REAL_REPOSITORY` | Existing real repository directory with a `.git` entry for the live share fixture. |
 | `NGG_MICROVM_BENCH_RUN` | Unique nonempty record label containing letters, digits, and hyphens. |
 | `NGG_MICROVM_BENCH_MANIFEST` | Absolute path to the staged `0444` manifest. |
 | `NGG_MICROVM_BENCH_MANIFEST_SHA256` | Lowercase SHA-256 of the raw staged manifest bytes. |
@@ -158,16 +163,9 @@ from stop request through cleanup. Host RAM, signing mode, scratch filesystem,
 manifest, kernel, rootfs and sidecar SHA-256 digests, artifact sizes and
 repetitions accompany the per-cycle evidence. Report misses against the plan's
 200 ms target without changing the data. Match artifact digests and source
-revision before comparing records in this tree.
+revision before comparing records.
 
-The six 2026-10-21 orchestrator records predate these fields. Their
-`historical_gaps` arrays identify host facts, spawn timings and start
-classifications that were never captured. Available maximum timings were
-derived from the recorded cycles. Artifact sizes were matched by digest
-against staged files, and teardown percentiles were derived from the recorded
-cycles. These legacy records are incomplete acceptance evidence.
-
-## GPUI dashboard cold start (NGG-2276)
+## GPUI dashboard cold start
 
 `tools/benchmarks/gpui_cold_start.sh <binary> <data-dir> <runs> <csv>` launches the
 `gitvane-gpui` release binary with `GITVANE_DATA_DIR=<data-dir>`. For each run it waits
@@ -181,7 +179,7 @@ never fires.
 
 Result, 2026-11-07:
 
-- Binary: CI Dagger cross-build (NGG-2279) of `5e67e8efa`, aarch64-apple-darwin, release profile with `runtime-shaders`.
+- Binary: CI Dagger cross-build of `5e67e8efa`, aarch64-apple-darwin, release profile with `runtime-shaders`.
 - Host: Apple M1 Max, 32 GiB.
 - Fixture: a copy of a real state store holding 5 local `release` recents, the largest a 12,431-commit checkout of this repository.
 - 12 process-cold runs; the OS page cache was not purged.

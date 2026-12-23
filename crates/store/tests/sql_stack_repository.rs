@@ -1,5 +1,3 @@
-// see NGG-369
-
 use std::sync::Barrier;
 
 use shared_errors::{Error, StackRejection};

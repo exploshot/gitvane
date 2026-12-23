@@ -1,4 +1,3 @@
-// see NGG-336
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::{

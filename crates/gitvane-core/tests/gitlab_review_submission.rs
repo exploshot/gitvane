@@ -583,7 +583,6 @@ mod reconcile_tests {
         );
     }
 
-    // see NGG-4244
     #[tokio::test]
     async fn a_forgejo_draft_stays_local_until_one_submit_sends_all_of_it() {
         let repository = || {

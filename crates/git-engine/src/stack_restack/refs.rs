@@ -297,7 +297,7 @@ pub(super) struct PauseRefs {
     pub carry: Option<Oid>,
 }
 
-// see NGG-500: the base ref is written last and alone, so its presence is the
+// The base ref is written last and alone, so its presence is the
 // crash-atomic point at which a re-pause intent is armed.
 pub(super) fn repause_intent(
     repository: &Repository,
@@ -437,7 +437,7 @@ pub(super) fn checked_out_branches(
     Ok(checkouts)
 }
 
-// see NGG-501: a locked worktree with a missing directory still binds its
+// A locked worktree with a missing directory still binds its
 // branch; listing and mutation both refuse it the same typed way.
 fn missing_checkout_rejection(checkout: &CheckedOutBranch) -> Error {
     rejected(StackRejection::CheckedOutBranchMissing {
@@ -446,7 +446,7 @@ fn missing_checkout_rejection(checkout: &CheckedOutBranch) -> Error {
     })
 }
 
-// see NGG-501: only a prunable entry has no checkout to protect; a locked
+// Only a prunable entry has no checkout to protect; a locked
 // worktree with a missing directory still binds its branch, so it refuses.
 fn open_checkout(checkout: &CheckedOutBranch) -> Result<Option<Repository>, Error> {
     match checkout.presence {
@@ -459,7 +459,7 @@ fn open_checkout(checkout: &CheckedOutBranch) -> Result<Option<Repository>, Erro
     }
 }
 
-// see NGG-501: the listing path needs the same refusal as mutation without
+// The listing path needs the same refusal as mutation without
 // opening a repository for every checkout that is already known present.
 pub(super) fn require_present_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
     for checkout in checkouts {
@@ -510,7 +510,7 @@ pub(super) fn refresh_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Er
     Ok(())
 }
 
-// see NGG-426: a checkout whose ref a partly applied restore already moved
+// A checkout whose ref a partly applied restore already moved
 // still holds the pre-restore tree; that is a refresh, not uncommitted work.
 pub(super) fn stale_checkouts(
     checkouts: &[CheckedOutBranch],
@@ -521,7 +521,7 @@ pub(super) fn stale_checkouts(
         let Some(stale_oid) = stale_tips.get(checkout.branch_name.as_str()) else {
             continue;
         };
-        // see NGG-430/NGG-501: a worktree without a directory holds no tree.
+        // A worktree without a directory holds no tree.
         if !matches!(checkout.presence, CheckoutPresence::Present) {
             continue;
         }
@@ -576,7 +576,7 @@ fn refreshable_checkout(
     Ok(Some((repository, target_path, guard)))
 }
 
-// see NGG-430: mirrors the refusals of refresh_stale_checkouts, so the
+// Mirrors the refusals of refresh_stale_checkouts, so the
 // listing offers a refresh only where one can succeed.
 pub(crate) fn stale_checkouts_refreshable(
     caller: &Repository,
@@ -605,7 +605,7 @@ pub(crate) fn stale_checkouts_refreshable(
     Ok(true)
 }
 
-// see NGG-426: validate every checkout before discarding any working tree.
+// Validate every checkout before discarding any working tree.
 pub(super) fn refresh_stale_checkouts(
     caller: &Repository,
     stale: &[StackRefreshedCheckout],
@@ -832,7 +832,7 @@ fn refs_under(repository: &Repository, prefix: &str) -> Result<Vec<(String, Oid)
     Ok(found)
 }
 
-// see NGG-417: deletes every restore ref for one operation, refusing rather
+// Deletes every restore ref for one operation, refusing rather
 // than silently skipping a ref that fails to delete.
 pub(super) fn delete_restore_scope(
     repository: &RestackRepository,

@@ -309,7 +309,7 @@ impl StackMergeDetector {
         }
     }
 
-    // see NGG-428: the caller's detection is data, not a verdict; the gate is
+    // The caller's detection is data, not a verdict; the gate is
     // this fresh read of the repository, and a disagreeing claim refuses.
     pub fn verified_reparent_detection(
         &self,
@@ -341,7 +341,7 @@ impl StackMergeDetector {
         Ok(observed)
     }
 
-    // see NGG-428: a live ref outranks the caller's recorded tip, which is
+    // A live ref outranks the caller's recorded tip, which is
     // consulted only once the branch is gone and only as far as this
     // repository can confirm it.
     fn reparent_parent_tip(
@@ -807,7 +807,7 @@ fn subject_line(message: &str) -> &str {
     }
 }
 
-// NGG-371: fork_oid is kept as recorded so a later `rebase --onto`-style
+// fork_oid is kept as recorded so a later `rebase --onto`-style
 // replay diffs the child against the same base, independent of whether
 // that commit still exists upstream (rebase/squash rewrite history).
 pub fn reparent_onto_merged_upstream(

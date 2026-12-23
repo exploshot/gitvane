@@ -15,7 +15,7 @@ pub(super) struct LockedStash<'repo> {
 }
 
 impl<'repo> LockedStash<'repo> {
-    // see NGG-296: Git's ref lock fences identity checks and stash application.
+    // Git's ref lock fences identity checks and stash application.
     pub(super) fn new(
         operation: &'static str,
         repository: &'repo Repository,

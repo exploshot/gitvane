@@ -1,4 +1,4 @@
-// see NGG-324: refusals for the account-scoped saved pull request view
+// Refusals for the account-scoped saved pull request view
 // mutations reached through Tauri IPC.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SavedPrViewRejection {

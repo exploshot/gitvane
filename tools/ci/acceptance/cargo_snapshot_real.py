@@ -10,7 +10,6 @@ SCRIPT = Path(__file__).resolve().parents[1] / 'cargo_snapshot.py'
 sys.path.insert(0, str(SCRIPT.parent))
 from cargo_cache_freshness import ACTIVE_ENV  # noqa: E402
 MARKER = '.gitvane-source-v2'
-# NGG-265
 RECOVERY_JOURNAL = '.gitvane-recovery-v1'
 OLD_TIME = 1
 COMMAND_TIMEOUT = 120
@@ -196,7 +195,6 @@ class RealCargoSnapshotTests(unittest.TestCase):
         self.assertTrue((self.root / 'target' / MARKER).is_file())
         self.assertFalse((self.root / 'target' / RECOVERY_JOURNAL).exists())
 
-    # NGG-265
     def test_failed_run_retry_keeps_unchanged_vendor_while_shared_rebuilds(self):
         selector = (False, False)
         self.build(selector)

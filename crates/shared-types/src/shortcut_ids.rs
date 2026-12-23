@@ -102,7 +102,6 @@ pub const SHORTCUT_IDS: [&str; 50] = [
     ISSUE_OPEN_IN_PROVIDER_ID,
 ];
 
-// see NGG-4109
 pub const RETIRED_SHORTCUT_IDS: [&str; 6] = [
     "review-next-step",
     "review-previous-step",

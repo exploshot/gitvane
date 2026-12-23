@@ -216,7 +216,6 @@ pub fn create_branch(
     )
 }
 
-// see NGG-590
 pub(crate) fn create_branch_at_revision(
     repo_path: &str,
     repo: &Repository,

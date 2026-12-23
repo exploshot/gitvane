@@ -38,7 +38,7 @@ class GateOutcomeTests(unittest.TestCase):
         self.assertEqual(result['engine_cache']['cache_slot'], 'b')
         message = gate.engine_cache_message(result, 'ssh-runner-7')
         for part in ('on Dagger engine b56d9e4a1707', 'cache slot b', 'via runner ssh-runner-7',
-                     *recorded, 'drain every slot', 'NGG-2096'):
+                     *recorded, 'drain every slot', 'prune its local cache'):
             self.assertIn(part, message)
         self.assertNotIn('fails the same way', message)
         self.assertNotIn('<', message)

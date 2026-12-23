@@ -329,7 +329,7 @@ fn resolve_include_path(context: &ParseContext<'_>, token: &str) -> Result<PathB
     if expanded.is_absolute() { Ok(expanded) } else { Ok(context.ssh_dir.join(expanded)) }
 }
 
-// NGG-272: Include globs (Host-style *?[]) are not expanded, only literal paths.
+// Include globs (Host-style *?[]) are not expanded, only literal paths.
 fn process_include(
     context: &ParseContext<'_>,
     token: &str,

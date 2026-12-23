@@ -1,6 +1,5 @@
 use shared_types::pr_query::PrQueryState;
 use shared_types::pull_request_inbox::PrInboxStateScope;
-// see NGG-329
 
 use shared_errors::Result;
 use shared_types::{PR_INBOX_LIST_LIMIT, PrInboxFilter, PrQuery};

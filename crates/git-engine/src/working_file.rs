@@ -581,7 +581,7 @@ mod platform {
         if let Err(error) = barrier(root, relative, path, scope, &request.version, &found) {
             return Err(discard(&found.parent, &temporary, path, error));
         }
-        // NGG-201: renameat is not a compare-and-swap. The barrier narrows, but
+        // Renameat is not a compare-and-swap. The barrier narrows, but
         // cannot close, the window between the final check and publication.
         verify_temporary(&found.parent, temporary.as_os_str(), &descriptor, path)?;
         if let Err(error) =

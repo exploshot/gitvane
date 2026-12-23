@@ -433,7 +433,6 @@ fn rebase_skip_discards_conflicted_commit_and_replays_later_commit_like_git() {
     assert_ne!(topic_tip(&fixture.repo), fixture.topic2);
 }
 
-// NGG-596
 #[test]
 fn rebase_plan_and_run_refuse_a_second_paused_rebase() {
     let fixture = build(true);
@@ -463,7 +462,6 @@ fn rebase_plan_and_run_refuse_a_second_paused_rebase() {
     common::assert_success(&plan_reply, "rebase.plan", "buildRebase");
 }
 
-// NGG-596
 #[test]
 fn rebase_run_onto_identical_upstream_matches_stock_git_no_op() {
     let fixture = build(false);

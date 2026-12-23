@@ -1,4 +1,3 @@
-// see NGG-226
 use shared_errors::{Error, Result};
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -311,7 +310,7 @@ fn stage_register_account(
                 });
             }
             let mut recorded = existing;
-            // see NGG-339: backfills a row written before migration 15,
+            // Backfills a row written before migration 15,
             // which holds no login for a reviewer filter to compare.
             if connected.is_some() && recorded.login != connected {
                 recorded.login = connected;
@@ -357,7 +356,7 @@ pub(crate) fn register_pull_request_cache(
     })
 }
 
-// see NGG-226: composition must revoke and join account before calling rebind
+// Composition must revoke and join account before calling rebind
 pub(crate) fn rebind_pull_request_cache_account(
     engine: &DurableEngine,
     expected: &ProviderAccountRecord,

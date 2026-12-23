@@ -182,13 +182,10 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
         ToolCallInput::CodeSearch(request) => {
             crate::retrieval::code_search(source, grant, request, checkpoint.clone()).await?
         }
-        ToolCallInput::TeamDocumentEdge(request) => {
-            // apply: NGG-46
-            ToolResult::TeamDocumentEdge {
-                proposal_id: preview_ref(grant, &input)?,
-                preview: request.clone(),
-            }
-        }
+        ToolCallInput::TeamDocumentEdge(request) => ToolResult::TeamDocumentEdge {
+            proposal_id: preview_ref(grant, &input)?,
+            preview: request.clone(),
+        },
     };
     checkpoint.check()?;
     ToolCallOutput::new(content, false)

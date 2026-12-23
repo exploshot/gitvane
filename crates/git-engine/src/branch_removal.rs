@@ -18,7 +18,6 @@ use crate::{
     },
 };
 
-// see NGG-445
 pub use crate::branch_hygiene::BRANCH_REMOVAL_BACKUP_REF_PREFIX;
 pub const BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH: usize = 3;
 
@@ -124,7 +123,6 @@ fn stage_removal(
         }
     }
 
-    // see NGG-398, NGG-426
     let bound_worktree = list_worktrees(repo_path)?
         .into_iter()
         .find(|worktree| worktree.branch_name.as_deref() == Some(branch_name));
@@ -154,7 +152,6 @@ fn stage_removal(
     transaction.lock_ref(&base_ref_name)?;
     let transaction = lock_branch_if_tip(&repository, branch_name, current_tip, transaction)?;
 
-    // see NGG-444
     let recomputed_verdict = classify_local_branch(
         repo_path,
         &base_ref_name,
@@ -359,7 +356,6 @@ fn write_removal_backup(
     Ok(ref_name)
 }
 
-// see NGG-443
 fn backup_ref_name_is_taken(code: ErrorCode) -> bool {
     matches!(code, ErrorCode::Exists | ErrorCode::Locked)
 }
@@ -486,7 +482,6 @@ fn kind_is_removable(kind: BranchVerdictKind) -> bool {
     )
 }
 
-// see NGG-445
 fn gone_unique_content_evidence(
     verdict: &BranchHygieneVerdict,
 ) -> Option<&BranchGoneUniqueContentEvidence> {

@@ -135,7 +135,7 @@ fn section_name(header: &str) -> Result<Option<String>, ()> {
         return Ok(None);
     }
     let rest = header.get(SUBMODULE_SECTION.len()..).ok_or(())?;
-    // see NGG-193: legacy dotted `[submodule.name]` form, no space before '.'.
+    // Legacy dotted `[submodule.name]` form, no space before '.'.
     if let Some(dotted) = rest.strip_prefix('.') {
         if dotted.is_empty() || dotted.len() > MAX_SUBMODULE_NAME_BYTES {
             return Err(());

@@ -275,7 +275,7 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     let adapter = test_adapter(scope.clone(), transport.clone());
 
     let cursor1 = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
-    // see NGG-226: first cursor has no checkpoint before consumption.
+    // First cursor has no checkpoint before consumption.
     assert_eq!(cursor1.checkpoint(), None);
     let outcome1 = adapter.sync_pull_requests(&repo, cursor1).await.unwrap();
     let page1 = outcome1.into_available().unwrap();
@@ -284,7 +284,7 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     assert_eq!(page1_count, 100);
     assert!(page1.next.is_some());
     let cursor2 = page1.next.unwrap();
-    // see NGG-226: next cursor exposes checkpoint before consumption.
+    // Next cursor exposes checkpoint before consumption.
     assert_eq!(cursor2.checkpoint(), Some("cursor_page_1"));
 
     let outcome2 = adapter.sync_pull_requests(&repo, cursor2).await.unwrap();
@@ -876,7 +876,7 @@ async fn github_page_for(node: Value) -> Result<PullRequestSyncPage> {
     outcome?.into_available()
 }
 
-// see NGG-339: an outstanding re-request must not read as the stale verdict of
+// An outstanding re-request must not read as the stale verdict of
 // the review it supersedes.
 #[tokio::test]
 async fn a_github_page_merges_requested_reviewers_over_submitted_review_states() {
@@ -952,7 +952,6 @@ async fn gitlab_page_for(node: Value, graphql_data: Option<Value>) -> Result<Pul
     outcome?.into_available()
 }
 
-// see NGG-339, NGG-387
 #[tokio::test]
 async fn a_gitlab_merge_request_maps_all_documented_reviewer_verdicts() {
     let mut node = make_gitlab_mr_node(910, 21, 42, "MR With Reviewers", "opened", None, &[]);

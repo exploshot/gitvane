@@ -469,7 +469,7 @@ pub fn missing_worktree_identity(path: &Path) -> Result<PathBuf, Error> {
 }
 
 impl LeaseMutationAdmission {
-    // see NGG-2266: ref-only branches are busy under a foreign lease;
+    // ref-only branches are busy under a foreign lease;
     // branches with their own worktree proceed
     fn acquire_ref_only_cleanup(
         &self,
@@ -708,7 +708,7 @@ impl LeaseMutationAdmission {
         }))
     }
 }
-// see NGG-3020: a lease on a sibling worktree is repository-level busy
+// A lease on a sibling worktree is repository-level busy
 fn sibling_occupant_as_repository_busy(error: Error, own: Option<&Path>) -> Error {
     match error {
         Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id }

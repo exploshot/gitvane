@@ -340,7 +340,7 @@ pub struct PullRequestSyncFacts {
     pub base_ref_name: Option<String>,
 }
 
-// see NGG-226: bound to exact account scope and remote repository ID.
+// Bound to exact account scope and remote repository ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestSyncToken {
     scope: AccountScope,
@@ -482,7 +482,7 @@ impl PullRequestSyncCursor {
         }
     }
 
-    // see NGG-226: public read-only checkpoint accessor for durable sync state.
+    // Public read-only checkpoint accessor for durable sync state.
     pub fn checkpoint(&self) -> Option<&str> {
         self.end_cursor()
     }

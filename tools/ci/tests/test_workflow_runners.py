@@ -1,5 +1,9 @@
+import os
 from pathlib import Path
 import re
+import signal
+import subprocess
+import sys
 import unittest
 
 import yaml
@@ -9,17 +13,49 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / '.github/workflows'
 
 
+RUNNER_GUARD = ROOT / 'tools/ci/runner_job_guard.sh'
+TRIGGERS = True
+LATER_STEP = 'later step ran'
+WORKER = 'import subprocess, sys; subprocess.run([sys.argv[1]]); print(sys.argv[2])'
+
+
 class WorkflowRunnerTests(unittest.TestCase):
-    def test_every_workflow_job_uses_self_hosted_runner(self):
+    def test_only_main_and_release_tags_start_a_job_and_secrets_need_an_environment(self):
         paths = sorted(WORKFLOWS.glob('*.yml'))
         self.assertEqual(len(paths), 3)
-        jobs = [(path.name, name, job) for path in paths
-                for name, job in yaml.safe_load(path.read_text())['jobs'].items()]
-        self.assertGreaterEqual(len(jobs), len(paths))
-        self.assertEqual(len(jobs), 6)
-        offenders = [(path, name, job.get('runs-on')) for path, name, job in jobs
-                     if job.get('runs-on') != ['arc-next-git-gui']]
-        self.assertEqual(offenders, [])
+        jobs = []
+        for path in paths:
+            workflow = yaml.safe_load(path.read_text())
+            triggers = workflow[TRIGGERS]
+            self.assertLessEqual(set(triggers), {'push', 'workflow_dispatch'}, path.name)
+            self.assertIn((triggers['push'].get('branches'), triggers['push'].get('tags')),
+                          [(['main'], None), (None, ['v*'])], path.name)
+            self.assertNotIn('secrets.', str(workflow.get('env')), path.name)
+            jobs += [(path.name, name, job) for name, job in workflow['jobs'].items()]
+        self.assertEqual(len(jobs), 7)
+        self.assertEqual([name for _, name, job in jobs if job['runs-on'] != ['arc-next-git-gui']], [])
+        self.assertEqual([name for _, name, job in jobs if 'secrets.' in str(job) and 'environment' not in job], [])
+
+    def test_a_job_that_may_write_never_checks_out_the_commit_under_test(self):
+        jobs = yaml.safe_load((WORKFLOWS / 'verify.yml').read_text())['jobs']
+        writers = [job for job in jobs.values() if 'write' in job.get('permissions', {}).values()]
+        self.assertEqual(len(writers), 2)
+        self.assertEqual([step for job in writers for step in job['steps'] if 'ref' in step.get('with', {})], [])
+        self.assertEqual(jobs['verify-shard']['needs'], ['approved-commit'])
+        self.assertEqual(jobs['verify-shard']['steps'][0]['with']['ref'], '${{ env.COMMIT }}')
+
+    def test_the_runner_guard_ends_the_process_that_would_run_the_next_step(self):
+        cases = [('push', 'refs/heads/main', True), ('workflow_dispatch', 'refs/heads/main', True),
+                 ('push', 'refs/tags/v1.0.0', True), ('push', 'refs/heads/verify/topic', False),
+                 ('workflow_dispatch', 'refs/heads/topic', False), ('pull_request', 'refs/pull/1/merge', False),
+                 ('pull_request_target', 'refs/heads/main', False), ('issue_comment', 'refs/heads/main', False),
+                 ('', '', False)]
+        for event, ref, accepted in cases:
+            result = subprocess.run([sys.executable, '-c', WORKER, str(RUNNER_GUARD), LATER_STEP],
+                                    env={**os.environ, 'GITHUB_EVENT_NAME': event, 'GITHUB_REF': ref},
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(LATER_STEP in result.stdout, accepted, (event, ref))
+            self.assertEqual(result.returncode, 0 if accepted else -signal.SIGKILL, (event, ref))
 
     def test_verify_shards_partition_the_full_lane_inventory(self):
         workflow = yaml.safe_load((WORKFLOWS / 'verify.yml').read_text())

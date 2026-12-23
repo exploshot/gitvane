@@ -307,7 +307,7 @@ pub enum MutationCancellation {
     AlreadyRunningOrFinished,
 }
 
-// see NGG-374: a mutation that stops between whole units of work, leaving a
+// A mutation that stops between whole units of work, leaving a
 // resumable journal, may be flagged for cancellation while it runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MutationInterruption {

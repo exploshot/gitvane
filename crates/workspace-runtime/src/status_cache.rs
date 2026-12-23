@@ -71,7 +71,6 @@ impl WatchPresence {
     }
 }
 
-// see NGG-4248
 pub fn is_read_only_access(kind: &notify::EventKind) -> bool {
     use notify::event::{AccessKind, AccessMode};
     matches!(kind, notify::EventKind::Access(access) if *access != AccessKind::Close(AccessMode::Write))

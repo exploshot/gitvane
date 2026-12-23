@@ -13,7 +13,7 @@ CI_SOURCE = ROOT / 'ci/src/index.ts'
 CLAUDE_WORKTREES = '.claude/worktrees'
 REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
                   '.claude/hooks/session-start.sh'}
-NAMED_NOT_READ = ('tools/shims/**', 'tools/youtrack/**', 'tools/youtrack/yt', '.cargo/**', 'crates/providers/graphql/octokit/**')
+NAMED_NOT_READ = ('.codex/hooks/**', 'tools/shims/**', 'tools/shims/git', 'tools/youtrack/**', 'tools/youtrack/yt', '.cargo/**', 'crates/providers/graphql/octokit/**')
 
 
 class SourceFilters(unittest.TestCase):

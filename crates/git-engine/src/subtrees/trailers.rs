@@ -5,7 +5,7 @@ use crate::submodules::gitmodules::sanitized_url;
 const DIR_TRAILER_PREFIX: &[u8] = b"git-subtree-dir:";
 const SPLIT_TRAILER_PREFIX: &[u8] = b"git-subtree-split:";
 const MAINLINE_TRAILER_PREFIX: &[u8] = b"git-subtree-mainline:";
-// see NGG-193: GitVane extension trailer, not part of upstream git-subtree.
+// GitVane extension trailer, not part of upstream git-subtree.
 const REMOTE_TRAILER_PREFIX: &[u8] = b"git-subtree-remote:";
 const PATH_SEPARATOR: char = '/';
 const CURRENT_COMPONENT: &str = ".";
@@ -30,7 +30,7 @@ struct RawTrailers<'message> {
     remote: Option<&'message [u8]>,
 }
 
-// see NGG-193: trailer keys are ASCII by construction, so the line/key
+// Trailer keys are ASCII by construction, so the line/key
 // scan stays byte-wise; only matched values go through lossy decoding.
 fn scan_trailers(message: &[u8]) -> RawTrailers<'_> {
     let mut raw = RawTrailers { dir: None, split: None, mainline: None, remote: None };

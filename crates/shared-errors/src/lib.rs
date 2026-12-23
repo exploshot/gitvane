@@ -1417,7 +1417,6 @@ pub enum Error {
     #[error("stash operation refused: {reason}")]
     StashMutationRefused { operation: &'static str, reason: StashMutationRefusal },
 
-    // see NGG-193
     #[error(
         "subtree {operation} at '{prefix}' failed ({original}); rollback also failed: {rollback_detail}"
     )]

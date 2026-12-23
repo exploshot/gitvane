@@ -11,11 +11,8 @@
   },
   "rules": [
     {
-      "type": "required_status_checks",
-      "parameters": {
-        "required_status_checks": [{"context": "Dagger verification", "integration_id": 15368}],
-        "strict_required_status_checks_policy": true
-      }
+      "type": "required_deployments",
+      "parameters": {"required_deployment_environments": ["verified"]}
     },
     {"type": "non_fast_forward"},
     {"type": "deletion"}

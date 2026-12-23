@@ -1,89 +1,117 @@
 # Install GitVane for testing
 
-This page covers the GPUI app release output. To build from source, use the developer path in [`README.md`](../README.md#getting-started).
+Build commands run through Make on the configured Dagger engine. See
+[`README.md`](../README.md#getting-started) for the development shell setup.
+Desktop exports need a clean working tree so they can record the source commit.
 
-There is no downloadable installer yet. No workflow publishes bundles, a registry tag or a release. Signed and installable bundles (`.dmg`, `.deb`, AppImage, notarization) are open work: NGG-3645.
+## Packages
 
-## Where the output comes from
+| Command | Target | Output |
+| --- | --- | --- |
+| `make gpui-bundle GPUI_BUNDLE_TARGET=linux` | x86_64 Linux | `dist/gpui-bundle-linux/gitvane_<version>_amd64.deb` |
+| `make gpui-bundle GPUI_BUNDLE_TARGET=macos` | Apple silicon, macOS 11.0 or later | `dist/gpui-bundle-macos/GitVane.app.zip` |
 
-The Dagger functions `gpuiMacosReleaseBinary` and `gpuiLinuxReleaseBinary` (`ci/src/index.ts`) build `crates/gitvane-gpui` with the `runtime-shaders` feature. Run them from a checkout through Make:
+Each output directory includes `SHA256SUMS` and `source-revision.txt`. Verify
+checksums from that directory with `sha256sum -c SHA256SUMS` on Linux or
+`shasum -a 256 -c SHA256SUMS` on macOS.
+
+The desktop workflow in `.github/workflows/desktop-bundles.yml` builds both
+packages on `v*` tags or manual dispatch and stores them in the configured
+registry. A manual dispatch on a tag with `publish` enabled can create a draft
+GitHub release; it requires a notarized macOS bundle. This describes the workflow,
+not the availability of a published release. AppImage and DMG packaging are not
+implemented.
+
+### Linux
+
+The package is built and its installation checked in Ubuntu 24.04. Install the
+local `.deb` with your package manager, for example from its output directory:
+
+```sh
+sudo apt install ./gitvane_*_amd64.deb
+```
+
+A graphical X11 or Wayland session is needed. Provider tokens use the `keyring`
+crate's Secret Service backend. Configure a Secret Service on the session D-Bus,
+such as `gnome-keyring`, and unlock its keyring before signing in. Session setup
+has to be checked on the target machine.
+
+The package installs the app, desktop entry, icons and AppArmor profile from
+`packaging/linux/`. Its post-install script attempts to load the profile when
+AppArmor is enabled and `apparmor_parser` is available. A profile load failure
+does not abort installation. The package does not include `gv` or daemon bundles;
+build those separately if needed.
+
+### macOS
+
+The macOS build needs `MACOS_SDK` pointing to a complete SDK directory, or
+`xcrun` from the Xcode command line tools. Extract `GitVane.app.zip`, copy
+`GitVane.app` into `/Applications` and start it.
+
+`signing.txt` in the output directory says `adhoc`, `signed` or `notarized`.
+Without signing secrets the bundle is ad-hoc signed. `APPLE_CERTIFICATE` and
+`APPLE_CERTIFICATE_PASSWORD` select certificate signing;
+`APPLE_APP_STORE_CONNECT_API_KEY` additionally enables notarization and stapling.
+See [`tools/ci/desktop-bundles.md`](../tools/ci/desktop-bundles.md) for the formats.
+Gatekeeper and keychain prompts must be checked on the target Mac. The workflow
+does not launch the macOS app.
+
+The app contains `gv` and `gitvane-structural-helper` in `Contents/MacOS`, and
+daemon bundles in `Contents/Resources/daemon-bundles/`.
+
+## Unpackaged output
+
+The Dagger functions `gpuiMacosReleaseBinary` and `gpuiLinuxReleaseBinary` in
+`ci/src/index.ts` build `crates/gitvane-gpui` with `runtime-shaders`.
 
 | Command | Target | Output directory | Contents |
 | --- | --- | --- | --- |
-| `make gpui-macos-binary` | `aarch64-apple-darwin` (needs `MACOS_SDK` or `xcrun`) | `dist/gpui-macos/` | `gitvane-gpui`, `GitVane.app/`, `cli/` (`gv` for `make install-cli-from-app`), `gitvane-gpui.sha256`, `build-metadata.json`, `source-revision.txt` |
-| `make gpui-linux-binary` | `x86_64-unknown-linux-gnu` (x86_64 Linux engine host) | `dist/gpui-linux/` | `gitvane-gpui`, `share/applications/gitvane.desktop`, `share/icons/hicolor/<size>/apps/dev.gitvane.app.png`, `gitvane-gpui.sha256`, `build-metadata.json`, `source-revision.txt` |
+| `make gpui-macos-binary` | `aarch64-apple-darwin` | `dist/gpui-macos/` | `gitvane-gpui`, `GitVane.app/`, `cli/`, checksum, metadata and source revision |
+| `make gpui-linux-binary` | `x86_64-unknown-linux-gnu`, requires an x86_64 Linux engine | `dist/gpui-linux/` | `gitvane-gpui`, `share/`, checksum, metadata and source revision |
 
-Verify the binary: `sha256sum -c gitvane-gpui.sha256` on Linux, `shasum -a 256 -c gitvane-gpui.sha256` on macOS. `source-revision.txt` holds the commit the output was built from. Icons come from `packaging/icons`.
+Verify `gitvane-gpui.sha256` with `sha256sum -c` or `shasum -a 256 -c` from the
+output directory. `build-metadata.json` and `source-revision.txt` identify the
+build. Icons come from `packaging/icons`.
 
-## Linux
+On Linux, copy the executable to a directory on `PATH` and `share/` into
+`~/.local/share/` or `/usr/local/share/`. This output does not install AppArmor.
+On macOS, copy `GitVane.app` into `/Applications`. This target does not sign or
+notarize the app. `make install-cli-from-app` installs the pair from
+`dist/gpui-macos/cli/` to `CLI_INSTALL_DIR` (default `../ngg-tools`).
 
-Target: x86_64. No aarch64 GPUI output exists.
+## Nix package
 
-### Prerequisites
+`nix run .#gitvane-gpui` builds and runs the desktop package. Linux dependency
+artifacts are cached separately for the app and daemon. A first build needs time,
+disk space and memory; no resource budget is established here. Changes to
+manifests, the lockfile, vendored code, toolchains or flags can rebuild dependencies.
 
-| Requirement | Why |
-| --- | --- |
-| A graphical session (X11 or Wayland) | The app is a native GPUI window; no webview or WebKitGTK is involved. |
-| A running Secret Service on the session D-Bus, such as `gnome-keyring`, with an unlocked login keyring | Provider tokens use the `keyring` crate's `sync-secret-service` backend (`Cargo.toml`). **Unverified platform guidance:** configure a Secret Service and unlock its keyring before provider sign-in, especially on minimal, SSH-only or VM images. |
-
-### Install
-
-Copy `gitvane-gpui` to a directory on `PATH`, and copy `share/` into `~/.local/share/` (or `/usr/local/share/`) to get the application-menu entry and icon. The desktop entry runs `gitvane-gpui` (`packaging/linux/gitvane.desktop`).
-
-### Build from source
-
-`nix run .#gitvane-gpui` compiles the package first. Measured on an 8 vCPU, 16 GiB x86_64 VM without swap, using `--cores 4 --max-jobs 1` (NGG-2925):
-
-| Resource | First build |
-| --- | --- |
-| RAM | 8.6 GiB peak |
-| Disk | 10 GiB |
-| Time | 45 min |
-
-Later runs of the same version reuse the built store path. On Linux, Crane builds and caches Rust dependencies separately for the desktop app and static daemon. The first build can take a while. Updates that only change application code or Cargo `[[test]]` declarations reuse those dependencies while they remain in the Nix store. Changes to Cargo manifests, the lockfile, vendored code, toolchains or build flags can trigger a fresh dependency build.
-
-No NixOS configuration changes are required. If you run garbage collection frequently, you can keep both caches by running these commands from the GitVane checkout and retaining the resulting symlinks. Run them again after dependency changes to point the links at the new builds.
+To keep the dependency artifacts through garbage collection, retain these links
+and rebuild them after dependency changes:
 
 ```sh
-nix build .#gitvane-gpui-deps --out-link "$HOME/gitvane-gpui-deps"
-nix build .#gitvane-daemon-deps --out-link "$HOME/gitvane-daemon-deps"
+mkdir -p dist
+nix build .#gitvane-gpui-deps --out-link ./dist/gitvane-gpui-deps
+nix build .#gitvane-daemon-deps --out-link ./dist/gitvane-daemon-deps
 ```
 
-### AppArmor
+## First launch and accounts
 
-The profile `packaging/linux/apparmor/gitvane` and its post-install script exist in the tree. The script attempts to load it when AppArmor is enabled and `apparmor_parser` is available. A load failure does not abort installation. The current GPUI output does not install the profile, and no package runs the script (NGG-3645).
+Run `gitvane-gpui` or use the application menu. Open a repository from the
+dashboard. Local Git operations do not need a provider account.
 
-### First launch
+Settings offers GitHub device-code sign-in, GitLab browser sign-in and token
+connections for supported hosts. The builds use compiled-in OAuth client
+configuration for GitHub.com and GitLab.com. GitLab's callback is
+`dev.gitvane.app://oauth/gitlab`; `packaging/macos/Info.plist.template` declares
+no URL scheme handler, so that callback still needs app integration. Tokens are
+stored in the OS keychain.
 
-Start GitVane from the application menu or run `gitvane-gpui`. Open a repository from the dashboard. On a fresh profile there are no accounts; local Git workflows work without one.
-
-## macOS
-
-Target: Apple silicon only (`aarch64-apple-darwin`), macOS 11.0 or later. Intel Macs are not built.
-
-1. Run `make gpui-macos-binary`.
-2. Copy `dist/gpui-macos/GitVane.app` to `/Applications`.
-3. Start the app.
-
-The output is not signed or notarized by the Make target. **Unverified platform guidance:** macOS may refuse to open it. Open System Settings, Privacy & Security, and choose Open Anyway after the first refusal; or clear the quarantine flag:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/GitVane.app
-```
-
-No CI job launches the macOS app. Report any launch failure with the contents of `build-metadata.json` and `source-revision.txt`.
-
-**Unverified platform guidance:** the first provider sign-in may ask for keychain access. An "Always Allow" grant can be tied to the app's code identity, so a differently signed build may ask again.
-
-## Add a provider account
-
-1. Open Settings and use the accounts card (the Pull requests view also offers **Connect account**).
-2. Choose **Sign in with GitHub** (device code flow) or **Sign in with GitLab** (browser flow).
-3. Approve in the browser. The tokens go to the OS keychain; the UI never shows them.
-
-Builds use the compiled-in registered OAuth clients for GitHub.com and GitLab.com. The GitLab browser callback uses the `dev.gitvane.app://oauth/gitlab` redirect; the GPUI bundle declares no URL scheme handler, so that callback is not verified for the app output. Registration, client IDs and callback behaviour: NGG-A-75 (native callback and lifecycle).
+Report launch failures with `build-metadata.json` and `source-revision.txt` from
+the unpackaged output when available.
 
 ## Related
 
-- [`crates/cli/README.md`](../crates/cli/README.md): the `gv` CLI
+- [`crates/cli/README.md`](../crates/cli/README.md): `gv`
 - [`crates/daemon/README.md`](../crates/daemon/README.md): `gitvane-daemon`
+- [`companion/ios/README.md`](../companion/ios/README.md): the iPhone app

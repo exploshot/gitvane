@@ -18,7 +18,7 @@ MANIFEST_TYPE = 'application/vnd.oci.image.manifest.v1+json'
 EMPTY_CONFIG_TYPE = 'application/vnd.oci.empty.v1+json'
 EMPTY_CONFIG = b'{}'
 LAYER_TYPE = 'application/vnd.gitvane.directory.v1.tar'
-REGISTRY = 'https://registry.example'
+REGISTRY_VARIABLE = 'GUEST_IMAGE_DEV_REGISTRY'
 DIGEST = re.compile(r'^sha256:[0-9a-f]{64}$')
 REFERENCE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$')
 REPOSITORY = re.compile(r'^[a-z0-9]+(?:[._-][a-z0-9]+)*$')
@@ -214,7 +214,7 @@ def fetch(registry, repository, reference, destination):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--registry', default=REGISTRY)
+    parser.add_argument('--registry', default=os.environ.get(REGISTRY_VARIABLE))
     command = parser.add_subparsers(dest='command', required=True)
     publish_parser = command.add_parser('publish')
     publish_parser.add_argument('--repository', default='gitvane-macos-sdk')
@@ -228,6 +228,8 @@ def main():
     references.add_argument('--tag')
     fetch_parser.add_argument('--directory', required=True)
     args = parser.parse_args()
+    if not args.registry:
+        parser.error(f'set {REGISTRY_VARIABLE} or pass --registry')
     if args.command == 'publish':
         if args.sdk:
             if args.directory or args.tag:

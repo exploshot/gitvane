@@ -53,7 +53,7 @@ fn typed_mutation_error(error: &Value, provider: &str) -> Option<Error> {
 }
 
 impl ApiClient {
-    // see NGG-3416: mutations are POST; only NeverSent or Rejected deliveries
+    // Mutations are POST; only NeverSent or Rejected deliveries
     // retry, an unconfirmed send is reported Uncertain.
     pub(crate) async fn execute_github_mutation<Q: GraphQLQuery>(
         &self,

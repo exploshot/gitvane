@@ -157,8 +157,6 @@ mod sql_microvm;
 mod sql_model_account_registry;
 #[path = "../sql_model_pool_history.rs"]
 mod sql_model_pool_history;
-#[path = "../sql_ngg_1160_regression.rs"]
-mod sql_ngg_1160_regression;
 #[path = "../sql_permissions.rs"]
 mod sql_permissions;
 #[path = "../sql_pool_history_retention.rs"]
@@ -205,6 +203,8 @@ mod sql_stack_repository;
 mod sql_stack_restack_completion;
 #[path = "../sql_stack_revision.rs"]
 mod sql_stack_revision;
+#[path = "../sql_stack_team_order.rs"]
+mod sql_stack_team_order;
 #[path = "../sql_support/mod.rs"]
 mod sql_support;
 #[path = "../sql_types.rs"]

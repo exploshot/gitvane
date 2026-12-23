@@ -60,7 +60,7 @@ impl ForgejoAdapter {
         Ok(rows)
     }
 
-    // see NGG-4244: a new review publishes the pending one of the same author.
+    // A new review publishes the pending one of the same author.
     async fn require_no_pending_review(&self, pull: &[String]) -> Result<()> {
         for row in self.review_rows(pull).await? {
             if parse_review(&row)?.verdict == ReviewVerdict::Pending && self.is_viewer(&row)? {

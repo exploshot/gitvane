@@ -130,8 +130,7 @@ fn stored_settings_without_dependency_insights_decode_to_the_default() {
         "general": { "restoreSessionOnLaunch": true },
         "appearance": { "density": "compact" },
     });
-    let decoded =
-        serde_json::from_value::<AppSettings>(stored).expect("decode pre-NGG-178 app settings");
+    let decoded = serde_json::from_value::<AppSettings>(stored).expect("decode older app settings");
     assert!(decoded.general.restore_session_on_launch);
     assert_eq!(decoded.appearance.density, SurfaceDensity::Compact);
     assert_eq!(decoded.dependency_insights, DependencyInsightSettings::default());

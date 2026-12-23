@@ -644,7 +644,6 @@ impl RepositoryScope {
         Ok(self.list()?.into_iter().map(|(identity, _)| identity.as_str().to_owned()).collect())
     }
 
-    // NGG-293
     pub fn grant_linked_worktree(
         &self,
         common: &Path,

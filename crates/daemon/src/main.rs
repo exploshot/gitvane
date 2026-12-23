@@ -548,7 +548,6 @@ fn report_micro_vm_refusal(services: &RunServices) {
     }
 }
 
-// see NGG-241
 fn discard_index_progress(_: IndexProgress) -> Result<()> {
     Ok(())
 }

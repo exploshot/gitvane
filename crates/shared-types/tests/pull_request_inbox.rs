@@ -88,7 +88,7 @@ fn an_inbox_page_round_trips_through_json() {
 
 #[test]
 fn inbox_account_status_decodes_a_payload_missing_team_membership() {
-    let pre_ngg_388 = serde_json::json!({
+    let older_payload = serde_json::json!({
         "connectionId": CONNECTION_ID,
         "providerAccountId": PROVIDER_ACCOUNT_ID,
         "bucket": "authored",
@@ -96,7 +96,7 @@ fn inbox_account_status_decodes_a_payload_missing_team_membership() {
         "lastCompleteAt": 1_700_000_200,
     });
     let decoded: PrInboxAccountStatus =
-        serde_json::from_value(pre_ngg_388).expect("decode pre-NGG-388 account payload");
+        serde_json::from_value(older_payload).expect("decode older account payload");
     assert_eq!(decoded.team_membership, None);
 }
 

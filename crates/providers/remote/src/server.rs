@@ -158,7 +158,6 @@ pub trait ReadHandler: Send + Sync + 'static {
     fn take_worker_output(&self, _welcome: &ServerWelcome) -> Result<Option<WorkerFrameReceiver>> {
         Ok(None)
     }
-    // see NGG-243
     fn response_delivered(
         &self,
         _session: &RemoteSessionId,
@@ -775,7 +774,6 @@ fn failure(
             });
         }
     }
-    // see NGG-243
     if let Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id } = &error {
         let refusal = RemoteOccupiedRefusal {
             worktree: host_paths.relative_worktree(worktree_path),

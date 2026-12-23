@@ -26,7 +26,7 @@ pub struct BranchAnchor {
 }
 
 impl BranchAnchor {
-    // see NGG-4244: a deleted or AGit head is only a pull request ref.
+    // A deleted or AGit head is only a pull request ref.
     pub fn branch_name(&self) -> Option<&str> {
         (!is_pull_ref(&self.ref_name)).then_some(self.ref_name.as_str())
     }
@@ -78,7 +78,7 @@ pub struct NativeStackMembership {
     pub position: Option<u64>,
 }
 
-// see NGG-377: GitHub native Stacks preview; a Stack's embedded PR summary.
+// GitHub native Stacks preview; a Stack's embedded PR summary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackPullRequestState {
     Open,

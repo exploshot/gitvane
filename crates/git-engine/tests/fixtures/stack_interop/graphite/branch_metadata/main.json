@@ -1,0 +1,10 @@
+{
+  "validationResult": "TRUNK",
+  "branchRevision": "6c167c4f8d654e1ad84bb7014bcdd1fc8a34a756",
+  "children": [
+    "XY-102-rename-the-login-page",
+    "CI_add_lint_step",
+    "XY-101-split-the-settings-form",
+    "fix-ci-with-a-cache"
+  ]
+}

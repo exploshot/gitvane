@@ -1,5 +1,5 @@
 {
-  description = "NGG dev shell: Rust, GPUI deps, Dagger, watchexec";
+  description = "GitVane dev shell: Rust, GPUI deps, Dagger, watchexec";
 
   inputs = {
     self.submodules = true;
@@ -145,10 +145,13 @@
             ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
 
             shellHook = ''
-              export PATH="$PWD/tools/youtrack:$PWD/tools/shims:${pkgs.git}/bin:$PATH:$HOME/.local/bin"
+              export PATH="${pkgs.git}/bin:$PATH:$HOME/.local/bin"
               export NGG_GIT_REAL_BIN="${pkgs.git}/bin/git"
-              NGG_GIT_EXEC_PATH="$(python3 "$PWD/tools/shims/git-exec-setup" "$NGG_GIT_REAL_BIN")" || exit 1
-              export GIT_EXEC_PATH="$NGG_GIT_EXEC_PATH"
+              if [ ! -f "$PWD/flake.nix" ] || [ -d "$PWD/.claude/hooks" ] || [ -n "''${NGG_HOST_GUARDS:-}" ]; then
+                export PATH="$PWD/tools/youtrack:$PWD/tools/shims:$PATH"
+                NGG_GIT_EXEC_PATH="$(python3 "$PWD/tools/shims/git-exec-setup" "$NGG_GIT_REAL_BIN")" || exit 1
+                export GIT_EXEC_PATH="$NGG_GIT_EXEC_PATH"
+              fi
             '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
               export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath linuxGpuiDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"

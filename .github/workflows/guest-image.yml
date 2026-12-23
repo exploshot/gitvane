@@ -30,47 +30,12 @@ on:
       - tools/ci/tailnet_ci.py
       - tools/ci/tests/test_tailnet_ci.py
       - .github/workflows/guest-image.yml
-  pull_request:
-    paths:
-      - flake.nix
-      - flake.lock
-      - nix/**
-      - ci/src/guest_arch.ts
-      - ci/src/guest_image.ts
-      - ci/src/sidecar_bundle.ts
-      - ci/src/index.ts
-      - Makefile
-      - tools/ci/verify_guest_release_index.py
-      - tools/ci/tests/test_verify_guest_release_index.py
-      - tools/ci/validate_guest_image.py
-      - tools/ci/tests/test_validate_guest_image.py
-      - tools/ci/guest_image_pins.py
-      - tools/ci/guest_image_media.py
-      - tools/ci/guest_image_registry.py
-      - tools/ci/publish_guest_image_dev.py
-      - tools/ci/pull_guest_image_dev.py
-      - tools/ci/install_guest_image.py
-      - tools/ci/tests/test_guest_image_pins.py
-      - tools/ci/tests/test_install_guest_image.py
-      - tools/ci/tests/test_publish_guest_image_dev.py
-      - tools/ci/tailnet_ci.py
-      - tools/ci/tests/test_tailnet_ci.py
-      - .github/workflows/guest-image.yml
 
 permissions:
   contents: read
 
-concurrency:
-  group: ngg-guest-image-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  DAGGER_BROKER_URL: http://engine-broker.example:8480
-  GUEST_IMAGE_DEV_REGISTRY: https://registry.example
-
 jobs:
   guest-image:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -87,7 +52,10 @@ jobs:
     outputs:
       x86_64_pins: ${{ steps.registry.outputs.x86_64_pins }}
       aarch64_pins: ${{ steps.registry.outputs.aarch64_pins }}
+    environment: ci
     env:
+      DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
+      GUEST_IMAGE_DEV_REGISTRY: ${{ secrets.GUEST_IMAGE_DEV_REGISTRY }}
       DAGGER_PLATFORM: ${{ matrix.platform }}
       DAGGER_VERSION: 0.21.12
       DAGGER_SHA256_LINUX_AMD64: 1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f
@@ -132,7 +100,7 @@ jobs:
         run: |
           printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-image.override.mk"' > "$RUNNER_TEMP/guest-image.override.mk"
           # exec: a cancelled step signals only this process, which then releases
-          # the engine lease. NGG-4143
+          # the engine lease.
           exec dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.arch }}" --require -- make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" DAGGER_RUN='python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain'
 
       - name: Verify guest image
@@ -150,7 +118,7 @@ jobs:
           set -euo pipefail
           python3 tools/ci/publish_guest_image_dev.py
           pins="dist/guest-images/$GUEST_IMAGE_ARCH/dev-pins.txt"
-          printf '%s=%s\n' '${{ matrix.output }}' "$(base64 -w0 "$pins")" >> "$GITHUB_OUTPUT"
+          printf '%s=%s\n' '${{ matrix.output }}' "$(sed 's/=[^@]*@/=/' "$pins" | base64 -w0)" >> "$GITHUB_OUTPUT"
 
       - name: Leave tailnet
         if: always()
@@ -170,7 +138,9 @@ jobs:
       contents: read
       packages: write
       id-token: write
+    environment: ci
     env:
+      GUEST_IMAGE_DEV_REGISTRY: ${{ secrets.GUEST_IMAGE_DEV_REGISTRY }}
       ORAS_VERSION: 1.3.4
       ORAS_SHA256: f27adb935022d94df8dc77719c322dda592c78a0d57a6f7dcdd8d900b248c454
       COSIGN_VERSION: 2.6.2

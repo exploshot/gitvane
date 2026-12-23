@@ -184,7 +184,6 @@ fn linked_worktree_index_lock_is_ignored_but_rename_to_index_invalidates() {
     const QUIET_WINDOW: Duration = Duration::from_secs(1);
     const SETTLE_WINDOW: Duration = Duration::from_millis(300);
 
-    // see NGG-4296
     let directory = fixture();
     let linked_directory = tempfile::tempdir().unwrap();
     create_linked_worktree(directory.path(), &linked_directory.path().join("linked"));

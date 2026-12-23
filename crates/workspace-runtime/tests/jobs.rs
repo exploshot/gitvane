@@ -586,7 +586,7 @@ async fn retained_newer_read_supersedes_an_older_sequence() {
 
 #[tokio::test]
 async fn persistent_backend_sequence_is_seeded_from_app_data_ledger() {
-    const SESSION_ENV: &str = "NGG2009_JOB_SEQUENCE_SESSION";
+    const SESSION_ENV: &str = "GITVANE_TEST_JOB_SEQUENCE_SESSION";
     const OPERATION: &str = "repository-identity";
     const REPOSITORY: &str = "/repo";
     const PRIOR_READS: usize = 3;

@@ -847,7 +847,7 @@ async fn probe_linked_commits(
     .map_err(|_| interrupted())?
 }
 
-// see NGG-4270: fetch over the repo's own remote (ssh/https/scp), never the
+// Fetch over the repo's own remote (ssh/https/scp), never the
 // HTTPS-only managed review clone remote, which an ssh origin always fails.
 async fn fetch_linked_commits(
     admission: RepositoryAdmission,

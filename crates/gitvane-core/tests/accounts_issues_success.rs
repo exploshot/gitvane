@@ -524,12 +524,12 @@ fn tracker_reply(path: &str, origin: &str) -> (&'static str, Vec<u8>) {
         return ("image/png", PNG.to_vec());
     }
     let issue = serde_json::json!({
-        "idReadable": "NGG-7", "summary": "Tracker issue", "resolved": null,
-        "project": {"shortName": "NGG", "name": "GitVane", "iconUrl": format!("{origin}/asset.png")}
+        "idReadable": "PROJ-7", "summary": "Tracker issue", "resolved": null,
+        "project": {"shortName": "PROJ", "name": "GitVane", "iconUrl": format!("{origin}/asset.png")}
     });
     let value = if path.starts_with("/api/users/me") {
         serde_json::json!({"login": "fixture-user"})
-    } else if path.starts_with("/api/issues/NGG-7") {
+    } else if path.starts_with("/api/issues/PROJ-7") {
         issue
     } else if path.starts_with("/api/issues?") {
         serde_json::json!([issue])
@@ -546,7 +546,7 @@ fn tracker_issue_reply(path: &str, _origin: &str) -> (&'static str, Vec<u8>) {
         let issue_id = issue_id.split('?').next().unwrap();
         serde_json::json!({
             "idReadable": issue_id, "summary": "Tracker issue", "resolved": null,
-            "project": {"shortName": "NGG", "name": "GitVane"}
+            "project": {"shortName": "PROJ", "name": "GitVane"}
         })
     } else {
         panic!("unexpected tracker path: {path}")
@@ -648,7 +648,7 @@ async fn peer_same_id_recreate_with_new_origin_rebuilds_preview_client()
         &RepositoryTrackerBinding {
             repository_path: path.clone(),
             connection_id: connection.connection_id.clone(),
-            prefixes: vec!["NGG".to_owned()],
+            prefixes: vec!["PROJ".to_owned()],
         },
     )?;
     let admissions = Arc::new(AtomicUsize::new(0));
@@ -657,7 +657,7 @@ async fn peer_same_id_recreate_with_new_origin_rebuilds_preview_client()
             &primary,
             &path,
             &connection.connection_id,
-            "NGG-7",
+            "PROJ-7",
             "peer-origin-prime",
             Arc::clone(&admissions)
         )
@@ -683,7 +683,7 @@ async fn peer_same_id_recreate_with_new_origin_rebuilds_preview_client()
         &RepositoryTrackerBinding {
             repository_path: path.clone(),
             connection_id: replacement.connection_id.clone(),
-            prefixes: vec!["NGG".to_owned()],
+            prefixes: vec!["PROJ".to_owned()],
         },
     )?;
     assert!(matches!(
@@ -691,7 +691,7 @@ async fn peer_same_id_recreate_with_new_origin_rebuilds_preview_client()
             &primary,
             &path,
             &replacement.connection_id,
-            "NGG-7",
+            "PROJ-7",
             "peer-origin-changed",
             Arc::clone(&admissions)
         )
@@ -751,14 +751,14 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
         &RepositoryTrackerBinding {
             repository_path: path.clone(),
             connection_id: connection.connection_id.clone(),
-            prefixes: vec!["NGG".to_owned()],
+            prefixes: vec!["PROJ".to_owned()],
         },
     )?;
     let preview = preview_admitted(
         &service,
         path.clone(),
         connection.connection_id.clone(),
-        "NGG-7".to_owned(),
+        "PROJ-7".to_owned(),
         |store, path| async move {
             admitted_bindings(store, path).await.map_err(PreviewTestError::from)
         },
@@ -768,7 +768,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
         &service,
         path.clone(),
         connection.connection_id.clone(),
-        "NGG-7".to_owned(),
+        "PROJ-7".to_owned(),
         |_store, _path| async {
             Err::<Vec<RepositoryTrackerBinding>, PreviewTestError>(PreviewTestError::from(
                 Error::RepositoryNotInSession { path: None },
@@ -783,7 +783,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
         &service,
         path.clone(),
         connection.connection_id.clone(),
-        "NGG-7".to_owned(),
+        "PROJ-7".to_owned(),
         |_store, _path| async {
             denied_admissions.fetch_add(1, Ordering::SeqCst);
             Err::<Vec<RepositoryTrackerBinding>, PreviewTestError>(PreviewTestError::from(
@@ -800,7 +800,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
     let edit_binding = RepositoryTrackerBinding {
         repository_path: path.clone(),
         connection_id: connection.connection_id.clone(),
-        prefixes: vec!["NGG".to_owned()],
+        prefixes: vec!["PROJ".to_owned()],
     };
     let edit = tokio::spawn(async move {
         put_binding_admitted(&edit_service, edit_binding, |_store, _binding| async move {
@@ -817,7 +817,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
             TrackerPreviewOperation::Lookup {
                 repo_path: path.clone(),
                 connection_id: connection.connection_id.clone(),
-                issue_id: "NGG-7".to_owned(),
+                issue_id: "PROJ-7".to_owned(),
                 request_id: None,
             },
             |store, path| async move {
@@ -843,7 +843,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
         &service,
         path.clone(),
         connection.connection_id.clone(),
-        "NGG".to_owned(),
+        "PROJ".to_owned(),
         0,
         TrackerIssueQuery::Assigned,
         admitted_bindings,
@@ -856,7 +856,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
         &service,
         path.clone(),
         connection.connection_id.clone(),
-        "NGG".to_owned(),
+        "PROJ".to_owned(),
         0,
         TrackerIssueQuery::Open,
         admitted_bindings,
@@ -869,7 +869,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
         &service,
         path.clone(),
         connection.connection_id.clone(),
-        "NGG-7".to_owned(),
+        "PROJ-7".to_owned(),
         asset_id,
         admitted_bindings,
     )
@@ -882,7 +882,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
             &service,
             path,
             connection.connection_id.clone(),
-            "NGG-7".to_owned(),
+            "PROJ-7".to_owned(),
             |store, path| async move {
                 admitted_bindings(store, path).await.map_err(PreviewTestError::from)
             },
@@ -895,7 +895,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
     assert!(credentials.0.lock().map_err(|_| "credentials lock unavailable")?.is_empty());
     let paths = fixture.finish();
     assert!(!paths.is_empty());
-    assert!(paths.iter().any(|path| path.starts_with("/api/issues/NGG-7")));
+    assert!(paths.iter().any(|path| path.starts_with("/api/issues/PROJ-7")));
     assert!(paths.iter().any(|path| path.starts_with("/asset.png")));
     Ok(())
 }

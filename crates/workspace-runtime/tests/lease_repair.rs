@@ -29,7 +29,7 @@ use workspace_runtime::repository_scope::repository_identity_from_directory;
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const CONTROL: &str = "gitvane-lease-control";
 const LOCK: &str = "gitvane-lease.lock";
-const CHILD_PATH: &str = "NGG1966_CHILD_PATH";
+const CHILD_PATH: &str = "GITVANE_TEST_CHILD_PATH";
 const HEADER_BYTES: usize = 512;
 const FRAME_BYTES: usize = 8192;
 const CHECKSUM_BYTES: usize = 32;

@@ -68,7 +68,7 @@ const READER_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const CANCEL_GRACE: Duration = Duration::from_millis(2000);
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
 // A grandchild (e.g. an ssh ControlMaster) can inherit and hold the piped
-// stderr fd past the child's own exit; see NGG-291.
+// stderr fd past the child's own exit.
 const STDERR_DRAIN_GRACE: Duration = Duration::from_millis(2000);
 
 const MAX_RECORD_BYTES: usize = 4096;
@@ -631,7 +631,6 @@ fn drive<F: FnMut(CloneProgressUpdate)>(
     let mut connected = true;
     let mut exited_at: Option<Instant> = None;
     loop {
-        // see NGG-285 (F6)
         if status.is_none() && cancel.is_cancelled() {
             match terminate(child)? {
                 Termination::AlreadyExited(exit) => status = Some(exit),
@@ -662,7 +661,6 @@ fn drive<F: FnMut(CloneProgressUpdate)>(
         }
         if status.is_some() {
             let exited_at = exited_at.get_or_insert_with(Instant::now);
-            // see NGG-291
             if !drained && exited_at.elapsed() >= STDERR_DRAIN_GRACE {
                 drained = true;
             }

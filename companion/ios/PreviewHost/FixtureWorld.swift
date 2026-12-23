@@ -51,9 +51,9 @@ struct FixtureWorld: Sendable {
         ],
         reviews: [
             "a": [
-                review(412, "Stream commit graph pages without copying", "lukas", .open, .reviewRequired, minutes: 25),
+                review(412, "Stream commit graph pages without copying", "grace", .open, .reviewRequired, minutes: 25),
                 review(409, "Keep worktree locks across restarts", "mira", .open, .changesRequested, minutes: 190),
-                review(398, "Remove the last webview", "marc", .merged, .approved, minutes: 2_900),
+                review(398, "Remove the last webview", "ada", .merged, .approved, minutes: 2_900),
             ],
             "b": [review(57, "Team documents: history of a page", "mira", .open, .approved, minutes: 600)],
         ],
@@ -132,7 +132,7 @@ struct FixtureWorld: Sendable {
                     path: "crates/git-engine/src/graph_pages.rs", line: 88, thread: "t1",
                     resolved: true, createdAt: "2026-12-22T09:12:00Z"),
                 CompanionReviewComment(
-                    author: "lukas", body: "Benchmarks are in the ticket. The first page is 4 ms faster.",
+                    author: "grace", body: "Benchmarks are in the ticket. The first page is 4 ms faster.",
                     path: nil, line: nil, thread: nil, resolved: nil, createdAt: "2026-12-22T10:02:00Z"),
             ])
     }

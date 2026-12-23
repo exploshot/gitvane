@@ -2108,7 +2108,7 @@ fn receipt<T>(
     }
 }
 
-// see NGG-339: a saved reviewer filter needs the login, and an absent one stays
+// A saved reviewer filter needs the login, and an absent one stays
 // absent rather than becoming a placeholder that could never match.
 pub fn connected_login(account: &ProviderAccount) -> Option<String> {
     let login = account.login.trim();
@@ -2118,13 +2118,13 @@ pub fn connected_login(account: &ProviderAccount) -> Option<String> {
     Some(login.to_string())
 }
 
-// see NGG-344: the account row is keyed by the git remote host, never the
+// The account row is keyed by the git remote host, never the
 // API origin host, so a clone of github.com resolves to its account.
 pub fn account_git_host(scope: &identity::AccountScope) -> Result<store::ProviderHost, Error> {
     store::ProviderHost::parse(scope.instance().web_origin().host())
 }
 
-// NGG-345: the identity a connected account's own credential is bound to.
+// The identity a connected account's own credential is bound to.
 pub fn scope_identity(scope: &identity::AccountScope) -> Result<ConnectedAccountIdentity, Error> {
     let deployment = match scope.instance().deployment() {
         identity::Deployment::Cloud => store::StoredDeployment::Cloud,
@@ -2260,7 +2260,7 @@ impl<'a> AdapterPageSource<'a> {
         Ok(())
     }
 
-    // see NGG-4244: a review moves the update time, so an unread decision
+    // A review moves the update time, so an unread decision
     // keeps an earlier one and is read again.
     async fn fill_review_decisions(
         &self,

@@ -1,7 +1,5 @@
 use crate::record_seed::SeedStore;
 
-// see NGG-359
-
 use shared_types::{PrQuery, ViewerTeam, ViewerTeams};
 use store::{
     CommitOid, PullRequestObservation, PullRequestPage, PullRequestReviewer,

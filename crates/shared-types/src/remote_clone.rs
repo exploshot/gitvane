@@ -11,11 +11,11 @@ pub const REMOTE_CLONE_SCHEMA_VERSION: u16 = 1;
 pub const MAX_CLONE_URL_BYTES: usize = 2048;
 pub const MAX_CLONE_DESTINATION_BYTES: usize = 4096;
 // A terminal frame embeds session/incarnation/job identifiers, a 64-char
-// head oid and the destination itself; see NGG-285 (B2).
+// head oid and the destination itself.
 const CLONE_PROGRESS_FRAME_IDENTIFIER_COUNT: usize = 3;
 const CLONE_PROGRESS_FRAME_JSON_SCAFFOLD_BYTES: usize = 512;
 // A JSON string escapes '"' and '\' as two-byte sequences; the destination
-// is otherwise unrestricted, so budget for every byte escaping; NGG-285 (F4).
+// is otherwise unrestricted, so budget for every byte escaping.
 const CLONE_DESTINATION_JSON_ESCAPE_FACTOR: usize = 2;
 const MAX_UTF8_CHARACTER_BYTES: usize = 4;
 pub const MAX_CLONE_PROGRESS_BYTES: usize = MAX_CLONE_DESTINATION_BYTES
@@ -25,7 +25,7 @@ pub const MAX_CLONE_PROGRESS_BYTES: usize = MAX_CLONE_DESTINATION_BYTES
     + MAX_DETAIL_CHARACTERS * MAX_UTF8_CHARACTER_BYTES
     + CLONE_PROGRESS_FRAME_JSON_SCAFFOLD_BYTES;
 pub const MAX_ACTIVE_CLONE_JOBS_PER_SESSION: usize = 2;
-// Bounds replay-protection state for retired jobs; see NGG-285 (B1).
+// Bounds replay-protection state for retired jobs.
 pub const MAX_RETIRED_CLONE_JOB_IDS: usize = 64;
 
 const SSH_SCHEME: &str = "ssh://";
@@ -66,7 +66,7 @@ fn invalid_frame() -> Error {
     refusal(RemoteCloneRefusal::InvalidFrame)
 }
 
-// see NGG-346: refused when the OS-native confirmation dialog is declined
+// Refused when the OS-native confirmation dialog is declined
 // or dismissed instead of accepted.
 pub fn consent_declined() -> Error {
     refusal(RemoteCloneRefusal::ConsentDeclined)
@@ -81,7 +81,7 @@ pub enum CloneTransport {
 }
 
 impl CloneTransport {
-    // see NGG-857: a local source names a path on the machine running git,
+    // A local source names a path on the machine running git,
     // so only the local clone flow may run it; remote hosts refuse it.
     pub fn ensure_network(self) -> Result<()> {
         match self {
@@ -639,7 +639,7 @@ struct TrackedCloneJob {
 
 // Live jobs stay in `tracked`; a terminal frame moves the job id into the
 // bounded `retired` ring so replay of a stale terminal id is still refused
-// without growing state without bound; see NGG-285 (B1).
+// without growing state without bound.
 #[derive(Debug, Default)]
 pub struct CloneProgressOrder {
     tracked: BTreeMap<RemoteCloneJobId, TrackedCloneJob>,
@@ -673,7 +673,6 @@ impl CloneProgressOrder {
                 if self.retired.contains(&frame.job_id) {
                     return Err(refusal(RemoteCloneRefusal::TerminalAlreadyDelivered));
                 }
-                // see NGG-285 (B3)
                 if self.tracked.len() >= MAX_ACTIVE_CLONE_JOBS_PER_SESSION {
                     return Err(refusal(RemoteCloneRefusal::JobCapacity));
                 }

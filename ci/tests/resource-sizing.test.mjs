@@ -7,7 +7,7 @@ const GIB = 1024 ** 3
 test('one and four broker slots divide gate and release budgets and reject invalid capacity', () => {
   const capacity = { lease_slots: 1, cpu_count: 12, memory_bytes: 32 * GIB }
   assert.equal(sizeGate(capacity).cargoJobs, 10)
-  // CPU is no longer divided by the slots (CL-844 P0.1): memory (2 GiB per rustc job, 1 GiB per process) is the per-lease budget.
+  // CPU is no longer divided by the slots: memory (2 GiB per rustc job, 1 GiB per process) is the per-lease budget.
   assert.equal(sizeGate({ ...capacity, lease_slots: 4 }).cargoJobs, 3)
   assert.throws(() => sizeGate({ cpu_count: capacity.cpu_count, memory_bytes: capacity.memory_bytes }))
   assert.throws(() => sizeGate({ ...capacity, lease_slots: 4 }, 7), /budget/)

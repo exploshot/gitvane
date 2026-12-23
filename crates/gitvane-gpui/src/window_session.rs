@@ -184,7 +184,6 @@ impl WindowBoundsSaver {
             let write = saver.update(cx, |saver, cx| saver.write_unwritten(cx));
             async move {
                 if let Err(error) = write.await {
-                    // see NGG-2331
                     tracing::warn!(%error, "{WINDOW_BOUNDS_SAVE_FAILED}");
                 }
             }

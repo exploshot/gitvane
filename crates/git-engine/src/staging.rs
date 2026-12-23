@@ -767,7 +767,7 @@ fn apply_whole_hunk(
     } else {
         hunk_range(&hunk)
     };
-    // NGG-15 / NGG-52: native deltas own headers; partial renames are refused.
+    // Native deltas own headers; partial renames are refused.
     let selected_diff = live_diff(repo, staged, reverse)?;
     let selected_index =
         selected_delta_index(&selected_diff, Some(path))?.ok_or_else(unsupported_partial)?;

@@ -1,6 +1,6 @@
 use crate::render_conflict_paths;
 
-// see NGG-296: refusals for the stash save/apply/pop/drop mutation
+// Refusals for the stash save/apply/pop/drop mutation
 // chokepoint, mirroring SubtreeMutationRefusal's shape.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StashMutationRefusal {
@@ -19,7 +19,7 @@ pub enum StashMutationRefusal {
     IntentToAddEntry { path: String },
     #[error("commit identity is not configured")]
     MissingIdentity,
-    // see NGG-296: the stash at `index` was resolved by the caller against
+    // The stash at `index` was resolved by the caller against
     // an oid that no longer matches, e.g. another tab or the CLI prepended
     // a new stash entry between listing and acting.
     #[error("stash at index {index} moved: expected {expected_oid}, found {actual_oid}")]

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use workspace_runtime::recent_repositories::{RemoteRecentLocation, RemoteSessions, classify};
 
 const HOST: &str = "build-host";
-const REMOTE_PATH: &str = "/home/dev/projects/sample-workspace";
+const REMOTE_PATH: &str = "/home/grace/projects/sample-workspace";
 const SESSION_HEX_LENGTH: usize = 64;
 const REMOTE_GRANT_LENGTH: usize = 32;
 
@@ -34,7 +34,7 @@ fn session_endpoint() -> String {
 }
 
 fn labelled_uri() -> String {
-    format!("remote://{HOST}{REMOTE_PATH}?user=exploshot&port=0&label=sample%2520workspace")
+    format!("remote://{HOST}{REMOTE_PATH}?user=grace&port=0&label=sample%2520workspace")
 }
 
 #[test]
@@ -71,10 +71,10 @@ fn unreachable_sessions(location: RemoteRecentLocation) -> RemoteSessions {
 #[test]
 fn lost_session_marks_only_the_matching_user_port_and_path() {
     let sessions =
-        unreachable_sessions(RemoteRecentLocation::new(HOST, Some("exploshot"), 0, REMOTE_PATH));
+        unreachable_sessions(RemoteRecentLocation::new(HOST, Some("grace"), 0, REMOTE_PATH));
     let other_user = format!("remote://{HOST}{REMOTE_PATH}?user=ada&port=0&label=sample");
-    let other_port = format!("remote://{HOST}{REMOTE_PATH}?user=exploshot&port=2222&label=sample");
-    let other_path = format!("remote://{HOST}/srv/git/other?user=exploshot&port=0&label=other");
+    let other_port = format!("remote://{HOST}{REMOTE_PATH}?user=grace&port=2222&label=sample");
+    let other_path = format!("remote://{HOST}/srv/git/other?user=grace&port=0&label=other");
     let entries = classified_with_sessions(
         vec![labelled_uri(), other_user, other_port, other_path],
         &sessions,

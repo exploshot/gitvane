@@ -129,6 +129,10 @@ impl RepositoryView {
         self.history_scopes.rows.update(cx, |_, rows| rows.notify());
     }
 
+    pub(super) fn redraw_diff(&mut self, cx: &mut Context<Self>) {
+        self.history_scopes.diff.update(cx, |_, diff| diff.notify());
+    }
+
     pub(super) fn hover_action(
         entity: &Entity<Self>,
         hover: fn(&mut Self, &str, bool, Point<Pixels>, &mut Context<Self>),

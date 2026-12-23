@@ -3,7 +3,7 @@ import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe
 import { guestImage } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
-import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity } from './resource-sizing.js'
+import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity, type ReleaseSizing } from './resource-sizing.js'
 import { HOOK_TESTS_LANE, MACOS_CLIPPY_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes, touchesHookSources } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, limitConcurrency, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
@@ -307,9 +307,9 @@ function withBuildCommit(commit: string): (container: Container) => Container {
   return container => commit === '' ? container : container.withEnvVariable(BUILD_COMMIT_VARIABLE, commit.slice(0, BUILD_COMMIT_LENGTH))
 }
 
-function withInstalledGpuiBinaries(cargo: string, directory: string, binaries: string[], format: string, output: string): (container: Container) => Container {
+function withInstalledGpuiBinaries(cargo: string, binaries: string[], linkJobs: number, directory: string, format: string, output: string): (container: Container) => Container {
   const install = binaries.flatMap((name) => [`file ${directory}/${name} | grep -E '${format}'`, `install -D -m 0755 ${directory}/${name} ${output}/${name}`])
-  return (container) => container.withExec(['sh', '-ec', [[...CARGO_SNAPSHOT, cargo].join(' '), ...install].join('\n')])
+  return (container) => container.withExec(['sh', '-ec', [`${CARGO_SNAPSHOT.join(' ')} ${cargo} --lib`, `${CARGO_SNAPSHOT.join(' ')} ${cargo} ${binaries.map((name) => `--bin ${name}`).join(' ')} --jobs ${linkJobs}`, ...install].join('\n')])
 }
 
 function cliSchemaFromSource(output: string): string {
@@ -512,7 +512,7 @@ export class Ci {
     return sizeGate(await this.engineCapacity(source), override).cargoJobs
   }
 
-  private async probedReleaseCargoJobs(source: Directory): Promise<number> {
+  private async probedReleaseSizing(source: Directory): Promise<ReleaseSizing> {
     return sizeReleaseBuild(await this.engineCapacity(source))
   }
 
@@ -626,7 +626,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const buildOutput = `${CARGO_TARGET_PATH}/${target}/${output}`
     const nativeCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${nativeTarget}-${DAEMON_RELEASE_CACHE}`
     const crossCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${target}-${DAEMON_RELEASE_CACHE}`
-    const nativeContainer = this.muslContainer(source, nativeTarget, nativeCache, await this.probedReleaseCargoJobs(source), cross ? target : undefined)
+    const nativeContainer = this.muslContainer(source, nativeTarget, nativeCache, await this.probedCargoJobs(source), cross ? target : undefined)
     const verifierBins = merged ? ['--bin', 'verify_daemon_bundle', '--bin', DAEMON_BINARY] : ['--bin', 'verify_daemon_bundle']
     const nativeVerifier = (merged ? nativeContainer.with(withBuildCommit(buildCommit)) : nativeContainer)
       .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, ...verifierBins, '--target', nativeTarget])
@@ -665,7 +665,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private async nativeDaemonProbeArtifacts(source: Directory, nativeTarget: string, buildCommit: string): Promise<{ verifier: File, daemon: File }> {
     const nativeCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${nativeTarget}-${DAEMON_RELEASE_CACHE}`
     const built = `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}`
-    const container = this.muslContainer(source, nativeTarget, nativeCache, await this.probedReleaseCargoJobs(source))
+    const container = this.muslContainer(source, nativeTarget, nativeCache, await this.probedCargoJobs(source))
       .with(withBuildCommit(buildCommit))
       .withExec(['sh', '-ec', [
         `cargo build --locked --profile ${DAEMON_RELEASE_PROFILE} -p ${DAEMON_PACKAGE} --bin verify_daemon_bundle --bin ${DAEMON_BINARY} --target ${nativeTarget}`,
@@ -1300,7 +1300,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async historyIndexRangeBenchmarkBody(source: Directory, runId: string, revisionLabel: string): Promise<string> {
     if (runId.length === 0 || revisionLabel.length === 0) throw new Error('Benchmark run ID and revision label are required')
-    return this.rustToolchainContainer(source, await this.probedReleaseCargoJobs(source))
+    return this.rustToolchainContainer(source, (await this.probedReleaseSizing(source)).cargoJobs)
       .withEnvVariable('HISTORY_BENCH_RUN_ID', runId)
       .withEnvVariable('HISTORY_BENCH_REVISION', revisionLabel)
       .withExec([...CARGO_SNAPSHOT, 'bench', '--locked', '-p', 'store', '--bench', 'commit_index_range'])
@@ -1747,7 +1747,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `install -D ${binary} ${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`,
       `python3 /src/tools/ci/daemon_bundle.py ${DAEMON_MACOS_OUTPUT} ${DAEMON_MACOS_TARGET} /src/Cargo.toml target/${output}/verify_daemon_bundle target/${output}/${DAEMON_BINARY}`,
     ].join('\n')
-    const base = this.macosReleaseContainer(source, macosSdk, await this.probedReleaseCargoJobs(source))
+    const base = this.macosReleaseContainer(source, macosSdk, (await this.probedReleaseSizing(source)).cargoJobs)
     const builder = this.withCargoTargetCache(base, release ? MACOS_RELEASE_VOLUME : `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-daemon-${profile}`)
       .with(withBuildCommit(buildCommit))
       .with(withDevGuestPins(devGuestPins))
@@ -1852,7 +1852,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     accountRelayUrl: string,
   ): Promise<Directory> {
     this.requireSourceRevision(sourceRevision)
-    const cargoJobs = await this.probedReleaseCargoJobs(source)
+    const { cargoJobs, linkJobs } = await this.probedReleaseSizing(source)
     const target = MACOS_EXPERIMENTAL_TARGET
     const architecture = MACOS_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(MACOS_TARGET_UNSUPPORTED)
@@ -1861,9 +1861,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
       .with(withInstalledGpuiBinaries(
-        `zigbuild --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --bin ${GPUI_PACKAGE} -p ${CLI_PACKAGE} --bin ${CLI_BINARY} -p git-engine --bin ${STRUCTURAL_HELPER} -p ${DAEMON_PACKAGE} --bin ${DAEMON_BINARY} --target ${target} --features ${features},${CLI_MACOS_CROSS_FEATURE}`,
-        `target/${target}/${GPUI_PROFILE}`,
+        `zigbuild --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} -p ${CLI_PACKAGE} -p git-engine -p ${DAEMON_PACKAGE} --target ${target} --features ${features},${CLI_MACOS_CROSS_FEATURE}`,
         [...MACOS_APP_EXECUTABLES, DAEMON_BINARY],
+        linkJobs,
+        `target/${target}/${GPUI_PROFILE}`,
         `Mach-O 64-bit ${architecture} executable`,
         GPUI_MACOS_OUTPUT,
       ))
@@ -1910,13 +1911,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   ): Promise<Directory> {
     await this.fetchCargoRegistry(source)
     this.requireSourceRevision(sourceRevision)
-    const cargoJobs = await this.probedReleaseCargoJobs(source)
+    const { cargoJobs, linkJobs } = await this.probedReleaseSizing(source)
     const architecture = CLI_LINUX_ARCHITECTURES[GPUI_LINUX_TARGET]
     const builder = this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs, GPUI_LINUX_RELEASE_VOLUME))
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${GPUI_LINUX_TARGET}' || { echo '${GPUI_LINUX_HOST_MISMATCH}' >&2; exit 1; }`])
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
-      .with(withInstalledGpuiBinaries(`build --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --features ${GPUI_FEATURES.join(',')}`, `target/${GPUI_PROFILE}`, [GPUI_PACKAGE], `ELF 64-bit LSB.*${architecture}`, GPUI_LINUX_OUTPUT))
+      .with(withInstalledGpuiBinaries(`build --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --features ${GPUI_FEATURES.join(',')}`, [GPUI_PACKAGE], linkJobs, `target/${GPUI_PROFILE}`, `ELF 64-bit LSB.*${architecture}`, GPUI_LINUX_OUTPUT))
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
     const icons = Object.entries(LINUX_ICON_SIZES).map(([size, file]) => `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/${file} ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/icons/hicolor/${size}/apps/${APP_ID}.png`)
     const assemble = [`install -D -m 0644 packaging/linux/gitvane.desktop ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/applications/gitvane.desktop`, ...icons]
@@ -2043,7 +2044,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     // iroh-relay also declares a cdylib; cargo builds it and nothing uses it. NGG-315
     const builder = IOS_TARGETS.reduce(
       (container, target) => container.withEnvVariable(`CARGO_TARGET_${target.replaceAll('-', '_').toUpperCase()}_LINKER`, IOS_DISCARDED_LINK),
-      this.rustToolchainContainer(source, await this.probedReleaseCargoJobs(source), COMPANION_IOS_VOLUME),
+      this.rustToolchainContainer(source, (await this.probedReleaseSizing(source)).cargoJobs, COMPANION_IOS_VOLUME),
     )
     return builder
       .withNewFile(IOS_DISCARDED_LINK, '#!/bin/sh\nset -e\nwhile [ "$1" != -o ]; do shift; done\n: > "$2"\n', { permissions: 0o755 })

@@ -1,4 +1,3 @@
-use git2::Repository;
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
     ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReviewInventorySource,
@@ -25,8 +24,7 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     write(directory.path(), "src/lib.rs", BASE_CONTENT.as_bytes());
     let base_oid = commit(&repository, "base");
     write(directory.path(), "src/lib.rs", HEAD_CONTENT.as_bytes());
@@ -35,8 +33,7 @@ fn fixture() -> Fixture {
 }
 
 fn dual_fixture() -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     write(directory.path(), "src/a.rs", b"a0\n");
     write(directory.path(), "src/z.rs", b"z0\n");
     let base_oid = commit(&repository, "base");
@@ -107,8 +104,7 @@ fn capture(fixture: &Fixture, files: Vec<ProviderReviewFile>) -> ProviderReviewC
 
 #[test]
 fn rejects_provider_patch_with_more_than_the_parsed_line_limit() {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     write(directory.path(), "src/lib.rs", BASE_CONTENT.as_bytes());
     let base_oid = commit(&repository, "base");
     let mut head_content = String::new();
@@ -146,8 +142,7 @@ fn no_newline_capture(
     head_content: &[u8],
     patch: &[u8],
 ) -> (TempDir, ProviderReviewCapture) {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     write(directory.path(), "src/lib.rs", base_content);
     let base_oid = commit(&repository, "base");
     write(directory.path(), "src/lib.rs", head_content);
@@ -388,8 +383,7 @@ fn rejects_duplicate_provider_collector_identity() {
 
 #[test]
 fn analyzes_unavailable_non_utf8_local_evidence_without_anchors() {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     write(directory.path(), "src/lib.rs", b"stable\n\xff\n");
     let base_oid = commit(&repository, "base");
     write(directory.path(), "src/lib.rs", b"stable\n\xfe\n");
@@ -447,8 +441,7 @@ fn analyzes_unavailable_non_utf8_local_evidence_without_anchors() {
 
 #[test]
 fn orders_the_inventory_by_local_path_and_normalizes_gitlab_same_path_history() {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     write(directory.path(), "src/a.rs", b"a0\n");
     write(directory.path(), "src/z.rs", b"z0\n");
     let base_oid = commit(&repository, "base");

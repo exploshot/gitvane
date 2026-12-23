@@ -20,8 +20,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(old: &[u8], new: &[u8]) -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repo = Repository::init(directory.path()).unwrap();
+        let (directory, repo) = test_support::repository();
         repo.config().unwrap().set_bool("core.autocrlf", false).unwrap();
         let fixture = Self { directory, repo };
         fixture.write(old);

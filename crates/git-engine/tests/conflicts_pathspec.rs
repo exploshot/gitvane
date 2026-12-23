@@ -1,12 +1,12 @@
 use crate::common::ScratchRepo as Fixture;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process;
 use test_support::commit_staged_to;
 
 use git2::{Oid, Repository, build::CheckoutBuilder};
 use shared_types::{ConflictResolution, ConflictResolutionChoice};
-use test_support::{stage, test_signature};
+use test_support::{stage, test_signature, write_file};
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;
 const CONFLICT_PATH: &str = "foo[ab].txt";
@@ -21,10 +21,6 @@ fn scratch_repo_path() -> PathBuf {
     let mut path = std::env::temp_dir();
     path.push(format!("ngg-git-engine-test-conflicts-pathspec-{}", process::id()));
     path
-}
-
-fn write_file(repo_path: &Path, relative_path: &str, content: &[u8]) {
-    std::fs::write(repo_path.join(relative_path), content).expect("fixture file must be writable");
 }
 
 fn commit(

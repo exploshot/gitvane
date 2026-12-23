@@ -132,9 +132,7 @@ fn caller_only_remote_pushes_like_stock_git() {
     let target_path = fixture.root().join("caller-push.git");
     let target = git2::Repository::init_bare(&target_path).unwrap();
     unsafe { std::env::set_var("GIT_CONFIG_VALUE_0", &target_path) };
-    let stock_output = Command::new("git")
-        .arg("-C")
-        .arg(repo_path(&fixture))
+    let stock_output = test_support::git_command(repo_path(&fixture))
         .args(["push", CALLER, "main:main"])
         .output()
         .unwrap();
@@ -176,7 +174,7 @@ fn caller_fetch_refspec_matches_stock_git() {
     let oid = fixture.remote.refname_to_id(MAIN_REF).unwrap();
     fixture.remote.reference(CALLER_SIDE, oid, true, "fixture").unwrap();
     let stock_output =
-        Command::new("git").arg("-C").arg(&stock_path).args(["fetch", ORIGIN]).output().unwrap();
+        test_support::git_command(&stock_path).args(["fetch", ORIGIN]).output().unwrap();
     assert!(stock_output.status.success(), "{stock_output:?}");
     let refspecs = git_engine::configured_fetch_refspecs(
         repo_path(&fixture),

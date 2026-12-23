@@ -9,7 +9,7 @@ use shared_types::{
     ConflictAgentNodeIdentity, ConflictResolution, ConflictResolutionChoice, StackId,
     StackOperationId,
 };
-use test_support::{stage, test_signature};
+use test_support::{stage, test_signature, write_file, write_file as write_named_file};
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;
 const EXPECTED_HUNK_COUNT: usize = 1;
@@ -73,21 +73,6 @@ fn scratch_repo_path(name: &str) -> PathBuf {
     let mut path = std::env::temp_dir();
     path.push(format!("ngg-git-engine-test-conflicts-{name}-{}", process::id()));
     path
-}
-
-fn write_file(repo_path: &Path, conflict_path: &str, content: &str) {
-    let path = repo_path.join(conflict_path);
-    let parent = path.parent().expect("fixture file must have a parent directory");
-    std::fs::create_dir_all(parent).expect("fixture parent directory must be creatable");
-    std::fs::write(path, content).expect("fixture file must be writable");
-}
-
-fn write_named_file(repo_path: &Path, file_name: &str, content: &str) {
-    let file_path = repo_path.join(file_name);
-    if let Some(parent) = file_path.parent() {
-        std::fs::create_dir_all(parent).expect("fixture directory must be creatable");
-    }
-    std::fs::write(file_path, content).expect("fixture file must be writable");
 }
 
 fn commit(

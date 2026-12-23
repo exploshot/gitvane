@@ -4,8 +4,6 @@ use shared_types::{CommitMoveDirection, HistoryEdit};
 use tempfile::TempDir;
 use test_support::{commit_path, signature};
 
-const USER_NAME_KEY: &str = "user.name";
-const USER_EMAIL_KEY: &str = "user.email";
 const LINEAR_MESSAGES: [&str; 5] = ["base", "one", "two", "three", "four"];
 const MIN_LINEAR_COMMITS: usize = 5;
 const MIN_MERGE_COMMITS: usize = 5;
@@ -31,9 +29,8 @@ struct Fixture {
 
 impl Fixture {
     fn linear() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repository = Repository::init(directory.path()).unwrap();
-        configure_committer(&repository);
+        let (directory, repository) = test_support::repository();
+        test_support::configure_identity(&repository, SIGNATURE_NAME, SIGNATURE_EMAIL);
         for message in LINEAR_MESSAGES {
             commit(&repository, message);
         }
@@ -41,9 +38,8 @@ impl Fixture {
     }
 
     fn merged() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repository = Repository::init(directory.path()).unwrap();
-        configure_committer(&repository);
+        let (directory, repository) = test_support::repository();
+        test_support::configure_identity(&repository, SIGNATURE_NAME, SIGNATURE_EMAIL);
         let base = commit(&repository, LINEAR_MESSAGES[0]);
         let first = commit(&repository, LINEAR_MESSAGES[1]);
         let trunk = repository.head().unwrap().name().unwrap().to_string();
@@ -295,10 +291,4 @@ fn a_commit_outside_the_rewritable_range_is_refused() {
 
     assert!(refusal_detail(error).contains(UNREACHABLE_REFUSAL));
     assert_eq!(summaries(&fixture.repository), before);
-}
-
-fn configure_committer(repository: &Repository) {
-    let mut config = repository.config().unwrap();
-    config.set_str(USER_NAME_KEY, SIGNATURE_NAME).unwrap();
-    config.set_str(USER_EMAIL_KEY, SIGNATURE_EMAIL).unwrap();
 }

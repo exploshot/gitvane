@@ -317,8 +317,7 @@ fn out_of_range_class_indices_are_malformed_with_or_without_thumbnail() {
 #[test]
 #[cfg(unix)]
 fn working_asset_preview_checks_diff_identity_and_refuses_symlinks() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let path = directory.path().to_str().unwrap();
     let bytes = build_package(&PackageOptions::default()).bytes;
     let asset = directory.path().join("asset.uasset");
@@ -352,8 +351,7 @@ fn working_asset_preview_checks_diff_identity_and_refuses_symlinks() {
 
 #[test]
 fn oversized_added_working_asset_and_git_object_report_too_large() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let path = directory.path().to_str().unwrap();
     let bytes = build_package(&PackageOptions::default()).bytes;
     let asset = directory.path().join("added.uasset");

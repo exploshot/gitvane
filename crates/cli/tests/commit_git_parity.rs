@@ -48,9 +48,7 @@ fn default_author_offset_matches_git_in_local_timezone() {
         let staged = git(&fixture.path, &["add", SECOND_FILE]);
         assert!(staged.status.success(), "{staged:?}");
     }
-    let stock_output = Command::new("git")
-        .arg("-C")
-        .arg(&stock.path)
+    let stock_output = test_support::git_command(&stock.path)
         .args(["commit", "-m", SECOND_MESSAGE])
         .env("TZ", LOCAL_TIMEZONE)
         .env_remove("GIT_AUTHOR_DATE")

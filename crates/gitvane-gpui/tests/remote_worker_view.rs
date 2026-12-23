@@ -448,9 +448,7 @@ fn the_create_branch_arm_starts_the_branch_at_the_selected_graph_commit() {
     window.simulate_input(BRANCH_TOPIC);
     window.simulate_keystrokes("enter");
     settle(window, |_| {
-        Command::new("git")
-            .arg("-C")
-            .arg(fixture.repository.path())
+        test_support::git_command(fixture.repository.path())
             .args(["rev-parse", "--verify", "--quiet", BRANCH_TOPIC])
             .status()
             .unwrap()

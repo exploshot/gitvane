@@ -5,17 +5,9 @@ use std::path::Path;
 const FIRST_RETRY_CHECKPOINT: usize = 3;
 
 fn fixture() -> (tempfile::TempDir, git2::Repository) {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(directory.path()).unwrap();
-    std::fs::write(directory.path().join("file.txt"), "base\n").unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new("file.txt")).unwrap();
-    index.write().unwrap();
-    let tree_id = index.write_tree().unwrap();
-    let tree = repo.find_tree(tree_id).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[]).unwrap();
-    drop(tree);
+    let (directory, repo) = test_support::repository();
+    let signature = test_support::signature("Fixture", "fixture@example.test");
+    test_support::commit_path(&repo, "file.txt", "base\n", "base", &signature);
     std::fs::write(directory.path().join("file.txt"), "changed\n").unwrap();
     (directory, repo)
 }

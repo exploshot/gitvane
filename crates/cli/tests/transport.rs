@@ -450,8 +450,7 @@ fn pull_fast_forward_refusal_matches_git_exit_and_preserves_head() {
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
     let remote_tip = commit_in_bare(&bare, &branch, fixture.head);
     fixture.repo.config().unwrap().set_str("pull.ff", "only").unwrap();
-    let stock =
-        ProcessCommand::new("git").arg("-C").arg(&fixture.path).args(["pull"]).output().unwrap();
+    let stock = Processtest_support::git_command(&fixture.path).args(["pull"]).output().unwrap();
     assert_eq!(stock.status.code(), Some(GIT_PULL_DIVERGED_EXIT));
     assert_eq!(fixture.repo.head().unwrap().target(), Some(local_tip));
 
@@ -516,17 +515,13 @@ fn pull_rebase_conflict_uses_native_pause_and_cli_continuation() {
     )
     .unwrap();
 
-    let stock = ProcessCommand::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let stock = Processtest_support::git_command(&fixture.path)
         .args(["pull", "--rebase"])
         .output()
         .unwrap();
     assert_eq!(stock.status.code(), Some(GIT_PULL_REBASE_CONFLICT_EXIT));
     assert!(fixture.repo.state() != git2::RepositoryState::Clean);
-    let abort = ProcessCommand::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let abort = Processtest_support::git_command(&fixture.path)
         .args(["rebase", "--abort"])
         .output()
         .unwrap();

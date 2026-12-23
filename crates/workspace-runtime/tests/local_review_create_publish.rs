@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use shared_errors::Error;
 use shared_types::{
     CreateLocalPullRequestRequest, LocalCommitOid, LocalPullRequestId, LocalPullRequestSource,
@@ -13,18 +11,14 @@ struct Fixture {
 }
 
 fn commit_file(repository: &git2::Repository, name: &str, parents: &[&git2::Commit]) -> git2::Oid {
-    std::fs::write(repository.workdir().expect("workdir").join(name), name).expect("file written");
-    let mut index = repository.index().expect("index");
-    index.add_path(Path::new(name)).expect("staged");
-    index.write().expect("index written");
-    let tree = repository.find_tree(index.write_tree().expect("tree")).expect("tree found");
-    let signature = git2::Signature::now("fixture", "fixture@example.test").expect("signature");
-    repository.commit(Some("HEAD"), &signature, &signature, name, &tree, parents).expect("commit")
+    git_fixtures::write_and_stage(repository, name, name);
+    let signature = git_fixtures::signature("fixture", "fixture@example.test");
+    let parents: Vec<_> = parents.iter().map(|parent| parent.id()).collect();
+    git_fixtures::commit_staged_to(repository, Some("HEAD"), &parents, name, &signature)
 }
 
 fn fixture() -> Fixture {
-    let root = tempfile::tempdir().expect("fixture directory");
-    let repository = git2::Repository::init(root.path()).expect("repository");
+    let (root, repository) = git_fixtures::repository();
     let base = commit_file(&repository, "base", &[]);
     let base_commit = repository.find_commit(base).expect("base commit");
     let head = commit_file(&repository, "head", &[&base_commit]);

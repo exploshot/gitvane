@@ -17,8 +17,7 @@ pub(crate) fn isolate_snapshots() -> MutexGuard<'static, ()> {
 
 #[test]
 fn image_blob_read_enforces_size_cap_before_loading_content() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     let small = repo.blob(PNG_SIGNATURE).expect("small blob");
     let large = repo.blob(&vec![0; git_engine::MAX_IMAGE_BLOB_BYTES + 1]).expect("large blob");
     let path = directory.path().to_str().expect("repository path");
@@ -33,8 +32,7 @@ fn image_blob_read_enforces_size_cap_before_loading_content() {
 #[test]
 fn edited_working_image_keeps_immutable_object_id_without_writing_an_object() {
     let _snapshot_test = isolate_snapshots();
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     let image = directory.path().join("image.png");
     std::fs::write(&image, PNG_SIGNATURE).expect("initial image");
     let mut index = repo.index().expect("index");
@@ -69,8 +67,7 @@ fn edited_working_image_keeps_immutable_object_id_without_writing_an_object() {
 #[test]
 fn worktree_wip_diff_previews_all_images_beyond_snapshot_budget() {
     let _snapshot_test = isolate_snapshots();
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     let mut git_index = repo.index().expect("index");
     for index in 0..SNAPSHOT_COUNT {
         let name = format!("image-{index}.png");
@@ -113,8 +110,7 @@ fn worktree_wip_diff_previews_all_images_beyond_snapshot_budget() {
 #[test]
 fn changed_excalidraw_file_keeps_its_text_diff_and_reads_as_a_drawing() {
     let _snapshot_test = isolate_snapshots();
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     let drawing = directory.path().join("flow.excalidraw");
     std::fs::write(&drawing, r#"{"type":"excalidraw","elements":[]}"#).expect("drawing");
     let mut index = repo.index().expect("index");

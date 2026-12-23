@@ -147,8 +147,7 @@ fn bound_stack_submission_selects_only_the_push_remote_on_the_provider_port() {
         }
     }
 
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let repository = git2::Repository::init(directory.path()).expect("fixture repository");
+    let (directory, repository) = test_support::repository();
     repository.remote(MATCHING_REMOTE, MATCHING_PUSH_URL).expect("bound remote");
     repository.remote(OTHER_REMOTE, OTHER_PUSH_URL).expect("other instance remote");
 

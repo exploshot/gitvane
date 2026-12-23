@@ -1,6 +1,5 @@
 use std::sync::Mutex;
 
-use git2::Repository;
 use shared_types::ImageBlobRead;
 
 use super::{
@@ -48,8 +47,7 @@ fn next_process_recovers_abandoned_snapshot_files_and_preserves_live_snapshots()
 
 #[test]
 fn stale_locator_returns_typed_unavailable_state() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     let path = directory.path().to_str().expect("repository path");
     let store = new_store();
     let mut batch = SnapshotBatch::new(&store);
@@ -86,8 +84,7 @@ fn stale_locator_returns_typed_unavailable_state() {
 
 #[test]
 fn concurrent_batch_cannot_evict_entries_pinned_by_another_batch() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     let path = directory.path().to_str().expect("repository path");
     let store = new_store();
     let mut holder = SnapshotBatch::new(&store);
@@ -141,8 +138,7 @@ fn concurrent_batch_cannot_evict_entries_pinned_by_another_batch() {
 
 #[test]
 fn listing_unstaged_uassets_writes_no_snapshots() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let path = directory.path().to_str().unwrap();
     let asset = directory.path().join("asset.uasset");
     std::fs::write(&asset, b"\0before").unwrap();

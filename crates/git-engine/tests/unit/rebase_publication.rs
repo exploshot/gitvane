@@ -29,8 +29,7 @@ fn publication_only_collision_created_after_preflight_rolls_back_publication() {
 }
 
 fn assert_checkout_rollback(publication_only: bool) {
-    let source_directory = tempfile::tempdir().unwrap();
-    let source = Repository::init(source_directory.path()).unwrap();
+    let (source_directory, source) = test_support::repository();
     let mut config = source.config().unwrap();
     config.set_str(USER_NAME_KEY, USER_NAME).unwrap();
     config.set_str(USER_EMAIL_KEY, USER_EMAIL).unwrap();

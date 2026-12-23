@@ -285,12 +285,8 @@ fn glob_pathspec_stages_matches_like_stock_git() {
         reply["result"]["paths"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
     paths.sort_unstable();
     assert_eq!(paths, ["one.log", "two.log"]);
-    let git_status = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&git_fixture.path)
-        .args(["add", "--", "*.log"])
-        .status()
-        .unwrap();
+    let git_status =
+        test_support::git_command(&git_fixture.path).args(["add", "--", "*.log"]).status().unwrap();
     assert!(git_status.success());
     let gv_staged = indexed_paths(&gv_fixture.repo);
     let git_staged = indexed_paths(&git_fixture.repo);
@@ -313,12 +309,8 @@ fn dot_pathspec_stages_whole_repository_like_stock_git() {
     }
     let (exit, reply) = json_in(&gv_fixture.path, ["stage", "."]);
     assert_eq!(exit, 0, "{reply}");
-    let git_status = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&git_fixture.path)
-        .args(["add", "."])
-        .status()
-        .unwrap();
+    let git_status =
+        test_support::git_command(&git_fixture.path).args(["add", "."]).status().unwrap();
     assert!(git_status.success());
     let gv_staged = indexed_paths(&gv_fixture.repo);
     let git_staged = indexed_paths(&git_fixture.repo);
@@ -342,9 +334,7 @@ fn stage_directory_pathspecs_with_unborn_embedded_repository_return_typed_error(
         assert_ne!(exit, 0);
         common::assert_failure(&reply, "staging", "internal");
         assert!(reply["message"].as_str().unwrap().contains("index_add_path"));
-        let git_output = std::process::Command::new("git")
-            .arg("-C")
-            .arg(git_fixture.path.join(invocation))
+        let git_output = test_support::git_command(git_fixture.path.join(invocation))
             .args(["add", "--", pathspec])
             .output()
             .unwrap();
@@ -374,9 +364,7 @@ fn ignored_literal_path_is_refused_like_stock_git() {
     assert!(message.contains("ignored"), "{reply}");
     assert!(message.contains("secret.log"), "{reply}");
 
-    let git_status = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&git_fixture.path)
+    let git_status = test_support::git_command(&git_fixture.path)
         .args(["add", "--", "secret.log"])
         .status()
         .unwrap();
@@ -399,9 +387,7 @@ fn force_flag_stages_ignored_literal_path_like_stock_git_add_force() {
     let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--force", "--", "secret.log"]);
     assert_eq!(exit, 0, "{reply}");
     assert_stage_success(&reply, "stage", &["secret.log"]);
-    let git_status = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&git_fixture.path)
+    let git_status = test_support::git_command(&git_fixture.path)
         .args(["add", "--force", "--", "secret.log"])
         .status()
         .unwrap();

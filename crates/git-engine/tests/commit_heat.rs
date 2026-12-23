@@ -5,8 +5,7 @@ const TOO_MANY_COMMITS: usize = 257;
 
 #[test]
 fn commit_heat_counts_first_parent_changes_and_rejects_unavailable_history() {
-    let directory = tempfile::tempdir().expect("directory");
-    let repo = git2::Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     let signature = git2::Signature::now("Fixture", "fixture@example.test").expect("signature");
     let empty = repo.treebuilder(None).expect("empty tree");
     let root_tree = repo.find_tree(empty.write().expect("root tree id")).expect("root tree");

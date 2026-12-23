@@ -29,8 +29,7 @@ fn commit(
 
 #[test]
 fn occurrences_find_add_and_remove_but_not_a_move_within_one_file() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let root = commit(&repo, directory.path(), None, "root", "first\nlast\n");
     let add = commit(&repo, directory.path(), Some(root), "add", "first\nneedle\nlast\n");
     let moved = commit(&repo, directory.path(), Some(add), "move", "needle\nfirst\nlast\n");
@@ -65,8 +64,7 @@ fn occurrences_find_add_and_remove_but_not_a_move_within_one_file() {
 
 #[test]
 fn git_log_s_needle_and_g_needle_match_edited_rename_path_filters() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let context =
         (0..RENAME_CONTEXT_LINES).map(|index| format!("context-{index}\n")).collect::<String>();
     let original = format!("needle\n{context}old\n");
@@ -115,8 +113,7 @@ fn git_log_s_needle_and_g_needle_match_edited_rename_path_filters() {
 
 #[test]
 fn progress_callback_cancels_before_scanning_more_commits() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let root = commit(&repo, directory.path(), None, "root", "needle\n");
     commit(&repo, directory.path(), Some(root), "later", "none\n");
     let path = directory.path().to_str().unwrap();

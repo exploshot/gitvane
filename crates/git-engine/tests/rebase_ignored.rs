@@ -28,8 +28,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(upstream_path: Option<&str>, exclude_content: &str) -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repository = Repository::init(directory.path()).unwrap();
+        let (directory, repository) = test_support::repository();
         configure_identity(&repository, COMMITTER_NAME, COMMITTER_EMAIL);
         fs::write(repository.path().join(EXCLUDE_PATH), exclude_content).unwrap();
         let base = commit_tracked(&repository, "base", BASE_CONTENT);

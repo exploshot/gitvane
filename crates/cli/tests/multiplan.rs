@@ -15,8 +15,7 @@ const REPOSITORY_ID: &str = "11111111111111111111111111111111";
 
 #[tokio::test]
 async fn multiplan_approve_cli_persists_a_per_pr_receipt() {
-    let directory = tempfile::tempdir().expect("multiplan data directory");
-    let git_repository = git2::Repository::init(directory.path()).expect("Git repository");
+    let (directory, git_repository) = test_support::repository();
     let git_directory = git_repository.path().canonicalize().expect("canonical Git directory");
     let store = store::open_app_sql_store(directory.path()).expect("store");
     let repository = store::RepositoryRecord {

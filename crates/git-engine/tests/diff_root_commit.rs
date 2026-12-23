@@ -8,8 +8,7 @@ use shared_types::{DiffContextRequest, DiffFileStats, DiffFileStatus, DiffLineOr
 use test_support::stage_all as stage;
 
 fn root_fixture() -> (tempfile::TempDir, Repository, Oid) {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     write_file(directory.path(), "text.txt", "one\ntwo\nthree");
     write_file(directory.path(), "empty.txt", "");
     std::fs::write(directory.path().join("binary.dat"), b"\0binary\xff").unwrap();

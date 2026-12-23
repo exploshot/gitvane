@@ -80,8 +80,7 @@ fn deep_linear_history_worker() {
     if std::env::var("GV_DEEP_PURGE_WORKER").as_deref() != Ok("1") {
         return;
     }
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let blob = repo.blob(b"secret").unwrap();
     let mut tree_builder = repo.treebuilder(None).unwrap();
     tree_builder.insert("secret", blob, 0o100644).unwrap();
@@ -406,8 +405,7 @@ fn dirty_worktree_is_refused_and_finalize_prunes_the_old_blob() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
-    let output =
-        Command::new("git").arg("-C").arg(path).args(["cat-file", "-e", &blob]).output().unwrap();
+    let output = test_support::git_command(path).args(["cat-file", "-e", &blob]).output().unwrap();
     assert!(!output.status.success());
 }
 

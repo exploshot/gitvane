@@ -37,8 +37,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repo = Repository::init(directory.path()).unwrap();
+        let (directory, repo) = test_support::repository();
         let fixture = Self { directory, repo };
         fixture.write(".gitignore", b"/target/\n/node_modules/\n*.cache\n");
         fixture.write(SELECTED, OLD);

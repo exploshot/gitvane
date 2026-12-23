@@ -32,8 +32,7 @@ fn canonical_oid_accepts_only_full_lowercase_nonzero_oids() {
 
 #[test]
 fn restack_git_directory_boundary_refuses_lexically_valid_metadata_alias() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let signature = Signature::now(TEST_AUTHOR, TEST_EMAIL).unwrap();
     let tree_oid = repo.index().unwrap().write_tree().unwrap();
     let tree = repo.find_tree(tree_oid).unwrap();

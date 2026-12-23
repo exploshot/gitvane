@@ -84,8 +84,7 @@ fn incremental(
 }
 
 fn fixture() -> (tempfile::TempDir, Repository, Oid, Oid) {
-    let directory = tempfile::tempdir().expect("directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     let root = commit(&repo, "refs/heads/main", "root", 100, &[]);
     let main = commit(&repo, "refs/heads/main", "main", 200, &[root]);
     repo.set_head("refs/heads/main").expect("head");

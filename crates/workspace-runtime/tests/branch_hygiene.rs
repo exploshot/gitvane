@@ -661,8 +661,7 @@ struct CachedTopics {
 
 impl CachedTopics {
     fn build() -> Self {
-        let root = tempfile::tempdir().expect("tempdir");
-        let repo = git2::Repository::init(root.path()).expect("repo");
+        let (root, repo) = git_fixtures::repository();
         let cache = store::open_in_memory().expect("cache");
         let mut topics = Self { root, repo, cache, middles: Vec::new() };
         let first = topics.commit("root", None);

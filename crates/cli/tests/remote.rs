@@ -224,9 +224,7 @@ fn remote_show_preserves_configured_ssh_command_and_caller_environment() {
         if caller_config {
             fixture.repo.config().unwrap().set_str("core.sshCommand", "false").unwrap();
         }
-        let expected = Command::new("git")
-            .arg("-C")
-            .arg(&fixture.path)
+        let expected = test_support::git_command(&fixture.path)
             .args(["remote", "show", "origin"])
             .env("GITVANE_REMOTE_SHOW_CALLER", "inherited")
             .env("GITVANE_REMOTE_SHOW_TRACE", &trace)

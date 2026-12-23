@@ -27,8 +27,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repo = Repository::init(directory.path()).unwrap();
+        let (directory, repo) = test_support::repository();
         let fixture = Self { directory, repo };
         fixture.write(".gitignore", b"/target/\n/node_modules/\n/worktrees/\n*.cache\n");
         fixture.write(TRACKED, INITIAL);
@@ -282,8 +281,7 @@ fn registration_removal_preserves_accessible_checkout_with_unreadable_gitlink() 
 
 #[test]
 fn unborn_repositories_have_stable_tokens_and_detect_the_first_index_write() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let path = directory.path().to_str().unwrap();
     let before = git_engine::get_repository_change_token(path).unwrap();
     assert_eq!(git_engine::get_repository_change_token(path).unwrap(), before);

@@ -18,8 +18,7 @@ const UPDATED_BODY: &str = "after\n";
 const OUTSIDE_BODY: &str = "outside metadata must not be read\n";
 
 fn modified_nested_repo() -> (tempfile::TempDir, Repository) {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     write_file(directory.path(), FILE_PATH, ORIGINAL_BODY);
     test_support::stage(&repo, FILE_PATH);
     commit_all(&repo, "initial", None);

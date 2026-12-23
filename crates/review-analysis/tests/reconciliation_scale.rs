@@ -2,7 +2,6 @@ use git_engine::{
     ReviewDiffFileEvidence, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
     exact_tree_to_tree_review_evidence,
 };
-use git2::Repository;
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
     ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, reconcile_review_capture,
@@ -111,8 +110,7 @@ fn wide_content(index: usize) -> String {
 }
 
 fn wide_fixture() -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     write_file(directory.path(), SEED_PATH, "seed\n");
     let base_oid = commit(&repository, "base");
     for index in 0..WIDE_FILE_COUNT {

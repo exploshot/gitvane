@@ -122,9 +122,7 @@ fn merge_cleanup_dirty_linked_worktree_keeps_branch_after_merge() {
 fn merge_cleanup_refuses_another_worktree_operation_before_removal() {
     let (fixture, linked) = linked_merge_fixture();
     let busy = fixture.temp.path().join("busy-worktree");
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let output = test_support::git_command(&fixture.path)
         .args(["worktree", "add", "-b", "busy"])
         .arg(&busy)
         .output()
@@ -185,9 +183,7 @@ fn merge_hook_fixture() -> (common::Fixture, std::path::PathBuf, std::path::Path
 #[test]
 fn merge_honours_caller_hooks_and_config_like_git() {
     let (stock_fixture, stock_hooks, stock_trace) = merge_hook_fixture();
-    let stock = Command::new("git")
-        .arg("-C")
-        .arg(&stock_fixture.path)
+    let stock = test_support::git_command(&stock_fixture.path)
         .args(["merge", "--no-ff", "-m", "caller merge", THEIRS])
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", "core.hooksPath")
@@ -437,9 +433,7 @@ fn gv_merge_abort_restores_head_index_and_worktree() {
 #[test]
 fn gv_merge_continue_finishes_a_conflict_started_by_stock_git() {
     let (fixture, ours, theirs) = conflicting();
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let output = test_support::git_command(&fixture.path)
         .arg("merge")
         .arg("--no-edit")
         .arg(THEIRS)

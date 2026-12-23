@@ -28,8 +28,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repository = Repository::init(directory.path()).unwrap();
+        let (directory, repository) = test_support::repository();
         commit(&repository, SEED_MESSAGE);
         let trunk = repository.head().unwrap().shorthand().unwrap().to_string();
         Self { directory, repository, trunk }

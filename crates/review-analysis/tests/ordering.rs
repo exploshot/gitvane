@@ -115,8 +115,7 @@ fn sources(head: bool) -> Vec<(&'static str, String)> {
 }
 
 fn dynamic_fixture(base: &[(String, String)], head: &[(String, String)]) -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     write_files(directory.path(), base);
     let base_oid = commit(&repository, "base");
     write_files(directory.path(), head);
@@ -149,8 +148,7 @@ fn dynamic_fixture(base: &[(String, String)], head: &[(String, String)]) -> Fixt
 }
 
 fn fixture() -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     write_files(directory.path(), &sources(false));
     let base_oid = commit(&repository, "base");
     write_files(directory.path(), &sources(true));
@@ -184,8 +182,7 @@ fn fixture() -> Fixture {
 }
 
 fn deleted_symbol_fixture() -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     let base = [
         (REMOVED_DEFINITION_PATH, "pub fn ghost() {}\n"),
         (NEW_CALLER_PATH, "pub fn run() {}\n"),
@@ -269,8 +266,7 @@ fn analyze(fixture: &Fixture) -> ReviewAnalysis {
 }
 
 fn path_affinity_fixture() -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     let base = [
         (LOCAL_ENGINE_PATH, "pub fn local_engine() -> u32 { 0 }\n".to_string()),
         (LOCAL_ENGINE_TEST_PATH, "fn engine_test() { assert_eq!(0, 0); }\n".to_string()),
@@ -314,8 +310,7 @@ fn path_affinity_fixture() -> Fixture {
 }
 
 fn repeated_context_fixture() -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     let path = REPEATED_CONTEXT_PATH;
     let padding = "    let padding = 0;\n".repeat(16);
     let base_source = format!(
@@ -646,8 +641,7 @@ fn relation_extraction_links_definition_import_and_test_edges() {
 }
 
 fn rust_import_fixture(files: &[(&str, &str, &str)]) -> Fixture {
-    let directory = tempfile::tempdir().expect("create import fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize import fixture");
+    let (directory, repository) = test_support::repository();
     for (path, base, _) in files {
         let target = directory.path().join(path);
         fs::create_dir_all(target.parent().expect("import fixture file has a parent"))

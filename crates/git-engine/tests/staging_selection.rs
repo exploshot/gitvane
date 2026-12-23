@@ -17,8 +17,7 @@ const STAGED_SENTINEL_AGE: Duration = Duration::from_secs(60);
 
 impl Fixture {
     fn new(selected: &str, old: &[u8], new: &[u8]) -> Self {
-        let directory = tempfile::tempdir().expect("fixture directory");
-        let repo = Repository::init(directory.path()).expect("repository");
+        let (directory, repo) = test_support::repository();
         let fixture = Self { directory, repo, selected: selected.to_string() };
         fixture.write(selected, old);
         fixture.write("unselected.txt", b"original sentinel\n");

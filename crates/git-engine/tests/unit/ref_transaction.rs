@@ -4,8 +4,7 @@ use git2::{Repository, Signature};
 
 #[test]
 fn rejected_prepare_preserves_every_ref_and_releases_locks() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     repo.config().unwrap().set_str("user.name", "test").unwrap();
     repo.config().unwrap().set_str("user.email", "test@example.test").unwrap();
     let signature = Signature::now("test", "test@example.test").unwrap();

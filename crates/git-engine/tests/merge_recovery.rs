@@ -439,9 +439,7 @@ fn lane_merge_discard_ends_an_unreconcilable_merge_and_keeps_a_restoring_backup(
         fixture.theirs.to_string()
     );
     let patch = backup.join(git_engine::MERGE_DISCARD_WORKING_PATCH);
-    let status = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let status = test_support::git_command(&fixture.path)
         .args(["apply", "--whitespace=nowarn"])
         .arg(&patch)
         .status()

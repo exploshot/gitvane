@@ -10,8 +10,7 @@ const EXPECTED_IDENTITIES: usize = 2;
 
 #[test]
 fn a_remote_rewritten_by_insteadof_still_yields_the_configured_provider_identity() {
-    let directory = tempfile::tempdir().expect("directory");
-    let repository = git2::Repository::init(directory.path()).expect("repository");
+    let (directory, repository) = test_support::repository();
     repository.remote(ORIGIN, CONFIGURED_URL).expect("remote");
     repository.config().expect("config").set_str(REWRITE_KEY, GITHUB_PREFIX).expect("rewrite");
     let git_dir = repository.path().to_path_buf();

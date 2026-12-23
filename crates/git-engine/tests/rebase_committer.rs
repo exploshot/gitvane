@@ -1,6 +1,5 @@
 use std::{
     path::Path,
-    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 use test_support::commit_staged_to;
@@ -24,8 +23,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().expect("fixture directory");
-        let repository = Repository::init(directory.path()).expect("fixture repository");
+        let (directory, repository) = test_support::repository();
         test_support::configure_identity(&repository, CURRENT_NAME, CURRENT_EMAIL);
 
         let base = commit(&repository, "base.txt", "base\n", "base", None);
@@ -88,9 +86,7 @@ fn replay_committer_matches_git_rebase_with_local_user_config() {
         git_engine::StructuralPolicy::Enabled,
     )
     .expect("GitVane rebase");
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(git.path())
+    let output = test_support::git_command(git.path())
         .args(["rebase", "upstream"])
         .output()
         .expect("stock git rebase");

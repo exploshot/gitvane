@@ -1,11 +1,9 @@
-use git2::Repository;
 use std::net::TcpListener;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 fn stalled_native_connection(cancel_after: Option<Duration>, expected_milliseconds: u64) {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
+    let (directory, repository) = test_support::repository();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("git://{}/repository.git", listener.local_addr().unwrap());
     repository.remote("origin", &url).unwrap();
@@ -136,8 +134,7 @@ fn serve_advertisement(
 
 #[test]
 fn remote_show_plaintext_transports_ignore_funny_advertised_names_without_credentials() {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
+    let (directory, repository) = test_support::repository();
     let mut cases = 0;
     for scheme in ["http", "git"] {
         let (url, worker) = serve_advertisement(
@@ -167,8 +164,7 @@ fn remote_show_plaintext_transports_ignore_funny_advertised_names_without_creden
 
 #[test]
 fn remote_show_bounds_advertisement_before_formatting() {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
+    let (directory, repository) = test_support::repository();
     let names: Vec<_> = (0..100_001).map(|index| format!("refs/heads/b{index}")).collect();
     assert_eq!(names.len(), 100_001);
     let borrowed: Vec<_> = names.iter().map(String::as_str).collect();
@@ -189,8 +185,7 @@ fn remote_show_bounds_advertisement_before_formatting() {
 
 #[test]
 fn remote_show_http_authentication_challenge_never_requests_credentials() {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
+    let (directory, repository) = test_support::repository();
     let (url, worker) = serve_advertisement("http", &[], true);
     repository.remote("origin", &url).unwrap();
     let result = git_engine::show_remote(

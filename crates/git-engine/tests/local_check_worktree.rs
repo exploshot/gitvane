@@ -11,8 +11,7 @@ const MESSAGE: &str = "fixture";
 
 #[test]
 fn local_check_worktree_detaches_at_requested_head_and_removes_temporary_branch() {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let repository = Repository::init(directory.path()).expect("fixture repository");
+    let (directory, repository) = test_support::repository();
     let tree_oid = repository.treebuilder(None).expect("tree builder").write().expect("tree");
     let tree = repository.find_tree(tree_oid).expect("tree");
     let signature = Signature::now(AUTHOR, EMAIL).expect("signature");
@@ -86,8 +85,7 @@ fn local_check_worktree_detaches_at_requested_head_and_removes_temporary_branch(
 
 #[test]
 fn interrupted_local_check_worktree_with_independent_directory_name_is_recovered() {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let repository = Repository::init(directory.path()).expect("fixture repository");
+    let (directory, repository) = test_support::repository();
     let tree_oid = repository.treebuilder(None).expect("tree builder").write().expect("tree");
     let tree = repository.find_tree(tree_oid).expect("tree");
     let signature = Signature::now(AUTHOR, EMAIL).expect("signature");

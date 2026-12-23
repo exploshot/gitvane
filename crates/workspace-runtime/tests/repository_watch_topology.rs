@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::sync::mpsc::Receiver;
@@ -141,12 +140,8 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
 fn remote_index_lock_rename_preserves_subscription_and_later_edits_arrive() {
     let directory = fixture();
     let (service, receiver) = subscribe(directory.path(), WatchProfile::Remote);
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(directory.path())
-        .args(["add", "existing"])
-        .output()
-        .unwrap();
+    let output =
+        git_fixtures::git_command(directory.path()).args(["add", "existing"]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let first = receiver.recv_timeout(WATCH_DEADLINE).unwrap();
     assert!(first.error.is_none(), "{:?}", first.error);

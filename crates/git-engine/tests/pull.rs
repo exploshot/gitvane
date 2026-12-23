@@ -13,8 +13,6 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-const USER_NAME_KEY: &str = "user.name";
-const USER_EMAIL_KEY: &str = "user.email";
 const COMMITTER_NAME: &str = "Pull fixture";
 const COMMITTER_EMAIL: &str = "pull@example.test";
 const CALLER_PULL_REBASE_CASE: &str = "GITVANE_CALLER_PULL_REBASE_CASE";
@@ -51,12 +49,8 @@ fn caller_pull_upstream_and_refspec_match_stock_git() {
         git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
     let advanced = fixture.advance_remote();
     fixture.remote.reference(SIDE_REF, advanced, true, "fixture").unwrap();
-    let stock_output = Command::new("git")
-        .arg("-C")
-        .arg(&stock_path)
-        .args(["pull", "--ff-only"])
-        .output()
-        .unwrap();
+    let stock_output =
+        test_support::git_command(&stock_path).args(["pull", "--ff-only"]).output().unwrap();
     assert!(stock_output.status.success(), "{stock_output:?}");
     let outcome = git_engine::pull_branch(
         path(&fixture),
@@ -95,9 +89,7 @@ fn caller_pull_rebase_merges_selects_rebase_like_git() {
         return;
     }
     let fixture = BareRemoteFixture::new("caller-pull-rebase-merges");
-    let stock = Command::new("git")
-        .arg("-C")
-        .arg(path(&fixture))
+    let stock = test_support::git_command(path(&fixture))
         .args(["config", "--get", "pull.rebase"])
         .output()
         .unwrap();
@@ -120,11 +112,6 @@ impl CredentialSource for Credentials {
         self.0.fetch_add(1, Ordering::SeqCst);
         Err(Error::MissingCredential { host: request.remote().host().into(), username: None })
     }
-}
-fn configure_committer(repository: &git2::Repository) {
-    let mut config = repository.config().unwrap();
-    config.set_str(USER_NAME_KEY, COMMITTER_NAME).unwrap();
-    config.set_str(USER_EMAIL_KEY, COMMITTER_EMAIL).unwrap();
 }
 fn path(fixture: &BareRemoteFixture) -> &str {
     fixture.local.workdir().unwrap().to_str().unwrap()
@@ -153,7 +140,7 @@ fn configured_merge_policy_merges_diverged_branches_like_git() {
     for repository in [&fixture.local, &stock] {
         let mut config = repository.config().unwrap();
         config.set_bool("pull.rebase", false).unwrap();
-        configure_committer(repository);
+        test_support::configure_identity(repository, COMMITTER_NAME, COMMITTER_EMAIL);
         let parent = repository.head().unwrap().target().unwrap();
         write_file(repository.workdir().unwrap(), LOCAL_FILE, LOCAL_CONTENT);
         let mut index = repository.index().unwrap();
@@ -162,7 +149,7 @@ fn configured_merge_policy_merges_diverged_branches_like_git() {
         commit_all(repository, LOCAL_MESSAGE, Some(parent));
     }
     let advanced = fixture.advance_remote();
-    let stock_output = Command::new("git").arg("-C").arg(&stock_path).arg("pull").output().unwrap();
+    let stock_output = test_support::git_command(&stock_path).arg("pull").output().unwrap();
     assert!(stock_output.status.success(), "{stock_output:?}");
     let policy = git_engine::configured_pull_policy(
         path(&fixture),
@@ -235,13 +222,8 @@ fn fast_forward_preserves_unrelated_local_edits_like_git() {
             }
         }
         let target = fixture.advance_remote();
-        let stock_output = Command::new("git")
-            .arg("-C")
-            .arg(&stock_path)
-            .arg("pull")
-            .arg("--ff-only")
-            .output()
-            .unwrap();
+        let stock_output =
+            test_support::git_command(&stock_path).arg("pull").arg("--ff-only").output().unwrap();
         assert!(stock_output.status.success(), "{stock_output:?}");
         let outcome = pull(&fixture, PullPolicy::FastForwardOnly);
         assert_eq!(outcome.status, PullStatus::FastForwarded);
@@ -375,7 +357,7 @@ fn divergent_rebase_reapplies_disjoint_edit_to_remote_changed_file_like_git() {
     let stock =
         git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
     for repository in [&fixture.local, &stock] {
-        configure_committer(repository);
+        test_support::configure_identity(repository, COMMITTER_NAME, COMMITTER_EMAIL);
         let before = repository.head().unwrap().target().unwrap();
         write_file(repository.workdir().unwrap(), LOCAL_FILE, "committed local\n");
         let mut index = repository.index().unwrap();
@@ -396,9 +378,7 @@ fn divergent_rebase_reapplies_disjoint_edit_to_remote_changed_file_like_git() {
         .commit(Some(MAIN_REF), &signature, &signature, "remote edit", &tree, &[&parent])
         .unwrap();
 
-    let stock_output = Command::new("git")
-        .arg("-C")
-        .arg(&stock_path)
+    let stock_output = test_support::git_command(&stock_path)
         .args(["pull", "--rebase", "--autostash"])
         .output()
         .unwrap();
@@ -430,7 +410,7 @@ fn divergent_rebase_preserves_staged_and_unstaged_versions() {
     const LOCAL_FILE: &str = "local.txt";
     const LOCAL_CONTENT: &str = "local commit\n";
     let fixture = BareRemoteFixture::new("pull-rebase-staged-edit");
-    configure_committer(&fixture.local);
+    test_support::configure_identity(&fixture.local, COMMITTER_NAME, COMMITTER_EMAIL);
     let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
     write_file(fixture.local.workdir().unwrap(), LOCAL_FILE, LOCAL_CONTENT);
     let mut index = fixture.local.index().unwrap();
@@ -472,13 +452,8 @@ fn pull_refuses_dirty_detached_missing_upstream_and_active_operation_without_mut
     fixture.advance_remote();
     fixture.dirty_worktree();
     write_file(stock.workdir().unwrap(), TRACKED_FILE, common::bare_remote::DIRTY_CONTENT);
-    let stock_output = Command::new("git")
-        .arg("-C")
-        .arg(&stock_path)
-        .arg("pull")
-        .arg("--ff-only")
-        .output()
-        .unwrap();
+    let stock_output =
+        test_support::git_command(&stock_path).arg("pull").arg("--ff-only").output().unwrap();
     assert!(!stock_output.status.success(), "{stock_output:?}");
     let bytes = std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap();
     assert_eq!(
@@ -632,7 +607,7 @@ fn fast_forward_runs_the_configured_smudge_filter() {
 #[test]
 fn rebase_pull_runs_the_configured_smudge_filter() {
     let fixture = BareRemoteFixture::new("pull-filtered-rebase");
-    configure_committer(&fixture.local);
+    test_support::configure_identity(&fixture.local, COMMITTER_NAME, COMMITTER_EMAIL);
     let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
     let workdir = fixture.local.workdir().unwrap().to_path_buf();
     write_file(&workdir, LOCAL_ONLY_FILE, "local\n");

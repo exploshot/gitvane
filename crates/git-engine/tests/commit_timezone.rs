@@ -3,7 +3,6 @@ use std::process::Command;
 use git_engine::{
     GitEnvironmentPolicy, author_signature_at, create_commit, current_author_signature,
 };
-use git2::Repository;
 use shared_types::CommitRequest;
 
 const CHILD_CASE: &str = "GITVANE_AUTHOR_TIME_CASE";
@@ -71,8 +70,7 @@ fn author_time_child() {
         author_signature_at(NAME.into(), EMAIL.into(), timestamp).expect("author signature");
     assert_eq!(signature.timestamp, timestamp);
     assert_eq!(signature.offset_minutes, expected_offset);
-    let directory = tempfile::tempdir().expect("temporary repository");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     test_support::configure_identity(&repo, NAME, EMAIL);
     std::fs::write(directory.path().join(TRACKED_FILE), MESSAGE).expect("tracked file");
     let mut index = repo.index().expect("index");

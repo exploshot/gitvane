@@ -315,8 +315,7 @@ fn unstage_directory_restores_every_staged_entry_without_changing_worktree() {
     const ORIGINAL: &str = "original\n";
     const CHANGED: &str = "changed\n";
 
-    let directory = tempfile::tempdir().expect("temporary repository");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     for path in [FIRST, SECOND, DELETED, NEIGHBOR] {
         write_file(directory.path(), path, ORIGINAL);
         stage(&repo, path);

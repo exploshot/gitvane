@@ -39,8 +39,7 @@ fn fixture() -> Fixture {
     let first = commit_on(&bare, FIRST, Some(trunk));
     commit_on(&bare, SECOND, Some(first));
 
-    let work_directory = tempfile::tempdir().unwrap();
-    let work = git2::Repository::init(work_directory.path()).unwrap();
+    let (work_directory, work) = test_support::repository();
     let mut remote = work.remote(REMOTE, remote_directory.path().to_str().unwrap()).unwrap();
     remote.fetch(&["+refs/heads/main:refs/remotes/origin/main"], None, None).unwrap();
     let fetched = work.refname_to_id("refs/remotes/origin/main").unwrap();

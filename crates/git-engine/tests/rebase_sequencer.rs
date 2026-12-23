@@ -6,7 +6,7 @@ use std::{
     process,
 };
 use test_support::commit_staged_to;
-use test_support::{configure_identity, signature};
+use test_support::{configure_identity, signature, write_file};
 
 use git2::{Oid, Repository};
 use shared_errors::Error;
@@ -51,10 +51,6 @@ fn scratch_repo_path(name: &str) -> PathBuf {
     let mut path = std::env::temp_dir();
     path.push(format!("ngg-git-engine-test-rebase-{name}-{}", process::id()));
     path
-}
-
-fn write_file(path: &Path, name: &str, contents: &str) {
-    std::fs::write(path.join(name), contents).expect("fixture file must be writable");
 }
 
 fn commit(repository: &Repository, message: &str, parent: Option<Oid>) -> Oid {

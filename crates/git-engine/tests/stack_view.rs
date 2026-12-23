@@ -40,14 +40,15 @@ fn fixture() -> (BareRemoteFixture, Stack) {
 
 fn commit_stack_tip(repository: &git2::Repository) -> (git2::Oid, git2::Oid) {
     let parent_oid = repository.refname_to_id(MAIN_REF).unwrap();
-    let parent = repository.find_commit(parent_oid).unwrap();
-    let parent_tree = parent.tree().unwrap();
-    let blob = repository.blob(b"stack details\n").unwrap();
-    let mut builder = repository.treebuilder(Some(&parent_tree)).unwrap();
-    builder.insert(FILE, blob, FILE_MODE).unwrap();
-    let tree = repository.find_tree(builder.write().unwrap()).unwrap();
     let signature = test_signature();
-    let tip = repository.commit(None, &signature, &signature, SUBJECT, &tree, &[&parent]).unwrap();
+    let tip = test_support::commit_child_tree(
+        repository,
+        None,
+        parent_oid,
+        &[(FILE, "stack details\n")],
+        SUBJECT,
+        &signature,
+    );
     repository.reference(REF, tip, true, SUBJECT).unwrap();
     (parent_oid, tip)
 }

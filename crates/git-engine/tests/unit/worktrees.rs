@@ -7,8 +7,7 @@ const RESERVATION_OBSERVATION: std::time::Duration = std::time::Duration::from_m
 const OPERATION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn reservation_fixture() -> (tempfile::TempDir, Repository) {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let repository = Repository::init(directory.path()).expect("fixture repository");
+    let (directory, repository) = test_support::repository();
     let tree_oid = repository.treebuilder(None).expect("tree builder").write().expect("tree");
     let tree = repository.find_tree(tree_oid).expect("tree");
     let signature = Signature::now("GitVane", "gitvane@example.test").expect("signature");

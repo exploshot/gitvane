@@ -13,8 +13,7 @@ fn cancelled() -> Error {
 
 #[test]
 fn callback_cancellation_returns_original_typed_error_and_uncancelled_output_is_identical() {
-    let root = tempfile::tempdir().expect("repo");
-    let repo = git2::Repository::init(root.path()).expect("init");
+    let (root, repo) = test_support::repository();
     let path = root.path().to_str().expect("path");
     std::fs::write(root.path().join("file.txt"), "initial\n").expect("file");
     let mut index = repo.index().expect("index");

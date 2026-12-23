@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use std::{path::Path, process::Command};
+use test_support::git;
 
 use crate::common::script_fixture;
 
@@ -8,17 +8,11 @@ const FILTERED_FILE: &str = "payload.bin";
 const FILTERED_CONTENT: &str = "smudged\n";
 const HOOK_RECORD: &str = "post-checkout.args";
 const EXPECTED_ADD_PATH_COUNT: usize = 3;
-const GIT: &str = "git";
 const REDIRECTED_WORKTREE: &str = "redirected";
 const REDIRECTED_BRANCH: &str = "redirected-branch";
 const REDIRECTED_MARKER: &str = "redirected-hook.args";
 const FAILED_HOOK_FILE: &str = "hook-created.txt";
 const FAILED_HOOK_CONTENT: &str = "preserve me\n";
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new(GIT).arg("-C").arg(directory).args(args).output().expect("git runs");
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-}
 
 fn fixture() -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("tempdir exists");
@@ -162,9 +156,7 @@ fn failed_post_checkout_keeps_created_files_and_registered_worktrees_like_git() 
             }
             _ => unreachable!(),
         };
-        let baseline = Command::new(GIT)
-            .arg("-C")
-            .arg(root.path())
+        let baseline = test_support::git_command(root.path())
             .args(&baseline_args)
             .output()
             .expect("stock git runs");

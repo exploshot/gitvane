@@ -8,8 +8,7 @@ use super::*;
 fn restored_mtime_after_same_size_edit_does_not_prove_clean() {
     use std::os::unix::fs::MetadataExt;
 
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
+    let (directory, repository) = test_support::repository();
     let path = directory.path().join("tracked");
     std::fs::write(&path, b"before").unwrap();
     let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);

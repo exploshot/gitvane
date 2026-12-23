@@ -25,7 +25,7 @@ use tokio::sync::{oneshot, watch};
 use crate::StoreHandle;
 use crate::durable_blob;
 use crate::durable_engine::DurableEngine;
-use crate::engine::{Engine, REPOSITORY_CONFIGURATION, RecordKey, Snapshot};
+use crate::engine::{Engine, REPOSITORY_CONFIGURATION, RecordKey, Snapshot, WriteSet};
 use crate::local_pull_request_projection;
 use crate::pr_inbox_filters::{self, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord};
 use crate::secure_fs::create_private_directory;
@@ -1947,8 +1947,8 @@ impl SqlStore {
     }
 
     pub async fn upsert_worktree(&self, record: WorktreeRecord) -> Result<()> {
-        self.write_durable(payload_bytes_of(&record)?, move |durable| {
-            store::upsert_worktree(durable, &record)
+        self.commit_snapshot(payload_bytes_of(&record)?, move |snapshot, writes| {
+            store::upsert_worktree(snapshot, writes, &record)
         })
         .await
     }
@@ -1962,8 +1962,8 @@ impl SqlStore {
     }
 
     pub async fn upsert_provider_account(&self, record: ProviderAccountRecord) -> Result<()> {
-        self.write_durable(payload_bytes_of(&record)?, move |durable| {
-            store::upsert_provider_account(durable, &record)
+        self.commit_snapshot(payload_bytes_of(&record)?, move |snapshot, writes| {
+            store::upsert_provider_account(snapshot, writes, &record)
         })
         .await
     }
@@ -2092,11 +2092,12 @@ impl SqlStore {
         remote_repository_id: String,
         full_path: String,
     ) -> Result<ProviderRepositoryRecord> {
-        self.write_durable(
+        self.commit_snapshot(
             payload_bytes_of(&(&remote_repository_id, &full_path))?,
-            move |durable| {
+            move |snapshot, writes| {
                 store::rename_provider_repository(
-                    durable,
+                    snapshot,
+                    writes,
                     &provider_account_id,
                     &remote_repository_id,
                     &full_path,
@@ -2240,11 +2241,12 @@ impl SqlStore {
         link_id: RecordId,
         local_repository_id: RecordId,
     ) -> Result<usize> {
-        self.write_durable(
+        self.commit_snapshot(
             payload_bytes_of(&(&link_id, &local_repository_id, &provider_repository_id))?,
-            move |durable| {
+            move |snapshot, writes| {
                 store::remove_repository_provider_link(
-                    durable,
+                    snapshot,
+                    writes,
                     &provider_repository_id,
                     &link_id,
                     &local_repository_id,
@@ -2334,13 +2336,8 @@ impl SqlStore {
         provider_repository_id: RecordId,
         since: i64,
     ) -> Result<Vec<PullRequestRecord>> {
-        let durable = self.durable_handle();
-        self.read(move || {
-            store::list_pull_requests_updated_since(
-                &durable.snapshot()?,
-                &provider_repository_id,
-                since,
-            )
+        self.read_snapshot(move |snapshot| {
+            store::list_pull_requests_updated_since(snapshot, &provider_repository_id, since)
         })
         .await
     }
@@ -2465,8 +2462,8 @@ impl SqlStore {
     }
 
     pub async fn append_draft_comment(&self, comment: DraftCommentRecord) -> Result<AnchorState> {
-        self.write_durable(payload_bytes_of(&comment)?, move |durable| {
-            store::append_draft_comment(durable, &comment)
+        self.commit_snapshot(payload_bytes_of(&comment)?, move |snapshot, writes| {
+            store::append_draft_comment(snapshot, writes, &comment)
         })
         .await
     }
@@ -2573,8 +2570,8 @@ impl SqlStore {
     }
 
     pub async fn delete_draft_comment(&self, comment_id: RecordId) -> Result<bool> {
-        self.write_durable(payload_bytes_of(&comment_id)?, move |durable| {
-            store::delete_draft_comment(durable, &comment_id)
+        self.commit_snapshot(payload_bytes_of(&comment_id)?, move |snapshot, writes| {
+            store::delete_draft_comment(snapshot, writes, &comment_id)
         })
         .await
     }
@@ -2606,8 +2603,8 @@ impl SqlStore {
     }
 
     pub async fn upsert_saved_pr_view(&self, record: SavedPrViewRecord) -> Result<()> {
-        self.write_durable(payload_bytes_of(&record)?, move |durable| {
-            store::upsert_saved_pr_view(durable, &record)
+        self.commit_snapshot(payload_bytes_of(&record)?, move |snapshot, writes| {
+            store::upsert_saved_pr_view(snapshot, writes, &record)
         })
         .await
     }
@@ -2624,8 +2621,8 @@ impl SqlStore {
     }
 
     pub async fn delete_saved_pr_view(&self, account_id: RecordId, id: RecordId) -> Result<()> {
-        self.write_durable(payload_bytes_of(&(&account_id, &id))?, move |durable| {
-            store::delete_saved_pr_view(durable, &account_id, &id)
+        self.commit_snapshot(payload_bytes_of(&(&account_id, &id))?, move |snapshot, writes| {
+            store::delete_saved_pr_view(snapshot, writes, &account_id, &id)
         })
         .await
     }
@@ -2636,8 +2633,8 @@ impl SqlStore {
         ordered_ids: Vec<RecordId>,
         updated_at: i64,
     ) -> Result<()> {
-        self.write_durable(payload_bytes_of(&ordered_ids)?, move |durable| {
-            store::reorder_saved_pr_views(durable, &account_id, &ordered_ids, updated_at)
+        self.commit_snapshot(payload_bytes_of(&ordered_ids)?, move |snapshot, writes| {
+            store::reorder_saved_pr_views(snapshot, writes, &account_id, &ordered_ids, updated_at)
         })
         .await
     }
@@ -2708,8 +2705,8 @@ impl SqlStore {
         account: ProviderAccountRecord,
         seeded_at: i64,
     ) -> Result<PresetSeedOutcome> {
-        self.write_durable(payload_bytes_of(&account)?, move |durable| {
-            store::seed_default_presets_once(durable, &account, seeded_at)
+        self.commit_snapshot(payload_bytes_of(&account)?, move |snapshot, writes| {
+            store::seed_default_presets_once(snapshot, writes, &account, seeded_at)
         })
         .await
     }
@@ -2951,9 +2948,8 @@ impl SqlStore {
         provider_account_ids: Vec<RecordId>,
         scope: PrInboxStateScope,
     ) -> Result<Vec<PullRequestInboxState>> {
-        let durable = self.durable_handle();
-        self.read(move || {
-            pull_request_inbox::scope_states(&durable.snapshot()?, &provider_account_ids, scope)
+        self.read_snapshot(move |snapshot| {
+            pull_request_inbox::scope_states(snapshot, &provider_account_ids, scope)
         })
         .await
     }
@@ -3502,7 +3498,7 @@ impl SqlStore {
         .await
     }
 
-    async fn read_snapshot<T, F>(&self, work: F) -> Result<T>
+    pub(crate) async fn read_snapshot<T, F>(&self, work: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&Snapshot) -> Result<T> + Send + 'static,
@@ -3536,6 +3532,14 @@ impl SqlStore {
     {
         let durable = self.durable_handle();
         self.maintenance(payload, move || durable.with_engine(work)).await
+    }
+
+    async fn commit_snapshot<T, F>(&self, payload: PayloadBytes, stage: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnMut(&Snapshot, &mut WriteSet) -> Result<T> + Send + 'static,
+    {
+        self.write_durable(payload, move |durable| durable.update(stage)).await
     }
 
     async fn write_durable<T, F>(&self, payload: PayloadBytes, work: F) -> Result<T>

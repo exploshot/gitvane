@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, rgb};
 use shared_types::PolicyKind;
 
-use crate::atoms::{ActionHandler, BadgeTone, action_click, badge, press, pressable};
+use crate::atoms::{ActionHandler, BadgeTone, action_press, badge, pressable};
 use crate::copy;
 use crate::element_ids::dependencies_policy_id;
 use crate::model::{DependencyAction, DependencyPolicyView, PolicyExpiry};
@@ -46,9 +46,7 @@ pub fn dependency_policy_row(
     let body = policy_header(policy.kind, &policy.label, policy.expiry);
     let id = dependencies_policy_id(index);
     match policy.key {
-        Some(key) => {
-            pressable(body, id, press(action_click(on_action, DependencyAction::RevealRow(key))))
-        }
+        Some(key) => pressable(body, id, action_press(on_action, DependencyAction::RevealRow(key))),
         None => pressable(body, id, None),
     }
 }

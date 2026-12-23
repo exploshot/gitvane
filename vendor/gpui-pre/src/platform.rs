@@ -3171,12 +3171,22 @@ impl ClipboardItem {
         }
     }
 
+    /// Create a new ClipboardItem::String marked for clipboard managers that
+    /// honor `org.nspasteboard.ConcealedType` / `x-kde-passwordManagerHint`
+    /// as holding a secret that should not be remembered or shown in the clear.
+    pub fn new_concealed_string(text: String) -> Self {
+        Self {
+            entries: vec![ClipboardEntry::String(ClipboardString::new_concealed(text))],
+        }
+    }
+
     /// Create a new ClipboardItem::String with the given text and associated metadata
     pub fn new_string_with_metadata(text: String, metadata: String) -> Self {
         Self {
             entries: vec![ClipboardEntry::String(ClipboardString {
                 text,
                 metadata: Some(metadata),
+                concealed: false,
             })],
         }
     }
@@ -3203,7 +3213,7 @@ impl ClipboardItem {
         let mut answer = String::new();
 
         for entry in self.entries.iter() {
-            if let ClipboardEntry::String(ClipboardString { text, metadata: _ }) = entry {
+            if let ClipboardEntry::String(ClipboardString { text, .. }) = entry {
                 answer.push_str(text);
             }
         }
@@ -3224,6 +3234,13 @@ impl ClipboardItem {
         } else {
             None
         }
+    }
+
+    /// True if any string entry was marked concealed via [`Self::new_concealed_string`].
+    pub fn concealed(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| matches!(entry, ClipboardEntry::String(string) if string.concealed))
     }
 
     /// If this item is one ClipboardEntry::String, returns its metadata.
@@ -3524,6 +3541,9 @@ pub struct ClipboardString {
     pub text: String,
     /// Optional metadata associated with this clipboard string.
     pub metadata: Option<String>,
+    /// True when the platform clipboard should mark this value as a secret
+    /// (`org.nspasteboard.ConcealedType` / `x-kde-passwordManagerHint`).
+    pub concealed: bool,
 }
 
 impl ClipboardString {
@@ -3532,6 +3552,17 @@ impl ClipboardString {
         Self {
             text,
             metadata: None,
+            concealed: false,
+        }
+    }
+
+    /// Create a new clipboard string marked as a secret value for platform
+    /// clipboard managers.
+    pub fn new_concealed(text: String) -> Self {
+        Self {
+            text,
+            metadata: None,
+            concealed: true,
         }
     }
 
@@ -3576,6 +3607,7 @@ impl From<String> for ClipboardString {
         Self {
             text: value,
             metadata: None,
+            concealed: false,
         }
     }
 }

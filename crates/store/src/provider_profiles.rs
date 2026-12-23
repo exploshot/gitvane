@@ -6,7 +6,7 @@ use shared_types::provider::{
 use url::Url;
 
 use crate::SqlStore;
-use crate::engine::{PROVIDER_PROFILES, RecordKey, RecordVersion, Snapshot, WriteSet};
+use crate::engine::{PROVIDER_PROFILES, RecordKey, RecordVersion, Snapshot};
 use crate::error::{store_err, store_failure};
 
 pub const PROVIDER_PROFILE_ENCODING_VERSION: u8 = 2;
@@ -39,6 +39,10 @@ pub struct ProviderProfileLoad {
     pub unavailable: Vec<ProviderProfileFailure>,
 }
 
+fn invalid(detail: &str) -> Error {
+    store_failure(VALIDATION_OPERATION, PROFILE_SUBJECT, detail)
+}
+
 pub fn validate_provider_profile(profile: &ProviderProfile) -> Result<()> {
     let account = &profile.account;
     let api = canonical_origin(&account.api_origin, false)?;
@@ -51,19 +55,11 @@ pub fn validate_provider_profile(profile: &ProviderProfile) -> Result<()> {
         || !account.account_id.bytes().all(|byte| byte.is_ascii_digit())
         || account.account_id.parse::<u64>().is_err()
     {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile account identity is invalid",
-        ));
+        return Err(invalid("provider profile account identity is invalid"));
     }
     let kind = account.kind.label();
     if account.connection_id != format!("{kind}|{api}|{}", account.account_id) {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile identity does not match its origin and account",
-        ));
+        return Err(invalid("provider profile identity does not match its origin and account"));
     }
     validate_label(&account.login)?;
     if let Some(version) = &account.server_version {
@@ -75,9 +71,7 @@ pub fn validate_provider_profile(profile: &ProviderProfile) -> Result<()> {
     if let Some(record) = &profile.oauth {
         validate_grant_record(record)?;
         let mismatch = || {
-            store_failure(
-                VALIDATION_OPERATION,
-                PROFILE_SUBJECT,
+            invalid(
                 "provider OAuth profile does not match its cloud origin, authentication or grant",
             )
         };
@@ -109,69 +103,39 @@ pub fn validate_provider_profile(profile: &ProviderProfile) -> Result<()> {
 
 fn validate_grant_record(record: &shared_types::provider::ProviderOAuthGrantRecord) -> Result<()> {
     if record.grant == ProviderOAuthGrant::None {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile records an OAuth grant without a grant kind",
-        ));
+        return Err(invalid("provider profile records an OAuth grant without a grant kind"));
     }
     validate_label(&record.client_id)?;
     if record.client_id.chars().any(|character| !character.is_ascii_graphic()) {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile OAuth client identifier is invalid",
-        ));
+        return Err(invalid("provider profile OAuth client identifier is invalid"));
     }
     if record.scopes.is_empty() || record.scopes.len() > PROVIDER_PROFILE_MAX_SCOPES {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile OAuth scope set is invalid",
-        ));
+        return Err(invalid("provider profile OAuth scope set is invalid"));
     }
     for scope in &record.scopes {
         validate_label(scope)?;
         if scope.chars().any(|character| !character.is_ascii_graphic()) {
-            return Err(store_failure(
-                VALIDATION_OPERATION,
-                PROFILE_SUBJECT,
-                "provider profile OAuth scope is invalid",
-            ));
+            return Err(invalid("provider profile OAuth scope is invalid"));
         }
     }
     if record.expires_at.is_some_and(|expiry| expiry <= 0) {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile OAuth expiry is invalid",
-        ));
+        return Err(invalid("provider profile OAuth expiry is invalid"));
     }
     Ok(())
 }
 
 fn validate_label(label: &str) -> Result<()> {
     if label.is_empty() || label.len() > MAX_LABEL_BYTES || label.chars().any(char::is_control) {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile label is invalid",
-        ));
+        return Err(invalid("provider profile label is invalid"));
     }
     Ok(())
 }
 
 fn canonical_origin(raw: &str, proxy: bool) -> Result<String> {
     if raw.is_empty() || raw.len() > MAX_ORIGIN_BYTES || raw.chars().any(char::is_control) {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile origin is invalid",
-        ));
+        return Err(invalid("provider profile origin is invalid"));
     }
-    let url = Url::parse(raw).map_err(|_| {
-        store_failure(VALIDATION_OPERATION, PROFILE_SUBJECT, "provider profile origin is invalid")
-    })?;
+    let url = Url::parse(raw).map_err(|_| invalid("provider profile origin is invalid"))?;
     if (url.scheme() != "https" && !(proxy && url.scheme() == "http"))
         || !url.username().is_empty()
         || url.password().is_some()
@@ -179,61 +143,35 @@ fn canonical_origin(raw: &str, proxy: bool) -> Result<String> {
         || url.fragment().is_some()
         || (proxy && url.path() != "/")
     {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile origins must not contain credentials or query data",
-        ));
+        return Err(invalid("provider profile origins must not contain credentials or query data"));
     }
-    let host = url.host_str().ok_or_else(|| {
-        store_failure(VALIDATION_OPERATION, PROFILE_SUBJECT, "provider profile host is missing")
-    })?;
-    let port = url.port_or_known_default().ok_or_else(|| {
-        store_failure(VALIDATION_OPERATION, PROFILE_SUBJECT, "provider profile port is missing")
-    })?;
+    let host = url.host_str().ok_or_else(|| invalid("provider profile host is missing"))?;
+    let port =
+        url.port_or_known_default().ok_or_else(|| invalid("provider profile port is missing"))?;
     let path = url.path().trim_end_matches('/');
     if path.contains('%') || path.split('/').skip(1).any(|part| part.is_empty()) {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile base path is invalid",
-        ));
+        return Err(invalid("provider profile base path is invalid"));
     }
     let canonical = format!("{}://{host}:{port}{path}", url.scheme());
     if !proxy && canonical != raw {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile origin must be canonical",
-        ));
+        return Err(invalid("provider profile origin must be canonical"));
     }
     Ok(canonical)
 }
 
 fn validate_certificates(mut pem: &str) -> Result<()> {
     if pem.len() > PROVIDER_PROFILE_BUDGET_BYTES {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile certificate exceeds its size limit",
-        ));
+        return Err(invalid("provider profile certificate exceeds its size limit"));
     }
     let mut count = 0;
     while !pem.trim().is_empty() {
-        let rest = pem.trim_start().strip_prefix(CERT_BEGIN).ok_or_else(|| {
-            store_failure(
-                VALIDATION_OPERATION,
-                PROFILE_SUBJECT,
-                "provider profile trust data must contain only certificates",
-            )
-        })?;
-        let (body, rest) = rest.split_once(CERT_END).ok_or_else(|| {
-            store_failure(
-                VALIDATION_OPERATION,
-                PROFILE_SUBJECT,
-                "provider profile certificate is incomplete",
-            )
-        })?;
+        let rest = pem
+            .trim_start()
+            .strip_prefix(CERT_BEGIN)
+            .ok_or_else(|| invalid("provider profile trust data must contain only certificates"))?;
+        let (body, rest) = rest
+            .split_once(CERT_END)
+            .ok_or_else(|| invalid("provider profile certificate is incomplete"))?;
         if body.trim().is_empty()
             || !body.bytes().all(|byte| {
                 byte.is_ascii_alphanumeric()
@@ -241,21 +179,13 @@ fn validate_certificates(mut pem: &str) -> Result<()> {
                     || matches!(byte, b'+' | b'/' | b'=')
             })
         {
-            return Err(store_failure(
-                VALIDATION_OPERATION,
-                PROFILE_SUBJECT,
-                "provider profile certificate encoding is invalid",
-            ));
+            return Err(invalid("provider profile certificate encoding is invalid"));
         }
         count += 1;
         pem = rest;
     }
     if count == 0 {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile certificate is empty",
-        ));
+        return Err(invalid("provider profile certificate is empty"));
     }
     Ok(())
 }
@@ -264,11 +194,7 @@ fn encode_profile(profile: &ProviderProfile) -> Result<Vec<u8>> {
     validate_provider_profile(profile)?;
     let body = serde_json::to_vec(profile).map_err(store_err("encode", PROFILE_SUBJECT))?;
     if body.len() + 1 > PROVIDER_PROFILE_BUDGET_BYTES {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile exceeds its size limit",
-        ));
+        return Err(invalid("provider profile exceeds its size limit"));
     }
     let mut value = vec![PROVIDER_PROFILE_ENCODING_VERSION];
     value.extend(body);
@@ -283,11 +209,7 @@ fn admitted_version(snapshot: &Snapshot, key: &RecordKey) -> Result<RecordVersio
     let version = snapshot.version(&PROVIDER_PROFILES, key)?;
     let population = snapshot.scan_prefix(&PROVIDER_PROFILES, &RecordKey::new())?.len() as u64;
     if version == RecordVersion::ABSENT && population >= PROVIDER_PROFILE_LIMIT {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile limit reached",
-        ));
+        return Err(invalid("provider profile limit reached"));
     }
     Ok(version)
 }
@@ -303,11 +225,9 @@ pub fn put_provider_profile(store: &SqlStore, profile: &ProviderProfile) -> Resu
     let connection_id = profile.account.connection_id.clone();
     let key = profile_key(&connection_id);
     let stored = StoredProviderProfile { connection_id, encoded };
-    store.durable().commit_optimistic(|snapshot| {
+    store.durable().update(|snapshot, writes| {
         let version = admitted_version(snapshot, &key)?;
-        let mut writes = WriteSet::new();
-        writes.put_if(&PROVIDER_PROFILES, &key, version, &stored)?;
-        Ok((writes, ()))
+        writes.put_if(&PROVIDER_PROFILES, &key, version, &stored)
     })
 }
 
@@ -323,11 +243,7 @@ pub fn get_provider_profile(store: &SqlStore, id: &str) -> Result<Option<Provide
 pub fn list_provider_profiles(store: &SqlStore) -> Result<ProviderProfileLoad> {
     let rows = store.durable().scan(&PROVIDER_PROFILES)?;
     if rows.len() as u64 > PROVIDER_PROFILE_LIMIT {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile table exceeds its row limit",
-        ));
+        return Err(invalid("provider profile table exceeds its row limit"));
     }
     let mut result = ProviderProfileLoad { profiles: Vec::new(), unavailable: Vec::new() };
     for (_, row) in rows {
@@ -345,11 +261,7 @@ pub fn list_provider_profiles(store: &SqlStore) -> Result<ProviderProfileLoad> {
 pub fn remove_provider_profile(store: &SqlStore, id: &str) -> Result<()> {
     validate_key(id)?;
     if !store.durable().delete_if_present(&PROVIDER_PROFILES, &profile_key(id))? {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile does not exist",
-        ));
+        return Err(invalid("provider profile does not exist"));
     }
     Ok(())
 }
@@ -361,40 +273,23 @@ pub(crate) fn decode_profile(id: &str, value: &[u8]) -> Result<ProviderProfile> 
         Some(&PROVIDER_PROFILE_ENCODING_VERSION) | Some(&PROVIDER_PROFILE_LEGACY_ENCODING_VERSION)
     );
     if value.len() > PROVIDER_PROFILE_BUDGET_BYTES || !supported {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile has an unsupported encoding or size",
-        ));
+        return Err(invalid("provider profile has an unsupported encoding or size"));
     }
-    let profile: ProviderProfile = serde_json::from_slice(&value[1..]).map_err(|_| {
-        store_failure(VALIDATION_OPERATION, PROFILE_SUBJECT, "provider profile metadata is corrupt")
-    })?;
+    let profile: ProviderProfile = serde_json::from_slice(&value[1..])
+        .map_err(|_| invalid("provider profile metadata is corrupt"))?;
     if value.first() == Some(&PROVIDER_PROFILE_LEGACY_ENCODING_VERSION) && profile.oauth.is_some() {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile version 1 cannot carry an OAuth grant",
-        ));
+        return Err(invalid("provider profile version 1 cannot carry an OAuth grant"));
     }
     validate_provider_profile(&profile)?;
     if profile.account.connection_id != id {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile key does not match its identity",
-        ));
+        return Err(invalid("provider profile key does not match its identity"));
     }
     Ok(profile)
 }
 
 fn validate_key(id: &str) -> Result<()> {
     if id.is_empty() || id.len() > MAX_IDENTITY_BYTES || id.chars().any(char::is_control) {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            PROFILE_SUBJECT,
-            "provider profile key is invalid",
-        ));
+        return Err(invalid("provider profile key is invalid"));
     }
     Ok(())
 }

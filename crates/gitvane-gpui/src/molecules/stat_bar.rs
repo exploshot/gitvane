@@ -17,10 +17,8 @@ fn cells(count: usize, color: u32) -> impl Iterator<Item = Div> {
 }
 
 pub fn segment_bar(segments: &[(usize, u32)]) -> Div {
-    div()
-        .flex()
+    layout::row(px(theme::SPACE_HAIRLINE_PX))
         .flex_none()
-        .gap(px(theme::SPACE_HAIRLINE_PX))
         .children(segments.iter().flat_map(|(count, color)| cells(*count, *color)))
 }
 

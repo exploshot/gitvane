@@ -1,6 +1,6 @@
 use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
-use crate::views::sanitize;
+use crate::views::{conflict_location, sanitize};
 use clap::{ArgGroup, Args};
 use git_engine::{InProgressOperations, OpenSequence};
 use shared_errors::{Error, ErrorClass};
@@ -106,7 +106,10 @@ pub async fn run(args: CherryPickArgs, target: &Target) -> Result<Output, Failur
         _ => return Err(result_mismatch(COMMAND)),
     };
     let label = if conflicted { CONFLICTED_TEXT } else { label };
-    let text = format!("{label} {}\n", sanitize(&commit.commit_oid));
+    let mut text = format!("{label} {}\n", sanitize(&commit.commit_oid));
+    if conflicted {
+        text.push_str(&conflict_location(&target.conflicted_paths().await));
+    }
     let kept = commit.stderr.as_ref().map(|_| HEAD_KEPT_TEXT.to_owned());
     let output = Output::new(COMMAND, &result, text)?.with_warning(kept);
     if conflicted { Ok(output.with_exit_class(ErrorClass::Conflict)) } else { Ok(output) }

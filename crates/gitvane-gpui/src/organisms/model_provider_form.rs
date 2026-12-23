@@ -11,9 +11,11 @@ use crate::element_ids::{
     MODEL_ADD_SUBMIT_ID, MODEL_ADD_TOGGLE_ID, MODEL_CANCEL_ID, MODEL_CONCURRENCY_KEY,
     MODEL_FORM_ID, MODEL_LANE_ID, MODEL_REMOVE_CONFIRMATION, model_field_id,
 };
-use crate::model::{ModelField, ModelForm, ModelFormAction};
+use crate::model::{ModelField, ModelForm, ModelFormAction, ModelLane};
 use crate::molecules::content_layout as layout;
-use crate::molecules::{cycle_row, label_actions_row, labeled_input, settings_row_frame};
+use crate::molecules::{
+    SelectState, label_actions_row, labeled_input, select_row, settings_row_frame,
+};
 use crate::organisms::discard_confirmation;
 use crate::theme;
 
@@ -76,11 +78,17 @@ pub fn model_provider_dialog(
 ) -> Option<AnyElement> {
     let (title, submit) = form.dialog()?;
     let lane = form.adding().then(|| {
-        cycle_row(
+        select_row(
             MODEL_LANE_ID,
             copy::MODEL_FIELD_LANE,
             form.lane().label(),
-            action_click(on_action, ModelFormAction::CycleLane),
+            SelectState { open: form.lane_menu(), enabled: true },
+            ModelFormAction::SetLaneMenu,
+            ModelLane::choices(form.openai_keys())
+                .into_iter()
+                .map(|lane| (lane.label(), ModelFormAction::PickLane(lane)))
+                .collect(),
+            on_action,
         )
     });
     Some(form_dialog(

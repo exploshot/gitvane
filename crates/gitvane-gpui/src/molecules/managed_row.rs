@@ -23,14 +23,12 @@ fn detail_text(row: &ManagedRow) -> String {
 }
 
 pub fn value_row(row: &ManagedRow) -> Div {
-    div()
+    layout::row(layout::WIDE)
         .debug_selector({
             let selector = managed_row_selector(&row.id);
             move || selector.clone()
         })
-        .flex()
         .items_baseline()
-        .gap_4()
         .py_1()
         .child(
             div()

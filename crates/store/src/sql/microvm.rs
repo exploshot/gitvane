@@ -283,7 +283,7 @@ impl SqlStore {
         }
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&record)?, move || {
-            durable.commit_optimistic(|snapshot| {
+            durable.update(|snapshot, writes| {
                 if snapshot.get(&AGENT_RUNS, &RecordKey::new().text(&row.run_id))?.is_none() {
                     return Err(store_failure(
                         INSERT_OPERATION,
@@ -299,8 +299,7 @@ impl SqlStore {
                         "microvm session already recorded",
                     ));
                 }
-                let mut writes = WriteSet::new();
-                stage_session_insert(&mut writes, &row)?;
+                stage_session_insert(writes, &row)?;
                 if let Some(attachment) = &record.user_layer {
                     writes.put(
                         &AGENT_RUN_USER_LAYERS,
@@ -312,7 +311,7 @@ impl SqlStore {
                         },
                     )?;
                 }
-                Ok((writes, ()))
+                Ok(())
             })
         })
         .await

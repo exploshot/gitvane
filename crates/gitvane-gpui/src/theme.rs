@@ -697,6 +697,8 @@ pub const FORGE_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from
 pub const FORM_DIALOG_WIDTH_PX: f32 = 520.0;
 pub const FORM_DIALOG_BODY_MAX_HEIGHT_PX: f32 = 560.0;
 pub const SPACE_FINGERPRINT_PX: f32 = 18.0;
+pub const SECRET_FIELD_CLIPBOARD_CLEAR_DELAY: std::time::Duration =
+    std::time::Duration::from_secs(60);
 pub const FEEDBACK_DESCRIPTION_MIN_HEIGHT_PX: f32 = 96.0;
 pub const LOG_ROW_PX: f32 = 16.0;
 pub const CHECK_LOG_ROW_PX: f32 = 20.0;
@@ -1223,6 +1225,7 @@ pub const CANVAS_SKELETON_TRUNKS: [(f32, f32, f32); 2] =
 pub const CANVAS_PROGRESS_HEIGHT_PX: f32 = 3.0;
 pub const CANVAS_ZOOM_LABEL_WIDTH_PX: f32 = 40.0;
 pub const CANVAS_MINIMAP_NODE_OPACITY: f32 = 0.7;
+pub const CANVAS_MINIMAP_LANE_OPACITY: f32 = 0.25;
 pub const CANVAS_LABEL_CHAR_PX: f32 = 5.6;
 pub const CANVAS_LABEL_HEIGHT_PX: f32 = 14.0;
 pub const EXCALIDRAW_MAX_ELEMENTS: usize = 5_000;

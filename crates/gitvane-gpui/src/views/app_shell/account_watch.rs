@@ -2,6 +2,8 @@ use std::{future::pending, time::Instant};
 
 use gpui::Context;
 
+use workspace_runtime::gitvane_account::WatchHint;
+
 use crate::model::account_watch::{RefreshDispatch, dispatch, next_deadline};
 use crate::{copy, managed::ManagedBackend};
 
@@ -31,7 +33,12 @@ impl AppShell {
                         () = timer => None,
                     };
                     let Some(shell) = this.upgrade() else { return Ok(()) };
+                    let reloads_spaces =
+                        matches!(&hint, Some(WatchHint::Spaces | WatchHint::RefreshEverything));
                     let open = shell.update(cx, |shell, cx| {
+                        if reloads_spaces && let Some(spaces) = shell.spaces.clone() {
+                            spaces.update(cx, |spaces, cx| spaces.reload(cx));
+                        }
                         let views = shell.open_repository_views();
                         views
                             .into_iter()

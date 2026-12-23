@@ -23,11 +23,8 @@ pub fn head_chip(
         Some(0) => palette.success,
         Some(_) => palette.warning,
     };
-    let frame = div()
+    let frame = layout::inline(px(theme::SPACE_8_PX))
         .debug_selector(|| SIDEBAR_HEAD_CHIP_ID.to_owned())
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_8_PX))
         .w_full()
         .min_w_0()
         .h(px(theme::HEAD_CHIP_HEIGHT_PX))
@@ -54,11 +51,8 @@ pub fn head_chip(
                 .children((behind > 0).then(|| counter(copy::BEHIND_PREFIX, behind, palette.blue)))
         }))
         .child(
-            div()
-                .flex()
+            layout::inline(px(theme::SPACE_4_PX))
                 .flex_none()
-                .items_center()
-                .gap(px(theme::SPACE_4_PX))
                 .ml_auto()
                 .text_color(rgb(status_color))
                 .when(chip.changes == Some(0), |status| {

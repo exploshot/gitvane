@@ -101,6 +101,7 @@ mod ref_row;
 mod review_header_controls;
 mod review_mark_toggle;
 mod row_columns;
+mod secret_field;
 mod section_caption;
 mod section_header;
 mod selectable_tab;
@@ -275,6 +276,7 @@ pub use ref_row::{ref_row, ref_row_highlighted};
 pub use review_header_controls::{ReviewHeaderControls, review_header_controls};
 pub use review_mark_toggle::review_mark_toggle;
 pub use row_columns::{faded, fixed_column, graph_cell, graph_row_states, name_column};
+pub use secret_field::{SecretField, secret_field};
 pub use section_caption::section_caption;
 pub use section_header::{
     SectionAction, SectionArrange, SectionMenu, SectionMove, arrangeable_section, section_header,
@@ -282,8 +284,8 @@ pub use section_header::{
 pub use selectable_tab::selectable_tab;
 pub use settings_group::{danger_group, settings_group, settings_groups, settings_rows};
 pub use settings_row_frame::{
-    SelectState, SettingRowMeta, choice_list, cycle_row, field_row, label_actions_row,
-    labeled_input, select_row, setting_row_frame, settings_row_frame,
+    SelectState, SettingRowMeta, choice_list, field_row, label_actions_row, labeled_input,
+    select_row, setting_row_frame, settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::{SidebarHeader, sidebar_header, sidebar_rail};

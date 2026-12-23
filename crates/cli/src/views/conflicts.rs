@@ -16,6 +16,22 @@ const THEIRS: &str = "theirs";
 const BASE64: &str = "base64";
 const EMPTY_SIDE: &str = "(empty)";
 
+pub fn location(paths: &Result<Vec<String>, Failure>) -> String {
+    match paths {
+        Ok(paths) => format!(
+            "conflicts{}; run `gv conflicts list` to see them all\n",
+            shared_errors::render_conflict_location(paths)
+        ),
+        Err(failure) => {
+            format!("run `gv conflicts list` to see the conflicts; {}\n", unread(failure))
+        }
+    }
+}
+
+pub fn unread(failure: &Failure) -> String {
+    format!("the conflicted paths could not be read: {}", failure.message())
+}
+
 pub fn list(
     conflicts: &[MergeConflict],
     structurally_resolved_paths: &[String],

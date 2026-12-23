@@ -1,7 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, div, px};
-use gpui_component::scroll::Scrollable;
+use gpui::{Div, SharedString, div, px};
 
 use super::common::{entry_section, kind_button, pill, stack_button};
 use super::sections::{
@@ -10,7 +9,7 @@ use super::sections::{
 use super::table::branch_table;
 use super::{StackCards, StackHandler, StackTree};
 use crate::atoms::{
-    ButtonKind, IconName, action_click, meta_text, muted_text, press, scroll_column,
+    ButtonKind, IconName, action_click, action_press, meta_text, muted_text, scroll_column,
     secondary_button,
 };
 use crate::copy;
@@ -34,13 +33,11 @@ use crate::theme;
 use gpui_base::v_flex;
 
 fn toolbar(title: &StackTitle, sections: &StackSections, on_action: &StackHandler) -> Div {
-    div()
+    layout::row(layout::LOOSE)
         .debug_selector(|| STACK_TITLE_SELECTOR.to_owned())
-        .flex()
         .flex_wrap()
         .items_start()
         .justify_between()
-        .gap_3()
         .child(
             v_flex()
                 .flex_1()
@@ -59,11 +56,8 @@ fn toolbar(title: &StackTitle, sections: &StackSections, on_action: &StackHandle
                         .children(stack_menu(sections, on_action)),
                 )
                 .child(
-                    div()
-                        .flex()
+                    layout::inline(layout::NORMAL)
                         .flex_wrap()
-                        .items_center()
-                        .gap_2()
                         .child(
                             div()
                                 .debug_selector(|| STACK_PROVENANCE_SELECTOR.to_owned())
@@ -144,13 +138,13 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
                     ButtonKind::Primary,
                     STACK_PLAN_ENTRY_ID,
                     copy::STACK_ACTION_PLAN,
-                    press(action_click(on_action, StackAction::OpenPlan)),
+                    action_press(on_action, StackAction::OpenPlan),
                 ))
                 .children(empty.can_import.then(|| {
                     stack_button(
                         STACK_IMPORT_ID,
                         copy::STACK_ACTION_IMPORT,
-                        press(action_click(on_action, StackAction::OpenImport)),
+                        action_press(on_action, StackAction::OpenImport),
                     )
                 })),
         )
@@ -159,48 +153,35 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
 
 fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
     let restack = !sections.can_apply && !sections.can_submit && sections.out_of_sync > 0;
-    let primary = if sections.can_apply {
-        Some(kind_button(
-            ButtonKind::Primary,
-            STACK_APPLY_ID,
-            copy::STACK_ACTION_APPLY,
-            press(action_click(on_action, StackAction::Apply)),
-        ))
+    let primary: Option<(&'static str, SharedString, StackAction)> = if sections.can_apply {
+        Some((STACK_APPLY_ID, copy::STACK_ACTION_APPLY.into(), StackAction::Apply))
     } else if sections.can_submit {
-        Some(kind_button(
-            ButtonKind::Primary,
-            STACK_SUBMIT_ID,
-            copy::STACK_ACTION_SUBMIT,
-            press(action_click(on_action, StackAction::Submit)),
-        ))
+        Some((STACK_SUBMIT_ID, copy::STACK_ACTION_SUBMIT.into(), StackAction::Submit))
     } else if restack {
-        Some(kind_button(
-            ButtonKind::Primary,
+        Some((
             STACK_RESTACK_ID,
-            copy::stack_restack_layers(sections.out_of_sync),
-            press(action_click(on_action, StackAction::Preview)),
+            copy::stack_restack_layers(sections.out_of_sync).into(),
+            StackAction::Preview,
         ))
     } else if sections.can_preview {
-        Some(kind_button(
-            ButtonKind::Primary,
+        Some((
             STACK_PREVIEW_SUBMISSION_ID,
-            copy::STACK_ACTION_SUBMIT_STACK,
-            press(action_click(on_action, StackAction::PreviewSubmission)),
+            copy::STACK_ACTION_SUBMIT_STACK.into(),
+            StackAction::PreviewSubmission,
         ))
     } else {
         None
     };
-    div()
-        .flex()
+    layout::inline(layout::NORMAL)
         .flex_wrap()
-        .items_center()
-        .gap_2()
-        .children(primary)
+        .children(primary.map(|(id, label, action)| {
+            kind_button(ButtonKind::Primary, id, label, action_press(on_action, action))
+        }))
         .children(restack.then(|| {
             stack_button(
                 STACK_PREVIEW_SUBMISSION_ID,
                 copy::STACK_ACTION_SUBMIT_MORE,
-                press(action_click(on_action, StackAction::PreviewSubmission)),
+                action_press(on_action, StackAction::PreviewSubmission),
             )
         }))
         .children((sections.can_apply || sections.can_submit).then(|| {
@@ -215,11 +196,8 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
 fn restack_alert(sections: &StackSections, on_action: &StackHandler) -> Option<Div> {
     let shown = sections.out_of_sync > 0 && !sections.can_apply && !sections.can_submit;
     shown.then(|| {
-        div()
+        layout::inline(layout::NORMAL)
             .debug_selector(|| STACK_ALERT_SELECTOR.to_owned())
-            .flex()
-            .items_center()
-            .gap_2()
             .px_2()
             .py_1()
             .rounded(px(theme::RADIUS_MD_PX))
@@ -228,7 +206,7 @@ fn restack_alert(sections: &StackSections, on_action: &StackHandler) -> Option<D
             .child(stack_button(
                 STACK_ALERT_PREVIEW_ID,
                 copy::STACK_ACTION_PREVIEW,
-                press(action_click(on_action, StackAction::Preview)),
+                action_press(on_action, StackAction::Preview),
             ))
     })
 }
@@ -238,11 +216,11 @@ pub fn centre_column(
     tree: &StackTree,
     cards: &StackCards<'_>,
     on_action: &StackHandler,
-) -> Scrollable<Div> {
+) -> Div {
     let table = matches!(sections.mode, StackMode::Native);
     let lanes = matches!(sections.mode, StackMode::Tree);
     let overview = matches!(sections.mode, StackMode::Overview);
-    scroll_column(STACK_CENTRE_COLUMN_ID)
+    let body = scroll_column(STACK_CENTRE_COLUMN_ID)
         .debug_selector(|| STACK_CENTRE_SELECTOR.to_owned())
         .gap_2()
         .min_w_0()
@@ -256,7 +234,6 @@ pub fn centre_column(
             )
             .flex_1()
         }))
-        .children(sections.title.as_ref().map(|title| toolbar(title, sections, on_action)))
         .children(restack_alert(sections, on_action))
         .children(
             table
@@ -312,5 +289,11 @@ pub fn centre_column(
             stack_rejected_id,
             stack_rejected_action_id,
             on_action,
-        ))
+        ));
+    layout::column(layout::NORMAL)
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .children(sections.title.as_ref().map(|title| toolbar(title, sections, on_action)))
+        .child(body)
 }

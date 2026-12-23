@@ -46,7 +46,7 @@ pub(crate) fn stage_upsert(
     writes.put(&REPOSITORY_BY_GIT_DIR, &git_dir_key(&record.canonical_git_dir), &record.id)
 }
 
-pub(crate) fn list(snapshot: &Snapshot) -> Result<Vec<RepositoryRecord>> {
+pub fn list(snapshot: &Snapshot) -> Result<Vec<RepositoryRecord>> {
     let mut records = snapshot.scan_values(&REPOSITORIES, &RecordKey::new())?;
     within_limit(records.len(), REPOSITORY_LIST_LIMIT, LIST_OPERATION, REPOSITORY_TABLE)?;
     records.sort_by(|left, right| {
@@ -55,11 +55,11 @@ pub(crate) fn list(snapshot: &Snapshot) -> Result<Vec<RepositoryRecord>> {
     Ok(records)
 }
 
-pub(crate) fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<RepositoryRecord>> {
+pub fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<RepositoryRecord>> {
     Ok(snapshot.get(&REPOSITORIES, &repository_key(id))?.map(|record| record.value))
 }
 
-pub(crate) fn find_by_canonical_git_dir(
+pub fn find_by_canonical_git_dir(
     snapshot: &Snapshot,
     canonical_git_dir: &LocalDirectoryPath,
 ) -> Result<Option<RepositoryRecord>> {

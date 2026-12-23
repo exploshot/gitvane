@@ -373,8 +373,13 @@ fn pull_branch_with_conflict_policy(
                 shared_types::MergeStatus::Paused | shared_types::MergeStatus::Conflicted
             )
         {
+            let conflicted = crate::caller_config::open(repo_path, environment)
+                .and_then(|repo| repo.index().map_err(|error| git_err(PULL, error)))
+                .and_then(|index| crate::conflicts::conflict_paths(PULL, &index));
             abort_merge(repo_path, environment)?;
-            return Err(Error::MergeConflict { head_oid: previous.to_string() });
+            let paths =
+                conflicted?.iter().map(|path| shared_types::text_safety::sanitize(path)).collect();
+            return Err(Error::PullConflict { paths });
         }
         outcome.head_oid = Some(merged.head_oid);
         outcome.status = match merged.status {

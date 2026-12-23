@@ -22,7 +22,8 @@ impl SettingsView {
 
     pub fn layer_action(&mut self, action: LayerAction, cx: &mut Context<Self>) {
         match action {
-            LayerAction::CycleSource => self.layers.form.cycle_source(),
+            LayerAction::SetSourceMenu(open) => self.layers.form.set_source_menu(open),
+            LayerAction::PickSource(source) => self.layers.form.pick_source(source),
             LayerAction::Edit(field, text) => self.layers.form.set_text(field, text),
             LayerAction::Build => self.run_managed(self.layers.form.command(), cx),
             LayerAction::Refresh => self.run_managed(ManagedCommand::RefreshLayers, cx),

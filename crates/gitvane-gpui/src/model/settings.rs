@@ -70,6 +70,10 @@ impl ShellNavigation {
         self.page
     }
 
+    pub fn underlying(&self) -> ShellPage {
+        if self.page == ShellPage::Settings { self.previous } else { self.page }
+    }
+
     pub fn select(&mut self, page: ShellPage) {
         if page == ShellPage::Settings && self.page != page {
             self.previous = self.page;

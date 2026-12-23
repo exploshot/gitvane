@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{Div, Stateful, div};
 use gpui_base::v_flex;
 
-use crate::atoms::{ActionHandler, ButtonKind, action_click, button, press};
+use crate::atoms::{ActionHandler, action_click, action_press, secondary_button};
 use crate::copy;
 use crate::element_ids::{REVIEW_OPEN_RUN_ID, review_run_id};
 use crate::model::{ReviewRuns, ReviewRunsIntent};
@@ -12,12 +12,7 @@ use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
 use crate::theme;
 
 fn trigger(on_intent: &ActionHandler<ReviewRunsIntent>, intent: ReviewRunsIntent) -> Stateful<Div> {
-    button(
-        ButtonKind::Secondary,
-        REVIEW_OPEN_RUN_ID,
-        copy::REVIEW_OPEN_RUN,
-        press(action_click(on_intent, intent)),
-    )
+    secondary_button(REVIEW_OPEN_RUN_ID, copy::REVIEW_OPEN_RUN, action_click(on_intent, intent))
 }
 
 pub fn open_run_control(
@@ -37,7 +32,7 @@ pub fn open_run_control(
                             review_run_id(index),
                             entry.label.clone(),
                             false,
-                            press(action_click(on_intent, ReviewRunsIntent::Open(entry.run_id))),
+                            action_press(on_intent, ReviewRunsIntent::Open(entry.run_id)),
                         )
                     }))
                     .into_any_element()

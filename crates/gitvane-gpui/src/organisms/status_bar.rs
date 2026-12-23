@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
@@ -44,11 +45,8 @@ fn branch_location(branch: &FooterBranch) -> Div {
                 .into_any_element(),
         ),
     };
-    div()
-        .flex()
-        .items_center()
+    layout::inline(px(theme::SPACE_14_PX))
         .min_w_0()
-        .gap(px(theme::SPACE_14_PX))
         .children(head)
         .child(ahead_behind(branch))
         .children(branch.diverged().then(|| {
@@ -86,12 +84,9 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
     .font_family(theme::MONO_FONT_FAMILY)
     .hover(|hover| hover.text_color(rgb(theme::palette().text)))
     .child(shortcuts_label);
-    div()
+    layout::inline(px(theme::SPACE_14_PX))
         .debug_selector(|| STATUS_BAR_SELECTOR.to_owned())
-        .flex()
         .flex_none()
-        .items_center()
-        .gap(px(theme::SPACE_14_PX))
         .h(px(theme::STATUS_BAR_HEIGHT_PX))
         .px(px(theme::palette().status_bar_padding_x_px))
         .overflow_hidden()
@@ -106,7 +101,7 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
         .child(state.messages)
         .children(widgets.profile_writer)
         .children(widgets.engine_metrics)
-        .child(div().min_w_0().flex_1())
+        .child(layout::flexible())
         .child(div().font_family(theme::MONO_FONT_FAMILY).child(copy::ENCODING))
         .child(shortcuts)
 }

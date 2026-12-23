@@ -9,9 +9,7 @@ use shared_types::{
 
 use crate::SqlStore;
 use crate::durable_blob::{self, plain_key};
-use crate::engine::{
-    RecordKey, RecordVersion, Snapshot, TRACKER_BINDINGS, TRACKER_CONNECTIONS, WriteSet,
-};
+use crate::engine::{RecordKey, RecordVersion, Snapshot, TRACKER_BINDINGS, TRACKER_CONNECTIONS};
 use crate::error::store_err;
 use crate::schema::remote_endpoint_key;
 use crate::sql::payload_bytes_of;
@@ -210,7 +208,7 @@ pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) 
     let _preview_update = crate::tracker_preview_version::begin_data_update(store, &connection_id)?;
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&(&base_url, &bytes, &connection_id))?, move || {
-        durable.commit_optimistic(|snapshot| {
+        durable.update(|snapshot, writes| {
             let existing = stored_connection(snapshot, &connection_id)?;
             let count = connection_count(snapshot)?;
             match &existing {
@@ -222,16 +220,14 @@ pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) 
                 }
                 _ => {}
             }
-            let mut writes = WriteSet::new();
             durable_blob::put(
-                &mut writes,
+                writes,
                 &TRACKER_CONNECTIONS,
                 &plain_key(&connection_id),
                 &connection_id,
                 &bytes,
                 TRACKER_RECORD_BUDGET_BYTES,
-            )?;
-            Ok((writes, ()))
+            )
         })
     })
 }
@@ -243,10 +239,9 @@ pub fn remove_tracker_connection(store: &SqlStore, id: &str) -> Result<()> {
     let id = purged.clone();
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&id)?, move || {
-        durable.commit_optimistic(|snapshot| {
+        durable.update(|snapshot, writes| {
             connection_count(snapshot)?;
             stored_connection(snapshot, &id)?.ok_or_else(|| invalid(CONNECTION_MISSING))?;
-            let mut writes = WriteSet::new();
             for row in stored_bindings(snapshot, &RecordKey::new())? {
                 let record = decode_binding(&row.key, &row.payload)?;
                 if record.binding.connection_id == id {
@@ -256,9 +251,8 @@ pub fn remove_tracker_connection(store: &SqlStore, id: &str) -> Result<()> {
                     )?;
                 }
             }
-            crate::jira_triage::clear(snapshot, &mut writes, &id)?;
-            writes.delete(&TRACKER_CONNECTIONS, &plain_key(&id))?;
-            Ok((writes, ()))
+            crate::jira_triage::clear(snapshot, writes, &id)?;
+            writes.delete(&TRACKER_CONNECTIONS, &plain_key(&id))
         })
     })?;
     store.purge_issue_cache(&purged)
@@ -380,7 +374,7 @@ pub fn put_repository_tracker_binding(
         crate::tracker_preview_version::begin_data_update(store, &record.binding.connection_id)?;
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&(&bytes, &key))?, move || {
-        durable.commit_optimistic(|snapshot| {
+        durable.update(|snapshot, writes| {
             connection_count(snapshot)?;
             stored_connection(snapshot, &record.binding.connection_id)?
                 .ok_or_else(|| invalid(CONNECTION_MISSING))?;
@@ -404,16 +398,14 @@ pub fn put_repository_tracker_binding(
                     }
                 }
             }
-            let mut writes = WriteSet::new();
             durable_blob::put(
-                &mut writes,
+                writes,
                 &TRACKER_BINDINGS,
                 &record_key,
                 &key,
                 &bytes,
                 TRACKER_RECORD_BUDGET_BYTES,
-            )?;
-            Ok((writes, ()))
+            )
         })
     })?;
     repository.checkpoint()?;

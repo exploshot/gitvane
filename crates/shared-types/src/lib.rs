@@ -1604,6 +1604,14 @@ pub struct PushRequest {
     pub force: bool,
 }
 
+pub fn branch_push_ref(branch_name: &str) -> String {
+    if branch_name.starts_with("refs/") {
+        format!("refs/heads/{branch_name}")
+    } else {
+        branch_name.to_owned()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PushRefspecRequest {

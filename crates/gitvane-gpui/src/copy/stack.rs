@@ -1,3 +1,5 @@
+use shared_errors::{Error, StackRejection};
+
 pub const STACK_TOGGLE: &str = "Stacks";
 pub const STACK_REFRESH: &str = "Refresh";
 pub const STACK_EMPTY_TITLE: &str = "No stacks yet";
@@ -195,6 +197,22 @@ pub const STACK_RAIL_FOOTER: &str = "Stacks keep related branches in order from 
 pub const STACK_CONFIRM_REFRESH_CANCEL: &str = "Leave the worktree alone";
 
 pub const STACK_NO_NATIVE_STACKS: &str = "0 native stacks in this repository";
+
+pub fn stack_failure(summary: &'static str, error: &Error) -> String {
+    let Error::Stack { reason } = error else { return summary.to_owned() };
+    match reason {
+        StackRejection::StackSubmissionRemoteAhead { branch_name, .. } => format!(
+            "{summary}: the remote has commits on {branch_name} that your branch does not have. Fetch and add them first."
+        ),
+        StackRejection::StackSubmissionAmbiguousChangeRequest { branch_name } => format!(
+            "{summary}: {branch_name} has more than one open pull request. Close the extra one first."
+        ),
+        StackRejection::StackSubmissionBaseUnavailable { branch_name } => format!(
+            "{summary}: {branch_name}, the branch below this stack, is not published. Push it or open its pull request first."
+        ),
+        _ => summary.to_owned(),
+    }
+}
 
 pub fn stack_checkouts_refreshed(count: usize) -> String {
     match count {

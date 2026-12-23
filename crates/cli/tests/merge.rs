@@ -291,6 +291,16 @@ pub(super) fn conflicting() -> (common::Fixture, git2::Oid, git2::Oid) {
 }
 
 #[test]
+fn gv_merge_conflict_message_lists_the_conflicted_path() {
+    let (fixture, _, _) = conflicting();
+    let (exit, started) = json_in(&fixture.path, ["merge", "start", THEIRS]);
+    assert_eq!(exit, 5, "{started}");
+    assert_failure(&started, "merge_conflict", "conflict");
+    let message = started["message"].as_str().unwrap();
+    assert!(message.contains(TRACKED), "{message}");
+}
+
+#[test]
 fn gv_merge_conflict_resolve_continue_records_both_parents_and_default_message() {
     let (fixture, ours, theirs) = conflicting();
     let (exit, started) = json_in(&fixture.path, ["merge", "start", THEIRS]);

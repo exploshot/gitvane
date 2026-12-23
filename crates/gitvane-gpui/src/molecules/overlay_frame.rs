@@ -21,9 +21,7 @@ pub fn dismissable_overlay(
             window.prevent_default();
         })
         .child(
-            div()
-                .flex()
-                .flex_col()
+            gpui_base::v_flex()
                 .max_h_full()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(content),

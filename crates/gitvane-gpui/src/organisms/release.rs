@@ -1,11 +1,11 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, Stateful, div};
+use gpui::{Div, Stateful};
 use shared_types::{ChangelogEntry, ChangelogReport};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconName, action_click, button, muted_text, press, press_if,
-    secondary_button, section_title, text_action, toggle,
+    ActionHandler, ButtonKind, IconName, action_click, action_press, action_press_if, button,
+    muted_text, secondary_button, section_title, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -33,7 +33,7 @@ fn tag_picker(
                 toggle(
                     release_pick_id(end.slug(), index),
                     model.selected(end) == Some(tag.as_str()),
-                    press(action_click(on_action, ReleaseAction::Pick(end, tag.clone()))),
+                    action_press(on_action, ReleaseAction::Pick(end, tag.clone())),
                 ),
             )
         }),
@@ -45,19 +45,15 @@ fn entry_row(
     entry: &ChangelogEntry,
     on_action: &ReleaseHandler,
 ) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
-        .child(muted_text(entry.subject.clone()))
-        .children(entry.ticket_keys.iter().map(|key| {
+    layout::inline(layout::NORMAL).flex_wrap().child(muted_text(entry.subject.clone())).children(
+        entry.ticket_keys.iter().map(|key| {
             text_action(
                 release_key_id(section_slug, &entry.oid, key),
                 key.clone(),
-                press(action_click(on_action, ReleaseAction::OpenKey(key.clone()))),
+                action_press(on_action, ReleaseAction::OpenKey(key.clone())),
             )
-        }))
+        }),
+    )
 }
 
 fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div {
@@ -110,7 +106,7 @@ pub fn release_panel(model: &ReleaseModel, on_action: &ReleaseHandler) -> Statef
                 text_action(
                     RELEASE_CLOSE_ID,
                     copy::RELEASE_CLOSE,
-                    press(action_click(on_action, ReleaseAction::Close)),
+                    action_press(on_action, ReleaseAction::Close),
                 ),
             ),
         )
@@ -133,10 +129,7 @@ pub fn release_panel(model: &ReleaseModel, on_action: &ReleaseHandler) -> Statef
             ButtonKind::Secondary,
             RELEASE_BUILD_ID,
             copy::RELEASE_BUILD,
-            press_if(
-                range.is_some() && !model.building(),
-                action_click(on_action, ReleaseAction::Build),
-            ),
+            action_press_if(range.is_some() && !model.building(), on_action, ReleaseAction::Build),
         ))
         .children(model.report().map(|report| report_sections(report, on_action)))
 }

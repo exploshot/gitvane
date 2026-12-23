@@ -35,6 +35,7 @@ use shared_types::{
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
 use tokio::sync::broadcast;
+use workspace_runtime::agent_run_launch::cli_search_paths_without_shell;
 use workspace_runtime::gitvane_account::{GitVaneAccountService, WatchHints};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::reads::ReadOperation;
@@ -335,6 +336,7 @@ impl ManagedBackend {
                     Arc::new(relay),
                     Arc::clone(&self.store),
                     Arc::new(local_key_vault()),
+                    cli_search_paths_without_shell(),
                 )
             })
             .map_err(|error| error.to_string());

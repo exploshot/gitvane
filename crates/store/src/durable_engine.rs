@@ -147,6 +147,13 @@ impl DurableEngine {
         })
     }
 
+    pub(crate) fn update<T>(
+        &self,
+        stage: impl FnMut(&Snapshot, &mut WriteSet) -> Result<T>,
+    ) -> Result<T> {
+        self.with_engine(move |engine| engine.update(stage))
+    }
+
     pub(crate) fn commit_optimistic<T>(
         &self,
         stage: impl FnMut(&Snapshot) -> Result<(WriteSet, T)>,

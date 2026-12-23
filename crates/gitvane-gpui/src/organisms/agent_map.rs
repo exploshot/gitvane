@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, FocusHandle, div, px};
+use gpui::{Div, FocusHandle, px};
 use shared_types::AgentRunId;
 
 use crate::atoms::{ActionHandler, BadgeTone, action_click, secondary_button};
@@ -95,10 +95,8 @@ pub fn agent_map(
                 )),
         )
     };
-    div()
+    layout::flexible()
         .debug_selector(|| AGENT_MAP_SELECTOR.to_owned())
-        .flex_1()
-        .min_w_0()
         .min_h_0()
         .p(px(theme::SPACE_16_PX))
         .child(body)

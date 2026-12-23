@@ -211,15 +211,14 @@ pub fn remove_recent_repository(
     path: &str,
 ) -> Result<RecentRepositoryEntry> {
     let key = entry_key(profile, path);
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let removed = listed(&stored_rows(snapshot, profile)?)?
             .into_iter()
             .find(|entry| entry.path == path)
             .ok_or_else(|| Error::Validation { reason: NOT_LISTED.to_string() })?;
-        let mut writes = WriteSet::new();
         writes.delete(&RECENT_REPOSITORIES, &key)?;
         writes.delete(&PINNED_REPOSITORIES, &key)?;
-        Ok((writes, removed))
+        Ok(removed)
     })
 }
 
@@ -229,7 +228,7 @@ pub fn relocate_recent_repository(
     from: &str,
     to: &RecentRepositoryEntry,
 ) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let stored = stored_rows(snapshot, profile)?;
         let current = listed(&stored)?;
         let source = current
@@ -248,8 +247,7 @@ pub fn relocate_recent_repository(
         validate(&entries, RECENT_REPOSITORY_LIMIT)?;
         let pins = snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
         let was_pinned = pins.iter().any(|(_, pin)| pin.value == from);
-        let mut writes = WriteSet::new();
-        stage_list(&mut writes, profile, &stored, &entries)?;
+        stage_list(writes, profile, &stored, &entries)?;
         for (key, pin) in pins {
             if pin.value == from {
                 writes.delete(&PINNED_REPOSITORIES, &key)?;
@@ -258,7 +256,7 @@ pub fn relocate_recent_repository(
         if was_pinned {
             writes.put(&PINNED_REPOSITORIES, &entry_key(profile, &to.path), &to.path)?;
         }
-        Ok((writes, ()))
+        Ok(())
     })
 }
 
@@ -276,11 +274,10 @@ pub fn set_pinned_repository(
     pinned: bool,
 ) -> Result<()> {
     let key = entry_key(profile, path);
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    engine.update(|snapshot, writes| {
         if !pinned {
             writes.delete(&PINNED_REPOSITORIES, &key)?;
-            return Ok((writes, ()));
+            return Ok(());
         }
         if snapshot.get(&RECENT_REPOSITORIES, &key)?.is_none() {
             return Err(Error::Validation { reason: NOT_LISTED.to_string() });
@@ -289,8 +286,7 @@ pub fn set_pinned_repository(
         if pins.iter().filter(|(_, pin)| pin.value != path).count() + 1 >= RECENT_REPOSITORY_LIMIT {
             return Err(Error::Validation { reason: PIN_LIMIT_REACHED.to_string() });
         }
-        writes.put(&PINNED_REPOSITORIES, &key, &path.to_owned())?;
-        Ok((writes, ()))
+        writes.put(&PINNED_REPOSITORIES, &key, &path.to_owned())
     })
 }
 

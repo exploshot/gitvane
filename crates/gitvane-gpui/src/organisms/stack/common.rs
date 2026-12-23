@@ -67,11 +67,9 @@ pub fn stack_button(
 }
 
 pub fn loading_body() -> Div {
-    div()
-        .flex()
+    layout::row(px(theme::SPACE_12_PX))
         .flex_1()
         .min_h_0()
-        .gap(px(theme::SPACE_12_PX))
         .child(
             div()
                 .flex_none()

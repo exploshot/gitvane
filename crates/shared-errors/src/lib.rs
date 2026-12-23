@@ -174,6 +174,21 @@ fn render_conflict_paths(paths: &[String]) -> String {
     paths.join(REJECTION_SEPARATOR)
 }
 
+pub const MAX_DISPLAYED_CONFLICT_PATHS: usize = 10;
+
+pub fn render_conflict_location(paths: &[String]) -> String {
+    if paths.is_empty() {
+        return String::new();
+    }
+    let shown = paths.len().min(MAX_DISPLAYED_CONFLICT_PATHS);
+    let remaining = paths.len() - shown;
+    let mut rendered = format!(" in {}", paths[..shown].join(", "));
+    if remaining > 0 {
+        rendered.push_str(&format!(", and {remaining} more"));
+    }
+    rendered
+}
+
 fn remote_oid_display(oid: &Option<String>) -> &str {
     match oid {
         Some(oid) => oid,
@@ -350,6 +365,8 @@ pub enum Error {
     RelayWatch { reason: RelayWatchError },
     #[error("{reason}")]
     RelaySpace { reason: RelaySpaceError },
+    #[error("{reason}")]
+    PasswordManager { reason: PasswordManagerError },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
@@ -763,13 +780,23 @@ pub enum Error {
     #[error("rebase range contains merge commit {merge_oid}, which cannot be replayed")]
     RebaseRangeContainsMerge { merge_oid: String },
 
-    #[error("rebase paused at {commit_oid} on conflicts in {}", .paths.join(", "))]
+    #[error(
+        "rebase paused at {commit_oid} on conflicts{}; resolve conflicts and continue or abort, or run `gv conflicts list` to see them all",
+        render_conflict_location(paths)
+    )]
     RebaseConflict { commit_oid: String, paths: Vec<String>, sequencer_path: PathBuf },
 
     #[error(
-        "merge paused on conflicts at HEAD {head_oid}; resolve conflicts and continue or abort"
+        "merge paused on conflicts at HEAD {head_oid}{}; resolve conflicts and continue or abort, or run `gv conflicts list` to see them all",
+        render_conflict_location(paths)
     )]
-    MergeConflict { head_oid: String },
+    MergeConflict { head_oid: String, paths: Vec<String> },
+
+    #[error(
+        "pull stopped on merge conflicts{}; the merge was undone and the branch is unchanged",
+        render_conflict_location(paths)
+    )]
+    PullConflict { paths: Vec<String> },
 
     #[error("merge recovery refused: {reason}")]
     MergeRecovery { reason: MergeRecoveryRejection },
@@ -1546,5 +1573,7 @@ pub use code::{
 
 mod relay_watch;
 pub use relay_watch::RelayWatchError;
+mod password_manager;
+pub use password_manager::PasswordManagerError;
 mod relay_space;
 pub use relay_space::{RelayRefusal, RelaySpaceError};

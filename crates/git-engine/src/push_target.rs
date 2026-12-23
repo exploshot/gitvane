@@ -1,6 +1,6 @@
 use git2::{Config, ErrorCode, Repository};
 use shared_errors::Error;
-use shared_types::PushRefspecRequest;
+use shared_types::{PushRefspecRequest, branch_push_ref};
 
 use crate::{
     GitEnvironmentPolicy, git_environment::optional_config, pull::branch_upstream_config,
@@ -61,7 +61,7 @@ pub fn publish_push_target(
     Ok(PushRefspecRequest {
         remote_name,
         source_branch: branch_ref,
-        destination_branch,
+        destination_branch: branch_push_ref(&destination_branch),
         expected_remote_oid: None,
         no_verify: false,
     })
@@ -162,7 +162,7 @@ pub fn configured_push_target(
     Ok(PushRefspecRequest {
         remote_name,
         source_branch: branch_ref.to_owned(),
-        destination_branch,
+        destination_branch: branch_push_ref(&destination_branch),
         expected_remote_oid: None,
         no_verify: false,
     })

@@ -274,40 +274,36 @@ impl SqlStore {
     ) -> Result<FlowExecution> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&execution, &synchronize))?, move || {
-            durable.commit_optimistic(|snapshot| {
-                let mut writes = WriteSet::new();
+            durable.update(|snapshot, writes| {
                 if synchronize {
                     let version = FlowVersion {
                         number: execution.version,
                         definition: execution.definition.clone(),
                     };
-                    stage_remote_flow_version(snapshot, &mut writes, &version, validate)?;
-                    stage_new_execution(snapshot, &mut writes, &execution)?;
+                    stage_remote_flow_version(snapshot, writes, &version, validate)?;
+                    stage_new_execution(snapshot, writes, &execution)?;
                 } else {
-                    stage_create_execution(snapshot, &mut writes, &execution)?;
+                    stage_create_execution(snapshot, writes, &execution)?;
                 }
-                Ok((writes, execution.clone()))
+                Ok(execution.clone())
             })
         })
         .await
     }
 
     pub async fn get_flow_execution(&self, id: String) -> Result<FlowExecution> {
-        let durable = self.durable_handle();
-        self.read(move || get_flow_execution(&durable.snapshot()?, &id)).await
+        self.read_snapshot(move |snapshot| get_flow_execution(snapshot, &id)).await
     }
 
     pub async fn get_flow_execution_for_run(
         &self,
         run_id: String,
     ) -> Result<Option<FlowExecution>> {
-        let durable = self.durable_handle();
-        self.read(move || get_flow_execution_for_run(&durable.snapshot()?, &run_id)).await
+        self.read_snapshot(move |snapshot| get_flow_execution_for_run(snapshot, &run_id)).await
     }
 
     pub async fn list_flow_executions(&self, flow_id: String) -> Result<Vec<FlowExecution>> {
-        let durable = self.durable_handle();
-        self.read(move || list_flow_executions(&durable.snapshot()?, &flow_id)).await
+        self.read_snapshot(move |snapshot| list_flow_executions(snapshot, &flow_id)).await
     }
 
     pub async fn list_flow_executions_page(
@@ -315,13 +311,12 @@ impl SqlStore {
         flow_id: String,
         offset: u64,
     ) -> Result<Vec<FlowExecution>> {
-        let durable = self.durable_handle();
-        self.read(move || list_flow_executions_page(&durable.snapshot()?, &flow_id, offset)).await
+        self.read_snapshot(move |snapshot| list_flow_executions_page(snapshot, &flow_id, offset))
+            .await
     }
 
     pub async fn list_running_flow_executions(&self) -> Result<Vec<FlowExecution>> {
-        let durable = self.durable_handle();
-        self.read(move || list_running_flow_executions(&durable.snapshot()?)).await
+        self.read_snapshot(list_running_flow_executions).await
     }
 
     pub async fn update_flow_execution(
@@ -331,10 +326,9 @@ impl SqlStore {
     ) -> Result<FlowExecution> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&execution, &expected_revision))?, move || {
-            durable.commit_optimistic(|snapshot| {
-                let mut writes = WriteSet::new();
-                stage_update_execution(snapshot, &mut writes, &execution, expected_revision)?;
-                Ok((writes, execution.clone()))
+            durable.update(|snapshot, writes| {
+                stage_update_execution(snapshot, writes, &execution, expected_revision)?;
+                Ok(execution.clone())
             })
         })
         .await

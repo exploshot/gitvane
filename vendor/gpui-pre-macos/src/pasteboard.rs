@@ -25,6 +25,7 @@ pub struct Pasteboard {
     inner: Retained<NSPasteboard>,
     text_hash_type: Retained<NSString>,
     metadata_type: Retained<NSString>,
+    concealed_type: Retained<NSString>,
 }
 
 impl Pasteboard {
@@ -51,6 +52,7 @@ impl Pasteboard {
             inner,
             text_hash_type: NSString::from_str("zed-text-hash"),
             metadata_type: NSString::from_str("zed-metadata"),
+            concealed_type: NSString::from_str("org.nspasteboard.ConcealedType"),
         }
     }
 
@@ -150,7 +152,11 @@ impl Pasteboard {
                 }
             });
 
-        Some(ClipboardEntry::String(ClipboardString { text, metadata }))
+        Some(ClipboardEntry::String(ClipboardString {
+            text,
+            metadata,
+            concealed: false,
+        }))
     }
 
     fn data_for_type(&self, kind: &NSString) -> Option<Vec<u8>> {
@@ -181,12 +187,14 @@ impl Pasteboard {
                 let mut combined = ClipboardString {
                     text: String::new(),
                     metadata: None,
+                    concealed: false,
                 };
 
                 for entry in item.entries {
                     match entry {
                         ClipboardEntry::String(text) => {
                             combined.text.push_str(&text.text());
+                            combined.concealed |= text.concealed;
                             if combined.metadata.is_none() {
                                 combined.metadata = text.metadata;
                             }
@@ -217,6 +225,11 @@ impl Pasteboard {
                 let metadata_bytes = NSData::with_bytes(metadata.as_bytes());
                 self.inner
                     .setData_forType(Some(&metadata_bytes), &self.metadata_type);
+            }
+
+            if string.concealed {
+                self.inner
+                    .setData_forType(Some(&NSData::with_bytes(&[])), &self.concealed_type);
             }
         }
     }

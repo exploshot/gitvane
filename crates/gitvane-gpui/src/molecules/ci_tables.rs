@@ -61,27 +61,19 @@ fn bar(fraction: f32, color: u32) -> Div {
 
 fn slow_row(row: &CiSlowRow) -> Div {
     let palette = theme::palette();
-    let track = div()
+    let track = layout::flexible()
         .relative()
-        .flex_1()
-        .min_w_0()
         .h(px(theme::CI_BAR_HEIGHT_PX))
         .rounded_full()
         .bg(rgb(palette.surface_sunken))
         .children(row.previous.map(|previous| bar(previous, palette.control_border)))
         .children(row.current.map(|current| bar(current, palette.accent)));
-    div()
+    layout::inline(layout::NORMAL)
         .debug_selector(|| CI_SLOW_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .gap_2()
         .child(
-            div()
+            layout::inline(layout::COMPACT)
                 .w(px(theme::CI_NAME_WIDTH_PX))
                 .flex_none()
-                .flex()
-                .items_center()
-                .gap_1()
                 .child(name_cell(row.label.clone()))
                 .child(
                     div().flex_none().child(mono_text(row.short_oid.clone(), palette.text_faint)),

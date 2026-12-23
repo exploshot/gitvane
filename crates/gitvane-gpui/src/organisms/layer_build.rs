@@ -10,8 +10,8 @@ use crate::copy;
 use crate::element_ids::{
     LAYER_BUILD_ID, LAYER_BUILD_SELECTOR, LAYER_REFRESH_ID, LAYER_SOURCE_ID, layer_field_id,
 };
-use crate::model::{LayerAction, LayerField, LayerForm};
-use crate::molecules::{cycle_row, labeled_input, settings_group, settings_groups};
+use crate::model::{LayerAction, LayerField, LayerForm, LayerSource};
+use crate::molecules::{SelectState, labeled_input, select_row, settings_group, settings_groups};
 
 fn field_row(form: &LayerForm, field: LayerField, on_action: &ActionHandler<LayerAction>) -> Div {
     layout::column(layout::COMPACT)
@@ -47,11 +47,17 @@ pub fn layer_build(
             copy::LAYER_SOURCE,
             Some(SharedString::from(copy::LAYER_DISCLAIMER)),
             None,
-            [cycle_row(
+            [select_row(
                 LAYER_SOURCE_ID,
                 copy::LAYER_SOURCE,
                 form.source_label(),
-                action_click(on_action, LayerAction::CycleSource),
+                SelectState { open: form.source_menu(), enabled: true },
+                LayerAction::SetSourceMenu,
+                LayerSource::ALL
+                    .iter()
+                    .map(|source| (source.label(), LayerAction::PickSource(*source)))
+                    .collect(),
+                on_action,
             )
             .into_any_element()],
         )

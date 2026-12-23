@@ -12,6 +12,7 @@ use git2::{
     RemoteUpdateFlags, Repository,
 };
 use shared_errors::{DispatchPhase, Error, PushRejection};
+use shared_types::branch_push_ref;
 
 use crate::{
     GitEnvironmentPolicy,
@@ -20,6 +21,7 @@ use crate::{
     managed_review::{MAX_ADVERTISED_REFS, MAX_ADVERTISEMENT_BYTES},
     pre_push_hook,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
+    ref_write::strip_prefix_ignore_case,
     remote_guard::{
         CredentialAttempts, FirstSeen, bounded_push_rejections, certificate_pin,
         classify_remote_error, credential_request, into_cred, is_scp_like_remote_url,
@@ -101,6 +103,10 @@ const MALFORMED_REVIEW_SOURCE_REF: &str =
 
 const INVALID_REMOTE_NAME: &str = "remote name is not a well-formed git remote name";
 const INVALID_BRANCH_NAME: &str = "branch name is not a well-formed git branch name";
+const INVALID_PUSH_TAG_NAME: &str = "tag name is not a well-formed git tag name";
+const INVALID_PUSH_DESTINATION_REF: &str =
+    "push destination is not a well-formed full git reference";
+const MAX_PUSH_DESTINATION_REF_LENGTH: usize = 1024;
 const REFSPEC_REQUIRED: &str = "fetch requires at least one explicit refspec";
 const FETCH_CHECKED_OUT_BRANCH_REFUSED: &str =
     "fetch refspec would overwrite the checked-out branch";
@@ -1409,7 +1415,7 @@ pub fn push_branch_with_checkpoint(
         PushTarget {
             remote_name: &request.remote_name,
             source_branch: &request.branch_name,
-            destination_branch: &request.branch_name,
+            destination_branch: &branch_push_ref(&request.branch_name),
             force: request.force,
             expected_oid: None,
             allow_non_branch_source: false,
@@ -1469,27 +1475,27 @@ fn push_named_branch_with_checkpoint(
     let remote_name = validated_remote_name(target.remote_name)?;
     let source_branch = target.source_branch;
     let destination_branch = target.destination_branch;
-    let destination_branch =
-        if let Some(branch) = destination_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
-            branch
-        } else if destination_branch.starts_with(FULL_REF_PREFIX) {
-            return Err(Error::Validation { reason: INVALID_BRANCH_NAME.to_owned() });
-        } else {
-            destination_branch
-        };
-    let branch_name = validated_branch_name(destination_branch)?;
-    let target = PushTarget { destination_branch: &branch_name, ..target };
-    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
-    let (source_ref, local_oid, is_tag) =
+    let (source_ref, local_oid, source_is_tag) =
         resolve_push_source(&repo, source_branch, target.allow_non_branch_source)?;
     let local_oid_text = local_oid.to_string();
+    let (destination_ref, branch_name, is_tag) =
+        if let Some(short_name) = destination_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
+            push_short_name_destination(short_name, source_is_tag)?
+        } else if let Some(tag) = destination_branch.strip_prefix(LOCAL_TAG_REF_PREFIX) {
+            let tag_name = validated_tag_name(tag)?;
+            (format!("{LOCAL_TAG_REF_PREFIX}{tag_name}"), tag_name, true)
+        } else if destination_branch.starts_with(FULL_REF_PREFIX) {
+            refuse_guarded_case_variant(destination_branch)?;
+            let full_ref = validated_push_destination_ref(destination_branch)?;
+            (full_ref.clone(), full_ref, false)
+        } else {
+            push_short_name_destination(destination_branch, source_is_tag)?
+        };
     let refspec_prefix = if target.force || target.expected_oid.is_some() {
         FORCE_REFSPEC_PREFIX
     } else {
         PLAIN_REFSPEC_PREFIX
     };
-    let destination_ref =
-        if is_tag { format!("{LOCAL_TAG_REF_PREFIX}{branch_name}") } else { branch_ref };
     let refspec =
         validated_push_refspec(&format!("{refspec_prefix}{source_ref}:{destination_ref}"))?;
     let effective_url =
@@ -1650,6 +1656,19 @@ fn push_named_branch_with_checkpoint(
         remote_oid: local_oid_text,
         warnings,
     })
+}
+
+fn push_short_name_destination(
+    name: &str,
+    source_is_tag: bool,
+) -> Result<(String, String, bool), Error> {
+    let branch_name = validated_branch_name(name)?;
+    let destination_ref = if source_is_tag {
+        format!("{LOCAL_TAG_REF_PREFIX}{branch_name}")
+    } else {
+        format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}")
+    };
+    Ok((destination_ref, branch_name, source_is_tag))
 }
 
 pub(crate) struct DetachedPush<'a> {
@@ -2323,6 +2342,40 @@ pub(crate) fn validated_branch_name(name: &str) -> Result<String, Error> {
     }
     if !Branch::name_is_valid(name).map_err(|err| git_err(OP_BRANCH_NAME_IS_VALID, err))? {
         return Err(Error::Validation { reason: INVALID_BRANCH_NAME.to_string() });
+    }
+    Ok(name.to_string())
+}
+
+fn validated_tag_name(name: &str) -> Result<String, Error> {
+    if name.is_empty()
+        || name.len() > MAX_BRANCH_NAME_LENGTH
+        || name.as_bytes().contains(&0)
+        || name.chars().any(char::is_control)
+        || !git2::Tag::is_valid_name(name)
+    {
+        return Err(Error::Validation { reason: INVALID_PUSH_TAG_NAME.to_string() });
+    }
+    Ok(name.to_string())
+}
+
+fn refuse_guarded_case_variant(name: &str) -> Result<(), Error> {
+    if [LOCAL_BRANCH_REF_PREFIX, LOCAL_TAG_REF_PREFIX]
+        .iter()
+        .any(|prefix| strip_prefix_ignore_case(name, prefix).is_some())
+    {
+        return Err(Error::Validation { reason: INVALID_PUSH_DESTINATION_REF.to_string() });
+    }
+    Ok(())
+}
+
+fn validated_push_destination_ref(name: &str) -> Result<String, Error> {
+    if name.is_empty()
+        || name.len() > MAX_PUSH_DESTINATION_REF_LENGTH
+        || name.as_bytes().contains(&0)
+        || name.chars().any(char::is_control)
+        || !git2::Reference::is_valid_name(name)
+    {
+        return Err(Error::Validation { reason: INVALID_PUSH_DESTINATION_REF.to_string() });
     }
     Ok(name.to_string())
 }

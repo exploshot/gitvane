@@ -141,7 +141,7 @@ fn model_form_adds_each_service_and_keeps_the_key_out_of_debug_text() {
     assert!(key.secret().is_ok());
     assert!(!format!("{form:?}{:?}", form.submit()).contains(FORM_KEY));
 
-    form.cycle_lane();
+    form.pick_lane(ModelLane::OpenRouter);
     form.set_text(ModelField::Key, FORM_KEY.to_owned());
     assert!(matches!(
         form.submit(),
@@ -149,7 +149,10 @@ fn model_form_adds_each_service_and_keeps_the_key_out_of_debug_text() {
             if url == OPENROUTER_SERVICE_URL && model == OPENROUTER_DEFAULT_MODEL
     ));
 
-    form.cycle_lane();
+    form.pick_lane(ModelLane::OpenRouter);
+    assert_eq!(form.text(ModelField::Key), FORM_KEY);
+
+    form.pick_lane(ModelLane::Compatible);
     form.set_text(ModelField::Key, FORM_KEY.to_owned());
     form.set_text(ModelField::Model, "coder".to_owned());
     for refused in ["http://models.example.com", "https://localhost/v1"] {
@@ -163,12 +166,10 @@ fn model_form_adds_each_service_and_keeps_the_key_out_of_debug_text() {
             if url == FORM_ENDPOINT
     ));
 
-    form.cycle_lane();
+    form.pick_lane(ModelLane::Claude);
     assert_eq!(form.lane(), ModelLane::Claude);
     form.open_add(true);
-    for _ in 0..3 {
-        form.cycle_lane();
-    }
+    form.pick_lane(ModelLane::OpenAi);
     assert_eq!(form.lane(), ModelLane::OpenAi);
 }
 

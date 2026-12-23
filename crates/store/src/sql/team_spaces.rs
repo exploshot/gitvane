@@ -508,8 +508,7 @@ pub fn rewind_space_cursor(
 
 pub fn remove_space(store: &SqlStore, space: &SpaceKey) -> Result<()> {
     let key = space_key(space);
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    store.durable().update(|snapshot, writes| {
         if let Some(record) = snapshot.get(&TEAM_SPACES, &key)? {
             writes.delete_if(&TEAM_SPACES, &key, record.version)?;
         }
@@ -521,7 +520,7 @@ pub fn remove_space(store: &SqlStore, space: &SpaceKey) -> Result<()> {
                 writes.put_if(&TEAM_SPACE_LINKS, &repository, held.version, &ended)?;
             }
         }
-        Ok((writes, ()))
+        Ok(())
     })
 }
 
@@ -545,8 +544,7 @@ pub fn register_linked_document(
 ) -> Result<()> {
     identifier(repository)?;
     let repository = RecordKey::new().text(repository);
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    store.durable().update(|snapshot, writes| {
         let link = snapshot
             .get(&TEAM_SPACE_LINKS, &repository)?
             .and_then(|held| held.value.active())
@@ -558,7 +556,7 @@ pub fn register_linked_document(
                 writes.put(&TEAM_SPACE_DOCUMENTS, &key, document)?;
             }
         }
-        Ok((writes, ()))
+        Ok(())
     })
 }
 
@@ -602,15 +600,14 @@ pub fn get_space_link(store: &SqlStore, repository: &str) -> Result<Option<Store
 pub fn unlink_space_repository(store: &SqlStore, repository: &str) -> Result<bool> {
     identifier(repository)?;
     let key = RecordKey::new().text(repository);
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    store.durable().update(|snapshot, writes| {
         let held = snapshot.get(&TEAM_SPACE_LINKS, &key)?.filter(|held| held.value.is_active());
         let removed = held.is_some();
         if let Some(held) = held {
             let ended = LinkRecord { state: LinkState::Ended, ..held.value };
             writes.put_if(&TEAM_SPACE_LINKS, &key, held.version, &ended)?;
         }
-        Ok((writes, removed))
+        Ok(removed)
     })
 }
 
@@ -632,8 +629,7 @@ pub fn git_publishing_refusal(
 pub fn allow_git_publishing(store: &SqlStore, repository: &str) -> Result<()> {
     identifier(repository)?;
     let key = RecordKey::new().text(repository);
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    store.durable().update(|snapshot, writes| {
         if let Some(held) = snapshot.get(&TEAM_SPACE_LINKS, &key)? {
             if held.value.is_active() {
                 return Err(Error::RelaySpace { reason: RelaySpaceError::LinkedToSpace });
@@ -641,7 +637,7 @@ pub fn allow_git_publishing(store: &SqlStore, repository: &str) -> Result<()> {
             let allowed = LinkRecord { state: LinkState::GitPublishingAllowed, ..held.value };
             writes.put_if(&TEAM_SPACE_LINKS, &key, held.version, &allowed)?;
         }
-        Ok((writes, ()))
+        Ok(())
     })
 }
 
@@ -664,15 +660,14 @@ fn share_programmes(
 ) -> Result<()> {
     let state =
         if shared { LinkState::ActiveWithProgrammes } else { LinkState::ActiveProgrammesDeclined };
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    store.durable().update(|snapshot, writes| {
         for (repository, held) in snapshot.scan_prefix(&TEAM_SPACE_LINKS, &RecordKey::new())? {
             if concerns(&repository, &held.value) {
                 let answered = LinkRecord { state, ..held.value };
                 writes.put_if(&TEAM_SPACE_LINKS, &repository, held.version, &answered)?;
             }
         }
-        Ok((writes, ()))
+        Ok(())
     })
 }
 

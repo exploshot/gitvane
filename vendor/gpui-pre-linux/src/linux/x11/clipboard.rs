@@ -76,6 +76,7 @@ x11rb::atom_manager! {
         // See: https://tronche.com/gui/x/icccm/sec-2.html#s-2.6.2
         TEXT,
         TEXT_MIME_UNKNOWN: b"text/plain",
+        X_KDE_PASSWORD_HINT: b"x-kde-passwordManagerHint",
 
         // HTML: b"text/html",
         // URI_LIST: b"text/uri-list",
@@ -103,6 +104,8 @@ thread_local! {
 // `SelectionNotify`. Multiple seconds long.
 const LONG_TIMEOUT_DUR: Duration = Duration::from_millis(4000);
 const SHORT_TIMEOUT_DUR: Duration = Duration::from_millis(10);
+
+const CONCEALED_HINT_VALUE: &[u8] = b"secret";
 
 #[derive(Debug, PartialEq, Eq)]
 enum ManagerHandoverState {
@@ -984,13 +987,20 @@ impl Clipboard {
     pub(crate) fn set_text(
         &self,
         message: Cow<'_, str>,
+        concealed: bool,
         selection: ClipboardKind,
         wait: WaitConfig,
     ) -> Result<()> {
-        let data = vec![ClipboardData {
+        let mut data = vec![ClipboardData {
             bytes: message.into_owned().into_bytes(),
             format: self.inner.atoms.UTF8_STRING,
         }];
+        if concealed {
+            data.push(ClipboardData {
+                bytes: CONCEALED_HINT_VALUE.to_vec(),
+                format: self.inner.atoms.X_KDE_PASSWORD_HINT,
+            });
+        }
         self.inner.write(data, selection, wait)
     }
 

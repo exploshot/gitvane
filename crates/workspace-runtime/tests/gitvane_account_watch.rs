@@ -303,6 +303,21 @@ async fn connects_delivers_hints_and_two_callers_share_one_process_session() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_spaces_event_is_forwarded_as_its_own_hint() {
+    let _serial = SERIAL.lock().await;
+    let mut fixture = Fixture::new();
+    let mut hints = fixture.start().await.unwrap();
+    assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
+    let (events, closed) = accept(fixture.attempt().await);
+    events.send(Ok(Some(AccountEvent::Watch(RelayWatchEvent::Watching)))).unwrap();
+    assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
+    events.send(Ok(Some(AccountEvent::Watch(RelayWatchEvent::Spaces)))).unwrap();
+    assert_eq!(next(&mut hints).await, WatchHint::Spaces);
+    stop(&fixture.service).await;
+    wait_closed(closed).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn normal_ends_reconnect_with_growing_capped_jitter_and_refresh_every_time() {
     let _serial = SERIAL.lock().await;
     let mut fixture = Fixture::new();

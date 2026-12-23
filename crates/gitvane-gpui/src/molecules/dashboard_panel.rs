@@ -55,7 +55,7 @@ pub fn panel_title(title: &'static str, extras: Vec<AnyElement>) -> AnyElement {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(SharedString::from(title)),
         )
-        .child(div().ml_auto().flex_none().flex().items_center().gap_2().children(extras))
+        .child(layout::inline(layout::NORMAL).ml_auto().flex_none().children(extras))
         .into_any_element()
 }
 
@@ -92,12 +92,10 @@ pub fn dashboard_row(stacked: bool, items: Vec<(f32, AnyElement)>) -> Div {
     let filled: f32 = items.iter().map(|(span, _)| span).sum();
     let rest = theme::INSIGHTS_SPAN_FULL - filled;
     let filler = (!stacked && rest > 0.0).then(|| (rest, div().into_any_element()));
-    div().w_full().flex().gap(px(theme::SPACE_12_PX)).when(stacked, |row| row.flex_col()).children(
+    layout::row(px(theme::SPACE_12_PX)).w_full().when(stacked, |row| row.flex_col()).children(
         items.into_iter().chain(filler).map(|(span, item)| {
-            div()
+            gpui_base::v_flex()
                 .min_w_0()
-                .flex()
-                .flex_col()
                 .when(stacked, |cell| cell.w_full())
                 .when(!stacked, |cell| {
                     cell.flex_basis(px((span - 1.0) * theme::SPACE_12_PX)).flex_grow(span)

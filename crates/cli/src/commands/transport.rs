@@ -23,10 +23,13 @@ const PUSH_DELETE_COMMAND: &str = "push.delete";
 const SET_UPSTREAM_COMMAND: &str = "push.set_upstream";
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const REMOTE_TRACKING_PREFIX: &str = "refs/remotes/";
+const FULL_REF_PREFIX: &str = "refs/";
 const FETCH_REFSPEC_REQUIRED: &str = "remote has no configured fetch refspec";
 const PULL_POLICY_REQUIRED: &str = "pull requires --policy, pull.rebase=true, or pull.ff=only";
 const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
 const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
+const SET_UPSTREAM_NON_BRANCH_DESTINATION: &str =
+    "--set-upstream requires a branch destination, not a full ref";
 const PUSH_BRANCH_REQUIRED: &str = "push to a remote requires a branch";
 const NO_PUSH_REMOTES: &str = "repository has no remote to push to";
 const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
@@ -193,6 +196,15 @@ pub async fn push(
         }
         (Some(remote_name), Some(branch)) => {
             let (source_branch, destination_branch) = split_push_refspec(branch)?;
+            if set_upstream
+                && destination_branch.starts_with(FULL_REF_PREFIX)
+                && !destination_branch.starts_with(LOCAL_BRANCH_PREFIX)
+            {
+                return Err(Error::Validation {
+                    reason: SET_UPSTREAM_NON_BRANCH_DESTINATION.to_owned(),
+                }
+                .into());
+            }
             let request = PushRefspecRequest {
                 remote_name,
                 source_branch,

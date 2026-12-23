@@ -444,6 +444,10 @@ pub fn minimap_frame(canvas: Point2) -> Rect {
     )
 }
 
+pub fn minimap_shown(viewport: &Viewport, scene: &Scene) -> bool {
+    scene.bounds.is_some_and(|content| !viewport.shows_all(content))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Drag {
     start: Point2,

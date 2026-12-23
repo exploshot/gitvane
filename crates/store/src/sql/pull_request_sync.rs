@@ -240,7 +240,7 @@ pub(crate) fn begin(
     if started_at < 0 {
         return Err(Error::Validation { reason: format!("{NEGATIVE_TIMESTAMP}: {started_at}") });
     }
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         verify_ownership(snapshot, scope)?;
         let existing = find_stored_state(snapshot, &scope.provider_repository_id)?;
         let (generation, next_cursor, last_page_at, last_complete_at) = match existing.as_ref() {
@@ -277,13 +277,12 @@ pub(crate) fn begin(
             last_complete_at,
             failure: None,
         };
-        let mut writes = WriteSet::new();
         stage_state(
-            &mut writes,
+            writes,
             &state,
             full_refresh || existing.is_some_and(|row| row.fact_refresh_pending),
         )?;
-        Ok((writes, state))
+        Ok(state)
     })
 }
 
@@ -409,13 +408,12 @@ pub(crate) fn ingest_page(
     page: &PullRequestPage,
 ) -> Result<PullRequestPageOutcome> {
     page.validated()?;
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    engine.update(|snapshot, writes| {
         let mut revisions = StagedPullRequests::new();
-        let staged = stage_page(snapshot, &mut writes, &mut revisions, page)?;
-        let state = stage_page_completion(snapshot, &mut writes, &mut revisions, page)?;
-        stage_review_effects(snapshot, &mut writes, &staged.effects, page.observed_at)?;
-        let outcome = PullRequestPageOutcome {
+        let staged = stage_page(snapshot, writes, &mut revisions, page)?;
+        let state = stage_page_completion(snapshot, writes, &mut revisions, page)?;
+        stage_review_effects(snapshot, writes, &staged.effects, page.observed_at)?;
+        Ok(PullRequestPageOutcome {
             inserted: staged.inserted,
             updated: staged.updated,
             reconciliation: HeadReconciliation {
@@ -425,8 +423,7 @@ pub(crate) fn ingest_page(
             },
             reviewer_replacement: staged.reviewer_replacement,
             state,
-        };
-        Ok((writes, outcome))
+        })
     })
 }
 
@@ -451,7 +448,7 @@ pub(crate) fn fail(
             reason: format!("{NEGATIVE_REVISION}: {expected_revision}"),
         });
     }
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let current = fenced_state(snapshot, scope, generation, expected_revision)?;
         let state = PullRequestSyncState {
             status: PullRequestSyncStatus::Failed,
@@ -459,9 +456,8 @@ pub(crate) fn fail(
             failure: Some(failure.clone()),
             ..current.record
         };
-        let mut writes = WriteSet::new();
-        stage_state(&mut writes, &state, current.fact_refresh_pending && state.revision > 0)?;
-        Ok((writes, state))
+        stage_state(writes, &state, current.fact_refresh_pending && state.revision > 0)?;
+        Ok(state)
     })
 }
 
@@ -482,7 +478,7 @@ pub(crate) fn stage_revision_advance(
     Ok(())
 }
 
-pub(crate) fn find_state(
+pub fn find_state(
     snapshot: &Snapshot,
     scope: &PullRequestSyncScope,
 ) -> Result<Option<PullRequestSyncState>> {

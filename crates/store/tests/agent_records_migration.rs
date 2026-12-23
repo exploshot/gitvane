@@ -1,4 +1,4 @@
-use crate::raw_records::{RAW_RECORDS, legacy_engine};
+use crate::legacy_records::{RAW_RECORDS, legacy_engine};
 use crate::sql_support::scratch;
 use redb::{Database, ReadableDatabase};
 use shared_types::RepositorySettings;

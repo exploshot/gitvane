@@ -15,7 +15,7 @@ fn stored(format: u8) -> Vec<u8> {
 }
 
 fn prefix_population(path: &std::path::Path, prefix: &[u8]) -> usize {
-    crate::raw_records::records_with_prefix(path, prefix).len()
+    crate::legacy_records::records_with_prefix(path, prefix).len()
 }
 
 fn raw_value(path: &std::path::Path, key: &[u8]) -> Option<Vec<u8>> {

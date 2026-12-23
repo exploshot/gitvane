@@ -115,7 +115,7 @@ struct FileDiffView: View {
     private func content(_ file: CompanionFileDiff, layout: DiffLayout, visible: CGFloat) -> some View {
         let comments = layout.comments
         ForEach(Array(comments.ofFile.enumerated()), id: \.offset) { _, shown in
-            DiffCommentBlock(shown: shown, width: visible)
+            DiffCommentBlock(host: host, review: model.reference.review, shown: shown, width: visible)
         }
         if let note = note(of: file) {
             Text(note)
@@ -127,7 +127,7 @@ struct FileDiffView: View {
         ForEach(Array(file.lines.enumerated()), id: \.offset) { index, line in
             DiffRow(line: line, digits: layout.digits, characterWidth: characterWidth, wraps: wraps)
             ForEach(Array((comments.atRow[index] ?? []).enumerated()), id: \.offset) { _, shown in
-                DiffCommentBlock(shown: shown, width: visible)
+                DiffCommentBlock(host: host, review: model.reference.review, shown: shown, width: visible)
             }
         }
         if file.next != nil {
@@ -153,7 +153,7 @@ struct FileDiffView: View {
                 .padding(Spacing.page)
                 .frame(width: visible, alignment: .leading)
             ForEach(Array(comments.elsewhere.enumerated()), id: \.offset) { _, shown in
-                DiffCommentBlock(shown: shown, width: visible)
+                DiffCommentBlock(host: host, review: model.reference.review, shown: shown, width: visible)
             }
         }
     }
@@ -192,11 +192,13 @@ struct LineCounts: View {
 }
 
 private struct DiffCommentBlock: View {
+    let host: HostModel
+    let review: ReviewReference
     let shown: CompanionFileComment
     let width: CGFloat
 
     var body: some View {
-        CommentRow(comment: shown.comment)
+        CommentRow(host: host, review: review, comment: shown.comment)
             .padding(.horizontal, Spacing.large)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Palette.surface, in: .rect(cornerRadius: Spacing.medium))

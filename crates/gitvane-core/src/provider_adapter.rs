@@ -219,6 +219,13 @@ impl Adapter {
             body: &str,
             draft: bool,
         ) -> Result<domain::WriteOutcome<domain::ChangeRequest>, Error> => create_change_request;
+
+        async fn pull_request_action(
+            repository: &identity::RepositoryIdentity,
+            number: u64,
+            expected_head: &str,
+            action: &ProviderPullRequestAction,
+        ) -> Result<domain::WriteOutcome<()>, Error> => pull_request_action;
     }
 
     forward_async_adapter_methods_via_forgejo_rest! {
@@ -1342,17 +1349,7 @@ pub async fn pull_request_action(
         return Err(invalid(READ_ONLY_OAUTH));
     }
     let repository = repository_identity(adapter.scope(), repository)?;
-    let outcome = match adapter {
-        Adapter::GitHub(adapter) => {
-            adapter.pull_request_action(&repository, number, expected_head, action).await?
-        }
-        Adapter::GitLab(adapter) => {
-            adapter.pull_request_action(&repository, number, expected_head, action).await?
-        }
-        Adapter::Forgejo(adapter) => {
-            adapter.pull_request_action(&repository, number, expected_head, action).await?
-        }
-    };
+    let outcome = adapter.pull_request_action(&repository, number, expected_head, action).await?;
     Ok(action_receipt(outcome, action_confirmed_detail(action)))
 }
 

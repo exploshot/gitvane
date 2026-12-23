@@ -1327,6 +1327,22 @@ fn review_tab_ambiguous_link(remote_id: &str) -> Error {
     }
 }
 
+fn review_tab_stale_link_changed() -> Error {
+    Error::Store {
+        operation: REVIEW_TAB_RESOLUTION_OPERATION,
+        table: store::REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
+        detail: REVIEW_TAB_STALE_LINK_CHANGED.to_string(),
+    }
+}
+
+fn review_tab_repository_record_missing() -> Error {
+    Error::Store {
+        operation: REVIEW_TAB_RESOLUTION_OPERATION,
+        table: store::REPOSITORY_TABLE.to_string(),
+        detail: REVIEW_TAB_DANGLING_LINK.to_string(),
+    }
+}
+
 pub async fn resolve_review_tab_repository_impl(
     store: &store::SqlStore,
     identity: &crate::review_drafts::ConnectedAccountIdentity,
@@ -1384,11 +1400,7 @@ pub async fn resolve_review_tab_repository_impl(
                 )
                 .await?;
             if current.as_ref() != Some(&link) {
-                return Err(Error::Store {
-                    operation: REVIEW_TAB_RESOLUTION_OPERATION,
-                    table: store::REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
-                    detail: REVIEW_TAB_STALE_LINK_CHANGED.to_string(),
-                });
+                return Err(review_tab_stale_link_changed());
             }
             let (valid, missing_grant) = review_tab_link_validity(
                 store,
@@ -1414,11 +1426,7 @@ pub async fn resolve_review_tab_repository_impl(
                     )
                     .await?;
                 if removed == 0 {
-                    return Err(Error::Store {
-                        operation: REVIEW_TAB_RESOLUTION_OPERATION,
-                        table: store::REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
-                        detail: REVIEW_TAB_STALE_LINK_CHANGED.to_string(),
-                    });
+                    return Err(review_tab_stale_link_changed());
                 }
                 None
             }
@@ -1481,11 +1489,7 @@ pub async fn resolve_review_tab_repository_impl(
                         let repository = store
                             .find_repository(link.local_repository_id)
                             .await?
-                            .ok_or_else(|| Error::Store {
-                                operation: REVIEW_TAB_RESOLUTION_OPERATION,
-                                table: store::REPOSITORY_TABLE.to_string(),
-                                detail: REVIEW_TAB_DANGLING_LINK.to_string(),
-                            })?;
+                            .ok_or_else(review_tab_repository_record_missing)?;
                         return Err(Error::RepositoryNotInSession {
                             path: Some(
                                 Path::new(repository.canonical_git_dir.as_str()).to_path_buf(),
@@ -1531,11 +1535,7 @@ pub async fn resolve_review_tab_repository_impl(
                         let linked = store
                             .find_repository(link.local_repository_id.clone())
                             .await?
-                            .ok_or_else(|| Error::Store {
-                                operation: REVIEW_TAB_RESOLUTION_OPERATION,
-                                table: store::REPOSITORY_TABLE.to_string(),
-                                detail: REVIEW_TAB_DANGLING_LINK.to_string(),
-                            })?;
+                            .ok_or_else(review_tab_repository_record_missing)?;
                         if !linked.canonical_git_dir.as_str().eq_ignore_ascii_case(&git_dir) {
                             return Err(review_tab_ambiguous_link(remote_id));
                         }

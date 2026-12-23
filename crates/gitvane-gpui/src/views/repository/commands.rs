@@ -59,7 +59,7 @@ impl RepositoryView {
         });
     }
 
-    fn command_context(&self) -> Option<(Vec<RemoteEntry>, Option<String>)> {
+    pub(super) fn command_context(&self) -> Option<(Vec<RemoteEntry>, Option<String>)> {
         match &self.state {
             RepositoryState::Ready(data) => {
                 Some((data.remotes.clone(), data.current_branch().map(str::to_owned)))
@@ -186,19 +186,21 @@ impl RepositoryView {
         self.spawn_command_at(self.path.clone(), plans, save, cx);
     }
 
-    fn spawn_command_at(
+    pub(super) fn spawn_command_at(
         &mut self,
         path: PathBuf,
         plans: Vec<CommandPlan>,
         save: Option<RepositoryCommandOptions>,
         cx: &mut Context<Self>,
     ) {
+        self.commands.set_running(plans.first().map(|plan| plan.kind));
+        let branch_policy = plans.len() > 1;
         let saving =
             save.map(|options| self.runtime.set_command_options(self.path.clone(), options));
         let scheduler_job = match plans
             .iter()
             .any(|plan| plan.kind == CommandKind::Pull)
-            .then(|| named_job_for_scope(PULL_SCHEDULER_JOB, &self.path))
+            .then(|| named_job_for_scope(PULL_SCHEDULER_JOB, &path))
             .transpose()
         {
             Ok(job) => job,
@@ -241,32 +243,42 @@ impl RepositoryView {
                 return;
             }
             let mut settled = Vec::new();
-            for plan in plans {
+            for mut plan in plans {
                 let step = TransportStep {
                     runtime: &runtime,
                     path: &path,
                     pull_job,
                     scheduler_job: scheduler_job.as_ref(),
+                    branch_policy,
                 };
-                let (outcome, warning) = step.run(&plan, &jobs, &messages, cx).await;
-                let stop = outcome.is_err() && plan.kind != CommandKind::Fetch;
+                let (outcome, warning) = step.run(&mut plan, &jobs, &messages, cx).await;
+                let stop = (outcome.is_err() && plan.kind != CommandKind::Fetch)
+                    || matches!(&outcome, Ok(TransportResult::Pull(pull)) if !matches!(pull.status,
+                        PullStatus::UpToDate | PullStatus::FastForwarded | PullStatus::Merged | PullStatus::Rebased))
+                    || (plan.kind == CommandKind::Pull
+                        && outcome.as_ref().is_ok_and(|result| plan.report(result.clone()).is_err()));
                 settled.push((plan, outcome, warning));
                 if stop {
                     break;
                 }
             }
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.finish_commands(settled, cx));
+                view.update(cx, |view, cx| view.finish_commands(&path, settled, cx));
             }
         })
         .detach();
     }
 
-    fn finish_commands(&mut self, settled: Vec<SettledCommand>, cx: &mut Context<Self>) {
+    fn finish_commands(
+        &mut self,
+        path: &Path,
+        settled: Vec<SettledCommand>,
+        cx: &mut Context<Self>,
+    ) {
         self.commands.finish();
         let mut reload = false;
         for (plan, outcome, credential_warning) in settled {
-            reload |= self.finish_command(&plan, outcome, credential_warning, cx);
+            reload |= self.finish_command(path, &plan, outcome, credential_warning, cx);
         }
         if reload {
             self.reload(cx);
@@ -276,6 +288,7 @@ impl RepositoryView {
 
     fn finish_command(
         &mut self,
+        path: &Path,
         plan: &CommandPlan,
         outcome: Result<TransportResult>,
         credential_warning: Option<String>,
@@ -303,6 +316,12 @@ impl RepositoryView {
                 true
             }
             Err(error) => {
+                if plan.kind == CommandKind::Push
+                    && matches!(error.code(), "push_non_fast_forward" | "push_overwrite_refused")
+                {
+                    self.explain_rejected_push(path.to_path_buf(), plan.clone(), cx);
+                    return false;
+                }
                 let remote = plan.remote().filter(|_| plan.kind == CommandKind::Fetch);
                 self.report_command_failure(plan.kind.failure(&error), remote, &error, cx);
                 false
@@ -335,12 +354,13 @@ struct TransportStep<'a> {
     path: &'a Path,
     pull_job: Option<u64>,
     scheduler_job: Option<&'a JobId>,
+    branch_policy: bool,
 }
 
 impl TransportStep<'_> {
     async fn run(
         &self,
-        plan: &CommandPlan,
+        plan: &mut CommandPlan,
         jobs: &Entity<BackgroundJobs>,
         messages: &Entity<MessageCentre>,
         cx: &mut AsyncApp,
@@ -350,9 +370,20 @@ impl TransportStep<'_> {
             None => jobs.update(cx, |jobs, cx| jobs.start(plan.kind.job(), cx)),
         };
         let scheduler_job = self.scheduler_job.filter(|_| plan.kind == CommandKind::Pull).cloned();
-        let settlement =
-            self.runtime.transport(self.path.to_path_buf(), plan.operation.clone(), scheduler_job);
-        let (outcome, warning) = match settlement.await {
+        let settlement = async {
+            if self.branch_policy
+                && plan.kind == CommandKind::Pull
+                && let Some(policy) =
+                    self.runtime.configured_pull_policy(self.path.to_path_buf()).await?
+            {
+                plan.set_pull_policy(policy);
+            }
+            self.runtime
+                .transport(self.path.to_path_buf(), plan.operation.clone(), scheduler_job)
+                .await
+        }
+        .await;
+        let (outcome, warning) = match settlement {
             Ok(settlement) => (settlement.result, settlement.warning),
             Err(error) => (Err(error), None),
         };

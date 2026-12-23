@@ -1605,10 +1605,17 @@ fn push_named_branch_with_checkpoint(
     }
     let rejected = bounded_push_rejections(rejections.take());
     if target.expected_oid.is_some() && (push_result.is_err() || !rejected.is_empty()) {
-        let observed =
-            advertised_branch_oid(&mut remote, &destination_ref, &session, RemoteIntent::Push)?;
-        if observed != target.expected_oid && observed != Some(local_oid) {
-            return Err(overwrite_refusal(observed));
+        match advertised_branch_oid(&mut remote, &destination_ref, &session, RemoteIntent::Push) {
+            Ok(observed) if observed != target.expected_oid && observed != Some(local_oid) => {
+                return Err(overwrite_refusal(observed));
+            }
+            Err(error) => {
+                return Err(match push_result {
+                    Err(push_error) => session.error(OP_PUSH, push_error),
+                    Ok(()) => error,
+                });
+            }
+            Ok(_) => {}
         }
     }
     if let Err(err) = push_result {

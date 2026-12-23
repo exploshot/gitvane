@@ -342,6 +342,29 @@ pub struct CommandPlan {
 }
 
 impl CommandPlan {
+    pub fn set_pull_policy(&mut self, policy: PullPolicy) {
+        if let TransportOperation::Pull { request } = &mut self.operation {
+            request.policy = policy;
+            self.policy = Some(policy);
+        }
+    }
+
+    pub fn overwrite(&self, report: &shared_types::RejectedPush, protected: bool) -> Option<Self> {
+        if protected
+            || report.is_default_branch != Some(false)
+            || !matches!(report.comparison, shared_types::RemoteCommitLoss::Known { .. })
+        {
+            return None;
+        }
+        let oid = report.remote_oid.as_ref().filter(|oid| valid_oid(oid))?;
+        let mut plan = self.clone();
+        let TransportOperation::PushRefspec { request } = &mut plan.operation else {
+            return None;
+        };
+        request.expected_remote_oid = Some(oid.clone());
+        Some(plan)
+    }
+
     pub fn branch(&self) -> Option<&str> {
         self.branch.as_deref()
     }
@@ -522,6 +545,10 @@ impl CommandsModel {
 
     pub fn clear_pull_outcome(&mut self) {
         self.pull_outcome = None;
+    }
+
+    pub fn set_running(&mut self, kind: Option<CommandKind>) {
+        self.running = kind;
     }
 
     pub fn set_pull_job(&mut self, job: Option<u64>) {

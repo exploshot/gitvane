@@ -35,8 +35,7 @@ pub const POLICY_FAST_FORWARD_ONLY_HINT: &str =
     "Refuse to pull unless the branch can fast-forward.";
 pub const POLICY_MERGE_HINT: &str = "Merge the upstream into your branch, creating a merge commit.";
 pub const PULL_HINT: &str = "Fetch and integrate the current branch's configured upstream.";
-pub const PUSH_HINT: &str =
-    "Push the current local branch to the same branch name on this remote. Force push is disabled.";
+pub const PUSH_HINT: &str = "Push the current local branch to the same branch name on this remote.";
 pub const PULL_UP_TO_DATE: &str = "Already up to date";
 pub const PULL_PAUSED: &str = "Pull paused for conflict resolution";
 pub const PULL_CANCELLED: &str = "Pull cancelled";
@@ -151,3 +150,38 @@ pub const BRANCH_DETACHED: &str = "detached";
 pub const BRANCHES_LABEL: &str = "Branches";
 pub const NO_REMOTES: &str = "No remotes";
 pub const NO_BRANCHES: &str = "No branches";
+
+pub const REJECTED_PUSH_CLOSE: &str = "Close";
+pub const REJECTED_PUSH_TITLE: &str = "Push needs your attention";
+pub const REJECTED_PUSH_LOADING: &str = "Comparing the remote branch…";
+pub const REJECTED_PUSH_UNKNOWN: &str =
+    "The remote has commits that you do not have and could not be compared.";
+pub const REJECTED_PUSH_OWN: &str =
+    "The remote commits are only older versions of your own commits. No commits would be lost.";
+pub const REJECTED_PUSH_PULL: &str = "Pull and push again";
+pub const REJECTED_PUSH_OVERWRITE: &str = "Overwrite the remote branch";
+
+pub fn rejected_push_count(remote: &str, branch: &str, total: usize) -> String {
+    format!(
+        "{remote}/{branch} has {} that you do not have",
+        super::plural(total, "commit", "commits")
+    )
+}
+
+pub fn rejected_push_lost(total: usize) -> String {
+    if total == 0 {
+        return "No commits will be lost on the remote".to_owned();
+    }
+    if total == 1 {
+        return "this commit will be lost on the remote".to_owned();
+    }
+    format!("these {total} commits will be lost on the remote")
+}
+
+pub fn rejected_push_author(author: &str, lost: bool) -> String {
+    if lost { format!("{author} · would be lost") } else { author.to_owned() }
+}
+
+pub fn rejected_push_commit(oid: &str, subject: &str) -> String {
+    format!("{oid}  {subject}")
+}

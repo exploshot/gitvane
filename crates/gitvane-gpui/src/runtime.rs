@@ -2950,6 +2950,28 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn configured_pull_policy(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<shared_types::PullPolicy>> {
+        self.read_operation(path, ReadOperation::ConfiguredPullPolicy {}, |read| match read {
+            ReadResult::ConfiguredPullPolicy(policy) => Ok(policy),
+            _ => Err(Error::Validation { reason: crate::copy::COMMAND_OUTCOME_INVALID.to_owned() }),
+        })
+    }
+
+    pub fn rejected_push(
+        &self,
+        path: PathBuf,
+        request: shared_types::PushRefspecRequest,
+    ) -> RuntimeFuture<shared_types::RejectedPush> {
+        self.read_operation(
+            path,
+            ReadOperation::RejectedPush { request },
+            ReadResult::into_rejected_push,
+        )
+    }
+
     pub fn load_remotes(&self, path: PathBuf) -> RuntimeFuture<Vec<shared_types::RemoteEntry>> {
         self.read_operation(path, ReadOperation::Remotes {}, ReadResult::into_list_remotes)
     }

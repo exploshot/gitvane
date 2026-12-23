@@ -717,6 +717,12 @@ impl ManagementModel {
         self.subtrees = Some(listing);
     }
 
+    pub fn branch_protected(&self, branch: &str) -> bool {
+        self.hygiene.as_ref().and_then(|report| report.health.as_ref()).is_some_and(|health| {
+            health.rows.iter().any(|row| row.branch_name == branch && row.protected)
+        })
+    }
+
     pub fn set_hygiene(&mut self, report: BranchHygieneReport) {
         self.health.selected.clear();
         self.hygiene = Some(report);

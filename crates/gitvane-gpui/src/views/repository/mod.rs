@@ -1008,6 +1008,7 @@ impl RepositoryView {
         }
         self.sync_graph_worktrees();
         self.sync_operation_job(cx);
+        self.refresh_fetch_status(cx);
         if matches!(self.state, RepositoryState::Ready(_)) && !self.graph.in_flight() {
             self.finish_first_page(cx);
         }

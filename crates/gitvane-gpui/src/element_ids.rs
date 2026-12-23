@@ -116,6 +116,7 @@ pub const FOOTER_REVIEW_SELECTOR: &str = "footer-review";
 pub const FOOTER_CHANGES_SELECTOR: &str = "footer-changes";
 pub const FOOTER_UNAVAILABLE_SELECTOR: &str = "footer-unavailable";
 pub const FOOTER_BRANCH_SELECTOR: &str = "footer-branch";
+pub const FOOTER_FETCH_AGE_ID: &str = "footer-fetch-age";
 pub const FOOTER_SYNC_SELECTOR: &str = "footer-sync";
 pub const FOOTER_WARNING_ICON_SELECTOR: &str = "footer-warning-icon";
 pub const STATUS_BAR_SELECTOR: &str = "status-bar";

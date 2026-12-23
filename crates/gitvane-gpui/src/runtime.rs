@@ -15,7 +15,7 @@ use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
-use git_engine::GitEnvironmentPolicy;
+use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
 use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
 };
@@ -91,7 +91,7 @@ use gitvane_core::stack_submission_session::CredentialWarningSink;
 use gpui::SvgRenderer;
 use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::time::SystemClock;
-use providers::git_config_credentials::GitConfigCredentials;
+use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use shared_errors::{Error, JobCancellationCause, Result, RunHostUnavailableReason};
@@ -1203,7 +1203,7 @@ impl RepositoryRuntime {
         run_started_on(&self.handle, body(Arc::clone(&self.session)))
     }
 
-    fn read_operation<T: Send + 'static>(
+    pub(crate) fn read_operation<T: Send + 'static>(
         &self,
         path: PathBuf,
         operation: ReadOperation,
@@ -2881,9 +2881,15 @@ impl RepositoryRuntime {
             let uncounted = RepositoryData::uncounted_branches(&branches);
             Ok(RepositoryData {
                 trunk: Listing::from_read(trunk),
+                common_directory: if is_remote_path(&path) {
+                    None
+                } else {
+                    Some(session.granted_common(&path)?)
+                },
                 branches,
                 tags: Listing::Pending,
                 remotes,
+                fetch_status: Listing::Pending,
                 stashes: stashes.entries,
                 worktrees: Listing::Pending,
                 submodules: Listing::Pending,
@@ -3406,10 +3412,30 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move { session.provider_accounts().await })
     }
 
+    pub fn automatic_fetch(
+        &self,
+        path: PathBuf,
+        request: shared_types::FetchRequest,
+    ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
+        let credentials = Arc::new(GitConfigCredentialSource::unattended(path.clone()));
+        self.transport_with(path, TransportOperation::Fetch { request }, credentials, None)
+    }
+
     pub fn transport(
         &self,
         path: PathBuf,
         operation: TransportOperation,
+        job: Option<JobId>,
+    ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
+        let credentials = GitConfigCredentials.for_repository(&path, Arc::default());
+        self.transport_with(path, operation, credentials, job)
+    }
+
+    fn transport_with(
+        &self,
+        path: PathBuf,
+        operation: TransportOperation,
+        credentials: Arc<dyn git_engine::CredentialSource>,
         job: Option<JobId>,
     ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
         self.on_session(move |session| async move {
@@ -3418,7 +3444,7 @@ impl RepositoryRuntime {
                 .transport(
                     path,
                     operation,
-                    Arc::new(GitConfigCredentials),
+                    credentials,
                     Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
                     job,
                 )

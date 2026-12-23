@@ -371,7 +371,7 @@ pub use flow_workspace::{
     FlowDetailRow, RepositoryChoice, RunDraft, RunField, StepCard, edge_target, flow_detail_rows,
     step_cards,
 };
-pub use footer::{FooterBranch, FooterHead};
+pub use footer::{FetchHistory, FooterBranch, FooterHead};
 pub use forge_clone::{FirstRun, ForgeAction, ForgeBrowser, ForgeListing, WizardStep};
 pub use graph::{
     CommitRowView, GraphModel, GraphRow, GraphRowKey, GraphStatus, PageEffect, PageRequest,

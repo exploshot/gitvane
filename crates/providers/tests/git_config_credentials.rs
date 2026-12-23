@@ -1,10 +1,11 @@
 #![cfg(unix)]
 
 use git_engine::{
-    AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIntent,
-    RepositoryCredentials,
+    AllowedCredentialKinds, CredentialRequest, CredentialSource, FetchRequest, GitCredential,
+    GitEnvironmentPolicy, RemoteIntent, RepositoryCredentials, fetch_remote,
 };
 use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};
+use shared_errors::{AutomaticFetchRefusal, Error};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -419,4 +420,73 @@ fn ssh_url_without_user_uses_the_ssh_config_user() {
         source.credential(&ssh_request_without_user(false)),
         Ok(GitCredential::Username { username }) if username == "configured-user"
     ));
+}
+
+#[test]
+fn automatic_fetch_leaves_the_credential_store_untouched() {
+    let temp = tempfile::tempdir().unwrap();
+    isolated_environment!(temp.path());
+    let log = temp.path().join("helper-actions");
+    let script = helper_script(
+        temp.path(),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\nif [ \"$1\" = get ]; then printf 'username=fixture-user\\npassword={SECRET}\\n'; fi\n",
+            log.display()
+        ),
+    );
+    let global = temp.path().join("global.gitconfig");
+    std::fs::write(&global, format!("[credential]\n\thelper = !{}\n", script.display())).unwrap();
+    unsafe { std::env::set_var("GIT_CONFIG_GLOBAL", &global) };
+    let repository_path = temp.path().join("repository");
+    git2::Repository::init(&repository_path).unwrap();
+
+    let accepted = GitConfigCredentialSource::unattended(repository_path.clone());
+    accepted.credential(&request()).unwrap();
+    accepted.authenticated();
+    let refused = GitConfigCredentialSource::unattended(repository_path);
+    refused.credential(&request()).unwrap();
+    assert!(matches!(refused.credential(&request()), Err(Error::Authentication { .. })));
+    refused.rejected();
+
+    assert_eq!(accepted.take_warning(), None);
+    assert_eq!(refused.take_warning(), None);
+    let actions = std::fs::read_to_string(log).unwrap();
+    assert_eq!(actions.lines().collect::<Vec<_>>(), ["get", "get"]);
+}
+
+#[test]
+fn automatic_fetch_never_runs_a_repository_local_credential_helper() {
+    let temp = tempfile::tempdir().unwrap();
+    isolated_environment!(temp.path());
+    let repository_path = temp.path().join("repository");
+    let repository = git2::Repository::init(&repository_path).unwrap();
+    let marker = temp.path().join("helper-ran");
+    let script = helper_script(temp.path(), &format!("#!/bin/sh\ntouch '{}'\n", marker.display()));
+    {
+        let mut config = repository.config().unwrap();
+        config.set_str("remote.origin.url", "https://example.test/repository.git").unwrap();
+        config.set_str("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*").unwrap();
+        config.set_str("credential.helper", script.to_str().unwrap()).unwrap();
+    }
+    let source = GitConfigCredentialSource::unattended(repository_path.clone());
+    let request = FetchRequest {
+        remote_name: "origin".to_owned(),
+        refspecs: vec!["+refs/heads/*:refs/remotes/origin/*".to_owned()],
+        prune: false,
+        download_tags: false,
+    };
+    let outcome = fetch_remote(
+        repository_path.to_str().unwrap(),
+        &request,
+        &source,
+        GitEnvironmentPolicy::HonourCaller,
+    );
+    assert!(matches!(
+        outcome,
+        Err(Error::AutomaticFetchRefused {
+            reason: AutomaticFetchRefusal::UntrustedConfig,
+            ref remote_name,
+        }) if remote_name == "origin"
+    ));
+    assert!(!marker.exists());
 }

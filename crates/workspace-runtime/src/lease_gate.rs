@@ -245,6 +245,18 @@ impl MutationGuard for Guard {
     }
 }
 impl MutationAdmission for LeaseMutationAdmission {
+    fn try_acquire(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.acquire_repository(
+            admission,
+            RepositoryReservation::Exclusive,
+            MutationLeaseScope::Repository,
+            Duration::ZERO,
+        )
+    }
+
     fn acquire_for_operation(
         &self,
         admission: Arc<RepositoryAdmission>,
@@ -268,7 +280,7 @@ impl MutationAdmission for LeaseMutationAdmission {
                 (None, MutationLeaseScope::Repository) => None,
             };
             return self
-                .acquire_repository(Arc::clone(&admission), reservation, scope)
+                .acquire_repository(Arc::clone(&admission), reservation, scope, MUTATION_LEASE_WAIT)
                 .map_err(|error| sibling_occupant_as_repository_busy(error, own));
         };
         self.scope.validate_repository_admission(&admission)?;
@@ -309,6 +321,7 @@ impl MutationAdmission for LeaseMutationAdmission {
             Arc::clone(&admission),
             RepositoryReservation::Cleanup(admission.canonical()),
             MutationLeaseScope::Worktree,
+            MUTATION_LEASE_WAIT,
         )
     }
 
@@ -320,6 +333,7 @@ impl MutationAdmission for LeaseMutationAdmission {
             admission,
             RepositoryReservation::Shared,
             MutationLeaseScope::Repository,
+            MUTATION_LEASE_WAIT,
         )
     }
 }
@@ -469,8 +483,6 @@ pub fn missing_worktree_identity(path: &Path) -> Result<PathBuf, Error> {
 }
 
 impl LeaseMutationAdmission {
-    // ref-only branches are busy under a foreign lease;
-    // branches with their own worktree proceed
     fn acquire_ref_only_cleanup(
         &self,
         admission: Arc<RepositoryAdmission>,
@@ -480,6 +492,7 @@ impl LeaseMutationAdmission {
             admission,
             RepositoryReservation::Shared,
             MutationLeaseScope::Repository,
+            MUTATION_LEASE_WAIT,
         )
         .map_err(|error| sibling_occupant_as_repository_busy(error, own_worktree))
     }
@@ -642,6 +655,7 @@ impl LeaseMutationAdmission {
         admission: Arc<RepositoryAdmission>,
         reservation_mode: RepositoryReservation<'_>,
         lease_scope: MutationLeaseScope,
+        wait: Duration,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         self.scope.validate_repository_admission(&admission)?;
         let worktree = self.admit_worktree(Arc::clone(&admission))?;
@@ -650,6 +664,7 @@ impl LeaseMutationAdmission {
             .reserve_repository_with(&worktree, reservation_mode)
             .map_err(lease_error(&admission))?;
         let inherited = match &self.handoff {
+            _ if wait.is_zero() => None,
             Some(handoff) => {
                 Some((handoff.descriptor(), handoff.fence(), handoff.common().to_path_buf()))
             }
@@ -688,10 +703,7 @@ impl LeaseMutationAdmission {
                     };
                     match attempt {
                         Ok(permit) => break permit,
-                        Err(error)
-                            if retry_runtime_lease(&error)
-                                && started.elapsed() < MUTATION_LEASE_WAIT =>
-                        {
+                        Err(error) if retry_runtime_lease(&error) && started.elapsed() < wait => {
                             std::thread::sleep(MUTATION_LEASE_RETRY);
                         }
                         Err(error) => return Err(map_lease_error(&admission, error)),
@@ -708,7 +720,6 @@ impl LeaseMutationAdmission {
         }))
     }
 }
-// A lease on a sibling worktree is repository-level busy
 fn sibling_occupant_as_repository_busy(error: Error, own: Option<&Path>) -> Error {
     match error {
         Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id }

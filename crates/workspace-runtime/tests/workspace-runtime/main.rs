@@ -22,6 +22,8 @@ mod agent_runs;
 mod agent_tooling;
 #[path = "../app_data_run_directory.rs"]
 mod app_data_run_directory;
+#[path = "../automatic_fetch.rs"]
+mod automatic_fetch;
 #[path = "../branch_hygiene.rs"]
 mod branch_hygiene;
 #[path = "../branch_integration_protocol.rs"]

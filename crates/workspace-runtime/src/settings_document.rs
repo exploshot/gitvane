@@ -358,6 +358,10 @@ fn build_row(
 }
 
 impl SettingsDocument {
+    pub fn app_settings(&self) -> Result<AppSettings> {
+        serde_json::from_value(self.app.clone()).map_err(invalid)
+    }
+
     pub fn new(
         effective: &EffectiveSettings,
         repository: Option<(&Path, &RepositorySettings)>,

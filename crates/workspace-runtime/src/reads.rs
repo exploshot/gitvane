@@ -1,6 +1,7 @@
 use shared_types::StashListing;
 use shared_types::SubtreeListing;
 use shared_types::WorktreeUnavailableReason;
+use shared_types::automatic_fetch::AutomaticFetchStatus;
 use shared_types::history_purge::{PurgeManifest, RefScope};
 use shared_types::repository_insights::{ActivityQuery, HistorySizeOutcome, RepositoryActivity};
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
@@ -177,6 +178,7 @@ pub enum ReadOperation {
         metric: GraphHeatMetric,
     },
     Remotes {},
+    AutomaticFetchStatus {},
     ResolveRepositoryProviderLink {},
     RemoteShow {
         name: String,
@@ -499,6 +501,7 @@ pub enum ReadResult {
     GraphDateSelection(GraphDateSelection),
     GraphHeatRange(GraphHeatRange),
     Remotes(Vec<RemoteEntry>),
+    AutomaticFetchStatus(AutomaticFetchStatus),
     ResolveRepositoryProviderLink(Vec<RemoteEntry>),
     RemoteShow(git_engine::RemoteShowOutcome),
     ConfiguredFetchRefspecs(Vec<String>),
@@ -616,6 +619,7 @@ impl ReadOperation {
             Self::GraphDateSelection { .. } => "get_graph_date_selection",
             Self::GraphHeatRange { .. } => "get_graph_heat_range",
             Self::Remotes { .. } => "list_remotes",
+            Self::AutomaticFetchStatus {} => "automatic_fetch_status",
             Self::ResolveRepositoryProviderLink { .. } => "resolve_repository_provider_link",
             Self::RemoteShow { .. } => "show_remote",
             Self::ConfiguredFetchRefspecs { .. } => "configured_fetch_refspecs",
@@ -732,9 +736,9 @@ impl ReadOperation {
             | Self::GraphDateSelection { .. }
             | Self::GraphHeatRange { .. } => GitOperationKind::IndexedRead,
             Self::FirstWindowPreview { .. } => GitOperationKind::Read,
-            Self::Remotes { .. } | Self::ResolveRepositoryProviderLink { .. } => {
-                GitOperationKind::Read
-            }
+            Self::Remotes { .. }
+            | Self::AutomaticFetchStatus {}
+            | Self::ResolveRepositoryProviderLink { .. } => GitOperationKind::Read,
             Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
             Self::ConfiguredFetchRefspecs { .. }
             | Self::ConfiguredPullPolicy {}
@@ -854,6 +858,7 @@ impl ReadResult {
         into_graph_date_selection => GraphDateSelection: GraphDateSelection,
         into_graph_heat_range => GraphHeatRange: GraphHeatRange,
         into_list_remotes => Remotes: Vec<RemoteEntry>,
+        into_automatic_fetch_status => AutomaticFetchStatus: AutomaticFetchStatus,
         into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
@@ -979,6 +984,7 @@ impl ReadResult {
                 | (Self::GraphDateSelection(_), ReadOperation::GraphDateSelection { .. })
                 | (Self::GraphHeatRange(_), ReadOperation::GraphHeatRange { .. })
                 | (Self::Remotes(_), ReadOperation::Remotes {})
+                | (Self::AutomaticFetchStatus(_), ReadOperation::AutomaticFetchStatus {})
                 | (
                     Self::ResolveRepositoryProviderLink(_),
                     ReadOperation::ResolveRepositoryProviderLink {},
@@ -1657,6 +1663,10 @@ fn dispatch_read(
             validated(ReadResult::GraphHeatRange(range), &request)
         }
         ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
+        ReadOperation::AutomaticFetchStatus {} => {
+            git_engine::automatic_fetch_status(path, environment)
+                .map(ReadResult::AutomaticFetchStatus)
+        }
         ReadOperation::ResolveRepositoryProviderLink {} => {
             git_engine::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
         }

@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use git_engine::RepositoryCredentials;
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
@@ -34,7 +35,7 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
             .transport(
                 self.path.clone(),
                 TransportOperation::Fetch { request },
-                Arc::new(GitConfigCredentials),
+                GitConfigCredentials.for_repository(&self.path, Arc::default()),
                 Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
                 None,
             )

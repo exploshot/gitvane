@@ -32,6 +32,18 @@ enum HostText {
         return (String(shown), max(0, text.unicodeScalars.count - passageLimit))
     }
 
+    static func revealed(_ text: String) -> String {
+        var shown = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if isHidden(scalar) {
+                shown.append(contentsOf: "\\u{\(String(scalar.value, radix: 16))}".unicodeScalars)
+            } else {
+                shown.append(scalar)
+            }
+        }
+        return String(shown)
+    }
+
     static func output(_ text: Substring) -> String {
         bounded(withoutTerminalCodes(text), limit: lineLimit) { $0 == "\t" }
     }

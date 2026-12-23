@@ -36,7 +36,27 @@ fn only_addresses_of_use_are_sent_and_the_most_useful_come_first() {
         "100.128.0.1:1",
     ]);
     assert_eq!(bounded_host_addresses(found.clone()), ordered);
-    assert_eq!(pairing_addresses(found), ordered[..MAX_PAIRING_ADDRESSES]);
+    let code = addresses(&[
+        "100.101.102.103:1",
+        "[fd7a:115c:a1e0::5]:1",
+        "192.0.2.117:1",
+        "203.0.113.7:1",
+    ]);
+    assert_eq!(pairing_addresses(found), code);
+
+    let crowded = addresses(&[
+        "100.64.0.1:1",
+        "100.64.0.2:1",
+        "100.64.0.3:1",
+        "100.64.0.4:1",
+        "192.168.1.2:1",
+        "[::ffff:192.168.1.2]:1",
+        "203.0.113.7:1",
+    ]);
+    let one_of_each =
+        addresses(&["100.64.0.1:1", "100.64.0.2:1", "192.168.1.2:1", "203.0.113.7:1"]);
+    assert_eq!(pairing_addresses(crowded), one_of_each);
+    assert_eq!(one_of_each.len(), MAX_PAIRING_ADDRESSES);
 
     let many = (1..=20).map(|host| SocketAddr::from(([10, 0, 0, host], 1))).collect();
     assert_eq!(bounded_host_addresses(many).len(), MAX_DEVICE_ADDRESSES);
@@ -73,4 +93,5 @@ fn a_summary_without_a_description_is_still_read() {
         "commentCount":0,"comments":[]}"#;
     let summary: CompanionReviewSummary = serde_json::from_str(older).unwrap();
     assert_eq!(summary.description, None);
+    assert!(!summary.files_loading);
 }

@@ -20,7 +20,7 @@ protocol CompanionConnection: AnyObject, Sendable {
     func pendingToolCalls() async throws -> [CompanionToolCall]
     func reviews(repository: String) async throws -> [CompanionReview]
     func reviewSummary(repository: String, number: UInt64) async throws -> CompanionReviewSummary
-    func reviewFile(repository: String, number: UInt64, head: String, path: String, from: UInt64)
+    func reviewFile(repository: String, number: UInt64, head: String, file: String, from: UInt64)
         async throws -> CompanionFileDiff
     func actions() async throws -> [CompanionActionRecord]
     func act(sequence: UInt64, action: CompanionAction) async throws

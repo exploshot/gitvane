@@ -31,6 +31,25 @@ fn bounded(text: &str, limit: usize, kept: impl Fn(char) -> bool) -> String {
         .collect()
 }
 
+pub fn revealed(text: &str, limit: usize, kept: impl Fn(char) -> bool) -> (String, bool) {
+    let mut shown = String::new();
+    let mut length = 0;
+    for character in text.chars() {
+        let hidden = !kept(character) && (character.is_control() || is_invisible_format(character));
+        let piece = if hidden { character.escape_unicode().count() } else { 1 };
+        if length + piece > limit {
+            return (shown, true);
+        }
+        length += piece;
+        if hidden {
+            shown.extend(character.escape_unicode());
+        } else {
+            shown.push(character);
+        }
+    }
+    (shown, false)
+}
+
 pub fn sanitize(value: &str) -> String {
     let mut safe = String::new();
     for character in value.chars() {

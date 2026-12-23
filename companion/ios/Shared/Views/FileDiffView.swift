@@ -3,6 +3,7 @@ import SwiftUI
 struct FileDiffView: View {
     let host: HostModel
     @State private var model: FileDiffModel
+    @Environment(\.dismiss) private var dismiss
     @AppStorage("diffWraps") private var wraps = true
     @ScaledMetric(relativeTo: .caption) private var characterWidth: CGFloat = 7.4
 
@@ -12,7 +13,7 @@ struct FileDiffView: View {
     }
 
     private struct LoadKey: Equatable {
-        let path: String
+        let index: Int
         let isConnected: Bool
     }
 
@@ -20,12 +21,14 @@ struct FileDiffView: View {
         GeometryReader { space in
             ScrollView(wraps ? .vertical : [.vertical, .horizontal]) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if let file = model.file { content(file, visible: space.size.width) }
+                    if let file = model.file, let layout = model.layout {
+                        content(file, layout: layout, visible: space.size.width)
+                    }
                 }
                 .frame(width: width(visible: space.size.width), alignment: .leading)
                 .frame(minHeight: space.size.height, alignment: .topLeading)
             }
-            .id(model.path)
+            .id(model.index)
         }
         .overlay { placeholder }
         .background(Palette.background)
@@ -38,7 +41,7 @@ struct FileDiffView: View {
                     .disabled(!model.hasNext)
             }
         }
-        .navigationTitle(Text(.diffPosition(model.position + 1, model.reference.paths.count)))
+        .navigationTitle(Text(.diffPosition(model.index + 1, model.reference.files.count)))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.hidden, for: .tabBar)
         .toolbar {
@@ -49,7 +52,7 @@ struct FileDiffView: View {
                 .toggleStyle(.button)
             }
         }
-        .task(id: LoadKey(path: model.path, isConnected: host.isConnected)) {
+        .task(id: LoadKey(index: model.index, isConnected: host.isConnected)) {
             guard host.isConnected else { return }
             await model.load(over: host.connection)
         }
@@ -57,7 +60,7 @@ struct FileDiffView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: Spacing.hairline) {
-            HostLine(model.path)
+            Text(verbatim: HostText.revealed(model.path))
                 .font(.footnote.monospaced().weight(.semibold))
                 .lineLimit(2)
                 .truncationMode(.middle)
@@ -84,7 +87,7 @@ struct FileDiffView: View {
                 ContentUnavailableView {
                     Label { Text(verbatim: problem) } icon: { Image(systemName: "exclamationmark.triangle") }
                 } actions: {
-                    Button { Task { await model.load(over: host.connection) } } label: { Text(.tryAgain) }
+                    Button { retry { await model.load(over: host.connection) } } label: { Text(.tryAgain) }
                         .disabled(!host.isConnected)
                 }
             } else if host.isConnected {
@@ -95,17 +98,22 @@ struct FileDiffView: View {
         }
     }
 
+    private func retry(_ read: @escaping () async -> Void) {
+        Task {
+            guard model.isOutdated else { return await read() }
+            await host.refreshSummary(model.reference.review)
+            dismiss()
+        }
+    }
+
     private func width(visible: CGFloat) -> CGFloat {
-        guard !wraps, let file = model.file else { return visible }
-        let longest = file.lines.map { DiffRow.shown($0.text).count }.max() ?? 0
-        let columns = CGFloat(longest + DiffRow.gutterColumns(file))
-        return max(visible, columns * characterWidth + 2 * Spacing.page)
+        guard !wraps, let layout = model.layout else { return visible }
+        return max(visible, CGFloat(layout.columns) * characterWidth + 2 * Spacing.page)
     }
 
     @ViewBuilder
-    private func content(_ file: CompanionFileDiff, visible: CGFloat) -> some View {
-        let comments = DiffComments(file)
-        let digits = DiffRow.digits(file)
+    private func content(_ file: CompanionFileDiff, layout: DiffLayout, visible: CGFloat) -> some View {
+        let comments = layout.comments
         ForEach(Array(comments.ofFile.enumerated()), id: \.offset) { _, shown in
             DiffCommentBlock(shown: shown, width: visible)
         }
@@ -117,7 +125,7 @@ struct FileDiffView: View {
                 .frame(width: visible, alignment: .leading)
         }
         ForEach(Array(file.lines.enumerated()), id: \.offset) { index, line in
-            DiffRow(line: line, digits: digits, characterWidth: characterWidth, wraps: wraps)
+            DiffRow(line: line, digits: layout.digits, characterWidth: characterWidth, wraps: wraps)
             ForEach(Array((comments.atRow[index] ?? []).enumerated()), id: \.offset) { _, shown in
                 DiffCommentBlock(shown: shown, width: visible)
             }
@@ -131,7 +139,7 @@ struct FileDiffView: View {
                     Text(verbatim: problem).font(.callout).foregroundStyle(Palette.danger)
                 }
                 WideButton(title: .diffShowMore, role: .secondary, isBusy: model.isLoading) {
-                    Task { await model.loadMore(over: host.connection) }
+                    retry { await model.loadMore(over: host.connection) }
                 }
                 .disabled(!host.isConnected || model.isLoading)
             }
@@ -156,7 +164,7 @@ struct FileDiffView: View {
         case .binary: .diffBinary
         case .unchanged:
             if let previous = file.previousPath {
-                .diffRenamed(HostText.line(previous))
+                .diffRenamed(HostText.revealed(previous))
             } else {
                 .diffUnchanged
             }

@@ -176,6 +176,7 @@ struct CompanionTests {
         }
         #expect(anchor(3, 5) == CompanionAnchor(path: "a.rs", oldSide: false, line: 2, start: nil))
         #expect(anchor(3, 1) == CompanionAnchor(path: "a.rs", oldSide: false, line: 2, start: 1))
+        #expect(LineSelection(path: "a.rs", lines: lines, from: 2, to: 3)?.rows == 3...3)
         #expect(anchor(1, 2) == CompanionAnchor(path: "a.rs", oldSide: true, line: 2, start: 1))
         #expect(anchor(5, 3)?.line == 9 && anchor(5, 3)?.start == nil)
         #expect(anchor(0, 1) == nil)

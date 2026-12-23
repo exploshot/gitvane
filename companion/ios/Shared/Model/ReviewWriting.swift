@@ -45,11 +45,13 @@ struct LineSelection: Equatable {
         var end = first
         let step = other < first ? -1 : 1
         while end != other, lines[end + step].kind != .hunk { end += step }
-        let rows = min(first, end)...max(first, end)
-        let oldSide = lines[rows.upperBound].kind == .deletion
-        let numbers = lines[rows].compactMap { oldSide ? $0.oldLine : $0.newLine }
-        guard let start = numbers.first, let line = numbers.last else { return nil }
-        self.rows = rows
+        let selected = min(first, end)...max(first, end)
+        let oldSide = lines[selected.upperBound].kind == .deletion
+        let number = { (row: Int) in oldSide ? lines[row].oldLine : lines[row].newLine }
+        guard let top = selected.first(where: { number($0) != nil }), let start = number(top),
+            let line = number(selected.upperBound)
+        else { return nil }
+        rows = top...selected.upperBound
         anchor = CompanionAnchor(path: path, oldSide: oldSide, line: line, start: start < line ? start : nil)
     }
 }

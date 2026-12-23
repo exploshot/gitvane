@@ -62,6 +62,7 @@ struct FileDiffView: View {
         }
         .task(id: LoadKey(index: model.index, isConnected: host.isConnected)) {
             guard host.isConnected else { return }
+            if summary == nil { await host.refreshSummary(model.reference.review, reports: false) }
             await model.load(over: host.connection)
         }
     }

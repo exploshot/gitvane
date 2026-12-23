@@ -26,7 +26,8 @@ struct WriteSheet: View {
     @FocusState private var isTyping: Bool
     @Environment(\.dismiss) private var dismiss
 
-    private static let quotedHeight: CGFloat = 132
+    @ScaledMetric(relativeTo: .caption) private var quotedLineHeight: CGFloat = 34
+    private static let quotedLinesShown = 4
 
     var body: some View {
         NavigationStack {
@@ -82,11 +83,11 @@ struct WriteSheet: View {
                     }
                 }
             }
-            .frame(height: Self.quotedHeight)
+            .frame(height: CGFloat(min(target.quoted.count, Self.quotedLinesShown)) * quotedLineHeight)
             .listRowInsets(EdgeInsets())
         } header: {
             if case .lines(let anchor) = target.id.target {
-                Text(verbatim: HostText.revealed(anchor.spot)).textCase(nil)
+                Text(verbatim: HostText.revealed(anchor.spot)).font(.footnote.monospaced()).textCase(nil)
             }
         }
         .surfaceRow()

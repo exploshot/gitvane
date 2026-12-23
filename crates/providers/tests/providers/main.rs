@@ -96,6 +96,7 @@ mod review_capture;
 mod review_repository;
 #[path = "../subscription_auth.rs"]
 mod subscription_auth;
+mod support;
 #[path = "../team_document_iroh_round_trip.rs"]
 mod team_document_iroh_round_trip;
 #[path = "../token_credentials.rs"]

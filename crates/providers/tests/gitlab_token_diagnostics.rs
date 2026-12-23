@@ -1,4 +1,6 @@
-use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
+use super::support::ScriptedTransport;
+
+use providers::contract::auth::AuthScheme;
 use providers::contract::dto::RepositorySummary;
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
@@ -7,17 +9,14 @@ use providers::contract::identity::{
 use providers::gitlab::GitlabAdapter;
 use providers::token_scope::TokenWriteAccess;
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-};
+use providers::transport::{ApiClient, HttpResponse, TransportResult};
 use reqwest::{
-    Request, StatusCode,
+    StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};
 use shared_errors::Error;
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const TOKEN: &str = "fixture-token-never-live";
 const API_ORIGIN: &str = "https://gitlab.test/api/v4";
@@ -25,39 +24,6 @@ const WEB_ORIGIN: &str = "https://gitlab.test";
 const MOVED_LOCATION: &str = "https://gitlab.test/api/v4/projects/42";
 const OWN_ACCOUNT: &str = "7";
 const OTHER_ACCOUNT_ID: u64 = 8;
-
-struct ScriptedTransport {
-    replies: Mutex<VecDeque<TransportResult>>,
-    requests: Mutex<Vec<Request>>,
-}
-
-impl ScriptedTransport {
-    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
-    }
-
-    fn request_paths(&self) -> Vec<String> {
-        self.requests
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|request| request.url().path().to_owned())
-            .collect()
-    }
-
-    fn assert_exhausted(&self) {
-        assert!(self.replies.lock().unwrap().is_empty());
-    }
-}
-
-impl HttpTransport for ScriptedTransport {
-    fn send(&self, request: Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            self.requests.lock().unwrap().push(request);
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
-        })
-    }
-}
 
 fn json_reply(status: StatusCode, value: Value) -> TransportResult {
     Ok(HttpResponse {
@@ -96,14 +62,7 @@ fn scope() -> AccountScope {
 }
 
 fn client(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
-        AuthScheme::GitLabPrivateToken,
-        ApiToken::new(TOKEN).unwrap(),
-    )
-    .unwrap();
-    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
+    super::support::client(scope, transport, AuthScheme::GitLabPrivateToken, TOKEN)
 }
 
 fn adapter(transport: Arc<ScriptedTransport>) -> GitlabAdapter {
@@ -145,7 +104,7 @@ async fn a_read_api_token_cannot_write_even_with_a_maintainer_role() {
         transport.request_paths(),
         ["/api/v4/projects/group%2Fproject", "/api/v4/personal_access_tokens/self"]
     );
-    transport.assert_exhausted();
+    transport.assert_consumed();
 }
 
 #[tokio::test]
@@ -164,7 +123,7 @@ async fn a_lookup_by_project_id_is_clamped_to_the_token_scope() {
         transport.request_paths(),
         ["/api/v4/projects/42", "/api/v4/personal_access_tokens/self"]
     );
-    transport.assert_exhausted();
+    transport.assert_consumed();
 }
 
 #[tokio::test]
@@ -193,7 +152,7 @@ async fn a_rejected_or_forbidden_introspection_request_propagates_and_is_not_cac
     assert!(!expected.is_empty());
     assert_eq!(adapter.token_write_access().await.unwrap(), TokenWriteAccess::Granted);
     assert_eq!(transport.request_paths().len(), expected.len() + 1);
-    transport.assert_exhausted();
+    transport.assert_consumed();
 }
 
 #[tokio::test]
@@ -210,7 +169,7 @@ async fn a_moved_project_is_reported_and_the_redirect_is_not_followed() {
         assert!(detail.contains("project has moved"), "{detail}");
         assert!(detail.contains("not followed"), "{detail}");
         assert_eq!(transport.request_paths().len(), 1);
-        transport.assert_exhausted();
+        transport.assert_consumed();
     }
 }
 

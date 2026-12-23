@@ -1,8 +1,9 @@
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use super::support::{ScriptedTransport, response};
+
+use std::sync::Arc;
 
 use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
+    auth::AuthScheme,
     identity::{
         AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
         RepositoryIdentity, RepositoryLocator,
@@ -17,14 +18,8 @@ use providers::review_capture::{
 };
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::DEFAULT_PAGE_SIZE;
-use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, MAX_RESPONSE_BYTES, ResponseFuture, SpendCaller,
-    TransportResult,
-};
-use reqwest::{
-    Request, StatusCode,
-    header::{HeaderMap, HeaderValue},
-};
+use providers::transport::{ApiClient, MAX_RESPONSE_BYTES, TransportResult};
+use reqwest::header::HeaderValue;
 use serde_json::{Value, json};
 
 const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -33,47 +28,6 @@ const MOVED_HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const CANDIDATE: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const TOKEN: &str = "review-capture-fixture-token";
 const CREATED: &str = "2026-09-20T12:00:00Z";
-
-struct ScriptedTransport {
-    replies: Mutex<VecDeque<TransportResult>>,
-    requests: Mutex<Vec<Request>>,
-}
-
-impl ScriptedTransport {
-    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
-    }
-
-    fn assert_consumed(&self) {
-        assert!(self.replies.lock().unwrap().is_empty());
-    }
-
-    fn request_paths(&self) -> Vec<String> {
-        self.requests
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|request| request.url().path().to_owned())
-            .collect()
-    }
-}
-
-impl HttpTransport for ScriptedTransport {
-    fn send(&self, request: Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            self.requests.lock().unwrap().push(request);
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
-        })
-    }
-}
-
-fn response(value: Value) -> TransportResult {
-    Ok(HttpResponse {
-        status: StatusCode::OK,
-        headers: HeaderMap::new(),
-        body: serde_json::to_vec(&value).unwrap(),
-    })
-}
 
 fn paged_response(value: Value, next: Option<&str>) -> TransportResult {
     let mut reply = response(value).unwrap();
@@ -137,14 +91,12 @@ fn repository(scope: &AccountScope) -> RepositoryIdentity {
 }
 
 fn client(scope: AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
+    super::support::client(
+        &scope,
+        transport,
         AuthScheme::default_for(scope.instance().kind()),
-        ApiToken::new(TOKEN).unwrap(),
+        TOKEN,
     )
-    .unwrap();
-    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
 }
 
 fn github_pull(count: u64, head: &str) -> Value {

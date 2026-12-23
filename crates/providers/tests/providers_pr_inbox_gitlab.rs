@@ -1,19 +1,18 @@
-use std::collections::{BTreeSet, VecDeque};
-use std::sync::{Arc, Mutex};
+use super::support::ScriptedTransport;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
+    auth::AuthScheme,
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
     inbox::{PullRequestInboxCursor, PullRequestInboxPage},
     sync::PullRequestSyncState,
 };
 use providers::gitlab::GitlabAdapter;
-use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    origin::InstanceOrigin,
-};
+use providers::transport::{HttpResponse, TransportResult, origin::InstanceOrigin};
 use reqwest::{
-    Request, StatusCode,
+    StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};
@@ -31,41 +30,6 @@ const SELF_MANAGED_WEB: &str = "https://git.internal.example/gitlab";
 const AUTHORED_URL: &str = "https://gitlab.com/api/v4/merge_requests?per_page=100&state=opened&scope=created_by_me&non_archived=true&order_by=created_at&sort=desc";
 const REVIEW_REQUESTED_URL: &str = "https://gitlab.com/api/v4/merge_requests?per_page=100&state=opened&scope=all&reviewer_id=12345&non_archived=true&order_by=created_at&sort=desc";
 
-struct ScriptedTransport {
-    replies: Mutex<VecDeque<TransportResult>>,
-    requests: Mutex<Vec<Request>>,
-}
-
-impl ScriptedTransport {
-    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
-    }
-
-    fn urls(&self) -> Vec<String> {
-        self.requests.lock().unwrap().iter().map(|request| request.url().to_string()).collect()
-    }
-
-    fn assert_exhausted(&self, expected_requests: usize) {
-        let population = self.requests.lock().unwrap().len();
-        assert!(population >= 1);
-        assert_eq!(population, expected_requests);
-        assert!(self.replies.lock().unwrap().is_empty());
-    }
-
-    fn assert_zero_requests(&self) {
-        assert_eq!(self.requests.lock().unwrap().len(), 0);
-    }
-}
-
-impl HttpTransport for ScriptedTransport {
-    fn send(&self, request: Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            self.requests.lock().unwrap().push(request);
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
-        })
-    }
-}
-
 fn scope_at(api: &str, web: &str, deployment: Deployment) -> AccountScope {
     let instance = ProviderInstance::new(
         ProviderKind::GitLab,
@@ -81,14 +45,7 @@ fn cloud_scope() -> AccountScope {
 }
 
 fn adapter(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> GitlabAdapter {
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
-        AuthScheme::Bearer,
-        ApiToken::new(FIXTURE_TOKEN).unwrap(),
-    )
-    .unwrap();
-    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap();
+    let client = super::support::client(scope, transport, AuthScheme::Bearer, FIXTURE_TOKEN);
     GitlabAdapter::new(client).unwrap()
 }
 

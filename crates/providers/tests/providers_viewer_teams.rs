@@ -1,19 +1,17 @@
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use super::support::ScriptedTransport;
+
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
+    auth::AuthScheme,
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
     inbox::PullRequestInboxCursor,
 };
 use providers::github::GithubAdapter;
-use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    origin::InstanceOrigin,
-};
+use providers::transport::{ApiClient, HttpResponse, TransportResult, origin::InstanceOrigin};
 use reqwest::{
-    Request, StatusCode,
+    StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};
@@ -27,30 +25,6 @@ const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const RATE_LIMIT_RESET: &str = "x-ratelimit-reset";
 const RATE_LIMIT_REMAINING: &str = "x-ratelimit-remaining";
 const RESET_HORIZON_SECONDS: i64 = 3_600;
-struct ScriptedTransport {
-    replies: Mutex<VecDeque<TransportResult>>,
-    paths: Mutex<Vec<String>>,
-}
-
-impl ScriptedTransport {
-    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), paths: Mutex::new(Vec::new()) })
-    }
-
-    fn paths(&self) -> Vec<String> {
-        self.paths.lock().unwrap().clone()
-    }
-}
-
-impl HttpTransport for ScriptedTransport {
-    fn send(&self, request: Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            self.paths.lock().unwrap().push(request.url().path().to_owned());
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
-        })
-    }
-}
-
 fn client(
     kind: ProviderKind,
     api: &str,
@@ -61,14 +35,7 @@ fn client(
     let web_origin = InstanceOrigin::parse(web).unwrap();
     let instance = ProviderInstance::new(kind, Deployment::Cloud, api_origin, web_origin);
     let scope = AccountScope::new(instance, AccountId::new("12345").unwrap());
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
-        AuthScheme::Bearer,
-        ApiToken::new(FIXTURE_TOKEN).unwrap(),
-    )
-    .unwrap();
-    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
+    super::support::client(&scope, transport, AuthScheme::Bearer, FIXTURE_TOKEN)
 }
 
 fn github(transport: Arc<ScriptedTransport>) -> GithubAdapter {
@@ -117,7 +84,7 @@ async fn github_viewer_teams_walk_every_page_and_fold_identifiers() {
     .unwrap();
     assert_eq!(expected.len(), 3);
     assert_eq!(outcome, ViewerTeamsOutcome::Available(expected));
-    let paths = transport.paths();
+    let paths = transport.request_paths();
     assert_eq!(paths.len(), 2);
     assert!(paths.iter().all(|path| path == "/user/teams"));
 }
@@ -137,7 +104,7 @@ async fn github_viewer_teams_degrade_to_a_typed_reason_on_403_and_404() {
         )]);
         let outcome = github(transport.clone()).viewer_teams().await.unwrap();
         assert_eq!(outcome, ViewerTeamsOutcome::Unavailable(reason));
-        requests += transport.paths().len();
+        requests += transport.request_paths().len();
     }
     assert_eq!(requests, cases.len());
 }
@@ -174,7 +141,7 @@ async fn a_rate_limited_403_is_an_error_and_is_not_asked_again_during_the_wait()
             };
             assert!(expected_reset.is_none() || reset_at == expected_reset, "{reset_at:?}");
         }
-        requests += transport.paths().len();
+        requests += transport.request_paths().len();
     }
     assert_eq!(requests, cases.len());
 }
@@ -202,7 +169,7 @@ async fn a_graphql_limit_takes_its_reset_from_the_body_then_the_header_within_th
             panic!("rate limit reported as {error:?}");
         };
         assert!((expected..=expected + elapsed).contains(&reset), "{reset} is not {expected}");
-        requests += transport.paths().len();
+        requests += transport.request_paths().len();
     }
     assert_eq!(requests, cases.len());
 }
@@ -216,7 +183,7 @@ async fn a_malformed_retry_after_does_not_turn_a_missing_answer_into_a_rate_limi
     )]);
     let error = authored_inbox_error(transport.clone()).await;
     assert!(matches!(error, Error::ProviderResponse { .. }), "{error:?}");
-    assert_eq!(transport.paths().len(), 1);
+    assert_eq!(transport.request_paths().len(), 1);
 }
 
 async fn authored_inbox_error(transport: Arc<ScriptedTransport>) -> Error {

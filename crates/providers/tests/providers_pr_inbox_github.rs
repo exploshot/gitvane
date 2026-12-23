@@ -1,17 +1,15 @@
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use super::support::ScriptedTransport;
+
+use std::sync::Arc;
 
 use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
+    auth::AuthScheme,
     capability::CapabilityOutcome,
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
     inbox::{PullRequestInboxCursor, PullRequestInboxPage},
 };
 use providers::github::GithubAdapter;
-use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    origin::InstanceOrigin,
-};
+use providers::transport::{HttpResponse, TransportResult, origin::InstanceOrigin};
 use reqwest::{
     Request, StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -28,49 +26,6 @@ const VIEWER_LOGIN: &str = "octocat";
 const BUCKET_MISMATCH_REASON: &str = "pull request inbox item does not match the requested bucket";
 const VIEWER_MISMATCH_REASON: &str =
     "pull request inbox viewer does not match the authenticated account";
-struct ScriptedTransport {
-    replies: Mutex<VecDeque<TransportResult>>,
-    requests: Mutex<Vec<Request>>,
-}
-
-impl ScriptedTransport {
-    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
-    }
-
-    fn bodies(&self) -> Vec<Value> {
-        self.requests
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|request| {
-                let bytes = request.body().and_then(|body| body.as_bytes()).unwrap();
-                serde_json::from_slice(bytes).unwrap()
-            })
-            .collect()
-    }
-
-    fn assert_exhausted(&self, expected_requests: usize) {
-        let population = self.requests.lock().unwrap().len();
-        assert!(population >= 1);
-        assert_eq!(population, expected_requests);
-        assert!(self.replies.lock().unwrap().is_empty());
-    }
-
-    fn assert_zero_requests(&self) {
-        assert_eq!(self.requests.lock().unwrap().len(), 0);
-    }
-}
-
-impl HttpTransport for ScriptedTransport {
-    fn send(&self, request: Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            self.requests.lock().unwrap().push(request);
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
-        })
-    }
-}
-
 fn scope_at(api: &str, web: &str, deployment: Deployment) -> AccountScope {
     let instance = ProviderInstance::new(
         ProviderKind::GitHub,
@@ -86,14 +41,7 @@ fn cloud_scope() -> AccountScope {
 }
 
 fn adapter(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> GithubAdapter {
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
-        AuthScheme::Bearer,
-        ApiToken::new(FIXTURE_TOKEN).unwrap(),
-    )
-    .unwrap();
-    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap();
+    let client = super::support::client(scope, transport, AuthScheme::Bearer, FIXTURE_TOKEN);
     GithubAdapter::new(client).unwrap()
 }
 

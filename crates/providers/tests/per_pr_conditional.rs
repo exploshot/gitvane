@@ -1,8 +1,9 @@
-use std::collections::VecDeque;
+use super::support::ScriptedTransport;
+
 use std::sync::{Arc, Mutex};
 
 use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
+    auth::AuthScheme,
     identity::{
         AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
         RepositoryIdentity, RepositoryLocator,
@@ -13,8 +14,8 @@ use providers::github::GithubAdapter;
 use providers::github_conversation::GithubConversationChange;
 use providers::gitlab::GitlabAdapter;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    conditional::ConditionalFetch, origin::InstanceOrigin, pagination::PageCursor,
+    HttpResponse, HttpTransport, ResponseFuture, TransportResult, conditional::ConditionalFetch,
+    origin::InstanceOrigin, pagination::PageCursor,
 };
 use reqwest::{
     Request, StatusCode,
@@ -28,33 +29,6 @@ const IF_NONE_MATCH: &str = "if-none-match";
 const MERGE_REQUEST_NUMBER: u64 = 7;
 const CHANGED_ETAG: &str = "\"discussions-v2\"";
 const FULL: &str = include_str!("fixtures/gitlab/discussions_full.json");
-
-struct ScriptedTransport {
-    replies: Mutex<VecDeque<TransportResult>>,
-    requests: Mutex<Vec<Request>>,
-}
-
-impl ScriptedTransport {
-    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
-    }
-
-    fn request_header(&self, index: usize, name: &str) -> Option<String> {
-        self.requests.lock().unwrap()[index]
-            .headers()
-            .get(name)
-            .map(|value| value.to_str().unwrap().to_owned())
-    }
-}
-
-impl HttpTransport for ScriptedTransport {
-    fn send(&self, request: Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            self.requests.lock().unwrap().push(request);
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
-        })
-    }
-}
 
 fn scope() -> AccountScope {
     let instance = ProviderInstance::new(
@@ -75,14 +49,7 @@ fn repository(scope: &AccountScope) -> RepositoryIdentity {
 }
 
 fn adapter(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> GitlabAdapter {
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
-        AuthScheme::Bearer,
-        ApiToken::new(FIXTURE_TOKEN).unwrap(),
-    )
-    .unwrap();
-    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap();
+    let client = super::support::client(scope, transport, AuthScheme::Bearer, FIXTURE_TOKEN);
     GitlabAdapter::new(client).unwrap()
 }
 
@@ -149,7 +116,7 @@ async fn unchanged_pr_is_304s_then_an_edit_is_one_fresh_page() {
     };
     assert!(value.next.is_some());
     assert!(validator.is_some_and(|validator| validator != ETAG));
-    assert_eq!(transport.request_header(1, IF_NONE_MATCH).as_deref(), Some(ETAG));
+    assert_eq!(transport.header(1, IF_NONE_MATCH).as_deref(), Some(ETAG));
 }
 
 const SECOND_PAGE_ETAG: &str = "\"discussions-page-2\"";
@@ -184,8 +151,8 @@ async fn a_two_page_list_is_not_modified_until_either_page_changes() {
 
     assert!(matches!(unchanged, ConditionalFetch::NotModified { .. }));
     assert!(matches!(changed, ConditionalFetch::Fresh { .. }));
-    assert_eq!(transport.request_header(2, IF_NONE_MATCH).as_deref(), Some(ETAG));
-    assert_eq!(transport.request_header(3, IF_NONE_MATCH).as_deref(), Some(SECOND_PAGE_ETAG));
+    assert_eq!(transport.header(2, IF_NONE_MATCH).as_deref(), Some(ETAG));
+    assert_eq!(transport.header(3, IF_NONE_MATCH).as_deref(), Some(SECOND_PAGE_ETAG));
     assert_eq!(transport.requests.lock().unwrap().len(), 7);
 }
 
@@ -376,14 +343,12 @@ fn github_adapter_for(
     deployment: Deployment,
 ) -> (GithubAdapter, RepositoryIdentity) {
     let scope = github_scope(deployment);
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
+    let client = super::support::client(
+        &scope,
+        transport,
         AuthScheme::default_for(scope.instance().kind()),
-        ApiToken::new(FIXTURE_TOKEN).unwrap(),
-    )
-    .unwrap();
-    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap();
+        FIXTURE_TOKEN,
+    );
     (GithubAdapter::new(client).unwrap(), repository(&scope))
 }
 

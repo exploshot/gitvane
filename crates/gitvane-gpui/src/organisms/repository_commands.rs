@@ -417,7 +417,7 @@ fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
                     muted_text(copy::ARROW).into_any_element(),
                     ref_chip(
                         target.clone(),
-                        color(&format!("refs/remotes/{target}")),
+                        color(&format!("{}{target}", theme::REMOTE_BRANCH_PREFIX)),
                         RefRowKind::RemoteBranch,
                     )
                     .into_any_element(),

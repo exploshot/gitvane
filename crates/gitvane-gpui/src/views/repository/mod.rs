@@ -19,10 +19,9 @@ use gpui::{
 use gpui_component::input::{MoveDown, MoveUp};
 use shared_errors::{Error, Result};
 use shared_types::{
-    AgentRunId, BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffScope,
-    DiffTarget, GraphPage, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason,
-    StashEntry, WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead,
-    WorktreeUnavailableReason,
+    AgentRunId, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffScope, DiffTarget,
+    GraphPage, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
+    WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead, WorktreeUnavailableReason,
 };
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::history_reveal::RevealOutcome;
@@ -86,7 +85,7 @@ use crate::model::{
     LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
     MenuHighlight, OperationAction, OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD,
     PageEffect, PageRequest, PaletteStep, PullRequestKey, PullRequestKeys, PurgeAction,
-    RangeSummary, RebaseDraft, RefRowView, RefSection, RefSectionKind, ReleaseModel,
+    RangeSummary, RebaseDraft, RefRowKind, RefRowView, RefSection, RefSectionKind, ReleaseModel,
     RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
     RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
     RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft,
@@ -855,6 +854,9 @@ impl RepositoryView {
                         if let RepositoryState::Ready(data) = &mut view.state {
                             data.adopt_divergence(&counted, &HashSet::new());
                             view.graph.set_refs(&data.branches, &data.uncounted, data.trunk());
+                            if let Listing::Listed(worktrees) = &data.worktrees {
+                                view.graph.set_worktrees(&view.path, worktrees);
+                            }
                         }
                         view.load_divergence(cx);
                     }
@@ -882,7 +884,14 @@ impl RepositoryView {
             LoadEffect::Stale => return,
             LoadEffect::Ready(mut data) => {
                 let weak = cx.entity().downgrade();
-                cx.default_global::<OpenRepositories>().0.insert(self.path.clone(), weak);
+                if cx
+                    .try_global::<OpenRepositories>()
+                    .is_none_or(|open| open.0.get(&self.path) != Some(&weak))
+                {
+                    let open = &mut cx.default_global::<OpenRepositories>().0;
+                    open.retain(|_, view| view.upgrade().is_some());
+                    open.insert(self.path.clone(), weak);
+                }
                 let opening = !matches!(self.state, RepositoryState::Ready(_));
                 let group = self.notice_group(REPOSITORY_UNAVAILABLE_GROUP);
                 self.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));

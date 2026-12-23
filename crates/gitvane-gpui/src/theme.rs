@@ -914,7 +914,7 @@ pub const GRAPH_LABEL_TEXT: u32 = 0x0b0d12;
 const BRANCH_HASH_OFFSET: u64 = 0xcbf29ce484222325;
 const BRANCH_HASH_PRIME: u64 = 0x100000001b3;
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
-const REMOTE_BRANCH_PREFIX: &str = "refs/remotes/";
+pub const REMOTE_BRANCH_PREFIX: &str = "refs/remotes/";
 
 pub fn branch_name(name: &str) -> &str {
     let local = name.strip_prefix(LOCAL_BRANCH_PREFIX);

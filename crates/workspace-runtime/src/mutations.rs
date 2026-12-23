@@ -26,7 +26,7 @@ use shared_types::{
     RebasePause, RebasePlan, RebaseRecovery, SuggestionApplyRequest, WorkingFileSave,
     WorkingFileSaveRequest,
 };
-use shared_types::{DiscardCaptureOutcome, DiscardRestoreOutcome, RestorePathsOutcome};
+use shared_types::{DiscardCaptureOutcome, DiscardRestoreOutcome};
 use shared_types::{
     LocalCheckVerdict, LocalCommitOid, LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy,
     LocalReviewUnreadableCause, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
@@ -402,7 +402,7 @@ pub enum MutationResult {
     WriteProjectConfig(usize),
     WriteDependencyBump(usize),
     DiscardHunk(DiscardCaptureOutcome),
-    RestorePaths(RestorePathsOutcome),
+    RestorePaths(DiscardCaptureOutcome),
     RestoreDiscard(DiscardRestoreOutcome),
     DeleteDiscard(()),
     ApplyPatch(PatchApplyOutcome),
@@ -672,7 +672,7 @@ impl MutationResult {
         into_write_project_config => WriteProjectConfig: usize,
         into_write_dependency_bump => WriteDependencyBump: usize,
         into_discard_hunk => DiscardHunk: DiscardCaptureOutcome,
-        into_restore_paths => RestorePaths: RestorePathsOutcome,
+        into_restore_paths => RestorePaths: DiscardCaptureOutcome,
         into_restore_discard => RestoreDiscard: DiscardRestoreOutcome,
         into_delete_discard => DeleteDiscard: (),
         into_apply_patch => ApplyPatch: PatchApplyOutcome,

@@ -43,11 +43,18 @@ pub enum DiscardRestoreStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DiscardConflict {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DiscardRestoreOutcome {
     pub id: String,
     pub status: DiscardRestoreStatus,
     pub restored_paths: Vec<String>,
-    pub conflicted_paths: Vec<String>,
+    pub conflicted_paths: Vec<DiscardConflict>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unstaged_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

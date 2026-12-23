@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::{Output, Stdio};
 
 use git2::{
-    Commit, Delta, Diff, ErrorCode, FileMode, ObjectType, Oid, Repository, Revwalk, Sort, Tree,
+    Commit, Delta, Diff, ErrorCode, Index, ObjectType, Oid, Repository, Revwalk, Sort, Tree,
 };
 use shared_errors::{BranchIntegrationRejection, Error};
 use shared_types::{
@@ -25,7 +25,7 @@ use crate::{
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
-    validation::{local_branch_name_is_valid, validated_oid},
+    validation::{is_absent, local_branch_name_is_valid, validated_oid},
     worktrees::list_worktrees,
 };
 
@@ -43,6 +43,7 @@ const LOCKED_HOLDER: &str = "worktree holding the branch is locked";
 const RESET_REFLOG: &str = "reset: moving to expected tip";
 const STALE_TIP: &str = "branch tip is no longer the expected commit";
 const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
+const NO_WORKDIR: &str = "repository has no working directory";
 const PUSHED_COMMIT: &str = "reset would drop a commit already on a remote-tracking ref";
 const GIT_RESET: &str = "reset";
 const GIT_NO_RECURSE_SUBMODULES: &str = "--no-recurse-submodules";
@@ -148,11 +149,8 @@ fn reset_and_land(
     }
     let mut command = worktree_git_command();
     select_repository_location(&mut command, repo, environment)?;
-    command.arg(GIT_RESET).arg(reset_flag(request.mode));
-    if expected.is_some() {
-        command.arg(GIT_NO_RECURSE_SUBMODULES);
-    }
     let reset = command
+        .args([GIT_RESET, reset_flag(request.mode), GIT_NO_RECURSE_SUBMODULES])
         .arg(expression)
         .stdin(Stdio::null())
         .output()
@@ -321,6 +319,7 @@ fn reset_hard_affected_paths(
             .map_err(|err| git_err(RESET, err))?,
     );
     dirty.extend(staged.iter().cloned());
+    dirty.extend(resized_paths(repo, &index)?);
     let mut workdir = dirty.clone();
     for path in &dirty {
         workdir.extend(standing(repo, path)?);
@@ -332,9 +331,6 @@ fn reset_hard_affected_paths(
         let Some(path) = delta.new_file().path_bytes().filter(|path| !dirty.contains(*path)) else {
             continue;
         };
-        if delta.new_file().mode() == FileMode::Commit && is_directory(repo, path) {
-            continue;
-        }
         for overwritten in standing(repo, path)? {
             if dirty.contains(&overwritten) || !is_tracked(head_tree, &overwritten)? {
                 workdir.extend([path.to_vec(), overwritten]);
@@ -344,11 +340,26 @@ fn reset_hard_affected_paths(
     Ok((workdir, staged))
 }
 
-fn is_directory(repo: &Repository, path: &[u8]) -> bool {
-    repo.workdir().is_some_and(|root| {
-        std::fs::symlink_metadata(root.join(OsStr::from_bytes(path)))
-            .is_ok_and(|metadata| metadata.is_dir())
-    })
+fn resized_paths(repo: &Repository, index: &Index) -> Result<PathSet, Error> {
+    let root = repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })?;
+    let mut resized = PathSet::new();
+    for entry in index.iter().filter(|entry| entry.file_size != 0) {
+        match std::fs::symlink_metadata(root.join(OsStr::from_bytes(&entry.path))) {
+            Ok(metadata) if metadata.is_dir() || metadata.len() as u32 == entry.file_size => {}
+            Ok(_) => {
+                resized.insert(entry.path);
+            }
+            Err(error) if is_absent(&error) => {}
+            Err(error) => {
+                return Err(Error::Repo {
+                    operation: RESET,
+                    path: Some(root.to_path_buf()),
+                    detail: error.to_string(),
+                });
+            }
+        }
+    }
+    Ok(resized)
 }
 
 fn is_tracked(tree: &Tree<'_>, path: &[u8]) -> Result<bool, Error> {

@@ -661,7 +661,8 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::Flow {
             reason: shared_errors::FlowRejection::AgentRunFailed { .. },
         } => Some(IpcRefusal::FlowAgentRunFailed),
-        shared_errors::Error::Dispatch { source, .. } => refusal(source),
+        shared_errors::Error::Dispatch { source, .. }
+        | shared_errors::Error::DiscardInterrupted { primary: source, .. } => refusal(source),
         shared_errors::Error::ReviewPrecomputeFailed { source, .. } => refusal(source),
         shared_errors::Error::SavedPrView { reason } => {
             Some(IpcRefusal::SavedPrView { reason: reason.into() })

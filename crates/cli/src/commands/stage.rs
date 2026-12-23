@@ -5,7 +5,7 @@ use crate::views;
 use clap::Args;
 use git_engine::{StagePathspecOutcome, StagePathspecWarning};
 use shared_errors::Error;
-use shared_types::{DiffFile, DiffTarget, HunkSelection, WorkingTreeStatus};
+use shared_types::{DiffFile, DiffTarget, DiscardCaptureOutcome, HunkSelection, WorkingTreeStatus};
 use std::future::Future;
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_refreshed_selection, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -43,6 +43,13 @@ pub struct PathsArgs {
 #[derive(Debug, serde::Serialize)]
 struct StageOutcome {
     paths: Vec<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct RestoreOutput {
+    paths: Vec<String>,
+    #[serde(flatten)]
+    discard: DiscardCaptureOutcome,
 }
 
 pub async fn stage(
@@ -201,12 +208,13 @@ pub async fn restore(
         return Err(Error::Validation { reason: RESTORE_CONFIRM_REQUIRED.to_owned() }.into());
     }
     let paths = path_arguments(&paths, target)?;
-    let result =
-        target.mutate(MutationOperation::RestorePaths { paths, confirm_without_backup }).await?;
-    expect_mutation!(result, RestorePaths(outcome), RESTORE_COMMAND);
-    let mut text = views::path_action(RESTORED, &outcome.paths);
-    text.push_str(&views::discard_note(&outcome.discard));
-    Output::new(RESTORE_COMMAND, &outcome, text)
+    let operation =
+        MutationOperation::RestorePaths { paths: paths.clone(), confirm_without_backup };
+    let result = target.mutate(operation).await?;
+    expect_mutation!(result, RestorePaths(discard), RESTORE_COMMAND);
+    let mut text = views::path_action(RESTORED, &paths);
+    text.push_str(&views::discard_note(&discard));
+    Output::new(RESTORE_COMMAND, &RestoreOutput { paths, discard }, text)
 }
 
 async fn apply_exact(paths: &[String], target: &Target, unstage: bool) -> Result<Output, Failure> {

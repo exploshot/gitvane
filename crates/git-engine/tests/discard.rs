@@ -11,13 +11,16 @@ use git_engine::history_purge::{finalize_history_purge, purge_history};
 use git2::{FileMode, Repository, WorktreeAddOptions};
 use shared_errors::{DiscardRejection, Error};
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
-use shared_types::{DiscardNotSavedReason, DiscardRestoreStatus, ResetMode, ResetRequest};
+use shared_types::{
+    DiscardNotSavedReason, DiscardRestoreOutcome, DiscardRestoreStatus, ResetMode, ResetRequest,
+};
 use std::os::unix::fs::PermissionsExt;
 
 const STAGED_FILE: &str = "staged-addition.txt";
 const STAGED_CONTENT: &str = "new staged content\n";
 const CHANGED_AFTER_DISCARD: &str = "changed again after the discard\n";
 const RETENTION_SECONDS: i64 = 14 * 24 * 60 * 60;
+const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const DISCARD_REF_PREFIX: &str = "refs/ngg/discard/";
 
 fn unix_now() -> i64 {
@@ -26,6 +29,29 @@ fn unix_now() -> i64 {
 
 fn empty_tree(repo: &Repository) -> git2::Oid {
     repo.treebuilder(None).unwrap().write().unwrap()
+}
+
+fn conflicted(outcome: &DiscardRestoreOutcome) -> Vec<String> {
+    outcome.conflicted_paths.iter().map(|conflict| conflict.path.clone()).collect()
+}
+
+fn reset_hard(repo_path: &str, target: git2::Oid) -> String {
+    git_engine::reset_branch(
+        repo_path,
+        &ResetRequest {
+            branch_name: MAIN_BRANCH.to_string(),
+            target_oid: target.to_string(),
+            target_expression: None,
+            mode: ResetMode::Hard,
+            expected_oid: None,
+            confirm_without_backup: false,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    .discard
+    .discard_id
+    .unwrap()
 }
 
 fn craft_discard_entry(
@@ -54,6 +80,9 @@ fn craft_discard_entry(
         "discard entry",
     )
     .unwrap();
+    let markers = repo.commondir().join("gitvane/discards");
+    std::fs::create_dir_all(&markers).unwrap();
+    std::fs::write(markers.join(commit_oid.to_string()), b"").unwrap();
     commit_oid.to_string()
 }
 
@@ -86,7 +115,7 @@ fn restore_paths_discard_can_be_restored_from_the_ledger() {
 
     let outcome = git_engine::restore_discard(&repo_path, &listing.entries[0].id).unwrap();
     assert_eq!(outcome.status, DiscardRestoreStatus::Applied);
-    assert_eq!(outcome.conflicted_paths, Vec::<String>::new());
+    assert_eq!(conflicted(&outcome), Vec::<String>::new());
     assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), DIRTY_CONTENT);
 }
 
@@ -107,7 +136,7 @@ fn restore_discard_refuses_to_overwrite_changes_made_after_the_discard() {
     let outcome = git_engine::restore_discard(&repo_path, &listing.entries[0].id).unwrap();
     assert_eq!(outcome.status, DiscardRestoreStatus::Conflicted);
     assert_eq!(outcome.restored_paths, Vec::<String>::new());
-    assert_eq!(outcome.conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(conflicted(&outcome), vec![TRACKED_FILE.to_string()]);
     assert_eq!(
         std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(),
         CHANGED_AFTER_DISCARD,
@@ -139,7 +168,7 @@ fn restore_paths_can_undo_itself_for_a_file_deleted_from_the_worktree() {
 fn restore_paths_names_a_file_too_large_to_save_as_unsaved() {
     let fixture = BareRemoteFixture::new("discard-oversize");
     let workdir = fixture.local.workdir().unwrap().to_path_buf();
-    let oversized = vec![b'a'; (git_engine::DISCARD_MAX_FILE_BYTES + 1) as usize];
+    let oversized = vec![b'a'; (MAX_FILE_BYTES + 1) as usize];
     write_file(&workdir, TRACKED_FILE, oversized);
     let repo_path = workdir.to_str().unwrap().to_string();
 
@@ -148,14 +177,14 @@ fn restore_paths_names_a_file_too_large_to_save_as_unsaved() {
     assert_save_required_for(&error, TRACKED_FILE);
     assert_eq!(
         std::fs::metadata(workdir.join(TRACKED_FILE)).unwrap().len(),
-        git_engine::DISCARD_MAX_FILE_BYTES + 1,
+        MAX_FILE_BYTES + 1,
         "a file without a backup must stay until the person confirms"
     );
 
     let outcome = git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], true).unwrap();
-    assert_eq!(outcome.discard.unsaved_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(outcome.unsaved_paths, vec![TRACKED_FILE.to_string()]);
     assert_eq!(
-        outcome.discard.discard_id, None,
+        outcome.discard_id, None,
         "nothing else changed, so an oversized file alone saves no entry"
     );
 }
@@ -176,7 +205,7 @@ fn restore_paths_saves_the_untracked_file_blocking_a_tracked_directory() {
     let outcome = git_engine::restore_paths(&repo_path, &[NESTED_FILE.to_string()], false).unwrap();
     assert_eq!(std::fs::read_to_string(workdir.join(NESTED_FILE)).unwrap(), NESTED_INITIAL);
     assert!(
-        outcome.discard.discard_id.is_some(),
+        outcome.discard_id.is_some(),
         "the file restore_paths had to delete to make room must be saved, not lost"
     );
 
@@ -320,8 +349,14 @@ fn mirror_fetch_with_a_foreign_discard_entry_is_harmless() {
         .unwrap();
     assert!(fetch_output.status.success(), "{}", String::from_utf8_lossy(&fetch_output.stderr));
 
-    let listing = git_engine::list_discards(clone_path.to_str().unwrap()).unwrap();
-    assert_eq!(listing.entries.len(), 1);
+    let id = &listing.entries[0].id;
+    let clone = clone_path.to_str().unwrap();
+    let fetched = git_engine::list_discards(clone).unwrap();
+    assert!(fetched.entries.is_empty(), "a fetched entry must not be listed as made here");
+    assert_eq!(fetched.unreadable_entries, vec![id.clone()]);
+    assert_eq!(fetched.budget_bytes_used, 0);
+    let error = git_engine::restore_discard(clone, id).unwrap_err();
+    assert!(matches!(error, Error::Discard { reason: DiscardRejection::ForeignClone { .. } }));
     assert_eq!(
         std::fs::read_to_string(clone_path.join(TRACKED_FILE)).unwrap(),
         INITIAL_CONTENT,
@@ -385,6 +420,10 @@ fn an_unreadable_entry_is_reported_and_never_auto_evicted() {
     );
     let listing = git_engine::list_discards(&repo_path).unwrap();
     assert_eq!(listing.unreadable_entries, vec![CORRUPT_ID.to_string()]);
+
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    git_engine::delete_discard(&repo_path, CORRUPT_ID, environment).unwrap();
+    assert!(git_engine::list_discards(&repo_path).unwrap().unreadable_entries.is_empty());
 }
 
 #[test]
@@ -651,7 +690,7 @@ fn restore_discard_refuses_a_crafted_entry_through_a_symlinked_parent() {
 
     let outcome = git_engine::restore_discard(&repo_path, &id).unwrap();
     assert_eq!(outcome.status, DiscardRestoreStatus::Conflicted);
-    assert_eq!(outcome.conflicted_paths, vec!["escape/stolen.txt".to_string()]);
+    assert_eq!(conflicted(&outcome), vec!["escape/stolen.txt".to_string()]);
     assert!(
         !outside.path().join("stolen.txt").exists(),
         "a crafted entry must never be allowed to write through a symlinked parent"
@@ -705,7 +744,7 @@ fn restore_paths_discards_one_file_while_another_has_an_open_conflict() {
 
     let outcome = git_engine::restore_paths(&repo_path, &[OTHER_FILE.to_string()], false).unwrap();
     assert_eq!(std::fs::read_to_string(workdir.join(OTHER_FILE)).unwrap(), OTHER_BASE);
-    assert!(outcome.discard.discard_id.is_some());
+    assert!(outcome.discard_id.is_some());
 
     let reopened = Repository::open(&repo_path).unwrap();
     let index = reopened.index().unwrap();
@@ -756,7 +795,7 @@ fn restore_discard_leaves_a_directory_standing_at_a_saved_path_untouched() {
         std::fs::read_to_string(workdir.join(TRACKED_FILE).join("inside.txt")).unwrap(),
         "untouched\n"
     );
-    assert_eq!(outcome.conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(conflicted(&outcome), vec![TRACKED_FILE.to_string()]);
 }
 
 #[test]
@@ -923,9 +962,9 @@ fn restore_paths_refuses_an_unsavable_name_and_saves_the_rest_once_confirmed() {
         INITIAL,
         "the good path must still be restored"
     );
-    assert_eq!(outcome.discard.unsaved_paths, vec![bad_name.clone()]);
+    assert_eq!(outcome.unsaved_paths, vec![bad_name.clone()]);
     assert!(
-        outcome.discard.discard_id.is_some(),
+        outcome.discard_id.is_some(),
         "the normal file's backup must not be lost because the other file's name could not be saved"
     );
 
@@ -945,7 +984,7 @@ fn restore_paths_refuses_when_before_content_exceeds_the_repository_budget() {
     let repo = &scratch.repo;
     let workdir = scratch.path.clone();
     const FILE_COUNT: usize = 11;
-    let file_bytes = git_engine::DISCARD_MAX_FILE_BYTES - (1024 * 1024);
+    let file_bytes = MAX_FILE_BYTES - (1024 * 1024);
     let mut names = Vec::new();
     for index in 0..FILE_COUNT {
         let name = format!("big-{index}.bin");
@@ -974,7 +1013,7 @@ fn restore_paths_refuses_when_before_content_exceeds_the_repository_budget() {
     }
 
     let outcome = git_engine::restore_paths(&repo_path, &names, true).unwrap();
-    assert_eq!(outcome.discard.not_saved, Some(DiscardNotSavedReason::TooLarge));
+    assert_eq!(outcome.not_saved, Some(DiscardNotSavedReason::TooLarge));
     for name in &names {
         assert_eq!(
             std::fs::read_to_string(workdir.join(name)).unwrap(),
@@ -1041,8 +1080,7 @@ fn restore_discard_brings_back_mixed_line_endings_byte_for_byte() {
 
     let discarded =
         git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false).unwrap();
-    let outcome =
-        git_engine::restore_discard(&repo_path, &discarded.discard.discard_id.unwrap()).unwrap();
+    let outcome = git_engine::restore_discard(&repo_path, &discarded.discard_id.unwrap()).unwrap();
     assert_eq!(outcome.status, DiscardRestoreStatus::Applied);
     assert_eq!(std::fs::read(workdir.join(TRACKED_FILE)).unwrap(), MIXED);
 }
@@ -1071,10 +1109,111 @@ fn restore_discard_works_file_by_file_and_after_the_clone_moved() {
     let outcome = git_engine::restore_discard(repo_path, &listing.entries[0].id).unwrap();
     assert_eq!(outcome.status, DiscardRestoreStatus::Conflicted);
     assert_eq!(outcome.restored_paths, vec![TRACKED_FILE.to_string()]);
-    assert_eq!(outcome.conflicted_paths, vec![OTHER_FILE.to_string()]);
+    assert_eq!(conflicted(&outcome), vec![OTHER_FILE.to_string()]);
     assert_eq!(std::fs::read_to_string(moved_path.join(TRACKED_FILE)).unwrap(), DIRTY_CONTENT);
     assert_eq!(
         std::fs::read_to_string(moved_path.join(OTHER_FILE)).unwrap(),
         CHANGED_AFTER_DISCARD
     );
+}
+
+#[test]
+fn restore_discard_refuses_a_symlink_that_leaves_the_worktree() {
+    let scratch = common::init_repo("discard-crafted-escaping-link");
+    let repo = &scratch.repo;
+    const LINK: &str = "link";
+    let target = repo.blob(b"../outside").unwrap();
+    let mut builder = repo.treebuilder(None).unwrap();
+    builder.insert(LINK, target, i32::from(FileMode::Link)).unwrap();
+    let before = builder.write().unwrap();
+    let id = craft_discard_entry(repo, before, empty_tree(repo), unix_now());
+
+    let outcome = git_engine::restore_discard(scratch.path.to_str().unwrap(), &id).unwrap();
+    assert_eq!(conflicted(&outcome), vec![LINK.to_string()]);
+    assert!(std::fs::symlink_metadata(scratch.path.join(LINK)).is_err());
+}
+
+#[test]
+fn restore_discard_compares_every_file_before_it_brings_back_gitattributes() {
+    let fixture = BareRemoteFixture::new("discard-gitattributes");
+    let repo = &fixture.local;
+    let workdir = repo.workdir().unwrap().to_path_buf();
+    const ATTRIBUTES_FILE: &str = ".gitattributes";
+    const TEXT_FILE: &str = "notes.txt";
+    const EDITED: &str = "edited\n";
+    repo.config().unwrap().set_bool("core.autocrlf", false).unwrap();
+    test_support::write_and_stage(repo, ATTRIBUTES_FILE, "*.txt text eol=crlf\n");
+    test_support::write_and_stage(repo, TEXT_FILE, "one\n");
+    let parent = repo.head().unwrap().target();
+    let head = test_support::commit_all(repo, "attributes", parent);
+    write_file(&workdir, ATTRIBUTES_FILE, "");
+    write_file(&workdir, TEXT_FILE, EDITED);
+    let repo_path = workdir.to_str().unwrap();
+
+    let id = reset_hard(repo_path, head);
+    assert_eq!(std::fs::read_to_string(workdir.join(TEXT_FILE)).unwrap(), "one\r\n");
+
+    let outcome = git_engine::restore_discard(repo_path, &id).unwrap();
+    assert_eq!(conflicted(&outcome), Vec::<String>::new());
+    assert_eq!(std::fs::read_to_string(workdir.join(TEXT_FILE)).unwrap(), EDITED);
+    assert_eq!(std::fs::read_to_string(workdir.join(ATTRIBUTES_FILE)).unwrap(), "");
+}
+
+#[test]
+fn reset_hard_keeps_a_submodule_and_saves_its_staged_pointer() {
+    let fixture = BareRemoteFixture::new("discard-submodule-pointer");
+    let repo = &fixture.local;
+    let workdir = repo.workdir().unwrap().to_path_buf();
+    const MODULE: &str = "module";
+    let module = Repository::init(workdir.join(MODULE)).unwrap();
+    test_support::write_and_stage(&module, TRACKED_FILE, INITIAL_CONTENT);
+    let module_first = test_support::commit_all(&module, "first", None);
+    let stage_pointer = || {
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new(MODULE)).unwrap();
+        index.write().unwrap();
+        index.get_path(Path::new(MODULE), 0).unwrap().id
+    };
+    let first = stage_pointer();
+    let parent = repo.head().unwrap().target();
+    let head = test_support::commit_all(repo, "add module", parent);
+    test_support::write_and_stage(&module, TRACKED_FILE, DIRTY_CONTENT);
+    test_support::commit_all(&module, "second", Some(module_first));
+    let second = stage_pointer();
+    assert_ne!(first, second);
+    let repo_path = workdir.to_str().unwrap();
+    let pointer = || {
+        let index = Repository::open(repo_path).unwrap().index().unwrap();
+        index.get_path(Path::new(MODULE), 0).unwrap().id
+    };
+
+    let id = reset_hard(repo_path, head);
+    assert_eq!(pointer(), first);
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(MODULE).join(TRACKED_FILE)).unwrap(),
+        DIRTY_CONTENT
+    );
+
+    git_engine::restore_discard(repo_path, &id).unwrap();
+    assert_eq!(pointer(), second);
+}
+
+#[test]
+fn reset_hard_saves_line_endings_that_git_sees_as_unchanged() {
+    let fixture = BareRemoteFixture::new("discard-reset-line-endings");
+    let repo = &fixture.local;
+    let workdir = repo.workdir().unwrap().to_path_buf();
+    const TEXT_FILE: &str = "notes.txt";
+    const MIXED: &str = "one\r\ntwo\n";
+    repo.config().unwrap().set_bool("core.autocrlf", false).unwrap();
+    test_support::write_and_stage(repo, ".gitattributes", "* text=auto\n");
+    test_support::write_and_stage(repo, TEXT_FILE, "one\ntwo\n");
+    let parent = repo.head().unwrap().target();
+    let head = test_support::commit_all(repo, "attributes", parent);
+    write_file(&workdir, TEXT_FILE, MIXED);
+    let repo_path = workdir.to_str().unwrap();
+
+    let id = reset_hard(repo_path, head);
+    git_engine::restore_discard(repo_path, &id).unwrap();
+    assert_eq!(std::fs::read_to_string(workdir.join(TEXT_FILE)).unwrap(), MIXED);
 }

@@ -202,7 +202,7 @@ pub use diff::{
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::{MAX_STATS_PATHS, get_diff_file_stats, get_diff_file_stats_with_checkpoint};
-pub use discard::{DISCARD_MAX_FILE_BYTES, delete_discard, list_discards, restore_discard};
+pub use discard::{delete_discard, list_discards, restore_discard};
 pub use file_inspection::{
     file_at_revision, file_blame, file_history, file_history_with_index, list_files,
 };

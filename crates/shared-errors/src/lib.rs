@@ -178,6 +178,10 @@ fn render_conflict_paths(paths: &[String]) -> String {
 
 pub const MAX_DISPLAYED_CONFLICT_PATHS: usize = 10;
 
+pub(crate) fn render_saved_discard(id: &str) -> String {
+    format!("; the state before it is saved, `gv discard restore {id}` brings it back")
+}
+
 pub fn render_conflict_location(paths: &[String]) -> String {
     if paths.is_empty() {
         return String::new();
@@ -806,7 +810,7 @@ pub enum Error {
     #[error("discard refused: {reason}")]
     Discard { reason: DiscardRejection },
 
-    #[error("{primary}; the state before it is saved, `gv discard restore {id}` brings it back")]
+    #[error("{primary}{}", render_saved_discard(id))]
     DiscardInterrupted {
         #[source]
         primary: Box<Error>,

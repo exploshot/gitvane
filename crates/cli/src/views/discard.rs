@@ -35,7 +35,7 @@ pub fn render(listing: &DiscardListing) -> String {
         text.push_str(&counted_line(
             listing.unreadable_entries.len(),
             "entry(ies)",
-            "could not be read and were left in place",
+            "were not made in this clone or could not be read; `gv discard delete <id>` removes one",
             &listing.unreadable_entries,
         ));
     }
@@ -60,11 +60,18 @@ pub fn restored(outcome: &DiscardRestoreOutcome) -> String {
             outcome.restored_paths.len()
         ),
         DiscardRestoreStatus::Conflicted => format!(
-            "{CONFLICTED_PREFIX}{}: {} file(s) restored, {} left alone because they changed since or could not be written: {}\n",
+            "{CONFLICTED_PREFIX}{}: {} file(s) restored, {} left alone: {}\n",
             sanitize(&outcome.id),
             outcome.restored_paths.len(),
             outcome.conflicted_paths.len(),
-            joined(&outcome.conflicted_paths)
+            outcome
+                .conflicted_paths
+                .iter()
+                .map(|conflict| {
+                    format!("{} ({})", sanitize(&conflict.path), sanitize(&conflict.reason))
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
     };
     if !outcome.unstaged_paths.is_empty() {

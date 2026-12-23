@@ -14,9 +14,7 @@ use git2::{
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-use shared_types::{
-    DiscardCaptureOutcome, DiscardOperation, HunkLineSelection, HunkSelection, RestorePathsOutcome,
-};
+use shared_types::{DiscardCaptureOutcome, DiscardOperation, HunkLineSelection, HunkSelection};
 
 use crate::{
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
@@ -607,7 +605,7 @@ pub fn restore_paths(
     repo_path: &str,
     paths: &[String],
     confirm_without_backup: bool,
-) -> Result<RestorePathsOutcome, Error> {
+) -> Result<DiscardCaptureOutcome, Error> {
     if paths.is_empty() {
         return Err(Error::Validation { reason: RESTORE_PATHS_REQUIRED.to_owned() });
     }
@@ -670,7 +668,7 @@ pub fn restore_paths(
                 .map_err(|err| staging_err("restore_paths", err))
         },
     )?;
-    Ok(RestorePathsOutcome { paths: paths.to_vec(), discard })
+    Ok(discard)
 }
 
 fn changed_against_index(repo: &Repository, index: &Index) -> Result<BTreeSet<Vec<u8>>, Error> {

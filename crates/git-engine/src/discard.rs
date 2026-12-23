@@ -2,10 +2,10 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata, Permissions};
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{
@@ -14,8 +14,8 @@ use git2::{
 };
 use shared_errors::{DiscardRejection, Error};
 use shared_types::{
-    DiscardCaptureOutcome, DiscardListing, DiscardNotSavedReason, DiscardOperation,
-    DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary,
+    DiscardCaptureOutcome, DiscardConflict, DiscardListing, DiscardNotSavedReason,
+    DiscardOperation, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary,
 };
 
 use crate::atomic_write::{publish, publish_if_matches};
@@ -25,16 +25,18 @@ use crate::git_environment::{GitEnvironmentPolicy, capture_capped_output};
 use crate::path_identity::encode;
 use crate::repository::{git_err, open_repository};
 use crate::sequence_state::repository_operation_in_progress;
-use crate::validation::{is_absent, is_canonical_oid_hex};
+use crate::validation::is_absent;
 
 pub const DISCARD_REF_PREFIX: &str = "refs/ngg/discard/";
-pub const DISCARD_MAX_REPO_BYTES: u64 = 500 * 1024 * 1024;
-pub const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
-pub const DISCARD_MAX_PATHS: usize = 5_000;
+const DISCARD_MAX_REPO_BYTES: u64 = 500 * 1024 * 1024;
+const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+const DISCARD_MAX_PATHS: usize = 5_000;
 const DISCARD_RETENTION_DAYS: u32 = 14;
 const DISCARD_RETENTION_SECONDS: i64 = DISCARD_RETENTION_DAYS as i64 * 24 * 60 * 60;
 const DISCARD_MESSAGE_VERSION: u32 = 1;
 
+const MARKER_DIRECTORY: &str = "gitvane/discards";
+const SYMLINKS_KEY: &str = "core.symlinks";
 const OPERATION: &str = "discard";
 const SIGNATURE_NAME: &str = "gitvane";
 const SIGNATURE_EMAIL: &str = "gitvane@localhost";
@@ -60,10 +62,13 @@ const SAVE_TOO_MANY_PATHS: &str = "too many paths change at once";
 const SAVE_TOO_LARGE: &str = "the changed files are too large together";
 const FILE_TOO_LARGE: &str = "the file is too large";
 const SPECIAL_FILE: &str = "it is neither a file nor a symlink";
-const SUBMODULE: &str = "it is a submodule or a nested repository";
+const NESTED_REPOSITORY: &str = "it is a nested repository that would be replaced";
+const ESCAPING_LINK: &str = "it is a symlink that leaves the worktree";
+const CHANGED_SINCE: &str = "it changed after the discard";
 
 type Entry = (Oid, u32);
 pub(crate) type Files = BTreeMap<Vec<u8>, Entry>;
+type States = BTreeMap<Vec<u8>, Option<Entry>>;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,7 +86,11 @@ fn git_error(error: git2::Error) -> Error {
 }
 
 fn io_error(path: &Path, error: io::Error) -> Error {
-    Error::Repo { operation: OPERATION, path: Some(path.to_path_buf()), detail: error.to_string() }
+    Error::Repo {
+        operation: OPERATION,
+        path: Some(path.to_path_buf()),
+        detail: error.kind().to_string(),
+    }
 }
 
 fn unsavable(reason: &str) -> Error {
@@ -116,6 +125,30 @@ fn worktree_identity(repo: &Repository) -> String {
 
 fn discard_ref_name(id: &str) -> String {
     format!("{DISCARD_REF_PREFIX}{id}")
+}
+
+fn marker_path(repo: &Repository, id: &str) -> PathBuf {
+    repo.commondir().join(MARKER_DIRECTORY).join(id)
+}
+
+fn mark(repo: &Repository, id: &str) -> Result<(), Error> {
+    let directory = repo.commondir().join(MARKER_DIRECTORY);
+    fs::create_dir_all(&directory).map_err(|error| io_error(&directory, error))?;
+    let marker = marker_path(repo, id);
+    fs::write(&marker, b"").map_err(|error| io_error(&marker, error))
+}
+
+fn remove_entry(
+    repo: &Repository,
+    reference: &Reference<'_>,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let marker = marker_path(repo, &entry_id(reference)?);
+    crate::ref_transaction::delete_reference(repo, reference, environment)?;
+    match fs::remove_file(&marker) {
+        Err(error) if !is_absent(&error) => Err(io_error(&marker, error)),
+        _ => Ok(()),
+    }
 }
 
 fn index_entry(path: Vec<u8>, id: Oid, mode: u32) -> IndexEntry {
@@ -213,50 +246,94 @@ fn too_large() -> Refusal {
     Refusal { reason: DiscardNotSavedReason::TooLarge, detail: SAVE_TOO_LARGE.to_owned() }
 }
 
-fn inspect(repo: &Repository, raw: &[u8]) -> Result<Option<(PathBuf, Metadata)>, Error> {
+fn is_replaced(relative: &Path, after: &Files) -> bool {
+    relative
+        .ancestors()
+        .filter_map(|path| after.get(path.as_os_str().as_bytes()))
+        .any(|(_, mode)| *mode != GITLINK_MODE)
+}
+
+fn leaves_worktree(relative: &Path, link: &Path) -> bool {
+    let mut depth = relative.ancestors().skip(2).count();
+    let mut descended = false;
+    for component in link.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(_) => descended = true,
+            Component::ParentDir if depth > 0 && !descended => depth -= 1,
+            _ => return true,
+        }
+    }
+    false
+}
+
+fn inspect(repo: &Repository, raw: &[u8], after: &Files) -> Result<u64, Error> {
     let root = workdir(repo)?;
     let relative = Path::new(OsStr::from_bytes(raw));
+    let failed = |error| io_error(relative, error);
     let Some((_, metadata)) = occupant(root, relative)?.filter(|(found, _)| found == relative)
     else {
-        return Ok(None);
+        return Ok(0);
     };
     if metadata.is_dir() {
-        return match holds_repository(&root.join(relative))? {
-            true => Err(unsavable(SUBMODULE)),
-            false => Ok(None),
+        return match is_replaced(relative, after) && holds_repository(&root.join(relative))? {
+            true => Err(unsavable(NESTED_REPOSITORY)),
+            false => Ok(0),
         };
     }
     let target = recovery_path(repo, &encode(raw))?;
-    if !metadata.is_file() && !metadata.is_symlink() {
-        return Err(unsavable(SPECIAL_FILE));
-    }
-    if metadata.len() > DISCARD_MAX_FILE_BYTES {
-        return Err(unsavable(FILE_TOO_LARGE));
-    }
-    if metadata.is_file() {
-        File::open(&target).map_err(|error| io_error(relative, error))?;
-    }
-    Ok(Some((target, metadata)))
-}
-
-fn read_present(target: &Path, metadata: &Metadata) -> Result<(Vec<u8>, u32), Error> {
-    let read = if metadata.is_symlink() {
-        fs::read_link(target).map(|link| (link.into_os_string().into_vec(), LINK_MODE))
+    if metadata.is_symlink() {
+        if leaves_worktree(relative, &fs::read_link(&target).map_err(failed)?) {
+            return Err(unsavable(ESCAPING_LINK));
+        }
     } else if !metadata.is_file() {
         return Err(unsavable(SPECIAL_FILE));
-    } else if metadata.permissions().mode() & OWNER_EXECUTE_BIT != 0 {
-        fs::read(target).map(|content| (content, EXECUTABLE_MODE))
+    } else if metadata.len() > DISCARD_MAX_FILE_BYTES {
+        return Err(unsavable(FILE_TOO_LARGE));
     } else {
-        fs::read(target).map(|content| (content, FILE_MODE))
+        File::open(&target).map_err(failed)?;
+    }
+    Ok(metadata.len())
+}
+
+fn present(repo: &Repository, raw: &[u8], limit: u64) -> Result<Option<(Vec<u8>, Entry)>, Error> {
+    let root = workdir(repo)?;
+    let relative = Path::new(OsStr::from_bytes(raw));
+    let failed = |error| io_error(relative, error);
+    let Some((_, metadata)) = occupant(root, relative)?
+        .filter(|(found, metadata)| found == relative && !metadata.is_dir())
+    else {
+        return Ok(None);
     };
-    read.map_err(|error| io_error(target, error))
+    let target = root.join(relative);
+    let mut content = Vec::new();
+    let mode = if metadata.is_symlink() {
+        content = fs::read_link(&target).map_err(failed)?.into_os_string().into_vec();
+        LINK_MODE
+    } else if !metadata.is_file() {
+        return Err(unsavable(SPECIAL_FILE));
+    } else {
+        File::open(&target)
+            .and_then(|file| file.take(limit.saturating_add(1)).read_to_end(&mut content))
+            .map_err(failed)?;
+        match metadata.permissions().mode() & OWNER_EXECUTE_BIT != 0 {
+            true => EXECUTABLE_MODE,
+            false => FILE_MODE,
+        }
+    };
+    if content.len() as u64 > limit {
+        return Err(unsavable(FILE_TOO_LARGE));
+    }
+    let oid = Oid::hash_object_ext(ObjectType::Blob, &content, repo.object_format())
+        .map_err(git_error)?;
+    Ok(Some((content, (oid, mode))))
 }
 
 fn collect(
     repo: &Repository,
     request: &DiscardRequest,
     unsaved: &mut BTreeMap<Vec<u8>, String>,
-) -> Result<[Files; 4], Refusal> {
+) -> Result<([Files; 4], States), Refusal> {
     if request.workdir_paths.len() + request.staged_paths.len() > DISCARD_MAX_PATHS {
         return Err(Refusal {
             reason: DiscardNotSavedReason::TooManyPaths,
@@ -268,10 +345,10 @@ fn collect(
     let mut candidates = Vec::new();
     let mut size = 0u64;
     for raw in &request.workdir_paths {
-        match inspect(repo, raw) {
-            Ok(found) => {
-                size = size.saturating_add(found.iter().map(|(_, metadata)| metadata.len()).sum());
-                candidates.push((raw, found));
+        match inspect(repo, raw, &request.after) {
+            Ok(bytes) => {
+                size = size.saturating_add(bytes);
+                candidates.push(raw);
             }
             Err(error) => {
                 unsaved.insert(raw.clone(), error.to_string());
@@ -287,10 +364,6 @@ fn collect(
         }
         let staged = staged.map(|entry| (entry.id, entry.mode));
         let next = request.after.get(raw).copied();
-        if staged.iter().chain(&next).any(|(_, mode)| *mode == GITLINK_MODE) {
-            unsaved.insert(raw.clone(), SUBMODULE.to_owned());
-            continue;
-        }
         index_before.extend(staged.map(|entry| (raw.clone(), entry)));
         index_after.extend(next.map(|entry| (raw.clone(), entry)));
     }
@@ -304,11 +377,14 @@ fn collect(
     if size > DISCARD_MAX_REPO_BYTES {
         return Err(too_large());
     }
-    for (raw, found) in candidates {
-        if let Some((target, metadata)) = found {
-            let (content, mode) = read_present(&target, &metadata)?;
-            before.insert(raw.clone(), (repo.blob(&content).map_err(git_error)?, mode));
+    let mut states = States::new();
+    for raw in candidates {
+        let found = present(repo, raw, DISCARD_MAX_FILE_BYTES)?;
+        if let Some((content, entry)) = &found {
+            repo.blob(content).map_err(git_error)?;
+            before.insert(raw.clone(), *entry);
         }
+        states.insert(raw.clone(), found.map(|(_, entry)| entry));
         let next = request.after.get(raw).filter(|(_, mode)| *mode != GITLINK_MODE);
         after.extend(next.map(|entry| (raw.clone(), *entry)));
     }
@@ -316,7 +392,7 @@ fn collect(
     drop_unchanged(index_before, index_after);
     match blob_sizes(repo, &files)?.values().sum::<u64>() > DISCARD_MAX_REPO_BYTES {
         true => Err(too_large()),
-        false => Ok(files),
+        false => Ok((files, states)),
     }
 }
 
@@ -335,7 +411,12 @@ fn drop_unchanged(before: &mut Files, after: &mut Files) {
 }
 
 fn blob_sizes(repo: &Repository, files: &[Files; 4]) -> Result<BTreeMap<Oid, u64>, Error> {
-    let oids: BTreeSet<Oid> = files.iter().flat_map(Files::values).map(|(oid, _)| *oid).collect();
+    let oids: BTreeSet<Oid> = files
+        .iter()
+        .flat_map(Files::values)
+        .filter(|(_, mode)| *mode != GITLINK_MODE)
+        .map(|(oid, _)| *oid)
+        .collect();
     oids.into_iter().map(|oid| blob_size(repo, oid).map(|size| (oid, size))).collect()
 }
 
@@ -343,12 +424,22 @@ fn save(
     repo: &Repository,
     request: &DiscardRequest,
     unsaved: &mut BTreeMap<Vec<u8>, String>,
-) -> Result<Option<String>, Refusal> {
-    let files = collect(repo, request, unsaved)?;
+) -> Result<(Option<String>, States), Refusal> {
+    let (files, states) = collect(repo, request, unsaved)?;
     if files.iter().all(Files::is_empty) {
-        return Ok(None);
+        return Ok((None, states));
     }
-    Ok(Some(write_entry(repo, request.operation, &files, encode_paths(unsaved.keys()))?))
+    let id = write_entry(repo, request.operation, &files, encode_paths(unsaved.keys()))?;
+    Ok((Some(id), states))
+}
+
+fn require_unchanged(repo: &Repository, states: &States) -> Result<(), Error> {
+    for (raw, state) in states {
+        if present(repo, raw, DISCARD_MAX_FILE_BYTES)?.map(|(_, entry)| entry) != *state {
+            return Err(Error::WorkingFileStale { path: encode(raw) });
+        }
+    }
+    Ok(())
 }
 
 fn encode_paths<'path>(paths: impl IntoIterator<Item = &'path Vec<u8>>) -> Vec<String> {
@@ -384,6 +475,7 @@ fn write_entry(
     let commit =
         repo.commit(None, &signature, &signature, &message, &tree, &[]).map_err(git_error)?;
     let id = commit.to_string();
+    mark(repo, &id)?;
     match repo.reference(&discard_ref_name(&id), commit, false, "discard entry") {
         Ok(_) => Ok(id),
         Err(error) if error.code() == ErrorCode::Exists => Ok(id),
@@ -398,9 +490,11 @@ pub(crate) fn capture_around<T>(
     run: impl FnOnce() -> Result<T, Error>,
 ) -> Result<(T, DiscardCaptureOutcome), Error> {
     let mut unsaved = BTreeMap::new();
-    let (discard_id, not_saved) = match save(repo, &request, &mut unsaved) {
-        Ok(id) => (id, None),
-        Err(refusal) if request.confirm_without_backup => (None, Some(refusal.reason)),
+    let (discard_id, states, not_saved) = match save(repo, &request, &mut unsaved) {
+        Ok((id, states)) => (id, states, None),
+        Err(refusal) if request.confirm_without_backup => {
+            (None, States::new(), Some(refusal.reason))
+        }
         Err(Refusal { detail: reason, .. }) => {
             let paths = match unsaved.is_empty() {
                 true => encode_paths(request.workdir_paths.union(&request.staged_paths)),
@@ -409,7 +503,8 @@ pub(crate) fn capture_around<T>(
             return Err(rejected(DiscardRejection::SaveRequired { paths, reason }));
         }
     };
-    let value = match (run(), &discard_id) {
+    let result = require_unchanged(repo, &states).and_then(|()| run());
+    let value = match (result, &discard_id) {
         (Err(primary), Some(id)) => {
             return Err(Error::DiscardInterrupted { primary: Box::new(primary), id: id.clone() });
         }
@@ -440,11 +535,18 @@ fn entry_id(reference: &Reference<'_>) -> Result<String, Error> {
 
 fn read_entry(repo: &Repository, reference: &Reference<'_>) -> Result<DiscardEntry, Error> {
     let id = entry_id(reference)?;
+    let marker = marker_path(repo, &id);
+    if !marker.try_exists().map_err(|error| io_error(&marker, error))? {
+        return Err(rejected(DiscardRejection::ForeignClone { id }));
+    }
     let commit = reference.peel_to_commit().map_err(|error| corrupt_git(&id, error))?;
     let text = commit.message().map_err(|error| corrupt_git(&id, error))?;
     let message: DiscardMessage =
         serde_json::from_str(text).map_err(|_| corrupt(&id, MALFORMED_METADATA))?;
-    if commit.parent_count() != 0 || message.version != DISCARD_MESSAGE_VERSION {
+    if commit.id().to_string() != id
+        || commit.parent_count() != 0
+        || message.version != DISCARD_MESSAGE_VERSION
+    {
         return Err(corrupt(&id, MALFORMED_METADATA));
     }
     let tree = commit.tree().map_err(|error| corrupt_git(&id, error))?;
@@ -469,15 +571,10 @@ fn discard_refs(repo: &Repository) -> Result<Vec<Reference<'_>>, Error> {
 }
 
 fn find_entry_ref<'repo>(repo: &'repo Repository, id: &str) -> Result<Reference<'repo>, Error> {
-    if !is_canonical_oid_hex(id) {
-        return Err(rejected(DiscardRejection::InvalidEntryId { id: id.to_owned() }));
-    }
-    repo.find_reference(&discard_ref_name(id)).map_err(|error| {
-        if error.code() == ErrorCode::NotFound {
-            rejected(DiscardRejection::EntryNotFound { id: id.to_owned() })
-        } else {
-            git_error(error)
-        }
+    repo.find_reference(&discard_ref_name(id)).map_err(|error| match error.code() {
+        ErrorCode::NotFound => rejected(DiscardRejection::EntryNotFound { id: id.to_owned() }),
+        ErrorCode::InvalidSpec => rejected(DiscardRejection::InvalidEntryId { id: id.to_owned() }),
+        _ => git_error(error),
     })
 }
 
@@ -531,10 +628,7 @@ pub fn delete_discard(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
-    let reference = find_entry_ref(&repo, id)?;
-    let entry = read_entry(&repo, &reference)?;
-    ensure_same_worktree(&repo, &entry)?;
-    crate::ref_transaction::delete_reference(&repo, &reference, environment)
+    remove_entry(&repo, &find_entry_ref(&repo, id)?, environment)
 }
 
 pub(crate) fn delete_all_discards(
@@ -543,7 +637,7 @@ pub(crate) fn delete_all_discards(
 ) -> Result<usize, Error> {
     let mut removed = 0usize;
     for reference in discard_refs(repo)? {
-        crate::ref_transaction::delete_reference(repo, &reference, environment)?;
+        remove_entry(repo, &reference, environment)?;
         removed += 1;
     }
     Ok(removed)
@@ -557,6 +651,7 @@ fn cleanup(repo: &Repository, kept: &str, environment: GitEnvironmentPolicy) -> 
     for reference in discard_refs(repo)? {
         match read_entry(repo, &reference) {
             Ok(entry) => entries.push((entry.message.created_at.min(now), entry)),
+            Err(Error::Discard { reason: DiscardRejection::ForeignClone { .. } }) => {}
             Err(error) => unreadable = Err(error),
         }
     }
@@ -571,9 +666,7 @@ fn cleanup(repo: &Repository, kept: &str, environment: GitEnvironmentPolicy) -> 
             continue;
         }
         match repo.find_reference(&discard_ref_name(&entry.id)) {
-            Ok(reference) => {
-                crate::ref_transaction::delete_reference(repo, &reference, environment)?;
-            }
+            Ok(reference) => remove_entry(repo, &reference, environment)?,
             Err(error) if error.code() == ErrorCode::NotFound => {}
             Err(error) => return Err(git_error(error)),
         }
@@ -589,15 +682,22 @@ pub fn restore_discard(repo_path: &str, id: &str) -> Result<DiscardRestoreOutcom
     let entry = read_entry(&repo, &find_entry_ref(&repo, id)?)?;
     ensure_same_worktree(&repo, &entry)?;
     let [before, after, index_before, index_after] = &entry.files;
-    let unstaged_paths = restore_index(&repo, index_before, index_after)?;
-    let mut restored_paths = Vec::new();
+    let mut planned = Vec::new();
     let mut conflicted_paths = Vec::new();
     let removed = after.keys().filter(|raw| !before.contains_key(*raw));
     for raw in removed.chain(before.keys()) {
-        match restore_file(&repo, raw, before.get(raw), after.get(raw)) {
-            Ok(true) => restored_paths.push(encode(raw)),
-            Ok(false) => {}
-            Err(_) => conflicted_paths.push(encode(raw)),
+        match state_to_replace(&repo, raw, before.get(raw), after.get(raw)) {
+            Ok(Some(state)) => planned.push((raw, state)),
+            Ok(None) => {}
+            Err(error) => conflicted_paths.push(conflict(raw, &error)),
+        }
+    }
+    let unstaged_paths = restore_index(&repo, index_before, index_after)?;
+    let mut restored_paths = Vec::new();
+    for (raw, state) in planned {
+        match restore_file(&repo, raw, before.get(raw), state) {
+            Ok(()) => restored_paths.push(encode(raw)),
+            Err(error) => conflicted_paths.push(conflict(raw, &error)),
         }
     }
     Ok(DiscardRestoreOutcome {
@@ -613,53 +713,75 @@ pub fn restore_discard(repo_path: &str, id: &str) -> Result<DiscardRestoreOutcom
     })
 }
 
-fn restore_file(
+fn conflict(raw: &[u8], error: &Error) -> DiscardConflict {
+    let reason = match error.validation_reason() {
+        Some(reason) => reason.to_owned(),
+        None => error.to_string(),
+    };
+    DiscardConflict { path: encode(raw), reason }
+}
+
+fn state_to_replace(
     repo: &Repository,
     raw: &[u8],
     before: Option<&Entry>,
     after: Option<&Entry>,
-) -> Result<bool, Error> {
-    let root = workdir(repo)?;
+) -> Result<Option<Option<Entry>>, Error> {
     let relative = Path::new(OsStr::from_bytes(raw));
-    let name = encode(raw);
-    let stale = || Error::WorkingFileStale { path: name.clone() };
-    let failed = |error| io_error(relative, error);
-    let present = match occupant(root, relative)?.filter(|(found, _)| found == relative) {
-        Some((_, metadata)) if metadata.is_dir() => return Err(stale()),
-        Some((_, metadata)) => Some(read_present(&root.join(relative), &metadata)?),
-        None => None,
-    };
-    let current = match &present {
-        Some((content, mode)) => {
-            let oid = Oid::hash_object_ext(ObjectType::Blob, content, repo.object_format());
-            Some((oid.map_err(git_error)?, *mode))
-        }
-        None => None,
-    };
-    if current.as_ref() == before {
-        return Ok(false);
+    let state = present(repo, raw, u64::MAX)?.map(|(_, entry)| entry);
+    if state.as_ref() == before {
+        return Ok(None);
     }
-    let target = recovery_path(repo, &name)?;
-    let expected = match &current {
+    let expected = match &state {
         Some((oid, mode)) => {
+            let links = has_symlinks(repo)?;
             before.into_iter().chain(after).any(|(saved, saved_mode)| {
-                saved == oid && (*saved_mode == LINK_MODE) == (*mode == LINK_MODE)
-            }) || (*mode != LINK_MODE && checks_in_as(repo, relative, &target, after)?)
+                saved == oid && (!links || (*saved_mode == LINK_MODE) == (*mode == LINK_MODE))
+            }) || (*mode != LINK_MODE && checks_in_as(repo, relative, after)?)
         }
         None => after.is_none(),
     };
     if !expected {
-        return Err(stale());
+        return Err(unsavable(CHANGED_SINCE));
+    }
+    if let Some((oid, _)) = before.filter(|(_, mode)| *mode == LINK_MODE) {
+        let blob = repo.find_blob(*oid).map_err(git_error)?;
+        if leaves_worktree(relative, Path::new(OsStr::from_bytes(blob.content()))) {
+            return Err(unsavable(ESCAPING_LINK));
+        }
+    }
+    Ok(Some(state))
+}
+
+fn has_symlinks(repo: &Repository) -> Result<bool, Error> {
+    match repo.config().and_then(|config| config.get_bool(SYMLINKS_KEY)) {
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(true),
+        configured => configured.map_err(git_error),
+    }
+}
+
+fn restore_file(
+    repo: &Repository,
+    raw: &[u8],
+    before: Option<&Entry>,
+    state: Option<Entry>,
+) -> Result<(), Error> {
+    let relative = Path::new(OsStr::from_bytes(raw));
+    let failed = |error| io_error(relative, error);
+    let target = recovery_path(repo, &encode(raw))?;
+    let present = present(repo, raw, u64::MAX)?;
+    if present.as_ref().map(|(_, entry)| *entry) != state {
+        return Err(unsavable(CHANGED_SINCE));
     }
     let Some((oid, mode)) = before else {
         fs::remove_file(&target).map_err(failed)?;
-        return remove_empty_parents(root, relative).map(|()| true);
+        return remove_empty_parents(workdir(repo)?, relative);
     };
     let blob = repo.find_blob(*oid).map_err(git_error)?;
     match &present {
-        Some((content, present_mode)) if ![*present_mode, *mode].contains(&LINK_MODE) => {
+        Some((content, (_, present_mode))) if ![*present_mode, *mode].contains(&LINK_MODE) => {
             if !publish_if_matches(&target, blob.content(), content).map_err(failed)? {
-                return Err(stale());
+                return Err(unsavable(CHANGED_SINCE));
             }
         }
         _ => {
@@ -670,8 +792,7 @@ fn restore_file(
                 fs::create_dir_all(parent).map_err(failed)?;
             }
             if *mode == LINK_MODE {
-                symlink(OsStr::from_bytes(blob.content()), &target).map_err(failed)?;
-                return Ok(true);
+                return symlink(OsStr::from_bytes(blob.content()), &target).map_err(failed);
             }
             publish(&target, blob.content(), true).map_err(failed)?;
         }
@@ -684,22 +805,17 @@ fn restore_file(
     if wanted != bits {
         fs::set_permissions(&target, Permissions::from_mode(wanted)).map_err(failed)?;
     }
-    Ok(true)
+    Ok(())
 }
 
-fn checks_in_as(
-    repo: &Repository,
-    relative: &Path,
-    target: &Path,
-    after: Option<&Entry>,
-) -> Result<bool, Error> {
+fn checks_in_as(repo: &Repository, relative: &Path, after: Option<&Entry>) -> Result<bool, Error> {
     let Some((oid, _)) = after.filter(|(_, mode)| *mode != LINK_MODE) else {
         return Ok(false);
     };
     let mut attributes_path = OsString::from("--path=");
     attributes_path.push(relative);
     let mut hash = command(repo, GitEnvironmentPolicy::ScrubInherited)?;
-    hash.arg("hash-object").arg(attributes_path).arg("--").arg(target);
+    hash.arg("hash-object").arg(attributes_path).arg("--").arg(relative);
     let output =
         capture_capped_output(&mut hash, OPERATION, Some(HASH_OUTPUT_BYTES), HASH_OUTPUT_BYTES)?;
     Ok(output.stdout.trim_ascii() == oid.to_string().as_bytes())

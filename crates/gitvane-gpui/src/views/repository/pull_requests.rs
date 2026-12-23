@@ -13,7 +13,7 @@ use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, PrSyncSummary, RefKind};
 
 use super::operations::{push_failure, push_note};
-use super::{RepositoryEvent, RepositoryView};
+use super::{RepositoryEvent, RepositoryState, RepositoryView};
 
 use crate::atoms::{
     ActionHandler, SearchKey, scrolled_rows, search_key, typing_in_field, viewport_rows,
@@ -1186,6 +1186,10 @@ impl RepositoryView {
         let handler = self.pull_requests_handler(cx);
         repository_pull_requests_panel(
             &RepositoryPullRequestsView {
+                default_branch: match &self.state {
+                    RepositoryState::Ready(data) => data.default_branch.as_deref(),
+                    _ => None,
+                },
                 body: model.body(),
                 syncing: model.syncing(),
                 selected: model.selected_row().map(|row| row.key.as_str()),

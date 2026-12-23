@@ -3,7 +3,7 @@ use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
 use crate::atoms::{IconName, IconSize, icon_sized};
 use crate::copy;
-use crate::model::{RefRowKind, RefTone};
+use crate::model::RefRowKind;
 use crate::theme::{self, Tint};
 
 pub fn ref_glyph(kind: RefRowKind) -> IconName {
@@ -20,40 +20,36 @@ pub fn ref_glyph(kind: RefRowKind) -> IconName {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChipColors {
-    pub text: u32,
-    pub fill: Tint,
-    pub edge: Tint,
+struct ChipColors {
+    text: u32,
+    fill: Tint,
+    edge: Tint,
 }
 
-pub fn tone_colors(tone: RefTone) -> ChipColors {
-    let palette = theme::palette();
-    match tone {
-        RefTone::Head => {
-            ChipColors { text: palette.teal, fill: palette.ref_teal, edge: palette.ref_teal_edge }
+fn ref_colors(index: Option<usize>) -> ChipColors {
+    match index {
+        Some(index) => {
+            let color = theme::graph_color(Some(index));
+            ChipColors {
+                text: theme::GRAPH_LABEL_TEXT,
+                fill: theme::tint(color, theme::GRAPH_LABEL_FILL_PERCENT),
+                edge: theme::tint(color, theme::GRAPH_LABEL_FILL_PERCENT),
+            }
         }
-        RefTone::Tracked => {
-            ChipColors { text: palette.blue, fill: palette.ref_blue, edge: palette.ref_blue_edge }
+        None => {
+            let color = theme::palette().text_secondary;
+            ChipColors {
+                text: color,
+                fill: theme::tint(color, theme::REF_NEUTRAL_FILL_PERCENT),
+                edge: theme::tint(color, theme::REF_NEUTRAL_EDGE_PERCENT),
+            }
         }
-        RefTone::Untracked => {
-            ChipColors { text: palette.pink, fill: palette.ref_pink, edge: palette.ref_pink_edge }
-        }
-        RefTone::Remote => ChipColors {
-            text: palette.accent,
-            fill: palette.ref_accent,
-            edge: palette.ref_accent_edge,
-        },
-        RefTone::Tag => ChipColors {
-            text: palette.text_secondary,
-            fill: theme::tint(palette.text_secondary, theme::REF_NEUTRAL_FILL_PERCENT),
-            edge: theme::tint(palette.text_secondary, theme::REF_NEUTRAL_EDGE_PERCENT),
-        },
     }
 }
 
-pub fn ref_chip(label: impl Into<SharedString>, tone: RefTone, kind: RefRowKind) -> Div {
+pub fn ref_chip(label: impl Into<SharedString>, color: Option<usize>, kind: RefRowKind) -> Div {
     let label: SharedString = label.into();
-    let colors = tone_colors(tone);
+    let colors = ref_colors(color);
     div()
         .flex()
         .flex_none()

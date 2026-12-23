@@ -56,7 +56,7 @@ fn chip(
     let entered = Rc::clone(branch);
     let moved = Rc::clone(branch);
     let (entered_id, moved_id) = (row.id.clone(), row.id.clone());
-    let element = ref_chip(SharedString::from(row.chip_label()), row.tone, row.kind)
+    let element = ref_chip(SharedString::from(row.chip_label()), row.color, row.kind)
         .debug_selector(move || selector)
         .id(commit_ref_chip_id(sha, &row.id))
         .on_hover(move |hovered, window, cx| {

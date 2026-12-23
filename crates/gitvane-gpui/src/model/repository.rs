@@ -78,6 +78,7 @@ pub enum RefRowKind {
 pub struct RefRowView {
     pub id: String,
     pub kind: RefRowKind,
+    pub color: Option<usize>,
     pub label: String,
     pub current: bool,
     pub ahead: u32,
@@ -164,6 +165,7 @@ pub fn sticky_section(tops: &[f32], viewport_top: f32, header_px: f32) -> Option
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeadChip {
+    pub color: usize,
     pub id: String,
     pub name: String,
     pub tracking: Option<(u32, u32)>,
@@ -174,6 +176,10 @@ impl HeadChip {
     pub fn of(data: &RepositoryData, changes: Option<usize>) -> Option<Self> {
         let head = data.head_branch()?;
         Some(Self {
+            color: crate::theme::branch_color_index(
+                &head.full_name,
+                data.default_branch.as_deref(),
+            ),
             id: format!("{BRANCH_ID_PREFIX}{}", head.full_name),
             name: head.name.clone(),
             tracking: head
@@ -263,6 +269,7 @@ impl<T> Listing<T> {
 
 #[derive(Debug, Clone)]
 pub struct RepositoryData {
+    pub default_branch: Option<String>,
     pub branches: Vec<BranchRef>,
     pub tags: Listing<Vec<String>>,
     pub remotes: Vec<RemoteEntry>,
@@ -844,10 +851,12 @@ fn branch_row(
     label: String,
     kind: RefRowKind,
     prefix: &str,
+    default_branch: Option<&str>,
 ) -> RefRowView {
     let (ahead, behind, tooltip) = branch_tracking(trackers, branch);
     RefRowView {
         id: format!("{prefix}{}", branch.full_name),
+        color: Some(crate::theme::branch_color_index(&branch.full_name, default_branch)),
         kind,
         label,
         current: branch.is_head,
@@ -873,6 +882,7 @@ fn local_group(data: &RepositoryData, query: &str) -> RefGroup {
                 branch.name.clone(),
                 RefRowKind::LocalBranch,
                 BRANCH_ID_PREFIX,
+                data.default_branch.as_deref(),
             )
         })
         .collect();
@@ -909,6 +919,7 @@ fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
                         label.to_owned(),
                         RefRowKind::RemoteBranch,
                         REMOTE_ID_PREFIX,
+                        data.default_branch.as_deref(),
                     ))
                 })
                 .collect();
@@ -1025,6 +1036,7 @@ fn stash_group(data: &RepositoryData, query: &str) -> RefGroup {
 
 fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowView {
     RefRowView {
+        color: None,
         id,
         kind,
         label,

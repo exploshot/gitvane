@@ -21,8 +21,8 @@ use crate::element_ids::{
     command_options_id, command_run_id, toolbar_action_id, toolbar_menu_item_id,
 };
 use crate::model::{
-    CommandAction, CommandKind, MenuAction, PULL_POLICIES, RefRowKind, RefTone, ToolbarAction,
-    ToolbarMenu, ToolbarReadiness, default_remote_name, policy_hint, policy_label,
+    CommandAction, CommandKind, MenuAction, PULL_POLICIES, RefRowKind, ToolbarAction, ToolbarMenu,
+    ToolbarReadiness, default_remote_name, policy_hint, policy_label,
 };
 use crate::molecules::{
     DropdownAlign, dropdown_host, ghost_split, option_row, radio_row, reason_menu_row, recovery_row,
@@ -44,6 +44,7 @@ pub struct CommandPanelState<'a> {
     pub draft: &'a RepositoryCommandOptions,
     pub remotes: &'a [RemoteEntry],
     pub branch: Option<&'a str>,
+    pub default_branch: Option<&'a str>,
     pub upstream: Option<&'a str>,
     pub no_verify: bool,
     pub pull_outcome: &'a [SharedString],
@@ -412,11 +413,23 @@ fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
     Some(
         layout::inline(px(theme::SPACE_8_PX))
             .min_w_0()
-            .child(ref_chip(branch.to_owned(), RefTone::Head, RefRowKind::LocalBranch))
+            .child(ref_chip(
+                branch.to_owned(),
+                Some(theme::branch_color_index(branch, panel.default_branch)),
+                RefRowKind::LocalBranch,
+            ))
             .children(target.into_iter().flat_map(|target| {
                 [
                     muted_text(copy::ARROW).into_any_element(),
-                    ref_chip(target, RefTone::Remote, RefRowKind::RemoteBranch).into_any_element(),
+                    ref_chip(
+                        target.clone(),
+                        Some(theme::branch_color_index(
+                            &format!("refs/remotes/{target}"),
+                            panel.default_branch,
+                        )),
+                        RefRowKind::RemoteBranch,
+                    )
+                    .into_any_element(),
                 ]
             })),
     )

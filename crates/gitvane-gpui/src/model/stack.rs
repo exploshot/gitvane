@@ -22,6 +22,7 @@ use shared_types::{
 use std::collections::{BTreeMap, BTreeSet};
 use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
+use super::stack_lanes::stack_display_rails;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::pull_requests::CiCounts;
@@ -30,6 +31,7 @@ use crate::model::stack_operation::{
     step_entries, tier_label,
 };
 use crate::model::times::relative_long;
+use crate::model::{BranchColor, DisplayRail};
 use crate::model::{
     InspectorField, LoadGate, ManagementConfirmation, PullRequestRowView, SidebarKey,
     cursor_target, short_oid, stack_rails, state_pill,
@@ -311,7 +313,7 @@ pub struct StackBranchRow {
     pub actions: Vec<(StackAction, &'static str)>,
     pub focused: bool,
     pub select: StackAction,
-    pub rail: RowRail,
+    pub rail: DisplayRail,
     pub commits: Vec<StackCommitLine>,
     pub more_commits: bool,
 }
@@ -333,7 +335,7 @@ pub struct StackTitle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackTableRow {
     pub number: String,
-    pub rail: RowRail,
+    pub rail: DisplayRail,
     pub title: String,
     pub branch: String,
     pub here: bool,
@@ -358,7 +360,7 @@ pub struct StackFold {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackTrunkRow {
     pub branch: String,
-    pub rail: RowRail,
+    pub rail: DisplayRail,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -400,6 +402,7 @@ pub struct StackEmpty {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StackSections {
+    pub default_branch: Option<String>,
     pub empty: StackEmpty,
     pub title: Option<StackTitle>,
     pub mode: StackMode,
@@ -461,6 +464,7 @@ enum Pending {
 
 #[derive(Debug, Default)]
 pub struct StackModel {
+    default_branch: Option<String>,
     data: Option<StackPanelData>,
     imports: Vec<StackImportOffer>,
     imports_detected: bool,
@@ -1955,6 +1959,10 @@ fn toggle_member(list: &mut Vec<String>, value: String) {
 }
 
 impl StackModel {
+    pub fn set_default_branch(&mut self, branch: Option<String>) {
+        self.default_branch = branch;
+    }
+
     pub fn close(&mut self) {
         self.expanded.clear();
         self.expanded_restores.clear();
@@ -2533,6 +2541,7 @@ impl StackModel {
         });
         let candidate_total = data.listing.candidates.len() + data.remote.stacks.len();
         let mut sections = StackSections {
+            default_branch: self.default_branch.clone(),
             stacks: self.stack_entries(data, pull_requests),
             operations: all_operations(data)
                 .enumerate()
@@ -2651,7 +2660,15 @@ impl StackModel {
             }
             sections.trunk = Some(StackTrunkRow {
                 branch: selected.trunk_branch.clone(),
-                rail: RowRail { style: RailStyle::Committed, node_lane: 0, segments: Vec::new() },
+                rail: DisplayRail::new(
+                    RowRail { style: RailStyle::Committed, node_lane: 0, segments: Vec::new() },
+                    sections.table.len(),
+                    std::rc::Rc::default(),
+                )
+                .with_colors(
+                    Some(BranchColor::new(&selected.trunk_branch, self.default_branch.as_deref())),
+                    Vec::new(),
+                ),
             });
         }
         if let (Some(preview), Some(stack)) = (&self.preview, &data.selected) {
@@ -2708,7 +2725,7 @@ impl StackModel {
         let children = primary_children(selected);
         let hidden = hidden_branches(selected, collapsed);
         let (nodes, edges, kept) = pruned(selected, &hidden);
-        stack_rails(&nodes, &edges)
+        stack_display_rails(&nodes, &edges, self.default_branch.as_deref())
             .into_iter()
             .enumerate()
             .map(|(position, (visible_index, rail))| {
@@ -2847,7 +2864,7 @@ impl StackModel {
 
     fn branch_entries(&self, data: &StackPanelData, selected: &Stack) -> Vec<StackBranchRow> {
         let focused = self.focused_index(selected);
-        stack_rails(&selected.nodes, &selected.edges)
+        stack_display_rails(&selected.nodes, &selected.edges, self.default_branch.as_deref())
             .into_iter()
             .map(|(index, rail)| {
                 let node = &selected.nodes[index];

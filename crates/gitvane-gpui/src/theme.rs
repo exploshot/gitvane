@@ -892,7 +892,7 @@ pub const SIDEBAR_HEADER_HEIGHT_PX: f32 = 36.0;
 pub const CHIP_GAP_PX: f32 = 5.0;
 pub const SIDEBAR_BOTTOM_PADDING_PX: f32 = 24.0;
 pub const HEAD_CHIP_HEIGHT_PX: f32 = 28.0;
-pub const HEAD_CHIP_TEAL_PERCENT: u32 = 4;
+pub const HEAD_CHIP_BRANCH_PERCENT: u32 = 4;
 pub const COUNT_BADGE_TONE_BG_PERCENT: u32 = 16;
 pub const TREE_HEADER_HEIGHT_PX: f32 = 48.0;
 pub const TREE_TITLE_TEXT_PX: f32 = 16.0;
@@ -933,6 +933,43 @@ pub const GRAPH_LANE_COLORS: [u32; 12] = [
     0x60a5fa, 0xf472b6, 0x34d399, 0xfbbf24, 0xa78bfa, 0xf87171, 0x22d3ee, 0xfb923c, 0x818cf8,
     0xa3e635, 0xe879f9, 0x2dd4bf,
 ];
+pub const GRAPH_LABEL_FILL_PERCENT: u32 = 100;
+pub const GRAPH_LABEL_TEXT: u32 = 0x0b0d12;
+pub const GRAPH_UNNAMED_DARK: u32 = 0x8b95a5;
+pub const GRAPH_UNNAMED_LIGHT: u32 = 0x515966;
+const BRANCH_HASH_OFFSET: u64 = 0xcbf29ce484222325;
+const BRANCH_HASH_PRIME: u64 = 0x100000001b3;
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+const REMOTE_BRANCH_PREFIX: &str = "refs/remotes/";
+
+pub fn branch_name(name: &str) -> &str {
+    if let Some(local) = name.strip_prefix(LOCAL_BRANCH_PREFIX) {
+        return local;
+    }
+    match name.strip_prefix(REMOTE_BRANCH_PREFIX).and_then(|remote| remote.split_once('/')) {
+        Some((_, branch)) => branch,
+        None => name,
+    }
+}
+
+pub fn branch_color_index(name: &str, default_branch: Option<&str>) -> usize {
+    let name = branch_name(name);
+    if default_branch.is_some_and(|default| branch_name(default) == name) {
+        return 0;
+    }
+    let hash = name.bytes().fold(BRANCH_HASH_OFFSET, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(BRANCH_HASH_PRIME)
+    });
+    1 + (hash % (GRAPH_LANE_COLORS.len() - 1) as u64) as usize
+}
+
+pub fn graph_color(index: Option<usize>) -> u32 {
+    match index {
+        Some(index) => GRAPH_LANE_COLORS[index],
+        None if palette().is_dark => GRAPH_UNNAMED_DARK,
+        None => GRAPH_UNNAMED_LIGHT,
+    }
+}
 pub const GRAPH_COLUMN_COUNT: usize = 6;
 pub const GRAPH_MESSAGE_DEFAULT_PX: f32 = 360.0;
 pub const GRAPH_COLUMN_DEFAULT_PX: [f32; GRAPH_COLUMN_COUNT] =
@@ -955,6 +992,7 @@ pub const REF_CHIP_LIMIT: usize = 1;
 pub const REF_CHIP_HEIGHT_PX: f32 = 19.0;
 pub const REF_LABEL_MAX_CHARS: usize = 18;
 pub const REF_LABEL_MIN_PREFIX_CHARS: usize = 3;
+pub const PR_BRANCH_WIDTH_PX: f32 = 144.0;
 pub const WORKTREE_PATH_MAX_CHARS: usize = 48;
 pub const GRAPH_MENU_ROW_HEIGHT_PX: f32 = 40.0;
 pub const BRANCH_CARD_WIDTH_PX: f32 = 300.0;

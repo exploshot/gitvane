@@ -849,6 +849,7 @@ impl RepositoryView {
                         view.data_revision += 1;
                         if let RepositoryState::Ready(data) = &mut view.state {
                             data.adopt_divergence(&counted, &HashSet::new());
+                            view.graph.set_default_branch(data.default_branch.clone());
                             view.graph.set_refs(&data.branches, &data.uncounted);
                         }
                         view.load_divergence(cx);
@@ -919,6 +920,8 @@ impl RepositoryView {
                     self.code_search.clear();
                     self.run_file_search(true, cx);
                 }
+                self.graph.set_default_branch(data.default_branch.clone());
+                self.stack.set_default_branch(data.default_branch.clone());
                 let pin = self.graph.set_refs(&data.branches, &data.uncounted);
                 if let Some((generation, revision)) = self.branch_contains.refresh() {
                     self.scan_branch_contains(generation, revision, cx);
@@ -4348,6 +4351,7 @@ impl RepositoryView {
                         draft: self.commands.draft(),
                         remotes: &data.remotes,
                         branch: data.current_branch(),
+                        default_branch: data.default_branch.as_deref(),
                         upstream: data.current_upstream(),
                         no_verify: self.commands.push_no_verify(),
                         pull_outcome: self.commands.pull_outcome_for(data.current_branch()),

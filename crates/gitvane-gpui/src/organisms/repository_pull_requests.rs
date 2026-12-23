@@ -35,6 +35,7 @@ use gpui_base::v_flex;
 pub type RepositoryPullRequestsHandler = ActionHandler<RepositoryPullRequestsAction>;
 
 pub struct RepositoryPullRequestsView<'a> {
+    pub default_branch: Option<&'a str>,
     pub body: Option<&'a RepositoryPullRequestsBody>,
     pub syncing: bool,
     pub selected: Option<&'a str>,
@@ -74,6 +75,7 @@ fn repository_list(
             pull_request_row(
                 row,
                 PullRequestRowOptions {
+                    default_branch: panel.default_branch.map(str::to_owned),
                     shows_repository: false,
                     density,
                     shows_updated: filter.parsed.sort == PrListSort::Updated,

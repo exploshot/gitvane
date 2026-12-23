@@ -1,25 +1,32 @@
-use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{SharedString, Stateful, div, rgb};
+use gpui::{SharedString, Stateful};
 
-use crate::atoms::{IconName, IconSize, TooltipExt, icon_sized};
+use crate::atoms::{TooltipExt, ref_chip};
 use crate::element_ids::FOOTER_BRANCH_SELECTOR;
+use crate::model::RefRowKind;
 use crate::theme;
 
-pub fn branch_chip(name: impl Into<SharedString>) -> Stateful<gpui::Div> {
-    identified_branch_chip(FOOTER_BRANCH_SELECTOR.to_owned(), name)
+pub fn branch_chip(name: impl Into<SharedString>, color: Option<usize>) -> Stateful<gpui::Div> {
+    let name = name.into();
+    let selector = FOOTER_BRANCH_SELECTOR.to_owned();
+    ref_chip(name.clone(), color, RefRowKind::LocalBranch)
+        .id(FOOTER_BRANCH_SELECTOR)
+        .debug_selector(move || selector.clone())
+        .font_family(theme::MONO_FONT_FAMILY)
+        .hint(name)
 }
 
-pub fn identified_branch_chip(id: String, name: impl Into<SharedString>) -> Stateful<gpui::Div> {
+pub fn identified_branch_chip(
+    id: String,
+    name: impl Into<SharedString>,
+    default_branch: Option<&str>,
+) -> Stateful<gpui::Div> {
     let name = name.into();
     let selector = id.clone();
-    layout::inline(layout::COMPACT)
+    let color = theme::branch_color_index(&name, default_branch);
+    ref_chip(name.clone(), Some(color), RefRowKind::LocalBranch)
         .id(id)
-        .debug_selector(move || selector)
-        .min_w_0()
+        .debug_selector(move || selector.clone())
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_color(rgb(theme::palette().teal))
-        .hint(name.clone())
-        .child(icon_sized(IconName::GitBranch, IconSize::Branch, theme::palette().teal))
-        .child(div().truncate().child(name))
+        .hint(name)
 }

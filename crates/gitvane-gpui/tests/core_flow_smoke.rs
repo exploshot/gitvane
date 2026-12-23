@@ -269,6 +269,7 @@ struct ListHost {
 impl Render for ListHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let view = RepositoryPullRequestsView {
+            default_branch: None,
             body: self.model.body(),
             syncing: false,
             selected: None,

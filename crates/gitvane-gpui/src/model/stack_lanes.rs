@@ -1,5 +1,10 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use shared_types::{StackEdge, StackNode};
 use workspace_runtime::graph_rows::{RailLevel, RailSegment, RailStyle, RowRail};
+
+use crate::model::{BranchColor, DisplayRail};
 
 fn primary_parent(nodes: &[StackNode], edges: &[StackEdge], index: usize) -> Option<usize> {
     let name = &nodes[index].branch_name;
@@ -100,6 +105,41 @@ pub fn stack_rails(nodes: &[StackNode], edges: &[StackEdge]) -> Vec<(usize, RowR
         }
         rows.push((index, RowRail { style: RailStyle::Committed, node_lane, segments }));
     }
+    rows.reverse();
+    rows
+}
+
+pub fn stack_display_rails(
+    nodes: &[StackNode],
+    edges: &[StackEdge],
+    default_branch: Option<&str>,
+) -> Vec<(usize, DisplayRail)> {
+    let mut active: HashMap<usize, BranchColor> = HashMap::new();
+    let colors: Vec<BranchColor> =
+        nodes.iter().map(|node| BranchColor::new(&node.branch_name, default_branch)).collect();
+    let mut rows: Vec<_> = stack_rails(nodes, edges)
+        .into_iter()
+        .enumerate()
+        .rev()
+        .map(|(row, (index, rail))| {
+            let node = colors[index].clone();
+            let segments = rail
+                .segments
+                .iter()
+                .map(|segment| {
+                    if segment.color_lane == rail.node_lane {
+                        Some(node.clone())
+                    } else {
+                        active.get(&segment.color_lane).cloned()
+                    }
+                })
+                .collect();
+            active.insert(rail.node_lane, node.clone());
+            let display =
+                DisplayRail::new(rail, row, Rc::default()).with_colors(Some(node), segments);
+            (index, display)
+        })
+        .collect();
     rows.reverse();
     rows
 }

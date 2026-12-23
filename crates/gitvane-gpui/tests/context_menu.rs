@@ -63,6 +63,7 @@ fn stash() -> StashEntry {
 
 fn data() -> RepositoryData {
     RepositoryData {
+        default_branch: None,
         branches: vec![
             branch("main", true, HEAD_OID),
             branch("feature", false, FEATURE_OID),

@@ -417,7 +417,7 @@ pub use issues::{
     source_name,
 };
 pub use lane_geometry::{
-    Dimming, DisplayRail, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, lane_color,
+    BranchColor, Dimming, DisplayRail, NodeShape, Span, Vertex, bezier, edge_dash, edge_points,
     lane_x, level_y, node_shape, overflows, pass_through, spans,
 };
 pub use layer_form::{LayerAction, LayerField, LayerForm, LayerSource};

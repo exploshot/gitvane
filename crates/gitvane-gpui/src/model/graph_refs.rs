@@ -86,6 +86,7 @@ pub struct GraphRefView {
     pub name: String,
     pub kind: RefRowKind,
     pub tone: RefTone,
+    pub color: Option<usize>,
     pub worktree: Option<String>,
     pub action: GraphRefAction,
     pub tracking: RefTracking,
@@ -106,6 +107,8 @@ impl GraphRefView {
         let tracking = RefTracking::of(branch, trackers);
         Self {
             id: branch.full_name.clone(),
+            color: (branch.kind != RefKind::Tag)
+                .then(|| theme::branch_color_index(&branch.full_name, None)),
             name: branch.name.clone(),
             kind,
             tone,

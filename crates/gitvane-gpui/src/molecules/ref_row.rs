@@ -79,10 +79,14 @@ pub fn ref_row(
                     .top_0()
                     .bottom_0()
                     .w(px(theme::REF_ROW_HEAD_BAR_PX))
-                    .bg(rgb(palette.teal)),
+                    .bg(rgb(theme::graph_color(row.color))),
             )
         })
-        .child(icon_sized(ref_glyph(row.kind), IconSize::Nav, label_color))
+        .child(icon_sized(
+            ref_glyph(row.kind),
+            IconSize::Nav,
+            row.color.map_or(label_color, |index| theme::graph_color(Some(index))),
+        ))
         .child(
             layout::flexible()
                 .truncate()

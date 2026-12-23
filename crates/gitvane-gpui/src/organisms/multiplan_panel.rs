@@ -363,9 +363,9 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
     let body = div()
         .debug_selector(|| MULTIPLAN_PANEL_SELECTOR.to_owned())
         .children(panel.branch.clone().map(|branch| {
-            inline_row()
-                .child(meta_text(copy::MULTIPLAN_WANTS_MERGE))
-                .child(identified_branch_chip(MULTIPLAN_PANEL_BRANCH_SELECTOR.to_owned(), branch))
+            inline_row().child(meta_text(copy::MULTIPLAN_WANTS_MERGE)).child(
+                identified_branch_chip(MULTIPLAN_PANEL_BRANCH_SELECTOR.to_owned(), branch, None),
+            )
         }))
         .children(panel.repository.as_ref().map(|notice| {
             inline_row().child(badge(notice.pill.label.clone(), notice.pill.tone)).child(

@@ -19,8 +19,9 @@ use crate::atoms::AvatarSource;
 use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_scheduler_shutdown, is_superseded};
 use crate::model::{
-    BranchCardView, DisplayRail, GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView,
-    WorktreeReadout, WorktreeRowView, initials, near_end, pass_through, short_oid, tracker_index,
+    BranchCardView, BranchColor, DisplayRail, GraphHover, GraphRefView, LoadGate, PrimaryRef,
+    RefView, WorktreeReadout, WorktreeRowView, initials, near_end, pass_through, short_oid,
+    tracker_index,
 };
 use crate::theme;
 
@@ -186,6 +187,8 @@ pub struct ViewReconcile {
 
 #[derive(Debug, Default)]
 pub struct GraphModel {
+    default_branch: Option<String>,
+    colors: RefCell<Option<Rc<[Option<BranchColor>]>>>,
     staged: Option<Staged>,
     match_count: RefCell<Option<MatchCount>>,
     row_cache: RefCell<HashMap<String, Rc<CommitRowView>>>,
@@ -255,6 +258,45 @@ fn classify(error: &Error, restarts: &mut u32, before: bool) -> PageEffect {
 }
 
 impl GraphModel {
+    pub fn set_default_branch(&mut self, branch: Option<String>) {
+        if self.default_branch != branch {
+            self.default_branch = branch;
+            self.colors.get_mut().take();
+        }
+    }
+
+    fn branch_colors(&self) -> Rc<[Option<BranchColor>]> {
+        let mut cached = self.colors.borrow_mut();
+        if let Some(colors) = &*cached {
+            return Rc::clone(colors);
+        }
+        let mut owners: Vec<Option<BranchColor>> = self
+            .rows
+            .nodes()
+            .iter()
+            .map(|node| {
+                self.refs
+                    .get(&node.sha)
+                    .into_iter()
+                    .flatten()
+                    .filter(|entry| entry.color.is_some())
+                    .map(|entry| BranchColor::new(&entry.id, self.default_branch.as_deref()))
+                    .min_by(|a, b| a.priority().cmp(&b.priority()))
+            })
+            .collect();
+        for (row, node) in self.rows.nodes().iter().enumerate() {
+            if let Some(owner) = owners[row].clone()
+                && let Some(parent) = node.parents.first().and_then(|sha| self.rows.index_of(sha))
+                && owners[parent].as_ref().is_none_or(|other| owner.priority() < other.priority())
+            {
+                owners[parent] = Some(owner);
+            }
+        }
+        let colors: Rc<[Option<BranchColor>]> = owners.into();
+        *cached = Some(Rc::clone(&colors));
+        colors
+    }
+
     pub fn lane_count(&self) -> usize {
         self.rows.lane_count()
     }
@@ -324,12 +366,16 @@ impl GraphModel {
     ) -> ViewReconcile {
         self.drop_row_views();
         self.refs.clear();
+        self.colors.get_mut().take();
         let trackers = tracker_index(branches, uncounted);
         for branch in branches {
-            self.refs
-                .entry(branch.target_sha.clone())
-                .or_default()
-                .push(GraphRefView::of(branch, &trackers));
+            self.refs.entry(branch.target_sha.clone()).or_default().push({
+                let mut view = GraphRefView::of(branch, &trackers);
+                view.color = view.color.map(|_| {
+                    theme::branch_color_index(&branch.full_name, self.default_branch.as_deref())
+                });
+                view
+            });
         }
         self.match_count.take();
         self.reconcile(branches)
@@ -501,6 +547,7 @@ impl GraphModel {
         rows.append(page, Self::node_limit())?;
         self.window_cache.get_mut().take();
         self.rows = rows;
+        self.colors.get_mut().take();
         self.dates = dates.into();
         self.match_count.take();
         self.previewing = true;
@@ -593,6 +640,7 @@ impl GraphModel {
         self.loading = false;
         self.window_cache.get_mut().take();
         let prepending = self.backward.take();
+        self.colors.get_mut().take();
         let appended = outcome.and_then(|page| {
             let dates = page
                 .nodes
@@ -881,7 +929,16 @@ impl GraphModel {
     pub fn rows(&self, window: Range<usize>) -> Vec<GraphRow> {
         let slots = self.slots();
         let wip_rows: Rc<[usize]> = slots.iter().map(|slot| slot.ordinal).collect();
-        let rail_at = |rail, display| DisplayRail::new(rail, display, Rc::clone(&wip_rows));
+        let colors = self.branch_colors();
+        let rail_at = |rail: RowRail, display, node: Option<usize>| {
+            let segments = rail
+                .segments
+                .iter()
+                .map(|segment| colors.get(segment.child_row).cloned().flatten())
+                .collect();
+            let node = node.and_then(|row| colors.get(row)).cloned().flatten();
+            DisplayRail::new(rail, display, Rc::clone(&wip_rows)).with_colors(node, segments)
+        };
         let total = self.len() + slots.len();
         let end = window.end.min(total);
         let placed: Vec<Placed> =
@@ -912,7 +969,8 @@ impl GraphModel {
                             RailLevel::Center,
                         ));
                     }
-                    Some(GraphRow::Commit(view, rail_at(rail, window.start + offset)))
+                    let rail = rail_at(rail, window.start + offset, Some(view.index));
+                    Some(GraphRow::Commit(view, rail))
                 }
                 Placed::Wip(position) => {
                     let slot = slots[position];
@@ -925,7 +983,7 @@ impl GraphModel {
                         };
                         return Some(GraphRow::Wip {
                             worktree,
-                            rail: rail_at(rail, window.start + offset),
+                            rail: rail_at(rail, window.start + offset, None),
                             anchor: None,
                         });
                     };
@@ -943,7 +1001,7 @@ impl GraphModel {
                     let rail = RowRail { style: RailStyle::Pending, node_lane: lane, segments };
                     Some(GraphRow::Wip {
                         worktree,
-                        rail: rail_at(rail, window.start + offset),
+                        rail: rail_at(rail, window.start + offset, Some(anchor)),
                         anchor: Some(anchor),
                     })
                 }

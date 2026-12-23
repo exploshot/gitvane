@@ -133,7 +133,7 @@ fn refs(card: &CommitCardView, on_copy: &HashAction) -> Option<Div> {
                         })
                         .child(ref_chip(
                             SharedString::from(entry.chip_label()),
-                            entry.tone,
+                            entry.color,
                             entry.kind,
                         )),
                     SharedString::from(selector),

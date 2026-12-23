@@ -2,10 +2,10 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, IconSize, icon_sized, press, pressable};
+use crate::atoms::{IconName, IconSize, icon_sized, press, pressable, ref_chip};
 use crate::copy;
 use crate::element_ids::SIDEBAR_HEAD_CHIP_ID;
-use crate::model::HeadChip;
+use crate::model::{HeadChip, RefRowKind};
 use crate::theme;
 
 fn counter(prefix: &str, count: u32, color: u32) -> Div {
@@ -34,17 +34,11 @@ pub fn head_chip(
         .border_color(rgb(palette.panel_border))
         .bg(rgb(theme::composite(
             palette.panel_background,
-            theme::tint(palette.teal, theme::HEAD_CHIP_TEAL_PERCENT),
+            theme::tint(theme::graph_color(Some(chip.color)), theme::HEAD_CHIP_BRANCH_PERCENT),
         )))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::TYPE_CAPTION_PX))
-        .child(
-            layout::inline(px(theme::CHIP_GAP_PX))
-                .min_w_0()
-                .text_color(rgb(palette.teal))
-                .child(icon_sized(IconName::GitBranch, IconSize::Branch, palette.teal))
-                .child(div().truncate().child(SharedString::from(chip.name.clone()))),
-        )
+        .child(ref_chip(chip.name.clone(), Some(chip.color), RefRowKind::LocalBranch))
         .children(chip.tracking.map(|(ahead, behind)| {
             layout::row(px(theme::SPACE_4_PX))
                 .children((ahead > 0).then(|| counter(copy::AHEAD_PREFIX, ahead, palette.success)))

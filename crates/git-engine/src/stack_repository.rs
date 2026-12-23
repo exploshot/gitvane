@@ -180,20 +180,25 @@ impl StackRepository {
     }
 
     pub fn default_trunk_branch(&self) -> Result<String, Error> {
+        self.default_branch()?
+            .ok_or_else(|| Error::Validation { reason: TRUNK_UNRESOLVED_REASON.to_string() })
+    }
+
+    pub fn default_branch(&self) -> Result<Option<String>, Error> {
         let local_tips = self.local_branch_tips()?;
         if let Some((branch, _)) = self.origin_head_trunk(&local_tips)? {
-            return Ok(branch);
+            return Ok(Some(branch));
         }
         if let Some(branch) = self.configured_default_branch()?
             && local_tips.contains_key(&branch)
         {
-            return Ok(branch);
+            return Ok(Some(branch));
         }
         let mut conventional =
             DEFAULT_BRANCH_NAMES.iter().filter(|branch| local_tips.contains_key(**branch));
         match (conventional.next(), conventional.next()) {
-            (Some(branch), None) => Ok(branch.to_string()),
-            _ => Err(Error::Validation { reason: TRUNK_UNRESOLVED_REASON.to_string() }),
+            (Some(branch), None) => Ok(Some(branch.to_string())),
+            _ => Ok(None),
         }
     }
 

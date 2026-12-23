@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ops::Deref;
 use std::rc::Rc;
 
@@ -9,6 +10,25 @@ use crate::theme;
 const CROSSING_BISECTIONS: usize = 24;
 const UNDIMMED: f32 = 1.0;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchColor {
+    name: Rc<str>,
+    pub index: usize,
+}
+
+impl BranchColor {
+    pub fn new(name: &str, default_branch: Option<&str>) -> Self {
+        Self {
+            name: theme::branch_name(name).into(),
+            index: theme::branch_color_index(name, default_branch),
+        }
+    }
+
+    pub fn priority(&self) -> (bool, &str) {
+        (self.index != 0, &self.name)
+    }
+}
+
 pub type Vertex = (f32, f32);
 pub type Dash = [f32; 2];
 pub type Span = (Vertex, Vertex);
@@ -18,11 +38,64 @@ pub struct DisplayRail {
     rail: RowRail,
     display_row: usize,
     wip_rows: Rc<[usize]>,
+    node_color: Option<usize>,
+    segment_colors: Vec<Option<usize>>,
 }
 
 impl DisplayRail {
     pub fn new(rail: RowRail, display_row: usize, wip_rows: Rc<[usize]>) -> Self {
-        Self { rail, display_row, wip_rows }
+        let segment_colors = vec![None; rail.segments.len()];
+        Self { rail, display_row, wip_rows, node_color: None, segment_colors }
+    }
+
+    pub fn with_colors(
+        mut self,
+        node: Option<BranchColor>,
+        segments: Vec<Option<BranchColor>>,
+    ) -> Self {
+        let mut branches: Vec<(usize, BranchColor)> = self
+            .rail
+            .segments
+            .iter()
+            .zip(&segments)
+            .filter_map(|(segment, color)| color.clone().map(|color| (segment.color_lane, color)))
+            .chain(node.clone().map(|color| (self.rail.node_lane, color)))
+            .collect();
+        branches.sort_by(|a, b| a.1.priority().cmp(&b.1.priority()).then(a.0.cmp(&b.0)));
+        let mut lanes = HashSet::new();
+        branches.retain(|(lane, _)| lanes.insert(*lane));
+        let mut assigned: Vec<(usize, Rc<str>, usize)> = Vec::new();
+        for (lane, branch) in branches {
+            let mut index = branch.index;
+            while assigned.iter().any(|(other, name, color)| {
+                lane.abs_diff(*other) == 1 && *name != branch.name && *color == index
+            }) {
+                index = 1 + index % (theme::GRAPH_LANE_COLORS.len() - 1);
+            }
+            assigned.push((lane, branch.name, index));
+        }
+        let resolved = |lane, branch: Option<&BranchColor>| {
+            branch.and_then(|_| {
+                assigned.iter().find(|(other, _, _)| *other == lane).map(|(_, _, index)| *index)
+            })
+        };
+        self.node_color = resolved(self.rail.node_lane, node.as_ref());
+        self.segment_colors = self
+            .rail
+            .segments
+            .iter()
+            .zip(&segments)
+            .map(|(segment, branch)| resolved(segment.color_lane, branch.as_ref()))
+            .collect();
+        self
+    }
+
+    pub fn node_color(&self) -> u32 {
+        theme::graph_color(self.node_color)
+    }
+
+    pub fn segment_color(&self, index: usize) -> u32 {
+        theme::graph_color(self.segment_colors[index])
     }
 
     pub fn points(&self, segment: &RailSegment, height: f32) -> Vec<Vertex> {
@@ -68,10 +141,6 @@ pub fn level_y(height: f32, level: RailLevel) -> f32 {
         RailLevel::Center => height * HALF,
         RailLevel::Bottom => height,
     }
-}
-
-pub fn lane_color(lane: usize) -> u32 {
-    theme::GRAPH_LANE_COLORS[lane % theme::GRAPH_LANE_COLORS.len()]
 }
 
 pub fn edge_dash(segment: &RailSegment) -> Option<Dash> {

@@ -8,8 +8,7 @@ use gpui::{
 use workspace_runtime::graph_rows::{RailSegment, RailStyle};
 
 use crate::model::{
-    Dimming, DisplayRail, GraphHover, HALF, NodeShape, Vertex, edge_dash, lane_color, lane_x,
-    node_shape, spans,
+    Dimming, DisplayRail, GraphHover, HALF, NodeShape, Vertex, edge_dash, lane_x, node_shape, spans,
 };
 use crate::theme;
 
@@ -77,8 +76,8 @@ fn diamond(center: Vertex, (across, down): Vertex) -> Path<Pixels> {
     path
 }
 
-fn tinted(lane: usize, opacity: f32) -> Hsla {
-    Hsla::from(rgb(lane_color(lane))).opacity(opacity)
+fn tinted(color: u32, opacity: f32) -> Hsla {
+    Hsla::from(rgb(color)).opacity(opacity)
 }
 
 fn translated(origin: Bounds<Pixels>, (x, y): Vertex) -> Vertex {
@@ -88,6 +87,7 @@ fn translated(origin: Bounds<Pixels>, (x, y): Vertex) -> Vertex {
 fn paint_segment(
     rail: &DisplayRail,
     segment: &RailSegment,
+    color: u32,
     opacity: f32,
     area: Bounds<Pixels>,
     window: &mut Window,
@@ -97,13 +97,14 @@ fn paint_segment(
         if let Some(path) =
             stroke(translated(area, a), translated(area, b), theme::GRAPH_EDGE_WIDTH_PX)
         {
-            window.paint_path(path, tinted(segment.color_lane, opacity));
+            window.paint_path(path, tinted(color, opacity));
         }
     }
 }
 
 fn paint_node(
     (lane, style): (usize, RailStyle),
+    color: u32,
     opacity: f32,
     area: Bounds<Pixels>,
     window: &mut Window,
@@ -111,7 +112,7 @@ fn paint_node(
     let radius = theme::RADIUS_SM_PX;
     let height = f32::from(area.size.height);
     let center = translated(area, (lane_x(lane), height * HALF));
-    let color = tinted(lane, opacity);
+    let color = tinted(color, opacity);
     match node_shape(lane) {
         NodeShape::Diamond => window.paint_path(diamond(center, (radius, radius)), color),
         NodeShape::Circle => {
@@ -141,14 +142,21 @@ pub fn lane_canvas(
         |_, _, _| (),
         move |area, (), window, _| {
             let dimming = Dimming::new(hover.clone(), row);
-            for segment in &rail.segments {
-                paint_segment(&rail, segment, dimming.edge(segment), area, window);
+            for (index, segment) in rail.segments.iter().enumerate() {
+                paint_segment(
+                    &rail,
+                    segment,
+                    rail.segment_color(index),
+                    dimming.edge(segment),
+                    area,
+                    window,
+                );
             }
             let node = match rail.style {
                 RailStyle::Pending => dimming.worktree_node(),
                 RailStyle::Committed => dimming.node(),
             };
-            paint_node((rail.node_lane, rail.style), node, area, window);
+            paint_node((rail.node_lane, rail.style), rail.node_color(), node, area, window);
         },
     )
     .flex_none()

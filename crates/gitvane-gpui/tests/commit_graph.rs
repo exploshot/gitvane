@@ -672,3 +672,120 @@ fn unavailable_tree(path: &str) -> WorktreeRowView {
         branch: None,
     }
 }
+
+#[test]
+fn branch_colors_survive_filtering_lane_changes_and_remote_aliases() {
+    let branches: Vec<_> = (0..40)
+        .map(|index| {
+            ref_of(&format!("heads/feature-{index}"), RefKind::LocalBranch, false, false, index)
+        })
+        .collect();
+    let picture = |filtered: bool| {
+        let mut snapshot = page(SNAPSHOT, 0, branches.len(), false);
+        snapshot.nodes.retain(|node| {
+            !filtered || branches.iter().step_by(2).any(|branch| branch.target_sha == node.sha)
+        });
+        for node in &mut snapshot.nodes {
+            node.parents.clear();
+        }
+        snapshot.layout = snapshot
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(row, node)| GraphLayoutRow {
+                sha: node.sha.clone(),
+                row,
+                lane: if filtered { 1 } else { 0 },
+                edges: Vec::new(),
+            })
+            .collect();
+        let mut model = GraphModel::default();
+        model.set_default_branch(Some("feature-0".to_owned()));
+        model.set_refs(&branches, &HashSet::new());
+        let generation = model.begin_reload();
+        issue(&mut model);
+        assert_eq!(model.apply(generation, Ok(snapshot)), PageEffect::Applied);
+        model
+            .rows(0..model.len())
+            .into_iter()
+            .map(|row| match row {
+                GraphRow::Commit(view, rail) => (view.sha.to_string(), rail.node_color()),
+                GraphRow::Wip { .. } => panic!("unexpected worktree row"),
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let full = picture(false);
+    let filtered = picture(true);
+    assert!(full.len() > theme::GRAPH_LANE_COLORS.len());
+    assert_eq!(full.len(), branches.len());
+    assert_eq!(filtered.len(), branches.iter().step_by(2).count());
+    for (sha, color) in filtered {
+        assert_eq!(full.get(&sha), Some(&color));
+    }
+    assert_eq!(full[&sha(0)], theme::GRAPH_LANE_COLORS[0]);
+    for branch in branches {
+        let name = theme::branch_name(&branch.full_name);
+        assert_eq!(
+            theme::branch_color_index(&branch.full_name, Some("feature-0")),
+            theme::branch_color_index(&format!("refs/remotes/origin/{name}"), Some("feature-0"))
+        );
+    }
+}
+
+#[test]
+fn adjacent_branch_color_collisions_preserve_priority_and_ignore_input_order() {
+    use gitvane_gpui::model::{BranchColor, DisplayRail};
+    use std::rc::Rc;
+    use workspace_runtime::graph_rows::RailLevel;
+
+    let names: Vec<_> = (0..40).map(|index| format!("feature-{index}")).collect();
+    assert!(names.len() > theme::GRAPH_LANE_COLORS.len());
+    let (a, b) = names
+        .iter()
+        .enumerate()
+        .find_map(|(index, a)| {
+            names
+                .iter()
+                .skip(index + 1)
+                .find(|b| theme::branch_color_index(a, None) == theme::branch_color_index(b, None))
+                .map(|b| (a, b))
+        })
+        .expect("more names than colors must collide");
+    let branches = [BranchColor::new(a, None), BranchColor::new(b, None)];
+    let rail = |reversed: bool| {
+        let mut segments: Vec<_> = (0..branches.len())
+            .map(|lane| RailSegment {
+                style: RailStyle::Committed,
+                from_lane: lane,
+                to_lane: lane,
+                from: RailLevel::Top,
+                to: RailLevel::Bottom,
+                color_lane: lane,
+                child_row: 0,
+                parent_row: 1,
+                parent_lane: lane,
+            })
+            .collect();
+        let mut colors: Vec<_> = branches.iter().cloned().map(Some).collect();
+        if reversed {
+            segments.reverse();
+            colors.reverse();
+        }
+        DisplayRail::new(
+            RowRail { style: RailStyle::Committed, node_lane: 0, segments },
+            0,
+            Rc::default(),
+        )
+        .with_colors(Some(branches[0].clone()), colors)
+    };
+    let forward = rail(false);
+    let reversed = rail(true);
+    assert_ne!(forward.segment_color(0), forward.segment_color(1));
+    assert_eq!(forward.segment_color(0), reversed.segment_color(1));
+    assert_eq!(forward.segment_color(1), reversed.segment_color(0));
+    let important = if a < b { 0 } else { 1 };
+    assert_eq!(
+        forward.segment_color(important),
+        theme::GRAPH_LANE_COLORS[branches[important].index]
+    );
+}

@@ -82,6 +82,8 @@ const RERUNNABLE_CONCLUSIONS: [(&str, &str); 4] = [
     ("timed_out", GITHUB_RERUN_SEGMENT),
     ("startup_failure", GITHUB_RERUN_SEGMENT),
 ];
+const COMPLETED_RUN_STATUS: &str = "completed";
+const PASSING_CONCLUSIONS: [&str; 3] = ["success", "neutral", "skipped"];
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
 const FIRST_RUN_ATTEMPT: u32 = 1;
 const MAX_RUN_JOB_PAGES: usize = 5;
@@ -113,7 +115,18 @@ pub(crate) type InboxPageKey = (PrInboxBucket, PrInboxStateScope, Option<String>
 
 struct HeadRun {
     id: u64,
+    completed: bool,
     conclusion: Option<String>,
+}
+
+impl HeadRun {
+    fn passed(&self) -> bool {
+        self.completed
+            && self
+                .conclusion
+                .as_deref()
+                .is_some_and(|conclusion| PASSING_CONCLUSIONS.contains(&conclusion))
+    }
 }
 
 struct WorkflowRun {
@@ -1355,6 +1368,17 @@ impl GithubAdapter {
         Err(wire::rejected("workflow runs page limit"))
     }
 
+    pub async fn head_runs_passed(
+        &self,
+        repository: &RepositoryIdentity,
+        expected_head: &str,
+    ) -> Result<bool> {
+        let mut runs_path = self.repository_path(repository).await?;
+        runs_path.extend(["actions".into(), "runs".into()]);
+        let newest = self.newest_head_runs(&runs_path, expected_head).await?;
+        Ok(newest.values().all(HeadRun::passed))
+    }
+
     async fn rerun_failed_workflow_runs(
         &self,
         repository_path: Vec<String>,
@@ -1770,7 +1794,11 @@ fn parse_head_run(run: &Value, expected_head: &str) -> Result<HeadRun> {
     }
     match wire::count(run, "id")? {
         0 => Err(wire::rejected("workflow run id")),
-        id => Ok(HeadRun { id, conclusion: wire::optional_text(run, "conclusion")? }),
+        id => Ok(HeadRun {
+            id,
+            completed: wire::optional_text(run, "status")?.as_deref() == Some(COMPLETED_RUN_STATUS),
+            conclusion: wire::optional_text(run, "conclusion")?,
+        }),
     }
 }
 

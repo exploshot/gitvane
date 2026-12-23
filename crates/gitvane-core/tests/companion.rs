@@ -95,6 +95,7 @@ const FORK_CHECK_RUNS_PATH: &str =
     "/repositories/77/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/check-runs";
 const CHECK_RUNS_PATH: &str =
     "/repositories/42/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/check-runs";
+const RUNS_PATH: &str = "/repositories/42/actions/runs";
 const PULL_PATH: &str = "/repositories/42/pulls/7";
 const REVIEWS_PATH: &str = "/repositories/42/pulls/7/reviews";
 
@@ -540,6 +541,7 @@ async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_s
 #[derive(Clone, Copy)]
 struct Provided {
     check_run: Option<(&'static str, Option<&'static str>)>,
+    workflow_run: Option<(&'static str, Option<&'static str>)>,
     head: &'static str,
     base: &'static str,
     fork: bool,
@@ -549,6 +551,7 @@ struct Provided {
 
 const PROVIDED: Provided = Provided {
     check_run: Some(("completed", Some("success"))),
+    workflow_run: None,
     head: HEAD,
     base: BASE,
     fork: false,
@@ -598,6 +601,18 @@ impl HttpTransport for GitHub {
                     _ => Vec::new(),
                 };
                 json!({"total_count": runs.len(), "check_runs": runs})
+            }
+            RUNS_PATH => {
+                let runs: Vec<_> = self
+                    .provided
+                    .workflow_run
+                    .iter()
+                    .map(|run| {
+                        json!({"id": 5, "workflow_id": 3, "event": "pull_request",
+                            "head_sha": HEAD, "status": run.0, "conclusion": run.1})
+                    })
+                    .collect();
+                json!({"total_count": runs.len(), "workflow_runs": runs})
             }
             "/repos/fork/project" => json!({"id": 77, "full_name": "fork/project",
                 "fork": true, "default_branch": "main",
@@ -1712,4 +1727,39 @@ async fn a_label_change_sent_twice_reaches_the_provider_once() {
     let again = changed(&reviewed, 2, HEAD, add()).await;
     refused(again, CompanionRejection::ActionReplayed);
     assert_eq!(provider_writes(&reviewed), [json!({"labels": ["bug"]})]);
+}
+
+#[tokio::test]
+async fn a_phone_merges_nothing_while_a_workflow_run_of_the_head_has_not_passed() {
+    for run in [("completed", Some("action_required")), ("queued", None)] {
+        let provided = Provided { workflow_run: Some(run), ..PROVIDED };
+        merge_refused(provided, "main", CompanionRejection::ChecksNotGreen).await;
+    }
+    let provided = Provided { workflow_run: Some(("completed", Some("skipped"))), ..PROVIDED };
+    let reviewed = reviewed_with(provided).await;
+    assert!(shown(&reviewed).await.checks_green);
+}
+
+#[tokio::test]
+async fn a_phone_resolves_no_thread_while_a_merge_is_scheduled() {
+    let reviewed = reviewed_with(Provided { auto_merge: true, ..PROVIDED }).await;
+    let held = vec![threaded(2, OWN_COMMENT, true)];
+    hold_comments(&reviewed.desktop.store, &reviewed.key, HEAD, held).await;
+    may_write(&reviewed, CompanionCapability::WriteReviews);
+    let resolve = CompanionWrite::Resolve { thread: "thread-2".to_owned(), resolved: true };
+    refused(sent(&reviewed, 1, HEAD, resolve).await, CompanionRejection::AutoMergeOn);
+    assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
+}
+
+#[tokio::test]
+async fn an_approval_that_would_merge_by_itself_needs_the_right_to_merge() {
+    let reviewed = reviewed_with(Provided { auto_merge: true, ..PROVIDED }).await;
+    may_write(&reviewed, CompanionCapability::SubmitReviews);
+    let approve = || submit_of(CompanionVerdict::Approve, None);
+    refused(sent(&reviewed, 1, HEAD, approve()).await, CompanionRejection::CapabilityMissing);
+    assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
+
+    may_write(&reviewed, CompanionCapability::MergePullRequests);
+    sent(&reviewed, 2, HEAD, approve()).await.unwrap();
+    assert_eq!(provider_writes(&reviewed).len(), 1);
 }

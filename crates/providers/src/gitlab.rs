@@ -51,6 +51,7 @@ pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
     Capability::NativeStacks,
 ];
 
+const MERGE_PIPELINE_REFS: [&str; 2] = ["merge", "train"];
 const GITLAB_DRAFT_PREFIX: &str = "Draft: ";
 const MINIMUM_VERSION_SEPARATOR: &str = ".";
 
@@ -1361,7 +1362,7 @@ impl GitlabAdapter {
             reviewers,
             merge_methods: Some(merge_methods),
             auto_merge: wire::optional_flag(&current, "merge_when_pipeline_succeeds")?
-                == Some(true),
+                != Some(false),
         })
     }
 
@@ -1393,7 +1394,7 @@ impl GitlabAdapter {
             let merges_head = wire::list(&commit, "parent_ids")?
                 .iter()
                 .any(|parent| parent.as_str() == Some(expected_head));
-            if !merges_head {
+            if !merges_head || !ran_for_merge(pipeline, number)? {
                 return Ok(None);
             }
         }
@@ -2258,18 +2259,23 @@ fn parse_approval_confirmation(value: &Value, account: &AccountId) -> Result<()>
     }
     Ok(())
 }
+fn ran_for_merge(pipeline: &Value, number: u64) -> Result<bool> {
+    let merged = MERGE_PIPELINE_REFS.map(|kind| format!("refs/merge-requests/{number}/{kind}"));
+    Ok(wire::optional_text(pipeline, "ref")?.is_some_and(|ran| merged.contains(&ran)))
+}
+
 fn check_state(value: &Value) -> Result<(CheckStatus, Option<CheckConclusion>)> {
     Ok(match wire::text(value, "status")?.as_str() {
         "created" | "pending" | "preparing" | "waiting_for_resource" | "scheduled" => {
             (CheckStatus::Queued, None)
         }
-        "running" => (CheckStatus::Running, None),
+        "running" | "canceling" => (CheckStatus::Running, None),
         "manual" => (CheckStatus::Manual, Some(CheckConclusion::ActionRequired)),
         "success" => (CheckStatus::Completed, Some(CheckConclusion::Success)),
         "failed" => (CheckStatus::Completed, Some(CheckConclusion::Failure)),
         "canceled" => (CheckStatus::Completed, Some(CheckConclusion::Cancelled)),
         "skipped" => (CheckStatus::Completed, Some(CheckConclusion::Skipped)),
-        _ => return Err(wire::rejected("pipeline status")),
+        _ => (CheckStatus::Completed, None),
     })
 }
 fn pipeline_name(id: impl std::fmt::Display) -> String {

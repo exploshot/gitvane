@@ -313,6 +313,18 @@ final class HostModel {
         }
     }
 
+    func mergesByItself(_ review: ReviewReference) -> Bool {
+        pulls[review]?.autoMerge == true
+    }
+
+    private func merges(_ action: CompanionAction) -> Bool {
+        if action.isMerge { return true }
+        guard
+            case .review(let repository, let number, _, .submit(verdict: .approve, _, _)) = action
+        else { return false }
+        return mergesByItself(ReviewReference(repository: repository, number: number))
+    }
+
     func jobLog(_ check: String, in repository: String) async -> CompanionJobLog? {
         var log: CompanionJobLog?
         await reading { log = try await connection.jobLog(repository: repository, check: check) }
@@ -552,7 +564,7 @@ final class HostModel {
             }
             try require(action)
             if let reason {
-                guard await confirmed(reason, byBiometry: action.isMerge) else { return false }
+                guard await confirmed(reason, byBiometry: merges(action)) else { return false }
                 try require(action)
             }
             let sequence = try earlierSequence ?? sequences.take()

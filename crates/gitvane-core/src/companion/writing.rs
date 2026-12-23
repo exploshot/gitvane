@@ -26,6 +26,7 @@ use workspace_runtime::pull_request_snapshot::{
 };
 use workspace_runtime::pull_request_sync_coordinator::DeltaSourceFactory;
 
+use super::pull_request::unscheduled;
 use super::{
     CompanionHost, MAX_COMMENT_CHARACTERS, MAX_REVIEW_COMMENT_BYTES, Right, Work, rejected,
     within_budget,
@@ -37,6 +38,7 @@ use crate::provider_commands::{
 };
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_patch::parse_provider_patch;
+use crate::provider_service::change_standing_on_provider;
 use crate::pull_request_snapshots::ProviderSnapshotSources;
 use crate::repository_pull_requests::{RepositorySource, cached_repository};
 use crate::review_analysis::admitted_linked_review_repository;
@@ -346,10 +348,13 @@ impl CompanionHost {
             if publishes {
                 require_no_unsent_provider_review(&environment, &repository, held.number).await?;
             }
+            let write = write(repository.clone());
+            if matches!(write, ProviderCommentWrite::Resolve(_)) {
+                unscheduled(&environment, &repository, held.number, &held.head).await?;
+            }
             right.require()?;
             let provider = environment.provider();
-            let receipt =
-                write_provider_review_comment_impl(provider.as_ref(), write(repository)).await?;
+            let receipt = write_provider_review_comment_impl(provider.as_ref(), write).await?;
             if !receipt.confirmed {
                 return Err(rejected(CompanionRejection::ReviewUnconfirmed));
             }
@@ -650,11 +655,10 @@ impl CompanionHost {
         if let Some(comments) = &comments {
             comments.require()?;
         }
-        let admit = move || {
-            if let Some(comments) = &comments {
-                comments.require()?;
-            }
-            right.require().map(drop)
+        let merge_right = Right {
+            store: Arc::clone(&right.store),
+            device: right.device.clone(),
+            capability: CompanionCapability::MergePullRequests,
         };
         let environment = Arc::clone(&self.providers);
         let session = Arc::clone(&self.session);
@@ -683,6 +687,22 @@ impl CompanionHost {
             if !current.actions.contains(&action) {
                 return Err(rejected(CompanionRejection::ReviewActionUnavailable));
             }
+            let merges = action == ProviderReviewAction::Approve
+                && change_standing_on_provider(provider.as_ref(), repository.clone(), number)
+                    .await?
+                    .auto_merge;
+            if merges {
+                merge_right.require()?;
+            }
+            let admit = move || {
+                if let Some(comments) = &comments {
+                    comments.require()?;
+                }
+                if merges {
+                    merge_right.require()?;
+                }
+                right.require().map(drop)
+            };
             let confirmed = match (draft, path) {
                 (Some(draft), Some(path)) => {
                     let submission = DraftSubmission {

@@ -237,6 +237,8 @@ struct SubmitSheet: View {
                 } footer: {
                     if !ActionText.fits(text) {
                         Text(.textTooLong).foregroundStyle(Palette.danger)
+                    } else if verdict == .approve && host.mergesByItself(reference) {
+                        Text(.reviewApproveMerges).foregroundStyle(Palette.warning)
                     } else {
                         Text(.reviewDecisionPublic)
                     }
@@ -274,6 +276,7 @@ struct SubmitSheet: View {
             text = host.unsent[key]?.text ?? ""
         }
         .task {
+            await host.refreshPull(reference, reports: false)
             if await host.settleEarlier(key) { text = host.unsent[key]?.text ?? "" }
         }
         .onChange(of: text) { _, text in host.keep(text, for: key) }

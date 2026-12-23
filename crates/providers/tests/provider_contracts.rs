@@ -2138,3 +2138,100 @@ fn job_log_preserves_colon_rgb() {
     assert_eq!(log.lines[0].text, raw);
     assert!(!log.ansi_stripped);
 }
+
+const MERGED_RESULT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+async fn gitlab_head_pipeline(
+    project: u64,
+    ran: &str,
+    parents: Option<Value>,
+) -> Option<HeadPipeline> {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");
+    let mut merge = same_project_gitlab_merge(scope.instance());
+    merge["head_pipeline"] =
+        json!({"id":5,"project_id":project,"sha":MERGED_RESULT,"ref":ran,"status":"success"});
+    let mut replies = vec![response(merge)];
+    replies.extend(parents.map(|parents| response(json!({"parent_ids":parents}))));
+    let expected = replies.len();
+    let transport = ScriptedTransport::new(replies);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let found = adapter.head_pipeline(&identity(&scope), 7, HEAD).await.unwrap();
+    transport.assert_exhausted(expected);
+    found
+}
+
+#[tokio::test]
+async fn a_gitlab_head_counts_a_merged_result_pipeline_and_no_child_or_fork_pipeline() {
+    for ran in ["refs/merge-requests/7/merge", "refs/merge-requests/7/train"] {
+        let found = gitlab_head_pipeline(42, ran, Some(json!([BASE, HEAD]))).await;
+        assert!(found.is_some_and(|pipeline| pipeline.passed && pipeline.sha == MERGED_RESULT));
+    }
+    for ran in ["topic", "refs/merge-requests/8/merge", "refs/merge-requests/7/head"] {
+        assert!(gitlab_head_pipeline(42, ran, Some(json!([HEAD]))).await.is_none(), "{ran}");
+    }
+    assert!(gitlab_head_pipeline(99, "refs/merge-requests/7/merge", None).await.is_none());
+}
+
+#[tokio::test]
+async fn a_gitlab_merge_counts_as_scheduled_unless_the_provider_says_it_is_not() {
+    let cases = [(Some(true), true), (Some(false), false), (None, true)];
+    assert_eq!(cases.len(), 3);
+    for (answer, scheduled) in cases {
+        let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");
+        let mut merge = same_project_gitlab_merge(scope.instance());
+        merge["labels"] = json!([]);
+        merge["reviewers"] = json!([]);
+        if let Some(answer) = answer {
+            merge["merge_when_pipeline_succeeds"] = json!(answer);
+        }
+        let project = response(json!({"squash_option":"never"}));
+        let transport = ScriptedTransport::new(vec![project, response(merge)]);
+        let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        let standing = adapter.change_standing(&identity(&scope), 7).await.unwrap();
+        assert_eq!(standing.auto_merge, scheduled, "{answer:?}");
+        transport.assert_exhausted(2);
+    }
+}
+
+#[test]
+fn a_gitlab_job_being_cancelled_runs_and_an_unknown_state_is_not_a_result() {
+    let job = |status: &str| json!({"id":1,"name":"tests","status":status,"commit":{"id":HEAD}});
+    let cancelling = gitlab::parse_job(&job("canceling"), HEAD).unwrap();
+    assert_eq!(cancelling.status, CheckStatus::Running);
+    let unknown = gitlab::parse_job(&job("waiting_for_callback"), HEAD).unwrap();
+    assert_eq!((unknown.status, unknown.conclusion), (CheckStatus::Completed, None));
+}
+
+async fn forgejo_scheduled(events: &[&str], cut_off: bool) -> bool {
+    const TIMELINE_PAGES: usize = 20;
+    let scope = account_scope(ProviderKind::Forgejo, Deployment::SelfHosted, "5");
+    let mut pull = github_pull(scope.instance());
+    pull["labels"] = json!([]);
+    pull["requested_reviewers"] = json!([]);
+    pull["html_url"] =
+        json!(format!("{}/group/project/pulls/7", scope.instance().web_origin().canonical()));
+    let repository = || response(github_repository(scope.instance()));
+    let mut replies = vec![repository(), response(pull), repository()];
+    let rows: Vec<Value> = events.iter().map(|kind| json!({"type":kind})).collect();
+    for _ in 0..if cut_off { TIMELINE_PAGES } else { 1 } {
+        let mut reply = response(json!(rows)).unwrap();
+        if cut_off {
+            reply.headers.insert("x-total-count", HeaderValue::from(rows.len()));
+        }
+        replies.push(Ok(reply));
+    }
+    let expected = replies.len();
+    let transport = ScriptedTransport::new(replies);
+    let adapter = ForgejoAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let standing = adapter.change_standing(&identity(&scope), 7).await.unwrap();
+    transport.assert_exhausted(expected);
+    standing.auto_merge
+}
+
+#[tokio::test]
+async fn a_forgejo_timeline_tells_whether_a_merge_is_scheduled() {
+    assert!(forgejo_scheduled(&["pull_scheduled_merge"], false).await);
+    let cancelled = ["pull_scheduled_merge", "pull_cancel_scheduled_merge"];
+    assert!(!forgejo_scheduled(&cancelled, false).await);
+    assert!(forgejo_scheduled(&["pull_cancel_scheduled_merge"], true).await);
+}

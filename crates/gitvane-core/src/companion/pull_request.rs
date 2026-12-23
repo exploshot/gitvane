@@ -27,7 +27,7 @@ use crate::provider_commands::{
 };
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::{
-    ProviderService, change_standing_on_provider, merge_options_on_provider,
+    ProviderService, change_standing_on_provider, head_runs_on_provider, merge_options_on_provider,
     pipeline_checks_on_provider, reviewer_candidates_on_provider,
 };
 
@@ -109,7 +109,11 @@ async fn deciding_checks(
     if status.head_oid != head {
         return Err(rejected(CompanionRejection::StateChanged));
     }
-    let green = all_green(&status, head);
+    let green = all_green(&status, head)
+        && matches!(
+            head_runs_on_provider(provider, repository.clone(), head).await,
+            Ok(None | Some(true))
+        );
     let runs: Vec<_> = status.checks.items.into_iter().chain(status.statuses.items).collect();
     Ok(Checks { green, rerunnable: runs.iter().any(failed_job), count: runs.len(), runs })
 }
@@ -187,7 +191,7 @@ fn require_mergeable(
     Err(rejected(reason))
 }
 
-async fn unscheduled(
+pub(super) async fn unscheduled(
     environment: &ProviderEnvironment,
     repository: &ProviderRepository,
     number: u64,

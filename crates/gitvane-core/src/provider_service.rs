@@ -1349,6 +1349,17 @@ pub async fn pipeline_checks_on_provider(
     Ok(Some(checks))
 }
 
+pub async fn head_runs_on_provider(
+    state: &ProviderService,
+    repository: ProviderRepository,
+    expected_head: &str,
+) -> Result<Option<bool>, Error> {
+    let (_, current) = core::resolve_current_provider_repository(state, &repository).await?;
+    let connection = state.connection(&current.connection_id).await?;
+    let identity = core::repository_identity(connection.adapter.scope(), &current)?;
+    connection.adapter.head_runs_passed(&identity, expected_head).await
+}
+
 pub async fn reviewer_candidates_on_provider(
     state: &ProviderService,
     repository: ProviderRepository,

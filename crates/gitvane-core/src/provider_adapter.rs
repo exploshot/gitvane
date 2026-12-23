@@ -725,6 +725,19 @@ impl Adapter {
         }
     }
 
+    pub async fn head_runs_passed(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        expected_head: &str,
+    ) -> Result<Option<bool>, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                adapter.head_runs_passed(repository, expected_head).await.map(Some)
+            }
+            Self::GitLab(_) | Self::Forgejo(_) => Ok(None),
+        }
+    }
+
     pub async fn pipeline_jobs(
         &self,
         repository: &identity::RepositoryIdentity,

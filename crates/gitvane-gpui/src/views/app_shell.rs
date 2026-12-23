@@ -228,6 +228,7 @@ pub struct AppShell {
     review_origins: HashMap<TabKey, ReviewOrigin>,
     review_panes: Entity<ReviewPanes>,
     session_save_failed: bool,
+    saved_on_dashboard: bool,
     local_pull_requests_generation: u64,
     window_observers: Option<(Subscription, Subscription, Subscription)>,
     drafts: Rc<RefCell<CommitDrafts>>,
@@ -322,6 +323,7 @@ impl AppShell {
             review_origins: HashMap::new(),
             review_panes: cx.new(|_| ReviewPanes::default()),
             session_save_failed: false,
+            saved_on_dashboard: false,
             local_pull_requests_generation: 0,
             window_observers: None,
             drafts: Rc::default(),
@@ -1168,7 +1170,7 @@ impl AppShell {
         self.dismiss_ticket_cards(cx);
         self.show_page(cx);
         self.cancel_review_open_away_from(page, cx);
-        self.persist_tabs(cx);
+        self.persist_shown_page(cx);
         if page == ShellPage::PullRequests {
             self.load_local_pull_requests(cx);
         }
@@ -1558,12 +1560,19 @@ impl AppShell {
         for (position, tab) in &self.foreign {
             tabs.insert((*position).min(tabs.len()), tab.clone());
         }
-        let active_tab_id = if self.navigation.page() == ShellPage::Dashboard {
-            None
-        } else {
-            self.foreign_active.clone().or(shown_active)
-        };
+        let shown_active =
+            shown_active.filter(|_| self.navigation.underlying() != ShellPage::Dashboard);
+        let active_tab_id = self.foreign_active.clone().or(shown_active);
         Ok(WorkspaceSession { tabs, active_tab_id })
+    }
+
+    fn persist_shown_page(&mut self, cx: &mut Context<Self>) {
+        let on_dashboard = self.navigation.underlying() == ShellPage::Dashboard;
+        if !self.tabs.is_empty()
+            && std::mem::replace(&mut self.saved_on_dashboard, on_dashboard) != on_dashboard
+        {
+            self.persist_tabs(cx);
+        }
     }
 
     fn persist_tabs(&mut self, cx: &mut Context<Self>) {
@@ -1687,9 +1696,10 @@ impl AppShell {
                 self.history.record(ShellPage::Workspace);
             }
             None => {
-                self.tabs.deactivate();
+                self.tabs.activate(0);
                 self.foreign_active = active_id;
                 self.navigation.reveal(ShellPage::Dashboard);
+                self.saved_on_dashboard = true;
             }
         }
         if !refused.is_empty() {
@@ -2305,7 +2315,7 @@ impl AppShell {
             self.navigation.select(page);
             self.show_page(cx);
             self.cancel_review_open_away_from(page, cx);
-            self.persist_tabs(cx);
+            self.persist_shown_page(cx);
         }
     }
 

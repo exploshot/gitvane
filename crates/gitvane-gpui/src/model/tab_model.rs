@@ -87,10 +87,6 @@ impl<T: TabEntry> TabModel<T> {
         self.active = Some(index);
     }
 
-    pub fn deactivate(&mut self) {
-        self.active = None;
-    }
-
     pub fn activate(&mut self, index: usize) -> bool {
         if index >= self.tabs.len() {
             return false;

@@ -15,7 +15,7 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN_SELECTOR, FOOTER_MESSAGES_SELECTOR,
-    MESSAGE_TOAST_SELECTOR, TAB_UNAVAILABLE_BODY_ID, message_entry_selector,
+    MESSAGE_TOAST_SELECTOR, RAIL_DASHBOARD_ID, TAB_UNAVAILABLE_BODY_ID, message_entry_selector,
     repository_action_selector, tab_close_id, tab_local_selector, tab_remote_host_selector,
     tab_repository_id, tab_unavailable_selector, toast_action_selector, unavailable_state_selector,
 };
@@ -544,6 +544,30 @@ fn dragging_the_first_repository_tab_uses_repository_indexes() {
     let ids: Vec<_> = reordered.tabs.iter().map(|tab| tab.id.as_str()).collect();
     assert_eq!(ids, [THIRD_PATH, PRESENT]);
     assert_eq!(reordered.active_tab_id.as_deref(), Some(PRESENT));
+}
+
+#[test]
+fn a_session_left_on_the_dashboard_reopens_there_with_its_tabs() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    enable_session_restore(&store);
+    seed_session(&store, vec![session_tab(PRESENT), session_tab(THIRD_PATH)], THIRD_PATH);
+    let mut first = TestAppContext::single();
+    let mut mounted = restored(&mut first, &fixture, Arc::clone(&store), data.path());
+    mounted.settle_launch_jobs();
+    mounted.click(RAIL_DASHBOARD_ID.to_owned());
+    mounted.redraw();
+    assert_eq!(saved_session(&store).active_tab_id, None);
+    drop(mounted);
+    let mut second = TestAppContext::single();
+    let mut mounted = restored(&mut second, &fixture, Arc::clone(&store), data.path());
+    mounted.settle_launch_jobs();
+    assert_eq!(mounted.tab_count(), 2);
+    assert!(mounted.bounds(TAB_UNAVAILABLE_BODY_ID.to_owned()).is_none());
+    mounted.click(tab_repository_id(1).to_string());
+    mounted.redraw();
+    assert_eq!(saved_session(&store).active_tab_id.as_deref(), Some(THIRD_PATH));
 }
 
 #[test]

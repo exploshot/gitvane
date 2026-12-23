@@ -10,9 +10,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    ACCOUNT_MANAGE_ID, KEY_ENTER, KEY_SPACE, RAIL_ACCOUNT_ID, RAIL_AGENTS_ID, RAIL_DASHBOARD_ID,
-    RAIL_FEEDBACK_ID, RAIL_PULL_REQUESTS_ID, RAIL_REPOSITORY_ID, RAIL_SETTINGS_ID,
-    account_line_selector,
+    ACCOUNT_MANAGE_ID, RAIL_ACCOUNT_ID, RAIL_AGENTS_ID, RAIL_DASHBOARD_ID, RAIL_FEEDBACK_ID,
+    RAIL_PULL_REQUESTS_ID, RAIL_REPOSITORY_ID, RAIL_SETTINGS_ID, account_line_selector,
 };
 use crate::model::{ChromeAction, ShellPage};
 use crate::molecules::{DropdownAlign, dropdown_host, icon_label, menu_row};
@@ -90,7 +89,6 @@ pub fn icon_rail(
         .border_r_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface));
-    let on_dashboard = Rc::clone(on_select);
     rail.child(
         tab_reachable(item(
             ShellPage::Dashboard,
@@ -100,13 +98,7 @@ pub fn icon_rail(
         ))
         .role(Role::Button)
         .aria_label(copy::TAB_DASHBOARD)
-        .hint(copy::TAB_DASHBOARD)
-        .on_key_down(move |event, _, cx| {
-            if matches!(event.keystroke.key.as_str(), KEY_ENTER | KEY_SPACE) {
-                on_dashboard(ShellPage::Dashboard, cx);
-                cx.stop_propagation();
-            }
-        }),
+        .hint(copy::TAB_DASHBOARD),
     )
     .when(repository_open, |rail| {
         rail.child(item(

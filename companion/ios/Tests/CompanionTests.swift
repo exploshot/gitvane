@@ -87,7 +87,9 @@ struct CompanionTests {
 
     private static func comment(_ body: String, resolved: Bool? = nil, line: UInt64? = 1) -> CompanionReviewComment {
         CompanionReviewComment(
-            author: "ada", body: body, path: "a.rs", line: line, thread: "t", resolved: resolved, createdAt: "2026-12-22T10:02:00Z")
+            author: "ada", body: body, path: "a.rs", line: line, thread: "t", resolved: resolved,
+            createdAt: "2026-12-22T10:02:00Z", id: nil, canReply: false, canResolve: false,
+            canEdit: false, canDelete: false)
     }
 
     @Test func onlyResolvedCommentsStartFolded() async throws {
@@ -133,6 +135,92 @@ struct CompanionTests {
         try #require(sent.count == 3)
         #expect(sent[0] == sent[1])
         #expect(sent[1] < sent[2])
+    }
+
+    private static let reviewed = ReviewReference(repository: "a", number: 412)
+    private static let reviewedHead = "8c41f0be2277"
+    private static let commented = UnsentKey(
+        reviewed, .lines(CompanionAnchor(path: "a.rs", oldSide: false, line: 3, start: nil)))
+
+    private func writer(_ connection: FixtureConnection, files: SnapshotFiles? = nil) async throws
+        -> HostModel
+    {
+        let files = files
+            ?? SnapshotFiles(folder: .temporaryDirectory.appending(path: UUID().uuidString))
+        let host = HostModel(
+            PreviewHost.computer, connection: connection, owner: FixtureOwner(),
+            sequences: SequenceBook(FixtureSecrets()), files: files)
+        host.start()
+        while host.snapshot.takenAt == nil { try await Task.sleep(for: .milliseconds(5)) }
+        await host.refreshSummary(Self.reviewed)
+        return host
+    }
+
+    private func comment(on host: HostModel) async -> Bool {
+        let anchor = CompanionAnchor(path: "a.rs", oldSide: false, line: 3, start: nil)
+        return await host.write(
+            .addDraft(anchor: anchor, body: "why?"), on: Self.reviewed, head: Self.reviewedHead,
+            keeping: Self.commented)
+    }
+
+    @Test func aRangeStaysInItsHunkAndTakesTheSideOfItsLastLine() throws {
+        func line(_ kind: DiffLineKind, _ old: UInt32?, _ new: UInt32?) -> CompanionDiffLine {
+            CompanionDiffLine(kind: kind, oldLine: old, newLine: new, text: "x", cut: false)
+        }
+        let lines = [
+            line(.hunk, nil, nil), line(.context, 1, 1), line(.deletion, 2, nil),
+            line(.addition, nil, 2), line(.hunk, nil, nil), line(.context, 9, 9),
+        ]
+        func anchor(_ first: Int, _ last: Int) -> CompanionAnchor? {
+            LineSelection(path: "a.rs", lines: lines, from: first, to: last)?.anchor
+        }
+        #expect(anchor(3, 5) == CompanionAnchor(path: "a.rs", oldSide: false, line: 2, start: nil))
+        #expect(anchor(3, 1) == CompanionAnchor(path: "a.rs", oldSide: false, line: 2, start: 1))
+        #expect(anchor(1, 2) == CompanionAnchor(path: "a.rs", oldSide: true, line: 2, start: 1))
+        #expect(anchor(5, 3)?.line == 9 && anchor(5, 3)?.start == nil)
+        #expect(anchor(0, 1) == nil)
+    }
+
+    @Test func unsentTextIsStillThereAfterARestart() async throws {
+        let files = SnapshotFiles(folder: .temporaryDirectory.appending(path: UUID().uuidString))
+        let first = try await writer(FixtureConnection(), files: files)
+        first.keep("half a thought", for: Self.commented)
+        first.stop()
+        let second = try await writer(FixtureConnection(), files: files)
+        #expect(second.unsent[Self.commented]?.text == "half a thought")
+        try files.remove(PreviewHost.computer)
+        #expect(try files.readUnsent(PreviewHost.computer).isEmpty)
+    }
+
+    @Test func aCommentWhoseAnswerWasLostIsNotSentTwice() async throws {
+        let connection = FixtureConnection(answers: [.answerAndReadLost])
+        let host = try await writer(connection)
+        host.keep("why?", for: Self.commented)
+        #expect(await !comment(on: host))
+        #expect(host.unsent[Self.commented]?.text == "why?")
+        #expect(await comment(on: host))
+        #expect(await connection.acted.count == 1)
+        #expect(host.unsent[Self.commented] == nil)
+    }
+
+    @Test func aCommentThatNeverArrivedIsSentAgainWithTheSameNumber() async throws {
+        let connection = FixtureConnection(answers: [.unanswered])
+        let host = try await writer(connection)
+        host.keep("why?", for: Self.commented)
+        #expect(await !comment(on: host))
+        #expect(await comment(on: host))
+        let sent = await connection.acted.map(\.sequence)
+        try #require(sent.count == 2)
+        #expect(sent[0] == sent[1])
+    }
+
+    @Test func aCommentTheComputerCouldNotWriteKeepsItsText() async throws {
+        let connection = FixtureConnection(answers: [.failed("companion_commits_missing")])
+        let host = try await writer(connection)
+        host.keep("why?", for: Self.commented)
+        #expect(await !comment(on: host))
+        #expect(host.notice?.text == Refusal.text(for: "companion_commits_missing"))
+        #expect(host.unsent[Self.commented] == Unsent(text: "why?"))
     }
 
     @Test func aDecisionOnAnotherStateThanShownStaysOnThePhone() async throws {

@@ -13,6 +13,9 @@ struct FixtureWorld: Sendable {
     var toolCalls: [CompanionToolCall] = []
     var reviews: [String: [CompanionReview]] = [:]
     var actions: [CompanionActionRecord] = []
+    var draft: [CompanionDraftComment] = []
+    var resolved: Set<String> = ["t1"]
+    var replies: [CompanionReviewComment] = []
 
     static let quiet = FixtureWorld(repositories: [CompanionRepository(id: "a", name: "gitvane")])
 
@@ -121,21 +124,67 @@ struct FixtureWorld: Sendable {
         CompanionReviewSummary(
             review: review, head: "8c41f0be2277", fileCount: 41,
             files: Self.listedFiles,
-            commentCount: 6,
-            comments: [
+            commentCount: UInt64(6 + replies.count),
+            comments: ([
                 CompanionReviewComment(
                     author: "mira", body: "Does this keep the page alive while the reader still scrolls?",
                     path: "crates/git-engine/src/graph_pages.rs", line: 88, thread: "t1",
-                    resolved: true, createdAt: "2026-12-22T09:12:00Z"),
+                    resolved: true, createdAt: "2026-12-22T09:12:00Z", id: "c1", canReply: true,
+                    canResolve: true, canEdit: false, canDelete: false),
                 CompanionReviewComment(
                     author: "grace", body: "Benchmarks are in the ticket. The first page is 4 ms faster.",
-                    path: nil, line: nil, thread: nil, resolved: nil, createdAt: "2026-12-22T10:02:00Z"),
-            ] + Self.comments,
+                    path: nil, line: nil, thread: nil, resolved: nil, createdAt: "2026-12-22T10:02:00Z",
+                    id: nil, canReply: false, canResolve: false, canEdit: false, canDelete: false),
+                CompanionReviewComment(
+                    author: "ada", body: "I will rename this before the merge.",
+                    path: "crates/git-engine/src/graph_pages.rs", line: 89, thread: "t2",
+                    resolved: false, createdAt: "2026-12-22T10:30:00Z", id: "c2", canReply: true,
+                    canResolve: true, canEdit: true, canDelete: true),
+            ] + Self.comments + replies).map(applied),
             description: "Pages of the commit graph are now **shared** instead of copied.\n\n"
                 + "- Readers keep a page alive while they scroll.\n"
                 + "- `graph_pages.rs` hands out `Arc` slices.\n\n"
                 + "> [!NOTE]\n> See the [design notes](https://example.org/design).",
-            filesLoading: false)
+            filesLoading: false,
+            writing: CompanionWriting(
+                commentNow: true,
+                draft: draft.isEmpty
+                    ? nil
+                    : CompanionDraft(
+                        revision: "r\(draft.count)", head: "8c41f0be2277", locked: false,
+                        commentCount: UInt64(draft.count), comments: draft)))
+    }
+
+    private func applied(_ comment: CompanionReviewComment) -> CompanionReviewComment {
+        var comment = comment
+        if let thread = comment.thread, comment.resolved != nil {
+            comment.resolved = resolved.contains(thread)
+        }
+        return comment
+    }
+
+    mutating func apply(_ write: CompanionWrite) {
+        switch write {
+        case .addDraft(let anchor, let body):
+            draft.append(
+                CompanionDraftComment(id: "d\(draft.count + 1)", anchor: anchor, body: body, editable: true))
+        case .editDraft(let id, let body):
+            if let index = draft.firstIndex(where: { $0.id == id }) { draft[index].body = body }
+        case .removeDraft(let id):
+            draft.removeAll { $0.id == id }
+        case .resolve(let thread, let isResolved):
+            if isResolved { resolved.insert(thread) } else { resolved.remove(thread) }
+        case .reply(let thread, let body):
+            replies.append(
+                CompanionReviewComment(
+                    author: "you", body: body, path: nil, line: nil, thread: thread, resolved: false,
+                    createdAt: "2026-12-23T10:00:00Z", id: "r\(replies.count + 1)", canReply: true,
+                    canResolve: true, canEdit: true, canDelete: true))
+        case .submit:
+            draft = []
+        case .edit, .delete, .comment:
+            break
+        }
     }
 
     static let listedFiles = [
@@ -163,7 +212,9 @@ struct FixtureWorld: Sendable {
             }
             let comment = CompanionReviewComment(
                 author: "mira", body: "Does this keep the page alive while the reader still scrolls?",
-                path: path, line: 89, thread: "t1", resolved: true, createdAt: "2026-12-22T09:12:00Z")
+                path: path, line: 89, thread: "t1", resolved: resolved.contains("t1"),
+                createdAt: "2026-12-22T09:12:00Z", id: "c1", canReply: true, canResolve: true,
+                canEdit: false, canDelete: false)
             return diff(
                 path, .modified, content: .text, lines: Self.changedLines,
                 next: UInt64(Self.changedLines.count),

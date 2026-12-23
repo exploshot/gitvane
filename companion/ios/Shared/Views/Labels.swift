@@ -188,6 +188,7 @@ extension CompanionCapability {
         case .cancelRuns: .rightCancelRuns
         case .steerRuns: .rightSteerRuns
         case .submitReviews: .rightSubmitReviews
+        case .writeReviews: .rightWriteReviews
         case .readToolOutput: .rightReadToolOutput
         case .decideToolCalls: .rightDecideToolCalls
         }
@@ -203,6 +204,7 @@ extension CompanionActionRecord {
         case (.steerRuns, _): .didInstruct
         case (.submitReviews, false): .didRequestChanges
         case (.submitReviews, _): .didApproveReview
+        case (.writeReviews, _): .didWriteReview
         case (.readToolOutput, _): .rightReadToolOutput
         case (.decideToolCalls, false): .didDeny
         case (.decideToolCalls, _): .didAllowOnce

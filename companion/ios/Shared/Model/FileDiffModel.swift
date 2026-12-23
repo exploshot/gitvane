@@ -93,6 +93,15 @@ final class FileDiffModel {
         await read(over: connection, from: next)
     }
 
+    func refreshComments(over connection: any CompanionConnection) async throws {
+        guard file != nil, reference.files.indices.contains(index) else { return }
+        let asked = index
+        let part = try await connection.reviewFile(
+            repository: reference.review.repository, number: reference.review.number,
+            head: reference.head, file: reference.files[asked].key, from: 0)
+        if asked == index { file?.comments = part.comments }
+    }
+
     private func read(over connection: any CompanionConnection, from: UInt64) async {
         guard !isLoading, reference.files.indices.contains(index) else { return }
         let asked = index

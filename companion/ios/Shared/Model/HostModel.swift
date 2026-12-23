@@ -56,6 +56,7 @@ final class HostModel {
     private(set) var isAskingOwner = false
     var notice: Notice?
     private var folds: [FoldedComment: Bool] = [:]
+    private(set) var unsent: [UnsentKey: Unsent] = [:]
 
     @ObservationIgnored let connection: any CompanionConnection
     @ObservationIgnored var onAnswer: (_ accepts: Bool) -> Void = { _ in }
@@ -78,6 +79,8 @@ final class HostModel {
     static let lossGrace = Duration.seconds(10)
     private static let longestGrace = 2
     private static let parallelReads = 4
+    private static let outcomeReads = 40
+    private static let outcomePause = Duration.milliseconds(500)
 
     init(
         _ computer: Computer, connection: any CompanionConnection, owner: any OwnerCheck,
@@ -93,6 +96,7 @@ final class HostModel {
         self.files = files
         snapshot = files.read(computer)
         link = .connecting
+        do { unsent = try files.readUnsent(computer) } catch { report(error) }
     }
 
     var reachability: Reachability {
@@ -346,9 +350,9 @@ final class HostModel {
             snapshot.approvals.contains { $0.execution == execution && $0.revision == revision }
         case .cancelRun(let run, let revision), .triggerAgentStep(let run, let revision, _):
             snapshot.run(run)?.revision == revision
-        case .submitReviewDecision(let decision):
-            summaries[ReviewReference(repository: decision.repository, number: decision.number)]
-                .map { $0.head == decision.head && !(decision.approve && $0.filesLoading) } ?? false
+        case .review(let repository, let number, let head, let write):
+            summaries[ReviewReference(repository: repository, number: number)]
+                .map { $0.head == head && !(write.approves && $0.filesLoading) } ?? false
         case .decideToolCall(let call, let arguments, _):
             toolCalls.contains { $0.callId == call && $0.argumentSha256 == arguments }
         }
@@ -360,16 +364,7 @@ final class HostModel {
         defer { isActing = false }
         do {
             try require(action)
-            isAskingOwner = true
-            let answer = await owner.confirm(String(localized: reason))
-            isAskingOwner = false
-            switch answer {
-            case .confirmed: break
-            case .declined: return false
-            case .impossible:
-                notice = Notice(text: String(localized: .ownerImpossible), isProblem: true)
-                return false
-            }
+            guard await confirmed(reason) else { return false }
             try require(action)
             let sequence = try sequences.take()
             do {
@@ -394,6 +389,114 @@ final class HostModel {
         }
     }
 
+    func keep(_ text: String?, for key: UnsentKey) {
+        var next = unsent[key] ?? Unsent(text: "")
+        if let text { next.text = text }
+        note(text == nil ? nil : next, for: key)
+    }
+
+    private func note(_ value: Unsent?, for key: UnsentKey) {
+        guard unsent[key] != value else { return }
+        unsent[key] = value
+        do { try files.writeUnsent(unsent, of: computer) } catch { report(error) }
+    }
+
+    func settleEarlier(_ key: UnsentKey) async {
+        guard isConnected, let attempt = unsent[key]?.attempt else { return }
+        await reading(reports: false) {
+            actions = try await connection.actions()
+            if actions.contains(where: { $0.sequence == attempt.sequence && $0.outcome == .done }) {
+                note(nil, for: key)
+            }
+        }
+    }
+
+    func write(
+        _ write: CompanionWrite, on review: ReviewReference, head: String,
+        keeping key: UnsentKey? = nil, reason: LocalizedStringResource? = nil
+    ) async -> Bool {
+        guard !isActing else { return false }
+        isActing = true
+        defer { isActing = false }
+        let action = CompanionAction.review(
+            repository: review.repository, number: review.number, head: head, write: write)
+        let earlier = key.flatMap { unsent[$0]?.attempt }.flatMap { $0.action == action ? $0 : nil }
+        do {
+            var sent = false
+            if let earlier {
+                guard isConnected else { throw CompanionError.NotConnected }
+                actions = try await connection.actions()
+                sent = actions.contains { $0.sequence == earlier.sequence }
+            }
+            var sequence = earlier?.sequence
+            if !sent {
+                try require(action)
+                if let reason {
+                    guard await confirmed(reason) else { return false }
+                    try require(action)
+                }
+                let number = try sequence ?? sequences.take()
+                sequence = number
+                if let key, var kept = unsent[key] {
+                    kept.attempt = Unsent.Attempt(sequence: number, action: action)
+                    note(kept, for: key)
+                }
+                do {
+                    try await connection.act(sequence: number, action: action)
+                } catch CompanionError.Refused(code: Refusal.actionLimit) {
+                    try sequences.giveBack(number)
+                    throw CompanionError.Refused(code: Refusal.actionLimit)
+                } catch CompanionError.Unanswered {
+                }
+            }
+            guard let sequence else { throw CompanionError.Unanswered }
+            let isDone = try await outcome(of: sequence)
+            if let key, isDone { note(nil, for: key) }
+            say(.actionAccepted)
+            await readAgain(action)
+            return true
+        } catch {
+            report(error)
+            if case CompanionError.Refused(let code) = error {
+                if let key, var kept = unsent[key] {
+                    kept.attempt = nil
+                    note(kept, for: key)
+                }
+                if code != Refusal.actionLimit { await readAgain(action) }
+            }
+            return false
+        }
+    }
+
+    private func outcome(of sequence: UInt64) async throws -> Bool {
+        for read in 1...Self.outcomeReads {
+            actions = try await connection.actions()
+            guard let recorded = actions.first(where: { $0.sequence == sequence }) else {
+                throw CompanionError.Unanswered
+            }
+            switch recorded.outcome {
+            case .done: return true
+            case .failed(let code): throw CompanionError.Refused(code: code)
+            case .started:
+                if read < Self.outcomeReads { try await Task.sleep(for: Self.outcomePause) }
+            }
+        }
+        return false
+    }
+
+    private func confirmed(_ reason: LocalizedStringResource) async -> Bool {
+        isAskingOwner = true
+        let answer = await owner.confirm(String(localized: reason))
+        isAskingOwner = false
+        switch answer {
+        case .confirmed: return true
+        case .declined: return false
+        case .impossible:
+            notice = Notice(text: String(localized: .ownerImpossible), isProblem: true)
+            return false
+        }
+    }
+
     private func require(_ action: CompanionAction) throws {
         guard isConnected else { throw CompanionError.NotConnected }
         guard shows(action) else { throw CompanionError.Refused(code: "companion_state_changed") }
@@ -411,10 +514,16 @@ final class HostModel {
         await refreshing?.value
         let shown = notice
         await refresh()
-        if case .submitReviewDecision(let decision) = action {
-            await refreshSummary(
-                ReviewReference(repository: decision.repository, number: decision.number))
+        if case .review(let repository, let number, _, _) = action {
+            await refreshSummary(ReviewReference(repository: repository, number: number))
         }
         if let shown { notice = shown }
+    }
+}
+
+private extension CompanionWrite {
+    var approves: Bool {
+        if case .submit(.approve, _, _) = self { return true }
+        return false
     }
 }

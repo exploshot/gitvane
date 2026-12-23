@@ -3,6 +3,9 @@ import SwiftUI
 struct FileDiffView: View {
     let host: HostModel
     @State private var model: FileDiffModel
+    @State private var writing: WriteTarget?
+    @State private var submitting: SubmitStart?
+    @State private var rangeStart: Int?
     @Environment(\.dismiss) private var dismiss
     @AppStorage("diffWraps") private var wraps = true
     @ScaledMetric(relativeTo: .caption) private var characterWidth: CGFloat = 7.4
@@ -33,12 +36,17 @@ struct FileDiffView: View {
         .overlay { placeholder }
         .background(Palette.background)
         .safeAreaInset(edge: .top, spacing: 0) { header }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            ActionBar {
-                WideButton(title: .diffPrevious, role: .secondary) { model.step(-1) }
-                    .disabled(!model.hasPrevious)
-                WideButton(title: .diffNext, role: .secondary) { model.step(1) }
-                    .disabled(!model.hasNext)
+        .safeAreaInset(edge: .bottom, spacing: 0) { bars }
+        .sheet(item: $writing) { target in
+            WriteSheet(host: host, target: target)
+        }
+        .sheet(item: $submitting) { start in
+            SubmitSheet(host: host, reference: model.reference.review, start: start)
+        }
+        .onChange(of: model.index) { rangeStart = nil }
+        .onChange(of: summary?.comments) {
+            Task {
+                do { try await model.refreshComments(over: host.connection) } catch { host.report(error) }
             }
         }
         .navigationTitle(Text(.diffPosition(model.index + 1, model.reference.files.count)))
@@ -55,6 +63,105 @@ struct FileDiffView: View {
         .task(id: LoadKey(index: model.index, isConnected: host.isConnected)) {
             guard host.isConnected else { return }
             await model.load(over: host.connection)
+        }
+    }
+
+    private var summary: CompanionReviewSummary? { host.summaries[model.reference.review] }
+
+    private var isWritable: Bool {
+        summary?.writing != nil && summary?.head == model.reference.head
+    }
+
+    @ViewBuilder
+    private var bars: some View {
+        VStack(spacing: 0) {
+            if let summary, summary.pendingCount > 0, rangeStart == nil {
+                ActionBar {
+                    WideButton(title: .reviewBar(summary.pendingCount), role: .primary) {
+                        submitting = SubmitStart(.comment, summary: summary)
+                    }
+                    .disabled(!host.isConnected || host.isActing || !isWritable)
+                }
+            }
+            ActionBar {
+                if let rangeStart {
+                    WideButton(title: .cancel, role: .secondary) { self.rangeStart = nil }
+                    WideButton(title: .commentOnLines, role: .primary) {
+                        comment(from: rangeStart, to: rangeStart)
+                    }
+                } else {
+                    WideButton(title: .diffPrevious, role: .secondary) { model.step(-1) }
+                        .disabled(!model.hasPrevious)
+                    WideButton(title: .diffNext, role: .secondary) { model.step(1) }
+                        .disabled(!model.hasNext)
+                }
+            }
+        }
+    }
+
+    private func comment(from first: Int, to other: Int) {
+        guard let file = model.file,
+            let selection = LineSelection(path: file.path, lines: file.lines, from: first, to: other)
+        else { return }
+        rangeStart = nil
+        writing = WriteTarget(
+            model.reference.review, head: model.reference.head, target: .lines(selection.anchor),
+            quoted: Array(file.lines[selection.rows]))
+    }
+
+    private func unsentRows(of file: CompanionFileDiff) -> Set<Int> {
+        let review = model.reference.review
+        return Set(
+            host.unsent.keys.compactMap { key in
+                guard key.repository == review.repository, key.number == review.number,
+                    case .lines(let anchor) = key.target, anchor.path == file.path
+                else { return nil }
+                return anchor.row(in: file.lines)
+            })
+    }
+
+    private func pendingRows(of file: CompanionFileDiff) -> [Int: [CompanionDraftComment]] {
+        var rows: [Int: [CompanionDraftComment]] = [:]
+        for comment in summary?.pending ?? [] where comment.anchor.path == file.path {
+            if let row = comment.anchor.row(in: file.lines) { rows[row, default: []].append(comment) }
+        }
+        return rows
+    }
+
+    @ViewBuilder
+    private func row(_ index: Int, _ line: CompanionDiffLine, _ layout: DiffLayout, unsent: Set<Int>)
+        -> some View
+    {
+        let row = DiffRow(
+            line: line, digits: layout.digits, characterWidth: characterWidth, wraps: wraps,
+            isSelected: rangeStart == index, hasUnsentText: unsent.contains(index))
+        if isWritable, line.kind != .hunk {
+            row
+                .contentShape(.rect)
+                .onTapGesture { comment(from: rangeStart ?? index, to: index) }
+                .onLongPressGesture { rangeStart = index }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { comment(from: rangeStart ?? index, to: index) }
+                .accessibilityActions {
+                    Button { rangeStart = index } label: { Text(.commentRangeStart) }
+                    if let rangeStart {
+                        Button { comment(from: rangeStart, to: index) } label: { Text(.commentRangeEnd) }
+                    } else {
+                        Button { comment(from: index, to: index) } label: { Text(.commentLine) }
+                    }
+                }
+        } else {
+            row
+        }
+    }
+
+    private func block(_ shown: CompanionFileComment, endsThread: Bool, width: CGFloat) -> some View {
+        DiffCommentBlock(width: width) {
+            CommentRow(
+                host: host, review: model.reference.review, comment: shown.comment,
+                writing: isWritable
+                    ? CommentWriting(head: model.reference.head, endsThread: endsThread) { writing = $0 }
+                    : nil)
         }
     }
 
@@ -114,8 +221,11 @@ struct FileDiffView: View {
     @ViewBuilder
     private func content(_ file: CompanionFileDiff, layout: DiffLayout, visible: CGFloat) -> some View {
         let comments = layout.comments
+        let unsent = unsentRows(of: file)
+        let pending = pendingRows(of: file)
+        let ends = Set(file.comments.map(\.comment).threadEnds.map { file.comments[$0].comment })
         ForEach(Array(comments.ofFile.enumerated()), id: \.offset) { _, shown in
-            DiffCommentBlock(host: host, review: model.reference.review, shown: shown, width: visible)
+            block(shown, endsThread: ends.contains(shown.comment), width: visible)
         }
         if let note = note(of: file) {
             Text(note)
@@ -125,9 +235,17 @@ struct FileDiffView: View {
                 .frame(width: visible, alignment: .leading)
         }
         ForEach(Array(file.lines.enumerated()), id: \.offset) { index, line in
-            DiffRow(line: line, digits: layout.digits, characterWidth: characterWidth, wraps: wraps)
+            row(index, line, layout, unsent: unsent)
             ForEach(Array((comments.atRow[index] ?? []).enumerated()), id: \.offset) { _, shown in
-                DiffCommentBlock(host: host, review: model.reference.review, shown: shown, width: visible)
+                block(shown, endsThread: ends.contains(shown.comment), width: visible)
+            }
+            ForEach(pending[index] ?? [], id: \.id) { comment in
+                DiffCommentBlock(width: visible) {
+                    PendingRow(
+                        host: host, reference: model.reference.review, head: model.reference.head,
+                        comment: comment, isLocked: summary?.writing?.draft?.locked == true
+                    ) { writing = $0 }
+                }
             }
         }
         if file.next != nil {
@@ -153,7 +271,7 @@ struct FileDiffView: View {
                 .padding(Spacing.page)
                 .frame(width: visible, alignment: .leading)
             ForEach(Array(comments.elsewhere.enumerated()), id: \.offset) { _, shown in
-                DiffCommentBlock(host: host, review: model.reference.review, shown: shown, width: visible)
+                block(shown, endsThread: ends.contains(shown.comment), width: visible)
             }
         }
     }
@@ -191,14 +309,12 @@ struct LineCounts: View {
     }
 }
 
-private struct DiffCommentBlock: View {
-    let host: HostModel
-    let review: ReviewReference
-    let shown: CompanionFileComment
+private struct DiffCommentBlock<Content: View>: View {
     let width: CGFloat
+    @ViewBuilder let content: Content
 
     var body: some View {
-        CommentRow(host: host, review: review, comment: shown.comment)
+        content
             .padding(.horizontal, Spacing.large)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Palette.surface, in: .rect(cornerRadius: Spacing.medium))

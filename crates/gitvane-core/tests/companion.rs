@@ -708,6 +708,7 @@ struct Reviewed {
     phone: DeviceId,
     key: PullRequestSnapshotKey,
     repository: String,
+    provider: Arc<ProviderService>,
 }
 
 async fn reviewed() -> Reviewed {
@@ -758,7 +759,7 @@ async fn reviewed() -> Reviewed {
     };
     desktop.store.upsert_pull_request(record).await.unwrap();
     let repository = first_repository(&desktop.host, phone).await;
-    Reviewed { desktop, directory, phone, key, repository }
+    Reviewed { desktop, directory, phone, key, repository, provider }
 }
 
 impl Reviewed {
@@ -1140,8 +1141,8 @@ async fn a_phone_changes_no_comment_of_another_person_and_needs_the_right_to_wri
         .map(|held| (held.id.clone().unwrap(), held.can_edit, held.can_delete, held.can_reply))
         .collect::<Vec<_>>();
     flags.sort();
-    let others = (OTHERS_COMMENT.to_owned(), false, false, true);
-    assert_eq!(flags, vec![(OWN_COMMENT.to_owned(), true, true, true), others]);
+    let own = (OWN_COMMENT.to_owned(), true, true, true);
+    assert_eq!(flags, vec![(OTHERS_COMMENT.to_owned(), false, false, true), own]);
 
     let edit = |comment: &str| CompanionWrite::Edit {
         comment: comment.to_owned(),
@@ -1421,32 +1422,14 @@ async fn a_draft_that_changes_after_it_was_saved_for_submission_is_not_sent() {
         .unwrap();
         Ok(())
     };
-    let account = store
-        .find_provider_repository(RecordId::parse(&reviewed.key.provider_repository_id).unwrap())
-        .await
-        .unwrap()
-        .unwrap()
-        .provider_account_id;
-    let provider = ProviderService::with_dependencies(
-        Arc::clone(store),
-        Arc::clone(store),
-        Arc::new(Credentials),
-        Arc::new(Credentials),
-        Arc::new(Transports(Arc::new(GitHub {
-            store: Arc::clone(store),
-            phone: None,
-            sent: Mutex::new(Vec::new()),
-        }))),
-        SpendCaller::ManualRefresh,
-    )
-    .unwrap();
+    let account = reviewed.provider.accounts().await.unwrap().accounts.remove(0);
     let submission = DraftSubmission {
         path: reviewed.directory.path().to_path_buf(),
         draft,
         verdict: ReviewDraftVerdictDto::Commented,
         body: String::new(),
         repository: ProviderRepository {
-            connection_id: account.as_str().to_owned(),
+            connection_id: account.connection_id,
             remote_id: "42".to_owned(),
             full_path: "group/project".to_owned(),
             web_url: "https://github.com/group/project".to_owned(),
@@ -1458,7 +1441,7 @@ async fn a_draft_that_changes_after_it_was_saved_for_submission_is_not_sent() {
     let outcome = submit_review_draft_for_checkout(
         session,
         Arc::clone(store),
-        Arc::new(provider),
+        Arc::clone(&reviewed.provider),
         submission,
         admit,
     )

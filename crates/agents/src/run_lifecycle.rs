@@ -335,10 +335,6 @@ pub trait RunBackendHandle: Send + Sync {
     fn recorded_exit(&self) -> Result<Option<GuestExit>> {
         Ok(None)
     }
-    // NGG-4361: lane 3 hook for durable process-identity persistence.
-    fn child_process_identity_json(&self) -> Option<String> {
-        None
-    }
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>>;
     fn cancel(&self);
     fn stop(&self) -> AgentRunFuture<TeardownReport>;
@@ -374,10 +370,6 @@ impl RunHandle {
 
     pub fn cancel(&self) {
         self.runner.cancel();
-    }
-
-    pub fn child_process_identity_json(&self) -> Option<String> {
-        self.runner.child_process_identity_json()
     }
 
     pub fn open_host_mcp_channel(
@@ -1440,9 +1432,10 @@ impl RunLifecycle {
             }
             result => result?,
         }
+        let required_isolation = context.required_isolation;
         let handle = Box::pin(self.start_with_fence(&current, permit, context)).await?;
         match self
-            .transition(run_id, revision, RunTransition::Started(IsolationClass::MicroVm), now_ms)
+            .transition(run_id, revision, RunTransition::Started(required_isolation), now_ms)
             .await
         {
             Ok(record) => Ok((record, handle)),

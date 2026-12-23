@@ -1,9 +1,9 @@
 use crate::RepositoryLeaseFence;
-use crate::child_io::{ChildCapture, ChildCaptureOptions, capture_child};
 use crate::host_process::{
-    HostProcessIo, ProcessGroupGuard, group_is_empty, start_bounded_host_process_io,
+    HostProcessIo, ProcessGroupGuard, deliver_stdin, group_is_empty, start_bounded_host_process_io,
     stop_group_blocking,
 };
+use crate::microvm::task_protocol::MAX_OUTPUT_BYTES;
 use crate::process::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerSession, GuestTask,
     WorkerProcessLimits,
@@ -19,14 +19,11 @@ use shared_errors::{
     Result, WorkerError, WorkerResult,
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
-use shared_types::microvm::{
-    EventBytes, GuestExit, MAX_SESSION_EVENT_BYTES, ScratchUsage, SessionEvent, TeardownReport,
-};
+use shared_types::microvm::{EventBytes, GuestExit, ScratchUsage, SessionEvent, TeardownReport};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child as StdChild, Command as StdCommand, Stdio as StdStdio};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
@@ -35,31 +32,72 @@ use tokio::sync::{Notify, mpsc, watch};
 
 const HOST_READ_CHUNK_BYTES: usize = 8 * 1024;
 const HOST_EVENT_QUEUE_CAPACITY: usize = 64;
-const HOST_CHECK_GRACE: Duration = Duration::from_secs(5);
-const HOST_CHECK_READER_NAME: &str = "gitvane-host-check";
+const HOST_OUTPUT_DRAIN_GRACE: Duration = Duration::from_secs(5);
+const HOST_RUNNER_AGENT: &str = "host-runner";
+const HOST_IDENTITY_OPERATION: &str = "host_runner_leader_identity";
 const HOST_ENVIRONMENT_ALLOW: &[&str] =
     &["HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "LANGUAGE", "TMPDIR"];
+const HOST_ENVIRONMENT_FIXED_NAMES: &[&str] = &["PATH", "HOME", "SSH_AUTH_SOCK"];
+const HOST_ENVIRONMENT_REFUSED_PREFIXES: &[&str] =
+    &["LD_", "DYLD_", "GITVANE_", "DBUS_", "GIT_", "OP_"];
+const HOST_ENVIRONMENT_REFUSED_SEGMENTS: &[&str] = &[
+    "TOKEN",
+    "SECRET",
+    "SECRETS",
+    "CREDENTIAL",
+    "CREDENTIALS",
+    "PASSWORD",
+    "KEY",
+    "COOKIE",
+    "AUTH",
+];
 
-// NGG-4361: an own, fixed allow-list; nothing ambient reaches the agent that
-// is not named here, and explicit launch-carried names are merged in after.
-pub fn host_run_environment(launch: &GuestRunLaunch) -> Result<Vec<(OsString, OsString)>> {
+fn host_environment_name_refused(name: &str) -> bool {
+    HOST_ENVIRONMENT_FIXED_NAMES.contains(&name)
+        || HOST_ENVIRONMENT_REFUSED_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+        || name.split('_').any(|segment| {
+            HOST_ENVIRONMENT_REFUSED_SEGMENTS
+                .iter()
+                .any(|refused| refused.eq_ignore_ascii_case(segment))
+        })
+}
+
+fn environment_refused() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Preflight,
+        reason: MicroVmRefusal::InvalidGuestLaunchEnvironment,
+    }
+}
+
+pub fn filtered_host_environment(
+    requested: &[(OsString, OsString)],
+) -> Result<Vec<(OsString, OsString)>> {
     let mut environment: Vec<(OsString, OsString)> = HOST_ENVIRONMENT_ALLOW
         .iter()
         .filter_map(|name| std::env::var_os(name).map(|value| (OsString::from(*name), value)))
         .collect();
+    for (name, value) in requested {
+        let name_str = name.to_str().ok_or_else(environment_refused)?;
+        if host_environment_name_refused(name_str) {
+            return Err(environment_refused());
+        }
+        environment.retain(|(existing, _)| existing != name);
+        environment.push((name.clone(), value.clone()));
+    }
+    Ok(environment)
+}
+
+fn host_run_environment(launch: &GuestRunLaunch) -> Result<Vec<(OsString, OsString)>> {
+    let mut requested = Vec::with_capacity(launch.profile.environment_names.len());
     for name in &launch.profile.environment_names {
         let pair = launch
             .environment
             .iter()
             .find(|(key, _)| key.as_os_str() == OsStr::new(name.as_str()))
-            .ok_or_else(|| Error::MicroVmRefused {
-                stage: MicroVmStage::Preflight,
-                reason: MicroVmRefusal::InvalidGuestLaunchEnvironment,
-            })?;
-        environment.retain(|(existing, _)| existing != &pair.0);
-        environment.push(pair.clone());
+            .ok_or_else(environment_refused)?;
+        requested.push(pair.clone());
     }
-    Ok(environment)
+    filtered_host_environment(&requested)
 }
 
 fn classify_exit_status(status: std::process::ExitStatus) -> GuestExit {
@@ -72,58 +110,132 @@ fn classify_exit_status(status: std::process::ExitStatus) -> GuestExit {
     }
 }
 
-fn failed(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
-    Error::MicroVmFailed { stage, session_id: session_id.clone(), cause: None }
+struct ForwardedOutput {
+    last_sequence: u64,
+    output_limit_exceeded: bool,
+    read_failed: bool,
 }
 
-// NGG-4361: one task assigns every sequence number so stdout/stderr
-// interleaving can never arrive out of order at the shared events channel.
 async fn forward_output(
     mut stdout: ChildStdout,
     mut stderr: ChildStderr,
     sender: mpsc::Sender<SessionEvent>,
-) {
+) -> ForwardedOutput {
     let mut stdout_buffer = [0_u8; HOST_READ_CHUNK_BYTES];
     let mut stderr_buffer = [0_u8; HOST_READ_CHUNK_BYTES];
     let mut stdout_done = false;
     let mut stderr_done = false;
     let mut sequence = 0_u64;
+    let mut total_bytes = 0_usize;
+    let mut output_limit_exceeded = false;
+    let mut read_failed = false;
     while !stdout_done || !stderr_done {
         tokio::select! {
             result = stdout.read(&mut stdout_buffer), if !stdout_done => {
                 match result {
-                    Ok(0) | Err(_) => stdout_done = true,
+                    Ok(0) => stdout_done = true,
                     Ok(count) => {
-                        let Ok(bytes) = EventBytes::try_from(stdout_buffer[..count].to_vec())
-                        else {
+                        if !send_output_chunk(&sender, &stdout_buffer[..count], true, &mut sequence, &mut total_bytes, &mut output_limit_exceeded).await {
                             stdout_done = true;
-                            continue;
-                        };
-                        sequence += 1;
-                        if sender.send(SessionEvent::Stdout { sequence, bytes }).await.is_err() {
-                            return;
+                            stderr_done = true;
                         }
                     }
+                    Err(_) => { stdout_done = true; read_failed = true; }
                 }
             }
             result = stderr.read(&mut stderr_buffer), if !stderr_done => {
                 match result {
-                    Ok(0) | Err(_) => stderr_done = true,
+                    Ok(0) => stderr_done = true,
                     Ok(count) => {
-                        let Ok(bytes) = EventBytes::try_from(stderr_buffer[..count].to_vec())
-                        else {
+                        if !send_output_chunk(&sender, &stderr_buffer[..count], false, &mut sequence, &mut total_bytes, &mut output_limit_exceeded).await {
+                            stdout_done = true;
                             stderr_done = true;
-                            continue;
-                        };
-                        sequence += 1;
-                        if sender.send(SessionEvent::Stderr { sequence, bytes }).await.is_err() {
-                            return;
                         }
                     }
+                    Err(_) => { stderr_done = true; read_failed = true; }
                 }
             }
         }
     }
+    ForwardedOutput { last_sequence: sequence, output_limit_exceeded, read_failed }
+}
+
+async fn send_output_chunk(
+    sender: &mpsc::Sender<SessionEvent>,
+    bytes: &[u8],
+    stdout: bool,
+    sequence: &mut u64,
+    total_bytes: &mut usize,
+    output_limit_exceeded: &mut bool,
+) -> bool {
+    if *output_limit_exceeded {
+        return true;
+    }
+    let budget = MAX_OUTPUT_BYTES.saturating_sub(*total_bytes);
+    let accepted = bytes.len().min(budget);
+    *total_bytes = total_bytes.saturating_add(bytes.len());
+    if accepted > 0 {
+        let Ok(event_bytes) = EventBytes::try_from(bytes[..accepted].to_vec()) else {
+            return false;
+        };
+        *sequence += 1;
+        let event = if stdout {
+            SessionEvent::Stdout { sequence: *sequence, bytes: event_bytes }
+        } else {
+            SessionEvent::Stderr { sequence: *sequence, bytes: event_bytes }
+        };
+        if sender.send(event).await.is_err() {
+            return false;
+        }
+    }
+    if *total_bytes >= MAX_OUTPUT_BYTES {
+        *output_limit_exceeded = true;
+    }
+    true
+}
+
+fn worker_error_to_agent(error: WorkerError) -> Error {
+    match error {
+        WorkerError::Operation(error) => error,
+        other => Error::Agent {
+            agent: HOST_RUNNER_AGENT.to_owned(),
+            operation: HOST_IDENTITY_OPERATION,
+            detail: other.to_string(),
+        },
+    }
+}
+
+fn leader_start_time(group: Pid) -> Result<u64> {
+    crate::process::process_start_time(group.as_raw_pid() as u32)
+        .map_err(worker_error_to_agent)?
+        .ok_or_else(|| vm_refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))
+}
+
+fn group_leader_identity_matches(group: Pid, start_time: u64) -> bool {
+    let pid = group.as_raw_pid() as u32;
+    matches!(crate::process::process_start_time(pid), Ok(Some(observed)) if observed == start_time)
+}
+
+fn failed(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
+    Error::MicroVmFailed { stage, session_id: session_id.clone(), cause: None }
+}
+
+fn vm_refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
+    Error::MicroVmRefused { stage, reason }
+}
+
+fn runner_lost(run_id: AgentRunId) -> Error {
+    Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } }
+}
+
+fn stop_unconfirmed(run_id: AgentRunId) -> Error {
+    Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id: run_id.to_hex() } }
+}
+
+struct SupervisionChannels {
+    events_tx: mpsc::Sender<SessionEvent>,
+    status_tx: watch::Sender<RunnerLiveness>,
+    stop_signal: Arc<Notify>,
 }
 
 async fn supervise_host_process(
@@ -131,9 +243,12 @@ async fn supervise_host_process(
     mut guard: ProcessGroupGuard,
     session_id: MicroVmSessionId,
     limits: WorkerProcessLimits,
-    status_tx: watch::Sender<RunnerLiveness>,
-    stop_signal: Arc<Notify>,
-) -> Result<TeardownReport> {
+    stdout: ChildStdout,
+    stderr: ChildStderr,
+    channels: SupervisionChannels,
+) -> TeardownReport {
+    let SupervisionChannels { events_tx, status_tx, stop_signal } = channels;
+    let forward = tokio::spawn(forward_output(stdout, stderr, events_tx.clone()));
     let deadline = tokio::time::Instant::now() + limits.max_runtime;
     let natural = tokio::select! {
         result = child.wait() => Some(result),
@@ -144,15 +259,20 @@ async fn supervise_host_process(
         Some(Ok(status)) => Some(classify_exit_status(status)),
         _ => None,
     };
-    let confirmed_empty = match guard.group() {
-        Some(group) => {
-            if group_is_empty(group)? {
-                true
-            } else {
-                guard.stop_group(&mut child, limits.termination_grace).await?
+    let group_stop = match guard.group() {
+        Some(group) => match group_is_empty(group) {
+            Ok(true) => {
+                guard.mark_confirmed_empty();
+                Ok(true)
             }
-        }
-        None => true,
+            Ok(false) => guard.stop_group(&mut child, limits.termination_grace).await,
+            Err(error) => Err(error),
+        },
+        None => Ok(true),
+    };
+    let confirmed_empty = match group_stop {
+        Ok(confirmed) => confirmed,
+        Err(_) => false,
     };
     let exit = match early_exit {
         Some(exit) => exit,
@@ -161,57 +281,120 @@ async fn supervise_host_process(
             Err(_) => GuestExit::Lost,
         },
     };
-    let _ = status_tx.send(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(exit)));
-    let residue = if confirmed_empty {
-        Vec::new()
+    let drained = tokio::time::timeout(HOST_OUTPUT_DRAIN_GRACE, forward).await;
+    let (last_sequence, output_limit_exceeded, read_failed) = match drained {
+        Ok(Ok(result)) => (result.last_sequence, result.output_limit_exceeded, result.read_failed),
+        Ok(Err(_)) | Err(_) => (0, false, true),
+    };
+    let exit = if output_limit_exceeded {
+        GuestExit::Failed { stage: MicroVmStage::Stream }
     } else {
-        vec![TeardownResidue {
+        exit
+    };
+    let mut residue = Vec::new();
+    if !confirmed_empty {
+        residue.push(TeardownResidue {
             kind: ResidueKind::VmProcess,
             identifier: session_id.as_str().to_owned(),
-        }]
-    };
-    Ok(TeardownReport {
-        session_id,
+        });
+    }
+    if read_failed {
+        residue.push(TeardownResidue {
+            kind: ResidueKind::Record,
+            identifier: session_id.as_str().to_owned(),
+        });
+    }
+    let teardown = TeardownReport {
+        session_id: session_id.clone(),
         scratch_usage: ScratchUsage::NotMeasured,
         guest_stopped: true,
         sidecars_reaped: confirmed_empty,
         mounts_released: true,
         overlay_removed: true,
         residue,
-    })
+    };
+    status_tx.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(exit.clone())));
+    let sequence = last_sequence.saturating_add(1).max(1);
+    match tokio::time::timeout(
+        limits.drain_deadline,
+        events_tx.send(SessionEvent::Exited { sequence, outcome: exit }),
+    )
+    .await
+    {
+        Ok(Ok(())) | Ok(Err(_)) | Err(_) => {}
+    }
+    teardown
+}
+
+struct HostProcessSupervision {
+    status_tx: watch::Sender<RunnerLiveness>,
+    stop_signal: Arc<Notify>,
+    supervisor: tokio::sync::Mutex<Option<tokio::task::JoinHandle<TeardownReport>>>,
+    settled: tokio::sync::Mutex<Option<TeardownReport>>,
+}
+
+impl HostProcessSupervision {
+    fn spawn(
+        child: Child,
+        guard: ProcessGroupGuard,
+        session_id: MicroVmSessionId,
+        limits: WorkerProcessLimits,
+        stdout: ChildStdout,
+        stderr: ChildStderr,
+    ) -> (Arc<Self>, mpsc::Receiver<SessionEvent>) {
+        let (events_tx, events_rx) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
+        let (status_tx, _status_rx) = watch::channel(RunnerLiveness::Alive);
+        let stop_signal = Arc::new(Notify::new());
+        let channels = SupervisionChannels {
+            events_tx,
+            status_tx: status_tx.clone(),
+            stop_signal: Arc::clone(&stop_signal),
+        };
+        let handle = tokio::spawn(supervise_host_process(
+            child, guard, session_id, limits, stdout, stderr, channels,
+        ));
+        let supervision = Arc::new(Self {
+            status_tx,
+            stop_signal,
+            supervisor: tokio::sync::Mutex::new(Some(handle)),
+            settled: tokio::sync::Mutex::new(None),
+        });
+        (supervision, events_rx)
+    }
+
+    fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
+        self.status_tx.subscribe()
+    }
+
+    fn probe_alive(&self) -> bool {
+        !matches!(*self.status_tx.borrow(), RunnerLiveness::Exited(_))
+    }
+
+    fn cancel(&self) {
+        self.stop_signal.notify_one();
+    }
+
+    async fn stop(&self) -> std::result::Result<TeardownReport, ()> {
+        self.stop_signal.notify_one();
+        let mut supervisor = self.supervisor.lock().await;
+        if let Some(handle) = supervisor.take() {
+            let report = handle.await.map_err(|_| ())?;
+            *self.settled.lock().await = Some(report.clone());
+            return Ok(report);
+        }
+        drop(supervisor);
+        self.settled.lock().await.clone().ok_or(())
+    }
 }
 
 struct HostRunInner {
     run_id: AgentRunId,
     session_id: MicroVmSessionId,
-    status_tx: watch::Sender<RunnerLiveness>,
+    supervision: Arc<HostProcessSupervision>,
     events: StdMutex<Option<mpsc::Receiver<SessionEvent>>>,
-    stop_signal: Arc<Notify>,
-    supervisor: tokio::sync::Mutex<Option<tokio::task::JoinHandle<Result<TeardownReport>>>>,
-    settled: tokio::sync::Mutex<Option<TeardownReport>>,
-    identity_json: Option<String>,
 }
 
-impl HostRunInner {
-    fn stop_unconfirmed(&self) -> Error {
-        Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id: self.run_id.to_hex() } }
-    }
-
-    async fn stop(&self) -> Result<TeardownReport> {
-        self.stop_signal.notify_one();
-        let mut supervisor = self.supervisor.lock().await;
-        if let Some(handle) = supervisor.take() {
-            drop(supervisor);
-            let report = handle.await.map_err(|_| self.stop_unconfirmed())??;
-            *self.settled.lock().await = Some(report.clone());
-            return Ok(report);
-        }
-        drop(supervisor);
-        self.settled.lock().await.clone().ok_or_else(|| self.stop_unconfirmed())
-    }
-}
-
-pub struct HostBackendHandle {
+struct HostBackendHandle {
     inner: Arc<HostRunInner>,
 }
 
@@ -221,38 +404,32 @@ impl RunBackendHandle for HostBackendHandle {
     }
 
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
-        self.inner.status_tx.subscribe()
+        self.inner.supervision.terminal_status()
     }
 
     fn probe_liveness(&self) -> AgentRunFuture<bool> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move { Ok(!matches!(*inner.status_tx.borrow(), RunnerLiveness::Exited(_))) })
+        let supervision = Arc::clone(&self.inner.supervision);
+        Box::pin(async move { Ok(supervision.probe_alive()) })
     }
 
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>> {
         self.inner
             .events
             .lock()
-            .map_err(|_| Error::AgentRun {
-                reason: AgentRunError::RunnerLost { run_id: self.inner.run_id.to_hex() },
-            })?
+            .map_err(|_| runner_lost(self.inner.run_id))?
             .take()
-            .ok_or_else(|| Error::AgentRun {
-                reason: AgentRunError::RunnerLost { run_id: self.inner.run_id.to_hex() },
-            })
+            .ok_or_else(|| runner_lost(self.inner.run_id))
     }
 
     fn cancel(&self) {
-        self.inner.stop_signal.notify_one();
+        self.inner.supervision.cancel();
     }
 
     fn stop(&self) -> AgentRunFuture<TeardownReport> {
         let inner = Arc::clone(&self.inner);
-        Box::pin(async move { inner.stop().await })
-    }
-
-    fn child_process_identity_json(&self) -> Option<String> {
-        self.inner.identity_json.clone()
+        Box::pin(async move {
+            inner.supervision.stop().await.map_err(|()| stop_unconfirmed(inner.run_id))
+        })
     }
 }
 
@@ -263,23 +440,14 @@ struct TrackedHostRun {
     inner: Arc<HostRunInner>,
 }
 
+#[derive(Default)]
 pub struct HostRunner {
     tracked: Arc<StdMutex<HashMap<AgentRunId, TrackedHostRun>>>,
 }
 
-impl Default for HostRunner {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl HostRunner {
     pub fn new() -> Self {
-        Self { tracked: Arc::new(StdMutex::new(HashMap::new())) }
-    }
-
-    fn runner_lost(run_id: AgentRunId) -> Error {
-        Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } }
+        Self::default()
     }
 }
 
@@ -292,6 +460,14 @@ impl AgentRunner for HostRunner {
         let tracked = Arc::clone(&self.tracked);
         Box::pin(async move {
             context.input.validate()?;
+            if context.required_isolation != IsolationClass::Host {
+                return Err(Error::AgentRun {
+                    reason: AgentRunError::IsolationUnavailable {
+                        required: context.required_isolation.to_string(),
+                        micro_vm_refusal: None,
+                    },
+                });
+            }
             let RunContext { run_id, attempt, lease_fence, launch_fence, worktree, launch, .. } =
                 context;
             let executable_path = Path::new(launch.profile.program.as_str());
@@ -305,53 +481,40 @@ impl AgentRunner for HostRunner {
             let directory = worktree.canonical_path.clone();
             let session_id = MicroVmSessionId::try_from(run_id.to_hex())?;
 
-            let mut spawned: Option<HostProcessIo> = None;
+            let mut spawned: Option<(HostProcessIo, ProcessGroupGuard)> = None;
             let mut spawn = || -> Result<()> {
-                spawned = Some(start_bounded_host_process_io(
+                let io = start_bounded_host_process_io(
                     executable_path,
                     &arguments,
                     &directory,
                     environment.clone(),
                     false,
-                )?);
+                )?;
+                let guard = ProcessGroupGuard::new(&io.child)?;
+                spawned = Some((io, guard));
                 Ok(())
             };
             launch_fence.publish(&mut spawn)?;
-            let io = spawned.ok_or_else(|| {
+            let (io, guard) = spawned.ok_or_else(|| {
                 Error::invalid_agent_run(InvalidRequestSite::WorkerProfileInvalid)
             })?;
             let HostProcessIo { child, stdout, stderr, .. } = io;
 
-            let guard = ProcessGroupGuard::new(&child)?;
-            let identity_json = match child.id() {
-                Some(pid) => crate::process::process_identity_with_executable(pid)
-                    .ok()
-                    .and_then(|identity| serde_json::to_string(&identity).ok()),
-                None => None,
-            };
-            let (status_tx, _status_rx) = watch::channel(RunnerLiveness::Alive);
-            let (events_tx, events_rx) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
-            let stop_signal = Arc::new(Notify::new());
-            tokio::spawn(forward_output(stdout, stderr, events_tx));
-            let supervisor = tokio::spawn(supervise_host_process(
+            let (supervision, events_rx) = HostProcessSupervision::spawn(
                 child,
                 guard,
                 session_id.clone(),
                 limits,
-                status_tx.clone(),
-                Arc::clone(&stop_signal),
-            ));
+                stdout,
+                stderr,
+            );
             let inner = Arc::new(HostRunInner {
                 run_id,
                 session_id,
-                status_tx,
+                supervision,
                 events: StdMutex::new(Some(events_rx)),
-                stop_signal,
-                supervisor: tokio::sync::Mutex::new(Some(supervisor)),
-                settled: tokio::sync::Mutex::new(None),
-                identity_json,
             });
-            tracked.lock().map_err(|_| Self::runner_lost(run_id))?.insert(
+            tracked.lock().map_err(|_| runner_lost(run_id))?.insert(
                 run_id,
                 TrackedHostRun { attempt, fence: lease_fence, inner: Arc::clone(&inner) },
             );
@@ -369,8 +532,8 @@ impl AgentRunner for HostRunner {
         let stop = handle.stop_micro_vm();
         Box::pin(async move {
             let report = stop.await?;
-            if let Ok(mut tracked) = tracked.lock() {
-                tracked.remove(&run_id);
+            if report.confirmed() {
+                tracked.lock().map_err(|_| runner_lost(run_id))?.remove(&run_id);
             }
             Ok(report)
         })
@@ -384,15 +547,15 @@ impl AgentRunner for HostRunner {
     ) -> AgentRunFuture<Option<RunnerStopProof>> {
         let tracked = Arc::clone(&self.tracked);
         Box::pin(async move {
-            let entry =
-                tracked.lock().map_err(|_| Self::runner_lost(run_id))?.get(&run_id).cloned();
+            let entry = tracked.lock().map_err(|_| runner_lost(run_id))?.get(&run_id).cloned();
             let Some(entry) = entry else {
                 return Ok(None);
             };
             if entry.attempt != attempt || entry.fence != fence {
                 return Ok(None);
             }
-            let report = entry.inner.stop().await?;
+            let report =
+                entry.inner.supervision.stop().await.map_err(|()| stop_unconfirmed(run_id))?;
             let clean = report.guest_stopped
                 && report.sidecars_reaped
                 && report.mounts_released
@@ -401,174 +564,24 @@ impl AgentRunner for HostRunner {
             if !clean {
                 return Ok(None);
             }
-            if let Ok(mut tracked) = tracked.lock() {
-                tracked.remove(&run_id);
-            }
+            tracked.lock().map_err(|_| runner_lost(run_id))?.remove(&run_id);
             Ok(Some(RunnerStopProof::recovery_stopped(run_id, attempt, fence)))
         })
     }
 }
 
+struct TrackedHostCheck {
+    group: Pid,
+    start_time: u64,
+    grace: Duration,
+}
+
 struct HostContainedSession {
     id: MicroVmSessionId,
     directory: PathBuf,
-    sessions: Arc<StdMutex<HashMap<MicroVmSessionId, Pid>>>,
-    group: Option<Pid>,
-    receiver: Option<mpsc::Receiver<Result<SessionEvent>>>,
-}
-
-fn build_output_events(capture: &ChildCapture, sequence: &mut u64) -> Vec<SessionEvent> {
-    let mut events = Vec::new();
-    for (bytes, stdout) in [(&capture.stdout.bytes, true), (&capture.stderr.bytes, false)] {
-        for chunk in bytes.chunks(MAX_SESSION_EVENT_BYTES) {
-            let Ok(bytes) = EventBytes::try_from(chunk.to_vec()) else { continue };
-            *sequence += 1;
-            events.push(if stdout {
-                SessionEvent::Stdout { sequence: *sequence, bytes }
-            } else {
-                SessionEvent::Stderr { sequence: *sequence, bytes }
-            });
-        }
-    }
-    events
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run_host_check(
-    mut child: StdChild,
-    group: Pid,
-    limits: WorkerProcessLimits,
-    id: MicroVmSessionId,
-    sessions: Arc<StdMutex<HashMap<MicroVmSessionId, Pid>>>,
-    input: Option<Vec<u8>>,
-    sender: mpsc::Sender<Result<SessionEvent>>,
-) {
-    let captured = capture_child(
-        &mut child,
-        ChildCaptureOptions {
-            input: input.as_deref(),
-            max_output_bytes: crate::microvm::task_protocol::MAX_OUTPUT_BYTES,
-            truncate: true,
-            timeout: Some(limits.max_runtime),
-            drain_timeout: limits.drain_deadline,
-            cancelled: None,
-        },
-    );
-    let mut sequence = 0_u64;
-    let (events_tail, exit) = match captured {
-        Ok(capture) => {
-            let events = build_output_events(&capture, &mut sequence);
-            (events, classify_exit_status(capture.status))
-        }
-        Err(_) => {
-            if let Err(error) = child.kill() {
-                eprintln!("host check leader kill failed: {error}");
-            }
-            (Vec::new(), GuestExit::Lost)
-        }
-    };
-    let confirmed_empty = match group_is_empty(group) {
-        Ok(true) => true,
-        _ => match stop_group_blocking(group, limits.termination_grace) {
-            Ok(empty) => empty,
-            Err(error) => {
-                eprintln!("host check group stop failed: {error}");
-                false
-            }
-        },
-    };
-    if confirmed_empty && let Ok(mut sessions) = sessions.lock() {
-        sessions.remove(&id);
-    }
-    for event in events_tail {
-        if sender.blocking_send(Ok(event)).is_err() {
-            return;
-        }
-    }
-    sequence += 1;
-    let _ = sender.blocking_send(Ok(SessionEvent::Exited { sequence, outcome: exit }));
-}
-
-impl ContainedWorkerSession for HostContainedSession {
-    fn session_id(&self) -> MicroVmSessionId {
-        self.id.clone()
-    }
-
-    fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
-        let profile = task.profile().clone();
-        let input = task.input().map(|value| value.as_str().as_bytes().to_vec());
-        let limits = task.limits();
-        Box::pin(async move {
-            let mut command = StdCommand::new(profile.executable());
-            command
-                .args(profile.arguments())
-                .current_dir(&self.directory)
-                .env_clear()
-                .envs(profile.environment().iter().cloned())
-                .process_group(0)
-                .stdin(if input.is_some() { StdStdio::piped() } else { StdStdio::null() })
-                .stdout(StdStdio::piped())
-                .stderr(StdStdio::piped());
-            let child = command.spawn().map_err(|_| {
-                vm_refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)
-            })?;
-            let group =
-                i32::try_from(child.id()).ok().and_then(Pid::from_raw).ok_or_else(|| {
-                    vm_refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)
-                })?;
-            if let Ok(mut sessions) = self.sessions.lock() {
-                sessions.insert(self.id.clone(), group);
-            }
-            self.group = Some(group);
-            let (sender, receiver) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
-            self.receiver = Some(receiver);
-            let id = self.id.clone();
-            let sessions = Arc::clone(&self.sessions);
-            std::thread::Builder::new()
-                .name(HOST_CHECK_READER_NAME.to_owned())
-                .spawn(move || run_host_check(child, group, limits, id, sessions, input, sender))
-                .map_err(|_| {
-                    vm_refused(MicroVmStage::Stream, MicroVmRefusal::InsufficientIsolation)
-                })?;
-            Ok(())
-        })
-    }
-
-    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
-        let id = self.id.clone();
-        Box::pin(async move {
-            let receiver =
-                self.receiver.as_mut().ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
-            receiver.recv().await.transpose()
-        })
-    }
-
-    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
-        let id = self.id.clone();
-        let group = self.group.take();
-        let sessions = Arc::clone(&self.sessions);
-        Box::pin(async move {
-            let confirmed_empty = match group {
-                Some(group) => {
-                    let group_id = id.clone();
-                    tokio::task::spawn_blocking(move || -> Result<bool> {
-                        if group_is_empty(group)? {
-                            return Ok(true);
-                        }
-                        stop_group_blocking(group, HOST_CHECK_GRACE)
-                    })
-                    .await
-                    .map_err(|_| failed(MicroVmStage::Stop, &group_id))??
-                }
-                None => true,
-            };
-            // NGG-4361: only drop the force-stop registration once confirmed empty.
-            if confirmed_empty && let Ok(mut sessions) = sessions.lock() {
-                sessions.remove(&id);
-            }
-            Ok(empty_host_teardown(id, confirmed_empty))
-        })
-    }
+    sessions: Arc<StdMutex<HashMap<MicroVmSessionId, TrackedHostCheck>>>,
+    supervision: Option<Arc<HostProcessSupervision>>,
+    events: Option<mpsc::Receiver<SessionEvent>>,
 }
 
 fn empty_host_teardown(id: MicroVmSessionId, confirmed_empty: bool) -> TeardownReport {
@@ -588,13 +601,104 @@ fn empty_host_teardown(id: MicroVmSessionId, confirmed_empty: bool) -> TeardownR
     }
 }
 
-fn vm_refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
-    Error::MicroVmRefused { stage, reason }
+impl ContainedWorkerSession for HostContainedSession {
+    fn session_id(&self) -> MicroVmSessionId {
+        self.id.clone()
+    }
+
+    fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
+        let profile = task.profile().clone();
+        let input = task.input().map(|value| value.as_str().as_bytes().to_vec());
+        let limits = task.limits();
+        Box::pin(async move {
+            let executable = profile.executable();
+            if !executable.is_absolute() {
+                return Err(vm_refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+            }
+            let mut arguments = Vec::with_capacity(profile.arguments().len());
+            for argument in profile.arguments() {
+                arguments.push(argument.to_str().ok_or_else(|| {
+                    vm_refused(MicroVmStage::Boot, MicroVmRefusal::InvalidGuestProtocol)
+                })?);
+            }
+            let environment = filtered_host_environment(profile.environment())?;
+            let with_stdin = input.is_some();
+            let io = start_bounded_host_process_io(
+                executable,
+                &arguments,
+                &self.directory,
+                environment,
+                with_stdin,
+            )?;
+            let guard = ProcessGroupGuard::new(&io.child).map_err(|_| {
+                vm_refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)
+            })?;
+            let group = guard.group().ok_or_else(|| {
+                vm_refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)
+            })?;
+            let start_time = leader_start_time(group)?;
+            let tracked = TrackedHostCheck { group, start_time, grace: limits.termination_grace };
+            match self.sessions.lock() {
+                Ok(mut sessions) => {
+                    sessions.insert(self.id.clone(), tracked);
+                }
+                Err(_) => return Err(failed(MicroVmStage::Boot, &self.id)),
+            }
+            let HostProcessIo { child, stdin, stdout, stderr, .. } = io;
+            if let Some(bytes) = input {
+                tokio::spawn(async move {
+                    match deliver_stdin(stdin, bytes).await {
+                        Ok(()) | Err(_) => {}
+                    }
+                });
+            }
+            let (supervision, events) = HostProcessSupervision::spawn(
+                child,
+                guard,
+                self.id.clone(),
+                limits,
+                stdout,
+                stderr,
+            );
+            self.supervision = Some(supervision);
+            self.events = Some(events);
+            Ok(())
+        })
+    }
+
+    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        Box::pin(async move {
+            let events =
+                self.events.as_mut().ok_or_else(|| failed(MicroVmStage::Stream, &self.id))?;
+            Ok(events.recv().await)
+        })
+    }
+
+    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
+        let id = self.id.clone();
+        let sessions = Arc::clone(&self.sessions);
+        let supervision = self.supervision.clone();
+        Box::pin(async move {
+            let Some(supervision) = supervision else {
+                return Ok(empty_host_teardown(id, true));
+            };
+            let report = supervision.stop().await.map_err(|()| failed(MicroVmStage::Stop, &id))?;
+            if report.sidecars_reaped && report.residue.is_empty() {
+                match sessions.lock() {
+                    Ok(mut sessions) => {
+                        sessions.remove(&id);
+                    }
+                    Err(_) => return Err(failed(MicroVmStage::Stop, &id)),
+                }
+            }
+            Ok(report)
+        })
+    }
 }
 
 #[derive(Default)]
 pub struct HostContainedWorkerBackend {
-    sessions: Arc<StdMutex<HashMap<MicroVmSessionId, Pid>>>,
+    sessions: Arc<StdMutex<HashMap<MicroVmSessionId, TrackedHostCheck>>>,
 }
 
 impl HostContainedWorkerBackend {
@@ -629,8 +733,8 @@ impl ContainedWorkerBackend for HostContainedWorkerBackend {
                 id,
                 directory,
                 sessions,
-                group: None,
-                receiver: None,
+                supervision: None,
+                events: None,
             }) as Box<dyn ContainedWorkerSession>)
         })
     }
@@ -640,13 +744,17 @@ impl ContainedWorkerBackend for HostContainedWorkerBackend {
     }
 
     fn force_stop(&self, id: &MicroVmSessionId) -> Result<()> {
-        let group = match self.sessions.lock() {
+        let entry = match self.sessions.lock() {
             Ok(mut sessions) => sessions.remove(id),
-            Err(_) => None,
+            Err(_) => return Err(failed(MicroVmStage::Stop, id)),
         };
-        if let Some(group) = group {
-            stop_group_blocking(group, HOST_CHECK_GRACE)?;
+        let Some(TrackedHostCheck { group, start_time, grace }) = entry else {
+            return Ok(());
+        };
+        if !group_leader_identity_matches(group, start_time) {
+            return Ok(());
         }
+        stop_group_blocking(group, grace)?;
         Ok(())
     }
 }

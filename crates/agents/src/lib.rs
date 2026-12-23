@@ -32,9 +32,7 @@ pub use host_process::{
     stop_group_blocking,
 };
 mod host_runner;
-pub use host_runner::{
-    HostBackendHandle, HostContainedWorkerBackend, HostRunner, host_run_environment,
-};
+pub use host_runner::{HostContainedWorkerBackend, HostRunner};
 pub use process::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerCompletion,
     ContainedWorkerSession, GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME,

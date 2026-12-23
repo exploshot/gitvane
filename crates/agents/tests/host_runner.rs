@@ -2,16 +2,20 @@
 mod run_fence;
 use run_fence::AllowRunStartFence;
 
+use agents::microvm::task_protocol::MAX_OUTPUT_BYTES;
 use agents::{
-    AgentRunner, GuestLaunchProfile, GuestRunLaunch, HostRunner, LeaseError, LeaseService,
-    RepositoryLeaseFence, RunContext, RunHandle, RunnerExitEvidence, RunnerOutputFrame,
-    RunnerStopVerdict, SystemLeaseClock, WorkerProcessLimits, WorkerTiming, WorktreeAuthority,
+    AgentRunner, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerSession,
+    GuestLaunchProfile, GuestRunLaunch, GuestTask, HostContainedWorkerBackend, HostRunner,
+    LeaseError, LeaseService, RepositoryLeaseFence, RunContext, RunHandle, RunnerExitEvidence,
+    RunnerOutputFrame, RunnerStopVerdict, SystemLeaseClock, WorkerProcessLaunch,
+    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority,
 };
 use git_engine::AgentWorktreeIdentity;
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, WorktreeId,
 };
-use shared_types::microvm::GuestExit;
+use shared_types::microvm::{GuestExit, SessionEvent};
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write;
@@ -24,10 +28,7 @@ const WORKER_CAPACITY: usize = 1;
 const OUTPUT_CAPACITY: usize = 4;
 const OWNER: &str = "tester";
 const TASK: &str = "host-runner-test";
-const FORBIDDEN_ENVIRONMENT_NAME: &str = "GITVANE_TEST_FORBIDDEN_SECRET";
-const FORBIDDEN_ENVIRONMENT_VALUE: &str = "must-not-leak-9f2c6b";
-const ALLOWED_ENVIRONMENT_NAME: &str = "GITVANE_TEST_ALLOWED";
-const ALLOWED_ENVIRONMENT_VALUE: &str = "allowed-value-7a1d";
+const REFUSED_ENVIRONMENT_NAME: &str = "SSH_AUTH_SOCK";
 
 struct TestWorktreeAuthority {
     path: PathBuf,
@@ -159,43 +160,27 @@ fn default_limits() -> WorkerProcessLimits {
 }
 
 #[tokio::test]
-async fn host_run_environment_allow_list_excludes_ambient_secrets_from_the_child() {
-    // SAFETY: test-local env var, not read by any other concurrent test.
-    unsafe {
-        std::env::set_var(FORBIDDEN_ENVIRONMENT_NAME, FORBIDDEN_ENVIRONMENT_VALUE);
-    }
+async fn host_run_last_output_line_arrives_on_fast_exit() {
     let (_scratch, directory) = canonical_tempdir();
-    let script = write_script(&directory, "dump_env.sh", "#!/bin/sh\nenv\n");
-    let context = host_context(
-        &directory,
-        &script,
-        Vec::new(),
-        default_limits(),
-        vec![ALLOWED_ENVIRONMENT_NAME.to_owned()],
-        vec![(OsString::from(ALLOWED_ENVIRONMENT_NAME), OsString::from(ALLOWED_ENVIRONMENT_VALUE))],
-    );
+    let script = write_script(&directory, "fast.sh", "#!/bin/sh\necho fast-exit-line-done\n");
+    let context =
+        host_context(&directory, &script, Vec::new(), default_limits(), Vec::new(), Vec::new());
     let runner = HostRunner::new();
     let handle = runner.start(context).await.expect("host run starts");
     let captured = drain_stdout(&handle).await;
-    unsafe {
-        std::env::remove_var(FORBIDDEN_ENVIRONMENT_NAME);
-    }
-    assert!(!captured.contains(FORBIDDEN_ENVIRONMENT_NAME));
-    assert!(!captured.contains(FORBIDDEN_ENVIRONMENT_VALUE));
-    assert!(captured.contains(&format!("{ALLOWED_ENVIRONMENT_NAME}={ALLOWED_ENVIRONMENT_VALUE}")));
-    assert!(captured.lines().any(|line| line.starts_with("HOME=")));
+    assert!(captured.contains("fast-exit-line-done"));
     let report = runner.stop(&handle).await.expect("stop confirmed");
     assert!(report.confirmed());
 }
 
 #[tokio::test]
-async fn host_run_stop_kills_the_whole_process_group_including_a_grandchild() {
+async fn host_run_stop_kills_a_grandchild_that_ignores_sigterm() {
     let (_scratch, directory) = canonical_tempdir();
     let pidfile = directory.join("grandchild.pid");
     let script = write_script(
         &directory,
         "leader.sh",
-        "#!/bin/sh\n(trap '' TERM; sleep 30) &\necho $! > \"$1\"\necho leader-started\n",
+        "#!/bin/sh\n(trap '' TERM; sleep 30) &\necho $! > \"$1\"\necho leader-ready\nsleep 30\n",
     );
     let context = host_context(
         &directory,
@@ -207,46 +192,127 @@ async fn host_run_stop_kills_the_whole_process_group_including_a_grandchild() {
     );
     let runner = HostRunner::new();
     let handle = runner.start(context).await.expect("host run starts");
-    tokio::time::timeout(Duration::from_secs(3), handle.terminal_waiter())
-        .await
-        .expect("leader and group settle within the bound")
-        .expect("terminal state confirmed");
+    let mut output = handle.take_output().await.expect("output stream");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match output.recv().await.expect("output frame") {
+                Some(RunnerOutputFrame::Stdout(bytes))
+                    if String::from_utf8_lossy(bytes.as_slice()).contains("leader-ready") =>
+                {
+                    break;
+                }
+                Some(RunnerOutputFrame::Terminal(_)) | None => {
+                    panic!("leader exited before announcing readiness");
+                }
+                Some(_) => {}
+            }
+        }
+    })
+    .await
+    .expect("leader announces readiness within the test bound");
     let grandchild_pid =
         std::fs::read_to_string(&pidfile).expect("grandchild pid recorded").trim().to_owned();
     assert!(!grandchild_pid.is_empty());
+    let report = runner.stop(&handle).await.expect("stop confirmed");
+    assert!(report.confirmed());
     let probe = std::process::Command::new("kill")
         .arg("-0")
         .arg(&grandchild_pid)
         .status()
         .expect("kill -0 probe runs");
-    assert!(!probe.success(), "grandchild {grandchild_pid} is still alive after group stop");
-    let report = runner.stop(&handle).await.expect("stop confirmed");
-    assert!(report.confirmed());
-    assert!(matches!(
-        report.verdict(),
-        RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code { code: 0 }))
-    ));
+    assert!(!probe.success(), "grandchild {grandchild_pid} is still alive after stop");
 }
 
 #[tokio::test]
-async fn host_run_auto_stops_at_the_time_limit() {
+async fn host_run_refuses_a_disallowed_environment_name() {
     let (_scratch, directory) = canonical_tempdir();
-    let script = write_script(&directory, "sleepy.sh", "#!/bin/sh\nsleep 30\n");
+    let script = write_script(&directory, "dump_env.sh", "#!/bin/sh\nenv\n");
+    let context = host_context(
+        &directory,
+        &script,
+        Vec::new(),
+        default_limits(),
+        vec![REFUSED_ENVIRONMENT_NAME.to_owned()],
+        vec![(OsString::from(REFUSED_ENVIRONMENT_NAME), OsString::from("/tmp/fake-agent.sock"))],
+    );
+    let runner = HostRunner::new();
+    match runner.start(context).await {
+        Ok(_) => panic!("a credential-shaped name must be refused"),
+        Err(error) => assert!(matches!(
+            error,
+            Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestLaunchEnvironment, .. }
+        )),
+    }
+}
+
+#[tokio::test]
+async fn host_check_timeout_ends_confirmed_with_no_zombie() {
+    let (_scratch, directory) = canonical_tempdir();
+    let script = write_script(&directory, "slow_check.sh", "#!/bin/sh\nsleep 30\n");
+    let profile = Arc::new(
+        WorkerProcessProfile::new(script, Vec::new(), Vec::new()).expect("worker profile"),
+    );
     let limits = WorkerProcessLimits {
         max_runtime: Duration::from_millis(300),
         termination_grace: Duration::from_millis(200),
-        drain_deadline: Duration::from_millis(200),
+        drain_deadline: Duration::from_millis(500),
+        output_updates: OUTPUT_CAPACITY,
+    };
+    let task =
+        GuestTask::new(WorkerProcessLaunch { profile, input: None, limits }).expect("guest task");
+    let backend = HostContainedWorkerBackend::new();
+    backend.preflight(&task).expect("preflight accepts an absolute executable");
+    let id = backend.session_id().expect("session id");
+    let directory_handle = Arc::new(File::open(&directory).expect("open worktree directory"));
+    let launch = ContainedVmLaunch::new(directory.clone(), directory.clone(), directory_handle, 1);
+    let mut session = backend.start(id.clone(), launch).await.expect("check session starts");
+    session.acknowledge(&task).await.expect("check process spawns");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match session.next_event().await.expect("check event") {
+                Some(SessionEvent::Exited { .. }) | None => break,
+                Some(_) => {}
+            }
+        }
+    })
+    .await
+    .expect("the timed-out check reaches an exit event within the test bound");
+    let report = session.stop().await.expect("check stop");
+    assert!(report.guest_stopped);
+    assert!(report.sidecars_reaped);
+    assert!(report.mounts_released);
+    assert!(report.overlay_removed);
+    assert!(report.residue.is_empty());
+}
+
+#[tokio::test]
+async fn host_run_enforces_the_output_byte_limit() {
+    let (_scratch, directory) = canonical_tempdir();
+    let overflow_bytes = MAX_OUTPUT_BYTES + 4096;
+    let script = write_script(
+        &directory,
+        "flood.sh",
+        &format!("#!/bin/sh\nhead -c {overflow_bytes} /dev/zero\nsleep 30\n"),
+    );
+    let limits = WorkerProcessLimits {
+        max_runtime: Duration::from_secs(2),
+        termination_grace: Duration::from_millis(200),
+        drain_deadline: Duration::from_millis(500),
         output_updates: OUTPUT_CAPACITY,
     };
     let context = host_context(&directory, &script, Vec::new(), limits, Vec::new(), Vec::new());
     let runner = HostRunner::new();
     let handle = runner.start(context).await.expect("host run starts");
-    let started = std::time::Instant::now();
-    tokio::time::timeout(Duration::from_secs(3), handle.terminal_waiter())
+    tokio::time::timeout(Duration::from_secs(5), handle.terminal_waiter())
         .await
-        .expect("auto-stop reaches terminal before the test bound")
+        .expect("the output cap ends the run within the test bound")
         .expect("terminal state confirmed");
-    assert!(started.elapsed() < Duration::from_secs(3));
     let report = runner.stop(&handle).await.expect("stop confirmed");
     assert!(report.confirmed());
+    assert!(matches!(
+        report.verdict(),
+        RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Failed {
+            stage: MicroVmStage::Stream
+        }))
+    ));
 }

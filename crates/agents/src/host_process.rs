@@ -168,7 +168,6 @@ fn request_group_term(group: Pid) -> Result<()> {
     }
 }
 
-// NGG-4361: EPERM must refuse the proof, never read as "the group is gone".
 pub fn group_is_empty(group: Pid) -> Result<bool> {
     match test_kill_process_group(group) {
         Err(rustix::io::Errno::SRCH) => Ok(true),
@@ -207,6 +206,10 @@ impl ProcessGroupGuard {
         self.group
     }
 
+    pub fn mark_confirmed_empty(&mut self) {
+        self.group = None;
+    }
+
     pub async fn kill_now(&mut self, child: &mut Child) -> Result<()> {
         if let Some(group) = self.group {
             kill_group(group)?;
@@ -235,7 +238,9 @@ impl ProcessGroupGuard {
             tokio::time::sleep(HOST_GROUP_POLL_INTERVAL).await;
         }
         kill_group(group)?;
-        let _ = child.wait().await;
+        match child.wait().await {
+            Ok(_) | Err(_) => {}
+        }
         let empty = group_is_empty(group)?;
         if empty {
             self.group = None;

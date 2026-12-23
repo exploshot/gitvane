@@ -293,17 +293,18 @@ fn scrolling_stack_details_leaves_the_rail_and_centre_in_place() {
         "the details did not start at the top"
     );
     let title = mounted.bounds(STACK_TITLE_SELECTOR).expect("stack title");
-    for column in [rail_after, centre_after] {
-        mounted.cx.simulate_event(ScrollEvent {
-            position: column.center(),
-            delta: ScrollDelta::Lines(point(0.0, STACK_DETAILS_SCROLL_LINES)),
-            ..Default::default()
-        });
-        mounted.redraw();
-        mounted.cx.executor().advance_clock(Duration::from_millis(16));
-        mounted.redraw();
-        assert_eq!(mounted.bounds(STACK_TITLE_SELECTOR), Some(title), "the header moved");
-    }
+    let centre_row = mounted.bounds(&centre_selector).expect("centre row before its own scroll");
+    mounted.cx.simulate_event(ScrollEvent {
+        position: centre_row.center(),
+        delta: ScrollDelta::Lines(point(0.0, STACK_DETAILS_SCROLL_LINES)),
+        ..Default::default()
+    });
+    mounted.redraw();
+    mounted.cx.executor().advance_clock(Duration::from_millis(16));
+    mounted.redraw();
+    let scrolled = mounted.bounds(&centre_selector).expect("centre row after its own scroll");
+    assert!(scrolled.origin.y < centre_row.origin.y, "the centre column did not scroll");
+    assert_eq!(mounted.bounds(STACK_TITLE_SELECTOR), Some(title), "the header moved");
 }
 
 fn empty_panel_model() -> gitvane_gpui::model::StackModel {

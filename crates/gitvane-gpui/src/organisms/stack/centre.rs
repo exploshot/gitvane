@@ -295,5 +295,5 @@ pub fn centre_column(
         .min_w_0()
         .min_h_0()
         .children(sections.title.as_ref().map(|title| toolbar(title, sections, on_action)))
-        .child(div().flex_1().min_h_0().child(body))
+        .child(body)
 }

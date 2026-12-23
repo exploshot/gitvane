@@ -273,7 +273,7 @@ private struct BranchRow: View {
 
     private var divergence: LocalizedStringResource {
         if let ahead = branch.ahead, let behind = branch.behind {
-            .aheadBehind(Int(ahead), Int(behind))
+            ahead == 0 && behind == 0 ? .branchUpToDate : .aheadBehind(Int(ahead), Int(behind))
         } else {
             .branchNotCounted
         }

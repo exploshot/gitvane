@@ -42,7 +42,7 @@ struct RootView: View {
             Tab(value: AppTab.overview) {
                 stack(.overview) { OverviewView(app: app, host: $0) }
             } label: {
-                Label { Text(.tabOverview) } icon: { Image(systemName: "tray.full") }
+                Label { Text(.tabOverview) } icon: { Image(systemName: "square.grid.2x2") }
             }
             .badge(app.host?.needsAnswer ?? 0)
             Tab(value: AppTab.inbox) {

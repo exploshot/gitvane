@@ -213,7 +213,7 @@ struct IssueView: View {
     }
 
     private func title(of move: CompanionIssueMove) -> String {
-        guard reference.tracker == nil else { return HostText.line(move.name) }
+        guard reference.tracker == nil else { return String(localized: .issueMoveTo(HostText.line(move.name))) }
         return switch move.id {
         case "close": String(localized: .issueClose)
         case "reopen": String(localized: .issueReopen)

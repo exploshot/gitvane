@@ -5025,6 +5025,17 @@
         }
       }
     },
+    "issueMoveTo" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set to %@"
+          }
+        }
+      }
+    },
     "issueMoveQuestion" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5453,6 +5464,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The list is cut here. Older commits are on the computer."
+          }
+        }
+      }
+    },
+    "branchUpToDate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Same as its remote branch"
           }
         }
       }

@@ -200,8 +200,8 @@ pub const REJECTED_PUSH_EXPAND_FIRST: &str =
 
 pub const REJECTED_PUSH_PROTECTION_UNKNOWN: &str =
     "GitVane could not check whether this branch is protected";
-pub const REJECTED_PUSH_NO_PROVIDER: &str = "No provider is available";
-pub const REJECTED_PUSH_NOT_LINKED: &str = "Signed out or no linked provider repository";
+pub const REJECTED_PUSH_NO_PROVIDER: &str = "no provider is available";
+pub const REJECTED_PUSH_NOT_LINKED: &str = "this repository is not linked to a signed-in provider";
 pub const REJECTED_PUSH_NO_TARGET: &str =
     "Pull is unavailable: the remote branch and commit could not be determined.";
 
@@ -216,6 +216,7 @@ pub fn rejected_push_more(count: usize) -> String {
 pub const REJECTED_PUSH_UNSUPPORTED: &str =
     "This provider does not support branch protection checks";
 
+pub const REJECTED_PUSH_PULL_WITH: &str = "Pull with";
 pub const REJECTED_PUSH_MERGE: &str = "Merge";
 pub const REJECTED_PUSH_REBASE: &str = "Rebase";
 pub const REJECTED_PUSH_REMOTE_CHANGED: &str =

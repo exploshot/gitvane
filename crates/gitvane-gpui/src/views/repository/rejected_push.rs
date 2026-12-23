@@ -1,8 +1,8 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{AnyElement, App, Context, div, prelude::*, px};
-use gpui_base::v_flex;
-use shared_errors::Result;
+use gpui_base::{h_flex, v_flex};
+use shared_errors::{Error, Result};
 use shared_types::{PullPolicy, PullTarget, RejectedPush, RemoteCommitLoss};
 use workspace_runtime::transport::TransportOperation;
 
@@ -10,7 +10,9 @@ use super::{RepositoryView, modal_focus::ModalFocus};
 use crate::atoms::{ButtonKind, ScrollRegion, button, muted_text, press, press_if};
 use crate::model::{CommandKind, CommandPlan, CommandReport, short_oid};
 use crate::molecules::{Segment, segmented_control};
-use crate::organisms::{ModalSections, ModalShell, discard_confirmation, modal_bar, modal_shell};
+use crate::organisms::{
+    ModalSections, ModalShell, discard_confirmation, modal_bar, modal_footer, modal_shell,
+};
 use crate::{copy, theme};
 
 pub(super) struct PendingPush {
@@ -81,7 +83,10 @@ impl RepositoryView {
                 }
                 view.rejected_push.loading = false;
                 view.rejected_push.report = Some(outcome.map(|(report, protection, policy)| {
-                    view.rejected_push.protection = protection.map_err(|error| error.to_string());
+                    view.rejected_push.protection = protection.map_err(|error| match error {
+                        Error::Validation { reason } => reason,
+                        error => error.to_string(),
+                    });
                     view.rejected_push.configured_policy = policy;
                     report
                 }));
@@ -276,36 +281,38 @@ impl RepositoryView {
             && !self.rejected_push.loading;
         let can_pull = self.rejected_pull_target().is_some();
         let can_overwrite = self.overwrite_shown_push().is_some();
-        let actions = v_flex()
-            .relative()
+        let retry = |overwrite: bool, cx: &mut Context<Self>| {
+            let (kind, id, label, available) = if overwrite {
+                (
+                    ButtonKind::Danger,
+                    "rejected-push-overwrite",
+                    copy::REJECTED_PUSH_OVERWRITE,
+                    can_overwrite,
+                )
+            } else {
+                let kind = if own { ButtonKind::Secondary } else { ButtonKind::Primary };
+                (kind, "rejected-push-pull", copy::REJECTED_PUSH_PULL, can_pull)
+            };
+            let entity = cx.entity();
+            available.then(|| {
+                button(
+                    kind,
+                    id,
+                    label,
+                    press_if(
+                        enabled && (overwrite || self.rejected_push.configured_policy.is_ok()),
+                        move |_, _, cx| {
+                            entity.update(cx, |view, cx| view.retry_rejected_push(overwrite, cx))
+                        },
+                    ),
+                )
+            })
+        };
+        let actions = modal_footer()
             .flex_none()
-            .p_3()
-            .gap_3()
             .h(px(theme::REJECTED_PUSH_ACTIONS_HEIGHT_PX))
-            .children([own, !own].into_iter().map(|overwrite| {
-                let available = if overwrite { can_overwrite } else { can_pull };
-                let entity = cx.entity();
-                let (kind, id, label) = if overwrite {
-                    (ButtonKind::Danger, "rejected-push-overwrite", copy::REJECTED_PUSH_OVERWRITE)
-                } else {
-                    (ButtonKind::Primary, "rejected-push-pull", copy::REJECTED_PUSH_PULL)
-                };
-                div().flex_none().h(px(theme::BUTTON_H_PX)).children(available.then(|| {
-                    button(
-                        kind,
-                        id,
-                        label,
-                        press_if(
-                            enabled && (overwrite || self.rejected_push.configured_policy.is_ok()),
-                            move |_, _, cx| {
-                                entity
-                                    .update(cx, |view, cx| view.retry_rejected_push(overwrite, cx))
-                            },
-                        ),
-                    )
-                }))
-            }))
-            .child(div().absolute().right_3().top_3().child(button(
+            .child(h_flex().flex_1().children(retry(true, cx)))
+            .child(button(
                 ButtonKind::Secondary,
                 "rejected-push-close",
                 copy::MANAGE_CLOSE,
@@ -315,7 +322,8 @@ impl RepositoryView {
                         cx.notify();
                     })
                 }),
-            )));
+            ))
+            .children(retry(false, cx));
         let notice = if self.rejected_push.loading {
             Some(copy::REJECTED_PUSH_LOADING.to_owned())
         } else if let Some(reason) = &self.rejected_push.failure {
@@ -357,39 +365,42 @@ impl RepositoryView {
                 copy::rejected_push_policy(crate::model::policy_label(*policy))
             })
             .into_any_element(),
-            Ok(None) => segmented_control(
-                [
-                    (PullPolicy::Merge, "rejected-push-merge", copy::REJECTED_PUSH_MERGE),
-                    (PullPolicy::Rebase, "rejected-push-rebase", copy::REJECTED_PUSH_REBASE),
-                ]
-                .into_iter()
-                .map(|(policy, id, label)| {
-                    let select = cx.entity();
-                    Segment {
-                        id: id.into(),
-                        label: label.into(),
-                        active: self.rejected_push.selected_policy == policy,
-                        focus: None,
-                        on_click: press_if(
-                            enabled && self.rejected_push.report.is_some(),
-                            move |_, _, cx| {
-                                select.update(cx, |view, cx| {
-                                    view.rejected_push.selected_policy = policy;
-                                    cx.notify();
-                                });
-                            },
-                        ),
-                    }
-                })
-                .collect(),
-            )
-            .into_any_element(),
+            Ok(None) => h_flex()
+                .gap_3()
+                .child(muted_text(copy::REJECTED_PUSH_PULL_WITH))
+                .child(segmented_control(
+                    [
+                        (PullPolicy::Merge, "rejected-push-merge", copy::REJECTED_PUSH_MERGE),
+                        (PullPolicy::Rebase, "rejected-push-rebase", copy::REJECTED_PUSH_REBASE),
+                    ]
+                    .into_iter()
+                    .map(|(policy, id, label)| {
+                        let select = cx.entity();
+                        Segment {
+                            id: id.into(),
+                            label: label.into(),
+                            active: self.rejected_push.selected_policy == policy,
+                            focus: None,
+                            on_click: press_if(
+                                enabled && self.rejected_push.report.is_some(),
+                                move |_, _, cx| {
+                                    select.update(cx, |view, cx| {
+                                        view.rejected_push.selected_policy = policy;
+                                        cx.notify();
+                                    });
+                                },
+                            ),
+                        }
+                    })
+                    .collect(),
+                ))
+                .into_any_element(),
         };
         let row = |id: &'static str, content: Option<AnyElement>| {
             div()
                 .flex_none()
                 .h(px(theme::REJECTED_PUSH_TEXT_HEIGHT_PX))
-                .child(div().size_full().p_3().children(content).scroll_y(id))
+                .child(div().size_full().px_3().py_2().children(content).scroll_y(id))
         };
         let text = |text: String| muted_text(text).into_any_element();
         let list_section = if self.rejected_push.confirming {
@@ -416,9 +427,9 @@ impl RepositoryView {
             v_flex().gap_2().p_3().children(rows).into_any_element()
         };
         let body = crate::atoms::scroll_column("rejected-push-body")
-            .child(row("rejected-push-policy", Some(policy)))
             .child(row("rejected-push-summary", Some(text(summary))))
             .child(row("rejected-push-notice", notice.map(text)))
+            .child(row("rejected-push-policy", Some(policy)))
             .child(list_section);
         Some(modal_shell(
             &ModalShell {

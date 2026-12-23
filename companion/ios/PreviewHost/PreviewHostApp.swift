@@ -43,7 +43,7 @@ enum PreviewHost {
     static let computer = {
         Computer(
             address: ComputerAddress(node: FixtureWorld.node, relay: nil, addresses: ["192.168.1.20:49152"]),
-            paired: PairedComputer(host: "Studio Mac", capabilities: [.decideApprovals, .steerRuns, .decideToolCalls]))
+            paired: PairedComputer(host: "Studio Mac", capabilities: [.decideApprovals, .steerRuns, .decideToolCalls, .writeIssues]))
     }()
 
     static func model() -> AppModel {
@@ -134,6 +134,17 @@ enum PreviewHost {
         case "repository":
             app.tab = .repositories
             app.paths[.repositories] = [.repository(world.repositories[0])]
+        case "inbox": app.tab = .inbox
+        case "issues":
+            app.tab = .repositories
+            app.paths[.repositories] = [.repository(world.repositories[0]), .issues(world.repositories[0])]
+        case "issue", "trackerIssue":
+            app.tab = .repositories
+            let row = FixtureWorld.issueRows[screen == "issue" ? 0 : 1]
+            app.paths[.repositories] = [
+                .repository(world.repositories[0]), .issues(world.repositories[0]),
+                .issue(IssueReference(repository: "a", tracker: row.tracker, key: row.key)),
+            ]
         case "reviews": app.tab = .reviews
         case "review":
             app.tab = .reviews

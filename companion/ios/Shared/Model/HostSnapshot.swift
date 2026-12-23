@@ -12,6 +12,12 @@ struct ReviewReference: Hashable {
     let number: UInt64
 }
 
+struct IssueReference: Hashable {
+    let repository: String
+    let tracker: String?
+    let key: String
+}
+
 struct HostSnapshot: Codable {
     var takenAt: Date?
     var repositories: [CompanionRepository] = []
@@ -19,6 +25,8 @@ struct HostSnapshot: Codable {
     var runs: [String: [CompanionRun]] = [:]
     var statuses: [String: CompanionStatus] = [:]
     var reviews: [String: [CompanionReview]] = [:]
+    var inbox: CompanionInbox?
+    var dashboard: [CompanionDashboardRow]?
 
     private static let failuresShownFor: TimeInterval = 24 * 60 * 60
 
@@ -35,6 +43,10 @@ struct HostSnapshot: Codable {
         return allRuns.filter {
             $0.run.state.group == .failed && Date(milliseconds: $0.run.updatedAtMs) > since
         }
+    }
+
+    var repositoriesNeedingAttention: [CompanionDashboardRow] {
+        (dashboard ?? []).filter(\.needsAttention)
     }
 
     var needsAnswer: Int { approvals.count + waitingRuns.count + failedRuns.count }
@@ -60,6 +72,14 @@ struct HostSnapshot: Codable {
         runs = runs.filter { known.contains($0.key) }
         statuses = statuses.filter { known.contains($0.key) }
         reviews = reviews.filter { known.contains($0.key) }
+        dashboard = dashboard?.filter { known.contains($0.repository) }
+    }
+}
+
+extension CompanionDashboardRow {
+    var needsAttention: Bool {
+        state == .unavailable || conflicted > 0 || changed > 0 || (ahead ?? 0) > 0 || (behind ?? 0) > 0
+            || failingChecks > 0 || waitingReviews > 0
     }
 }
 

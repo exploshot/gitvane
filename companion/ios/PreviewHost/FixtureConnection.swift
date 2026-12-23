@@ -84,6 +84,36 @@ actor FixtureConnection: CompanionConnection {
     func worktrees(repository: String) async throws -> [CompanionWorktree] { world.worktrees(repository) }
     func runs(repository: String) async throws -> [CompanionRun] { world.runs[repository] ?? [] }
     func approvals() async throws -> [CompanionApproval] { world.approvals }
+
+    func inbox(from: UInt32, refresh: Bool) async throws -> CompanionInbox {
+        let items = world.isBusy ? FixtureWorld.inbox : []
+        return CompanionInbox(
+            items: items, total: UInt64(items.count), next: nil, neverLoaded: false, problem: false)
+    }
+
+    func dashboard(refresh: Bool) async throws -> CompanionDashboard {
+        CompanionDashboard(repositories: world.isBusy ? FixtureWorld.dashboard : [], more: false)
+    }
+
+    func issues(query: CompanionIssueQuery) async throws -> CompanionIssueList {
+        let rows = world.isBusy
+            ? FixtureWorld.issueRows.filter {
+                $0.open != query.closed
+                    && (query.search.isEmpty || $0.title.localizedStandardContains(query.search))
+                    && (!query.mine || $0.assignees.contains("you"))
+            }
+            : []
+        return CompanionIssueList(
+            issues: rows, total: UInt64(rows.count), next: nil, moreAtSource: false, neverLoaded: false,
+            offersClosed: true, problem: false)
+    }
+
+    func issue(repository: String, tracker: String?, key: String) async throws -> CompanionIssue {
+        guard let row = FixtureWorld.issueRows.first(where: { $0.tracker == tracker && $0.key == key }) else {
+            throw CompanionError.Refused(code: "companion_issue_unknown")
+        }
+        return FixtureWorld.issue(row)
+    }
     func pendingToolCalls() async throws -> [CompanionToolCall] { world.toolCalls }
     func reviews(repository: String) async throws -> [CompanionReview] { world.reviews[repository] ?? [] }
     func actions() async throws -> [CompanionActionRecord] {
@@ -176,6 +206,9 @@ actor FixtureConnection: CompanionConnection {
             number = changed
             capability = change.isMerge ? .mergePullRequests : .managePullRequests
             if outcome == .done { world.apply(change) }
+        case .issue:
+            number = 0
+            capability = .writeIssues
         default: return
         }
         world.actions.insert(

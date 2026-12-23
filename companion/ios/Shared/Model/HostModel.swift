@@ -50,6 +50,7 @@ final class HostModel {
     private(set) var summaries: [ReviewReference: CompanionReviewSummary] = [:]
     private(set) var pulls: [ReviewReference: CompanionPullRequest] = [:]
     private(set) var worktrees: [String: [CompanionWorktree]] = [:]
+    private(set) var issues: [IssueReference: CompanionIssue] = [:]
     private(set) var actions: [CompanionActionRecord] = []
     private(set) var toolCalls: [CompanionToolCall] = []
     private var toolCallRight: Right?
@@ -239,6 +240,7 @@ final class HostModel {
             snapshot.repositories = try await connection.repositories()
             snapshot.approvals = try await approvals
             self.actions = try await actions
+            try await readDashboard(connection, asking: false)
             snapshot.keepOnlyKnownRepositories()
             try await readEach { try await connection.runs(repository: $0) } into: {
                 $0.runs[$1] = $2
@@ -260,6 +262,60 @@ final class HostModel {
             toolCalls = []
             toolCallRight = Right(.decideToolCalls, allowed: false)
         }
+    }
+
+    private func readDashboard(_ connection: any CompanionConnection, asking: Bool) async throws {
+        do {
+            snapshot.dashboard = try await connection.dashboard(refresh: asking).repositories
+        } catch CompanionError.Refused(code: Refusal.malformedRequest) {
+            snapshot.dashboard = nil
+        }
+    }
+
+    func refreshDashboard() async {
+        guard isConnected else { return }
+        await reading { try await readDashboard(connection, asking: true) }
+    }
+
+    func refreshInbox(asking: Bool) async {
+        guard isConnected else { return }
+        await reading {
+            snapshot.repositories = try await connection.repositories()
+            snapshot.inbox = try await connection.inbox(from: 0, refresh: asking)
+            if !hasStopped { try files.write(snapshot, of: computer) }
+        }
+    }
+
+    func moreInbox() async {
+        guard isConnected, let held = snapshot.inbox, let next = held.next else { return }
+        await reading {
+            var page = try await connection.inbox(from: next, refresh: false)
+            page.items = held.items + page.items
+            snapshot.inbox = page
+        }
+    }
+
+    func issueList(_ query: CompanionIssueQuery) async -> CompanionIssueList? {
+        guard isConnected else { return nil }
+        var list: CompanionIssueList?
+        await reading { list = try await connection.issues(query: query) }
+        return list
+    }
+
+    func refreshIssue(_ issue: IssueReference) async {
+        guard isConnected else { return }
+        await reading {
+            issues[issue] = try await connection.issue(
+                repository: issue.repository, tracker: issue.tracker, key: issue.key)
+        }
+    }
+
+    func changeIssue(_ change: CompanionIssueChange, on issue: IssueReference) async -> Bool {
+        let action = CompanionAction.issue(
+            repository: issue.repository, tracker: issue.tracker, key: issue.key, change: change)
+        let reason: LocalizedStringResource? =
+            if case .comment = change { .ownerComment } else { nil }
+        return await send(action, keeping: UnsentKey(issue, change), reason: reason)
     }
 
     func refreshToolCalls() async {
@@ -392,6 +448,9 @@ final class HostModel {
         case .pullRequest(let repository, let number, let head, let change):
             pulls[ReviewReference(repository: repository, number: number)]
                 .map { $0.head == head && $0.allows(change) } ?? false
+        case .issue(let repository, let tracker, let key, let change):
+            issues[IssueReference(repository: repository, tracker: tracker, key: key)]
+                .map { $0.allows(change) } ?? false
         case .decideToolCall(let call, let arguments, _):
             toolCalls.contains { $0.callId == call && $0.argumentSha256 == arguments }
         }
@@ -662,6 +721,9 @@ final class HostModel {
         }
         if case .pullRequest(let repository, let number, _, _) = action {
             await refreshPull(ReviewReference(repository: repository, number: number))
+        }
+        if case .issue(let repository, let tracker, let key, _) = action {
+            await refreshIssue(IssueReference(repository: repository, tracker: tracker, key: key))
         }
         if let shown { notice = shown }
     }

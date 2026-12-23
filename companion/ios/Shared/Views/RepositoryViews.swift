@@ -89,12 +89,22 @@ struct RepositoryView: View {
         List {
             if let status = host.snapshot.statuses[repository.id] { statusSection(status) }
             if let worktrees = host.worktrees[repository.id] { worktreeSection(worktrees) }
+            issuesSection
             runSection
         }
         .page()
         .navigationTitle(Text(verbatim: HostText.line(repository.name)))
         .refreshable { await host.refreshRepository(repository.id) }
         .task(id: host.isConnected) { await host.refreshRepository(repository.id) }
+    }
+
+    private var issuesSection: some View {
+        Section {
+            NavigationLink(value: Destination.issues(repository)) {
+                Label { Text(.issuesTitle) } icon: { Image(systemName: "smallcircle.filled.circle") }
+            }
+        }
+        .surfaceRow()
     }
 
     private func statusSection(_ status: CompanionStatus) -> some View {

@@ -45,6 +45,11 @@ struct RootView: View {
                 Label { Text(.tabOverview) } icon: { Image(systemName: "tray.full") }
             }
             .badge(app.host?.needsAnswer ?? 0)
+            Tab(value: AppTab.inbox) {
+                stack(.inbox) { InboxView(host: $0) }
+            } label: {
+                Label { Text(.tabInbox) } icon: { Image(systemName: "tray.and.arrow.down") }
+            }
             Tab(value: AppTab.repositories) {
                 stack(.repositories) { RepositoriesView(host: $0) }
             } label: {
@@ -106,6 +111,10 @@ struct RootView: View {
             if let host = app.host { PullRequestView(host: host, reference: review) }
         case .jobLog(let repository, let check):
             if let host = app.host { JobLogView(host: host, repository: repository, check: check) }
+        case .issues(let repository):
+            if let host = app.host { IssuesView(host: host, repository: repository) }
+        case .issue(let issue):
+            if let host = app.host { IssueView(host: host, reference: issue) }
         }
     }
 

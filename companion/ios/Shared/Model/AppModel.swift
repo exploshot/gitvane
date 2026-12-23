@@ -3,6 +3,7 @@ import Observation
 
 enum AppTab: Hashable {
     case overview
+    case inbox
     case repositories
     case reviews
     case computers
@@ -17,6 +18,8 @@ enum Destination: Hashable {
     case file(ReviewFileReference)
     case pullRequest(ReviewReference)
     case jobLog(repository: String, check: CompanionCheck)
+    case issues(CompanionRepository)
+    case issue(IssueReference)
     case computer(Computer.ID)
 }
 

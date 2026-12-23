@@ -1,4 +1,4 @@
-use shared_types::RepositoryAgentChoice;
+use shared_types::{RepositoryAgentChoice, RepositoryIdentity};
 
 use crate::agent_author::planned_run_commit;
 use crate::local_checks::{LocalCheckGuest, repository_check_guest};
@@ -126,7 +126,7 @@ pub fn resolve_repository_choice(store: &SqlStore, common: &Path) -> Result<Isol
 fn stored_isolation(
     store: &SqlStore,
     repository_id: &str,
-    identity: &git_engine::RepositoryIdentity,
+    identity: &RepositoryIdentity,
 ) -> Result<Option<IsolationClass>> {
     match store::get_repository_agent_choice(store, repository_id, identity)? {
         None => Ok(None),

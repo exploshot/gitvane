@@ -19,17 +19,35 @@ env:
 
 jobs:
   check:
-    name: Informational check (${{ matrix.lanes }})
+    name: Informational check (${{ matrix.name }})
     if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        lanes:
-          - muslClippy
-          - gitCredentialAttributes
-          - licenseAudit,ciTests
+        include:
+          - name: musl clippy
+            lanes: muslClippy
+          - name: credential attributes
+            lanes: gitCredentialAttributes
+          - name: format, tool tests, licences
+            lanes: rust,ciTests,licenseAudit
+          - name: app
+            lanes: rust
+            packages: gitvane-gpui
+          - name: command line and daemon
+            lanes: rust
+            packages: gitvane-cli gitvane-daemon daemon-binding agent-mcp
+          - name: runtime and agents
+            lanes: rust
+            packages: workspace-runtime agents
+          - name: Git and storage
+            lanes: rust
+            packages: git-engine store review-analysis dependency-insights shared-errors shared-types test-support
+          - name: providers, core and companion
+            lanes: rust
+            packages: providers providers-remote gitvane-core team-docs companion-client companion-client-ffi
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -52,4 +70,14 @@ jobs:
           "$tools/dagger" version
 
       - name: Run the lanes
-        run: dagger --mod ci call --engine-slots=1 verify --source=. --lanes="${{ matrix.lanes }}" --progress plain
+        env:
+          LANES: ${{ matrix.lanes }}
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          set -euo pipefail
+          targets=''
+          if [ -n "$PACKAGES" ]; then
+            read -r -a packages <<< "$PACKAGES"
+            targets="$(python3 tools/ci/touched_lanes.py --packages "${packages[@]}")"
+          fi
+          dagger --mod ci call --engine-slots=1 verify --source=. --tests=false --outside-minutes=90 --cargo-jobs=2 --lanes="$LANES" --lane-targets="$targets" --progress plain

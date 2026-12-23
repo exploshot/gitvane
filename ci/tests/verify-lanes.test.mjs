@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEFAULT_VERIFY_MINUTES, MAX_VERIFY_MINUTES, STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, VERIFY_TIMEOUT_MS, limitConcurrency, verifyLanes, verifyTimeoutMs } from '../src/verify-lanes.ts'
+import { DEFAULT_VERIFY_MINUTES, MAX_OUTSIDE_VERIFY_MINUTES, MAX_VERIFY_MINUTES, STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, VERIFY_TIMEOUT_MS, limitConcurrency, outsideTimeoutMs, verifyLanes, verifyTimeoutMs } from '../src/verify-lanes.ts'
 import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
@@ -177,6 +177,14 @@ test('the verification budget defaults to 30 minutes and rejects minutes outside
   assert.equal(verifyTimeoutMs(MAX_VERIFY_MINUTES), MAX_VERIFY_MINUTES * 60 * 1000)
   for (const minutes of [0, -2, 1.5, Number.NaN, MAX_VERIFY_MINUTES + 1]) {
     assert.throws(() => verifyTimeoutMs(minutes), /positive safe integer/)
+  }
+})
+
+test('only the outside checks may take up to 90 minutes', () => {
+  assert.equal(MAX_OUTSIDE_VERIFY_MINUTES, 90)
+  assert.equal(outsideTimeoutMs(MAX_OUTSIDE_VERIFY_MINUTES), 90 * 60 * 1000)
+  for (const minutes of [0, -2, 1.5, Number.NaN, MAX_OUTSIDE_VERIFY_MINUTES + 1]) {
+    assert.throws(() => outsideTimeoutMs(minutes), /positive safe integer/)
   }
 })
 

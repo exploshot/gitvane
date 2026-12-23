@@ -5,7 +5,7 @@ import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity, type ReleaseSizing } from './resource-sizing.js'
 import { MACOS_CLIPPY_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
-import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, limitConcurrency, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
+import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, limitConcurrency, outsideTimeoutMs, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
 const PYTHON_IMAGE = 'python:3.13-trixie'
@@ -219,6 +219,11 @@ const DAEMON_PACKAGE = 'gitvane-daemon'
 const MUSL_TEST_PACKAGES = [DAEMON_PACKAGE, DAEMON_ARTIFACT_SHARED_TYPES, DAEMON_ARTIFACT_REMOTE].flatMap(name => ['-p', name])
 const PRODUCTION_CHECKS = [['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
 const clippyProduction = (container: Container): Container => container.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...PRODUCTION_CHECKS.flat(), '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS])
+const clippyPackages = (container: Container, packages: string[]): Container => {
+  const linted = container.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...packages.flatMap(name => ['-p', name]), '--all-targets', '--keep-going', ...CLIPPY_DENY_WARNINGS])
+  const production = PRODUCTION_CHECKS.filter(([, name]) => packages.includes(name)).flat()
+  return production.length === 0 ? linted : linted.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...production, '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS])
+}
 const PRODUCTION_BINARIES_BUILD = [...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', DAEMON_PACKAGE, '--bin', DAEMON_PACKAGE]
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
@@ -1396,14 +1401,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneTargets: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES, changedPaths?: File, lanes: string = '', buildCommit: string = ''): Promise<string> {
-    const timeoutMs = verifyTimeoutMs(verifyMinutes)
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneTargets: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES, changedPaths?: File, lanes: string = '', buildCommit: string = '', outsideMinutes: number = 0): Promise<string> {
+    const outside = outsideMinutes !== 0
+    if (outside && tests) throw new Error('outside checks run with --tests=false')
+    const timeoutMs = outside ? outsideTimeoutMs(outsideMinutes) : verifyTimeoutMs(verifyMinutes)
     const laneGates = this.laneGates(tests, laneTargets)
     const gate = async (): Promise<string> => {
       await this.fetchCargoRegistry(source)
-      return this.verifyBody(source, tests, runId, cargoJobs, laneConcurrency, reportAll, macosSdk, laneGates, timeoutMs, changedPaths, lanes, buildCommit)
+      return this.verifyBody(source, tests, runId, cargoJobs, laneConcurrency, reportAll, macosSdk, laneGates, timeoutMs, changedPaths, lanes, buildCommit, outside)
     }
-    return tests ? gate() : this.withinFastBudget(gate())
+    return tests || outside ? gate() : this.withinFastBudget(gate())
   }
 
   private laneGates(tests: boolean, laneTargets: string): LaneGate[] {
@@ -1456,9 +1463,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return verifyLanes(largestFirst.map(gate => ({ name: gate.packageName, run: () => detached.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]).stdout() })), { maxConcurrent: concurrentGates, reportAll: true, timeoutMs })
   }
 
-  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = '', buildCommit: string = ''): Promise<string> {
+  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = '', buildCommit: string = '', outside: boolean = false): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
-    const baseLaneNames = selectLanes(tests ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes)
+    const baseLaneNames = selectLanes(tests || outside ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes)
     const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | typeof MACOS_CLIPPY_LANE> = macosSdk === undefined
       ? baseLaneNames
       : [...baseLaneNames, MACOS_CLIPPY_LANE]
@@ -1482,7 +1489,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])
       .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST]))
       .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])
-    const clippy = (): Promise<string> => clippyProduction(lint.withExec(CLIPPY_ALL_TARGETS)).stdout()
+    const clippy = (): Promise<string> => (outside ? clippyPackages(lint, laneGates.map(gate => gate.packageName)) : clippyProduction(lint.withExec(CLIPPY_ALL_TARGETS))).stdout()
     const clippyLane = (): Promise<string> => runLint(clippy)
     const workspaceRust = (): Promise<string> => prepared.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
       .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
@@ -1531,7 +1538,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       { name: 'fmt', run: () => formatted.stdout() },
       { name: 'ciToolTests', run: () => this.ciToolTestsBody(source, runId, sizing.cargoJobs, changedPaths) },
       { name: 'cargo', run: runRust },
-    ]
+    ].filter(lane => !outside || (lane.name === 'cargo') === (laneGates.length > 0))
 
     const laneRunners: Record<(typeof VERIFY_LANE_NAMES)[number], () => Promise<string>> = {
       rust: () => verifyLanes(rustSubLanes, { maxConcurrent: rustSubLanes.length, reportAll: true, timeoutMs }),

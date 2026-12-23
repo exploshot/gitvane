@@ -13,7 +13,7 @@ For a larger change, open an issue before you write code.
 3. Run `make verify-fast`. It checks format and lints and runs the tests of the crates you touched. The [README](README.md#getting-started) explains the setup.
 4. Sign off every commit with `git commit -s` and open a pull request against `main`.
 
-A short, secret-free check runs on GitHub's own runners after a maintainer approves it; it only tells you about obvious mistakes and is not the real verification. That runs on our own machines: a maintainer reads the change and then starts it for the exact commit; after a new push this begins again. If a sign-off is missing, you get a comment that says which commits. Changes to `.github/`, `ci/`, `tools/`, `nix/`, `flake.nix`, `Makefile`, a `build.rs` or a `Cargo.toml` take longer to review, so keep them out of a change that does not need them.
+A secret-free check with lints and tests runs on GitHub's own runners after a maintainer approves it. It can take up to 90 minutes and is not the real verification. That runs on our own machines: a maintainer reads the change and then starts it for the exact commit; after a new push this begins again. If a sign-off is missing, you get a comment that says which commits. Changes to `.github/`, `ci/`, `tools/`, `nix/`, `flake.nix`, `Makefile`, a `build.rs` or a `Cargo.toml` take longer to review, so keep them out of a change that does not need them.
 
 ## Rules for the code
 

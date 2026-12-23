@@ -2,14 +2,18 @@ export const FAILURE_DRAIN_MS = 250
 const MS_PER_MINUTE = 60 * 1000
 export const DEFAULT_VERIFY_MINUTES = 30
 export const MAX_VERIFY_MINUTES = DEFAULT_VERIFY_MINUTES
+export const MAX_OUTSIDE_VERIFY_MINUTES = 90
 export const VERIFY_TIMEOUT_MS = DEFAULT_VERIFY_MINUTES * MS_PER_MINUTE
 
-export function verifyTimeoutMs(minutes: number): number {
-  if (!Number.isSafeInteger(minutes) || minutes <= 0 || minutes > MAX_VERIFY_MINUTES) {
-    throw new Error(`Gate verify minutes must be a positive safe integer up to ${MAX_VERIFY_MINUTES}`)
+function boundedTimeoutMs(minutes: number, maximum: number): number {
+  if (!Number.isSafeInteger(minutes) || minutes <= 0 || minutes > maximum) {
+    throw new Error(`Gate verify minutes must be a positive safe integer up to ${maximum}`)
   }
   return minutes * MS_PER_MINUTE
 }
+
+export const verifyTimeoutMs = (minutes: number): number => boundedTimeoutMs(minutes, MAX_VERIFY_MINUTES)
+export const outsideTimeoutMs = (minutes: number): number => boundedTimeoutMs(minutes, MAX_OUTSIDE_VERIFY_MINUTES)
 
 const OUTPUT_SEPARATOR = '\n\n'
 export const STALE_ENGINE_REFERENCE = 'engine stale reference'

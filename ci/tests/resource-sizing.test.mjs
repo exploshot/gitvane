@@ -26,14 +26,12 @@ test('one and four broker slots divide gate and release budgets and reject inval
 
 test('every group of the pull request checks fits a hosted runner', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/pr-checks.yml', import.meta.url), 'utf8')
-  const matrix = workflow.match(/^ +lanes:\n((?: +- \S+\n)+)/m)
-  assert.ok(matrix)
-  const groups = matrix[1].trim().split('\n').map(line => line.trim().slice(2))
+  const groups = [...workflow.matchAll(/^ +lanes: (\S+)$/gm)].map(match => match[1])
   assert.ok(groups.length >= 3)
   for (const group of groups) {
     const lanes = selectLanes(VERIFY_LANE_NAMES, group)
     assert.ok(lanes.length > 0)
-    assert.ok(sizeGate({ lease_slots: 1, cpu_count: 4, memory_bytes: 15 * GIB }, 0, 0, lanes, CARGO_LANE_NAMES).cargoJobs >= 1, group)
+    assert.equal(sizeGate({ lease_slots: 1, cpu_count: 4, memory_bytes: 15 * GIB }, 2, 0, lanes, CARGO_LANE_NAMES, new Map([['rust', 1]])).cargoJobs, 2, group)
   }
 })
 

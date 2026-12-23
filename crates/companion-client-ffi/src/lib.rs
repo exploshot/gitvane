@@ -6,13 +6,16 @@ use companion_client::RunEvent as CoreRunEvent;
 use companion_client::{CompanionClient as CoreClient, ConnectionState as CoreConnectionState};
 use companion_client::{PairedComputer as CorePairedComputer, PairedHost};
 use shared_errors::{CompanionRejection, Error as CoreError, TransportCause};
+use shared_types::check_outcome::CheckOutcome as CoreCheckOutcome;
 use shared_types::companion::{
     CompanionAction as CoreAction, CompanionActionRecord as CoreActionRecord,
     CompanionAnchor as CoreAnchor, CompanionApproval as CoreApproval,
-    CompanionCapability as CoreCapability, CompanionDeviceInfo as CoreDeviceInfo,
-    CompanionDiffContent as CoreDiffContent, CompanionDiffLine as CoreDiffLine,
-    CompanionDiffLineKind as CoreDiffLineKind, CompanionFileComment as CoreFileComment,
-    CompanionFileDiff as CoreFileDiff, CompanionOutcome as CoreOutcome,
+    CompanionCapability as CoreCapability, CompanionChange as CoreChange,
+    CompanionDeviceInfo as CoreDeviceInfo, CompanionDiffContent as CoreDiffContent,
+    CompanionDiffLine as CoreDiffLine, CompanionDiffLineKind as CoreDiffLineKind,
+    CompanionFileComment as CoreFileComment, CompanionFileDiff as CoreFileDiff,
+    CompanionMergeBlocker as CoreMergeBlocker, CompanionOutcome as CoreOutcome,
+    CompanionPullRequest as CorePullRequest, CompanionPullRequestWrite as CorePullRequestWrite,
     CompanionRepository as CoreRepository, CompanionReview as CoreReview,
     CompanionReviewComment as CoreReviewComment, CompanionReviewFile as CoreReviewFile,
     CompanionReviewSummary as CoreReviewSummary, CompanionReviewWrite as CoreReviewWrite,
@@ -22,6 +25,7 @@ use shared_types::companion::{
     CompanionWriting as CoreWriting,
 };
 use shared_types::flow::FlowExecutionState as CoreFlowExecutionState;
+use shared_types::provider::ProviderMergeMethod as CoreMergeMethod;
 use shared_types::{
     AgentRunId, DiffFileStatus as CoreFileChange, PrQueryState as CoreReviewState,
     PrReviewDecision as CoreReviewDecision, RunKind as CoreRunKind, RunState as CoreRunState,
@@ -144,6 +148,8 @@ pub enum CompanionCapability {
     ReadToolOutput,
     DecideToolCalls,
     WriteReviews,
+    ManagePullRequests,
+    MergePullRequests,
 }
 
 impl From<CoreCapability> for CompanionCapability {
@@ -156,6 +162,8 @@ impl From<CoreCapability> for CompanionCapability {
             CoreCapability::ReadToolOutput => Self::ReadToolOutput,
             CoreCapability::DecideToolCalls => Self::DecideToolCalls,
             CoreCapability::WriteReviews => Self::WriteReviews,
+            CoreCapability::ManagePullRequests => Self::ManagePullRequests,
+            CoreCapability::MergePullRequests => Self::MergePullRequests,
         }
     }
 }
@@ -886,7 +894,7 @@ pub enum CompanionWrite {
     AddDraft { anchor: CompanionAnchor, body: String },
     EditDraft { comment: String, body: String, revision: String },
     RemoveDraft { comment: String, revision: String },
-    Submit { verdict: CompanionVerdict, body: String, revision: Option<String> },
+    Submit { verdict: CompanionVerdict, body: String, revision: Option<String>, merge_shown: bool },
 }
 
 fn to_core_write(write: CompanionWrite) -> CoreWrite {
@@ -907,15 +915,183 @@ fn to_core_write(write: CompanionWrite) -> CoreWrite {
         CompanionWrite::RemoveDraft { comment, revision } => {
             CoreWrite::RemoveDraft { comment, revision }
         }
-        CompanionWrite::Submit { verdict, body, revision } => {
+        CompanionWrite::Submit { verdict, body, revision, merge_shown } => {
             let verdict = match verdict {
                 CompanionVerdict::Comment => CoreVerdict::Comment,
                 CompanionVerdict::Approve => CoreVerdict::Approve,
                 CompanionVerdict::RequestChanges => CoreVerdict::RequestChanges,
             };
-            CoreWrite::Submit { verdict, body, revision }
+            CoreWrite::Submit { verdict, body, revision, merge_shown }
         }
     }
+}
+
+#[derive(uniffi::Enum, Clone, Copy)]
+pub enum MergeMethod {
+    Merge,
+    Squash,
+    Rebase,
+}
+
+impl From<CoreMergeMethod> for MergeMethod {
+    fn from(method: CoreMergeMethod) -> Self {
+        match method {
+            CoreMergeMethod::Merge => Self::Merge,
+            CoreMergeMethod::Squash => Self::Squash,
+            CoreMergeMethod::Rebase => Self::Rebase,
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionChange {
+    RerunFailed,
+    SetDraft { draft: bool },
+    AddReviewer { login: String },
+    RemoveReviewer { login: String },
+    AddLabel { label: String },
+    RemoveLabel { label: String },
+    Merge { method: MergeMethod, target_branch: String },
+}
+
+fn to_core_change(change: CompanionChange) -> CoreChange {
+    match change {
+        CompanionChange::RerunFailed => CoreChange::RerunFailed,
+        CompanionChange::SetDraft { draft } => CoreChange::SetDraft { draft },
+        CompanionChange::AddReviewer { login } => CoreChange::AddReviewer { login },
+        CompanionChange::RemoveReviewer { login } => CoreChange::RemoveReviewer { login },
+        CompanionChange::AddLabel { label } => CoreChange::AddLabel { label },
+        CompanionChange::RemoveLabel { label } => CoreChange::RemoveLabel { label },
+        CompanionChange::Merge { method, target_branch } => {
+            let method = match method {
+                MergeMethod::Merge => CoreMergeMethod::Merge,
+                MergeMethod::Squash => CoreMergeMethod::Squash,
+                MergeMethod::Rebase => CoreMergeMethod::Rebase,
+            };
+            CoreChange::Merge { method, target_branch }
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum CheckState {
+    Passed,
+    Failed,
+    Cancelled,
+    Neutral,
+    Running,
+    Pending,
+    Unknown,
+}
+
+impl From<CoreCheckOutcome> for CheckState {
+    fn from(outcome: CoreCheckOutcome) -> Self {
+        match outcome {
+            CoreCheckOutcome::Passed => Self::Passed,
+            CoreCheckOutcome::Failed => Self::Failed,
+            CoreCheckOutcome::Cancelled => Self::Cancelled,
+            CoreCheckOutcome::Neutral => Self::Neutral,
+            CoreCheckOutcome::Running => Self::Running,
+            CoreCheckOutcome::Pending => Self::Pending,
+            CoreCheckOutcome::Unknown => Self::Unknown,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionCheck {
+    pub name: String,
+    pub state: CheckState,
+    pub seconds: Option<u64>,
+    pub log: Option<String>,
+}
+
+#[derive(uniffi::Enum)]
+pub enum MergeBlocker {
+    NotOpen,
+    Draft,
+    HeadChanged,
+    FilesNotLoaded,
+    ChecksNotGreen,
+    Provider,
+}
+
+impl From<CoreMergeBlocker> for MergeBlocker {
+    fn from(blocker: CoreMergeBlocker) -> Self {
+        match blocker {
+            CoreMergeBlocker::NotOpen => Self::NotOpen,
+            CoreMergeBlocker::Draft => Self::Draft,
+            CoreMergeBlocker::HeadChanged => Self::HeadChanged,
+            CoreMergeBlocker::FilesNotLoaded => Self::FilesNotLoaded,
+            CoreMergeBlocker::ChecksNotGreen => Self::ChecksNotGreen,
+            CoreMergeBlocker::Provider => Self::Provider,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionPullRequest {
+    pub head: String,
+    pub state: ReviewState,
+    pub draft: bool,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub auto_merge: bool,
+    pub may_manage: bool,
+    pub may_merge: bool,
+    pub can_rerun: bool,
+    pub checks_green: bool,
+    pub check_count: u64,
+    pub checks: Vec<CompanionCheck>,
+    pub reviewers: Vec<String>,
+    pub labels: Vec<String>,
+    pub merge_methods: Vec<MergeMethod>,
+    pub merge_blocker: Option<MergeBlocker>,
+}
+
+impl From<CorePullRequest> for CompanionPullRequest {
+    fn from(pull_request: CorePullRequest) -> Self {
+        Self {
+            head: pull_request.head,
+            state: pull_request.state.into(),
+            draft: pull_request.draft,
+            source_branch: pull_request.source_branch,
+            target_branch: pull_request.target_branch,
+            auto_merge: pull_request.auto_merge,
+            may_manage: pull_request.may_manage,
+            may_merge: pull_request.may_merge,
+            can_rerun: pull_request.can_rerun,
+            checks_green: pull_request.checks_green,
+            check_count: pull_request.check_count as u64,
+            checks: pull_request
+                .checks
+                .into_iter()
+                .map(|check| CompanionCheck {
+                    name: check.name,
+                    state: check.state.into(),
+                    seconds: check.seconds,
+                    log: check.log,
+                })
+                .collect(),
+            reviewers: pull_request.reviewers,
+            labels: pull_request.labels,
+            merge_methods: pull_request.merge_methods.into_iter().map(MergeMethod::from).collect(),
+            merge_blocker: pull_request.merge_blocker.map(MergeBlocker::from),
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionJobLog {
+    pub lines: Vec<String>,
+    pub missing_before: bool,
+    pub missing_after: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct ReviewerCandidate {
+    pub login: String,
+    pub name: Option<String>,
 }
 
 #[derive(uniffi::Enum)]
@@ -925,6 +1101,7 @@ pub enum CompanionAction {
     TriggerAgentStep { run_id: String, revision: u64, text: String },
     DecideToolCall { call_id: String, argument_sha256: String, approve: bool },
     Review { repository: String, number: u64, head: String, write: CompanionWrite },
+    PullRequest { repository: String, number: u64, head: String, change: CompanionChange },
 }
 
 fn to_run_id(run_id: String) -> Result<AgentRunId, CompanionError> {
@@ -952,6 +1129,10 @@ fn to_core_action(action: CompanionAction) -> Result<CoreAction, CompanionError>
         CompanionAction::Review { repository, number, head, write } => {
             let write = to_core_write(write);
             CoreAction::Review(CoreReviewWrite { repository, number, head, write })
+        }
+        CompanionAction::PullRequest { repository, number, head, change } => {
+            let change = to_core_change(change);
+            CoreAction::PullRequest(CorePullRequestWrite { repository, number, head, change })
         }
     })
 }
@@ -1091,6 +1272,43 @@ impl CompanionClient {
             .await
             .map(CompanionFileDiff::from)
             .map_err(map_error)
+    }
+
+    pub async fn pull_request(
+        &self,
+        repository: String,
+        number: u64,
+    ) -> Result<CompanionPullRequest, CompanionError> {
+        self.core
+            .pull_request(repository, number)
+            .await
+            .map(CompanionPullRequest::from)
+            .map_err(map_error)
+    }
+
+    pub async fn job_log(
+        &self,
+        repository: String,
+        check: String,
+    ) -> Result<CompanionJobLog, CompanionError> {
+        let log = self.core.job_log(repository, check).await.map_err(map_error)?;
+        Ok(CompanionJobLog {
+            lines: log.lines,
+            missing_before: log.missing_before,
+            missing_after: log.missing_after,
+        })
+    }
+
+    pub async fn reviewer_candidates(
+        &self,
+        repository: String,
+        query: String,
+    ) -> Result<Vec<ReviewerCandidate>, CompanionError> {
+        let found = self.core.reviewer_candidates(repository, query).await.map_err(map_error)?;
+        Ok(found
+            .into_iter()
+            .map(|candidate| ReviewerCandidate { login: candidate.login, name: candidate.name })
+            .collect())
     }
 
     pub async fn actions(&self) -> Result<Vec<CompanionActionRecord>, CompanionError> {

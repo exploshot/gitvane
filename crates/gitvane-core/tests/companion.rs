@@ -42,15 +42,16 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::{RunToolGrant, ToolCallAnswerer, ToolCallInput};
 use shared_types::companion::{
-    CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionCapability, CompanionDevice,
-    CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff, CompanionOutcome,
-    CompanionReply, CompanionRequest, CompanionReviewSummary, CompanionReviewWrite,
-    CompanionToolCall, CompanionVerdict, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
+    CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionCapability, CompanionChange,
+    CompanionDevice, CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff,
+    CompanionOutcome, CompanionPullRequest, CompanionPullRequestWrite, CompanionReply,
+    CompanionRequest, CompanionReviewSummary, CompanionReviewWrite, CompanionToolCall,
+    CompanionVerdict, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions, ProviderConnectRequest,
-    ProviderDeployment, ProviderKind, ProviderProfile, ProviderRepository, ProviderReviewComment,
-    ProviderTokenKind,
+    ProviderDeployment, ProviderKind, ProviderMergeMethod, ProviderProfile, ProviderRepository,
+    ProviderReviewComment, ProviderTokenKind,
 };
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotDelta, SnapshotMark,
@@ -87,6 +88,14 @@ const LONG_PATH_CHARACTERS: usize = 1_100;
 const LINE_CHARACTERS: usize = 1_000;
 const MANY_COMMENTS: usize = 100;
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const MERGE_QUERY: &str = "query PullRequestMergeOptions";
+const MERGE_PATH: &str = "/repositories/42/pulls/7/merge";
+const FORK_CHECK_RUNS_PATH: &str =
+    "/repositories/77/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/check-runs";
+const CHECK_RUNS_PATH: &str =
+    "/repositories/42/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/check-runs";
+const RUNS_PATH: &str = "/repositories/42/actions/runs";
 const PULL_PATH: &str = "/repositories/42/pulls/7";
 const REVIEWS_PATH: &str = "/repositories/42/pulls/7/reviews";
 
@@ -156,6 +165,7 @@ fn approval(repository: String, head: &str) -> CompanionAction {
         verdict: CompanionVerdict::Approve,
         body: String::new(),
         revision: None,
+        merge_shown: false,
     };
     CompanionAction::Review(CompanionReviewWrite {
         repository,
@@ -529,18 +539,87 @@ async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_s
     assert!(matches!(unanswered, CallAnswer::Pending));
 }
 
+#[derive(Clone, Copy)]
+struct Provided {
+    check_run: Option<(&'static str, Option<&'static str>)>,
+    workflow_run: Option<(&'static str, Option<&'static str>)>,
+    head: &'static str,
+    base: &'static str,
+    fork: bool,
+    auto_merge: bool,
+    takes_merge_right: bool,
+}
+
+const PROVIDED: Provided = Provided {
+    check_run: Some(("completed", Some("success"))),
+    workflow_run: None,
+    head: HEAD,
+    base: BASE,
+    fork: false,
+    auto_merge: false,
+    takes_merge_right: false,
+};
+
 struct GitHub {
+    provided: Provided,
     store: Arc<SqlStore>,
     phone: Option<String>,
     sent: Mutex<Vec<(Method, String)>>,
+    bodies: Mutex<Vec<(String, serde_json::Value)>>,
 }
 
 impl HttpTransport for GitHub {
     fn send(&self, request: Request) -> ResponseFuture<'_> {
         let path = request.url().path().to_owned();
         self.sent.lock().unwrap().push((request.method().clone(), path.clone()));
+        if let Some(bytes) = request.body().and_then(|body| body.as_bytes()) {
+            let body = serde_json::from_slice(bytes).unwrap();
+            self.bodies.lock().unwrap().push((path.clone(), body));
+        }
+        let merge_query = request
+            .body()
+            .and_then(|body| body.as_bytes())
+            .is_some_and(|bytes| String::from_utf8_lossy(bytes).contains(MERGE_QUERY));
         let project = json!({"id": 42, "full_name": "group/project"});
+        let fork = json!({"id": 77, "full_name": "fork/project"});
+        let source = if self.provided.fork { fork.clone() } else { project.clone() };
         let body = match path.as_str() {
+            CHECK_RUNS_PATH | FORK_CHECK_RUNS_PATH => {
+                if self.provided.takes_merge_right {
+                    let phone = DeviceId::from_bytes([1; 32]).to_hex();
+                    let right = CompanionCapability::MergePullRequests;
+                    allow_companion(&self.store, &phone, right, false).unwrap();
+                }
+                let runs = match self.provided.check_run {
+                    Some(run) if self.provided.fork == (path == FORK_CHECK_RUNS_PATH) => {
+                        vec![json!({
+                            "id": 11, "name": "build", "status": run.0, "conclusion": run.1,
+                            "head_sha": HEAD,
+                            "html_url": "https://github.com/group/project/runs/11",
+                            "started_at": "2026-12-13T12:00:00Z",
+                            "completed_at": "2026-12-13T12:01:00Z"})]
+                    }
+                    _ => Vec::new(),
+                };
+                json!({"total_count": runs.len(), "check_runs": runs})
+            }
+            RUNS_PATH => {
+                let runs: Vec<_> = self
+                    .provided
+                    .workflow_run
+                    .iter()
+                    .map(|run| {
+                        json!({"id": 5, "workflow_id": 3, "event": "pull_request",
+                            "name": "release", "head_sha": HEAD, "status": run.0, "conclusion": run.1})
+                    })
+                    .collect();
+                json!({"total_count": runs.len(), "workflow_runs": runs})
+            }
+            "/repos/fork/project" => json!({"id": 77, "full_name": "fork/project",
+                "fork": true, "default_branch": "main",
+                "permissions": {"pull": true, "push": false, "admin": false},
+                "html_url": "https://github.com/fork/project"}),
+            MERGE_PATH => json!({"merged": true, "sha": "d".repeat(40), "message": "merged"}),
             "/user" => json!({"id": 1, "login": "viewer"}),
             "/repos/group/project" => json!({"id": 42, "full_name": "group/project",
                 "fork": false, "default_branch": "main",
@@ -552,11 +631,27 @@ impl HttpTransport for GitHub {
                 }
                 json!({"id": 900, "node_id": "PR_kwDOAAAB", "number": 7, "title": "Review",
                     "body": "body", "state": "open", "draft": false, "user": {"login": "author"},
-                    "head": {"repo": project, "ref": "topic", "sha": HEAD},
-                    "base": {"repo": project, "ref": "main", "sha": "b".repeat(40)},
+                    "labels": [], "requested_reviewers": [],
+                    "auto_merge": self.provided.auto_merge.then(|| json!({"merge_method": "merge"})),
+                    "head": {"repo": source, "ref": "topic", "sha": self.provided.head},
+                    "base": {"repo": project, "ref": "main", "sha": self.provided.base},
                     "html_url": "https://github.com/group/project/pull/7",
                     "created_at": "2026-12-13T12:00:00Z", "updated_at": "2026-12-13T12:00:00Z"})
             }
+            "/graphql" if merge_query => json!({"data": {
+                "viewer": {"databaseId": 1},
+                "repository": {"databaseId": 42, "viewerPermission": "WRITE",
+                    "autoMergeAllowed": false, "mergeCommitAllowed": true,
+                    "squashMergeAllowed": true, "rebaseMergeAllowed": true,
+                    "pullRequest": {"id": "PR_kwDOAAAB", "number": 7,
+                        "headRefOid": self.provided.head, "state": "OPEN", "isDraft": false,
+                        "mergeStateStatus": "CLEAN", "mergeable": "MERGEABLE",
+                        "isInMergeQueue": false, "isMergeQueueEnabled": false,
+                        "viewerCanEnableAutoMerge": false, "viewerCanDisableAutoMerge": false,
+                        "viewerCanMergeAsAdmin": false, "autoMergeRequest": null,
+                        "baseRef": {"refUpdateRule": null, "rules": {
+                            "pageInfo": {"hasNextPage": false}, "nodes": []}}}},
+                "rateLimit": {"cost": 1}}}),
             "/graphql" => json!({"data": {"repository": {"databaseId": 42, "pullRequest": {
                 "number": 7, "reviewThreads": {
                     "pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": []}}}}}),
@@ -640,7 +735,7 @@ async fn hold_pull_request(
         key: PullRequestSnapshotKey { provider_repository_id: id.as_str().to_owned(), number: 7 },
         provider_account_id: account,
         head_oid: HEAD.to_owned(),
-        base_oid: None,
+        base_oid: Some(BASE.to_owned()),
         pinned_at: 1,
         resources: Vec::new(),
         pinned: false,
@@ -709,13 +804,20 @@ struct Reviewed {
     key: PullRequestSnapshotKey,
     repository: String,
     provider: Arc<ProviderService>,
+    github: Arc<GitHub>,
 }
 
 async fn reviewed() -> Reviewed {
+    reviewed_with(PROVIDED).await
+}
+
+async fn reviewed_with(provided: Provided) -> Reviewed {
     let mut connected = None;
     let desktop = desktop_with(|store| {
         let github = Arc::new(GitHub {
             store: Arc::clone(&store),
+            provided,
+            bodies: Mutex::new(Vec::new()),
             phone: None,
             sent: Mutex::new(Vec::new()),
         });
@@ -739,7 +841,7 @@ async fn reviewed() -> Reviewed {
         .unwrap()
         .remote("origin", "https://github.com/group/project.git")
         .unwrap();
-    let key = hold_pull_request(&desktop.store, &provider, github).await;
+    let key = hold_pull_request(&desktop.store, &provider, Arc::clone(&github)).await;
     let record = PullRequestRecord {
         id: RecordId::generate().unwrap(),
         provider_repository_id: RecordId::parse(&key.provider_repository_id).unwrap(),
@@ -759,7 +861,7 @@ async fn reviewed() -> Reviewed {
     };
     desktop.store.upsert_pull_request(record).await.unwrap();
     let repository = first_repository(&desktop.host, phone).await;
-    Reviewed { desktop, directory, phone, key, repository, provider }
+    Reviewed { desktop, directory, phone, key, repository, provider, github }
 }
 
 impl Reviewed {
@@ -934,6 +1036,8 @@ async fn a_phone_revoked_while_the_provider_is_read_submits_no_review() {
     let desktop = desktop_with(|store| {
         let github = Arc::new(GitHub {
             store: Arc::clone(&store),
+            provided: PROVIDED,
+            bodies: Mutex::new(Vec::new()),
             phone: Some(DeviceId::from_bytes([1; 32]).to_hex()),
             sent: Mutex::new(Vec::new()),
         });
@@ -1232,6 +1336,7 @@ async fn a_pending_comment_sent_twice_is_held_once_in_the_computers_draft() {
         verdict: CompanionVerdict::Comment,
         body: String::new(),
         revision,
+        merge_shown: false,
     };
     let stale = sent(&reviewed, 3, &head, submit(Some("seen-before".to_owned()))).await;
     refused(stale, CompanionRejection::StateChanged);
@@ -1258,7 +1363,12 @@ async fn a_pending_comment_sent_twice_is_held_once_in_the_computers_draft() {
 #[tokio::test]
 async fn a_verdict_and_a_comment_review_each_need_their_own_right() {
     let reviewed = reviewed().await;
-    let submit = |verdict| CompanionWrite::Submit { verdict, body: String::new(), revision: None };
+    let submit = |verdict| CompanionWrite::Submit {
+        verdict,
+        body: String::new(),
+        revision: None,
+        merge_shown: false,
+    };
 
     may_write(&reviewed, CompanionCapability::WriteReviews);
     let approved = sent(&reviewed, 1, HEAD, submit(CompanionVerdict::Approve)).await;
@@ -1287,6 +1397,7 @@ async fn a_right_to_approve_alone_does_not_send_pending_comments() {
         verdict: CompanionVerdict::Approve,
         body: String::new(),
         revision: Some(revision),
+        merge_shown: false,
     };
     let unallowed = sent(&reviewed, 2, &head, approve).await;
     refused(unallowed, CompanionRejection::CapabilityMissing);
@@ -1294,6 +1405,7 @@ async fn a_right_to_approve_alone_does_not_send_pending_comments() {
         verdict: CompanionVerdict::Approve,
         body: String::new(),
         revision: None,
+        merge_shown: false,
     };
     refused(sent(&reviewed, 3, &head, unseen).await, CompanionRejection::CapabilityMissing);
     assert_eq!(reviewed.summary().await.writing.unwrap().draft, None);
@@ -1327,6 +1439,7 @@ async fn comments_written_on_an_older_commit_are_marked_and_not_submitted() {
         verdict: CompanionVerdict::Comment,
         body: String::new(),
         revision: Some(draft.revision),
+        merge_shown: false,
     };
     refused(sent(&reviewed, 2, &head, submit).await, CompanionRejection::DraftOutdated);
 }
@@ -1348,7 +1461,7 @@ async fn pending_comment(reviewed: &Reviewed) -> (String, ReviewDraftDto) {
 }
 
 fn submit_of(verdict: CompanionVerdict, revision: Option<String>) -> CompanionWrite {
-    CompanionWrite::Submit { verdict, body: String::new(), revision }
+    CompanionWrite::Submit { verdict, body: String::new(), revision, merge_shown: false }
 }
 
 #[tokio::test]
@@ -1495,4 +1608,184 @@ async fn an_action_left_open_by_an_earlier_run_of_the_computer_is_reported_unkno
     let late = CompanionActionRecord { outcome: CompanionOutcome::Failed { code }, ..done };
     let kept = store::settle_companion_action(store, &late).unwrap();
     assert_eq!(kept.outcome, CompanionOutcome::Done);
+}
+
+async fn changed(
+    reviewed: &Reviewed,
+    sequence: u64,
+    head: &str,
+    change: CompanionChange,
+) -> Result<()> {
+    let action = CompanionAction::PullRequest(CompanionPullRequestWrite {
+        repository: reviewed.repository.clone(),
+        number: 7,
+        head: head.to_owned(),
+        change,
+    });
+    ask(&reviewed.desktop.host, reviewed.phone, act(sequence, action)).await
+}
+
+fn provider_writes(reviewed: &Reviewed) -> Vec<serde_json::Value> {
+    assert!(!reviewed.github.sent.lock().unwrap().is_empty());
+    let bodies = reviewed.github.bodies.lock().unwrap();
+    bodies
+        .iter()
+        .filter(|(path, body)| {
+            path != "/graphql"
+                || body["query"].as_str().unwrap().trim_start().starts_with("mutation")
+        })
+        .map(|(_, body)| body.clone())
+        .collect()
+}
+
+fn merge_into(target_branch: &str) -> CompanionChange {
+    let target_branch = target_branch.to_owned();
+    CompanionChange::Merge { method: ProviderMergeMethod::Merge, target_branch }
+}
+
+async fn shown(reviewed: &Reviewed) -> CompanionPullRequest {
+    let repository = reviewed.repository.clone();
+    let request = CompanionRequest::PullRequest { repository, number: 7 };
+    match reviewed.reply(request).await {
+        Ok(CompanionReply::PullRequest { pull_request }) => pull_request,
+        reply => panic!("no pull request: {reply:?}"),
+    }
+}
+
+async fn merge_refused(provided: Provided, target: &str, reason: CompanionRejection) {
+    let reviewed = reviewed_with(provided).await;
+    may_write(&reviewed, CompanionCapability::MergePullRequests);
+    let outcome = changed(&reviewed, 1, HEAD, merge_into(target)).await;
+    refused(outcome, reason);
+    assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
+}
+
+#[tokio::test]
+async fn a_merge_needs_its_own_right() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::ManagePullRequests);
+    let unallowed = changed(&reviewed, 1, HEAD, merge_into("main")).await;
+    refused(unallowed, CompanionRejection::CapabilityMissing);
+    assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
+}
+
+#[tokio::test]
+async fn a_merge_goes_once_with_the_head_the_phone_showed() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::MergePullRequests);
+    let pull = shown(&reviewed).await;
+    assert_eq!((pull.checks_green, pull.merge_blocker), (true, None));
+    assert_eq!((pull.source_branch.as_str(), pull.target_branch.as_str()), ("topic", "main"));
+    changed(&reviewed, 2, HEAD, merge_into("main")).await.unwrap();
+    let again = changed(&reviewed, 2, HEAD, merge_into("main")).await;
+    refused(again, CompanionRejection::ActionReplayed);
+    assert_eq!(provider_writes(&reviewed), [json!({"merge_method": "merge", "sha": HEAD})]);
+}
+
+#[tokio::test]
+async fn a_merge_is_refused_unless_every_check_of_the_target_passed() {
+    for check_run in [Some(("completed", Some("failure"))), Some(("in_progress", None)), None] {
+        let provided = Provided { check_run, ..PROVIDED };
+        merge_refused(provided, "main", CompanionRejection::ChecksNotGreen).await;
+    }
+    let only_in_the_fork = Provided { fork: true, ..PROVIDED };
+    merge_refused(only_in_the_fork, "main", CompanionRejection::ChecksNotGreen).await;
+}
+
+#[tokio::test]
+async fn a_merge_is_refused_when_the_head_the_target_or_the_loaded_files_differ() {
+    let moved = Provided { head: "cccccccccccccccccccccccccccccccccccccccc", ..PROVIDED };
+    merge_refused(moved, "main", CompanionRejection::StateChanged).await;
+    merge_refused(PROVIDED, "release", CompanionRejection::StateChanged).await;
+    let rebased = Provided { base: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", ..PROVIDED };
+    merge_refused(rebased, "main", CompanionRejection::FilesNotLoaded).await;
+}
+
+#[tokio::test]
+async fn a_right_taken_back_while_the_provider_is_read_stops_the_merge() {
+    let provided = Provided { takes_merge_right: true, ..PROVIDED };
+    merge_refused(provided, "main", CompanionRejection::CapabilityMissing).await;
+}
+
+#[tokio::test]
+async fn a_scheduled_merge_takes_no_change_that_could_start_it() {
+    let reviewed = reviewed_with(Provided { auto_merge: true, ..PROVIDED }).await;
+    may_write(&reviewed, CompanionCapability::ManagePullRequests);
+    let changes = [
+        CompanionChange::RerunFailed,
+        CompanionChange::SetDraft { draft: false },
+        CompanionChange::AddReviewer { login: "mira".to_owned() },
+        CompanionChange::RemoveReviewer { login: "mira".to_owned() },
+        CompanionChange::AddLabel { label: "bug".to_owned() },
+        CompanionChange::RemoveLabel { label: "bug".to_owned() },
+    ];
+    for (sequence, change) in (1..).zip(changes) {
+        let outcome = changed(&reviewed, sequence, HEAD, change).await;
+        refused(outcome, CompanionRejection::AutoMergeOn);
+    }
+    assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
+}
+
+#[tokio::test]
+async fn a_label_change_sent_twice_reaches_the_provider_once() {
+    let reviewed = reviewed().await;
+    let add = || CompanionChange::AddLabel { label: "bug".to_owned() };
+    let unallowed = changed(&reviewed, 1, HEAD, add()).await;
+    refused(unallowed, CompanionRejection::CapabilityMissing);
+    may_write(&reviewed, CompanionCapability::ManagePullRequests);
+    changed(&reviewed, 2, HEAD, add()).await.unwrap();
+    let again = changed(&reviewed, 2, HEAD, add()).await;
+    refused(again, CompanionRejection::ActionReplayed);
+    assert_eq!(provider_writes(&reviewed), [json!({"labels": ["bug"]})]);
+}
+
+#[tokio::test]
+async fn a_phone_merges_nothing_while_a_workflow_run_of_the_head_has_not_passed() {
+    for run in [("completed", Some("action_required")), ("queued", None)] {
+        let provided = Provided { workflow_run: Some(run), ..PROVIDED };
+        merge_refused(provided, "main", CompanionRejection::ChecksNotGreen).await;
+    }
+    let provided = Provided { workflow_run: Some(("completed", Some("skipped"))), ..PROVIDED };
+    let reviewed = reviewed_with(provided).await;
+    assert!(shown(&reviewed).await.checks_green);
+}
+
+#[tokio::test]
+async fn a_phone_resolves_no_thread_while_a_merge_is_scheduled() {
+    let reviewed = reviewed_with(Provided { auto_merge: true, ..PROVIDED }).await;
+    let held = vec![threaded(2, OWN_COMMENT, true)];
+    hold_comments(&reviewed.desktop.store, &reviewed.key, HEAD, held).await;
+    may_write(&reviewed, CompanionCapability::WriteReviews);
+    let resolve = CompanionWrite::Resolve { thread: "thread-2".to_owned(), resolved: true };
+    refused(sent(&reviewed, 1, HEAD, resolve).await, CompanionRejection::AutoMergeOn);
+    assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
+}
+
+#[tokio::test]
+async fn an_approval_that_would_merge_by_itself_needs_the_right_to_merge() {
+    let reviewed = reviewed_with(Provided { auto_merge: true, ..PROVIDED }).await;
+    may_write(&reviewed, CompanionCapability::SubmitReviews);
+    let approve = |merge_shown| CompanionWrite::Submit {
+        verdict: CompanionVerdict::Approve,
+        body: String::new(),
+        revision: None,
+        merge_shown,
+    };
+    refused(sent(&reviewed, 1, HEAD, approve(true)).await, CompanionRejection::CapabilityMissing);
+
+    may_write(&reviewed, CompanionCapability::MergePullRequests);
+    refused(sent(&reviewed, 2, HEAD, approve(false)).await, CompanionRejection::AutoMergeOn);
+    assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
+
+    sent(&reviewed, 3, HEAD, approve(true)).await.unwrap();
+    assert_eq!(provider_writes(&reviewed).len(), 1);
+}
+
+#[tokio::test]
+async fn an_approval_without_a_scheduled_merge_needs_only_the_right_to_submit() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::SubmitReviews);
+    let approve = submit_of(CompanionVerdict::Approve, None);
+    sent(&reviewed, 1, HEAD, approve).await.unwrap();
+    assert_eq!(provider_writes(&reviewed).len(), 1);
 }

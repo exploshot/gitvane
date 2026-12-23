@@ -182,6 +182,26 @@ struct CompanionTests {
         #expect(anchor(0, 1) == nil)
     }
 
+    @Test func aSubmissionSavedByAnEarlierAppIsStillRead() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let files = SnapshotFiles(folder: folder)
+        let action = CompanionAction.review(
+            repository: "a", number: 412, head: "head",
+            write: .submit(verdict: .requestChanges, body: "why", revision: nil, mergeShown: false))
+        let saved = [
+            Self.commented: Unsent(
+                text: "why", attempt: .init(sequence: 7, action: action, text: "why", isUnknown: true))
+        ]
+        try files.writeUnsent(saved, of: PreviewHost.computer)
+        let file = folder.appending(path: PreviewHost.computer.id).appendingPathExtension("unsent.json")
+        let older = try String(contentsOf: file, encoding: .utf8)
+            .replacing("\"mergeShown\":false,", with: "").replacing(",\"mergeShown\":false", with: "")
+        try #require(!older.contains("mergeShown"))
+        try Data(older.utf8).write(to: file)
+
+        #expect(try files.readUnsent(PreviewHost.computer) == saved)
+    }
+
     @Test func unsentTextIsStillThereAfterARestart() async throws {
         let files = SnapshotFiles(folder: .temporaryDirectory.appending(path: UUID().uuidString))
         let first = try await writer(FixtureConnection(), files: files)
@@ -202,6 +222,59 @@ struct CompanionTests {
         #expect(await comment(on: host))
         #expect(await connection.acted.count == 1)
         #expect(host.unsent[Self.commented] == nil)
+    }
+
+    private final class CountingOwner: OwnerCheck, @unchecked Sendable {
+        private(set) var faces = 0
+        private(set) var others = 0
+
+        func confirm(_ reason: String) async -> OwnerAnswer {
+            others += 1
+            return .confirmed
+        }
+
+        func confirmByBiometry(_ reason: String) async -> OwnerAnswer {
+            faces += 1
+            return .confirmed
+        }
+    }
+
+    private func merger(_ connection: FixtureConnection, owner: CountingOwner) async throws -> HostModel {
+        let files = SnapshotFiles(folder: .temporaryDirectory.appending(path: UUID().uuidString))
+        let host = HostModel(
+            PreviewHost.computer, connection: connection, owner: owner,
+            sequences: SequenceBook(FixtureSecrets()), files: files)
+        host.start()
+        while host.snapshot.takenAt == nil { try await Task.sleep(for: .milliseconds(5)) }
+        await host.refreshPull(Self.reviewed)
+        return host
+    }
+
+    private func merge(on host: HostModel) async -> Bool {
+        await host.change(
+            .merge(method: .merge, targetBranch: "main"), on: Self.reviewed,
+            head: FixtureWorld.openPull.head)
+    }
+
+    @Test func everyMergeAsksForFaceIDAgain() async throws {
+        let connection = FixtureConnection(answers: [.refused("companion_checks_not_green")])
+        let owner = CountingOwner()
+        let host = try await merger(connection, owner: owner)
+        #expect(await !merge(on: host))
+        #expect(await merge(on: host))
+        #expect((owner.faces, owner.others) == (2, 0))
+    }
+
+    @Test func aDoubleTapMergesOnce() async throws {
+        let connection = FixtureConnection()
+        let owner = CountingOwner()
+        let host = try await merger(connection, owner: owner)
+        async let first = merge(on: host)
+        async let second = merge(on: host)
+        let answers = await [first, second]
+        #expect(answers.filter { $0 }.count == 1)
+        #expect(await connection.acted.count == 1)
+        #expect(owner.faces == 1)
     }
 
     @Test func aCommentThatNeverArrivedIsSentAgainWithTheSameNumber() async throws {
@@ -244,7 +317,8 @@ struct CompanionTests {
         host.keep("looks good", for: summary)
         func submit(_ revision: String?) async -> Bool {
             await host.write(
-                .submit(verdict: .comment, body: "looks good", revision: revision), on: Self.reviewed,
+                .submit(
+                    verdict: .comment, body: "looks good", revision: revision, mergeShown: false), on: Self.reviewed,
                 head: Self.reviewedHead, keeping: summary)
         }
         #expect(await !submit("r1"))
@@ -261,7 +335,8 @@ struct CompanionTests {
         host.keep("looks good", for: summary)
         func submit(on head: String) async -> Bool {
             await host.write(
-                .submit(verdict: .comment, body: "looks good", revision: nil), on: Self.reviewed,
+                .submit(
+                    verdict: .comment, body: "looks good", revision: nil, mergeShown: false), on: Self.reviewed,
                 head: head, keeping: summary)
         }
         #expect(await !submit(on: Self.reviewedHead))

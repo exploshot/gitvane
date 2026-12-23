@@ -3,7 +3,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, SharedString, deferred, px};
+use gpui::{AnyElement, Div, FocusHandle, SharedString, deferred, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, action_click, button, dialog_actions, dialog_panel,

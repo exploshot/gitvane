@@ -1019,7 +1019,7 @@ impl RepositoryView {
                     toolbar: gpui::div(),
                     body,
                     footer: crate::organisms::modal_footer()
-                        .h(gpui::px(theme::REWRITE_WARNING_LINE_HEIGHT_PX))
+                        .h(gpui::px(theme::REBASE_FOOTER_HEIGHT_PX))
                         .flex_shrink_0()
                         .children(dirty.then_some(copy::REBASE_EDITED_ESCAPE_HINT)),
                 },

@@ -137,7 +137,7 @@ pub(crate) fn unpublished_commits(
         .filter(|branch| matches!(branch.kind, RefKind::RemoteBranch))
         .map(|branch| parse_oid(&repository, &branch.target_sha))
         .collect::<Result<Vec<_>, _>>()?;
-    range_walk(&repository, parse_oid(&repository, head_sha)?, &[], &hidden)?
+    range_walk(&repository, parse_oid(&repository, head_sha)?, &[], &hidden, OPERATION)?
         .map(|oid| oid.map_err(|error| git_err(OPERATION, error)))
         .collect()
 }
@@ -147,12 +147,13 @@ pub(crate) fn range_walk<'a>(
     head: Oid,
     base: &[Oid],
     hidden: &[Oid],
+    operation: &'static str,
 ) -> Result<git2::Revwalk<'a>, Error> {
-    let mut walk = repository.revwalk().map_err(|error| git_err(OPERATION, error))?;
-    walk.push(head).map_err(|error| git_err(OPERATION, error))?;
+    let mut walk = repository.revwalk().map_err(|error| git_err(operation, error))?;
+    walk.push(head).map_err(|error| git_err(operation, error))?;
     for tip in base.iter().chain(hidden) {
-        repository.find_commit(*tip).map_err(|error| git_err(OPERATION, error))?;
-        walk.hide(*tip).map_err(|error| git_err(OPERATION, error))?;
+        repository.find_commit(*tip).map_err(|error| git_err(operation, error))?;
+        walk.hide(*tip).map_err(|error| git_err(operation, error))?;
     }
     Ok(walk)
 }

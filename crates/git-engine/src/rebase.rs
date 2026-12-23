@@ -2087,7 +2087,13 @@ pub fn rebase_availability(
     repository
         .merge_base(head, upstream)
         .map_err(|err| rebase_git_error(REBASE_AVAILABILITY_STEP, err))?;
-    let mut walk = crate::branch_containment::range_walk(&repository, head, &[upstream], &[])?;
+    let mut walk = crate::branch_containment::range_walk(
+        &repository,
+        head,
+        &[upstream],
+        &[],
+        REBASE_AVAILABILITY_STEP,
+    )?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
         .map_err(|err| rebase_git_error(REBASE_AVAILABILITY_STEP, err))?;
     for oid in walk {
@@ -2112,7 +2118,8 @@ fn commit_range(
     repository.find_commit(head).map_err(|err| rebase_git_error(operation, err))?;
     repository.merge_base(head, upstream).map_err(|err| rebase_git_error(operation, err))?;
 
-    let mut walk = crate::branch_containment::range_walk(repository, head, &[upstream], &[])?;
+    let mut walk =
+        crate::branch_containment::range_walk(repository, head, &[upstream], &[], operation)?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
         .map_err(|err| rebase_git_error(operation, err))?;
     let mut range = Vec::new();

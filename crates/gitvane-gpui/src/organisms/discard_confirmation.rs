@@ -109,7 +109,13 @@ pub fn labelled_confirmation(
         .child(section_title(text.title))
         .child(muted_text(SharedString::from(text.subject.clone())))
         .child(muted_text(text.warning))
-        .child(warning_slot(ids.selector, consequence_text(consequence)));
+        .map(|panel| {
+            if consequence.reserves_space {
+                panel.child(warning_slot(ids.selector, consequence_text(consequence)))
+            } else {
+                panel.children(consequence_text(consequence))
+            }
+        });
 
     let confirm_label = text.confirm;
     div().child(ConfirmKeys::new(ids.selector, confirm_key, cancel_key, move |focus| {

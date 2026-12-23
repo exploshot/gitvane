@@ -17,27 +17,38 @@ pub struct ConsequenceView {
     pub blockers: Vec<SharedString>,
     pub confirmable: bool,
     pub prefer_revert: bool,
+    pub reserves_space: bool,
 }
 
 impl ConsequenceView {
     pub fn none() -> Self {
-        Self { lines: Vec::new(), blockers: Vec::new(), confirmable: true, prefer_revert: false }
+        Self {
+            lines: Vec::new(),
+            blockers: Vec::new(),
+            confirmable: true,
+            prefer_revert: false,
+            reserves_space: false,
+        }
     }
 
     pub fn unconfirmed() -> Self {
-        Self { confirmable: false, ..Self::none() }
+        Self { confirmable: false, reserves_space: true, ..Self::none() }
     }
 
     pub fn of(read: &ConsequenceRead) -> Self {
         match read {
             ConsequenceRead::Pending { checks_remote: false }
             | ConsequenceRead::Failed { checks_remote: false } => Self::unconfirmed(),
-            ConsequenceRead::Pending { checks_remote: true } => {
-                Self { lines: vec![copy::REMOTE_CHECK_PENDING.into()], ..Self::none() }
-            }
-            ConsequenceRead::Failed { checks_remote: true } => {
-                Self { lines: vec![copy::REMOTE_CHECK_UNKNOWN.into()], ..Self::none() }
-            }
+            ConsequenceRead::Pending { checks_remote: true } => Self {
+                lines: vec![copy::REMOTE_CHECK_PENDING.into()],
+                reserves_space: true,
+                ..Self::none()
+            },
+            ConsequenceRead::Failed { checks_remote: true } => Self {
+                lines: vec![copy::REMOTE_CHECK_UNKNOWN.into()],
+                reserves_space: true,
+                ..Self::none()
+            },
             ConsequenceRead::Ready(consequence) => Self {
                 prefer_revert: consequence.remote_rewrite.as_ref().is_some_and(|warning| {
                     warning.touches_default_branch == Some(true) && warning.published_commits > 0
@@ -50,6 +61,7 @@ impl ConsequenceView {
                     .map(Into::into)
                     .collect(),
                 confirmable: consequence.blockers.is_empty(),
+                reserves_space: true,
             },
         }
     }

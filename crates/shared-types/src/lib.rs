@@ -2042,11 +2042,15 @@ pub struct RemoteRewrite {
 const INCOMPLETE_CHECK_TEXT: &str =
     "Could not check all remote branches. These commits might already be on a remote.";
 
+pub const MAX_CONSEQUENCE_ENTRIES: usize = 5_000;
+
 impl RemoteRewrite {
     pub fn warning_text(&self) -> String {
         if self.published_commits == 0 {
             return match (self.capped, self.incomplete) {
-                (true, _) => "Only the newest 5,000 commits were checked; none were found on a remote. Older commits might already be published.".to_owned(),
+                (true, _) => format!(
+                    "Only the newest {MAX_CONSEQUENCE_ENTRIES} commits were checked; none were found on a remote. Older commits might already be published."
+                ),
                 (false, true) => INCOMPLETE_CHECK_TEXT.to_owned(),
                 (false, false) => String::new(),
             };

@@ -12,7 +12,7 @@ use crate::{
     revert::revert_commit_consequence, worktrees::preview_worktree_removal_with_branch,
 };
 
-pub(crate) const MAX_CONSEQUENCE_ENTRIES: usize = 5_000;
+pub(crate) use shared_types::MAX_CONSEQUENCE_ENTRIES;
 
 pub fn preview_destructive_operation(
     repo_path: &str,
@@ -97,7 +97,7 @@ fn remote_rewrite(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RemoteRewrite> {
     use crate::branch_containment::{WORD_BITS, range_walk, reach_masks};
-    let mut commits = range_walk(repo, head, base, &[])?
+    let mut commits = range_walk(repo, head, base, &[], PREVIEW)?
         .take(MAX_CONSEQUENCE_ENTRIES + 1)
         .map(|oid| oid.map_err(git_error))
         .collect::<Result<Vec<_>>>()?;
@@ -134,10 +134,11 @@ fn remote_rewrite(
         .map(|branch| crate::validation::parse_repository_oid(repo, &branch.target_sha))
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(git_error)?;
-    let unpublished: std::collections::HashSet<Oid> = range_walk(repo, head, base, &remote_tips)?
-        .take(MAX_CONSEQUENCE_ENTRIES + 1)
-        .map(|oid| oid.map_err(git_error))
-        .collect::<Result<_>>()?;
+    let unpublished: std::collections::HashSet<Oid> =
+        range_walk(repo, head, base, &remote_tips, PREVIEW)?
+            .take(MAX_CONSEQUENCE_ENTRIES + 1)
+            .map(|oid| oid.map_err(git_error))
+            .collect::<Result<_>>()?;
     let published_commits = commits.iter().filter(|oid| !unpublished.contains(oid)).count();
 
     let mut branches = std::collections::BTreeMap::new();

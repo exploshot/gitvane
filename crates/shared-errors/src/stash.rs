@@ -45,8 +45,8 @@ pub enum StashMutationRefusal {
     )]
     UnsavedFilesInUntrackedFolder { paths: Vec<String> },
     #[error(
-        "cannot stash: {} is not tracked, and the stash would replace it with a tracked file \
-         without saving it; move it away first",
+        "cannot stash: {} is not tracked, and the stash would replace or delete it without saving \
+         it; move it away first",
         render_conflict_paths(paths)
     )]
     UntrackedFilesReplaced { paths: Vec<String> },

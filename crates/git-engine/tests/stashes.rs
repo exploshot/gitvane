@@ -505,6 +505,12 @@ fn save_stash_never_loses_a_file_that_replaced_or_left_a_tracked_folder() {
     git_engine::save_stash(&fixture.path_argument(), &save).unwrap();
     test_support::git(root, &["cat-file", "-e", "stash@{0}^3:docs"]);
     assert_eq!(std::fs::read_to_string(root.join(TRACKED)).unwrap(), README_BODY);
+
+    test_support::git(root, &["update-index", "--assume-unchanged", TRACKED]);
+    std::fs::remove_dir_all(root.join(FOLDER)).unwrap();
+    write_file(root, FOLDER, WORKTREE_BODY);
+    fixture.overwrite_readme(WORKTREE_BODY);
+    assert_eq!(replaced_paths(&fixture, false), [FOLDER]);
 }
 
 #[test]

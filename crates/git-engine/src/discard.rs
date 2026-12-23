@@ -144,7 +144,7 @@ fn mark(repo: &Repository, id: &str) -> Result<(), Error> {
     fs::write(&marker, b"").map_err(|error| io_error(&marker, error))
 }
 
-fn sync_file(file: &File) -> io::Result<()> {
+pub(crate) fn sync_file(file: &File) -> io::Result<()> {
     match file.sync_all() {
         Err(error)
             if cfg!(target_os = "macos")

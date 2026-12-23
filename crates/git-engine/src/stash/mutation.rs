@@ -140,18 +140,22 @@ fn untracked_files_replaced(
     options.include_untracked(true).recurse_untracked_dirs(include_untracked).update_index(false);
     let statuses = repository.statuses(Some(&mut options)).map_err(failed)?;
     let mut untracked = BTreeSet::new();
-    let mut deleted = Vec::new();
+    let mut missing: Vec<_> = index
+        .iter()
+        .filter(|entry| entry.flags & IndexEntryFlag::VALID.bits() != 0)
+        .map(|entry| entry.path)
+        .collect();
     for entry in statuses.iter() {
         if entry.status().contains(Status::WT_NEW) {
             untracked.insert(entry.path_bytes().to_vec());
         }
         if entry.status().intersects(DELETED) {
-            deleted.push(entry.path_bytes().to_vec());
+            missing.push(entry.path_bytes().to_vec());
         }
     }
     let mut replaced = BTreeSet::new();
     let mut ignored = Vec::new();
-    for path in deleted {
+    for path in missing {
         for file in standing(repository, &path)? {
             let relative = Path::new(OsStr::from_bytes(&file));
             let saved = index.get_path(relative, MERGED_INDEX_STAGE).is_some()

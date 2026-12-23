@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 mod accounts;
+mod companion;
 mod danger;
 mod engine;
 mod layers;
@@ -186,6 +187,8 @@ pub struct SettingsView {
     account_focus: DialogFocus,
     gitvane_focus: DialogFocus,
     question_focus: DialogFocus,
+    companion_focus: DialogFocus,
+    companion: companion::CompanionState,
     model_focus: DialogFocus,
     engine: engine::EngineState,
     layers: layers::LayersState,
@@ -240,6 +243,8 @@ impl SettingsView {
             account_focus: DialogFocus::new(cx),
             gitvane_focus: DialogFocus::new(cx),
             question_focus: DialogFocus::new(cx),
+            companion_focus: DialogFocus::new(cx),
+            companion: companion::CompanionState::default(),
             model_focus: DialogFocus::new(cx),
             engine: engine::EngineState::default(),
             layers: layers::LayersState::default(),
@@ -310,7 +315,7 @@ impl SettingsView {
         }
         self.repository = repository;
         self.outcome.clear();
-        self.clear_question();
+        self.clear_dialogs();
         self.load_signing(cx);
         if self.managed_page() == Some(ManagedPage::EngineRemotes) {
             self.managed = Some((ManagedPage::EngineRemotes, ManagedState::Loading));
@@ -332,6 +337,11 @@ impl SettingsView {
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.commit_editing(cx);
         self.accounts.form.close();
+        self.clear_dialogs();
+    }
+
+    fn clear_dialogs(&mut self) {
+        self.companion.close();
         self.clear_question();
     }
 
@@ -442,7 +452,7 @@ impl SettingsView {
         }
         self.outcome.clear();
         self.accounts.form.close();
-        self.clear_question();
+        self.clear_dialogs();
         self.managed = Some((page, ManagedState::Loading));
         self.clear_editing(cx);
         self.load_managed(page, cx);
@@ -500,6 +510,7 @@ impl SettingsView {
                     }
                     if view.managed_page() == Some(page) {
                         view.managed = Some((page, ManagedState::Loaded(rows)));
+                        view.close_removed_phone(cx);
                     }
                     cx.notify();
                 }
@@ -586,6 +597,21 @@ impl SettingsView {
                     ManagedCommand::RevokeCompanion(device.clone()),
                 );
             }
+            ManagedCommand::ManageCompanion(device) => self.manage_phone(device, cx),
+            ManagedCommand::ShowCompanionPairing(_) => {
+                self.companion.show(companion::CompanionDialog::Pairing)
+            }
+            ManagedCommand::ShowCompanionDetails(_) => {
+                self.companion.show(companion::CompanionDialog::Details)
+            }
+            ManagedCommand::PairCompanion => {
+                self.companion.show(companion::CompanionDialog::Pairing);
+                return self.execute_managed(command, cx);
+            }
+            ManagedCommand::SettleCompanion { .. } | ManagedCommand::RevokeCompanion(_) => {
+                self.companion.close();
+                return self.execute_managed(command, cx);
+            }
             ManagedCommand::SetModelMenu(row) => self.models.set_menu(row.clone()),
             _ => return self.execute_managed(command, cx),
         }
@@ -643,6 +669,11 @@ impl SettingsView {
                 if matches!(error, Error::ModelKeyRefused { .. }) {
                     view.reload_models(cx);
                 }
+                if command.changes_companion()
+                    && view.managed_page() == Some(ManagedPage::Companion)
+                {
+                    view.load_managed(ManagedPage::Companion, cx);
+                }
             }
         });
     }
@@ -696,6 +727,9 @@ impl SettingsView {
         }
         match next {
             Ok(stage) => {
+                if shown && matches!(stage, Some(PairingStage::Confirm(_))) {
+                    self.companion.show(companion::CompanionDialog::Pairing);
+                }
                 if let Some(PairingStage::Confirm(phone)) = &stage
                     && !shown
                 {
@@ -1334,7 +1368,7 @@ impl SettingsView {
         self.commit_editing(cx);
         self.danger_confirming = false;
         self.change_model(|model| model.select(category), cx);
-        self.clear_question();
+        self.clear_dialogs();
         self.managed = None;
         self.restart_model_refresh(cx);
         cx.notify();
@@ -1810,6 +1844,7 @@ impl Render for SettingsView {
         let gitvane_modal = self.gitvane_modal(window, cx);
         let question_modal = self.question_modal(window, cx);
         let model_modal = self.model_modal(window, cx);
+        let companion_dialog = self.companion_dialog(window, cx);
         let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(back_action(
             SETTINGS_CLOSE_ID,
             copy::SETTINGS_CLOSE,
@@ -1840,6 +1875,7 @@ impl Render for SettingsView {
         .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
         .children(account_modal)
         .children(gitvane_modal)
+        .children(companion_dialog)
         .children(question_modal)
         .children(model_modal)
         .track_focus(&self.focus)

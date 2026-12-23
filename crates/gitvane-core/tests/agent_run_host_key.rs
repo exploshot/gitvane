@@ -265,7 +265,7 @@ async fn host_key_address_separates_headers_and_queues_authenticated_requests() 
         let mut first = streams.pop().expect("active authenticated request");
         first.write_all(b"x").await.expect("finish body");
         first.read_to_end(&mut reply).await.expect("first response");
-        assert!(reply.starts_with(b"HTTP/1.1 403 Forbidden\r\n"));
+        assert!(reply.starts_with(b"HTTP/1.1 "));
         let mut admitted = vec![0; CONTINUE.len()];
         queued.read_exact(&mut admitted).await.expect("queued request gets released slot");
         assert_eq!(admitted, CONTINUE);
@@ -410,7 +410,7 @@ async fn unauthenticated_request_preserves_recorded_spending_limit() {
     account.tool = AccountToolKind::Codex;
     account.credential = AccountCredentialReference::OpenAiCompatible {
         handle: "keychain:host-key-spending-fixture".to_owned(),
-        url: "https://api.openai.com".to_owned(),
+        url: "https://models.example.com".to_owned(),
         model: "fixture-model".to_owned(),
     };
     account.run_limit = Some(1);

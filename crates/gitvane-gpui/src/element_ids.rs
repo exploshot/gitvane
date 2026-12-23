@@ -655,6 +655,7 @@ pub const DIFF_WHITESPACE_ID: &str = "diff-whitespace";
 pub const DIFF_WRAP_ID: &str = "diff-wrap";
 pub const FILE_VIEW_ID: &str = "file-view";
 pub const FILE_VIEW_SELECTOR: &str = "file-view-panel";
+pub const FILE_VIEW_INPUT_SELECTOR: &str = "file-view-input";
 pub const SOURCE_EDITOR_SELECTOR: &str = "source-editor-panel";
 pub const SOURCE_SAVE_ID: &str = "source-save";
 pub const SOURCE_CANCEL_ID: &str = "source-cancel";

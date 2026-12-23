@@ -42,6 +42,8 @@ mod excalidraw;
 mod external_browser;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
+#[path = "../file_view_fills_pane.rs"]
+mod file_view_fills_pane;
 #[path = "../flow_editing.rs"]
 mod flow_editing;
 #[path = "../flow_runs.rs"]

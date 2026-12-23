@@ -67,7 +67,7 @@ const EXTENSIONS: [(&str, SyntaxLanguage); 39] = [
     ("make", "make"),
 ];
 
-pub const CAPTURE_KINDS: [(&str, SyntaxKind); 21] = [
+pub const CAPTURE_KINDS: [(&str, SyntaxKind); 26] = [
     ("function.macro", SyntaxKind::Macro),
     ("type.interface", SyntaxKind::Interface),
     ("type.builtin", SyntaxKind::Keyword),
@@ -75,15 +75,20 @@ pub const CAPTURE_KINDS: [(&str, SyntaxKind); 21] = [
     ("variable.builtin", SyntaxKind::Keyword),
     ("keyword", SyntaxKind::Keyword),
     ("boolean", SyntaxKind::Keyword),
+    ("conditional", SyntaxKind::Keyword),
+    ("repeat", SyntaxKind::Keyword),
+    ("include", SyntaxKind::Keyword),
     ("type", SyntaxKind::Type),
     ("constructor", SyntaxKind::Type),
     ("function", SyntaxKind::Function),
+    ("exception", SyntaxKind::Function),
     ("constant", SyntaxKind::Constant),
     ("label", SyntaxKind::Label),
     ("title", SyntaxKind::Keyword),
     ("string", SyntaxKind::String),
     ("text.literal", SyntaxKind::String),
     ("link_uri", SyntaxKind::String),
+    ("escape", SyntaxKind::String),
     ("number", SyntaxKind::Number),
     ("comment", SyntaxKind::Comment),
     ("property", SyntaxKind::Property),

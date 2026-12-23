@@ -22,15 +22,16 @@ use crate::element_ids::{
     DIFF_FOCUS_ID, DIFF_FOLD_ALL_ID, DIFF_HEADER_SELECTOR, DIFF_HISTORY_ID, DIFF_HUNK_SELECTOR,
     DIFF_LAYOUT_SPLIT_ID, DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID,
     DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID, DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR,
-    DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID, INSPECTION_LIST_ID,
-    INSPECTION_LIST_SELECTOR, KEY_ESCAPE, REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id,
-    diff_context_id, diff_line_id, diff_line_selector, diff_ticket_id, hunk_revert_id,
+    DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID,
+    FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
+    REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id, diff_line_selector,
+    diff_ticket_id, hunk_revert_id,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, ContextIntent, DependencyInsightsModel, DiffLayout,
     DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths,
     FileState, FileStats, ImagePreview, InspectionModel, InspectionStatus, LineAnchor, LineToken,
-    RangeGesture, RowHeights, ThreadColumn, UassetPreview,
+    RangeGesture, RowHeights, ThreadColumn, UassetPreview, syntax_language,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, TicketLinks,
@@ -812,8 +813,10 @@ fn file_body(file: FileText<'_>) -> AnyElement {
     source_editor(SourceEditor {
         path: file.path,
         input: text_input(FILE_VIEW_ID, content, copy::SOURCE_PLACEHOLDER, |_, _, _| {})
-            .multiline(theme::SOURCE_EDITOR_MIN_HEIGHT_PX)
+            .language(syntax_language(file.path))
+            .fill_height()
             .readonly(true)
+            .selector(FILE_VIEW_INPUT_SELECTOR)
             .into_any_element(),
         dirty: false,
         saving: false,

@@ -219,6 +219,7 @@ pub struct TextInput {
     text: SharedString,
     placeholder: &'static str,
     height_px: Option<f32>,
+    fill_height: bool,
     autofocus: bool,
     focus_now: bool,
     invalid: bool,
@@ -243,6 +244,7 @@ pub fn text_input(
         text: SharedString::from(text.to_owned()),
         placeholder,
         height_px: None,
+        fill_height: false,
         autofocus: false,
         focus_now: false,
         invalid: false,
@@ -265,6 +267,11 @@ impl TextInput {
 
     pub fn multiline_when(self, multiline: bool, height_px: f32) -> Self {
         if multiline { self.multiline(height_px) } else { self }
+    }
+
+    pub fn fill_height(mut self) -> Self {
+        self.fill_height = true;
+        self
     }
 
     pub fn autofocus(mut self, autofocus: bool) -> Self {
@@ -341,7 +348,8 @@ impl TextInput {
 impl RenderOnce for TextInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let placeholder = self.placeholder;
-        let multiline = self.height_px.is_some();
+        let fill_height = self.fill_height;
+        let multiline = self.height_px.is_some() || fill_height;
         let autofocus = self.autofocus;
         let masked = self.masked;
         let language = self.language;
@@ -350,7 +358,7 @@ impl RenderOnce for TextInput {
             None => self.id.clone(),
         };
         let field = window.use_keyed_state(key, cx, |window, cx| {
-            let surface = if multiline && language.is_some() {
+            let surface = if multiline && (language.is_some() || fill_height) {
                 Surface::Code(cx.new(|cx| code_state("", placeholder, language, window, cx)))
             } else if multiline {
                 Surface::Area(cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder)))
@@ -408,6 +416,7 @@ impl RenderOnce for TextInput {
                 .appearance(!self.embedded)
                 .bg(surface_bg)
                 .when_some(self.height_px, |area, height_px| area.h(px(height_px)))
+                .when(fill_height, |area| area.h_full())
                 .w_full()
                 .type_primary()
                 .into_any_element(),
@@ -421,6 +430,7 @@ impl RenderOnce for TextInput {
                 .into_any_element(),
         };
         field_frame(control)
+            .when(fill_height, |frame| frame.h_full())
             .when_some(self.selector, |frame, selector| {
                 frame.debug_selector(move || selector.to_owned())
             })

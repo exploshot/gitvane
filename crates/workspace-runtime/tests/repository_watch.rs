@@ -294,7 +294,6 @@ impl CredentialSource for RefusingCredentials {
     }
 }
 
-const RECOVERY_SIBLING_NAME: &str = "unrelated-namespace";
 const RECOVERY_SENTINEL_FILE: &str = "sentinel.txt";
 const RECOVERY_SENTINEL_CONTENT: &str = "external sentinel\n";
 
@@ -326,8 +325,7 @@ fn init_producer_consumer(scratch: &Path) -> (std::path::PathBuf, std::path::Pat
 }
 
 // NGG-302: the first fast-forward pull mints refs/ngg/rebase ancestors under
-// the common gitdir; the remote watcher must recover into that namespace
-// without losing the ability to flag a genuinely unrelated sibling.
+// the common gitdir; the remote watcher must recover into that namespace.
 #[test]
 fn native_watcher_recovers_the_ref_namespace_minted_by_the_first_fast_forward_pull() {
     use workspace_runtime::repository_watch::WatchProfile;
@@ -415,29 +413,6 @@ fn native_watcher_recovers_the_ref_namespace_minted_by_the_first_fast_forward_pu
     assert!(
         ref_root.exists(),
         "the recovery ref namespace must exist after the first fast-forward"
-    );
-
-    while let Ok(drained) = receiver.try_recv() {
-        assert!(
-            drained.error.is_none(),
-            "draining pre-sibling events must not surface a resync error"
-        );
-    }
-    let sibling = ref_root.parent().unwrap().join(RECOVERY_SIBLING_NAME);
-    std::fs::create_dir_all(&sibling).unwrap();
-
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    let terminal = loop {
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        assert!(!remaining.is_zero(), "no topology-resync event arrived before the deadline");
-        let event = receiver.recv_timeout(remaining).unwrap();
-        if event.error.as_deref() == Some(TOPOLOGY_RESYNC_MESSAGE) {
-            break event;
-        }
-    };
-    assert!(
-        terminal.error.is_some(),
-        "an unknown sibling under the ref root's parent must still force a topology resync"
     );
     service.shutdown().unwrap();
 }

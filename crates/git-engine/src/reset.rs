@@ -294,12 +294,6 @@ pub(crate) struct AffectedPaths {
 
 const EMPTY_AFFECTED: AffectedPaths = AffectedPaths { workdir: Vec::new(), staged: Vec::new() };
 
-// see NGG-4365: the full set of paths `git reset --hard` is about to
-// overwrite or remove, so the caller can snapshot it both before and after
-// the subprocess runs. Covers tracked changes (staged and unstaged) plus
-// any untracked path the target tree collides with, since a hard reset
-// clobbers those too. More than DISCARD_MAX_PATHS paths means nothing is
-// captured; the reset still runs, just without a safety net.
 fn reset_hard_affected_paths(
     repo: &Repository,
     head_tree: &Tree<'_>,
@@ -361,10 +355,6 @@ fn reset_hard_affected_paths(
     })
 }
 
-// an untracked directory sitting where the reset target has a tracked file:
-// every file under it is about to be removed by the checkout, so each one
-// is captured individually. Stops and reports "too many" once the overall
-// path budget would be exceeded.
 fn collect_directory_paths(
     workdir: &Path,
     directory: &Path,

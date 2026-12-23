@@ -389,10 +389,6 @@ pub fn finalize_history_purge(
     let manifest = read_manifest(&repo, id)?;
     let purged_blobs = purged_path_blobs(&repo, &manifest)?;
     ensure_no_remaining_purge_references(&repo, &manifest, &purged_blobs)?;
-    // see NGG-4365: a saved discard can hold a blob the purge just made
-    // unreachable from everywhere else; it is only removed once the check
-    // above has already passed, never before, so a refused purge leaves
-    // every discard entry intact.
     crate::discard::delete_all_discards(&repo, environment)?;
     let marker = finalizing_path(&repo, id)?;
     let resuming = match fs::File::open(&marker) {

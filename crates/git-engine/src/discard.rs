@@ -104,14 +104,6 @@ fn index_entry(path: Vec<u8>, id: Oid, mode: u32) -> IndexEntry {
     }
 }
 
-// see NGG-4365: the one place that turns a list of byte paths into a tree
-// snapshot of the current working tree, through a scratch Index owned by a
-// throwaway Repository handle (never the caller's own, cached, index) so
-// `add_path` can apply git's own clean filters without disturbing anything
-// the caller still holds open. Used before a discard, after it, and again
-// at restore time to read the present state of the same paths. A path
-// missing from disk, or standing as a directory rather than a file, is
-// simply left out of the tree; an oversized file is left out and named.
 fn workdir_snapshot_tree(repo_path: &str, paths: &[Vec<u8>]) -> Result<(Oid, Vec<String>), Error> {
     let scratch = open_repository(repo_path)?;
     let workdir = scratch
@@ -144,10 +136,6 @@ fn workdir_snapshot_tree(repo_path: &str, paths: &[Vec<u8>]) -> Result<(Oid, Vec
     Ok((oid, unsaved))
 }
 
-// the staged counterpart: reset --hard is the only operation that captures
-// index state separately from the working tree, and the content behind
-// each affected path is already the exact blob git staged for it, so no
-// filtering is needed, only a plain copy into a standalone scratch index.
 fn index_snapshot_tree(
     repo: &Repository,
     live_index: &Index,
@@ -161,8 +149,7 @@ fn index_snapshot_tree(
         if entry.mode == GITLINK_MODE {
             continue;
         }
-        let (size, _) = scratch_header(repo, entry.id)?;
-        if size > DISCARD_MAX_FILE_BYTES {
+        if blob_size(repo, entry.id)? > DISCARD_MAX_FILE_BYTES {
             unsaved.push(crate::path_identity::encode(raw));
             continue;
         }
@@ -172,17 +159,17 @@ fn index_snapshot_tree(
     Ok((oid, unsaved))
 }
 
-fn scratch_header(repo: &Repository, oid: Oid) -> Result<(u64, git2::ObjectType), Error> {
-    let (size, kind) = repo.odb().and_then(|odb| odb.read_header(oid)).map_err(git_error)?;
-    Ok((size as u64, kind))
+fn blob_size(repo: &Repository, oid: Oid) -> Result<u64, Error> {
+    let (size, _) = repo.odb().and_then(|odb| odb.read_header(oid)).map_err(git_error)?;
+    Ok(size as u64)
 }
 
-// see NGG-4365: brackets a destructive git operation with a before/after
-// snapshot of exactly the paths it touches, publishing one parentless
-// commit that holds both. The entry is published whether `run` succeeds or
-// not: if the discard itself fails partway, whatever was captured stays.
-// Nothing is captured, and `run` is simply called, when there is nothing
-// to protect or the affected set is larger than DISCARD_MAX_PATHS.
+#[derive(PartialEq, Eq)]
+struct Snapshot {
+    workdir: Oid,
+    index: Option<Oid>,
+}
+
 pub(crate) fn capture_around<T>(
     repo_path: &str,
     repo: &Repository,
@@ -198,49 +185,31 @@ pub(crate) fn capture_around<T>(
         return Ok((value, DiscardCaptureOutcome::default()));
     }
 
-    let (before_workdir, mut unsaved) = workdir_snapshot_tree(repo_path, &workdir_paths)?;
-    let before_index = staged_snapshot(repo, &staged_paths, &mut unsaved)?;
+    let mut unsaved = BTreeSet::new();
+    let mut snapshot = || -> Result<Snapshot, Error> {
+        let (workdir, large) = workdir_snapshot_tree(repo_path, &workdir_paths)?;
+        unsaved.extend(large);
+        let index = staged_snapshot(repo, &staged_paths, &mut unsaved)?;
+        Ok(Snapshot { workdir, index })
+    };
+    let before = snapshot()?;
 
     let outcome = run();
 
-    let (after_workdir, more_unsaved) = workdir_snapshot_tree(repo_path, &workdir_paths)?;
-    unsaved.extend(more_unsaved);
-    let after_index = staged_snapshot(repo, &staged_paths, &mut unsaved)?;
-
-    unsaved.sort();
-    unsaved.dedup();
-    if before_workdir == after_workdir && before_index == after_index {
-        let capture = DiscardCaptureOutcome {
-            discard_id: None,
-            unsaved_paths: unsaved,
-            cleanup_warning: None,
-        };
-        return match outcome {
-            Ok(value) => Ok((value, capture)),
-            Err(error) => Err(error),
-        };
-    }
-
-    let capture = publish_entry(
-        repo,
-        operation,
-        before_workdir,
-        after_workdir,
-        before_index,
-        after_index,
-        unsaved,
-        environment,
-    )?;
-    match outcome {
-        Ok(value) => Ok((value, capture)),
-        Err(error) => Err(error),
-    }
+    let after = snapshot()?;
+    let unsaved_paths = unsaved.into_iter().collect();
+    let capture = if before == after {
+        DiscardCaptureOutcome { discard_id: None, unsaved_paths, cleanup_warning: None }
+    } else {
+        publish_entry(repo, operation, &before, &after, unsaved_paths, environment)?
+    };
+    outcome.map(|value| (value, capture))
 }
 
 fn staged_snapshot(
     repo: &Repository,
     staged_paths: &[Vec<u8>],
-    unsaved: &mut Vec<String>,
+    unsaved: &mut BTreeSet<String>,
 ) -> Result<Option<Oid>, Error> {
     if staged_paths.is_empty() {
         return Ok(None);
@@ -254,21 +223,19 @@ fn staged_snapshot(
 fn publish_entry(
     repo: &Repository,
     operation: DiscardOperation,
-    before_workdir: Oid,
-    after_workdir: Oid,
-    before_index: Option<Oid>,
-    after_index: Option<Oid>,
+    before: &Snapshot,
+    after: &Snapshot,
     unsaved_paths: Vec<String>,
     environment: GitEnvironmentPolicy,
 ) -> Result<DiscardCaptureOutcome, Error> {
     let mut builder = repo.treebuilder(None).map_err(git_error)?;
     let tree_mode = i32::from(FileMode::Tree);
-    builder.insert(BEFORE, before_workdir, tree_mode).map_err(git_error)?;
-    builder.insert(AFTER, after_workdir, tree_mode).map_err(git_error)?;
-    if let Some(oid) = before_index {
+    builder.insert(BEFORE, before.workdir, tree_mode).map_err(git_error)?;
+    builder.insert(AFTER, after.workdir, tree_mode).map_err(git_error)?;
+    if let Some(oid) = before.index {
         builder.insert(INDEX_BEFORE, oid, tree_mode).map_err(git_error)?;
     }
-    if let Some(oid) = after_index {
+    if let Some(oid) = after.index {
         builder.insert(INDEX_AFTER, oid, tree_mode).map_err(git_error)?;
     }
     let tree_oid = builder.write().map_err(git_error)?;
@@ -328,15 +295,19 @@ fn optional_subtree<'repo>(
     }
 }
 
-// see NGG-4365: a discard entry is a parentless commit whose own id names
-// its ref, so a crafted ref pointing at an unrelated commit is caught here
-// rather than trusted from the ref name alone.
+fn entry_id(reference: &Reference<'_>) -> Result<String, Error> {
+    let name = reference.name().map_err(git_error)?;
+    match name.strip_prefix(DISCARD_REF_PREFIX) {
+        Some(id) => Ok(id.to_owned()),
+        None => Err(corrupt(name, MALFORMED_METADATA)),
+    }
+}
+
 fn read_entry<'repo>(
     repo: &'repo Repository,
     reference: &Reference<'repo>,
 ) -> Result<DiscardEntry<'repo>, Error> {
-    let name = reference.name().map_err(git_error)?;
-    let claimed_id = name.strip_prefix(DISCARD_REF_PREFIX).unwrap_or(name).to_owned();
+    let claimed_id = entry_id(reference)?;
     let commit = reference.peel_to_commit().map_err(|error| corrupt_git(&claimed_id, error))?;
     if commit.id().to_string() != claimed_id || commit.parent_count() != 0 {
         return Err(corrupt(&claimed_id, MALFORMED_METADATA));
@@ -371,18 +342,28 @@ fn read_entry_with_stats<'repo>(
     Ok((entry, paths, bytes))
 }
 
-fn tree_blob_paths(tree: &Tree<'_>) -> Result<Vec<(String, Oid)>, Error> {
+fn tree_blobs(tree: &Tree<'_>) -> Result<Vec<(Vec<u8>, Oid)>, Error> {
     let mut entries = Vec::new();
     tree.walk(git2::TreeWalkMode::PreOrder, |root, entry| {
         if entry.kind() == Some(git2::ObjectType::Blob) {
             let mut path = root.as_bytes().to_vec();
             path.extend_from_slice(entry.name_bytes());
-            entries.push((crate::path_identity::encode(&path), entry.id()));
+            entries.push((path, entry.id()));
         }
         0
     })
     .map_err(git_error)?;
     Ok(entries)
+}
+
+fn blob_paths<'tree, 'repo: 'tree>(
+    trees: impl Iterator<Item = &'tree Tree<'repo>>,
+) -> Result<Vec<Vec<u8>>, Error> {
+    let mut paths = BTreeSet::new();
+    for tree in trees {
+        paths.extend(tree_blobs(tree)?.into_iter().map(|(path, _)| path));
+    }
+    Ok(paths.into_iter().collect())
 }
 
 fn entry_paths_and_bytes(
@@ -398,10 +379,9 @@ fn entry_paths_and_bytes(
         entry.after_index.as_ref(),
     ];
     for tree in trees.into_iter().flatten() {
-        for (path, oid) in tree_blob_paths(tree)? {
-            let (size, _) = scratch_header(repo, oid)?;
-            bytes = bytes.saturating_add(size);
-            paths.insert(path);
+        for (path, oid) in tree_blobs(tree)? {
+            bytes = bytes.saturating_add(blob_size(repo, oid)?);
+            paths.insert(crate::path_identity::encode(&path));
         }
     }
     Ok((paths.into_iter().collect(), bytes))
@@ -441,10 +421,6 @@ fn ensure_same_worktree(repo: &Repository, entry: &DiscardEntry<'_>) -> Result<(
     }
 }
 
-// see NGG-4365 (D6): a pure read, scoped to the calling worktree; it never
-// deletes, ages out or writes anything, so listing can never race with a
-// save. The byte budget is repository-wide, so it counts every readable
-// entry regardless of which worktree created it.
 pub fn list_discards(repo_path: &str) -> Result<DiscardListing, Error> {
     let repo = open_repository(repo_path)?;
     let identity = worktree_identity(&repo);
@@ -466,8 +442,7 @@ pub fn list_discards(repo_path: &str) -> Result<DiscardListing, Error> {
                 }
             }
             Err(_) => {
-                let name = reference.name().map_err(git_error)?;
-                unreadable.push(name.strip_prefix(DISCARD_REF_PREFIX).unwrap_or(name).to_owned());
+                unreadable.push(entry_id(&reference)?);
             }
         }
     }
@@ -493,8 +468,6 @@ pub fn delete_discard(
     crate::ref_transaction::delete_reference(&repo, &reference, environment)
 }
 
-// see NGG-4365: finalizing a history purge must remove every saved discard,
-// readable or not, once the purge's own safety check already passed.
 pub(crate) fn delete_all_discards(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
@@ -507,8 +480,6 @@ pub(crate) fn delete_all_discards(
     Ok(removed)
 }
 
-// see NGG-4365 (item 8): never blocks the action it runs after and never
-// fails it; a leftover entry just waits for the next save to try again.
 fn cleanup_expired(repo: &Repository, environment: GitEnvironmentPolicy) -> Option<String> {
     match cleanup_expired_inner(repo, environment) {
         Ok(()) => None,
@@ -537,8 +508,6 @@ fn cleanup_expired_inner(
     Ok(())
 }
 
-// splits ledger handles into expired and kept, oldest first by time then by
-// size budget; the survivors are never needed by any caller.
 fn expired_entries<T>(mut entries: Vec<(T, i64, u64)>, now: i64) -> Vec<T> {
     entries.sort_by_key(|(_, created_at, _)| *created_at);
     let mut expired = Vec::new();
@@ -601,34 +570,14 @@ fn checkout_paths(
     repo.checkout_index(Some(&mut scratch_index), Some(&mut checkout)).map_err(git_error)
 }
 
-// see NGG-4365: the whole restore is computed and checked before the first
-// write. The merge treats `after` as the common ancestor, the present
-// workdir content as "ours" and the saved `before` content as "theirs", so
-// an unrelated edit since the discard merges around cleanly and an
-// overlapping one surfaces as a conflict instead of being overwritten.
 pub fn restore_discard(repo_path: &str, id: &str) -> Result<DiscardRestoreOutcome, Error> {
     let repo = open_repository(repo_path)?;
     let reference = find_entry_ref(&repo, id)?;
     let entry = read_entry(&repo, &reference)?;
     ensure_same_worktree(&repo, &entry)?;
 
-    let mut workdir_paths: BTreeSet<Vec<u8>> = BTreeSet::new();
-    workdir_paths.extend(
-        tree_blob_paths(&entry.before_workdir)?.into_iter().map(|(path, _)| path.into_bytes()),
-    );
-    workdir_paths.extend(
-        tree_blob_paths(&entry.after_workdir)?.into_iter().map(|(path, _)| path.into_bytes()),
-    );
-    let workdir_paths: Vec<Vec<u8>> = workdir_paths.into_iter().collect();
-
-    let mut staged_paths: BTreeSet<Vec<u8>> = BTreeSet::new();
-    if let Some(tree) = &entry.before_index {
-        staged_paths.extend(tree_blob_paths(tree)?.into_iter().map(|(path, _)| path.into_bytes()));
-    }
-    if let Some(tree) = &entry.after_index {
-        staged_paths.extend(tree_blob_paths(tree)?.into_iter().map(|(path, _)| path.into_bytes()));
-    }
-    let staged_paths: Vec<Vec<u8>> = staged_paths.into_iter().collect();
+    let workdir_paths = blob_paths([&entry.before_workdir, &entry.after_workdir].into_iter())?;
+    let staged_paths = blob_paths([&entry.before_index, &entry.after_index].into_iter().flatten())?;
 
     for raw in workdir_paths.iter().chain(staged_paths.iter()) {
         validated_index_entry_path(&repo, &crate::path_identity::encode(raw))?;
@@ -664,9 +613,6 @@ pub fn restore_discard(repo_path: &str, id: &str) -> Result<DiscardRestoreOutcom
         }
     }
 
-    // the present state is re-checked once more, immediately before the
-    // only write this restore performs, to close the gap between the
-    // snapshot above and this moment.
     let (recheck_oid, _) = workdir_snapshot_tree(repo_path, &write_paths)?;
     let recheck_tree = repo.find_tree(recheck_oid).map_err(git_error)?;
     let mut raced = BTreeSet::new();

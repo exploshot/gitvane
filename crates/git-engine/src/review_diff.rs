@@ -143,6 +143,7 @@ impl ReviewDiffFileEvidence {
                 hunks,
                 context: None,
                 context_unavailable_reason: None,
+                content_unchanged: false,
             },
             eof_markers,
         })
@@ -202,7 +203,7 @@ pub fn checked_review_file_diff(
         });
     }
     let mut projected_files = [projected];
-    crate::diff::augment_lfs_metadata(&repository, &mut projected_files)?;
+    crate::diff::augment_lfs_status(&repository, &mut projected_files, checkpoint)?;
     let [projected] = projected_files;
     checkpoint()?;
     Ok(Some(projected))

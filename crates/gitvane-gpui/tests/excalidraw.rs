@@ -117,6 +117,7 @@ fn moved(from: &str, to: &str, oid: &str) -> DiffFile {
         new_blob: Some(blob),
         encoding: None,
         hunks: Vec::new(),
+        content_unchanged: false,
     }
 }
 

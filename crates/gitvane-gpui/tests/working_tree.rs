@@ -123,6 +123,7 @@ fn hunk_selection_resolves_only_for_actionable_hunks() {
             new_blob: None,
             encoding: None,
             hunks: vec![hunk(Some(selection)), hunk(None)],
+            content_unchanged: false,
         }]),
     );
     let resolved = model.hunk_selection(0, 0).expect("selection");

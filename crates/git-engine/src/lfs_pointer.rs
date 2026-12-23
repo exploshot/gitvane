@@ -76,7 +76,7 @@ pub(crate) fn committed_pointer(odb: &Odb<'_>, oid: Oid) -> Result<Option<LfsPoi
 
 pub(crate) enum PointerContent {
     NotAPointer,
-    Found { bytes: Vec<u8>, size: u64 },
+    Found { bytes: Vec<u8> },
     NotOnComputer { size: u64 },
     Damaged { size: u64 },
     TooLarge { size: u64 },
@@ -112,29 +112,24 @@ pub(crate) fn resolve_pointer_content(
     {
         return Ok(PointerContent::Damaged { size: pointer.size });
     }
-    Ok(PointerContent::Found { bytes, size: pointer.size })
-}
-
-pub(crate) enum LfsObjectProbe {
-    Missing,
-    Damaged,
-    Present,
+    Ok(PointerContent::Found { bytes })
 }
 
 pub(crate) fn probe_lfs_object(
     repo: &Repository,
     pointer: &LfsPointer,
-) -> Result<LfsObjectProbe, Error> {
+) -> Result<shared_types::LfsBlobStatus, Error> {
     let path = lfs_object_path(repo, &pointer.oid)?;
+    let size = pointer.size;
     match locate_lfs_object(&path)? {
-        LocatedObject::Missing => Ok(LfsObjectProbe::Missing),
-        LocatedObject::NotRegular => Ok(LfsObjectProbe::Damaged),
+        LocatedObject::Missing => Ok(shared_types::LfsBlobStatus::NotDownloaded { size }),
+        LocatedObject::NotRegular => Ok(shared_types::LfsBlobStatus::Damaged { size }),
         LocatedObject::Found(file) => {
             let metadata = file.metadata().map_err(|error| lfs_object_error(&path, error))?;
-            if metadata.len() == pointer.size {
-                Ok(LfsObjectProbe::Present)
+            if metadata.len() == size {
+                Ok(shared_types::LfsBlobStatus::Found { size })
             } else {
-                Ok(LfsObjectProbe::Damaged)
+                Ok(shared_types::LfsBlobStatus::Damaged { size })
             }
         }
     }
@@ -158,6 +153,10 @@ fn locate_lfs_object(path: &Path) -> Result<LocatedObject, Error> {
         return Ok(LocatedObject::NotRegular);
     }
     let file = open_lfs_object(path).map_err(|error| lfs_object_error(path, error))?;
+    let opened_metadata = file.metadata().map_err(|error| lfs_object_error(path, error))?;
+    if !opened_metadata.is_file() {
+        return Ok(LocatedObject::NotRegular);
+    }
     Ok(LocatedObject::Found(file))
 }
 
@@ -195,7 +194,10 @@ fn lfs_object_error(path: &Path, error: std::io::Error) -> Error {
 #[cfg(unix)]
 fn open_lfs_object(path: &Path) -> std::io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
 }
 
 #[cfg(not(unix))]

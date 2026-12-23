@@ -10,6 +10,7 @@ const DEV_NULL: &str = "/dev/null";
 const OLD_PREFIX: &str = "a/";
 const NEW_PREFIX: &str = "b/";
 const BINARY_NOTICE: &str = "Binary files differ\n";
+const CONTENT_UNCHANGED_NOTICE: &str = "Content unchanged\n";
 const STAT_BAR_LIMIT: usize = 70;
 const SCORE_WIDTH: usize = 3;
 const UNKNOWN_PATH: &str = "(unknown)";
@@ -61,13 +62,17 @@ fn lfs_blob_status(blob: &Option<DiffBlob>) -> Option<&LfsBlobStatus> {
     blob.as_ref()?.lfs.as_ref()
 }
 
-fn lfs_notice_line(file: &DiffFile) -> Option<String> {
-    let status = lfs_blob_status(&file.new_blob).or_else(|| lfs_blob_status(&file.old_blob))?;
-    let (size, state) = match status {
+fn lfs_size_and_state(status: &LfsBlobStatus) -> (u64, &'static str) {
+    match status {
         LfsBlobStatus::Found { size } => (*size, LFS_ON_COMPUTER),
         LfsBlobStatus::NotDownloaded { size } => (*size, LFS_NOT_DOWNLOADED),
         LfsBlobStatus::Damaged { size } => (*size, LFS_DAMAGED),
-    };
+    }
+}
+
+fn lfs_notice_line(file: &DiffFile) -> Option<String> {
+    let status = lfs_blob_status(&file.new_blob).or_else(|| lfs_blob_status(&file.old_blob))?;
+    let (size, state) = lfs_size_and_state(status);
     Some(format!("Git LFS file, {}, {state}\n", lfs_size(size)))
 }
 
@@ -80,6 +85,10 @@ fn render_file(file: &DiffFile, lfs_notice: bool) -> String {
         && let Some(notice) = lfs_notice_line(file)
     {
         output.push_str(&notice);
+        return output;
+    }
+    if file.content_unchanged {
+        output.push_str(CONTENT_UNCHANGED_NOTICE);
         return output;
     }
     if file.binary {

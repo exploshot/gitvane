@@ -486,17 +486,7 @@ fn stat_for_delta(
         None => None,
     };
     if let Some(pointer) = pointer {
-        let status = match crate::lfs_pointer::probe_lfs_object(repo, &pointer)? {
-            crate::lfs_pointer::LfsObjectProbe::Present => {
-                shared_types::LfsBlobStatus::Found { size: pointer.size }
-            }
-            crate::lfs_pointer::LfsObjectProbe::Missing => {
-                shared_types::LfsBlobStatus::NotDownloaded { size: pointer.size }
-            }
-            crate::lfs_pointer::LfsObjectProbe::Damaged => {
-                shared_types::LfsBlobStatus::Damaged { size: pointer.size }
-            }
-        };
+        let status = crate::lfs_pointer::probe_lfs_object(repo, &pointer)?;
         return Ok(DiffFileStats::Lfs { path, status });
     }
     let old_bytes = file_bytes(repo, odb, delta.old_file(), false, options.core_symlinks)?;

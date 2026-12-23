@@ -4,7 +4,7 @@ use sha2::Digest;
 
 use super::{LFS_POINTER_MAX_BYTES, PointerContent, parse_lfs_pointer, resolve_pointer_content};
 
-const VALID_OID: &str = "a3f1b2c4d5e6f70819283746556677889900aabbccddeeff001122334455667";
+const VALID_OID: &str = "a3e12079def554725c134130d7895d953d65d1781888af7fc3ea3f45b4b2cf47";
 
 fn pointer_text(oid: &str, size: u64) -> String {
     format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {size}\n")
@@ -12,6 +12,11 @@ fn pointer_text(oid: &str, size: u64) -> String {
 
 fn hash_hex(content: &[u8]) -> String {
     format!("{:x}", sha2::Sha256::digest(content))
+}
+
+#[test]
+fn valid_oid_fixture_is_a_real_sha256_length() {
+    assert_eq!(VALID_OID.len(), 64);
 }
 
 #[test]
@@ -44,9 +49,8 @@ fn found_object_is_read_and_verified() {
     fs::write(&object_path, &content).unwrap();
     let pointer = pointer_text(&oid, content.len() as u64);
     match resolve_pointer_content(&repo, pointer.as_bytes(), 1024).unwrap() {
-        PointerContent::Found { bytes, size } => {
+        PointerContent::Found { bytes } => {
             assert_eq!(bytes, content);
-            assert_eq!(size, content.len() as u64);
         }
         _ => panic!("expected Found"),
     }

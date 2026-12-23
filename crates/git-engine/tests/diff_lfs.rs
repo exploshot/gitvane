@@ -55,7 +55,12 @@ fn working_tree_side_matching_the_real_lfs_object_is_unchanged() {
     fixture.write_working_tree(&real_content);
 
     let files = get_diff(fixture.path(), &DiffTarget::WorkdirToIndex).unwrap();
-    assert!(files.is_empty(), "an unchanged LFS working file must not show as changed");
+    assert_eq!(files.len(), 1, "the stat-dirty LFS file must still appear in the file list");
+    assert!(
+        files[0].content_unchanged,
+        "an unchanged LFS working file must be marked content-unchanged, not shown as changed"
+    );
+    assert!(files[0].hunks.is_empty());
 }
 
 #[test]

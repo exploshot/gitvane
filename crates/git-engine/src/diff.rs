@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -335,9 +335,9 @@ fn selectable_diff(
         } else if snapshot != crate::staging::snapshot(repo)? {
             return Err(crate::staging::selection_error());
         }
-        augment_lfs_metadata(repo, &mut files)?;
+        augment_lfs_metadata(repo, &mut files, checkpoint)?;
         if !staged {
-            drop_unchanged_lfs_files(repo, &mut files)?;
+            mark_unchanged_lfs_files(repo, &diff, &mut files, checkpoint)?;
         }
         Ok(files)
     })
@@ -508,7 +508,7 @@ fn tree_diff_files(
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
-        augment_lfs_metadata(repo, &mut files)?;
+        augment_lfs_metadata(repo, &mut files, checkpoint)?;
         Ok(files)
     })
 }
@@ -564,8 +564,8 @@ fn workdir_diff_files(
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
-        augment_lfs_metadata(repo, &mut files)?;
-        drop_unchanged_lfs_files(repo, &mut files)?;
+        augment_lfs_metadata(repo, &mut files, checkpoint)?;
+        mark_unchanged_lfs_files(repo, &diff, &mut files, checkpoint)?;
         Ok(files)
     })
 }
@@ -699,8 +699,8 @@ pub fn get_worktree_wip_diff_with_progress(
         progress(first_pass_units + completed, total_units)?;
     }
     checkpoint()?;
-    augment_lfs_metadata(&repo, &mut retained)?;
-    drop_unchanged_lfs_files(&repo, &mut retained)?;
+    augment_lfs_metadata(&repo, &mut retained, checkpoint)?;
+    mark_unchanged_lfs_files(&repo, &diff, &mut retained, checkpoint)?;
     Ok(retained)
 }
 
@@ -787,18 +787,16 @@ pub fn list_diff_files_filtered_with_progress(
             detail: "Diff file count exceeds progress range".to_owned(),
         })?;
         progress(0, total)?;
-        let mut summaries = Vec::new();
+        let mut summaries = Vec::with_capacity(diff.deltas().len());
         for (index, delta) in diff.deltas().enumerate() {
             checkpoint()?;
-            if !unchanged_lfs_summary(repo, target, &delta)? {
-                summaries.push(DiffFileSummary {
-                    old_path: delta.old_file().path_bytes().map(crate::path_identity::encode),
-                    new_path: delta.new_file().path_bytes().map(crate::path_identity::encode),
-                    status: file_status(delta.status()),
-                    similarity: similarity_score(&delta)?,
-                    identity: summary_identity(repo, target, &delta)?,
-                });
-            }
+            summaries.push(DiffFileSummary {
+                old_path: delta.old_file().path_bytes().map(crate::path_identity::encode),
+                new_path: delta.new_file().path_bytes().map(crate::path_identity::encode),
+                status: file_status(delta.status()),
+                similarity: similarity_score(&delta)?,
+                identity: summary_identity(repo, target, &delta)?,
+            });
             progress(
                 u32::try_from(index + 1).map_err(|_| Error::Diff {
                     detail: "Diff file count exceeds progress range".to_owned(),
@@ -808,34 +806,6 @@ pub fn list_diff_files_filtered_with_progress(
         }
         Ok(summaries)
     })
-}
-
-fn unchanged_lfs_summary(
-    repo: &Repository,
-    target: &DiffTarget,
-    delta: &DiffDelta<'_>,
-) -> Result<bool, Error> {
-    if !matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. })
-        || delta.status() != Delta::Modified
-    {
-        return Ok(false);
-    }
-    let Some(path) = delta.new_file().path_bytes().map(crate::path_identity::encode) else {
-        return Ok(false);
-    };
-    let odb = repo.odb().map_err(|error| git_err("lfs_summary_odb", error))?;
-    let Some(pointer) = crate::lfs_pointer::committed_pointer(&odb, delta.old_file().id())? else {
-        return Ok(false);
-    };
-    Ok(matches!(
-        crate::working_file::working_file_matches_lfs_pointer(
-            repo,
-            &path,
-            pointer.size,
-            &pointer.oid
-        )?,
-        crate::working_file::WorkingFileAgainstPointer::Matches
-    ))
 }
 
 fn similarity_score(delta: &DiffDelta<'_>) -> Result<Option<u8>, Error> {
@@ -1159,9 +1129,9 @@ fn get_diff_path_validated(
         }
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, target, None, selected, None)?;
-        augment_lfs_metadata(repo, &mut files)?;
+        augment_lfs_metadata(repo, &mut files, checkpoint)?;
         if matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. }) {
-            drop_unchanged_lfs_files(repo, &mut files)?;
+            mark_unchanged_lfs_files(repo, &diff, &mut files, checkpoint)?;
         }
         Ok(files)
     })
@@ -1490,26 +1460,52 @@ fn attach_working_blobs(
     Ok(())
 }
 
-pub(crate) fn augment_lfs_metadata(repo: &Repository, files: &mut [DiffFile]) -> Result<(), Error> {
-    let root = crate::working_file::working_root(repo).ok();
+pub(crate) fn augment_lfs_status(
+    repo: &Repository,
+    files: &mut [DiffFile],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
     for file in files.iter_mut() {
+        checkpoint()?;
         let mut tracked = false;
         for blob in [&mut file.old_blob, &mut file.new_blob].into_iter().flatten() {
             blob.lfs = lfs_blob_status(repo, blob)?;
             tracked |= blob.lfs.is_some();
         }
-        if !tracked {
-            continue;
-        }
-        file.binary = true;
-        if let Some(root) = root.as_deref() {
-            rewrite_lfs_text_hunks_for(repo, root, file)?;
+        if tracked {
+            file.binary = true;
         }
     }
     Ok(())
 }
 
+const MAX_LFS_TEXT_REWRITES_PER_DIFF: usize = 50;
+
+pub(crate) fn augment_lfs_metadata(
+    repo: &Repository,
+    files: &mut [DiffFile],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    augment_lfs_status(repo, files, checkpoint)?;
+    let root = crate::working_file::working_root_or_none(repo)?;
+    let Some(root) = root.as_deref() else { return Ok(()) };
+    let mut rewritten = 0;
+    for file in files.iter_mut() {
+        checkpoint()?;
+        if rewritten >= MAX_LFS_TEXT_REWRITES_PER_DIFF {
+            break;
+        }
+        if lfs_text_eligible(file) {
+            rewritten += 1;
+        }
+        rewrite_lfs_text_hunks_for(repo, root, file, checkpoint)?;
+    }
+    Ok(())
+}
+
 const LFS_TEXT_PATCH_MAX_BYTES: usize = 4 * 1024 * 1024;
+const LFS_REWRITTEN_CONTEXT_REASON: &str =
+    "Unchanged context is unavailable for rewritten Git LFS content.";
 
 fn lfs_text_eligible(file: &DiffFile) -> bool {
     let tracked =
@@ -1523,7 +1519,7 @@ fn lfs_text_eligible(file: &DiffFile) -> bool {
     let bytes = path.as_bytes();
     !crate::image_blob::is_image_path(bytes)
         && !crate::image_blob::is_drawing_path(bytes)
-        && !crate::uasset::is_uasset_path(path)
+        && !crate::uasset::is_uasset_path(bytes)
 }
 
 fn lfs_text_content(
@@ -1533,18 +1529,18 @@ fn lfs_text_content(
     path: &str,
 ) -> Result<Option<Vec<u8>>, Error> {
     if blob.working.is_some() {
-        return Ok(
-            match crate::working_file::inspect_working_blob_at(
-                root,
-                path,
-                LFS_TEXT_PATCH_MAX_BYTES,
-            )? {
-                crate::working_file::WorkingImageInspection::Ready(inspection) => {
-                    Some(inspection.bytes)
-                }
-                _ => None,
-            },
-        );
+        return match crate::working_file::inspect_working_blob_at(
+            root,
+            path,
+            LFS_TEXT_PATCH_MAX_BYTES,
+        ) {
+            Ok(crate::working_file::WorkingImageInspection::Ready(inspection)) => {
+                Ok(Some(inspection.bytes))
+            }
+            Ok(_) => Ok(None),
+            Err(Error::WorkingFileStale { .. }) => Ok(None),
+            Err(error) => Err(error),
+        };
     }
     if !matches!(blob.lfs, Some(shared_types::LfsBlobStatus::Found { .. })) {
         return Ok(None);
@@ -1566,6 +1562,7 @@ fn rewrite_lfs_text_hunks_for(
     repo: &Repository,
     root: &Path,
     file: &mut DiffFile,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     if !lfs_text_eligible(file) {
         return Ok(());
@@ -1584,13 +1581,14 @@ fn rewrite_lfs_text_hunks_for(
         },
         _ => Vec::new(),
     };
-    apply_lfs_text_patch(file, &old_bytes, &new_bytes)
+    apply_lfs_text_patch(file, &old_bytes, &new_bytes, checkpoint)
 }
 
 fn apply_lfs_text_patch(
     file: &mut DiffFile,
     old_bytes: &[u8],
     new_bytes: &[u8],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     let old_path = file.old_path.as_deref().map(Path::new);
     let new_path = file.new_path.as_deref().map(Path::new);
@@ -1604,10 +1602,12 @@ fn apply_lfs_text_patch(
     }
     let mut hunks = Vec::with_capacity(patch.num_hunks());
     for hunk_index in 0..patch.num_hunks() {
+        checkpoint()?;
         let (hunk, line_count) =
             patch.hunk(hunk_index).map_err(|error| git_err("lfs_text_hunk", error))?;
         let mut lines = Vec::with_capacity(line_count);
         for line_index in 0..line_count {
+            checkpoint()?;
             let line = patch
                 .line_in_hunk(hunk_index, line_index)
                 .map_err(|error| git_err("lfs_text_line", error))?;
@@ -1633,6 +1633,8 @@ fn apply_lfs_text_patch(
     }
     file.hunks = hunks;
     file.binary = false;
+    file.context = None;
+    file.context_unavailable_reason = Some(LFS_REWRITTEN_CONTEXT_REASON.to_owned());
     Ok(())
 }
 
@@ -1654,32 +1656,47 @@ fn lfs_blob_status(
     blob: &DiffBlob,
 ) -> Result<Option<shared_types::LfsBlobStatus>, Error> {
     let Some(pointer) = committed_lfs_pointer(repo, blob)? else { return Ok(None) };
-    Ok(Some(match crate::lfs_pointer::probe_lfs_object(repo, &pointer)? {
-        crate::lfs_pointer::LfsObjectProbe::Present => {
-            shared_types::LfsBlobStatus::Found { size: pointer.size }
-        }
-        crate::lfs_pointer::LfsObjectProbe::Missing => {
-            shared_types::LfsBlobStatus::NotDownloaded { size: pointer.size }
-        }
-        crate::lfs_pointer::LfsObjectProbe::Damaged => {
-            shared_types::LfsBlobStatus::Damaged { size: pointer.size }
-        }
-    }))
+    crate::lfs_pointer::probe_lfs_object(repo, &pointer).map(Some)
 }
 
-fn drop_unchanged_lfs_files(repo: &Repository, files: &mut Vec<DiffFile>) -> Result<(), Error> {
-    let mut index = 0;
-    while index < files.len() {
-        if unchanged_lfs_file(repo, &files[index])? {
-            files.remove(index);
-        } else {
-            index += 1;
+fn delta_modes_by_path(diff: &Diff<'_>) -> HashMap<Vec<u8>, (FileMode, FileMode)> {
+    let mut modes = HashMap::new();
+    for delta in diff.deltas() {
+        let path = delta.new_file().path_bytes().or_else(|| delta.old_file().path_bytes());
+        if let Some(path) = path {
+            modes.insert(path.to_vec(), (delta.old_file().mode(), delta.new_file().mode()));
+        }
+    }
+    modes
+}
+
+fn mark_unchanged_lfs_files(
+    repo: &Repository,
+    diff: &Diff<'_>,
+    files: &mut [DiffFile],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let modes = delta_modes_by_path(diff);
+    for file in files.iter_mut() {
+        checkpoint()?;
+        let mode_changed =
+            match file.new_path.as_deref().and_then(|path| modes.get(path.as_bytes())) {
+                Some((old_mode, new_mode)) => old_mode != new_mode,
+                None => false,
+            };
+        if !mode_changed && unchanged_lfs_file(repo, file, checkpoint)? {
+            file.content_unchanged = true;
+            file.hunks.clear();
         }
     }
     Ok(())
 }
 
-fn unchanged_lfs_file(repo: &Repository, file: &DiffFile) -> Result<bool, Error> {
+fn unchanged_lfs_file(
+    repo: &Repository,
+    file: &DiffFile,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<bool, Error> {
     if file.status != DiffFileStatus::Modified {
         return Ok(false);
     }
@@ -1692,11 +1709,10 @@ fn unchanged_lfs_file(repo: &Repository, file: &DiffFile) -> Result<bool, Error>
         path,
         pointer.size,
         &pointer.oid,
+        checkpoint,
     )? {
         crate::working_file::WorkingFileAgainstPointer::Matches => Ok(true),
-        crate::working_file::WorkingFileAgainstPointer::Absent
-        | crate::working_file::WorkingFileAgainstPointer::SizeMismatch
-        | crate::working_file::WorkingFileAgainstPointer::ContentMismatch => Ok(false),
+        crate::working_file::WorkingFileAgainstPointer::Different => Ok(false),
     }
 }
 
@@ -1748,6 +1764,7 @@ impl DiffAccumulator {
             hunks: Vec::new(),
             context: None,
             context_unavailable_reason: None,
+            content_unchanged: false,
         });
     }
 

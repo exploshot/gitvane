@@ -704,16 +704,7 @@ fn side_is_lfs_pointer(repo: &Repository, file: &DiffFile<'_>) -> Result<bool, E
         return Ok(false);
     }
     let odb = repo.odb().map_err(|error| git_err("lfs_partial_odb", error))?;
-    let header = match odb.read_header(file.id()) {
-        Ok(header) => header,
-        Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(false),
-        Err(error) => return Err(git_err("lfs_partial_header", error)),
-    };
-    if header.0 > crate::lfs_pointer::LFS_POINTER_MAX_BYTES {
-        return Ok(false);
-    }
-    let blob = repo.find_blob(file.id()).map_err(|error| git_err("lfs_partial_blob", error))?;
-    Ok(crate::lfs_pointer::is_lfs_pointer(blob.content()))
+    Ok(crate::lfs_pointer::committed_pointer(&odb, file.id())?.is_some())
 }
 
 fn apply_selection(

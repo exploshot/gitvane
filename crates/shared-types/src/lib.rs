@@ -678,6 +678,8 @@ pub struct DiffFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<DiffEncoding>,
     pub hunks: Vec<DiffHunk>,
+    #[serde(default)]
+    pub content_unchanged: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

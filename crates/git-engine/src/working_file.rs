@@ -43,6 +43,15 @@ pub(crate) fn working_root(repo: &Repository) -> Result<PathBuf, Error> {
     workdir(repo)
 }
 
+pub(crate) fn working_root_or_none(repo: &Repository) -> Result<Option<PathBuf>, Error> {
+    match repo.workdir() {
+        None => Ok(None),
+        Some(root) => root.canonicalize().map(Some).map_err(|error| Error::Validation {
+            reason: format!("repository root cannot be canonicalized: {error}"),
+        }),
+    }
+}
+
 pub(crate) fn inspect_working_blob_at(
     root: &Path,
     path: &str,
@@ -68,9 +77,7 @@ pub(crate) fn inspect_working_image(
 
 pub(crate) enum WorkingFileAgainstPointer {
     Matches,
-    Absent,
-    SizeMismatch,
-    ContentMismatch,
+    Different,
 }
 
 pub(crate) fn working_file_matches_lfs_pointer(
@@ -78,10 +85,11 @@ pub(crate) fn working_file_matches_lfs_pointer(
     path: &str,
     size: u64,
     sha256_hex: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<WorkingFileAgainstPointer, Error> {
     let relative = editable_path(path)?;
     let root = workdir(repo)?;
-    platform::hash_against(&root, &relative, path, size, sha256_hex)
+    platform::hash_against(&root, &relative, path, size, sha256_hex, checkpoint)
 }
 
 pub(crate) fn snapshot_working_blob(
@@ -583,19 +591,21 @@ mod platform {
         path: &str,
         size: u64,
         sha256_hex: &str,
+        checkpoint: &dyn Fn() -> Result<(), Error>,
     ) -> Result<WorkingFileAgainstPointer, Error> {
         let found = match locate(root, relative, path)? {
             Located::Found(found) => found,
-            Located::Unavailable(_) => return Ok(WorkingFileAgainstPointer::Absent),
+            Located::Unavailable(_) => return Ok(WorkingFileAgainstPointer::Different),
         };
         let metadata = found.file.metadata().map_err(|error| io(READ_OPERATION, path, error))?;
         if metadata.len() != size {
-            return Ok(WorkingFileAgainstPointer::SizeMismatch);
+            return Ok(WorkingFileAgainstPointer::Different);
         }
         let mut file = found.file;
         let mut hasher = Sha256::new();
         let mut buffer = [0_u8; HASH_CHUNK_BYTES];
         loop {
+            checkpoint()?;
             let read = file.read(&mut buffer).map_err(|error| io(READ_OPERATION, path, error))?;
             if read == 0 {
                 break;
@@ -605,7 +615,7 @@ mod platform {
         if format!("{:x}", hasher.finalize()) == sha256_hex {
             Ok(WorkingFileAgainstPointer::Matches)
         } else {
-            Ok(WorkingFileAgainstPointer::ContentMismatch)
+            Ok(WorkingFileAgainstPointer::Different)
         }
     }
 
@@ -815,6 +825,7 @@ mod platform {
         path: &str,
         _size: u64,
         _sha256_hex: &str,
+        _checkpoint: &dyn Fn() -> Result<(), Error>,
     ) -> Result<WorkingFileAgainstPointer, Error> {
         Err(unsupported(path, UNSUPPORTED_PLATFORM_REASON))
     }

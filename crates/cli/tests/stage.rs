@@ -436,6 +436,7 @@ fn hunk_snapshot(selection_id: &str, header: &str, addition: &str) -> DiffFile {
                 },
             ],
         }],
+        content_unchanged: false,
     }
 }
 

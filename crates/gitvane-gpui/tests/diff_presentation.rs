@@ -50,6 +50,7 @@ fn file(path: &str, hunks: Vec<DiffHunk>) -> DiffFile {
         new_blob: None,
         encoding: None,
         hunks,
+        content_unchanged: false,
     }
 }
 

@@ -1186,10 +1186,7 @@ impl RepositoryView {
         let handler = self.pull_requests_handler(cx);
         repository_pull_requests_panel(
             &RepositoryPullRequestsView {
-                default_branch: match &self.state {
-                    RepositoryState::Ready(data) => data.default_branch.as_deref(),
-                    _ => None,
-                },
+                default_branch: self.graph.default_branch.as_deref(),
                 body: model.body(),
                 syncing: model.syncing(),
                 selected: model.selected_row().map(|row| row.key.as_str()),

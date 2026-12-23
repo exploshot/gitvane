@@ -315,7 +315,6 @@ pub enum ReadOperation {
     },
     Branches {},
     BranchRefs {},
-    DefaultBranch {},
     IssuePrefixSources {},
     BranchRemoteContainment {},
     BranchesContaining {
@@ -484,7 +483,6 @@ pub struct RevealRead {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
-    DefaultBranch(Option<String>),
     OwnershipGaps(shared_types::repository_insights::OwnershipGaps),
     MessageInsights(MessageInsights),
     MessageInsightsSample(MessageInsightsSample),
@@ -667,7 +665,6 @@ impl ReadOperation {
             Self::CommitGraph { .. } => "get_commit_graph",
             Self::Branches { .. } => "list_branches",
             Self::BranchRefs { .. } => "list_branch_refs",
-            Self::DefaultBranch {} => "default_branch",
             Self::IssuePrefixSources { .. } => "issue_prefix_sources",
             Self::BranchRemoteContainment { .. } => "list_branch_remote_containment",
             Self::BranchesContaining { .. } => "list_branches_containing",
@@ -784,7 +781,7 @@ impl ReadOperation {
             | Self::SubmoduleRefs { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::InitialGraph,
             Self::Branches { .. } => GitOperationKind::BackgroundRead,
-            Self::BranchRefs { .. } | Self::DefaultBranch {} => GitOperationKind::Read,
+            Self::BranchRefs { .. } => GitOperationKind::Read,
             Self::IssuePrefixSources { .. } => GitOperationKind::Read,
             Self::BranchRemoteContainment { .. } => GitOperationKind::HeavyRead,
             Self::BranchesContaining { .. } => GitOperationKind::HeavyRead,
@@ -873,7 +870,6 @@ impl ReadResult {
         into_branch_integration_sessions => BranchIntegrationSessions: Vec<BranchIntegrationSession>,
         into_branch_integration_moved_commits => BranchIntegrationMovedCommits: Vec<String>,
         into_branch_integration_conflicts => BranchIntegrationConflicts: Vec<MergeConflict>,
-        into_default_branch => DefaultBranch: Option<String>,
         into_list_worktrees => Worktrees: Vec<Worktree>,
         into_history_search => HistorySearch: HistorySearchOutcome,
         into_get_worktree_state => WorktreeState: WorktreeState,
@@ -1051,7 +1047,6 @@ impl ReadResult {
                         | ReadOperation::BranchRefs { .. }
                         | ReadOperation::BranchesContaining { .. }
                 )
-                | (Self::DefaultBranch(_), ReadOperation::DefaultBranch {})
                 | (Self::IssuePrefixSources(_), ReadOperation::IssuePrefixSources {})
                 | (Self::BranchRemoteContainment(_), ReadOperation::BranchRemoteContainment { .. })
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
@@ -1210,7 +1205,6 @@ pub async fn execute_read_in_lane(
     let automatic_refresh = matches!(
         &operation,
         ReadOperation::Branches {}
-            | ReadOperation::DefaultBranch {}
             | ReadOperation::BranchRefs {}
             | ReadOperation::Status {}
             | ReadOperation::RefreshedStatus {}
@@ -2011,11 +2005,6 @@ fn dispatch_read(
             let snapshot =
                 git_engine::capture_commit_graph_refs_filtered(path, seed_filter.as_ref())?;
             Ok(ReadResult::CommitGraph(cache.load(&snapshot)?))
-        }
-        ReadOperation::DefaultBranch {} => {
-            git_engine::StackRepository::open(path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?
-                .default_branch()
-                .map(ReadResult::DefaultBranch)
         }
         ReadOperation::Branches {} => {
             Ok(ReadResult::Branches(git_engine::list_branches_with_checkpoint(path, checkpoint)?))

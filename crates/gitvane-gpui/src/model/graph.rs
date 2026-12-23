@@ -19,9 +19,8 @@ use crate::atoms::AvatarSource;
 use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_scheduler_shutdown, is_superseded};
 use crate::model::{
-    BranchCardView, BranchColor, DisplayRail, GraphHover, GraphRefView, LoadGate, PrimaryRef,
-    RefView, WorktreeReadout, WorktreeRowView, initials, near_end, pass_through, short_oid,
-    tracker_index,
+    BranchCardView, DisplayRail, GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView,
+    WorktreeReadout, WorktreeRowView, initials, near_end, pass_through, short_oid, tracker_index,
 };
 use crate::theme;
 
@@ -185,10 +184,13 @@ pub struct ViewReconcile {
     pub filter_dropped: bool,
 }
 
+type BranchColor = (bool, Rc<str>, usize);
+
 #[derive(Debug, Default)]
 pub struct GraphModel {
-    default_branch: Option<String>,
-    colors: RefCell<Option<Rc<[Option<BranchColor>]>>>,
+    pub default_branch: Option<String>,
+    colors: HashMap<String, BranchColor>,
+    labels: HashMap<String, BranchColor>,
     staged: Option<Staged>,
     match_count: RefCell<Option<MatchCount>>,
     row_cache: RefCell<HashMap<String, Rc<CommitRowView>>>,
@@ -258,43 +260,65 @@ fn classify(error: &Error, restarts: &mut u32, before: bool) -> PageEffect {
 }
 
 impl GraphModel {
-    pub fn set_default_branch(&mut self, branch: Option<String>) {
-        if self.default_branch != branch {
-            self.default_branch = branch;
-            self.colors.get_mut().take();
+    pub fn set_default_branch(&mut self, branch: String) {
+        self.drop_row_views();
+        for entry in self.refs.values_mut().flatten().filter(|entry| entry.color.is_some()) {
+            entry.color = Some(theme::branch_color_index(&entry.id, Some(&branch)));
+        }
+        self.default_branch = Some(branch);
+        self.recolor();
+    }
+
+    fn recolor(&mut self) {
+        let labels = self
+            .refs
+            .iter()
+            .filter_map(|(sha, refs)| {
+                refs.iter()
+                    .filter_map(|entry| {
+                        let index = entry.color?;
+                        Some((index != 0, theme::branch_name(&entry.id).into(), index))
+                    })
+                    .min()
+                    .map(|owner| (sha.clone(), owner))
+            })
+            .collect();
+        if self.labels == labels {
+            return;
+        }
+        self.labels = labels;
+        self.colors.clear();
+        for (sha, owner) in self.labels.clone() {
+            self.inherit(sha, owner);
         }
     }
 
-    fn branch_colors(&self) -> Rc<[Option<BranchColor>]> {
-        let mut cached = self.colors.borrow_mut();
-        if let Some(colors) = &*cached {
-            return Rc::clone(colors);
+    fn inherit(&mut self, mut sha: String, mut owner: BranchColor) {
+        loop {
+            if let Some(label) = self.labels.get(&sha).cloned() {
+                owner = label;
+            }
+            if self.colors.get(&sha).is_some_and(|other| *other <= owner) {
+                break;
+            }
+            self.colors.insert(sha.clone(), owner.clone());
+            let Some(parent) =
+                self.rows.index_of(&sha).and_then(|row| self.rows.nodes()[row].parents.first())
+            else {
+                break;
+            };
+            sha = parent.clone();
         }
-        let mut owners: Vec<Option<BranchColor>> = self
-            .rows
-            .nodes()
-            .iter()
-            .map(|node| {
-                self.refs
-                    .get(&node.sha)
-                    .into_iter()
-                    .flatten()
-                    .filter(|entry| entry.color.is_some())
-                    .map(|entry| BranchColor::new(&entry.id, self.default_branch.as_deref()))
-                    .min_by(|a, b| a.priority().cmp(&b.priority()))
-            })
-            .collect();
-        for (row, node) in self.rows.nodes().iter().enumerate() {
-            if let Some(owner) = owners[row].clone()
-                && let Some(parent) = node.parents.first().and_then(|sha| self.rows.index_of(sha))
-                && owners[parent].as_ref().is_none_or(|other| owner.priority() < other.priority())
+    }
+
+    fn color_page(&mut self, page: &GraphPage) {
+        for node in &page.nodes {
+            if let Some(owner) = self.colors.get(&node.sha).cloned()
+                && let Some(parent) = node.parents.first()
             {
-                owners[parent] = Some(owner);
+                self.inherit(parent.clone(), owner);
             }
         }
-        let colors: Rc<[Option<BranchColor>]> = owners.into();
-        *cached = Some(Rc::clone(&colors));
-        colors
     }
 
     pub fn lane_count(&self) -> usize {
@@ -366,17 +390,12 @@ impl GraphModel {
     ) -> ViewReconcile {
         self.drop_row_views();
         self.refs.clear();
-        self.colors.get_mut().take();
         let trackers = tracker_index(branches, uncounted);
         for branch in branches {
-            self.refs.entry(branch.target_sha.clone()).or_default().push({
-                let mut view = GraphRefView::of(branch, &trackers);
-                view.color = view.color.map(|_| {
-                    theme::branch_color_index(&branch.full_name, self.default_branch.as_deref())
-                });
-                view
-            });
+            let view = GraphRefView::of(branch, &trackers, self.default_branch.as_deref());
+            self.refs.entry(branch.target_sha.clone()).or_default().push(view);
         }
+        self.recolor();
         self.match_count.take();
         self.reconcile(branches)
     }
@@ -541,13 +560,13 @@ impl GraphModel {
         if !self.is_empty() || self.failed || page.nodes.is_empty() {
             return Ok(false);
         }
+        self.color_page(&page);
         let dates =
             page.nodes.iter().map(|node| commit_date(&node.author)).collect::<Result<Vec<_>>>()?;
         let mut rows = GraphRows::starting_at(0);
         rows.append(page, Self::node_limit())?;
         self.window_cache.get_mut().take();
         self.rows = rows;
-        self.colors.get_mut().take();
         self.dates = dates.into();
         self.match_count.take();
         self.previewing = true;
@@ -640,8 +659,8 @@ impl GraphModel {
         self.loading = false;
         self.window_cache.get_mut().take();
         let prepending = self.backward.take();
-        self.colors.get_mut().take();
         let appended = outcome.and_then(|page| {
+            self.color_page(&page);
             let dates = page
                 .nodes
                 .iter()
@@ -929,15 +948,15 @@ impl GraphModel {
     pub fn rows(&self, window: Range<usize>) -> Vec<GraphRow> {
         let slots = self.slots();
         let wip_rows: Rc<[usize]> = slots.iter().map(|slot| slot.ordinal).collect();
-        let colors = self.branch_colors();
-        let rail_at = |rail: RowRail, display, node: Option<usize>| {
-            let segments = rail
-                .segments
-                .iter()
-                .map(|segment| colors.get(segment.child_row).cloned().flatten())
-                .collect();
-            let node = node.and_then(|row| colors.get(row)).cloned().flatten();
-            DisplayRail::new(rail, display, Rc::clone(&wip_rows)).with_colors(node, segments)
+        let color_at = |row| self.rows.nodes().get(row).and_then(|node| self.colors.get(&node.sha));
+        let rail_at = |mut rail: RowRail, display, node: Option<usize>| {
+            for segment in &mut rail.segments {
+                if let Some(color) = color_at(segment.child_row) {
+                    segment.color_lane = color.2;
+                }
+            }
+            let color = node.and_then(color_at).map_or(rail.node_lane, |color| color.2);
+            DisplayRail::new(rail, display, Rc::clone(&wip_rows)).with_node_color(color)
         };
         let total = self.len() + slots.len();
         let end = window.end.min(total);

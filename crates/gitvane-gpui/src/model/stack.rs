@@ -22,16 +22,15 @@ use shared_types::{
 use std::collections::{BTreeMap, BTreeSet};
 use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
-use super::stack_lanes::stack_display_rails;
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::model::DisplayRail;
 use crate::model::pull_requests::CiCounts;
 use crate::model::stack_operation::{
     AgentLane, AgentTrack, agent_entries, pause_detail, pause_entries, selected_pause,
     step_entries, tier_label,
 };
 use crate::model::times::relative_long;
-use crate::model::{BranchColor, DisplayRail};
 use crate::model::{
     InspectorField, LoadGate, ManagementConfirmation, PullRequestRowView, SidebarKey,
     cursor_target, short_oid, stack_rails, state_pill,
@@ -464,7 +463,7 @@ enum Pending {
 
 #[derive(Debug, Default)]
 pub struct StackModel {
-    default_branch: Option<String>,
+    pub default_branch: Option<String>,
     data: Option<StackPanelData>,
     imports: Vec<StackImportOffer>,
     imports_detected: bool,
@@ -1307,7 +1306,7 @@ fn checkout_action(summary: Option<&StackBranchSummary>, index: usize) -> Option
 
 fn visible_order(stack: &Stack, collapsed: &[String]) -> Vec<usize> {
     let (nodes, edges, kept) = pruned(stack, &hidden_branches(stack, collapsed));
-    stack_rails(&nodes, &edges).into_iter().map(|(index, _)| kept[index]).collect()
+    stack_rails(&nodes, &edges, None).into_iter().map(|(index, _)| kept[index]).collect()
 }
 
 fn node_index(stack: &Stack, branch: &str) -> Option<usize> {
@@ -1315,7 +1314,7 @@ fn node_index(stack: &Stack, branch: &str) -> Option<usize> {
 }
 
 fn walk_order(stack: &Stack) -> Vec<usize> {
-    stack_rails(&stack.nodes, &stack.edges).into_iter().map(|(index, _)| index).collect()
+    stack_rails(&stack.nodes, &stack.edges, None).into_iter().map(|(index, _)| index).collect()
 }
 
 fn tally(chips: impl Iterator<Item = StackChip>) -> Vec<StackChip> {
@@ -1959,10 +1958,6 @@ fn toggle_member(list: &mut Vec<String>, value: String) {
 }
 
 impl StackModel {
-    pub fn set_default_branch(&mut self, branch: Option<String>) {
-        self.default_branch = branch;
-    }
-
     pub fn close(&mut self) {
         self.expanded.clear();
         self.expanded_restores.clear();
@@ -2665,10 +2660,10 @@ impl StackModel {
                     sections.table.len(),
                     std::rc::Rc::default(),
                 )
-                .with_colors(
-                    Some(BranchColor::new(&selected.trunk_branch, self.default_branch.as_deref())),
-                    Vec::new(),
-                ),
+                .with_node_color(crate::theme::branch_color_index(
+                    &selected.trunk_branch,
+                    self.default_branch.as_deref(),
+                )),
             });
         }
         if let (Some(preview), Some(stack)) = (&self.preview, &data.selected) {
@@ -2725,7 +2720,7 @@ impl StackModel {
         let children = primary_children(selected);
         let hidden = hidden_branches(selected, collapsed);
         let (nodes, edges, kept) = pruned(selected, &hidden);
-        stack_display_rails(&nodes, &edges, self.default_branch.as_deref())
+        stack_rails(&nodes, &edges, self.default_branch.as_deref())
             .into_iter()
             .enumerate()
             .map(|(position, (visible_index, rail))| {
@@ -2864,7 +2859,7 @@ impl StackModel {
 
     fn branch_entries(&self, data: &StackPanelData, selected: &Stack) -> Vec<StackBranchRow> {
         let focused = self.focused_index(selected);
-        stack_display_rails(&selected.nodes, &selected.edges, self.default_branch.as_deref())
+        stack_rails(&selected.nodes, &selected.edges, self.default_branch.as_deref())
             .into_iter()
             .map(|(index, rail)| {
                 let node = &selected.nodes[index];

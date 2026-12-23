@@ -71,22 +71,14 @@ pub fn ref_row(
         .when(row.current, |element| element.font_weight(FontWeight::SEMIBOLD))
         .on_mouse_down(MouseButton::Right, on_context)
         .when(highlighted, |element| element.bg(palette.accent_bg.rgba()))
-        .when(row.current, |element| {
+        .when(row.color.is_some(), |element| {
             element.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(theme::REF_ROW_HEAD_BAR_PX))
-                    .bg(rgb(theme::graph_color(row.color))),
+                div().absolute().left_0().top_0().bottom_0().w(px(theme::REF_ROW_HEAD_BAR_PX)).bg(
+                    rgb(row.color.map_or(label_color, |index| theme::GRAPH_LANE_COLORS[index])),
+                ),
             )
         })
-        .child(icon_sized(
-            ref_glyph(row.kind),
-            IconSize::Nav,
-            row.color.map_or(label_color, |index| theme::graph_color(Some(index))),
-        ))
+        .child(icon_sized(ref_glyph(row.kind), IconSize::Nav, label_color))
         .child(
             layout::flexible()
                 .truncate()

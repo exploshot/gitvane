@@ -2842,7 +2842,7 @@ impl RepositoryRuntime {
                 clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
                 branches
             };
-            let (branches, remotes, stashes, progress, default_branch) = tokio::join!(
+            let (branches, remotes, stashes, progress) = tokio::join!(
                 branches,
                 read_retried(
                     &session,
@@ -2862,12 +2862,6 @@ impl RepositoryRuntime {
                     ReadOperation::InProgressOperations {},
                     ReadResult::into_in_progress_operations
                 ),
-                read_retried(
-                    &session,
-                    &path,
-                    ReadOperation::DefaultBranch {},
-                    ReadResult::into_default_branch
-                ),
             );
             clock.emit(REPOSITORY_SECONDARY_READS_EVENT);
             let branches = branches?;
@@ -2876,7 +2870,6 @@ impl RepositoryRuntime {
             let progress = progress?;
             let uncounted = RepositoryData::uncounted_branches(&branches);
             Ok(RepositoryData {
-                default_branch: default_branch?,
                 branches,
                 tags: Listing::Pending,
                 remotes,

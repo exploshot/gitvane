@@ -849,7 +849,6 @@ impl RepositoryView {
                         view.data_revision += 1;
                         if let RepositoryState::Ready(data) = &mut view.state {
                             data.adopt_divergence(&counted, &HashSet::new());
-                            view.graph.set_default_branch(data.default_branch.clone());
                             view.graph.set_refs(&data.branches, &data.uncounted);
                         }
                         view.load_divergence(cx);
@@ -920,8 +919,6 @@ impl RepositoryView {
                     self.code_search.clear();
                     self.run_file_search(true, cx);
                 }
-                self.graph.set_default_branch(data.default_branch.clone());
-                self.stack.set_default_branch(data.default_branch.clone());
                 let pin = self.graph.set_refs(&data.branches, &data.uncounted);
                 if let Some((generation, revision)) = self.branch_contains.refresh() {
                     self.scan_branch_contains(generation, revision, cx);
@@ -947,6 +944,7 @@ impl RepositoryView {
                 self.reorder_due = !self.open_deferred;
                 self.open_probe.mark(REPOSITORY_REFS_LOADED_EVENT);
                 if opening {
+                    self.load_branch_trunk(false, cx);
                     cx.emit(RepositoryEvent::WorkingTreeChanged);
                 }
                 RepositoryState::Ready(data)
@@ -2488,7 +2486,7 @@ impl RepositoryView {
                 cached.sections.clone()
             }
             _ => {
-                let sections = sidebar_sections(data, query);
+                let sections = sidebar_sections(data, query, self.graph.default_branch.as_deref());
                 *cache = Some(BaseSections {
                     revision: self.data_revision,
                     clock,
@@ -4206,7 +4204,11 @@ impl RepositoryView {
         local
             .into_iter()
             .map(|branch| {
-                let mut entry = GraphRefView::of(branch, &tracker_index(&[], &data.uncounted));
+                let mut entry = GraphRefView::of(
+                    branch,
+                    &tracker_index(&[], &data.uncounted),
+                    self.graph.default_branch.as_deref(),
+                );
                 entry.occupy(&self.path, worktrees);
                 let occupied = entry.worktree.clone().filter(|_| !entry.current());
                 let meta = match entry.action {
@@ -4351,7 +4353,7 @@ impl RepositoryView {
                         draft: self.commands.draft(),
                         remotes: &data.remotes,
                         branch: data.current_branch(),
-                        default_branch: data.default_branch.as_deref(),
+                        default_branch: self.graph.default_branch.as_deref(),
                         upstream: data.current_upstream(),
                         no_verify: self.commands.push_no_verify(),
                         pull_outcome: self.commands.pull_outcome_for(data.current_branch()),
@@ -4638,7 +4640,7 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return Vec::new();
         };
-        sidebar_sections(data, "")
+        sidebar_sections(data, "", None)
             .into_iter()
             .filter(|section| {
                 matches!(

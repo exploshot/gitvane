@@ -100,14 +100,8 @@ pub struct Palette {
     pub diff_addition_text: u32,
     pub diff_deletion_text: u32,
     pub diff_hunk_text: u32,
-    pub ref_teal: Tint,
-    pub ref_teal_edge: Tint,
     pub ref_blue: Tint,
     pub ref_blue_edge: Tint,
-    pub ref_pink: Tint,
-    pub ref_pink_edge: Tint,
-    pub ref_accent: Tint,
-    pub ref_accent_edge: Tint,
     pub passed_bg: Tint,
     pub running_bg: Tint,
     pub failed_bg: Tint,
@@ -141,8 +135,6 @@ struct AccentTone {
 }
 
 const ISLAND_BACKGROUND_PERCENT: u32 = 94;
-const REF_ACCENT_PERCENT: u32 = 16;
-const REF_ACCENT_EDGE_PERCENT: u32 = 35;
 const PILL_TINT_PERCENT: u32 = 12;
 const FOUND_ROW_TINT_PERCENT: u32 = 18;
 const ROW_DIVIDER_PERCENT: u32 = 45;
@@ -208,14 +200,8 @@ const DARK: Palette = Palette {
     diff_addition_text: 0x93d7a0,
     diff_deletion_text: 0xf0a7a2,
     diff_hunk_text: 0x5b8bd6,
-    ref_teal: tint(0x2dd4bf, 16),
-    ref_teal_edge: tint(0x2dd4bf, 40),
     ref_blue: tint(DARK_BLUE, 14),
     ref_blue_edge: tint(DARK_BLUE, 35),
-    ref_pink: tint(0xf472b6, 14),
-    ref_pink_edge: tint(0xf472b6, 35),
-    ref_accent: tint(DARK_VIOLET.color, REF_ACCENT_PERCENT),
-    ref_accent_edge: tint(DARK_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
     passed_bg: tint(DARK_GREEN, PILL_TINT_PERCENT),
     running_bg: tint(DARK_WARNING_TEXT, PILL_TINT_PERCENT),
     failed_bg: tint(DARK_RED, PILL_TINT_PERCENT),
@@ -283,14 +269,8 @@ const LIGHT: Palette = Palette {
     diff_addition_text: 0x28763a,
     diff_deletion_text: 0xa93630,
     diff_hunk_text: 0x316db8,
-    ref_teal: tint(0x087f73, 12),
-    ref_teal_edge: tint(0x087f73, 30),
     ref_blue: tint(LIGHT_BLUE, 10),
     ref_blue_edge: tint(LIGHT_BLUE, 30),
-    ref_pink: tint(0xc13e83, 10),
-    ref_pink_edge: tint(0xc13e83, 30),
-    ref_accent: tint(LIGHT_VIOLET.color, REF_ACCENT_PERCENT),
-    ref_accent_edge: tint(LIGHT_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
     passed_bg: tint(LIGHT_GREEN, PILL_TINT_PERCENT),
     running_bg: tint(LIGHT_AMBER, PILL_TINT_PERCENT),
     failed_bg: tint(LIGHT_RED, LIGHT_FAILED_TINT_PERCENT),
@@ -362,8 +342,6 @@ fn with_accent(base: Palette, accent: AppearanceAccent) -> Palette {
         accent: tone.color,
         accent_bg: tone.background,
         range_bg: tint(tone.color, RANGE_TINT_PERCENT),
-        ref_accent: tint(tone.color, REF_ACCENT_PERCENT),
-        ref_accent_edge: tint(tone.color, REF_ACCENT_EDGE_PERCENT),
         ..base
     }
 }
@@ -892,7 +870,6 @@ pub const SIDEBAR_HEADER_HEIGHT_PX: f32 = 36.0;
 pub const CHIP_GAP_PX: f32 = 5.0;
 pub const SIDEBAR_BOTTOM_PADDING_PX: f32 = 24.0;
 pub const HEAD_CHIP_HEIGHT_PX: f32 = 28.0;
-pub const HEAD_CHIP_BRANCH_PERCENT: u32 = 4;
 pub const COUNT_BADGE_TONE_BG_PERCENT: u32 = 16;
 pub const TREE_HEADER_HEIGHT_PX: f32 = 48.0;
 pub const TREE_TITLE_TEXT_PX: f32 = 16.0;
@@ -935,8 +912,6 @@ pub const GRAPH_LANE_COLORS: [u32; 12] = [
 ];
 pub const GRAPH_LABEL_FILL_PERCENT: u32 = 100;
 pub const GRAPH_LABEL_TEXT: u32 = 0x0b0d12;
-pub const GRAPH_UNNAMED_DARK: u32 = 0x8b95a5;
-pub const GRAPH_UNNAMED_LIGHT: u32 = 0x515966;
 const BRANCH_HASH_OFFSET: u64 = 0xcbf29ce484222325;
 const BRANCH_HASH_PRIME: u64 = 0x100000001b3;
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
@@ -954,7 +929,10 @@ pub fn branch_name(name: &str) -> &str {
 
 pub fn branch_color_index(name: &str, default_branch: Option<&str>) -> usize {
     let name = branch_name(name);
-    if default_branch.is_some_and(|default| branch_name(default) == name) {
+    if match default_branch {
+        Some(default) => branch_name(default) == name,
+        None => git_engine::DEFAULT_BRANCH_NAMES.contains(&name),
+    } {
         return 0;
     }
     let hash = name.bytes().fold(BRANCH_HASH_OFFSET, |hash, byte| {
@@ -963,13 +941,6 @@ pub fn branch_color_index(name: &str, default_branch: Option<&str>) -> usize {
     1 + (hash % (GRAPH_LANE_COLORS.len() - 1) as u64) as usize
 }
 
-pub fn graph_color(index: Option<usize>) -> u32 {
-    match index {
-        Some(index) => GRAPH_LANE_COLORS[index],
-        None if palette().is_dark => GRAPH_UNNAMED_DARK,
-        None => GRAPH_UNNAMED_LIGHT,
-    }
-}
 pub const GRAPH_COLUMN_COUNT: usize = 6;
 pub const GRAPH_MESSAGE_DEFAULT_PX: f32 = 360.0;
 pub const GRAPH_COLUMN_DEFAULT_PX: [f32; GRAPH_COLUMN_COUNT] =

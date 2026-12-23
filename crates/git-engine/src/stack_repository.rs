@@ -31,7 +31,7 @@ const LOCAL_DISCOVERY_SOURCE: &str = "local";
 const PROVIDER_DISCOVERY_SOURCE: &str = "provider";
 const ORIGIN_HEAD_REF: &str = "refs/remotes/origin/HEAD";
 const ORIGIN_BRANCH_REF_PREFIX: &str = "refs/remotes/origin/";
-const DEFAULT_BRANCH_NAMES: [&str; 2] = ["main", "master"];
+pub const DEFAULT_BRANCH_NAMES: [&str; 2] = ["main", "master"];
 const COMMON_TRUNK_BRANCHES: [&str; 4] = ["main", "master", "trunk", "develop"];
 const DEFAULT_BRANCH_CONFIG: &str = "init.defaultBranch";
 const STACK_ID_FIELD_SEPARATOR: [u8; 1] = [0];
@@ -180,25 +180,20 @@ impl StackRepository {
     }
 
     pub fn default_trunk_branch(&self) -> Result<String, Error> {
-        self.default_branch()?
-            .ok_or_else(|| Error::Validation { reason: TRUNK_UNRESOLVED_REASON.to_string() })
-    }
-
-    pub fn default_branch(&self) -> Result<Option<String>, Error> {
         let local_tips = self.local_branch_tips()?;
         if let Some((branch, _)) = self.origin_head_trunk(&local_tips)? {
-            return Ok(Some(branch));
+            return Ok(branch);
         }
         if let Some(branch) = self.configured_default_branch()?
             && local_tips.contains_key(&branch)
         {
-            return Ok(Some(branch));
+            return Ok(branch);
         }
         let mut conventional =
             DEFAULT_BRANCH_NAMES.iter().filter(|branch| local_tips.contains_key(**branch));
         match (conventional.next(), conventional.next()) {
-            (Some(branch), None) => Ok(Some(branch.to_string())),
-            _ => Ok(None),
+            (Some(branch), None) => Ok(branch.to_string()),
+            _ => Err(Error::Validation { reason: TRUNK_UNRESOLVED_REASON.to_string() }),
         }
     }
 

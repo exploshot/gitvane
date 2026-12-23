@@ -32,13 +32,14 @@ pub fn head_chip(
         .rounded(px(theme::RADIUS_MD_PX))
         .border_1()
         .border_color(rgb(palette.panel_border))
-        .bg(rgb(theme::composite(
-            palette.panel_background,
-            theme::tint(theme::graph_color(Some(chip.color)), theme::HEAD_CHIP_BRANCH_PERCENT),
-        )))
+        .bg(rgb(palette.panel_background))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::TYPE_CAPTION_PX))
-        .child(ref_chip(chip.name.clone(), Some(chip.color), RefRowKind::LocalBranch))
+        .child(ref_chip(
+            chip.name.clone(),
+            Some(theme::branch_color_index(&chip.name, chip.default_branch.as_deref())),
+            RefRowKind::LocalBranch,
+        ))
         .children(chip.tracking.map(|(ahead, behind)| {
             layout::row(px(theme::SPACE_4_PX))
                 .children((ahead > 0).then(|| counter(copy::AHEAD_PREFIX, ahead, palette.success)))

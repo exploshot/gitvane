@@ -500,7 +500,7 @@ mod stack_repository;
 mod stack_view;
 pub use stack_plan::{MaterializedStackBranch, StackPlanSource, materialize_stack_plan};
 pub use stack_repository::{
-    ProviderBaseLink, RejectedStackCandidate, STACK_ANCESTRY_MAX_COMMITS,
+    DEFAULT_BRANCH_NAMES, ProviderBaseLink, RejectedStackCandidate, STACK_ANCESTRY_MAX_COMMITS,
     STACK_DISCOVERY_MAX_BRANCHES, StackDiscovery, StackRepository,
 };
 pub use stack_view::read_stack_branch_summaries;

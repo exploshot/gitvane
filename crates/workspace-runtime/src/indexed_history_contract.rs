@@ -354,7 +354,6 @@ impl ReadOperation {
             | Self::CommitGraph { .. }
             | Self::Branches { .. }
             | Self::BranchRefs { .. }
-            | Self::DefaultBranch {}
             | Self::IssuePrefixSources {}
             | Self::BranchRemoteContainment { .. }
             | Self::Tags { .. }
@@ -860,11 +859,6 @@ impl ReadResult {
                     })
             }
             (Self::CodeIndexBuild(_), ReadOperation::CodeIndexBuild {}) => true,
-            (Self::DefaultBranch(branch), ReadOperation::DefaultBranch {}) => {
-                branch.as_deref().is_none_or(|name| {
-                    name.len() <= REF_BYTES && git_engine::validated_branch_name(name).is_ok()
-                })
-            }
             (Self::ReadObject(read), ReadOperation::ReadObject { .. }) => {
                 OBJECT_KINDS.contains(&read.kind.as_str())
             }

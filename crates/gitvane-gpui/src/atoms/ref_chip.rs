@@ -4,7 +4,7 @@ use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 use crate::atoms::{IconName, IconSize, icon_sized};
 use crate::copy;
 use crate::model::RefRowKind;
-use crate::theme::{self, Tint};
+use crate::theme;
 
 pub fn ref_glyph(kind: RefRowKind) -> IconName {
     match kind {
@@ -19,40 +19,25 @@ pub fn ref_glyph(kind: RefRowKind) -> IconName {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ChipColors {
-    text: u32,
-    fill: Tint,
-    edge: Tint,
-}
-
-fn ref_colors(index: Option<usize>) -> ChipColors {
-    match index {
-        Some(index) => {
-            let color = theme::graph_color(Some(index));
-            ChipColors {
-                text: theme::GRAPH_LABEL_TEXT,
-                fill: theme::tint(color, theme::GRAPH_LABEL_FILL_PERCENT),
-                edge: theme::tint(color, theme::GRAPH_LABEL_FILL_PERCENT),
-            }
-        }
-        None => {
-            let color = theme::palette().text_secondary;
-            ChipColors {
-                text: color,
-                fill: theme::tint(color, theme::REF_NEUTRAL_FILL_PERCENT),
-                edge: theme::tint(color, theme::REF_NEUTRAL_EDGE_PERCENT),
-            }
-        }
-    }
-}
-
 pub fn ref_chip(label: impl Into<SharedString>, color: Option<usize>, kind: RefRowKind) -> Div {
     let label: SharedString = label.into();
-    let colors = ref_colors(color);
+    let (text, fill, edge) = match color {
+        Some(index) => {
+            let fill =
+                theme::tint(theme::GRAPH_LANE_COLORS[index], theme::GRAPH_LABEL_FILL_PERCENT);
+            (theme::GRAPH_LABEL_TEXT, fill, fill)
+        }
+        None => {
+            let text = theme::palette().text_secondary;
+            (
+                text,
+                theme::tint(text, theme::REF_NEUTRAL_FILL_PERCENT),
+                theme::tint(text, theme::REF_NEUTRAL_EDGE_PERCENT),
+            )
+        }
+    };
     div()
         .flex()
-        .flex_none()
         .items_center()
         .max_w_full()
         .min_w_0()
@@ -61,12 +46,12 @@ pub fn ref_chip(label: impl Into<SharedString>, color: Option<usize>, kind: RefR
         .px(px(theme::CHIP_PADDING_X_PX))
         .rounded(px(theme::RADIUS_SM_PX))
         .border_1()
-        .border_color(colors.edge.rgba())
-        .bg(colors.fill.rgba())
+        .border_color(edge.rgba())
+        .bg(fill.rgba())
         .text_size(px(theme::TYPE_CAPTION_PX))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(colors.text))
-        .child(icon_sized(ref_glyph(kind), IconSize::Chip, colors.text))
+        .text_color(rgb(text))
+        .child(icon_sized(ref_glyph(kind), IconSize::Chip, text))
         .child(label_parts(&label))
 }
 

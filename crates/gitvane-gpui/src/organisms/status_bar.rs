@@ -37,8 +37,8 @@ pub fn repository_label(current: Option<&str>) -> SharedString {
 
 fn branch_location(branch: &FooterBranch) -> Div {
     let head = match &branch.head {
-        FooterHead::Branch(name) => {
-            Some(branch_chip(name.clone(), branch.color).into_any_element())
+        FooterHead::Branch(chip) => {
+            Some(branch_chip(chip.name.clone(), chip.default_branch.as_deref()).into_any_element())
         }
         FooterHead::Detached => Some(
             div()

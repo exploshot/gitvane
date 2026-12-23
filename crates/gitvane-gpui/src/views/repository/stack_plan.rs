@@ -97,18 +97,26 @@ impl RepositoryView {
     }
 
     fn resolve_plan_trunk(&mut self, cx: &mut Context<Self>) {
+        self.load_branch_trunk(true, cx);
+    }
+
+    pub(super) fn load_branch_trunk(&mut self, opening_plan: bool, cx: &mut Context<Self>) {
         let resolving = self.runtime.read_stack_trunk(self.path.clone());
-        self.spawn_tracked(
-            None::<&'static str>,
-            resolving,
-            cx,
-            |view, outcome, cx| match outcome {
-                Ok(trunk) => view.stack_plan.opened(trunk),
+        self.spawn_tracked(None::<&'static str>, resolving, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(trunk) => {
+                    view.graph.set_default_branch(trunk.clone());
+                    view.stack.default_branch = Some(trunk.clone());
+                    view.base_sections.borrow_mut().take();
+                    if opening_plan {
+                        view.stack_plan.opened(trunk);
+                    }
+                }
                 Err(error) => {
                     view.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx);
                 }
-            },
-        );
+            }
+        });
     }
 
     fn save_plan(&mut self, cx: &mut Context<Self>) {

@@ -2,13 +2,12 @@ use crate::model::HeadChip;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FooterHead {
-    Branch(String),
+    Branch(HeadChip),
     Detached,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FooterBranch {
-    pub color: Option<usize>,
     pub head: FooterHead,
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
@@ -17,15 +16,9 @@ pub struct FooterBranch {
 
 impl FooterBranch {
     pub fn from_head(chip: Option<HeadChip>, changes: usize) -> Self {
-        let color = chip.as_ref().map(|chip| chip.color);
-        let head = match &chip {
-            Some(chip) => FooterHead::Branch(chip.name.clone()),
-            None => FooterHead::Detached,
-        };
-        let tracking = chip.and_then(|chip| chip.tracking);
+        let tracking = chip.as_ref().and_then(|chip| chip.tracking);
         Self {
-            color,
-            head,
+            head: chip.map_or(FooterHead::Detached, FooterHead::Branch),
             ahead: tracking.map(|(ahead, _)| ahead),
             behind: tracking.map(|(_, behind)| behind),
             changes,

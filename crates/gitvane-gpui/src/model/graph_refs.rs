@@ -93,7 +93,7 @@ pub struct GraphRefView {
 }
 
 impl GraphRefView {
-    pub fn of(branch: &BranchRef, trackers: &TrackerIndex) -> Self {
+    pub fn of(branch: &BranchRef, trackers: &TrackerIndex, default_branch: Option<&str>) -> Self {
         let kind = match branch.kind {
             RefKind::LocalBranch => RefRowKind::LocalBranch,
             RefKind::RemoteBranch => RefRowKind::RemoteBranch,
@@ -108,7 +108,7 @@ impl GraphRefView {
         Self {
             id: branch.full_name.clone(),
             color: (branch.kind != RefKind::Tag)
-                .then(|| theme::branch_color_index(&branch.full_name, None)),
+                .then(|| theme::branch_color_index(&branch.full_name, default_branch)),
             name: branch.name.clone(),
             kind,
             tone,

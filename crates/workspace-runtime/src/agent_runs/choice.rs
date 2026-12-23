@@ -62,6 +62,26 @@ impl RunServices {
             head_commit.as_deref(),
         )
     }
+
+    pub fn repository_choice(&self, path: &str) -> Result<Option<RepositoryAgentChoice>> {
+        show_repository_choice(self.store.as_ref(), self.scope.admit(Path::new(path))?.common())
+    }
+
+    pub fn set_repository_choice(&self, path: &str, choice: RepositoryAgentChoice) -> Result<()> {
+        set_repository_choice(
+            self.store.as_ref(),
+            self.scope.admit(Path::new(path))?.common(),
+            choice,
+        )
+    }
+
+    pub fn confirm_fork_run(&self, path: &str, head_commit: &str) -> Result<()> {
+        confirm_fork_commit(
+            self.store.as_ref(),
+            self.scope.admit(Path::new(path))?.common(),
+            head_commit,
+        )
+    }
 }
 
 pub fn resolve_repository_choice(store: &SqlStore, common: &Path) -> Result<IsolationClass> {

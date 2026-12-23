@@ -18,8 +18,8 @@ use shared_types::microvm::EgressDenyReason;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
 use shared_types::{
-    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RunFailure, RunKind,
-    RunState, RunStepKind, RunStepState,
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RepositoryAgentChoice,
+    RunFailure, RunKind, RunState, RunStepKind, RunStepState,
 };
 use workspace_runtime::agent_author::AuthorPublishOutcome;
 use workspace_runtime::agent_runs::{AgentRunsUnavailableReason, repository_unavailable_reason};
@@ -464,6 +464,9 @@ pub enum AgentRunAction {
     AnswerToolCall { call_id: String, approve: bool },
     SetTaskAccountMenu(bool),
     PickTaskAccount(Option<AccountId>),
+    ChooseAgentAccess(RepositoryAgentChoice),
+    ConfirmForkRun,
+    CancelStartQuestion,
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {

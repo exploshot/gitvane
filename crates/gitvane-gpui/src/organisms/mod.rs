@@ -4,6 +4,7 @@ mod agent_environment_panel;
 mod agent_map;
 mod agent_metrics;
 mod agent_pool_panel;
+mod agent_run_choice_modal;
 mod agent_run_inspector;
 mod agent_run_list;
 mod agent_setup_guide;
@@ -114,6 +115,7 @@ pub use agent_environment_panel::{agent_environment_confirmation, agent_environm
 pub use agent_map::agent_map;
 pub use agent_metrics::agent_metrics;
 pub use agent_pool_panel::agent_pool_panel;
+pub use agent_run_choice_modal::{AgentAccessModal, AgentAccessOption, agent_access_modal};
 pub use agent_run_inspector::{
     DetailPanel, agent_map_console, agent_run_confirmation, agent_run_inspector, sync_console,
 };

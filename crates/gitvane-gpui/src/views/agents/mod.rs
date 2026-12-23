@@ -32,11 +32,12 @@ use crate::messages::{
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
-    AgentSetupModel, AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionGate,
-    DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel,
-    FlowListing, FlowTab, ManagedPage, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft,
-    RunRow, Selection, SourceState, SplitSide, TaskBase, canvas_centre, metrics_view,
-    publish_notice, run_title, step_target,
+    AgentSetupModel, AgentStartQuestion, AgentStartQuestionModel, AgentTaskDraft, AgentsMode,
+    CanvasBounds, ControlRequest, DecisionGate, DecisionRequest, DragOutcome, FlowAction,
+    FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, ManagedPage,
+    PendingAgentStart, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow,
+    Selection, SourceState, SplitSide, TaskBase, canvas_centre, metrics_view, publish_notice,
+    run_title, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
@@ -59,6 +60,7 @@ mod dispatch;
 mod environment;
 mod reload_state;
 mod setup;
+mod start_question;
 mod surfaces;
 
 pub struct AgentSetupSettingsRequested(pub ManagedPage);
@@ -75,6 +77,8 @@ pub struct AgentsView {
     runs: AgentRunsModel,
     task: Option<AgentTaskDraft>,
     task_focus: FocusHandle,
+    start_question: AgentStartQuestionModel,
+    question_focus: FocusHandle,
     published_attention: Option<String>,
     run_owner: Option<Arc<RunOwner>>,
     calls_in_flight: bool,
@@ -129,6 +133,8 @@ impl AgentsView {
             runs,
             task: None,
             task_focus: cx.focus_handle(),
+            start_question: AgentStartQuestionModel::default(),
+            question_focus: cx.focus_handle(),
             published_attention: None,
             run_owner: None,
             calls_in_flight: false,
@@ -358,6 +364,12 @@ impl AgentsView {
                         }
                         if let Some(failed) = job.failed {
                             failed(view);
+                        }
+                        if let Some(start) = job.start.clone()
+                            && view.start_question.offer(start, &error)
+                        {
+                            cx.notify();
+                            return;
                         }
                         let (kind, detail) = if job.flow {
                             (MessageKind::FlowLibraryFailed, error.to_string())
@@ -867,6 +879,9 @@ impl AgentsView {
                     self.task = None;
                 }
             }
+            AgentRunAction::ChooseAgentAccess(choice) => self.answer_agent_access(choice, cx),
+            AgentRunAction::ConfirmForkRun => self.confirm_fork_run(cx),
+            AgentRunAction::CancelStartQuestion => self.start_question.cancel(),
         }
         cx.notify();
     }
@@ -1572,6 +1587,7 @@ impl Render for AgentsView {
                         &self.task_focus,
                         &on_run_action,
                     ))
+                    .children(self.start_question_modal(&on_run_action))
                     .children(self.environment_confirmation(cx))
             }
             AgentsMode::Map => pane(row().child(self.map_surface(now, &log_filter, cx))),

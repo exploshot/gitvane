@@ -97,6 +97,7 @@ use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use shared_errors::{Error, JobCancellationCause, Result, RunHostUnavailableReason};
 use shared_types::ContextTargetState;
 use shared_types::DependencyInsightSettings;
+use shared_types::RepositoryAgentChoice;
 use shared_types::WorktreeStateRead;
 use shared_types::agent_bus::BusReviewBridge;
 use shared_types::dependency_policy::DependencyPolicyState;
@@ -487,6 +488,12 @@ pub(crate) fn local_path(path: &Path) -> Result<()> {
     } else {
         Ok(())
     }
+}
+
+fn repository_path_str(path: &Path) -> Result<String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_path_buf() })
 }
 
 async fn run_mutations(
@@ -1333,6 +1340,40 @@ impl RepositoryRuntime {
                 resolve_run_services(&cell, &session)?.flow_isolation_preflight(&definition)
             })
             .await
+        })
+    }
+
+    pub fn repository_agent_choice(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<RepositoryAgentChoice>> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            resolve_run_services(&cell, &session)?.repository_choice(&path)
+        })
+    }
+
+    pub fn set_repository_agent_choice(
+        &self,
+        path: PathBuf,
+        choice: RepositoryAgentChoice,
+    ) -> RuntimeFuture<()> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            resolve_run_services(&cell, &session)?.set_repository_choice(&path, choice)
+        })
+    }
+
+    pub fn confirm_fork_run(&self, path: PathBuf, head_commit: String) -> RuntimeFuture<()> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            resolve_run_services(&cell, &session)?.confirm_fork_run(&path, &head_commit)
         })
     }
 

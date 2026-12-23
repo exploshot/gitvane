@@ -15,7 +15,7 @@ use gitvane_core::review_drafts::{
 };
 use gitvane_core::stack_journal::block_on;
 use providers::contract::time::SystemClock;
-use shared_errors::{Error, Result};
+use shared_errors::Error;
 use shared_types::WorkspaceReview;
 use shared_types::review_draft_ipc::{ReviewDraftDto, SubmitReviewDraftRequest};
 use workspace_runtime::jobs::MutationInterruption;

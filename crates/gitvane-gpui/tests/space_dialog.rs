@@ -213,11 +213,12 @@ fn the_recovery_code_counts_as_saved_only_after_1password_confirms() {
     mounted.wait_for_jobs(3);
     assert!(mounted.present(SECRET_SAVE_SELECTOR));
     assert_eq!(mounted.dialog(|dialog| dialog.confirmed), Some(false));
-    let details = mounted.messages.read_with(mounted.cx, |messages, _| {
-        messages.entries().iter().map(|entry| entry.detail.clone()).collect::<Vec<_>>()
+    let shown = mounted.messages.read_with(mounted.cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.summary.clone()).collect::<Vec<_>>()
     });
-    let declined = copy::password_manager_failure(PasswordManagerError::Declined);
-    assert_eq!(details, [Some(declined.into())]);
+    let declined =
+        copy::secret_save_refused(copy::SECRET_SAVE_FAILED, PasswordManagerError::Declined);
+    assert_eq!(shown, [declined]);
 
     op.remove("saved.refusal");
     mounted.click(SECRET_SAVE_SUBMIT_ID);

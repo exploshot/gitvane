@@ -24,36 +24,6 @@ pub fn password_account(account: &PasswordAccount) -> String {
     format!("{} ({})", account.email, account.url)
 }
 
-pub fn password_manager_failure(reason: PasswordManagerError) -> &'static str {
-    match reason {
-        PasswordManagerError::Missing => {
-            "The 1Password command line program op was not found. Install it and try again."
-        }
-        PasswordManagerError::TooOld => {
-            "The 1Password command line program op is too old. Update it and try again."
-        }
-        PasswordManagerError::AppUnavailable => {
-            "1Password does not answer. Start it and turn on the integration with 1Password CLI \
-             in its developer settings."
-        }
-        PasswordManagerError::Declined => {
-            "The request was declined in 1Password. Nothing was saved."
-        }
-        PasswordManagerError::Locked => {
-            "1Password is locked or not signed in. Unlock it and try again."
-        }
-        PasswordManagerError::TimedOut => {
-            "1Password was not unlocked or confirmed in time. Try again. If you were saving, look \
-             in the vault first."
-        }
-        PasswordManagerError::NoVaultAccess => {
-            "Your account must not add items to this vault. Choose another vault."
-        }
-        PasswordManagerError::UnknownAccount => "1Password does not know this account.",
-        PasswordManagerError::UnknownVault => "This account has no vault that it can use.",
-        PasswordManagerError::Failed => {
-            "1Password reported a failure that GitVane does not know. Check 1Password and try \
-             again."
-        }
-    }
+pub fn secret_save_refused(summary: &str, reason: PasswordManagerError) -> String {
+    format!("{summary}: {reason}.")
 }

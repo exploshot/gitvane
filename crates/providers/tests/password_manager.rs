@@ -12,7 +12,7 @@ const SECRET_START: &str = "gvrec1";
 const TOKEN: &str = "service-token";
 const REFUSALS: [(&str, PasswordManagerError); 8] = [
     ("authorization prompt dismissed, please try again", PasswordManagerError::Declined),
-    ("authorization timeout", PasswordManagerError::Locked),
+    ("authorization timeout", PasswordManagerError::TimedOut),
     ("You are not currently signed in. Please run `op signin`", PasswordManagerError::Locked),
     ("account is not signed in", PasswordManagerError::Locked),
     ("You aren't authorized to access this resource.", PasswordManagerError::NoVaultAccess),
@@ -67,7 +67,7 @@ fn the_secret_reaches_1password_only_on_standard_input() {
     assert_eq!(field("USERNAME"), "space");
     assert_eq!(
         op.recorded("arguments"),
-        "item create - --vault=vault1 --account=ACCOUNT1 --format=json\n"
+        "item create - --vault=vault1 --account=ACCOUNT1\n"
     );
     let environment = op.recorded("environment");
     assert!(environment.contains("OP_CONFIG_DIR"));

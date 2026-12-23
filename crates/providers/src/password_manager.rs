@@ -28,7 +28,7 @@ const QUERY_KEY: &str = "password_manager";
 const CANCELLED: &str = "saving to the password manager was cancelled";
 const REASONS: [(&str, PasswordManagerError); 8] = [
     ("authorization prompt dismissed", PasswordManagerError::Declined),
-    ("authorization timeout", PasswordManagerError::Locked),
+    ("authorization timeout", PasswordManagerError::TimedOut),
     ("not currently signed in", PasswordManagerError::Locked),
     ("account is not signed in", PasswordManagerError::Locked),
     ("authorized to access this resource", PasswordManagerError::NoVaultAccess),
@@ -235,8 +235,7 @@ impl PasswordManager for OnePassword {
         let json = template(item)?;
         let account = format!("--account={}", target.account);
         let vault = format!("--vault={}", target.vault);
-        let arguments: [&str; 6] = ["item", "create", "-", &vault, &account, "--format=json"];
-        self.run(&arguments, Some(&json), cancelled)?;
+        self.run(&["item", "create", "-", &vault, &account], Some(&json), cancelled)?;
         Ok(())
     }
 }

@@ -12,7 +12,7 @@ use store::SqlStore;
 use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobTracking, is_user_cancelled, spawn_tracked_with};
-use crate::messages::{MessageCentre, MessageSeverity};
+use crate::messages::MessageCentre;
 use crate::model::{SecretSaveAction, SecretSaveDialog};
 use crate::organisms::secret_save_dialog;
 use crate::password_backend::PasswordBackend;
@@ -150,8 +150,7 @@ impl SecretSaveView {
         }
         self.messages.update(cx, |messages, cx| match error {
             Error::PasswordManager { reason } => {
-                let reason = copy::password_manager_failure(*reason).to_owned();
-                messages.push_severity(MessageSeverity::Error, summary, Some(reason), None, cx);
+                messages.push(copy::secret_save_refused(summary, *reason), None, cx);
             }
             error => messages.push_error(summary, error, cx),
         });

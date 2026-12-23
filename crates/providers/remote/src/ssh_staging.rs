@@ -1,3 +1,4 @@
+use crate::connection::CancelOnDrop;
 use crate::remote_consent::DeploymentConsentToken;
 use crate::resource_bundle::{VerifiedResourceBundle, VerifiedResourceFile};
 use crate::ssh_capture;
@@ -356,12 +357,6 @@ impl Drop for StagedDaemon {
         if let Some(lease) = self.lease.take() {
             lease.runtime_handle.clone().spawn(cleanup_lease(lease));
         }
-    }
-}
-struct CancelOnDrop(Cancellation);
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.request();
     }
 }
 

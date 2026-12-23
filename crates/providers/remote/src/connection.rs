@@ -149,6 +149,14 @@ impl Cancellation {
     }
 }
 
+pub(crate) struct CancelOnDrop(pub(crate) Cancellation);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.request();
+    }
+}
+
 pub(crate) enum HeartbeatTick {
     Alive,
     PongTimedOut,

@@ -2728,10 +2728,7 @@ fn write_outcome_for<T>(refused: RefusedCall) -> Result<WriteOutcome<T>> {
 }
 
 fn confirmed_outcome<T>(value: T, post_commit_fault: Option<Error>) -> WriteOutcome<T> {
-    match post_commit_fault {
-        Some(error) => WriteOutcome::ConfirmedWithFault { value, fault: error.to_string() },
-        None => WriteOutcome::Confirmed(value),
-    }
+    WriteOutcome::confirmed(value, post_commit_fault.map(|error| error.to_string()))
 }
 
 fn read_post_commit_fault(provider: &str, fault: &Error) -> Error {

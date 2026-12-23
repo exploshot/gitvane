@@ -301,6 +301,13 @@ impl<T> WriteOutcome<T> {
         Self::Uncertain { detail: UNCERTAIN_WRITE.to_owned() }
     }
 
+    pub fn confirmed(value: T, fault: Option<String>) -> Self {
+        match fault {
+            Some(fault) => Self::ConfirmedWithFault { value, fault },
+            None => Self::Confirmed(value),
+        }
+    }
+
     pub fn into_parts<U>(self) -> std::result::Result<(T, Option<String>), WriteOutcome<U>> {
         match self {
             Self::Confirmed(value) => Ok((value, None)),

@@ -69,6 +69,8 @@ mod jira_triage;
 mod job_sequence_ledger;
 #[path = "../lease_ledger.rs"]
 mod lease_ledger;
+#[path = "../support/legacy_records.rs"]
+mod legacy_records;
 #[path = "../legacy_state_notice.rs"]
 mod legacy_state_notice;
 #[path = "../mcp_approvals.rs"]
@@ -105,8 +107,6 @@ mod pull_request_snapshot_bodies;
 mod pull_request_snapshot_delta;
 #[path = "../pull_request_snapshot_manifest_migration.rs"]
 mod pull_request_snapshot_manifest_migration;
-#[path = "../support/legacy_records.rs"]
-mod legacy_records;
 #[path = "../support/raw_records.rs"]
 mod raw_records;
 #[path = "../support/record_seed.rs"]

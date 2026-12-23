@@ -146,6 +146,8 @@ mod missing_worktree_identity;
 mod multiplan;
 #[path = "../multiplan_actions.rs"]
 mod multiplan_actions;
+#[path = "../common/multiplan_fixture.rs"]
+mod multiplan_fixture;
 #[path = "../multiplan_flow_lifecycle.rs"]
 mod multiplan_flow_lifecycle;
 #[path = "../multiplan_imports.rs"]

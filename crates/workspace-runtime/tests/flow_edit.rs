@@ -29,22 +29,17 @@ fn connect_replaces_wiring_and_rejects_invalid_edges() {
     connect(&mut definition, edge("review", "accepted", "cleanup")).expect("rewire");
     assert_eq!(definition.edges.len(), edges);
     assert!(definition.edges.contains(&edge("review", "accepted", "cleanup")));
-    rejects(
-        connect(&mut definition, edge("review", "missing", "cleanup")),
-        FlowRejection::UnknownOutcome,
-    );
-    rejects(
-        connect(&mut definition, edge("review", "accepted", "package")),
-        FlowRejection::Trigger,
-    );
-    rejects(
-        connect(&mut definition, edge("review", "accepted", "review")),
-        FlowRejection::UnboundedCycle,
-    );
-    rejects(
-        connect(&mut definition, edge("ghost", "accepted", "review")),
-        FlowRejection::UnknownNode,
-    );
+    for (name, from, outcome, to, expected) in [
+        ("unknown outcome", "review", "missing", "cleanup", FlowRejection::UnknownOutcome),
+        ("trigger target", "review", "accepted", "package", FlowRejection::Trigger),
+        ("self cycle", "review", "accepted", "review", FlowRejection::UnboundedCycle),
+        ("unknown source", "ghost", "accepted", "review", FlowRejection::UnknownNode),
+    ] {
+        match connect(&mut definition, edge(from, outcome, to)) {
+            Err(Error::Flow { reason }) => assert_eq!(reason, expected, "{name}"),
+            other => panic!("{name}: expected {expected:?}, got {other:?}"),
+        }
+    }
     disconnect(&mut definition, "review", "accepted").expect("disconnect");
     assert_eq!(definition.edges.len(), edges - 1);
     rejects(disconnect(&mut definition, "review", "accepted"), FlowRejection::UnwiredOutcome);

@@ -1,7 +1,7 @@
 use crate::agent_run_egress::ProviderSessionGateway;
 use agents::microvm::session::{
-    EgressDenyReason, GatewayEgressBody, GatewayEgressMethod, GatewayEgressRequest,
-    GatewayEgressVerdict, SessionGateway,
+    GatewayEgressBody, GatewayEgressMethod, GatewayEgressRequest, GatewayEgressVerdict,
+    SessionGateway,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::stream;
@@ -21,7 +21,9 @@ use shared_errors::{
     AgentRunError, Error, HostFailureCause, HostFailureSource, HostOperation, HostPredicate,
     MicroVmRefusal, MicroVmSessionId, MicroVmStage, ModelKeyRefusal, Result,
 };
-use shared_types::{account_registry::AccountId, agent_runtime::AgentRunId};
+use shared_types::{
+    account_registry::AccountId, agent_runtime::AgentRunId, microvm::EgressDenyReason,
+};
 use std::{
     collections::VecDeque,
     convert::Infallible,
@@ -165,6 +167,38 @@ impl Drop for HostKeyAddress {
         self.revoke();
         self.shutdown.send_replace(true);
     }
+}
+
+struct HostKeyLeaseAdapter(HostKeyAddress);
+
+impl agents::HostKeyLease for HostKeyLeaseAdapter {
+    fn base_url(&self) -> &str {
+        self.0.base_url()
+    }
+
+    fn run_value(&self) -> &str {
+        self.0.run_value().as_str()
+    }
+
+    fn revoke(&self) {
+        self.0.revoke();
+    }
+}
+
+pub fn host_key_lease_opener(
+    store: Arc<store::SqlStore>,
+    profile_root: std::path::PathBuf,
+    injected_credentials: workspace_runtime::agent_run_credential::InjectedCredentials,
+) -> agents::HostKeyLeaseOpener {
+    Arc::new(move |account: AccountId, run: AgentRunId| {
+        let gateway = ProviderSessionGateway::configured(Arc::clone(&store))
+            .with_profile_root(profile_root.clone())
+            .with_injected_credentials(injected_credentials.clone());
+        Box::pin(async move {
+            let address = HostKeyAddress::open(gateway, account, run).await?;
+            Ok(Box::new(HostKeyLeaseAdapter(address)) as Box<dyn agents::HostKeyLease>)
+        })
+    })
 }
 
 async fn listen(

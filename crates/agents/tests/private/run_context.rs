@@ -85,7 +85,6 @@ pub fn context(worktree: AgentWorktreeIdentity, common: PathBuf, program: &Path)
                 output_updates: 4,
             },
         },
-        lane_launch: None,
         guest_mcp: None,
         environment: None,
         restored_environment_key: None,

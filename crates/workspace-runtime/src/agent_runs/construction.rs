@@ -174,7 +174,13 @@ impl RunServices {
             history_root: None,
             granted_only: false,
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
+            key_lease_opener: None,
         })
+    }
+
+    pub fn with_host_key_lease_opener(mut self, opener: agents::HostKeyLeaseOpener) -> Self {
+        self.key_lease_opener = Some(opener);
+        self
     }
 
     pub fn with_micro_vm_runner(

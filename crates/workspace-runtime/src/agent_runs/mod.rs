@@ -470,6 +470,7 @@ pub struct RunServices {
     history_root: Option<PathBuf>,
     granted_only: bool,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
+    key_lease_opener: Option<agents::HostKeyLeaseOpener>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

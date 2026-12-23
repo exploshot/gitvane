@@ -1,6 +1,6 @@
 use crate::AccountLease;
+use crate::host_launch::PreparedLaneLaunch;
 use crate::microvm::session::McpHostChannel;
-use crate::model_lanes::LaneLaunch;
 use crate::session_event_sequence::is_valid_next_session_event;
 use crate::{
     PublicationPermit, RepositoryLeaseFence, RepositoryLeasePermit, WorkerProcessLimits,
@@ -595,11 +595,10 @@ pub struct RunContext {
     pub input: AgentRunInput,
     pub timing: WorkerTiming,
     pub launch: GuestRunLaunch,
-    pub lane_launch: Option<LaneLaunch>,
     pub guest_mcp: Option<GuestMcpAdmission>,
     pub environment: Option<AgentEnvironmentRun>,
     pub restored_environment_key: Option<store::SelectedAgentEnvironmentSnapshot>,
-    pub host_relay: Option<crate::host_relay::HostRelayListener>,
+    pub host_relay: Option<PreparedLaneLaunch>,
 }
 
 pub trait RunStartFence: Send + Sync {

@@ -7,7 +7,7 @@ impl RunServices {
         mut launch: agents::GuestRunLaunch,
         mut grant: RunGrant,
         account_lease: Option<AccountLeaseGuard>,
-        lane_launch: Option<LaneLaunch>,
+        lane_launch: Option<agents::PreparedLaneLaunch>,
     ) -> Result<AgentRun> {
         launch.limits.max_runtime = std::time::Duration::from_secs(
             crate::operational_settings::app_settings(self.store.as_ref())?
@@ -39,14 +39,17 @@ impl RunServices {
         grant: &mut RunGrant,
         backend: (Arc<dyn AgentRunner>, Arc<RunLifecycle>),
         account_lease: Option<AccountLeaseGuard>,
-        lane_launch: Option<LaneLaunch>,
+        lane_launch: Option<agents::PreparedLaneLaunch>,
     ) -> Result<AgentRun> {
         let (runner, lifecycle) = backend;
         let run_id = run.run_id;
         let permit = Arc::clone(&grant.permit);
         let repository_path = grant.repository_path.clone();
         let subscription_cli = lane_launch.is_some();
-        let model_host = lane_launch.as_ref().and_then(LaneLaunch::model_host).map(str::to_owned);
+        let model_host = lane_launch
+            .as_ref()
+            .and_then(agents::PreparedLaneLaunch::model_host)
+            .map(str::to_owned);
 
         let record = self.store.get_agent_run(run_id).await?;
         let account_package = self.account_package(&record)?;
@@ -1231,7 +1234,7 @@ impl RunServices {
         grant: &mut RunGrant,
         launch: agents::GuestRunLaunch,
         account_lease: Option<agents::AccountLease>,
-        lane_launch: Option<LaneLaunch>,
+        lane_launch: Option<agents::PreparedLaneLaunch>,
     ) -> Result<(
         AgentRunRecord,
         RunHandle,
@@ -1415,10 +1418,9 @@ impl RunServices {
             })?,
             timing: self.current_launch()?.timing(),
             launch,
-            lane_launch,
             guest_mcp,
             environment,
-            host_relay: None,
+            host_relay: lane_launch,
             restored_environment_key,
         };
         let (record, handle) = Box::pin(lifecycle.start(

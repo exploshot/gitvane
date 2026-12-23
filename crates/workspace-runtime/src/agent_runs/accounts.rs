@@ -79,36 +79,39 @@ impl RunServices {
         ))
     }
 
-    pub(super) fn acquire_account(
+    pub(super) async fn acquire_account(
         &self,
         record: &AgentRunRecord,
-    ) -> Result<Option<(Option<AccountLeaseGuard>, Option<LaneLaunch>)>> {
+    ) -> Result<Option<(Option<AccountLeaseGuard>, Option<agents::PreparedLaneLaunch>)>> {
         let Some(package) = self.account_package(record)? else {
-            return self.injected_lane_launch(record).map(|launch| Some((None, launch)));
+            return Ok(Some((None, self.injected_lane_launch(record).await?)));
         };
         let pool = self.current_account_pool()?.ok_or_else(persistence)?;
         match pool.acquire_for_dispatch(&package)? {
             PoolAdmission::Queued => Ok(None),
             PoolAdmission::Leased(lease) => {
                 let lease = AccountLeaseGuard::new(Arc::clone(&pool), lease);
-                self.prepare_account_dispatch(record, &package, pool, lease).map(Some)
+                self.prepare_account_dispatch(record, &package, pool, lease).await.map(Some)
             }
         }
     }
 
-    pub(super) fn prepare_account_dispatch(
+    pub(super) async fn prepare_account_dispatch(
         &self,
         record: &AgentRunRecord,
         package: &PoolPackage,
         pool: Arc<agents::AccountPool>,
         lease: AccountLeaseGuard,
-    ) -> Result<(Option<AccountLeaseGuard>, Option<LaneLaunch>)> {
+    ) -> Result<(Option<AccountLeaseGuard>, Option<agents::PreparedLaneLaunch>)> {
         let Some(dispatcher) = self.current_lane_dispatcher(pool)? else {
             return Ok((Some(lease), None));
         };
         let (model, request) = launch_request(record)?;
+        let (request, relay) = self.apply_host_relay(record, request)?;
         let dispatch = dispatcher.prepare_leased(package, &model, &request, lease)?;
-        Ok((Some(dispatch.lease), Some(dispatch.launch)))
+        let prepared =
+            self.finish_prepared_launch(record, &dispatch.lease, dispatch.launch, relay).await?;
+        Ok((Some(dispatch.lease), Some(prepared)))
     }
 
     pub(super) fn subscription_tool(
@@ -122,15 +125,109 @@ impl RunServices {
         }
     }
 
-    pub(super) fn injected_lane_launch(
+    pub(super) async fn injected_lane_launch(
         &self,
         record: &AgentRunRecord,
-    ) -> Result<Option<LaneLaunch>> {
+    ) -> Result<Option<agents::PreparedLaneLaunch>> {
         let Some((tool, account)) = self.injected_credentials.egress(record.run.run_id)? else {
             return Ok(None);
         };
         let (model, request) = launch_request(record)?;
-        agents::injected_subscription_launch(tool, &model, &request, &account).map(Some)
+        let (request, relay) = self.apply_host_relay(record, request)?;
+        let launch = agents::injected_subscription_launch(tool, &model, &request, &account)?;
+        self.finish_injected_prepared_launch(record, launch, relay).await.map(Some)
+    }
+
+    fn apply_host_relay(
+        &self,
+        record: &AgentRunRecord,
+        request: AgentLaunchRequest,
+    ) -> Result<(AgentLaunchRequest, Option<agents::HostRelayListener>)> {
+        if record.run.required_isolation != IsolationClass::Host {
+            return Ok((request, None));
+        }
+        let fence = RepositoryLeaseFence::try_from(record.lease_fence.ok_or_else(persistence)?)
+            .map_err(|_| persistence())?;
+        let session_id = shared_errors::MicroVmSessionId::try_from(record.run.run_id.to_hex())?;
+        let relay = agents::HostRelayListener::open(record.run.run_id, fence, session_id)?;
+        let program = std::env::current_exe().map_err(|_| {
+            run_error(AgentRunError::IsolationUnavailable {
+                required: IsolationClass::Host.to_string(),
+                micro_vm_refusal: None,
+            })
+        })?;
+        let request = request
+            .with_relay(agents::RelayTarget::Host { program, environment: relay.environment() });
+        Ok((request, Some(relay)))
+    }
+
+    async fn finish_prepared_launch(
+        &self,
+        record: &AgentRunRecord,
+        lease: &AccountLeaseGuard,
+        launch: LaneLaunch,
+        relay: Option<agents::HostRelayListener>,
+    ) -> Result<agents::PreparedLaneLaunch> {
+        if record.run.required_isolation != IsolationClass::Host {
+            return Ok(agents::PreparedLaneLaunch::guest(launch));
+        }
+        if relay.is_none() {
+            return Err(run_error(AgentRunError::IsolationUnavailable {
+                required: IsolationClass::Host.to_string(),
+                micro_vm_refusal: None,
+            }));
+        }
+        let host_key = match &launch {
+            LaneLaunch::Subscription(_) => None,
+            LaneLaunch::ApiKey { .. } => {
+                let account_id = lease.leased_account()?.credential_id;
+                Some(self.open_host_key_credential(account_id, record.run.run_id).await?)
+            }
+        };
+        Ok(agents::PreparedLaneLaunch { launch, relay, host_key })
+    }
+
+    async fn finish_injected_prepared_launch(
+        &self,
+        record: &AgentRunRecord,
+        launch: LaneLaunch,
+        relay: Option<agents::HostRelayListener>,
+    ) -> Result<agents::PreparedLaneLaunch> {
+        if record.run.required_isolation != IsolationClass::Host {
+            return Ok(agents::PreparedLaneLaunch::guest(launch));
+        }
+        if relay.is_none() {
+            return Err(run_error(AgentRunError::IsolationUnavailable {
+                required: IsolationClass::Host.to_string(),
+                micro_vm_refusal: None,
+            }));
+        }
+        if matches!(launch, LaneLaunch::ApiKey { .. }) {
+            return Err(Error::AgentTooling {
+                reason: AgentToolingRejection::HostKeyConfigurationRejected,
+            });
+        }
+        Ok(agents::PreparedLaneLaunch { launch, relay, host_key: None })
+    }
+
+    async fn open_host_key_credential(
+        &self,
+        account_id: AccountId,
+        run_id: AgentRunId,
+    ) -> Result<agents::HostKeyRunCredential> {
+        let opener = self.key_lease_opener.as_ref().ok_or_else(|| Error::ModelKeyRefused {
+            reason: ModelKeyRefusal::LocalAddressUnavailable,
+        })?;
+        let profile_root = self.lane_profile_root.as_deref().ok_or_else(persistence)?;
+        let registry = self.store.load_configured_account_registry()?;
+        let profile = registry
+            .accounts()
+            .iter()
+            .find(|profile| profile.id == account_id)
+            .ok_or_else(persistence)?;
+        let directory = agents::ensure_key_profile_directory(profile_root, profile)?;
+        let lease = opener(account_id, run_id).await?;
+        agents::HostKeyRunCredential::new(lease, directory)
     }
 
     pub(super) fn dispatch_fallback(

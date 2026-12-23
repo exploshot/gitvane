@@ -440,7 +440,7 @@ impl RunServices {
             RunClaim::Settled(settled) => return Ok(*settled),
         };
         let session = record.resume_session_id.clone();
-        let account = self.acquire_account(&record);
+        let account = self.acquire_account(&record).await;
         let account = match account {
             Ok(account) => account,
             Err(error @ Error::AgentTooling { reason }) => {
@@ -454,7 +454,8 @@ impl RunServices {
         };
         if let Some(session) = session {
             let resumed = async {
-                let Some(command) = lane_launch.as_ref().map(LaneLaunch::command) else {
+                let Some(command) = lane_launch.as_ref().map(agents::PreparedLaneLaunch::command)
+                else {
                     return Err(run_error(AgentRunError::SessionUnavailable {
                         run_id: run.run_id.to_hex(),
                     }));

@@ -5,10 +5,14 @@ use crate::cli_driver::{
 };
 use crate::conflict_delivery::STAGED_CONFLICT_BUNDLE_PATH_ENV;
 use crate::host_runner::filtered_host_environment;
+use crate::{HostRelayListener, LaneLaunch};
 use shared_errors::{AgentToolingRejection, Error, Result};
+use shared_types::account_registry::AccountId;
+use shared_types::agent_runtime::AgentRunId;
 use std::ffi::OsString;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
@@ -52,38 +56,43 @@ pub fn host_cli_locations_for(sentinel: &'static str) -> Result<HostCliLocations
     Ok(HostCliLocations { claude: resolved.clone(), codex: resolved })
 }
 
-pub struct HostKeyRunValue(String);
-
-impl HostKeyRunValue {
-    pub fn new(value: String) -> Self {
-        Self(value)
-    }
-
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
+pub trait HostKeyLease: Send + Sync {
+    fn base_url(&self) -> &str;
+    fn run_value(&self) -> &str;
+    fn revoke(&self);
 }
 
+pub type HostKeyLeaseOpener = Arc<
+    dyn Fn(AccountId, AgentRunId) -> crate::AgentRunFuture<Box<dyn HostKeyLease>> + Send + Sync,
+>;
+
 pub struct HostKeyRunCredential {
-    pub base_url: String,
-    pub run_value: HostKeyRunValue,
-    config_directory: tempfile::TempDir,
+    lease: Box<dyn HostKeyLease>,
+    config_directory: PathBuf,
 }
 
 impl HostKeyRunCredential {
-    pub fn new(base_url: String, run_value: HostKeyRunValue, config_root: &Path) -> Result<Self> {
-        if !config_root.is_absolute() {
+    pub fn new(lease: Box<dyn HostKeyLease>, config_directory: PathBuf) -> Result<Self> {
+        if !config_directory.is_absolute() {
             return Err(rejected(AgentToolingRejection::HostKeyConfigurationRejected));
         }
-        let config_directory = tempfile::Builder::new()
-            .permissions(std::fs::Permissions::from_mode(KEY_CONFIG_DIRECTORY_MODE))
-            .tempdir_in(config_root)
-            .map_err(|_| rejected(AgentToolingRejection::HostKeyConfigurationRejected))?;
-        Ok(Self { base_url, run_value, config_directory })
+        Ok(Self { lease, config_directory })
+    }
+
+    pub fn base_url(&self) -> &str {
+        self.lease.base_url()
+    }
+
+    pub fn run_value(&self) -> &str {
+        self.lease.run_value()
+    }
+
+    pub fn revoke(&self) {
+        self.lease.revoke();
     }
 
     pub fn config_directory(&self) -> &Path {
-        self.config_directory.path()
+        &self.config_directory
     }
 
     fn check_config_directory(&self, worktree: &Path) -> Result<()> {
@@ -95,14 +104,9 @@ impl HostKeyRunCredential {
         }
         let metadata = std::fs::symlink_metadata(path).map_err(|_| refused())?;
         if !metadata.is_dir()
+            || metadata.file_type().is_symlink()
             || metadata.uid() != unsafe { libc::geteuid() }
             || metadata.mode() & PERMISSION_MODE_MASK != KEY_CONFIG_DIRECTORY_MODE
-            || std::fs::read_dir(path)
-                .map_err(|_| refused())?
-                .next()
-                .transpose()
-                .map_err(|_| refused())?
-                .is_some()
         {
             return Err(refused());
         }
@@ -131,7 +135,7 @@ pub async fn host_cli_environment(
     let mut environment = Vec::new();
     let mut key_arguments = Vec::new();
     if let Some(credential) = key_run {
-        if credential.base_url.is_empty() || credential.run_value.expose().is_empty() {
+        if credential.base_url().is_empty() || credential.run_value().is_empty() {
             return Err(rejected(AgentToolingRejection::HostKeyCredentialInvalid));
         }
         if has_config_dir {
@@ -142,17 +146,17 @@ pub async fn host_cli_environment(
             CLAUDE_PROGRAM => {
                 environment.push((
                     OsString::from(ANTHROPIC_BASE_URL_KEY),
-                    OsString::from(credential.base_url.as_str()),
+                    OsString::from(credential.base_url()),
                 ));
                 (CLAUDE_ENV_KEY, CLAUDE_CONFIG_DIR_KEY)
             }
             CODEX_PROGRAM => {
-                key_arguments = codex_key_config_args(&credential.base_url);
+                key_arguments = codex_key_config_args(credential.base_url());
                 (CODEX_ENV_KEY, CODEX_HOME_KEY)
             }
             _ => return Err(rejected(AgentToolingRejection::HostKeyProgramUnsupported)),
         };
-        environment.push((OsString::from(key), OsString::from(credential.run_value.expose())));
+        environment.push((OsString::from(key), OsString::from(credential.run_value())));
         environment.push((
             OsString::from(config_key),
             credential.config_directory().as_os_str().to_owned(),
@@ -174,4 +178,28 @@ pub async fn host_cli_environment(
     git_engine::stage_microvm_worktree_gitdir(worktree)?;
     spec.arguments.splice(0..0, key_arguments);
     Ok(environment)
+}
+
+pub struct PreparedLaneLaunch {
+    pub launch: LaneLaunch,
+    pub relay: Option<HostRelayListener>,
+    pub host_key: Option<HostKeyRunCredential>,
+}
+
+impl PreparedLaneLaunch {
+    pub fn guest(launch: LaneLaunch) -> Self {
+        Self { launch, relay: None, host_key: None }
+    }
+
+    pub fn command(&self) -> &GuestCommandSpec {
+        self.launch.command()
+    }
+
+    pub fn model_host(&self) -> Option<&str> {
+        self.launch.model_host()
+    }
+
+    pub fn with_command(self, command: GuestCommandSpec) -> Self {
+        Self { launch: self.launch.with_command(command), ..self }
+    }
 }

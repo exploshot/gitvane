@@ -29,9 +29,12 @@ pub fn installed_check_guest(
     repository_path: &str,
 ) -> Result<Option<Arc<dyn LocalCheckGuest>>> {
     match services.resolve_isolation_choice_for_path(repository_path)? {
-        IsolationClass::Host => Ok(Some(Arc::new(BackendGuest::new(Arc::new(
-            agents::HostContainedWorkerBackend::default(),
-        ))) as Arc<dyn LocalCheckGuest>)),
+        IsolationClass::Host => {
+            services.require_fork_confirmation_for_path(IsolationClass::Host, repository_path)?;
+            Ok(Some(Arc::new(BackendGuest::new(Arc::new(
+                agents::HostContainedWorkerBackend::default(),
+            ))) as Arc<dyn LocalCheckGuest>))
+        }
         IsolationClass::MicroVm => installed_microvm_check_guest(),
     }
 }

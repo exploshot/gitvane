@@ -58,7 +58,7 @@ async fn run_script(body: &str) -> (Vec<RunnerOutputFrame>, agents::RunnerStopRe
     let script = write_script(&directory, "run.sh", body);
     let mut context = host_context(&directory, &script);
     context.launch.limits.max_runtime = Duration::from_secs(30);
-    let runner = HostRunner::new(Arc::new(|| Ok(TEST_OUTPUT_BYTES)));
+    let runner = HostRunner::new(Arc::new(|| Ok(TEST_OUTPUT_BYTES)), Arc::new(|_run_id| Ok(None)));
     let handle = runner.start(context).await.expect("host run");
     let mut output = handle.take_output().await.expect("output");
     let mut frames = Vec::new();
@@ -86,7 +86,7 @@ async fn host_run_stop_kills_a_grandchild_that_ignores_sigterm() {
     );
     let mut context = host_context(&directory, &script);
     context.launch.profile.arguments = vec![pidfile.to_string_lossy().into_owned()];
-    let runner = HostRunner::new(Arc::new(|| Ok(TEST_OUTPUT_BYTES)));
+    let runner = HostRunner::new(Arc::new(|| Ok(TEST_OUTPUT_BYTES)), Arc::new(|_run_id| Ok(None)));
     let handle = runner.start(context).await.expect("host run starts");
     let mut output = handle.take_output().await.expect("output stream");
     let ready = tokio::time::timeout(Duration::from_secs(3), output.recv())
@@ -125,7 +125,7 @@ async fn host_run_refuses_a_disallowed_environment_name() {
     context.launch.profile.environment_names = vec![REFUSED_ENVIRONMENT_NAME.to_owned()];
     context.launch.environment =
         vec![(OsString::from(REFUSED_ENVIRONMENT_NAME), OsString::from("/unavailable/agent.sock"))];
-    let runner = HostRunner::new(Arc::new(|| Ok(TEST_OUTPUT_BYTES)));
+    let runner = HostRunner::new(Arc::new(|| Ok(TEST_OUTPUT_BYTES)), Arc::new(|_run_id| Ok(None)));
     match runner.start(context).await {
         Ok(_) => panic!("a credential-shaped name must be refused"),
         Err(error) => assert!(matches!(

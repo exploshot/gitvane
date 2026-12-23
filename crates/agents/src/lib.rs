@@ -32,8 +32,8 @@ pub use host_process::{
 };
 mod host_launch;
 pub use host_launch::{
-    HostCliLocations, HostKeyRunCredential, HostKeyRunValue, host_cli_environment,
-    host_cli_locations_for, host_executable, locate_host_cli,
+    HostCliLocations, HostKeyLease, HostKeyLeaseOpener, HostKeyRunCredential, PreparedLaneLaunch,
+    host_cli_environment, host_cli_locations_for, host_executable, locate_host_cli,
 };
 mod host_relay;
 pub use host_relay::{HostRelayListener, relay_connect_streams, run_host_relay_helper};
@@ -53,7 +53,7 @@ pub use process::{
     start_owned_contained_worker_with_start_check,
 };
 mod vendor_auth_probe;
-pub use model_lanes::checked_profile_directory;
+pub use model_lanes::{checked_profile_directory, ensure_key_profile_directory};
 pub use vendor_auth_probe::{
     CodexCredentialLock, CodexLoginStamp, CredentialPublication, VendorSignIn, codex_login_stamp,
     lock_codex_credential, read_selected_cli_credential, vendor_sign_in,

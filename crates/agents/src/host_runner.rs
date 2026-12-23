@@ -238,6 +238,18 @@ impl HostSession {
         output_bytes: u64,
         host_relay: Option<crate::host_relay::HostRelayListener>,
     ) -> Result<Arc<Self>> {
+        Self::spawn_with_key(guard, io, session_id, limits, output_bytes, host_relay, None)
+    }
+
+    fn spawn_with_key(
+        mut guard: ProcessGroupGuard,
+        io: HostProcessIo,
+        session_id: SessionId,
+        limits: WorkerProcessLimits,
+        output_bytes: u64,
+        host_relay: Option<crate::host_relay::HostRelayListener>,
+        host_key: Option<crate::host_launch::HostKeyRunCredential>,
+    ) -> Result<Arc<Self>> {
         let HostProcessIo { mut child, stdout, stderr } = io;
         let identity_json = captured_identity_json(&child);
         let (events_tx, events_rx) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
@@ -263,6 +275,9 @@ impl HostSession {
                     () = tokio::time::sleep(limits.max_runtime) => None,
                     () = signal.notified() => None,
                 };
+                if let Some(credential) = &host_key {
+                    credential.revoke();
+                }
                 let confirmed_empty = guard.stop_group(&mut child, limits.termination_grace).await?;
                 let mut exit = match natural {
                     Some(status) => classify_exit_status(status),
@@ -437,50 +452,100 @@ impl AgentRunner for HostRunner {
             }
             let directory = context.worktree.canonical_path.clone();
             let fence = context.lease_fence;
-            let RunContext {
-                run_id, attempt, launch_fence, launch, lane_launch, host_relay, ..
-            } = context;
-            let (executable_path, arguments, environment, session_id) = match lane_launch {
-                Some(crate::LaneLaunch::Subscription(mut command)) => {
-                    let locations = crate::host_launch::host_cli_locations_for(command.program)?;
-                    let environment =
-                        crate::host_launch::host_cli_environment(&mut command, &directory, None)
-                            .await?;
-                    let executable_path =
-                        crate::host_launch::host_executable(command.program, &locations)?;
-                    let session_id = SessionId::try_from(run_id.to_hex())?;
-                    (executable_path, command.arguments, environment, session_id)
-                }
-                Some(crate::LaneLaunch::ApiKey { .. }) => {
-                    return Err(Error::AgentTooling {
-                        reason: shared_errors::AgentToolingRejection::HostProfileRequired,
-                    });
-                }
-                None => {
-                    let executable_path = PathBuf::from(launch.profile.program.as_str());
-                    if !executable_path.is_absolute() {
-                        return Err(Error::invalid_agent_run(
-                            InvalidRequestSite::WorkerProfileInvalid,
-                        ));
+            let RunContext { run_id, attempt, launch_fence, launch, host_relay, .. } = context;
+            let (executable_path, arguments, environment, session_id, relay, host_key) =
+                match host_relay {
+                    Some(mut prepared) => {
+                        let relay = prepared.relay.take().ok_or_else(|| Error::AgentTooling {
+                            reason: shared_errors::AgentToolingRejection::HostProfileRequired,
+                        })?;
+                        let host_key = prepared.host_key.take();
+                        match prepared.launch {
+                            crate::LaneLaunch::Subscription(mut command) => {
+                                let locations =
+                                    crate::host_launch::host_cli_locations_for(command.program)?;
+                                let environment = crate::host_launch::host_cli_environment(
+                                    &mut command,
+                                    &directory,
+                                    None,
+                                )
+                                .await?;
+                                let executable_path = crate::host_launch::host_executable(
+                                    command.program,
+                                    &locations,
+                                )?;
+                                let session_id = SessionId::try_from(run_id.to_hex())?;
+                                (
+                                    executable_path,
+                                    command.arguments,
+                                    environment,
+                                    session_id,
+                                    Some(relay),
+                                    host_key,
+                                )
+                            }
+                            crate::LaneLaunch::ApiKey { mut command, .. } => {
+                                let Some(credential) = host_key.as_ref() else {
+                                    return Err(Error::AgentTooling {
+                                        reason: shared_errors::AgentToolingRejection::HostKeyConfigurationRejected,
+                                    });
+                                };
+                                let locations =
+                                    crate::host_launch::host_cli_locations_for(command.program)?;
+                                let environment = crate::host_launch::host_cli_environment(
+                                    &mut command,
+                                    &directory,
+                                    Some(credential),
+                                )
+                                .await?;
+                                let executable_path = crate::host_launch::host_executable(
+                                    command.program,
+                                    &locations,
+                                )?;
+                                let session_id = SessionId::try_from(run_id.to_hex())?;
+                                (
+                                    executable_path,
+                                    command.arguments,
+                                    environment,
+                                    session_id,
+                                    Some(relay),
+                                    host_key,
+                                )
+                            }
+                        }
                     }
-                    let inherited = launch
-                        .profile
-                        .environment_names
-                        .iter()
-                        .map(|name| {
-                            launch
-                                .environment
-                                .iter()
-                                .find(|(key, _)| key == OsStr::new(name))
-                                .cloned()
-                                .ok_or_else(environment_refused)
-                        })
-                        .collect::<Result<Vec<_>>>()?;
-                    let environment = filtered_host_environment(&inherited).await?;
-                    let session_id = SessionId::try_from(run_id.to_hex())?;
-                    (executable_path, launch.profile.arguments.clone(), environment, session_id)
-                }
-            };
+                    None => {
+                        let executable_path = PathBuf::from(launch.profile.program.as_str());
+                        if !executable_path.is_absolute() {
+                            return Err(Error::invalid_agent_run(
+                                InvalidRequestSite::WorkerProfileInvalid,
+                            ));
+                        }
+                        let inherited = launch
+                            .profile
+                            .environment_names
+                            .iter()
+                            .map(|name| {
+                                launch
+                                    .environment
+                                    .iter()
+                                    .find(|(key, _)| key == OsStr::new(name))
+                                    .cloned()
+                                    .ok_or_else(environment_refused)
+                            })
+                            .collect::<Result<Vec<_>>>()?;
+                        let environment = filtered_host_environment(&inherited).await?;
+                        let session_id = SessionId::try_from(run_id.to_hex())?;
+                        (
+                            executable_path,
+                            launch.profile.arguments.clone(),
+                            environment,
+                            session_id,
+                            None,
+                            None,
+                        )
+                    }
+                };
             let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
 
             let mut tracked = tracked.lock().map_err(|_| runner_lost(run_id))?;
@@ -498,8 +563,15 @@ impl AgentRunner for HostRunner {
             let (guard, io) = spawned.ok_or_else(|| {
                 Error::invalid_agent_run(InvalidRequestSite::WorkerProfileInvalid)
             })?;
-            let session =
-                HostSession::spawn(guard, io, session_id, launch.limits, output_bytes, host_relay)?;
+            let session = HostSession::spawn_with_key(
+                guard,
+                io,
+                session_id,
+                launch.limits,
+                output_bytes,
+                relay,
+                host_key,
+            )?;
             tracked
                 .insert(run_id, TrackedHostRun { attempt, fence, session: Arc::clone(&session) });
             RunHandle::micro_vm(run_id, attempt, Box::new(session))
@@ -609,8 +681,14 @@ impl ContainedWorkerSession for HostContainedSession {
                 environment,
                 &self.id,
             )?;
-            let session =
-                HostSession::spawn(guard, io, self.id.clone(), limits, MAX_OUTPUT_BYTES as u64)?;
+            let session = HostSession::spawn(
+                guard,
+                io,
+                self.id.clone(),
+                limits,
+                MAX_OUTPUT_BYTES as u64,
+                None,
+            )?;
             sessions.insert(self.id.clone(), Arc::clone(&session));
             self.session = Some(Arc::clone(&session));
             self.events = Some(session.take_events()?);

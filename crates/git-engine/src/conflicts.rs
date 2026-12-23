@@ -388,7 +388,7 @@ fn conflict_file(
     let content = conflict_workdir_content(repo, &path, None)?;
     let workdir_oid = workdir_content_oid(repo, &path, content.as_ref())?;
     let editor = match &content {
-        Some(WorkdirContent::File(bytes)) => Some(parse_conflict_hunks(bytes, &path)?),
+        Some(WorkdirContent::File(bytes)) => parse_conflict_hunks(bytes),
         Some(WorkdirContent::Symlink(_)) | None => None,
     };
     let mut hunks = editor.as_ref().map_or_else(Vec::new, |(_, hunks, _)| hunks.clone());
@@ -966,17 +966,16 @@ fn remove_conflict_path(
     }
 }
 
-fn parse_conflict_hunks(
-    content: &[u8],
-    path: &str,
-) -> Result<(ConflictEditor, Vec<ConflictHunk>, Vec<u8>), Error> {
+fn parse_conflict_hunks(content: &[u8]) -> Option<(ConflictEditor, Vec<ConflictHunk>, Vec<u8>)> {
     let mut parser = ConflictHunkParser::new();
 
     for line in content.split_inclusive(|byte| *byte == b'\n') {
-        parser.push(line, path)?;
+        if !parser.push(line) {
+            return None;
+        }
     }
 
-    parser.finish(path)
+    parser.finish()
 }
 
 enum ConflictHunkState {
@@ -1031,7 +1030,7 @@ impl ConflictHunkParser {
         }
     }
 
-    fn push(&mut self, line: &[u8], path: &str) -> Result<(), Error> {
+    fn push(&mut self, line: &[u8]) -> bool {
         self.file_line += 1;
         match self.state {
             ConflictHunkState::Outside => {
@@ -1055,7 +1054,7 @@ impl ConflictHunkParser {
                 } else if line.starts_with(CONFLICT_DIVIDER) {
                     self.state = ConflictHunkState::Theirs;
                 } else if line.starts_with(CONFLICT_START) || line.starts_with(CONFLICT_END) {
-                    return Err(conflict_error(path, "malformed conflict hunk"));
+                    return false;
                 } else {
                     self.ours.extend_from_slice(line);
                     self.editor_content.extend_from_slice(line);
@@ -1069,7 +1068,7 @@ impl ConflictHunkParser {
                     || line.starts_with(CONFLICT_ANCESTOR)
                     || line.starts_with(CONFLICT_END)
                 {
-                    return Err(conflict_error(path, "malformed conflict hunk"));
+                    return false;
                 } else {
                     self.ancestor.extend_from_slice(line);
                 }
@@ -1106,7 +1105,7 @@ impl ConflictHunkParser {
                     || line.starts_with(CONFLICT_ANCESTOR)
                     || line.starts_with(CONFLICT_DIVIDER)
                 {
-                    return Err(conflict_error(path, "malformed conflict hunk"));
+                    return false;
                 } else {
                     self.theirs.extend_from_slice(line);
                     self.theirs_content.extend_from_slice(line);
@@ -1114,12 +1113,12 @@ impl ConflictHunkParser {
                 }
             }
         }
-        Ok(())
+        true
     }
 
-    fn finish(self, path: &str) -> Result<(ConflictEditor, Vec<ConflictHunk>, Vec<u8>), Error> {
+    fn finish(self) -> Option<(ConflictEditor, Vec<ConflictHunk>, Vec<u8>)> {
         match self.state {
-            ConflictHunkState::Outside => Ok((
+            ConflictHunkState::Outside => Some((
                 ConflictEditor {
                     content: self.editor_content,
                     hunks: self.editor_hunks,
@@ -1129,7 +1128,7 @@ impl ConflictHunkParser {
                 self.hunks,
                 self.theirs_content,
             )),
-            _ => Err(conflict_error(path, "unterminated conflict hunk")),
+            _ => None,
         }
     }
 }

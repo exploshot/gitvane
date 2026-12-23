@@ -1,10 +1,12 @@
+use std::path::Path;
+
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ConflictScope, ConflictSide, ConflictsModel, HistoryReorder, HunkChoice, HunkState, Listing,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
-    OperationRefusal, RebaseDraft, ReorderOutcome, ReorderReason, RepositoryData, StepMove,
-    classify_results, finish_plan, mutation_unavailable_reason, recovery_plan, submit_plan,
-    undo_offer,
+    OperationRefusal, OperationsModel, RebaseDraft, ReorderOutcome, ReorderReason, RepositoryData,
+    StepMove, classify_results, ends_conflicts, finish_plan, mutation_unavailable_reason,
+    recovery_plan, submit_plan, undo_offer,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_reorder::{
@@ -672,4 +674,158 @@ fn a_history_change_between_drag_start_and_drop_is_refused() {
     let fresh_start = reorder.fingerprint();
     let accepted = reorder.settle(fresh_start, reorderable(), None, MOVABLE_FIRST, MOVABLE_LAST);
     assert!(matches!(accepted, ReorderOutcome::Plan(Ok(_))));
+}
+
+#[test]
+fn a_paused_rebase_finishing_keeps_integration_picks_through_reread() {
+    let integration = session(BranchIntegrationOperation::Merge, None, None, None);
+    let scope = ConflictScope::Session(Box::new(integration));
+    let files = vec![editable_conflict()];
+    let mut operations = OperationsModel::default();
+    let initial = operations.begin_conflicts_load();
+    assert!(operations.finish_conflicts_load(initial, scope.clone(), &files));
+    assert!(
+        operations
+            .conflicts
+            .as_mut()
+            .unwrap()
+            .choose_hunk(0, HunkChoice::Side(ConflictSide::Theirs))
+    );
+    let picked = merged_content(operations.conflicts.as_ref().unwrap());
+    operations.recoveries = vec![recovery(true, true)];
+    let plan = recovery_plan(&operations.recoveries, 0, OperationAction::Continue)
+        .expect("continue paused rebase");
+    assert_eq!(plan.operations.len(), 1);
+    assert!(matches!(plan.operations[0], MutationOperation::ContinueRebase { .. }));
+    let result = MutationResult::ContinueRebase(RebaseExecution {
+        sequencer_head_oid: FEATURE_OID.to_owned(),
+        applied_step_count: EXPECTED_STEPS as u32,
+        pause: None,
+    });
+    assert_eq!(classify_results(&[result], None), OperationOutcome::Completed);
+    let repository = Path::new("/repository");
+    let ends = plan
+        .operations
+        .iter()
+        .any(|operation| ends_conflicts(operation, repository, repository, &scope));
+    operations.close_finished(ends);
+    assert_eq!(
+        merged_content(operations.conflicts.as_ref().expect("integration still open")),
+        picked
+    );
+    let reread = operations.begin_conflicts_load();
+    assert!(operations.finish_conflicts_load(reread, scope, &files));
+    let kept = operations.conflicts.as_ref().unwrap();
+    assert!(kept.has_choices());
+    assert_eq!(
+        kept.selected().unwrap().editor.as_ref().unwrap().hunk_state(0),
+        Some(HunkState::Theirs)
+    );
+    assert_eq!(merged_content(kept), picked);
+}
+
+#[test]
+fn a_late_conflict_reread_cannot_reopen_a_closed_panel() {
+    let mut operations = OperationsModel::default();
+    let files = [editable_conflict()];
+    let initial = operations.begin_conflicts_load();
+    assert!(operations.finish_conflicts_load(initial, ConflictScope::Repository, &files));
+    let reread = operations.begin_conflicts_load();
+    operations.close_finished(true);
+    assert!(!operations.finish_conflicts_load(reread, ConflictScope::Repository, &files));
+    assert!(operations.conflicts.is_none());
+    assert!(!operations.panel_open());
+}
+
+#[test]
+fn a_late_conflict_reread_cannot_replace_a_newly_opened_panel() {
+    let mut operations = OperationsModel::default();
+    let files = [editable_conflict()];
+    let initial = operations.begin_conflicts_load();
+    assert!(operations.finish_conflicts_load(initial, ConflictScope::Repository, &files));
+    let reread = operations.begin_conflicts_load();
+    operations.close_conflicts();
+    for scope in [ConflictScope::Worktree(WORKTREE.into()), ConflictScope::Repository] {
+        let opening = operations.begin_conflicts_load();
+        assert!(!operations.finish_conflicts_load(reread, ConflictScope::Repository, &files));
+        assert!(operations.finish_conflicts_load(opening, scope.clone(), &files));
+        assert!(operations.conflicts.as_mut().unwrap().choose_hunk(0, HunkChoice::Neither));
+        assert!(!operations.finish_conflicts_load(reread, ConflictScope::Repository, &files));
+        let shown = operations.conflicts.as_ref().unwrap();
+        assert_eq!(shown.scope(), &scope);
+        assert_eq!(
+            shown.selected().unwrap().editor.as_ref().unwrap().hunk_state(0),
+            Some(HunkState::Neither)
+        );
+        operations.close_conflicts();
+    }
+}
+
+#[test]
+fn only_finishing_the_shown_conflict_target_closes_it() {
+    let repository = Path::new("/repository");
+    let worktree = Path::new(WORKTREE);
+    let integration = session(BranchIntegrationOperation::Merge, None, None, None);
+    let scope = ConflictScope::Session(Box::new(integration.clone()));
+    let finish = MutationOperation::ContinueBranchIntegrationMerge {
+        worktree_path: integration.worktree_path.clone(),
+        request: integration.request.clone(),
+    };
+    assert!(ends_conflicts(&finish, repository, repository, &scope));
+    let mut other_path = integration.clone();
+    other_path.worktree_path = "/another-worktree".to_owned();
+    assert!(!ends_conflicts(
+        &finish,
+        repository,
+        repository,
+        &ConflictScope::Session(Box::new(other_path))
+    ));
+    let mut other_request = integration;
+    other_request.request.source_ref = "refs/heads/another".to_owned();
+    assert!(!ends_conflicts(
+        &finish,
+        repository,
+        repository,
+        &ConflictScope::Session(Box::new(other_request))
+    ));
+    let expected =
+        MergeRecoveryToken { worktree_path: repository.to_string_lossy().into_owned(), ..token() };
+    let merge = MutationOperation::AbortMerge { expected, discard: false };
+    assert!(!ends_conflicts(&merge, repository, repository, &scope));
+    assert!(ends_conflicts(&merge, repository, repository, &ConflictScope::Repository));
+    assert!(!ends_conflicts(&merge, repository, worktree, &ConflictScope::Repository));
+    let native = MutationOperation::ContinueNativeRebase {};
+    let scope = ConflictScope::Worktree(worktree.to_owned());
+    assert!(!ends_conflicts(&native, repository, repository, &scope));
+    assert!(ends_conflicts(&native, repository, worktree, &scope));
+    let integration = session(
+        BranchIntegrationOperation::Rebase,
+        Some(pause()),
+        Some(repository.to_string_lossy().into_owned()),
+        None,
+    );
+    let finish = MutationOperation::ContinueBranchIntegrationRebase {
+        source_worktree_path: integration.source_worktree_path.clone().unwrap(),
+        request: integration.request.clone(),
+        pause: pause(),
+    };
+    assert!(ends_conflicts(
+        &finish,
+        repository,
+        repository,
+        &ConflictScope::Session(Box::new(integration.clone()))
+    ));
+    let mut other_pause = integration;
+    other_pause.pause.as_mut().unwrap().sequencer_path = "/another-sequencer".to_owned();
+    assert!(!ends_conflicts(
+        &finish,
+        repository,
+        repository,
+        &ConflictScope::Session(Box::new(other_pause))
+    ));
+    let mut operations = OperationsModel::default();
+    let opening = operations.begin_conflicts_load();
+    assert!(operations.finish_conflicts_load(opening, scope.clone(), &[editable_conflict()]));
+    operations.close_finished(ends_conflicts(&native, repository, worktree, &scope));
+    assert!(operations.conflicts.is_none());
 }

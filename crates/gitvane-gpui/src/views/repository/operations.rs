@@ -223,12 +223,12 @@ impl RepositoryView {
             }
             OperationAction::CloseConflicts => {
                 if self.guard_conflicts_choices(cx) {
-                    self.operations.conflicts = None;
+                    self.operations.close_conflicts();
                 }
             }
             OperationAction::ConfirmCloseConflicts => {
                 self.operations.conflicts_leave_confirm = false;
-                self.operations.conflicts = None;
+                self.operations.close_conflicts();
             }
             OperationAction::CancelCloseConflicts => {
                 self.operations.conflicts_leave_confirm = false
@@ -612,7 +612,16 @@ impl RepositoryView {
     ) {
         let OperationPlan { operations, job, failure, checkout } = plan;
         self.release_shown_stash(&operations);
-        let ends = operations.iter().any(ends_conflicts);
+        let ending = self
+            .operations
+            .conflicts
+            .as_ref()
+            .filter(|shown| {
+                operations
+                    .iter()
+                    .any(|operation| ends_conflicts(operation, &self.path, &path, shown.scope()))
+            })
+            .map(|shown| shown.scope().clone());
         let request = self.session_request();
         let working = self.runtime.mutate_all(path, operations);
         let messages = self.messages.clone();
@@ -631,6 +640,12 @@ impl RepositoryView {
                             for leftover in results.iter().filter_map(integration_leftover) {
                                 view.warn_leftover(Some(leftover), cx);
                             }
+                            let ends = ending.as_ref().is_some_and(|scope| {
+                                view.operations
+                                    .conflicts
+                                    .as_ref()
+                                    .is_some_and(|shown| shown.scope() == scope)
+                            });
                             view.finish_plan_outcome(outcome, job, ends, cx);
                             if switched
                                 && view.graph_selected == selected
@@ -821,10 +836,8 @@ impl RepositoryView {
     }
 
     fn close_finished(&mut self, ends_conflicts: bool, cx: &mut Context<Self>) {
-        if ends_conflicts {
-            self.operations.close_all();
-        } else {
-            self.operations.close_all_keeping_conflicts();
+        self.operations.close_finished(ends_conflicts);
+        if !ends_conflicts {
             self.reread_conflicts(cx);
         }
     }
@@ -837,6 +850,7 @@ impl RepositoryView {
     }
 
     fn open_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
+        let epoch = self.operations.begin_conflicts_load();
         let loading = match &scope {
             ConflictScope::Repository => self.runtime.merge_conflicts(self.path.clone()),
             ConflictScope::Worktree(path) => self.runtime.merge_conflicts(path.clone()),
@@ -848,13 +862,9 @@ impl RepositoryView {
         self.spawn_tracked(copy::JOB_LOADING_CONFLICTS, loading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(conflicts) => {
-                    view.operations.dialog = None;
-                    let mut loaded = ConflictsModel::new(scope, &conflicts);
-                    if let Some(previous) = &view.operations.conflicts {
-                        loaded.carry_choices(previous);
+                    if !view.operations.finish_conflicts_load(epoch, scope, &conflicts) {
+                        return;
                     }
-                    view.operations.conflicts = Some(loaded);
-                    view.operations.conflicts_leave_confirm = false;
                     view.dismiss_commit_card(cx);
                     view.settle_hover(None, cx);
                 }

@@ -182,6 +182,10 @@ fn conflict_marker_content() -> String {
 }
 
 fn build_two_conflict_fixture(name: &str) -> Fixture {
+    build_two_conflict_fixture_with_ours(name, OURS_CONTENT)
+}
+
+fn build_two_conflict_fixture_with_ours(name: &str, first_ours: &str) -> Fixture {
     let path = scratch_repo_path(name);
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
@@ -201,7 +205,8 @@ fn build_two_conflict_fixture(name: &str) -> Fixture {
     let base = repo.find_commit(base_oid).expect("base commit must be findable");
 
     for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
-        write_file(&path, file_name, OURS_CONTENT);
+        let content = if file_name == CONFLICT_FILE { first_ours } else { OURS_CONTENT };
+        write_file(&path, file_name, content);
         stage(&repo, file_name);
     }
     commit(&repo, Some("HEAD"), "ours", &base);
@@ -810,4 +815,73 @@ fn a_non_utf8_change_or_a_missing_hash_refuses_the_resolution() {
     write_file(&fixture.path, &fixture.conflict_path, b"\xfe\n");
     assert_refused_untouched(&fixture, stale, b"\xfe\n");
     assert_refused_untouched(&fixture, None, b"\xfe\n");
+}
+
+#[test]
+fn saving_merged_content_refuses_an_opening_conflict_marker() {
+    let fixture = build_fixture("merged-opening-marker");
+    let conflict = single_conflict(&fixture);
+    let original = std::fs::read(fixture.path.join(CONFLICT_FILE)).expect("original conflict");
+    let error = git_engine::resolve_merge_conflicts(
+        repo_path(&fixture),
+        &[ConflictResolution {
+            workdir_oid: conflict.workdir_oid,
+            path: conflict.path,
+            choice: ConflictResolutionChoice::Merged {
+                content: b"<<<<<<< ours\nunfinished\n".to_vec(),
+            },
+        }],
+    )
+    .expect_err("unfinished content must be refused");
+    assert!(matches!(error, Error::Conflict { .. }));
+    assert_eq!(
+        std::fs::read(fixture.path.join(CONFLICT_FILE)).expect("conflict left alone"),
+        original
+    );
+    assert!(fixture.repo.index().expect("index").has_conflicts());
+}
+
+#[test]
+fn saving_merged_content_accepts_ancestor_and_closing_marker_lines() {
+    let fixture = build_fixture("merged-other-markers");
+    let conflict = single_conflict(&fixture);
+    let content = b"||||||| literal ancestor\n>>>>>>> literal closing line\n";
+    git_engine::resolve_merge_conflicts(
+        repo_path(&fixture),
+        &[ConflictResolution {
+            workdir_oid: conflict.workdir_oid,
+            path: conflict.path,
+            choice: ConflictResolutionChoice::Merged { content: content.to_vec() },
+        }],
+    )
+    .expect("literal content must save");
+    assert_resolved(&fixture, content);
+}
+
+#[test]
+fn a_literal_opening_marker_limits_only_its_file_to_whole_side_resolution() {
+    let ours = "<<<<<<< literal content\nours\n";
+    let fixture = build_two_conflict_fixture_with_ours("literal-opening-marker", ours);
+    let listed =
+        git_engine::get_merge_conflicts(repo_path(&fixture)).expect("repository conflicts");
+    assert_eq!(listed.len(), 2);
+    let limited =
+        listed.iter().find(|file| file.path == CONFLICT_FILE).expect("literal marker file");
+    assert!(limited.editor.is_none());
+    assert!(limited.hunks.is_empty());
+    assert_eq!(limited.ours.as_ref().expect("literal ours").content, ours.as_bytes());
+    assert!(limited.theirs.is_some());
+    let other =
+        listed.iter().find(|file| file.path == SECOND_CONFLICT_FILE).expect("other conflict");
+    assert!(other.editor.is_some());
+    assert_eq!(other.hunks.len(), EXPECTED_HUNK_COUNT);
+    choose_ours(&fixture, limited.workdir_oid.clone()).expect("whole side must resolve");
+    assert_eq!(
+        std::fs::read(fixture.path.join(CONFLICT_FILE)).expect("whole side"),
+        ours.as_bytes()
+    );
+    let remaining =
+        git_engine::get_merge_conflicts(repo_path(&fixture)).expect("remaining conflict");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].path, SECOND_CONFLICT_FILE);
 }

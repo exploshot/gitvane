@@ -279,3 +279,38 @@ fn failed_cli_stream_cannot_publish_an_earlier_proposal() {
         Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::InvalidBundle })
     ));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_proposal_pinned_before_a_hand_edit_cannot_overwrite_it() {
+    let (root, operation, source_path, _alias) = linked_conflict_fixture();
+    let verified =
+        verified_paused_node(source_path.to_str().expect("source path"), &operation, "feature/a")
+            .expect("verified pause");
+    let bundle = verified.bundle().expect("paused bundle");
+    let mut proposal = ConflictAgentProposal {
+        node: bundle.node().clone(),
+        resolutions: vec![ConflictResolution {
+            workdir_oid: None,
+            path: CONFLICT_FILE.to_owned(),
+            choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
+        }],
+    };
+    verified.pin_proposal(&bundle, &mut proposal).expect("pinned proposal");
+    assert!(proposal.resolutions[0].workdir_oid.is_some());
+    let paused = root.path().join("paused-worktree");
+    let edited = b"hand edited after the proposal was read\n";
+    std::fs::write(paused.join(CONFLICT_FILE), edited).expect("hand edit");
+    assert!(matches!(
+        verified.accept(&bundle, proposal, true),
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
+    ));
+    assert_eq!(std::fs::read(paused.join(CONFLICT_FILE)).expect("preserved edit"), edited);
+    assert!(
+        Repository::open(paused)
+            .expect("paused repository")
+            .index()
+            .expect("index")
+            .has_conflicts()
+    );
+}

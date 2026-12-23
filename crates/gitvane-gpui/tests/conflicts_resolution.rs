@@ -235,3 +235,29 @@ fn closing_a_tab_or_quitting_with_conflict_choices_asks_first() {
     support::redraw(window);
     assert!(support::bounds(window, CONFLICTS_LEAVE_MODAL_SELECTOR.to_owned()).is_some());
 }
+
+#[test]
+fn a_pick_refuses_a_border_crossing_edit_and_keeps_other_block_edits() {
+    let conflict = fixture_conflict(
+        vec![hunk(b"FIRST\n", b"THEIRS_FIRST\n"), hunk(b"SECOND\n", b"THEIRS_SECOND\n")],
+        b"before\nFIRST\nbetween\nSECOND\nafter\n",
+        vec![(1, 2), (3, 4)],
+    );
+    let mut model = model_of(conflict.clone());
+    assert!(model.edit_result("before\nFIRST\nbetween\nHAND_SECOND\nafter\n".to_owned()));
+    assert!(model.choose_hunk(0, HunkChoice::Side(ConflictSide::Theirs)));
+    let edited = "before\nTHEIRS_FIRST\nbetween\nHAND_SECOND\nafter\n";
+    assert_eq!(model.selected().unwrap().editor.as_ref().unwrap().text(), edited);
+    let crossing = "BORDER_AND_FIRST\nbetween\nHAND_SECOND\nafter\n";
+    assert!(model.edit_result(crossing.to_owned()));
+    let mut reread = model_of(conflict);
+    reread.carry_choices(&model);
+    assert!(!reread.can_undo());
+    assert!(!reread.choose_hunk(0, HunkChoice::Side(ConflictSide::Ours)));
+    assert_eq!(reread.selected().unwrap().editor.as_ref().unwrap().text(), crossing);
+    assert!(reread.choose_hunk(1, HunkChoice::Side(ConflictSide::Theirs)));
+    assert_eq!(
+        reread.selected().unwrap().editor.as_ref().unwrap().text(),
+        "BORDER_AND_FIRST\nbetween\nTHEIRS_SECOND\nafter\n"
+    );
+}

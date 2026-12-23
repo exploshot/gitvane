@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationDefault,
     BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview,
@@ -749,11 +751,44 @@ fn result_outcome(
     }
 }
 
-pub fn ends_conflicts(operation: &MutationOperation) -> bool {
+pub fn ends_conflicts(
+    operation: &MutationOperation,
+    repository: &Path,
+    target: &Path,
+    scope: &ConflictScope,
+) -> bool {
+    match (operation, scope) {
+        (
+            MutationOperation::ResolveBranchIntegrationConflicts { worktree_path, request, .. }
+            | MutationOperation::ContinueBranchIntegrationMerge { worktree_path, request }
+            | MutationOperation::AbortBranchIntegrationMerge { worktree_path, request },
+            ConflictScope::Session(session),
+        ) => return *worktree_path == session.worktree_path && *request == session.request,
+        (
+            MutationOperation::ContinueBranchIntegrationRebase {
+                source_worktree_path,
+                pause,
+                request,
+            }
+            | MutationOperation::AbortBranchIntegrationRebase {
+                source_worktree_path,
+                pause,
+                request,
+            },
+            ConflictScope::Session(session),
+        ) => {
+            return session.pause.as_ref() == Some(pause)
+                && session.source_worktree_path.as_ref() == Some(source_worktree_path)
+                && *request == session.request;
+        }
+        (_, ConflictScope::Session(_)) => return false,
+        (_, ConflictScope::Repository) if target != repository => return false,
+        (_, ConflictScope::Worktree(path)) if target != path => return false,
+        _ => {}
+    }
     matches!(
         operation,
         MutationOperation::ResolveConflicts { .. }
-            | MutationOperation::ResolveBranchIntegrationConflicts { .. }
             | MutationOperation::ContinueNativeRebase { .. }
             | MutationOperation::SkipNativeRebase { .. }
             | MutationOperation::AbortNativeRebase { .. }
@@ -761,10 +796,6 @@ pub fn ends_conflicts(operation: &MutationOperation) -> bool {
             | MutationOperation::AbortRebase { .. }
             | MutationOperation::ContinueMerge { .. }
             | MutationOperation::AbortMerge { .. }
-            | MutationOperation::ContinueBranchIntegrationMerge { .. }
-            | MutationOperation::AbortBranchIntegrationMerge { .. }
-            | MutationOperation::ContinueBranchIntegrationRebase { .. }
-            | MutationOperation::AbortBranchIntegrationRebase { .. }
             | MutationOperation::ContinueRevert { .. }
             | MutationOperation::AbortRevert { .. }
             | MutationOperation::ContinueCherryPick { .. }
@@ -808,6 +839,7 @@ pub struct OperationsModel {
     pub abort_confirmation: Option<usize>,
     pub confirming_abort: bool,
     pub build_epoch: u32,
+    conflicts_epoch: u64,
     pub job: Option<(u64, OperationKind)>,
 }
 
@@ -817,20 +849,56 @@ impl OperationsModel {
     }
 
     pub fn close_all(&mut self) {
-        self.conflicts = None;
+        self.close_conflicts();
         self.close_all_keeping_conflicts();
     }
 
     pub fn close_all_keeping_conflicts(&mut self) {
         self.dialog = None;
-        if !self.conflicts.as_ref().is_some_and(ConflictsModel::has_choices) {
-            self.conflicts = None;
-        }
         self.conflicts_leave_confirm = false;
         self.abort_confirmation = None;
         self.confirming_abort = false;
         self.undo = None;
         self.discard_rebase();
+    }
+
+    pub fn close_conflicts(&mut self) {
+        self.conflicts_epoch = self.conflicts_epoch.wrapping_add(1);
+        self.conflicts = None;
+    }
+
+    pub fn begin_conflicts_load(&mut self) -> u64 {
+        self.conflicts_epoch = self.conflicts_epoch.wrapping_add(1);
+        self.conflicts_epoch
+    }
+
+    pub fn finish_conflicts_load(
+        &mut self,
+        epoch: u64,
+        scope: ConflictScope,
+        conflicts: &[shared_types::MergeConflict],
+    ) -> bool {
+        if self.conflicts_epoch != epoch {
+            return false;
+        }
+        let mut loaded = ConflictsModel::new(scope, conflicts);
+        if let Some(previous) = &self.conflicts
+            && previous.scope() == loaded.scope()
+        {
+            loaded.carry_choices(previous);
+        }
+        self.conflicts = Some(loaded);
+        self.conflicts_leave_confirm = false;
+        self.dialog = None;
+        true
+    }
+
+    pub fn close_finished(&mut self, ends_conflicts: bool) {
+        if ends_conflicts {
+            self.close_all();
+        } else {
+            self.close_all_keeping_conflicts();
+        }
     }
 
     pub fn discard_rebase(&mut self) {

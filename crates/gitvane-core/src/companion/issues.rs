@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::sync::Arc;
 
-use providers::issue_tracker::MAX_COMMENT_BYTES;
+use providers::issue_tracker::{MAX_COMMENT_BYTES, STATE_NOT_ADMITTED, WRITE_REJECTED};
 
 use shared_errors::{CompanionRejection, DispatchPhase, Error, Result};
 use shared_types::companion::{
@@ -28,7 +28,7 @@ use super::{
 };
 use crate::issue_intake::{
     IssueCursor, IssueIntake, IssueScope, PROVIDER_ISSUE_PREFIX, cached_provider_issue_page,
-    forget_provider_issue_pages, read_tracker_bindings, refresh_provider_issue_page,
+    drop_cached_provider_issue, read_tracker_bindings, refresh_provider_issue_page,
 };
 use crate::issue_trackers::{
     JiraIssueAction, TrackerService, TrackerWrite, issue_prefix, list_connections_impl,
@@ -141,8 +141,12 @@ fn refusal(error: &Error) -> Option<CompanionRejection> {
         Error::YouTrackRateLimited { .. } | Error::RateLimited { .. } => {
             Some(CompanionRejection::IssueTrackerBusy)
         }
-        Error::Validation { .. }
-        | Error::Authentication { .. }
+        Error::Validation { reason }
+            if reason == WRITE_REJECTED || reason == STATE_NOT_ADMITTED =>
+        {
+            Some(CompanionRejection::IssueChangeRefused)
+        }
+        Error::Authentication { .. }
         | Error::ProviderRefused { .. }
         | Error::ProviderPermissionDenied { .. }
         | Error::ProviderResponse { status_code: 400..=499, .. } => {
@@ -209,38 +213,40 @@ impl CompanionHost {
             if query.closed { ProviderIssueState::Closed } else { ProviderIssueState::Open };
         let scope = if query.mine { IssueScope::Assigned } else { IssueScope::Open };
         let mut problem = false;
-        let key = format!("{}{}/{}", refresh_prefix(&repository.id), query.closed, query.mine);
-        let turn = match query.refresh {
-            true => self.refreshes.turn(&key).await,
-            false => None,
-        };
-        if turn.is_some() {
-            if let Some(forge) = &forge {
+        let prefix = refresh_prefix(&repository.id);
+        let forge_turn = format!("{prefix}forge/{}", query.closed);
+        let tracker_turn = format!("{prefix}tracker/{}", query.mine);
+        if query.refresh {
+            if let Some(forge) = &forge
+                && let Some(turn) = self.refreshes.turn(&forge_turn).await
+            {
                 let target = forge.repository.clone();
-                if let Err(error) =
-                    refresh_provider_issue_page(&self.providers, target, None, state).await
-                {
+                let refreshed =
+                    refresh_provider_issue_page(&self.providers, target, None, state).await;
+                let failed = refreshed.is_err();
+                if let Err(error) = refreshed {
                     tracing::warn!(code = error.code(), "a phone could not refresh issues");
-                    problem = true;
                 }
+                problem |= failed;
+                turn.finish(failed);
             }
-            if tracked {
+            if tracked && let Some(turn) = self.refreshes.turn(&tracker_turn).await {
                 let listed = trackers
                     .intake
                     .list(&trackers.path, scope, &IssueCursor::new(), trackers.bindings.clone())
                     .await;
-                match listed {
-                    Ok(listing) => problem |= !listing.failures.is_empty(),
+                let failed = match listed {
+                    Ok(listing) => !listing.failures.is_empty(),
                     Err(error) => {
                         tracing::warn!(code = error.code(), "a phone could not refresh a tracker");
-                        problem = true;
+                        true
                     }
-                }
+                };
+                problem |= failed;
+                turn.finish(failed);
             }
         }
-        drop(turn);
-        let tried = self.refreshes.tried(&key).await;
-        let mut unread = false;
+        let mut never_loaded = false;
         let mut rows = Vec::new();
         let mut more_at_source = false;
         if let Some(forge) = &forge {
@@ -259,7 +265,8 @@ impl CompanionHost {
                     rows.extend(kept.map(forge_row));
                     more_at_source |= page.next_cursor.is_some();
                 }
-                None => unread = true,
+                None if self.refreshes.tried(&forge_turn).await => problem = true,
+                None => never_loaded = true,
             }
         }
         if tracked {
@@ -272,11 +279,10 @@ impl CompanionHost {
                     rows.extend(listing.issues.iter().map(tracker_row));
                     more_at_source |= !listing.cursor.is_empty();
                 }
-                None => unread = true,
+                None if self.refreshes.tried(&tracker_turn).await => problem = true,
+                None => never_loaded = true,
             }
         }
-        problem |= unread && tried;
-        let never_loaded = unread && !tried;
         let search = text(&query.search).to_lowercase();
         rows.retain(|row| found_by(row, &search));
         rows.sort_by_key(|row| Reverse(row.updated_at_seconds));
@@ -307,6 +313,9 @@ impl CompanionHost {
         let may_write =
             self.require(device)?.capabilities.contains(&CompanionCapability::WriteIssues);
         let repository = self.repository(repository)?;
+        if !self.refreshes.admit().await {
+            return Err(rejected(CompanionRejection::IssueTrackerBusy));
+        }
         let issue = match self.issue_desk().found_issue(&repository, tracker, key).await? {
             Found::Forge { repository, issue, .. } => {
                 let details = issue.details.as_ref();
@@ -431,12 +440,24 @@ impl IssueDesk {
                 let provider = self.providers.provider().as_ref();
                 let CachedRepository { repository: target, account, .. } = *repository;
                 let remote_id = target.remote_id.clone();
+                let listed = match issue.state {
+                    ProviderRequestState::Open => ProviderIssueState::Open,
+                    ProviderRequestState::Closed
+                    | ProviderRequestState::Merged
+                    | ProviderRequestState::Locked => ProviderIssueState::Closed,
+                };
                 transition_provider_issue_impl(provider, target, number, &id)
                     .await
                     .map_err(unconfirmed)?;
-                let forgotten =
-                    forget_provider_issue_pages(&self.providers, &account, &remote_id).await;
-                if let Err(error) = forgotten {
+                let dropped = drop_cached_provider_issue(
+                    &self.providers,
+                    &account,
+                    &remote_id,
+                    listed,
+                    number,
+                )
+                .await;
+                if let Err(error) = dropped {
                     tracing::warn!(code = error.code(), "a stored issue list was kept");
                 }
                 Ok(())
@@ -471,7 +492,7 @@ impl IssueDesk {
                 written.map_err(unconfirmed)
             }
             (
-                Found::Tracker { service, connection, issue, .. },
+                Found::Tracker { trackers, service, connection, issue },
                 CompanionIssueChange::Move { id },
             ) => {
                 let key = issue.issue_id;
@@ -479,10 +500,17 @@ impl IssueDesk {
                 if !offered.iter().any(|transition| transition.id == id) {
                     return Err(rejected(CompanionRejection::StateChanged));
                 }
+                let prefix = issue_prefix(&key)?.to_owned();
                 right.require()?;
-                let connection_id = connection.connection_id.clone();
-                service.issue_transition(*connection, key, id).await.map_err(unconfirmed)?;
-                if let Err(error) = service.invalidate_connection(&connection_id).await {
+                service
+                    .issue_transition((*connection).clone(), key, id)
+                    .await
+                    .map_err(unconfirmed)?;
+                let forgotten = trackers
+                    .intake
+                    .forget_tracker_pages(&trackers.path, &connection, &prefix)
+                    .await;
+                if let Err(error) = forgotten {
                     tracing::warn!(code = error.code(), "a stored issue list was kept");
                 }
                 Ok(())

@@ -26,6 +26,7 @@ use crate::repository_pull_requests::{RepositorySource, stored_repository};
 const INBOX_PAGE: usize = 50;
 const MAX_DASHBOARD_REPOSITORIES: usize = 100;
 const SWEEP_WAIT: Duration = Duration::from_secs(20);
+const SWEEP_LIMIT: Duration = Duration::from_secs(5 * 60);
 const INBOX_REFRESH: &str = "inbox";
 
 struct Waiting<'loaded> {
@@ -42,7 +43,9 @@ impl Waiting<'_> {
 
 impl CompanionHost {
     pub(super) async fn inbox(&self, from: u32, refresh: bool) -> Result<CompanionReply> {
-        let failed_sweep = refresh && !self.sweep_inbox().await;
+        if refresh {
+            self.sweep_inbox().await;
+        }
         let loaded = self.loaded_inbox().await?;
         let waiting = self.waiting(&loaded).await?;
         let open = self.stored_open_repositories().await?;
@@ -89,13 +92,14 @@ impl CompanionHost {
                 .chain(group.account_notices.iter().map(|account| &account.notice))
                 .any(|notice| !notice.is_informational())
         });
+        let troubled = self.refreshes.troubled(INBOX_REFRESH, SWEEP_WAIT).await;
         Ok(CompanionReply::Inbox {
             inbox: CompanionInbox {
                 items,
                 total,
                 next,
                 never_loaded: loaded.needs_initial_sweep,
-                problem: problem || failed_sweep,
+                problem: problem || troubled,
             },
         })
     }
@@ -213,26 +217,30 @@ impl CompanionHost {
         Ok(stored)
     }
 
-    async fn sweep_inbox(&self) -> bool {
-        let Some(turn) = self.refreshes.turn(INBOX_REFRESH).await else { return true };
+    async fn sweep_inbox(&self) {
+        let Some(turn) = self.refreshes.turn(INBOX_REFRESH).await else { return };
         let providers = Arc::clone(&self.providers);
         let sweep = tokio::spawn(async move {
-            let _turn = turn;
-            providers.provider().restore_once().await?;
-            sweep_dashboard_pull_requests(&providers, Arc::new(|_| Ok(()))).await?;
-            Ok::<(), Error>(())
+            let work = async {
+                providers.provider().restore_once().await?;
+                sweep_dashboard_pull_requests(&providers, Arc::new(|_| Ok(()))).await?;
+                Ok::<(), Error>(())
+            };
+            let failed = match tokio::time::timeout(SWEEP_LIMIT, work).await {
+                Ok(Ok(())) => false,
+                Ok(Err(error)) => {
+                    tracing::warn!(code = error.code(), "a phone could not refresh the inbox");
+                    true
+                }
+                Err(_) => {
+                    tracing::warn!("the inbox refresh for a phone took too long");
+                    true
+                }
+            };
+            turn.finish(failed);
         });
-        match tokio::time::timeout(SWEEP_WAIT, sweep).await {
-            Ok(Ok(Ok(()))) => true,
-            Ok(Ok(Err(error))) => {
-                tracing::warn!(code = error.code(), "a phone could not refresh the inbox");
-                false
-            }
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "the inbox refresh for a phone stopped");
-                false
-            }
-            Err(_) => false,
+        if let Ok(Err(error)) = tokio::time::timeout(SWEEP_WAIT, sweep).await {
+            tracing::warn!(%error, "the inbox refresh for a phone stopped");
         }
     }
 }

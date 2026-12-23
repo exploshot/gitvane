@@ -683,7 +683,7 @@ impl TrackerService {
             .map(Arc::new)
     }
 
-    pub(crate) async fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
+    async fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
         self.invalidate_bindings(connection_id).await?;
         self.preview_clients.lock().await.remove(connection_id);
         self.assets.invalidate_connection(connection_id)?;

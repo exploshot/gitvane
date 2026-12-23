@@ -92,19 +92,35 @@ pub async fn refresh_provider_issue_page(
     result
 }
 
-pub(crate) async fn forget_provider_issue_pages(
+pub(crate) async fn drop_cached_provider_issue(
     environment: &ProviderEnvironment,
     account: &str,
     remote_id: &str,
+    state: ProviderIssueState,
+    number: u64,
 ) -> Result<()> {
-    for state in [ProviderIssueState::Open, ProviderIssueState::Closed] {
+    let mut cursor = None;
+    let mut seen = HashSet::new();
+    while seen.insert(cursor.clone()) {
         let key = CacheKey::Forge {
             account: account.to_owned(),
             remote_id: remote_id.to_owned(),
             state,
-            cursor: None,
+            cursor,
         };
-        issue_cache::invalidate(environment.store(), &key).await?;
+        let Some(mut page) =
+            issue_cache::load::<ProviderIssuePage>(environment.store(), &key).await?
+        else {
+            break;
+        };
+        let held = page.items.len();
+        page.items.retain(|issue| issue.number != number);
+        if page.items.len() < held {
+            page.records = page.items.iter().map(providers::issue_sources::provider).collect();
+            issue_cache::save(environment.store(), &key, &page).await?;
+        }
+        let Some(next) = page.next_cursor else { break };
+        cursor = Some(next);
     }
     Ok(())
 }
@@ -152,6 +168,27 @@ pub async fn cached_provider_issue_page(
 }
 
 impl IssueIntake {
+    pub(crate) async fn forget_tracker_pages(
+        &self,
+        repo_path: &str,
+        connection: &TrackerConnection,
+        prefix: &str,
+    ) -> Result<()> {
+        let version = self.cache_version(connection).await?;
+        for assigned in [false, true] {
+            let key = CacheKey::Tracker {
+                connection: connection.clone(),
+                repository: repo_path.to_owned(),
+                prefix: prefix.to_owned(),
+                assigned,
+                offset: 0,
+                version,
+            };
+            issue_cache::invalidate(&self.store, &key).await?;
+        }
+        Ok(())
+    }
+
     pub async fn preview_sources(
         &self,
         repo_path: &str,

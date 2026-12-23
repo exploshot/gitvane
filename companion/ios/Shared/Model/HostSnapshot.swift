@@ -122,8 +122,20 @@ struct SnapshotFiles {
     func readUnsent(_ computer: Computer) throws -> [UnsentKey: Unsent] {
         let file = unsentFile(computer)
         guard FileManager.default.fileExists(atPath: file.path()) else { return [:] }
-        let saved = try JSONDecoder().decode([SavedText].self, from: Data(contentsOf: file))
+        let stored = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
+        let current = try JSONSerialization.data(withJSONObject: Self.withMergeShown(stored))
+        let saved = try JSONDecoder().decode([SavedText].self, from: current)
         return Dictionary(saved.map { ($0.key, $0.value) }) { $1 }
+    }
+
+    private static func withMergeShown(_ value: Any) -> Any {
+        if let list = value as? [Any] { return list.map(withMergeShown) }
+        guard var object = (value as? [String: Any])?.mapValues(withMergeShown) else { return value }
+        if var submit = object["submit"] as? [String: Any], submit["mergeShown"] == nil {
+            submit["mergeShown"] = false
+            object["submit"] = submit
+        }
+        return object
     }
 
     func writeUnsent(_ unsent: [UnsentKey: Unsent], of computer: Computer) throws {

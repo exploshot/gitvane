@@ -47,6 +47,7 @@ pub const MODEL_ACTION_MORE_RUNS: &str = "More parallel runs";
 pub const MODEL_WAITING: &str = "Waiting for browser sign-in";
 pub const MODEL_TERMINAL_WAITING: &str = "Finish signing in from a terminal";
 pub const MODEL_SIGNING_IN: &str = "Signing in";
+pub const MODEL_CLI_CHECK_FAILED: &str = "GitVane could not check for this program";
 pub const MODEL_CLI_FOUND: &str = "CLI found";
 pub const MODEL_CLI_MISSING: &str = "CLI not found";
 pub const MODEL_RUNNING: &str = "running";

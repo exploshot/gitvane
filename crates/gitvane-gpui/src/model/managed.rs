@@ -454,11 +454,13 @@ const TILES: [Tile; 3] = [
     },
 ];
 
-fn cli_available(snapshot: &ModelProviderSnapshot, tool: AccountToolKind) -> bool {
+fn cli_available(snapshot: &ModelProviderSnapshot, tool: AccountToolKind) -> Option<bool> {
     match tool {
         AccountToolKind::ClaudeCode => snapshot.claude_available,
         AccountToolKind::Codex => snapshot.codex_available,
-        AccountToolKind::Antigravity => snapshot.antigravity == AntigravityAvailability::Ready,
+        AccountToolKind::Antigravity => {
+            Some(snapshot.antigravity == AntigravityAvailability::Ready)
+        }
     }
 }
 
@@ -534,15 +536,29 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
     let name = copy::tool_name(tile.tool);
     let connecting = logins.iter().find(|login| login.connecting);
     let antigravity = tile.tool == AccountToolKind::Antigravity;
-    let found =
-        if antigravity { copy::MODEL_ANTIGRAVITY_READY } else { copy::MODEL_CLI_FOUND }.to_owned();
-    let (state, actions) = match (cli_available(snapshot, tile.tool), connecting) {
-        (false, _) => missing_tool(tile.tool),
-        (true, Some(login)) if login.tool == tile.tool => {
+    let available = cli_available(snapshot, tile.tool);
+    let found = match available {
+        Some(true) => {
+            if antigravity {
+                copy::MODEL_ANTIGRAVITY_READY
+            } else {
+                copy::MODEL_CLI_FOUND
+            }
+        }
+        Some(false) => {
+            let (state, actions) = missing_tool(tile.tool);
+            let detail = [tile.description, state.as_str()].join(copy::MODEL_SEPARATOR);
+            return row(tile.id, name, detail, actions);
+        }
+        None => copy::MODEL_CLI_CHECK_FAILED,
+    }
+    .to_owned();
+    let (state, actions) = match connecting {
+        Some(login) if login.tool == tile.tool => {
             (login_state(login).to_owned(), login_actions(snapshot, login))
         }
-        (true, Some(_)) => (found, Vec::new()),
-        (true, None) => {
+        Some(_) => (found, Vec::new()),
+        None => {
             let connect =
                 action(copy::MODEL_ACTION_CONNECT, ManagedCommand::ConnectModel(tile.tool));
             (found, std::iter::once(connect).chain(antigravity.then(terms_action)).collect())
@@ -583,19 +599,22 @@ fn model_status(
             running => copy::model_disabled_running(running),
         });
     }
-    let missing_cli = matches!(account.lane, ModelProviderLane::Subscription)
-        && !cli_available(snapshot, account.tool);
-    match (account.availability, missing_cli) {
-        (ModelProviderAvailability::Unavailable, true) => {
-            return Ok(copy::MODEL_CLI_MISSING.to_owned());
+    if matches!(account.lane, ModelProviderLane::Subscription)
+        && matches!(account.availability, ModelProviderAvailability::Unavailable)
+    {
+        match cli_available(snapshot, account.tool) {
+            Some(true) => {}
+            Some(false) => return Ok(copy::MODEL_CLI_MISSING.to_owned()),
+            None => return Ok(copy::MODEL_CLI_CHECK_FAILED.to_owned()),
         }
-        (
-            ModelProviderAvailability::SignedOut
-            | ModelProviderAvailability::Unavailable
-            | ModelProviderAvailability::Unreachable
-            | ModelProviderAvailability::ExperimentalOff,
-            _,
-        ) => return Ok(availability_label(account).to_owned()),
+    }
+    match account.availability {
+        ModelProviderAvailability::SignedOut
+        | ModelProviderAvailability::Unavailable
+        | ModelProviderAvailability::Unreachable
+        | ModelProviderAvailability::ExperimentalOff => {
+            return Ok(availability_label(account).to_owned());
+        }
         _ => {}
     }
     if let Some(cooling) = &account.cooling {
@@ -647,10 +666,9 @@ fn account_actions(
     if subscription {
         let sign_in = ManagedCommand::SignInModel { account: id.clone(), tool: account.tool };
         let cli = cli_available(snapshot, account.tool);
-        let build = |label| {
-            if cli {
-                action(label, sign_in.clone())
-            } else {
+        let build = |label| match cli {
+            Some(true) | None => action(label, sign_in.clone()),
+            Some(false) => {
                 unavailable_action(label, sign_in.clone(), copy::MODEL_REASON_CLI_MISSING)
             }
         };

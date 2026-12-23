@@ -511,13 +511,8 @@ impl ContainedWorkerSession for HostContainedSession {
                 environment,
                 &self.id,
             )?;
-            let session = HostSession::spawn(
-                guard,
-                io,
-                self.id.clone(),
-                limits,
-                MAX_OUTPUT_BYTES as u64,
-            )?;
+            let session =
+                HostSession::spawn(guard, io, self.id.clone(), limits, MAX_OUTPUT_BYTES as u64)?;
             sessions.insert(self.id.clone(), Arc::clone(&session));
             self.session = Some(Arc::clone(&session));
             self.events = Some(session.take_events()?);

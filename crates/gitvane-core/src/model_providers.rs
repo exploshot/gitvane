@@ -155,8 +155,8 @@ pub struct ModelProviderSnapshot {
     pub accounts: Vec<ModelProviderAccount>,
     pub available_capacity: usize,
     pub cooling_capacity: usize,
-    pub claude_available: bool,
-    pub codex_available: bool,
+    pub claude_available: Option<bool>,
+    pub codex_available: Option<bool>,
     pub antigravity: AntigravityAvailability,
 }
 
@@ -174,30 +174,23 @@ pub fn snapshot(store: Arc<SqlStore>, profile_root: &Path) -> Result<ModelProvid
 }
 
 fn prepare_snapshot(store: Arc<SqlStore>, profile_root: &Path) -> Result<PreparedSnapshot> {
+    let cli_availability = cli_availability_for_settings()?;
     for _ in 0..MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS {
         let (registry, revision) = store.load_configured_account_registry_revision()?;
-        if let Some(prepared) =
-            prepare_snapshot_at_revision(Arc::clone(&store), profile_root, &registry, revision)?
-        {
-            return Ok(prepared);
+        let prepared = snapshot_from_registry(
+            Arc::clone(&store),
+            profile_root,
+            &registry,
+            revision.clone(),
+            true,
+            cli_availability,
+        );
+        let (_, current_revision) = store.load_configured_account_registry_revision()?;
+        if current_revision == revision {
+            return prepared;
         }
     }
     Err(unavailable())
-}
-
-fn prepare_snapshot_at_revision(
-    store: Arc<SqlStore>,
-    profile_root: &Path,
-    registry: &AccountRegistry,
-    revision: String,
-) -> Result<Option<PreparedSnapshot>> {
-    let prepared =
-        snapshot_from_registry(Arc::clone(&store), profile_root, registry, revision.clone(), true);
-    let (_, current_revision) = store.load_configured_account_registry_revision()?;
-    if current_revision != revision {
-        return Ok(None);
-    }
-    prepared.map(Some)
 }
 
 fn snapshot_from_registry(
@@ -206,7 +199,9 @@ fn snapshot_from_registry(
     registry: &AccountRegistry,
     revision: String,
     include_pool: bool,
+    cli_availability: (Option<bool>, Option<bool>),
 ) -> Result<PreparedSnapshot> {
+    let (claude_available, codex_available) = cli_availability;
     if registry.accounts().is_empty() {
         return Ok(PreparedSnapshot {
             snapshot: ModelProviderSnapshot {
@@ -214,10 +209,8 @@ fn snapshot_from_registry(
                 accounts: Vec::new(),
                 available_capacity: 0,
                 cooling_capacity: 0,
-                claude_available: tool_availability_for_settings(AccountToolKind::ClaudeCode)?
-                    == Some(true),
-                codex_available: tool_availability_for_settings(AccountToolKind::Codex)?
-                    == Some(true),
+                claude_available,
+                codex_available,
                 antigravity: antigravity::availability(data_directory(profile_root)?)?,
             },
             probes: Vec::new(),
@@ -258,9 +251,8 @@ fn snapshot_from_registry(
             accounts,
             available_capacity,
             cooling_capacity,
-            claude_available: tool_availability_for_settings(AccountToolKind::ClaudeCode)?
-                == Some(true),
-            codex_available: tool_availability_for_settings(AccountToolKind::Codex)? == Some(true),
+            claude_available,
+            codex_available,
             antigravity: antigravity::availability(data_directory(profile_root)?)?,
         },
         probes,
@@ -480,7 +472,14 @@ fn prepare_applied_mutation(
     } else {
         false
     };
-    snapshot_from_registry(store, profile_root, registry, revision, include_pool)
+    snapshot_from_registry(
+        store,
+        profile_root,
+        registry,
+        revision,
+        include_pool,
+        cli_availability_for_settings()?,
+    )
 }
 
 fn reconcile_pool(
@@ -666,18 +665,15 @@ pub fn tool_available_from_resolution(resolution: Result<Option<PathBuf>>) -> Re
     resolution.map(|executable| executable.is_some())
 }
 
-pub fn tool_availability_for_settings(tool: AccountToolKind) -> Result<Option<bool>> {
-    tool_availability_for_settings_from_resolution(tool_executable(tool))
-}
-
-pub fn tool_availability_for_settings_from_resolution(
-    resolution: Result<Option<PathBuf>>,
-) -> Result<Option<bool>> {
-    match resolution {
-        Ok(executable) => Ok(Some(executable.is_some())),
+fn cli_availability_for_settings() -> Result<(Option<bool>, Option<bool>)> {
+    match cli_search_paths() {
+        Ok(paths) => Ok((
+            Some(resolve_cli_in(CLAUDE_PROGRAM, &paths).is_some()),
+            Some(resolve_cli_in(CODEX_PROGRAM, &paths).is_some()),
+        )),
         Err(Error::MicroVmRefused {
             reason: MicroVmRefusal::LaunchPathDiscoveryFailed(_), ..
-        }) => Ok(None),
+        }) => Ok((None, None)),
         Err(error) => Err(error),
     }
 }
@@ -710,10 +706,8 @@ pub async fn agent_settings_status(
         ),
         Some(IsolationClass::Host) | None => {
             blocking_account_task(move || {
-                Ok((
-                    tool_availability_for_settings(AccountToolKind::Codex)?,
-                    tool_availability_for_settings(AccountToolKind::ClaudeCode)?,
-                ))
+                let (claude, codex) = cli_availability_for_settings()?;
+                Ok((codex, claude))
             })
             .await?
         }

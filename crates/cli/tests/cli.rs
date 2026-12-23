@@ -364,22 +364,20 @@ fn gv_insights_preserve_loss_and_refusal_across_commands() {
 fn human_git_output_escapes_terminal_controls_and_json_keeps_raw_values() {
     use gitvane_cli::reply::{Output, Reply};
 
-    let raw = "remote\u{001b}[31mred\u{0007}\r\nnext";
-    let output =
-        Output::new("fetch", &serde_json::json!({ "stderr": raw }), raw.to_owned()).unwrap();
-    let safe = gitvane_cli::output::terminal_safe(&output.text);
-    assert_eq!(safe, "remote\\u{1b}[31mred\\u{7}\\r\nnext");
-    let json = serde_json::to_value(Reply::from_output(&output)).unwrap();
-    assert_eq!(json["result"]["stderr"], raw);
-}
-
-#[test]
-fn terminal_output_escapes_bidirectional_formatting_characters() {
-    let raw = "before\u{202e}reversed\u{2066}isolated\u{2069}after";
-    assert_eq!(
-        gitvane_cli::output::terminal_safe(raw),
-        "before\\u{202e}reversed\\u{2066}isolated\\u{2069}after"
-    );
+    for (raw, expected) in [
+        ("remote\u{001b}[31mred\u{0007}\r\nnext", "remote\\u{1b}[31mred\\u{7}\\r\nnext"),
+        (
+            "before\u{202e}reversed\u{2066}isolated\u{2069}after",
+            "before\\u{202e}reversed\\u{2066}isolated\\u{2069}after",
+        ),
+    ] {
+        let output =
+            Output::new("fetch", &serde_json::json!({ "stderr": raw }), raw.to_owned()).unwrap();
+        let safe = gitvane_cli::output::terminal_safe(&output.text);
+        assert_eq!(safe, expected, "{raw:?}");
+        let json = serde_json::to_value(Reply::from_output(&output)).unwrap();
+        assert_eq!(json["result"]["stderr"], raw, "{raw:?}");
+    }
 }
 
 #[tokio::test]

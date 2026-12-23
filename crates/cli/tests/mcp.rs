@@ -1803,40 +1803,23 @@ fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() 
 
 // NGG-598
 #[test]
-fn mcp_lease_take_refuses_a_non_gv_first_word() {
+fn mcp_lease_take_refuses_a_disallowed_first_word() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
-    let reply = server.send(&json!({
-        "jsonrpc": "2.0", "id": 24, "method": "tools/call",
-        "params": {"name": "lease.take", "arguments": {
-            "owner": "marc", "task": "ngg-598", "command": ["sh", "-c", "echo hi"]
-        }}
-    }));
-    assert_eq!(reply["result"]["isError"], true, "{reply}");
-    assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
-    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
-    assert_eq!(list_exit, 0, "{listed}");
-    let leases = listed["result"]["data"].as_array().unwrap();
-    assert_eq!(leases.len(), 0, "refused take must not have acquired a lease: {leases:?}");
-}
-
-// NGG-598
-#[test]
-fn mcp_lease_take_refuses_mcp_as_the_first_word() {
-    let fixture = common::repository();
-    let mut server = Server::start(&fixture.path);
-    let reply = server.send(&json!({
-        "jsonrpc": "2.0", "id": 25, "method": "tools/call",
-        "params": {"name": "lease.take", "arguments": {
-            "owner": "marc", "task": "ngg-598", "command": ["mcp"]
-        }}
-    }));
-    assert_eq!(reply["result"]["isError"], true, "{reply}");
-    assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
-    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
-    assert_eq!(list_exit, 0, "{listed}");
-    let leases = listed["result"]["data"].as_array().unwrap();
-    assert_eq!(leases.len(), 0, "refused take must not have acquired a lease: {leases:?}");
+    for (id, command, case) in [
+        (24, json!(["sh", "-c", "echo hi"]), "non-gv first word"),
+        (25, json!(["mcp"]), "mcp as the first word"),
+    ] {
+        let reply = server.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "lease.take", "arguments": {
+                "owner": "marc", "task": "ngg-598", "command": command
+            }}
+        }));
+        assert_eq!(reply["result"]["isError"], true, "{case}: {reply}");
+        assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+    }
+    assert_no_lease(&fixture.path);
 }
 
 fn take(server: &mut Server, id: u64, trailing: &[&str]) -> Value {

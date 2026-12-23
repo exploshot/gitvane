@@ -2282,6 +2282,7 @@ impl ReviewView {
             |view: &mut Self| &mut view.dependency_card,
             Self::dismiss_dependency_card,
             None,
+            |_, cx| cx.notify(),
             cx,
         ))
     }
@@ -3855,6 +3856,7 @@ impl Render for ReviewView {
         let on_dependency_token = dependency_token_hover(
             |view: &mut Self, token| view.dependencies.pointer(token),
             |view: &mut Self| &mut view.dependency_card,
+            |_, cx| cx.notify(),
             cx,
         );
         let dependency_card = self.dependency_card_host(cx);

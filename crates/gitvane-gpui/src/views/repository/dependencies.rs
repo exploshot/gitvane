@@ -205,6 +205,7 @@ impl RepositoryView {
         dependency_token_hover(
             |view: &mut Self, token| view.dependencies_mut(view.shown_slot()).pointer(token),
             |view: &mut Self| &mut view.dependency_card,
+            Self::redraw_diff,
             cx,
         )
     }
@@ -233,6 +234,7 @@ impl RepositoryView {
             |view: &mut Self| &mut view.dependency_card,
             Self::dismiss_dependency_card,
             on_details,
+            Self::redraw_diff,
             cx,
         ))
     }

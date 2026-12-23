@@ -2042,6 +2042,14 @@ fn local_tag_target(repo: &Repository, tag_name: &str) -> Result<(String, Oid, b
     Ok((tag_ref, oid, true))
 }
 
+pub(crate) fn rewritten_configured_url(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+    url: &str,
+) -> Result<String, Error> {
+    remote_urls::rewritten_url(repo_path, environment, url)
+}
+
 pub(crate) fn effective_remote_url(
     repo: &Repository,
     repo_path: &str,

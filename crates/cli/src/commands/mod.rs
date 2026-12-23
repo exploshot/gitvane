@@ -36,6 +36,7 @@ pub mod job;
 pub mod json_payload;
 pub mod layer;
 pub mod lease;
+pub mod lfs;
 pub mod log;
 pub mod ls_files;
 pub mod ls_tree;
@@ -220,6 +221,7 @@ const SPACE_ABOUT: &str = "Share reviews through end-to-end encrypted spaces";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
+const LFS_ABOUT: &str = "Download Git LFS objects into the local object store";
 const CHECKS_ABOUT: &str = "Configure repository local checks";
 const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
 const MULTIPLAN_ABOUT: &str = "Manage multiplan questions, decisions and PR approvals";
@@ -282,6 +284,11 @@ pub enum Command {
     Dependency {
         #[command(subcommand)]
         command: dependency::DependencyCommand,
+    },
+    #[command(about = LFS_ABOUT)]
+    Lfs {
+        #[command(subcommand)]
+        command: lfs::LfsCommand,
     },
     #[command(about = AGENT_ABOUT, alias = "agents")]
     Agent {
@@ -1025,6 +1032,7 @@ async fn dispatch(
                 | insights::InsightsCommand::Coupling { .. }),
         } => Box::pin(insights::run_history(command, target)).await,
         Command::Dependency { command } => Box::pin(dependency::run(command, target)).await,
+        Command::Lfs { command } => Box::pin(lfs::run(command, target)).await,
         Command::Account { command } => Box::pin(account::run(command)).await,
         Command::Space { command } => Box::pin(space::run(command, global)).await,
         Command::Issue { command } => Box::pin(issue::run(command, global)).await,

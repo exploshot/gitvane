@@ -1,0 +1,47 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum LfsDownloadRefusal {
+    #[error("the Git LFS address for this repository is not https")]
+    EndpointNotHttps,
+    #[error("the Git LFS address for this repository is invalid")]
+    EndpointInvalid,
+    #[error("the repository names another Git LFS server; GitVane does not follow it on its own")]
+    RepositoryNamesOtherServer,
+    #[error(
+        "this remote uses SSH; connect an account for its host, or set lfs.url in your Git configuration"
+    )]
+    SshNeedsAccount,
+    #[error("this repository has no remote to load the file from")]
+    NoRemote,
+    #[error("this is not a Git LFS pointer")]
+    NotAPointer,
+    #[error("the file is larger than the preview limit")]
+    TooLarge,
+    #[error("the server does not have this file")]
+    NotOnServer,
+    #[error("the server did not accept the sign-in for this repository")]
+    SignInRefused,
+    #[error("the server's answer is not a valid Git LFS batch reply")]
+    AnswerInvalid,
+    #[error("the storage address is not allowed")]
+    StorageAddressRefused,
+    #[error("the storage answer named headers GitVane does not send")]
+    StorageHeadersRefused,
+    #[error("the storage server refused the download")]
+    StorageRefused,
+    #[error("the downloaded file does not match the one recorded in the repository")]
+    ContentMismatch,
+    #[error("the download timed out")]
+    TimedOut,
+    #[error("the server could not be reached")]
+    Unreachable,
+    #[error("this object is already downloading")]
+    AlreadyRunning,
+    #[error("too many Git LFS downloads are already waiting")]
+    TooManyWaiting,
+    #[error("the Git LFS store is unsafe to write to")]
+    StoreUnsafe,
+    #[error("the disk is full")]
+    StoreFull,
+    #[error("downloading a Git LFS file is not available for remote workspaces yet")]
+    RemoteWorkspace,
+}

@@ -20,6 +20,7 @@ path = "tests/fixtures/e2e_fixtures.rs"
 test = false
 
 [dependencies]
+base64 = { workspace = true }
 getrandom = { workspace = true }
 git2 = { workspace = true, features = ["vendored-libgit2"] }
 encoding_rs = { workspace = true }

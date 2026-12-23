@@ -1,5 +1,5 @@
-use shared_errors::{AgentRunError, Error, MicroVmRefusal};
-use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
+use shared_errors::{AgentRunError, Error, LfsDownloadRefusal, MicroVmRefusal};
+use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcLfsDownloadRefusal, IpcRefusal, refusal};
 use shared_types::remote_protocol::RpcTypedFailure;
 
 #[test]
@@ -74,4 +74,55 @@ fn micro_vm_isolation_refusal_reason_crosses_ipc_and_daemon_protocol() {
     }
     assert!(carried > 0);
     assert_eq!(carried, reasons.len());
+}
+
+#[test]
+fn lfs_download_refusal_crosses_ipc_with_its_host_and_no_free_text() {
+    let reasons = [
+        LfsDownloadRefusal::EndpointNotHttps,
+        LfsDownloadRefusal::EndpointInvalid,
+        LfsDownloadRefusal::RepositoryNamesOtherServer,
+        LfsDownloadRefusal::SshNeedsAccount,
+        LfsDownloadRefusal::NoRemote,
+        LfsDownloadRefusal::NotAPointer,
+        LfsDownloadRefusal::TooLarge,
+        LfsDownloadRefusal::NotOnServer,
+        LfsDownloadRefusal::SignInRefused,
+        LfsDownloadRefusal::AnswerInvalid,
+        LfsDownloadRefusal::StorageAddressRefused,
+        LfsDownloadRefusal::StorageHeadersRefused,
+        LfsDownloadRefusal::StorageRefused,
+        LfsDownloadRefusal::ContentMismatch,
+        LfsDownloadRefusal::TimedOut,
+        LfsDownloadRefusal::Unreachable,
+        LfsDownloadRefusal::AlreadyRunning,
+        LfsDownloadRefusal::TooManyWaiting,
+        LfsDownloadRefusal::StoreUnsafe,
+        LfsDownloadRefusal::StoreFull,
+        LfsDownloadRefusal::RemoteWorkspace,
+    ];
+    assert!(reasons.len() >= 21);
+    let mut carried = 0;
+    for reason in reasons {
+        let error = Error::LfsDownload { host: Some("storage.example.test".to_owned()), reason };
+        let expected_code: IpcLfsDownloadRefusal = (&reason).into();
+        let expected = IpcRefusal::LfsDownload {
+            host: Some("storage.example.test".to_owned()),
+            reason: expected_code,
+        };
+        assert_eq!(refusal(&error), Some(expected.clone()));
+        assert!(expected.matches_code(error.code()));
+        let typed = RpcTypedFailure::from_error(&error).expect("typed lfs download failure");
+        let wire = serde_json::to_value(&typed).expect("lfs download failure wire");
+        assert_eq!(wire["code"], error.code());
+        let decoded: RpcTypedFailure = serde_json::from_value(wire).expect("decoded lfs failure");
+        assert_eq!(decoded.refusal(), Some(&expected));
+        carried += 1;
+    }
+    assert_eq!(carried, reasons.len());
+    let hostless = Error::LfsDownload { host: None, reason: LfsDownloadRefusal::NotOnServer };
+    assert_eq!(
+        refusal(&hostless),
+        Some(IpcRefusal::LfsDownload { host: None, reason: IpcLfsDownloadRefusal::NotOnServer })
+    );
 }

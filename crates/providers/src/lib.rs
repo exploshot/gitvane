@@ -41,6 +41,7 @@ pub mod issue_sources;
 pub mod issue_tracker;
 pub mod jira;
 mod json_bounds;
+pub mod lfs;
 pub mod model_keys;
 pub mod model_provider_status;
 pub mod model_spend;

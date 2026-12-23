@@ -1,0 +1,364 @@
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use git_engine::{GitCredential, LfsEndpointSource, LfsObject};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue};
+use reqwest::{Method, Request, StatusCode, Url};
+use shared_errors::{Error, JobCancellationCause, LfsDownloadRefusal, Result};
+
+use crate::egress::forbidden;
+use crate::transport::HttpTransport;
+
+const LFS_BATCH_PATH_SUFFIX: &str = "/objects/batch";
+const LFS_MEDIA_TYPE: &str = "application/vnd.git-lfs+json";
+const LFS_OPERATION_DOWNLOAD: &str = "download";
+const LFS_TRANSFER_BASIC: &str = "basic";
+const LFS_HASH_ALGO_SHA256: &str = "sha256";
+const MAX_BATCH_RESPONSE_BYTES: usize = 64 * 1024;
+const MAX_HREF_BYTES: usize = 8 * 1024;
+const MAX_STORAGE_HEADERS: usize = 16;
+const MAX_STORAGE_HEADER_NAME_BYTES: usize = 64;
+const MAX_STORAGE_HEADER_VALUE_BYTES: usize = 8 * 1024;
+const NOT_FOUND_CODE: u32 = 404;
+const GONE_CODE: u32 = 410;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const DNS_TIMEOUT: Duration = Duration::from_secs(10);
+const OBJECT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const CANCEL_REASON: &str = "lfs object download was cancelled";
+const AUTHORIZATION_HEADER_NAME: &str = "authorization";
+
+fn refusal(host: &str, reason: LfsDownloadRefusal) -> Error {
+    Error::LfsDownload { host: Some(host.to_owned()), reason }
+}
+
+pub struct LfsEndpoint {
+    url: Url,
+    host: String,
+}
+
+impl LfsEndpoint {
+    pub fn new(source: &LfsEndpointSource) -> Result<Self> {
+        let url = Url::parse(source.url())
+            .map_err(|_| refusal(source.remote().host(), LfsDownloadRefusal::EndpointInvalid))?;
+        let host = url
+            .host_str()
+            .ok_or_else(|| refusal(source.remote().host(), LfsDownloadRefusal::EndpointInvalid))?
+            .to_owned();
+        Ok(Self { url, host })
+    }
+
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    fn batch_url(&self) -> Result<Url> {
+        let mut url = self.url.clone();
+        let trimmed_path = url.path().trim_end_matches('/').to_owned();
+        url.set_path(&format!("{trimmed_path}{LFS_BATCH_PATH_SUFFIX}"));
+        Ok(url)
+    }
+}
+
+pub struct LfsTrust {
+    trusted_root_pem: Vec<Vec<u8>>,
+}
+
+impl LfsTrust {
+    pub fn new(trusted_root_pem: Vec<Vec<u8>>) -> Self {
+        Self { trusted_root_pem }
+    }
+
+    pub fn none() -> Self {
+        Self { trusted_root_pem: Vec::new() }
+    }
+}
+
+pub trait LfsProgress: Send + Sync {
+    fn received(&self, bytes: u64);
+    fn cancelled(&self) -> bool;
+}
+
+pub struct DownloadAction {
+    href: Url,
+    headers: Vec<(HeaderName, HeaderValue)>,
+}
+
+#[derive(serde::Serialize)]
+struct BatchRequestBody<'a> {
+    operation: &'static str,
+    transfers: [&'static str; 1],
+    hash_algo: &'static str,
+    objects: [BatchRequestObject<'a>; 1],
+}
+
+#[derive(serde::Serialize)]
+struct BatchRequestObject<'a> {
+    oid: &'a str,
+    size: u64,
+}
+
+#[derive(serde::Deserialize)]
+struct BatchResponseBody {
+    #[serde(default)]
+    transfer: Option<String>,
+    #[serde(default)]
+    hash_algo: Option<String>,
+    objects: Vec<BatchResponseObject>,
+}
+
+#[derive(serde::Deserialize)]
+struct BatchResponseObject {
+    oid: String,
+    size: u64,
+    #[serde(default)]
+    actions: Option<BatchResponseActions>,
+    #[serde(default)]
+    error: Option<BatchResponseError>,
+}
+
+#[derive(serde::Deserialize)]
+struct BatchResponseActions {
+    #[serde(default)]
+    download: Option<BatchResponseAction>,
+}
+
+#[derive(serde::Deserialize)]
+struct BatchResponseAction {
+    href: String,
+    #[serde(default)]
+    header: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(serde::Deserialize)]
+struct BatchResponseError {
+    code: u32,
+}
+
+pub async fn request_download(
+    transport: &dyn HttpTransport,
+    endpoint: &LfsEndpoint,
+    credential: Option<&GitCredential>,
+    object: &LfsObject,
+) -> Result<DownloadAction> {
+    let url = endpoint.batch_url()?;
+    let mut request = Request::new(Method::POST, url);
+    request.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static(LFS_MEDIA_TYPE));
+    request.headers_mut().insert(ACCEPT, HeaderValue::from_static(LFS_MEDIA_TYPE));
+    let mut sent_authorization = None;
+    if let Some(credential) = credential {
+        let header = credential.basic_authorization()?;
+        let mut value = HeaderValue::from_bytes(header.as_ascii())
+            .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::SignInRefused))?;
+        value.set_sensitive(true);
+        sent_authorization = Some(header.as_ascii().to_vec());
+        request.headers_mut().insert(AUTHORIZATION, value);
+    }
+    let body = BatchRequestBody {
+        operation: LFS_OPERATION_DOWNLOAD,
+        transfers: [LFS_TRANSFER_BASIC],
+        hash_algo: LFS_HASH_ALGO_SHA256,
+        objects: [BatchRequestObject { oid: object.oid(), size: object.size() }],
+    };
+    let encoded = serde_json::to_vec(&body)
+        .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::AnswerInvalid))?;
+    *request.body_mut() = Some(encoded.into());
+    let response = transport.send(request).await.map_err(|fault| fault.error)?;
+    let result = parse_batch_response(endpoint, &response, sent_authorization.as_deref(), object);
+    if let Some(mut sent) = sent_authorization {
+        sent.fill(0);
+    }
+    result
+}
+
+fn parse_batch_response(
+    endpoint: &LfsEndpoint,
+    response: &crate::transport::HttpResponse,
+    sent_authorization: Option<&[u8]>,
+    object: &LfsObject,
+) -> Result<DownloadAction> {
+    let invalid = || refusal(endpoint.host(), LfsDownloadRefusal::AnswerInvalid);
+    if response.status == StatusCode::UNAUTHORIZED || response.status == StatusCode::FORBIDDEN {
+        return Err(refusal(endpoint.host(), LfsDownloadRefusal::SignInRefused));
+    }
+    if !response.status.is_success() {
+        return Err(refusal(endpoint.host(), LfsDownloadRefusal::StorageRefused));
+    }
+    if response.body.len() > MAX_BATCH_RESPONSE_BYTES {
+        return Err(invalid());
+    }
+    let parsed: BatchResponseBody =
+        serde_json::from_slice(&response.body).map_err(|_| invalid())?;
+    if parsed.transfer.is_some_and(|transfer| transfer != LFS_TRANSFER_BASIC) {
+        return Err(invalid());
+    }
+    if parsed.hash_algo.is_some_and(|algo| algo != LFS_HASH_ALGO_SHA256) {
+        return Err(invalid());
+    }
+    let [answer] = <[BatchResponseObject; 1]>::try_from(parsed.objects).map_err(|_| invalid())?;
+    if answer.oid != object.oid() || answer.size != object.size() {
+        return Err(invalid());
+    }
+    if let Some(error) = answer.error {
+        let reason = match error.code {
+            NOT_FOUND_CODE | GONE_CODE => LfsDownloadRefusal::NotOnServer,
+            _ => LfsDownloadRefusal::StorageRefused,
+        };
+        return Err(refusal(endpoint.host(), reason));
+    }
+    let action = answer.actions.and_then(|actions| actions.download).ok_or_else(invalid)?;
+    if action.href.len() > MAX_HREF_BYTES {
+        return Err(invalid());
+    }
+    let href = Url::parse(&action.href).map_err(|_| invalid())?;
+    if href.scheme() != "https"
+        || !href.username().is_empty()
+        || href.password().is_some()
+        || href.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+    let href_host = href.host_str().ok_or_else(invalid)?.to_owned();
+    let same_origin = href_host.eq_ignore_ascii_case(endpoint.host());
+    if action.header.len() > MAX_STORAGE_HEADERS {
+        return Err(refusal(endpoint.host(), LfsDownloadRefusal::StorageHeadersRefused));
+    }
+    let mut headers = Vec::with_capacity(action.header.len());
+    for (name, value) in action.header {
+        let headers_refused =
+            || refusal(endpoint.host(), LfsDownloadRefusal::StorageHeadersRefused);
+        if name.len() > MAX_STORAGE_HEADER_NAME_BYTES
+            || value.len() > MAX_STORAGE_HEADER_VALUE_BYTES
+        {
+            return Err(headers_refused());
+        }
+        if !value.bytes().all(|byte| (0x20..0x7f).contains(&byte)) {
+            return Err(headers_refused());
+        }
+        let lower = name.to_ascii_lowercase();
+        if !allowed_storage_header(&lower) {
+            return Err(headers_refused());
+        }
+        if lower == AUTHORIZATION_HEADER_NAME
+            && !same_origin
+            && sent_authorization.is_some_and(|ours| ours == value.as_bytes())
+        {
+            return Err(refusal(endpoint.host(), LfsDownloadRefusal::SignInRefused));
+        }
+        let header_name = HeaderName::try_from(name).map_err(|_| headers_refused())?;
+        let header_value = HeaderValue::from_str(&value).map_err(|_| headers_refused())?;
+        headers.push((header_name, header_value));
+    }
+    Ok(DownloadAction { href, headers })
+}
+
+fn allowed_storage_header(lower_name: &str) -> bool {
+    matches!(lower_name, "authorization" | "accept" | "content-type")
+        || lower_name.starts_with("x-amz-")
+        || lower_name.starts_with("x-ms-")
+        || lower_name.starts_with("x-goog-")
+}
+
+pub async fn fetch_object(
+    action: &DownloadAction,
+    endpoint: &LfsEndpoint,
+    trust: &LfsTrust,
+    object: &LfsObject,
+    progress: &dyn LfsProgress,
+) -> Result<Vec<u8>> {
+    let address = resolve_and_pin(&action.href, endpoint).await?;
+    let client = storage_client(&action.href, address, trust, endpoint)?;
+    let mut request = client.get(action.href.clone());
+    for (name, value) in &action.headers {
+        request = request.header(name.clone(), value.clone());
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::Unreachable))?;
+    if !response.status().is_success() {
+        return Err(refusal(endpoint.host(), LfsDownloadRefusal::StorageRefused));
+    }
+    if response.content_length().is_some_and(|declared| declared != object.size()) {
+        return Err(refusal(endpoint.host(), LfsDownloadRefusal::ContentMismatch));
+    }
+    let mut body = Vec::with_capacity(object.size() as usize);
+    let mut response = response;
+    loop {
+        if progress.cancelled() {
+            return Err(Error::JobCancelled {
+                query_key: object.oid().to_owned(),
+                sequence: 0,
+                reason: CANCEL_REASON.to_owned(),
+                cause: JobCancellationCause::RequestedByUser,
+            });
+        }
+        let chunk = tokio::time::timeout(OBJECT_IDLE_TIMEOUT, response.chunk())
+            .await
+            .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::TimedOut))?
+            .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::Unreachable))?;
+        let Some(chunk) = chunk else {
+            break;
+        };
+        let received = body.len() + chunk.len();
+        if received as u64 > object.size() {
+            return Err(refusal(endpoint.host(), LfsDownloadRefusal::ContentMismatch));
+        }
+        body.extend_from_slice(&chunk);
+        progress.received(body.len() as u64);
+    }
+    if body.len() as u64 != object.size() {
+        return Err(refusal(endpoint.host(), LfsDownloadRefusal::ContentMismatch));
+    }
+    Ok(body)
+}
+
+async fn resolve_and_pin(href: &Url, endpoint: &LfsEndpoint) -> Result<SocketAddr> {
+    let host = href
+        .host_str()
+        .ok_or_else(|| refusal(endpoint.host(), LfsDownloadRefusal::StorageAddressRefused))?;
+    let port = href
+        .port_or_known_default()
+        .ok_or_else(|| refusal(endpoint.host(), LfsDownloadRefusal::StorageAddressRefused))?;
+    let same_host = host.eq_ignore_ascii_case(endpoint.host());
+    let lookup_name = format!("{host}:{port}");
+    let addresses = tokio::time::timeout(DNS_TIMEOUT, tokio::net::lookup_host(lookup_name))
+        .await
+        .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::TimedOut))?
+        .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::Unreachable))?
+        .collect::<Vec<SocketAddr>>();
+    let Some(first) = addresses.first().copied() else {
+        return Err(refusal(endpoint.host(), LfsDownloadRefusal::Unreachable));
+    };
+    if !same_host {
+        for address in &addresses {
+            if forbidden(address.ip()) {
+                return Err(refusal(endpoint.host(), LfsDownloadRefusal::StorageAddressRefused));
+            }
+        }
+    }
+    Ok(first)
+}
+
+fn storage_client(
+    href: &Url,
+    address: SocketAddr,
+    trust: &LfsTrust,
+    endpoint: &LfsEndpoint,
+) -> Result<reqwest::Client> {
+    let host = href
+        .host_str()
+        .ok_or_else(|| refusal(endpoint.host(), LfsDownloadRefusal::StorageAddressRefused))?;
+    let mut builder = reqwest::Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .no_proxy()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .resolve(host, address);
+    for certificate in &trust.trusted_root_pem {
+        let certificate = reqwest::Certificate::from_pem(certificate)
+            .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::StorageRefused))?;
+        builder = builder.tls_certs_merge([certificate]);
+    }
+    builder.build().map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::Unreachable))
+}

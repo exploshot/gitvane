@@ -41,6 +41,16 @@ fn mcp_preview_authorization_requires_operator_action() {
 }
 
 #[test]
+fn mcp_lfs_download_is_never_advertised_to_an_unauthorized_session() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1716, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("tools");
+    assert!(!tools.is_empty());
+    assert_eq!(tools.iter().filter(|tool| tool["name"] == "lfs.download").count(), 0);
+}
+
+#[test]
 fn mcp_file_open_and_reveal_are_advertised_and_refuse_traversal() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

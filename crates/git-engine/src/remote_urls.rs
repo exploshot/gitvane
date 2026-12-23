@@ -65,6 +65,18 @@ pub(super) fn effective_fetch_url(
     urls.into_iter().next().ok_or(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })
 }
 
+pub(super) fn rewritten_url(
+    repo_path: &str,
+    environment: crate::GitEnvironmentPolicy,
+    url: &str,
+) -> Result<String, Error> {
+    let mut command = git(repo_path, environment)?;
+    command.arg(LS_REMOTE).arg(GET_URL_FLAG).arg(ARGUMENT_END).arg(url);
+    let output = run_url_lookup(&mut command, LS_REMOTE)?;
+    let urls = parse_urls(output.stdout)?;
+    urls.into_iter().next().ok_or(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })
+}
+
 pub(super) fn effective_push_url(
     repo_path: &str,
     remote_name: &str,

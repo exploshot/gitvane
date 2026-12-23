@@ -108,6 +108,11 @@ pub enum IpcRefusal {
     Busy {
         reason: IpcBusyRefusal,
     },
+    LfsDownload {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+        reason: IpcLfsDownloadRefusal,
+    },
 }
 
 impl IpcRefusal {
@@ -148,6 +153,7 @@ impl IpcRefusal {
             Self::ReviewOrderRules { .. } => code == "review_order_rules",
             Self::DependencyInsights { .. } => code == "dependency_insights",
             Self::Busy { reason } => code == reason.code(),
+            Self::LfsDownload { reason, .. } => code == reason.code(),
         }
     }
 }
@@ -425,6 +431,30 @@ impl IpcBusyRefusal {
         }
     }
 }
+
+ipc_refusal!(IpcLfsDownloadRefusal, LfsDownloadRefusal, codes {
+    EndpointNotHttps => "lfs_download_endpoint_not_https",
+    EndpointInvalid => "lfs_download_endpoint_invalid",
+    RepositoryNamesOtherServer => "lfs_download_repository_names_other_server",
+    SshNeedsAccount => "lfs_download_ssh_needs_account",
+    NoRemote => "lfs_download_no_remote",
+    NotAPointer => "lfs_download_not_a_pointer",
+    TooLarge => "lfs_download_too_large",
+    NotOnServer => "lfs_download_not_on_server",
+    SignInRefused => "lfs_download_sign_in_refused",
+    AnswerInvalid => "lfs_download_answer_invalid",
+    StorageAddressRefused => "lfs_download_storage_address_refused",
+    StorageHeadersRefused => "lfs_download_storage_headers_refused",
+    StorageRefused => "lfs_download_storage_refused",
+    ContentMismatch => "lfs_download_content_mismatch",
+    TimedOut => "lfs_download_timed_out",
+    Unreachable => "lfs_download_unreachable",
+    AlreadyRunning => "lfs_download_already_running",
+    TooManyWaiting => "lfs_download_too_many_waiting",
+    StoreUnsafe => "lfs_download_store_unsafe",
+    StoreFull => "lfs_download_store_full",
+    RemoteWorkspace => "lfs_download_remote_workspace",
+});
 
 // One variant per shared_errors::BranchHygieneRejection variant
 ipc_refusal!(IpcBranchHygieneRefusal, BranchHygieneRejection {
@@ -715,6 +745,9 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         }
         shared_errors::Error::DependencyInsights { reason } => {
             Some(IpcRefusal::DependencyInsights { reason: reason.into() })
+        }
+        shared_errors::Error::LfsDownload { host, reason } => {
+            Some(IpcRefusal::LfsDownload { host: host.clone(), reason: reason.into() })
         }
         shared_errors::Error::Stack { reason } => Some(IpcRefusal::Stack { reason: reason.into() }),
         shared_errors::Error::StackCheckoutRefreshFailed {

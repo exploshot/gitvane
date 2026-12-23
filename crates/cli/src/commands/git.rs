@@ -592,7 +592,7 @@ async fn diff(command: DiffCommand, target: &Target) -> Result<Output, Failure> 
                 if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
             let result = target.read(ReadOperation::DiffFile { target: diff_target, path }).await?;
             expect_read!(result, DiffFile(file), DIFF_FILE);
-            let text = views::diff_patch(std::slice::from_ref(&file));
+            let text = views::diff_patch(std::slice::from_ref(&file), true);
             Output::new(DIFF_FILE, &file, text)
         }
         DiffCommand::Context { request } => {
@@ -605,7 +605,7 @@ async fn diff(command: DiffCommand, target: &Target) -> Result<Output, Failure> 
         DiffCommand::Wip { target_ref } => {
             let result = target.read(ReadOperation::WorktreeWipDiff { target_ref }).await?;
             expect_read!(result, Diff(files), DIFF_WIP);
-            let text = views::diff_patch(&files);
+            let text = views::diff_patch(&files, true);
             Output::new(DIFF_WIP, &files, text)
         }
         DiffCommand::MergeBase { base_sha, head_sha } => {

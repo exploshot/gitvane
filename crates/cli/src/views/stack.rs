@@ -2,7 +2,7 @@ use crate::views::{render_table, sanitize};
 use gitvane_core::remote_stacks::RemoteStackReadout;
 use gitvane_core::stack_commands::{LiveRefState, StaleTip};
 use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt, StackLandState};
-use gitvane_core::stack_plan::{layer_bases, layer_faults, stack_name_fault};
+use gitvane_core::stack_plan::{layer_bases, layer_faults, stack_name_fault, stack_order};
 use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use shared_types::provider::ProviderRequestState;
 use shared_types::{
@@ -170,10 +170,12 @@ pub fn show(stack: &Stack) -> String {
         None => sanitize(stack.id.as_str()),
     };
     let title = format!("{SHOW_TITLE_PREFIX}{identity} (trunk {})", sanitize(&stack.trunk_branch));
-    let rows = stack
-        .nodes
-        .iter()
-        .map(|node| [sanitize(&node.branch_name), sanitize(&node.tip_oid)])
+    let rows = stack_order(&stack.nodes, &stack.edges)
+        .into_iter()
+        .map(|index| {
+            let node = &stack.nodes[index];
+            [sanitize(&node.branch_name), sanitize(&node.tip_oid)]
+        })
         .collect();
     render_table(&title, SHOW_HEADERS, rows)
 }

@@ -459,7 +459,7 @@ fn pills(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
 
 fn stack_position(props: &ReviewWorkspace<'_>) -> Option<(usize, usize)> {
     let index = props.stack.iter().position(ReviewStackLayer::is_current)?;
-    Some((index + 1, props.stack.len()))
+    Some((props.stack.len() - index, props.stack.len()))
 }
 
 fn stack_strip(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> AnyElement {

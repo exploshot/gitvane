@@ -207,7 +207,7 @@ pub async fn run_with_context(
             )
             .await?;
             let text = match &diff {
-                Some(file) => views::diff_patch(std::slice::from_ref(file)),
+                Some(file) => views::diff_patch(std::slice::from_ref(file), true),
                 None => DIFF_UNAVAILABLE.to_owned(),
             };
             Output::new("review.analysis.file-diff", &diff, text)

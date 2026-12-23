@@ -149,7 +149,7 @@ pub use commit_row::{
     BranchNameDraft, CommitRowHandlers, CommitRowState, author_cell, author_text,
     branch_name_field, commit_row, sha_text, subject_text, when_text,
 };
-pub use conflict_pane::{conflict_editor_pane, conflict_pane};
+pub use conflict_pane::{conflict_editor_pane, conflict_file_row, conflict_pane};
 pub use constellation_card::{
     CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, constellation_card,
 };

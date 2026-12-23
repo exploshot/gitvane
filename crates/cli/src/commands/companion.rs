@@ -66,6 +66,7 @@ pub enum Capability {
     ReviewComments,
     PullRequests,
     Merge,
+    Issues,
 }
 
 impl From<Capability> for CompanionCapability {
@@ -80,6 +81,7 @@ impl From<Capability> for CompanionCapability {
             Capability::ReviewComments => Self::WriteReviews,
             Capability::PullRequests => Self::ManagePullRequests,
             Capability::Merge => Self::MergePullRequests,
+            Capability::Issues => Self::WriteIssues,
         }
     }
 }
@@ -184,6 +186,7 @@ fn capability_name(capability: CompanionCapability) -> &'static str {
         CompanionCapability::WriteReviews => "review-comments",
         CompanionCapability::ManagePullRequests => "pull-requests",
         CompanionCapability::MergePullRequests => "merge",
+        CompanionCapability::WriteIssues => "issues",
     }
 }
 

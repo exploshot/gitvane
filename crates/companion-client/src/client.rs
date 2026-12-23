@@ -10,7 +10,8 @@ use shared_errors::{CompanionRejection, Error, Result, TransportCause};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionApproval, CompanionCapability,
-    CompanionDeviceInfo, CompanionFileDiff, CompanionJobLog, CompanionPullRequest, CompanionReply,
+    CompanionDashboard, CompanionDeviceInfo, CompanionFileDiff, CompanionInbox, CompanionIssue,
+    CompanionIssueList, CompanionIssueQuery, CompanionJobLog, CompanionPullRequest, CompanionReply,
     CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewSummary, CompanionRun,
     CompanionStatus, CompanionToolCall, CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS,
     bounded_host_addresses, valid_relay_scheme,
@@ -689,6 +690,39 @@ impl CompanionClient {
     ) -> Result<Vec<ProviderReviewerCandidate>> {
         match self.request(CompanionRequest::ReviewerCandidates { repository, query }).await? {
             CompanionReply::ReviewerCandidates { candidates } => Ok(candidates),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn inbox(&self, from: u32, refresh: bool) -> Result<CompanionInbox> {
+        match self.request(CompanionRequest::Inbox { from, refresh }).await? {
+            CompanionReply::Inbox { inbox } => Ok(inbox),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn dashboard(&self, refresh: bool) -> Result<CompanionDashboard> {
+        match self.request(CompanionRequest::Dashboard { refresh }).await? {
+            CompanionReply::Dashboard { dashboard } => Ok(dashboard),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn issues(&self, query: CompanionIssueQuery) -> Result<CompanionIssueList> {
+        match self.request(CompanionRequest::Issues(query)).await? {
+            CompanionReply::Issues { issues } => Ok(issues),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn issue(
+        &self,
+        repository: String,
+        tracker: Option<String>,
+        key: String,
+    ) -> Result<CompanionIssue> {
+        match self.request(CompanionRequest::Issue { repository, tracker, key }).await? {
+            CompanionReply::Issue { issue } => Ok(issue),
             _ => self.unexpected(),
         }
     }

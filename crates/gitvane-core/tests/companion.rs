@@ -44,9 +44,10 @@ use shared_types::agent_tooling::{RunToolGrant, ToolCallAnswerer, ToolCallInput}
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionCapability, CompanionChange,
     CompanionDevice, CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff,
-    CompanionOutcome, CompanionPullRequest, CompanionPullRequestWrite, CompanionReply,
-    CompanionRequest, CompanionReviewSummary, CompanionReviewWrite, CompanionToolCall,
-    CompanionVerdict, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
+    CompanionIssueChange, CompanionIssueQuery, CompanionIssueWrite, CompanionOutcome,
+    CompanionPullRequest, CompanionPullRequestWrite, CompanionReply, CompanionRequest,
+    CompanionReviewSummary, CompanionReviewWrite, CompanionToolCall, CompanionVerdict,
+    CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions, ProviderConnectRequest,
@@ -97,6 +98,7 @@ const CHECK_RUNS_PATH: &str =
     "/repositories/42/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/check-runs";
 const RUNS_PATH: &str = "/repositories/42/actions/runs";
 const PULL_PATH: &str = "/repositories/42/pulls/7";
+const ISSUE_PATH: &str = "/repositories/42/issues/9";
 const REVIEWS_PATH: &str = "/repositories/42/pulls/7/reviews";
 
 struct Desktop {
@@ -621,6 +623,13 @@ impl HttpTransport for GitHub {
                 "html_url": "https://github.com/fork/project"}),
             MERGE_PATH => json!({"merged": true, "sha": "d".repeat(40), "message": "merged"}),
             "/user" => json!({"id": 1, "login": "viewer"}),
+            ISSUE_PATH => {
+                let state = if request.method() == Method::PATCH { "closed" } else { "open" };
+                json!({"number": 9, "title": "Issue", "body": "body", "state": state,
+                    "user": {"login": "author"}, "labels": [], "assignees": [], "comments": 0,
+                    "html_url": "https://github.com/group/project/issues/9",
+                    "updated_at": "2026-12-13T12:00:00Z"})
+            }
             "/repos/group/project" => json!({"id": 42, "full_name": "group/project",
                 "fork": false, "default_branch": "main",
                 "permissions": {"pull": true, "push": true, "admin": false},
@@ -1788,4 +1797,85 @@ async fn an_approval_without_a_scheduled_merge_needs_only_the_right_to_submit() 
     let approve = submit_of(CompanionVerdict::Approve, None);
     sent(&reviewed, 1, HEAD, approve).await.unwrap();
     assert_eq!(provider_writes(&reviewed).len(), 1);
+}
+
+fn issue_change(
+    repository: &str,
+    tracker: Option<&str>,
+    key: &str,
+    change: CompanionIssueChange,
+) -> CompanionAction {
+    CompanionAction::Issue(CompanionIssueWrite {
+        repository: repository.to_owned(),
+        tracker: tracker.map(str::to_owned),
+        key: key.to_owned(),
+        change,
+    })
+}
+
+fn close_issue() -> CompanionIssueChange {
+    CompanionIssueChange::Move { id: "close".to_owned() }
+}
+
+#[tokio::test]
+async fn a_phone_changes_no_issue_without_the_right() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::ManagePullRequests);
+    let comment = CompanionIssueChange::Comment { body: "done".to_owned() };
+    let changes = [
+        issue_change(&reviewed.repository, None, "#9", close_issue()),
+        issue_change(&reviewed.repository, Some("tracker"), "ABC-1", comment),
+    ];
+    for (sequence, change) in (1..).zip(changes) {
+        let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(sequence, change)).await;
+        refused(outcome, CompanionRejection::CapabilityMissing);
+    }
+    assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
+}
+
+#[tokio::test]
+async fn an_issue_change_sent_twice_reaches_the_provider_once() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::WriteIssues);
+    let close = || issue_change(&reviewed.repository, None, "#9", close_issue());
+    ask(&reviewed.desktop.host, reviewed.phone, act(1, close())).await.unwrap();
+    let again = ask(&reviewed.desktop.host, reviewed.phone, act(1, close())).await;
+    refused(again, CompanionRejection::ActionReplayed);
+    assert_eq!(
+        provider_writes(&reviewed),
+        [json!({"state": "closed", "state_reason": "completed"})]
+    );
+}
+
+#[tokio::test]
+async fn a_phone_reaches_no_issue_of_a_closed_repository_or_an_unlinked_tracker() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::WriteIssues);
+    let host = &reviewed.desktop.host;
+    let elsewhere = "0".repeat(64);
+    let query = CompanionIssueQuery {
+        repository: elsewhere.clone(),
+        closed: false,
+        mine: false,
+        search: String::new(),
+        from: 0,
+        refresh: true,
+    };
+    let listed = ask(host, reviewed.phone, CompanionRequest::Issues(query)).await;
+    refused(listed, CompanionRejection::RepositoryUnknown);
+    let targets = [
+        (elsewhere.as_str(), None, "#9", CompanionRejection::RepositoryUnknown),
+        (&reviewed.repository, Some("tracker"), "ABC-1", CompanionRejection::IssueUnknown),
+    ];
+    for (sequence, (repository, tracker, key, reason)) in (1..).zip(targets) {
+        let request = CompanionRequest::Issue {
+            repository: repository.to_owned(),
+            tracker: tracker.map(str::to_owned),
+            key: key.to_owned(),
+        };
+        refused(ask(host, reviewed.phone, request).await, reason);
+        let change = issue_change(repository, tracker, key, close_issue());
+        refused(ask(host, reviewed.phone, act(sequence, change)).await, reason);
+    }
+    assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
 }

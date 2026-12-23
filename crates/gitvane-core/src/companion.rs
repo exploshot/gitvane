@@ -20,11 +20,11 @@ use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionApproval,
     CompanionCapability, CompanionChange, CompanionDevice, CompanionDeviceInfo,
     CompanionDiffContent, CompanionDiffLine, CompanionDiffLineKind, CompanionFile,
-    CompanionFileComment, CompanionFileDiff, CompanionOutcome, CompanionReply, CompanionRepository,
-    CompanionRequest, CompanionReview, CompanionReviewComment, CompanionReviewFile,
-    CompanionReviewSummary, CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall,
-    CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS, PairingLink,
-    bounded_host_addresses, pairing_addresses, valid_relay_scheme,
+    CompanionFileComment, CompanionFileDiff, CompanionIssueChange, CompanionOutcome,
+    CompanionReply, CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewComment,
+    CompanionReviewFile, CompanionReviewSummary, CompanionRun, CompanionRunStep, CompanionStatus,
+    CompanionToolCall, CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS,
+    PairingLink, bounded_host_addresses, pairing_addresses, valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{ProviderChangedFile, ProviderReviewComment};
@@ -68,6 +68,8 @@ use crate::waiting_tool_calls::{
     HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
 };
 
+mod inbox;
+mod issues;
 mod pull_request;
 mod writing;
 
@@ -1045,6 +1047,14 @@ impl CompanionHost {
                 let repository = self.repository_name(&write.repository)?;
                 text(&format!("{repository} #{} {} {changed}", write.number, write.head))
             }
+            CompanionAction::Issue(write) => {
+                let changed = match &write.change {
+                    CompanionIssueChange::Comment { .. } => "comment".to_owned(),
+                    CompanionIssueChange::Move { id } => format!("move to {id:?}"),
+                };
+                let repository = self.repository_name(&write.repository)?;
+                text(&format!("{repository} {} {changed}", write.key))
+            }
             CompanionAction::Review(review) => {
                 let written = match &review.write {
                     CompanionWrite::Reply { .. } => "reply".to_owned(),
@@ -1086,6 +1096,7 @@ impl CompanionHost {
             }
             CompanionAction::Review(review) => self.write_review(review, right).await,
             CompanionAction::PullRequest(write) => self.change_pull_request(write, right).await,
+            CompanionAction::Issue(write) => self.write_issue(write, right).await,
         }
     }
 
@@ -1225,6 +1236,12 @@ impl CompanionHost {
             }
             CompanionRequest::ReviewerCandidates { repository, query } => {
                 self.reviewer_candidates(&repository, &query).await?
+            }
+            CompanionRequest::Inbox { from, refresh } => self.inbox(from, refresh).await?,
+            CompanionRequest::Dashboard { refresh } => self.dashboard(refresh).await?,
+            CompanionRequest::Issues(query) => self.issues(query).await?,
+            CompanionRequest::Issue { repository, tracker, key } => {
+                self.issue(&device, &repository, tracker, &key).await?
             }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,

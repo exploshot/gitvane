@@ -18,6 +18,12 @@ pub enum CompanionRejection {
     RepositoryUnknown,
     #[error("the review is not stored on this computer; open it in GitVane first")]
     ReviewUnknown,
+    #[error("this issue is not linked to the repository in GitVane")]
+    IssueUnknown,
+    #[error("the issue tracker did not answer; check it on the computer")]
+    IssueTrackerUnavailable,
+    #[error("the issue tracker does not offer this here")]
+    IssueActionUnavailable,
     #[error("the computer is still loading the files of this commit")]
     FilesNotLoaded,
     #[error("the approval is no longer waiting for a decision")]

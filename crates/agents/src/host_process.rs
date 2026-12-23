@@ -17,7 +17,9 @@ const HOST_PROCESS_NEW_GROUP: i32 = 0;
 const HOST_PROCESS_AGENT: &str = "host-process";
 const HOST_PROCESS_GROUP_STOP_OPERATION: &str = "host_process_group_stop";
 const HOST_GROUP_KILL_BOUND: Duration = Duration::from_secs(2);
-const HOST_GROUP_POLL_INTERVAL: Duration = Duration::from_millis(20);
+#[cfg(target_os = "linux")]
+const HOST_STAT_THREAD_COUNT_INDEX: usize = 17;
+const HOST_GROUP_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 pub struct HostProcess {
     pub child: Child,
@@ -29,31 +31,12 @@ pub fn start_bounded_host_process(
     arguments: &[&str],
     directory: &Path,
     environment: Vec<(OsString, OsString)>,
-) -> Result<HostProcess> {
-    start_bounded_host_process_with_output(program, arguments, directory, environment, true, true)
-}
-
-pub fn start_bounded_host_process_stdout(
-    program: &Path,
-    arguments: &[&str],
-    directory: &Path,
-    environment: Vec<(OsString, OsString)>,
-) -> Result<HostProcess> {
-    start_bounded_host_process_with_output(program, arguments, directory, environment, false, false)
-}
-
-fn start_bounded_host_process_with_output(
-    program: &Path,
-    arguments: &[&str],
-    directory: &Path,
-    environment: Vec<(OsString, OsString)>,
-    include_stderr: bool,
     own_group: bool,
 ) -> Result<HostProcess> {
     let HostProcessIo { child, stdout, stderr } =
         spawn_host_process(program, arguments, directory, environment, own_group)?;
     let (sender, output) = mpsc::channel(HOST_PROCESS_OUTPUT_UPDATES);
-    let readers: Vec<Box<dyn tokio::io::AsyncRead + Unpin + Send>> = if include_stderr {
+    let readers: Vec<Box<dyn tokio::io::AsyncRead + Unpin + Send>> = if own_group {
         vec![Box::new(stdout), Box::new(stderr)]
     } else {
         tokio::spawn(async move {
@@ -77,9 +60,7 @@ fn start_bounded_host_process_with_output(
                         }
                     }
                     Err(_) => {
-                        if sender.send(Err(Error::ModelProviderLoginFailed)).await.is_err() {
-                            break;
-                        }
+                        drop(sender.send(Err(Error::ModelProviderLoginFailed)).await);
                         break;
                     }
                 }
@@ -96,16 +77,7 @@ pub struct HostProcessIo {
     pub stderr: ChildStderr,
 }
 
-pub fn start_bounded_host_process_io(
-    program: &Path,
-    arguments: &[&str],
-    directory: &Path,
-    environment: Vec<(OsString, OsString)>,
-) -> Result<HostProcessIo> {
-    spawn_host_process(program, arguments, directory, environment, true)
-}
-
-fn spawn_host_process(
+pub(crate) fn spawn_host_process(
     program: &Path,
     arguments: &[&str],
     directory: &Path,
@@ -125,26 +97,14 @@ fn spawn_host_process(
     if own_group {
         command.process_group(HOST_PROCESS_NEW_GROUP);
     }
-    let mut child =
-        command.spawn().map_err(|_| fault(HOST_PROCESS_GROUP_STOP_OPERATION, "spawn"))?;
-    let stdout =
-        child.stdout.take().ok_or_else(|| fault(HOST_PROCESS_GROUP_STOP_OPERATION, "stdout"))?;
-    let stderr =
-        child.stderr.take().ok_or_else(|| fault(HOST_PROCESS_GROUP_STOP_OPERATION, "stderr"))?;
+    let mut child = command.spawn().map_err(|_| Error::ModelProviderLoginUnavailable)?;
+    let stdout = child.stdout.take().ok_or(Error::ModelProviderLoginFailed)?;
+    let stderr = child.stderr.take().ok_or(Error::ModelProviderLoginFailed)?;
     Ok(HostProcessIo { child, stdout, stderr })
 }
 
 fn fault(operation: &'static str, detail: impl std::fmt::Display) -> Error {
     Error::Agent { agent: HOST_PROCESS_AGENT.to_owned(), operation, detail: detail.to_string() }
-}
-
-fn group_of(child: &Child) -> Result<Option<Pid>> {
-    child
-        .id()
-        .map(|raw| {
-            i32::try_from(raw).ok().and_then(Pid::from_raw).ok_or(Error::ModelProviderLoginFailed)
-        })
-        .transpose()
 }
 
 fn signal_group(group: Pid, signal: Signal) -> Result<()> {
@@ -171,11 +131,22 @@ fn group_has_no_live_members(group: Pid) -> Result<bool> {
         if entry.file_name().to_string_lossy().parse::<u32>().is_err() {
             continue;
         }
-        let stat = match std::fs::read_to_string(entry.path().join("stat")) {
-            Ok(stat) => stat,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(fault(HOST_PROCESS_GROUP_STOP_OPERATION, error)),
-        };
+        let stat =
+            match std::fs::read_to_string(entry.path().join("stat")) {
+                Ok(stat) => stat,
+                Err(error) if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => {
+                    continue;
+                }
+                Err(error)
+                    if error.raw_os_error() == Some(libc::EACCES)
+                        && std::os::unix::fs::MetadataExt::uid(&entry.metadata().map_err(
+                            |error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error),
+                        )?) != rustix::process::geteuid().as_raw() =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(fault(HOST_PROCESS_GROUP_STOP_OPERATION, error)),
+            };
         let fields: Vec<_> = stat
             .rsplit_once(')')
             .ok_or_else(|| fault(HOST_PROCESS_GROUP_STOP_OPERATION, "stat format"))?
@@ -188,8 +159,15 @@ fn group_has_no_live_members(group: Pid) -> Result<bool> {
         let process_group: i32 = process_group
             .parse()
             .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?;
-        if process_group == group.as_raw_pid() && !matches!(*state, "Z" | "X") {
-            return Ok(false);
+        if process_group == group.as_raw_pid() {
+            let threads: u32 = fields
+                .get(HOST_STAT_THREAD_COUNT_INDEX)
+                .ok_or_else(|| fault(HOST_PROCESS_GROUP_STOP_OPERATION, "stat threads"))?
+                .parse()
+                .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?;
+            if !matches!(*state, "Z" | "X") || threads > 1 {
+                return Ok(false);
+            }
         }
     }
     Ok(true)
@@ -206,12 +184,24 @@ pub struct ProcessGroupGuard {
 
 impl ProcessGroupGuard {
     pub fn new(child: &Child) -> Result<Self> {
-        Ok(Self { group: group_of(child)? })
+        let group = child
+            .id()
+            .map(|raw| {
+                i32::try_from(raw)
+                    .ok()
+                    .and_then(Pid::from_raw)
+                    .ok_or(Error::ModelProviderLoginFailed)
+            })
+            .transpose()?;
+        Ok(Self { group })
     }
 
     pub async fn kill_now(&mut self, child: &mut Child) -> Result<()> {
         if let Some(group) = self.group {
-            signal_group(group, Signal::KILL)?;
+            match kill_process_group(group, Signal::KILL) {
+                Ok(()) | Err(rustix::io::Errno::SRCH | rustix::io::Errno::PERM) => {}
+                Err(_) => return Err(Error::ModelProviderLoginFailed),
+            }
         }
         child.kill().await.map_err(|_| Error::ModelProviderLoginFailed)?;
         self.group = None;
@@ -229,7 +219,10 @@ impl ProcessGroupGuard {
             let _ = child
                 .try_wait()
                 .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?;
-            if group_is_empty(group)? {
+            if tokio::task::spawn_blocking(move || group_is_empty(group))
+                .await
+                .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))??
+            {
                 self.group = None;
                 return Ok(true);
             }
@@ -268,9 +261,9 @@ const WELL_KNOWN_CLI_DIRECTORIES: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/
 const HOME_CLI_DIRECTORIES: [&str; 5] =
     [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"];
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
-static LOGIN_SHELL_PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
+static LOGIN_SHELL_PATH: OnceLock<Result<Vec<PathBuf>>> = OnceLock::new();
 
-fn executable_file(path: &Path) -> bool {
+pub fn executable_file(path: &Path) -> bool {
     path.is_absolute()
         && std::fs::metadata(path).is_ok_and(|metadata| {
             metadata.is_file() && metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK != 0
@@ -291,14 +284,7 @@ fn login_shell_directories()
         return Ok(Vec::new());
     };
     let directory = std::env::current_dir().map_err(|error| error.kind())?;
-    login_shell_directories_in(shell, directory, std::env::vars_os().collect())
-}
-
-fn login_shell_directories_in(
-    shell: PathBuf,
-    directory: PathBuf,
-    environment: Vec<(OsString, OsString)>,
-) -> std::result::Result<Vec<PathBuf>, shared_errors::GuestImageProbeFailure> {
+    let environment = std::env::vars_os().collect();
     if !executable_file(&shell) {
         return Err(shared_errors::GuestImageProbeFailure::InvalidInput);
     }
@@ -309,30 +295,25 @@ fn login_shell_directories_in(
             .map_err(|error| error.kind())?;
         runtime.block_on(async move {
             tokio::time::timeout(LOGIN_SHELL_PATH_TIMEOUT, async move {
-                let process = crate::start_bounded_host_process_stdout(
+                let process = start_bounded_host_process(
                     &shell,
                     &[LOGIN_SHELL_FLAG, LOGIN_SHELL_COMMAND_FLAG, LOGIN_SHELL_PATH_COMMAND],
                     &directory,
                     environment,
+                    false,
                 )
                 .map_err(|_| std::io::ErrorKind::Other)?;
                 let mut child = process.child;
                 let mut output = process.output;
                 let mut captured = Vec::new();
-                let mut status = None;
-                let mut output_open = true;
-                while status.is_none() || output_open {
-                    tokio::select! {
-                        exit = child.wait(), if status.is_none() => status = Some(exit.map_err(|error| error.kind())?),
-                        chunk = output.recv(), if output_open => match chunk {
-                            Some(Ok(bytes)) if bytes.len() <= LOGIN_SHELL_PATH_MAX_BYTES - captured.len() => captured.extend(bytes),
-                            Some(Ok(_)) => return Err(std::io::ErrorKind::InvalidData),
-                            Some(Err(_)) => return Err(std::io::ErrorKind::Other),
-                            None => output_open = false,
-                        },
+                while let Some(chunk) = output.recv().await {
+                    let bytes = chunk.map_err(|_| std::io::ErrorKind::Other)?;
+                    if bytes.len() > LOGIN_SHELL_PATH_MAX_BYTES - captured.len() {
+                        return Err(std::io::ErrorKind::InvalidData);
                     }
+                    captured.extend(bytes);
                 }
-                if !status.is_some_and(|exit| exit.success()) {
+                if !child.wait().await.map_err(|error| error.kind())?.success() {
                     return Err(std::io::ErrorKind::Other);
                 }
                 Ok(captured)
@@ -364,19 +345,25 @@ pub fn cli_search_paths_in(
 }
 
 pub fn cli_search_paths() -> Result<Vec<PathBuf>> {
-    let shell = match LOGIN_SHELL_PATH.get() {
-        Some(shell) => shell,
-        None => {
-            let discovered =
-                login_shell_directories().map_err(|failure| Error::MicroVmRefused {
-                    stage: MicroVmStage::Preflight,
-                    reason: MicroVmRefusal::LaunchPathDiscoveryFailed(failure),
-                })?;
-            LOGIN_SHELL_PATH.get_or_init(|| discovered)
+    let shell = LOGIN_SHELL_PATH.get_or_init(|| {
+        match login_shell_directories().map_err(|failure| Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(failure),
+        }) {
+            Ok(shell) => Ok(shell),
+            Err(Error::MicroVmRefused {
+                reason: MicroVmRefusal::LaunchPathDiscoveryFailed(_),
+                ..
+            }) => Ok(Vec::new()),
+            Err(error) => Err(error),
         }
-    };
+    });
     let home = std::env::var_os(HOME_ENVIRONMENT).map(PathBuf::from);
-    Ok(cli_search_paths_in(std::env::var_os(PATH_ENVIRONMENT).as_deref(), shell, home.as_deref()))
+    Ok(cli_search_paths_in(
+        std::env::var_os(PATH_ENVIRONMENT).as_deref(),
+        shell.as_ref().map_err(Clone::clone)?,
+        home.as_deref(),
+    ))
 }
 
 pub fn cli_search_paths_without_shell() -> Vec<PathBuf> {

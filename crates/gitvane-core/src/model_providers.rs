@@ -1,4 +1,6 @@
-use agents::{AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock};
+use agents::{
+    AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock, executable_file,
+};
 use providers::egress::{PinnedHttpsTransport, SystemResolver};
 use providers::model_keys::{
     ModelKeyCheck, ModelKeychain, ModelSecret, OsModelKeychain, check_model_key, delete_model_key,
@@ -51,7 +53,6 @@ const KEY_HANDLE_FIELD: &str = "accounts.credential.handle";
 const MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS: usize = 8;
 const CLAUDE_PROGRAM: &str = "claude";
 const CODEX_PROGRAM: &str = "codex";
-const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
 const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_HOME: &str = "CODEX_HOME";
 const LOGIN_OUTPUT_LIMIT: usize = 65_536;
@@ -704,10 +705,15 @@ pub async fn agent_settings_status(
             Some(guest_cli_layer_available(CODEX_LAYER_NAME, &layers)?),
             Some(guest_cli_layer_available(CLAUDE_CODE_LAYER_NAME, &layers)?),
         ),
-        Some(IsolationClass::Host) | None => (
-            tool_availability_for_settings(AccountToolKind::Codex)?,
-            tool_availability_for_settings(AccountToolKind::ClaudeCode)?,
-        ),
+        Some(IsolationClass::Host) | None => {
+            blocking_account_task(move || {
+                Ok((
+                    tool_availability_for_settings(AccountToolKind::Codex)?,
+                    tool_availability_for_settings(AccountToolKind::ClaudeCode)?,
+                ))
+            })
+            .await?
+        }
     };
     Ok(AgentSettingsStatus {
         codex_installed,
@@ -789,13 +795,6 @@ fn tool_executable(tool: AccountToolKind) -> Result<Option<PathBuf>> {
     resolve_cli(program)
 }
 
-fn executable_file(path: &Path) -> bool {
-    path.is_absolute()
-        && std::fs::metadata(path).is_ok_and(|metadata| {
-            metadata.is_file() && metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK != 0
-        })
-}
-
 pub fn resolve_cli_in(program: &str, directories: &[PathBuf]) -> Option<PathBuf> {
     if Path::new(program).components().count() != 1 {
         return None;
@@ -813,23 +812,6 @@ fn resolve_cli(program: &str) -> Result<Option<PathBuf>> {
     Ok(resolve_cli_in(program, &cli_search_paths()?))
 }
 
-pub fn login_path_from_discovery(
-    program: &Path,
-    discovery: Result<Vec<PathBuf>>,
-) -> Result<OsString> {
-    let directory = program.parent().ok_or(Error::ModelProviderLoginUnavailable)?;
-    let mut directories = vec![directory.to_path_buf()];
-    match discovery {
-        Ok(paths) => directories.extend(paths),
-        Err(Error::MicroVmRefused {
-            reason: shared_errors::MicroVmRefusal::LaunchPathDiscoveryFailed(_),
-            ..
-        }) => directories.extend(cli_search_paths_without_shell()),
-        Err(error) => return Err(error),
-    }
-    std::env::join_paths(directories).map_err(|_| Error::ModelProviderLoginUnavailable)
-}
-
 pub fn login_environment(
     tool: AccountToolKind,
     profile: &Path,
@@ -841,7 +823,10 @@ pub fn login_environment(
     if !executable_file(program) {
         return Err(Error::ModelProviderLoginUnavailable);
     }
-    let path = login_path_from_discovery(program, cli_search_paths())?;
+    let directory = program.parent().ok_or(Error::ModelProviderLoginUnavailable)?;
+    let path =
+        std::env::join_paths(std::iter::once(directory.to_path_buf()).chain(cli_search_paths()?))
+            .map_err(|_| Error::ModelProviderLoginUnavailable)?;
     let profile = profile.as_os_str().to_os_string();
     let mut environment = vec![
         (OsString::from("PATH"), path),
@@ -1199,7 +1184,12 @@ pub async fn begin_login(
 ) -> Result<ModelProviderLoginStatus> {
     if tool == AccountToolKind::Antigravity {
         antigravity::require_ready(data_directory(profile_root)?)?;
-    } else if !tool_available(tool)? {
+    } else if !blocking_account_task(move || {
+        cli_search_paths()?;
+        tool_available(tool)
+    })
+    .await?
+    {
         return Ok(ModelProviderLoginStatus {
             account_id: existing_id,
             phase: ModelProviderLoginPhase::Unavailable,
@@ -1510,6 +1500,7 @@ async fn run_login(
         args,
         profile,
         login_environment(tool, profile, &program, &browser.socket_path(), helper)?,
+        true,
     )?;
     let browser_url = browser.take_url();
     tokio::pin!(browser_url);

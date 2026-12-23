@@ -1,4 +1,4 @@
-use crate::host_process::{HostProcessIo, ProcessGroupGuard, start_bounded_host_process_io};
+use crate::host_process::{HostProcessIo, ProcessGroupGuard, spawn_host_process};
 use crate::microvm::session::helpers::{failed, lock};
 use crate::microvm::task_protocol::MAX_OUTPUT_BYTES;
 use crate::run_lifecycle::runner_lost;
@@ -32,8 +32,24 @@ use tokio::sync::{Notify, mpsc, watch};
 const HOST_READ_CHUNK_BYTES: usize = 8 * 1024;
 const HOST_EVENT_QUEUE_CAPACITY: usize = 64;
 const HOST_OUTPUT_DRAIN_GRACE: Duration = Duration::from_secs(5);
-const HOST_ENVIRONMENT_ALLOW: &[&str] =
-    &["HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "TMPDIR", "TZ", "PATH"];
+const HOST_ENVIRONMENT_ALLOW: &[&str] = &[
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "LANGUAGE",
+    "TERM",
+    "TMPDIR",
+    "TZ",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "SSL_CERT_FILE",
+    "NIX_SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+];
 
 fn environment_refused() -> Error {
     Error::MicroVmRefused {
@@ -43,14 +59,11 @@ fn environment_refused() -> Error {
 }
 
 fn inherited_name_allowed(name: &OsStr) -> bool {
-    name.to_str().is_some_and(|key| {
-        HOST_ENVIRONMENT_ALLOW.contains(&key) || key.starts_with("LC_") || key.starts_with("XDG_")
-    })
+    name.to_str().is_some_and(|key| HOST_ENVIRONMENT_ALLOW.contains(&key) || key.starts_with("LC_"))
 }
 
-fn filtered_host_environment(
+async fn filtered_host_environment(
     inherited: &[(OsString, OsString)],
-    explicit: &[(OsString, OsString)],
 ) -> Result<Vec<(OsString, OsString)>> {
     let mut environment: BTreeMap<_, _> =
         std::env::vars_os().filter(|(name, _)| inherited_name_allowed(name)).collect();
@@ -60,16 +73,13 @@ fn filtered_host_environment(
         }
         environment.insert(name.clone(), value.clone());
     }
-    let path =
-        std::env::join_paths(crate::cli_search_paths()?).map_err(|_| environment_refused())?;
+    let path = std::env::join_paths(
+        tokio::task::spawn_blocking(crate::cli_search_paths)
+            .await
+            .map_err(|_| environment_refused())??,
+    )
+    .map_err(|_| environment_refused())?;
     environment.insert(OsString::from("PATH"), path);
-    for (name, value) in explicit {
-        let key = name.to_str().ok_or_else(environment_refused)?;
-        if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
-            return Err(environment_refused());
-        }
-        environment.insert(name.clone(), value.clone());
-    }
     Ok(environment.into_iter().collect())
 }
 
@@ -136,7 +146,7 @@ async fn forward_output(
         }
         let count_u64 = u64::try_from(count).map_err(|_| failed(Stage::Stream, &session_id))?;
         total_bytes += count_u64;
-        if total_bytes >= output_bytes {
+        if total_bytes > output_bytes {
             stop_signal.notify_one();
             progress
                 .send(&sender, |sequence| Event::OutputTruncated {
@@ -182,8 +192,10 @@ fn host_teardown(id: SessionId, confirmed_empty: bool) -> TeardownReport {
 }
 
 enum SupervisorState {
-    Running(tokio::task::JoinHandle<Result<TeardownReport>>),
-    Finished(Result<TeardownReport>),
+    Running(
+        tokio::task::JoinHandle<(Result<TeardownReport>, ProcessGroupGuard, tokio::process::Child)>,
+    ),
+    Finished(Result<TeardownReport>, ProcessGroupGuard, tokio::process::Child),
 }
 
 struct HostSession {
@@ -201,7 +213,8 @@ impl HostSession {
         limits: WorkerProcessLimits,
         output_bytes: u64,
     ) -> Result<Arc<Self>> {
-        let mut guard = ProcessGroupGuard::new(&io.child)?;
+        let mut guard =
+            ProcessGroupGuard::new(&io.child).map_err(|_| failed(Stage::Preflight, &session_id))?;
         let HostProcessIo { mut child, stdout, stderr } = io;
         let (events_tx, events_rx) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
         let (status_tx, status) = watch::channel(RunnerLiveness::Alive);
@@ -263,7 +276,7 @@ impl HostSession {
                     GuestExit::Lost,
                 )));
             }
-            result
+            (result, guard, child)
         });
         Ok(Arc::new(Self {
             id,
@@ -277,17 +290,21 @@ impl HostSession {
     async fn finish(&self) -> Result<TeardownReport> {
         self.stop_signal.notify_one();
         let mut state = self.supervisor.lock().await;
-        match &mut *state {
-            SupervisorState::Running(handle) => {
-                let result = handle
-                    .await
-                    .map_err(|_| failed(Stage::Stop, &self.id))
-                    .and_then(std::convert::identity);
-                *state = SupervisorState::Finished(result.clone());
-                result
-            }
-            SupervisorState::Finished(result) => result.clone(),
+        if let SupervisorState::Running(handle) = &mut *state {
+            let (result, guard, child) = handle.await.map_err(|_| failed(Stage::Stop, &self.id))?;
+            *state = SupervisorState::Finished(result, guard, child);
         }
+        let SupervisorState::Finished(result, guard, child) = &mut *state else {
+            return Err(failed(Stage::Stop, &self.id));
+        };
+        if !result.as_ref().is_ok_and(|report| report.sidecars_reaped && report.residue.is_empty())
+        {
+            *result = guard
+                .stop_group(child, Duration::ZERO)
+                .await
+                .map(|empty| host_teardown(self.id.clone(), empty));
+        }
+        result.clone()
     }
 }
 
@@ -337,12 +354,13 @@ impl HostRunner {
     pub fn new(output_limit: Arc<dyn Fn() -> Result<u64> + Send + Sync>) -> Self {
         Self { tracked: Arc::new(StdMutex::new(HashMap::new())), output_limit }
     }
+}
 
-    pub fn start_with_environment(
-        &self,
-        context: RunContext,
-        explicit: Vec<(OsString, OsString)>,
-    ) -> AgentRunFuture<RunHandle> {
+impl AgentRunner for HostRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::Host
+    }
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let tracked = Arc::clone(&self.tracked);
         let output_limit = Arc::clone(&self.output_limit);
         Box::pin(async move {
@@ -381,17 +399,22 @@ impl HostRunner {
                         .ok_or_else(environment_refused)
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let environment = filtered_host_environment(&inherited, &explicit)?;
+            let environment = filtered_host_environment(&inherited).await?;
             let session_id = SessionId::try_from(run_id.to_hex())?;
 
+            let mut tracked = tracked.lock().map_err(|_| runner_lost(run_id))?;
             let mut spawned = None;
             launch_fence.publish(&mut || {
-                spawned = Some(start_bounded_host_process_io(
-                    executable_path,
-                    &arguments,
-                    &directory,
-                    environment.clone(),
-                )?);
+                spawned = Some(
+                    spawn_host_process(
+                        executable_path,
+                        &arguments,
+                        &directory,
+                        environment.clone(),
+                        true,
+                    )
+                    .map_err(|_| failed(Stage::Preflight, &session_id))?,
+                );
                 Ok(())
             })?;
             let io = spawned.ok_or_else(|| {
@@ -399,20 +422,9 @@ impl HostRunner {
             })?;
             let session = HostSession::spawn(io, session_id, launch.limits, output_bytes)?;
             tracked
-                .lock()
-                .map_err(|_| runner_lost(run_id))?
                 .insert(run_id, TrackedHostRun { attempt, fence, session: Arc::clone(&session) });
             RunHandle::micro_vm(run_id, attempt, Box::new(session))
         })
-    }
-}
-
-impl AgentRunner for HostRunner {
-    fn isolation(&self) -> IsolationClass {
-        IsolationClass::Host
-    }
-    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
-        self.start_with_environment(context, Vec::new())
     }
     fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
         handle.inspect_micro_vm()
@@ -469,7 +481,7 @@ impl ContainedWorkerSession for HostContainedSession {
     fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
         Box::pin(async move {
             let profile = task.profile();
-            if task.input().is_some() || self.session.is_some() {
+            if self.session.is_some() {
                 return Err(environment_refused());
             }
             let arguments: Vec<&str> = profile
@@ -477,18 +489,21 @@ impl ContainedWorkerSession for HostContainedSession {
                 .iter()
                 .map(|argument| argument.to_str().ok_or_else(environment_refused))
                 .collect::<Result<_>>()?;
-            let environment = filtered_host_environment(profile.environment(), &[])?;
-            let io = start_bounded_host_process_io(
+            let environment = filtered_host_environment(profile.environment()).await?;
+            let mut sessions = lock(&self.sessions, &self.id)?;
+            let io = spawn_host_process(
                 profile.executable(),
                 &arguments,
                 &self.directory,
                 environment,
-            )?;
+                true,
+            )
+            .map_err(|_| failed(Stage::Preflight, &self.id))?;
             let session =
                 HostSession::spawn(io, self.id.clone(), task.limits(), MAX_OUTPUT_BYTES as u64)?;
-            lock(&self.sessions, &self.id)?.insert(self.id.clone(), Arc::clone(&session));
+            sessions.insert(self.id.clone(), Arc::clone(&session));
+            self.session = Some(Arc::clone(&session));
             self.events = Some(session.take_events()?);
-            self.session = Some(session);
             Ok(())
         })
     }

@@ -9,7 +9,7 @@ This run is only for the landing. Start it when the whole change has been read a
 - **Exact commit.** Name the full 40-character id of the commit you have read, never a branch or a short id. A new push needs a new reading.
 - **Same commit on `main`.** Exactly this commit goes to `main`, as a fast-forward. The run refuses a commit that lacks something `main` has. After a squash, a rebase or when `main` has moved, start again with the new commit.
 - **Only after the decision to merge.** The run writes into build caches that releases read. If the change is not merged after such a run, also when the run fails and the change is given up, treat these caches as untrusted until the owner has cleared them.
-- **Who may start it.** Only the owner has write access today. When others get it, put an environment with the owner as required reviewer in front of the job first.
+- **Who may start it.** The owner. When anyone else has write access, put an environment with the owner as required reviewer in front of the job first.
 
 1. Read the whole change before you start anything. The commit brings its own `ci/` and `tools/ci/`, and the run gives them our secrets; only the workflow file comes from `main`. So read `ci/`, `tools/`, `Makefile`, `flake.nix`, `nix/`, `.cargo/`, `.gitmodules`, every `build.rs`, every `Cargo.toml` and `.github/` first, then the tests, `Cargo.lock`, `flake.lock` and package lock files, and every changed download address, hash, container image and action version. A new dependency runs its build script on our runner.
 2. Copy the full id of the commit you have read. Starting the run is your approval of this commit and no other:

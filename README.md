@@ -44,14 +44,14 @@ Desktop and daemon exports require a clean working tree to record their source c
 | `crates/providers` | GitHub, GitLab, Forgejo and issue tracker access, sign-in |
 | `crates/providers/remote` | SSH bootstrap, daemon staging and remote transport |
 | `crates/companion-client`, `crates/companion-client-ffi` | Companion protocol client and UniFFI bindings for Swift |
-| `companion/ios` | SwiftUI iPhone app and preview host; Rust client is not linked into the app yet |
+| `companion/ios` | SwiftUI iPhone app and preview host; it uses the Rust client, built with `make companion-ios-lib` |
 | `crates/store` | Local caches and durable data |
 | `crates/agents`, `crates/agent-mcp` | Agent isolation, leases and the MCP tool server |
 | `crates/review-analysis`, `crates/dependency-insights`, `crates/team-docs` | Review order, dependency analysis, shared documents |
 | `crates/shared-types`, `crates/shared-errors`, `crates/test-support` | Shared types, errors and test helpers |
 | `ci`, `tools`, `nix`, `packaging` | Build, checks and packaging |
 
-More: [`gv`](crates/cli/README.md), [`gitvane-daemon`](crates/daemon/README.md), [contributing](CONTRIBUTING.md), [maintaining](docs/maintaining.md), [security](SECURITY.md).
+More: [`gv`](crates/cli/README.md), [`gitvane-daemon`](crates/daemon/README.md), [contributing](CONTRIBUTING.md), [working on the code](AGENTS.md), [maintaining](docs/maintaining.md), [security](SECURITY.md).
 
 ## License
 

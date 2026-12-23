@@ -17,7 +17,7 @@ pub(crate) use shared_types::MAX_CONSEQUENCE_ENTRIES;
 pub fn preview_destructive_operation(
     repo_path: &str,
     operation: &DestructiveOperation,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
+    checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<OperationConsequence> {
     let mut preview = match operation {
         DestructiveOperation::HistoryEdit { .. } | DestructiveOperation::RewriteRange { .. } => {
@@ -94,7 +94,7 @@ fn remote_rewrite(
     repo: &Repository,
     head: Oid,
     base: &[Oid],
-    checkpoint: &dyn Fn() -> Result<(), Error>,
+    checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<RemoteRewrite> {
     use crate::branch_containment::{WORD_BITS, range_walk, reach_masks};
     let mut commits = range_walk(repo, head, base, &[], PREVIEW)?

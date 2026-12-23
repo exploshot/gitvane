@@ -3,10 +3,8 @@ use gpui::{AnyElement, Div, ElementId, SharedString, div, px};
 
 use crate::atoms::{ClickHandler, TooltipExt, avatar, meta_text, text_action};
 use crate::copy;
-use crate::element_ids::repo_pr_conversation_comment_id;
-use crate::model::times::{absolute_label, relative_short};
-use crate::model::{ConversationComment, initials, times};
-use crate::molecules::comment_body;
+use crate::model::initials;
+use crate::model::times::{MILLIS_PER_SECOND, absolute_label, relative_short};
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
 
@@ -34,7 +32,7 @@ pub fn comment_card(card: CommentCard) -> Div {
     let time_label = time.map(|time| match time {
         CommentTime::Label(label) => meta_text(label).into_any_element(),
         CommentTime::Millis { created_at_millis, now } => {
-            let seconds = created_at_millis / times::MILLIS_PER_SECOND;
+            let seconds = created_at_millis / MILLIS_PER_SECOND;
             let label = meta_text(relative_short(seconds, now)).id((id.clone(), "time"));
             match absolute_label(created_at_millis) {
                 Some(exact) => label.hint(exact),
@@ -71,15 +69,4 @@ pub fn comment_card(card: CommentCard) -> Div {
                 on_toggle,
             )
         }))
-}
-
-pub fn conversation_comment_row(index: usize, comment: &ConversationComment) -> Div {
-    comment_card(CommentCard {
-        id: repo_pr_conversation_comment_id(index).into(),
-        author: comment.author.clone().into(),
-        time: Some(CommentTime::Label(comment.created_at.clone().into())),
-        body: comment_body(repo_pr_conversation_comment_id(index), &comment.segments)
-            .into_any_element(),
-        fold: None,
-    })
 }

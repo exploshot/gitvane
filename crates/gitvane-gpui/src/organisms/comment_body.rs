@@ -3,7 +3,8 @@ use gpui::{App, Div, ElementId, SharedString, Window, div};
 
 use crate::atoms::written_markdown;
 use crate::model::{BodySegment, body_segments};
-use crate::molecules::{diagram_block, suggestion_block};
+use crate::molecules::suggestion_block;
+use crate::organisms::diagram_block;
 use crate::theme::ThemeStyle;
 use gpui_base::v_flex;
 

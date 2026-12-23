@@ -76,6 +76,15 @@ struct CompanionTests {
         #expect(try SequenceBook(Keychain()).take() > kept)
     }
 
+    @Test func aQuietReloadOfAReviewReportsNothing() async throws {
+        let host = try await host(FixtureConnection())
+        let unknown = ReviewReference(repository: "a", number: 999)
+        await host.refreshSummary(unknown, reports: false)
+        #expect(host.notice == nil)
+        await host.refreshSummary(unknown)
+        #expect(host.notice?.isProblem == true)
+    }
+
     @Test func aRefusedActionIsNeverSentAgainByItself() async throws {
         let connection = FixtureConnection(answers: [
             .refused("companion_action_limit"), .refused("companion_state_changed"), .unanswered,
@@ -128,8 +137,104 @@ struct CompanionTests {
         #expect(HostText.arguments("{\u{202e}\u{e0041}\n}").shown == "{\\u202E\\uE0041\n}")
         #expect(HostText.arguments(String(repeating: "x", count: 4_100)).cut == 100)
         #expect(HostText.passage("a\n\u{0}b\tc") == "a\nb\tc")
+        #expect(HostText.revealed("a\u{e000} \u{200d}b") == "a\\u{e000} \\u{200d}b")
+        #expect(HostText.revealed("a\u{fe0f}\u{34f}") == "a\\u{fe0f}\\u{34f}")
+        let emoji = "\u{2764}\u{fe0f} \u{1f469}\u{200d}\u{1f4bb} 1\u{fe0f}\u{20e3}"
+        #expect(HostText.revealed(emoji) == emoji)
+        #expect(HostText.passage(emoji) == emoji)
         #expect(HostText.output("\u{1b}[31mred\u{1b}[0m \u{1b}]8;;https://x\u{7}link") == "red link")
         #expect(HostText.line("**bold** [a](https://b)") == "**bold** [a](https://b)")
         #expect(HostText.line(String(repeating: "x", count: 5_000)).count == HostText.lineLimit + 1)
+    }
+
+    fileprivate static func shape(_ interface: String) -> NetworkShape {
+        NetworkShape(isUsable: true, interfaces: [interface], gateways: [])
+    }
+
+    private final class MadeUpNetwork: NetworkWatch {
+        private var observe: (@MainActor (NetworkShape) -> Void)?
+
+        func start(_ observe: @escaping @MainActor (NetworkShape) -> Void) {
+            self.observe = observe
+        }
+
+        func cancel() {
+            observe = nil
+        }
+
+        func change(to interface: String) {
+            observe?(CompanionTests.shape(interface))
+        }
+    }
+
+    private func started(
+        _ connection: FixtureConnection, on network: MadeUpNetwork, lossGrace: Duration
+    ) -> HostModel {
+        let host = HostModel(
+            PreviewHost.computer, connection: connection, owner: FixtureOwner(),
+            sequences: SequenceBook(FixtureSecrets()),
+            files: SnapshotFiles(folder: .temporaryDirectory.appending(path: UUID().uuidString)),
+            lossGrace: lossGrace, network: network)
+        host.start()
+        return host
+    }
+
+    @Test(.timeLimit(.minutes(1))) func onlyAChangedNetworkIsToldToTheClient() async throws {
+        let connection = FixtureConnection()
+        let network = MadeUpNetwork()
+        let host = started(connection, on: network, lossGrace: .zero)
+        network.change(to: "made-up0")
+        network.change(to: "made-up0")
+        network.change(to: "made-up1")
+        while await connection.networkChanges == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await connection.networkChanges == 1)
+        host.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aLostComputerShowsAsConnectingUntilTheGraceEnds() async throws {
+        let connection = FixtureConnection(state: .unreachable)
+        let host = started(connection, on: MadeUpNetwork(), lossGrace: .milliseconds(200))
+        #expect(host.reachability == .connecting)
+        while host.reachability != .unreachable { try await Task.sleep(for: .milliseconds(20)) }
+        host.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFlappingNetworkDoesNotHideALostComputer() async throws {
+        let network = MadeUpNetwork()
+        let connection = FixtureConnection(state: .unreachable)
+        let host = started(connection, on: network, lossGrace: .milliseconds(200))
+        var turn = 0
+        while host.reachability != .unreachable {
+            turn += 1
+            network.change(to: "made-up\(turn % 2)")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        host.stop()
+    }
+
+    private static let fileReference = ReviewFileReference(
+        review: ReviewReference(repository: "a", number: 412), head: "8c41f0be2277",
+        files: FixtureWorld.listedFiles, index: 0)
+
+    @Test func aFileIsReadInPartsAndItsCommentStandsAtItsLine() async throws {
+        let connection = FixtureConnection()
+        let model = FileDiffModel(Self.fileReference)
+        await model.load(over: connection)
+        let first = try #require(model.file)
+        let row = try #require(DiffComments(first).atRow.keys.first)
+        #expect(first.lines[row].newLine == 89)
+        await model.loadMore(over: connection)
+        let whole = try #require(model.file)
+        #expect(whole.lines.count > first.lines.count && whole.next == nil)
+        model.step(1)
+        #expect(model.file == nil && model.hasPrevious && model.hasNext)
+    }
+
+    @Test func anOlderComputerIsAskedToBeUpdated() async {
+        let model = FileDiffModel(Self.fileReference)
+        await model.load(over: FixtureConnection(fileRefusal: Refusal.malformedRequest))
+        #expect(model.problem == String(localized: .diffUpdateComputer))
+        #expect(model.file == nil && !model.isLoading)
     }
 }

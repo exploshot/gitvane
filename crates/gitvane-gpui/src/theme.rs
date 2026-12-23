@@ -931,13 +931,15 @@ pub fn branch_name(name: &str) -> &str {
     local.or(remote.map(|(_, branch)| branch)).map_or(name, |branch| branch)
 }
 
+pub const TRUNK_COLOR: usize = 0;
+
 pub fn branch_color_index(name: &str, default_branch: Option<&str>) -> usize {
     let name = branch_name(name);
     if default_branch.map_or_else(
         || git_engine::DEFAULT_BRANCH_NAMES.contains(&name),
         |default| branch_name(default) == name,
     ) {
-        return 0;
+        return TRUNK_COLOR;
     }
     let hash = name.bytes().fold(BRANCH_HASH_OFFSET, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(BRANCH_HASH_PRIME)
@@ -1047,7 +1049,6 @@ pub const LIST_OVERDRAW_PX: f32 = 300.0;
 pub const CONFLICT_HUNKS_MAX_HEIGHT_PX: f32 = 120.0;
 pub const ISSUE_ID_WIDTH_PX: f32 = 84.0;
 pub const ISSUE_STATE_WIDTH_PX: f32 = 96.0;
-pub const IMAGE_PREVIEW_PRIORITY: usize = 2;
 pub const ISSUE_ASSIGNEE_WIDTH_PX: f32 = 56.0;
 pub const ISSUE_SOURCE_WIDTH_PX: f32 = 96.0;
 pub const ISSUE_UPDATED_WIDTH_PX: f32 = 72.0;
@@ -1238,7 +1239,7 @@ pub const CANVAS_SKELETON_CARDS: [(f32, f32); 4] =
 pub const CANVAS_SKELETON_TRUNKS: [(f32, f32, f32); 2] =
     [(28.0, 72.0, 156.0), (84.0, 168.0, 156.0)];
 pub const CANVAS_PROGRESS_HEIGHT_PX: f32 = 3.0;
-pub const CANVAS_ZOOM_LABEL_WIDTH_PX: f32 = 40.0;
+pub const CANVAS_ZOOM_LABEL_WIDTH_PX: f32 = 48.0;
 pub const CANVAS_MINIMAP_NODE_OPACITY: f32 = 0.7;
 pub const CANVAS_MINIMAP_LANE_OPACITY: f32 = 0.25;
 pub const CANVAS_LABEL_CHAR_PX: f32 = 5.6;
@@ -1287,6 +1288,7 @@ pub const DIAGRAM_NODE_HEIGHT_PX: f32 = 32.0;
 pub const DIAGRAM_NODE_GAP_PX: f32 = 28.0;
 pub const DIAGRAM_RANK_GAP_PX: f32 = 20.0;
 pub const DIAGRAM_EDGE_LANE_PX: f32 = 8.0;
+pub const DIAGRAM_MIN_PORT_GAP_PX: f32 = 10.0;
 pub const DIAGRAM_LABEL_PAD_PX: f32 = 6.0;
 pub const DIAGRAM_LABEL_HEIGHT_PX: f32 = 20.0;
 pub const DIAGRAM_ORDER_SWEEPS: usize = 4;
@@ -1294,8 +1296,6 @@ pub const DIAGRAM_PLACE_PASSES: usize = 2;
 pub const DIAGRAM_RANK_STEP: usize = 2;
 pub const MODAL_SHELL_PRIORITY: usize = 1;
 pub const DIAGRAM_EXPAND_ICON_INSET_PX: f32 = 4.0;
-pub const DIAGRAM_VIEWER_INSET_PX: f32 = 32.0;
-pub const DIAGRAM_VIEWER_PRIORITY: usize = 2;
 pub const DIAGRAM_MARGIN_PX: f32 = 12.0;
 pub const DIAGRAM_MAX_SOURCE_BYTES: usize = 16_384;
 pub const DIAGRAM_MAX_LABEL_CHARS: usize = 480;
@@ -1413,3 +1413,10 @@ pub const DEPENDENCY_EXPLORE_USAGES_SHOWN: usize = 25;
 pub const DEPENDENCY_BUMP_DIFF_LINES_MAX: usize = 12;
 
 pub const ISSUE_PROPERTY_LABEL_FRACTION: f32 = 0.42;
+
+pub const CANVAS_GRID_MAX_STEPS: usize = 512;
+
+pub const REWRITE_WARNING_HEIGHT_PX: f32 = 96.0;
+pub const REWRITE_WARNING_LINE_HEIGHT_PX: f32 = 20.0;
+pub const REBASE_FOOTER_HEIGHT_PX: f32 = 28.0;
+pub const REBASE_MODAL_HEIGHT_PX: f32 = 640.0;

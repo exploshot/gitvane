@@ -25,6 +25,7 @@ fn file(path: &str, hunks: usize) -> DiffFile {
         new_blob: None,
         encoding: None,
         hunks: vec![hunk; hunks],
+        content_unchanged: false,
     }
 }
 

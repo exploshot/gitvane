@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
+use serde::de::{Deserializer, Error as _, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use shared_errors::{CompanionRejection, Error, Result};
 use url::{Url, form_urlencoded};
@@ -15,7 +16,7 @@ use crate::text_safety::bounded_line;
 use crate::{DiffFileStatus, PrReviewDecision};
 
 pub const COMPANION_ALPN: &[u8] = b"gitvane/rpc/0";
-pub const MAX_COMPANION_REQUEST_BYTES: usize = 4 * 1024;
+pub const MAX_COMPANION_REQUEST_BYTES: usize = 16 * 1024;
 pub const MAX_COMPANION_REPLY_BYTES: usize = 512 * 1024;
 pub const COMPANION_FRAME_LENGTH_BYTES: usize = size_of::<u32>();
 pub const COMPANION_CLOSE_REFUSED: u32 = 1;
@@ -23,6 +24,9 @@ pub const COMPANION_CLOSE_BUSY: u32 = 2;
 pub const COMPANION_CLOSE_INTERNAL: u32 = 3;
 pub const MAX_COMPANION_TEXT_CHARACTERS: usize = 200;
 pub const MAX_PAIRING_ADDRESSES: usize = 4;
+pub const MAX_DEVICE_ADDRESSES: usize = 12;
+const VPN_V4_PREFIX: (u8, u8, u8) = (100, 64, 0xc0);
+const VPN_V6_PREFIX: [u16; 3] = [0xfd7a, 0x115c, 0xa1e0];
 const MAX_PAIRING_LINK_BYTES: usize = 2 * 1024;
 const PAIRING_URL: &str = "gitvane://pair";
 const PAIRING_VERSION: &str = "1";
@@ -84,17 +88,143 @@ pub struct CompanionDevice {
 #[serde(rename_all = "camelCase")]
 pub struct CompanionDeviceInfo {
     pub host: String,
+    #[serde(deserialize_with = "known_capabilities")]
     pub capabilities: BTreeSet<CompanionCapability>,
     pub relay: Option<String>,
     pub addresses: Vec<SocketAddr>,
 }
 
-pub fn bounded_host_addresses(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
-    addresses
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum AddressKind {
+    Vpn,
+    PrivateNetwork,
+    Other,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum AddressReach {
+    Vpn,
+    PrivateV4,
+    UniqueLocalV6,
+    Public,
+}
+
+impl AddressReach {
+    fn kind(self) -> AddressKind {
+        match self {
+            Self::Vpn => AddressKind::Vpn,
+            Self::PrivateV4 | Self::UniqueLocalV6 => AddressKind::PrivateNetwork,
+            Self::Public => AddressKind::Other,
+        }
+    }
+}
+
+fn address_reach(address: IpAddr) -> Option<AddressReach> {
+    if address.is_loopback() || address.is_unspecified() {
+        return None;
+    }
+    match address {
+        IpAddr::V4(address) => v4_reach(address),
+        IpAddr::V6(address) => v6_reach(address),
+    }
+}
+
+fn v4_reach(address: Ipv4Addr) -> Option<AddressReach> {
+    let [first, second, ..] = address.octets();
+    let (vpn_first, vpn_second, vpn_mask) = VPN_V4_PREFIX;
+    if address.is_link_local() {
+        None
+    } else if first == vpn_first && second & vpn_mask == vpn_second {
+        Some(AddressReach::Vpn)
+    } else if address.is_private() {
+        Some(AddressReach::PrivateV4)
+    } else {
+        Some(AddressReach::Public)
+    }
+}
+
+fn v6_reach(address: Ipv6Addr) -> Option<AddressReach> {
+    if address.is_unicast_link_local() {
+        None
+    } else if address.segments().starts_with(&VPN_V6_PREFIX) {
+        Some(AddressReach::Vpn)
+    } else if address.is_unique_local() {
+        Some(AddressReach::UniqueLocalV6)
+    } else {
+        Some(AddressReach::Public)
+    }
+}
+
+fn ranked_addresses(addresses: Vec<SocketAddr>) -> Vec<(AddressReach, SocketAddr)> {
+    let mut seen = BTreeSet::new();
+    let mut ranked = addresses
         .into_iter()
-        .filter(|address| !address.ip().is_loopback())
-        .take(MAX_PAIRING_ADDRESSES)
-        .collect()
+        .map(|address| SocketAddr::new(address.ip().to_canonical(), address.port()))
+        .filter(|address| seen.insert(*address))
+        .filter_map(|address| address_reach(address.ip()).map(|reach| (reach, address)))
+        .collect::<Vec<_>>();
+    ranked.sort_by_key(|(reach, _)| *reach);
+    ranked
+}
+
+pub fn bounded_host_addresses(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let ranked = ranked_addresses(addresses).into_iter().map(|(_, address)| address);
+    ranked.take(MAX_DEVICE_ADDRESSES).collect()
+}
+
+pub fn pairing_addresses(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let mut kinds = BTreeSet::new();
+    let (mut picked, others): (Vec<_>, Vec<_>) = ranked_addresses(addresses)
+        .into_iter()
+        .enumerate()
+        .partition(|(_, (reach, _))| kinds.insert(reach.kind()));
+    picked.extend(others);
+    picked.truncate(MAX_PAIRING_ADDRESSES);
+    picked.sort_by_key(|(rank, _)| *rank);
+    picked.into_iter().map(|(_, (_, address))| address).collect()
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Announced<T> {
+    Known(T),
+    Newer(IgnoredAny),
+}
+
+fn known_capabilities<'de, D>(
+    deserializer: D,
+) -> std::result::Result<BTreeSet<CompanionCapability>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let announced = Vec::<Announced<CompanionCapability>>::deserialize(deserializer)?;
+    Ok(announced
+        .into_iter()
+        .filter_map(|capability| match capability {
+            Announced::Known(capability) => Some(capability),
+            Announced::Newer(IgnoredAny) => None,
+        })
+        .collect())
+}
+
+#[derive(Deserialize)]
+struct RunNames {
+    state: Announced<RunState>,
+    kind: Announced<RunKind>,
+}
+
+fn known_runs<'de, D>(deserializer: D) -> std::result::Result<Vec<CompanionRun>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let mut runs = Vec::new();
+    for value in Vec::<serde_json::Value>::deserialize(deserializer)? {
+        let names = RunNames::deserialize(&value).map_err(D::Error::custom)?;
+        if matches!((names.state, names.kind), (Announced::Known(_), Announced::Known(_))) {
+            runs.push(CompanionRun::deserialize(value).map_err(D::Error::custom)?);
+        }
+    }
+    Ok(runs)
 }
 
 pub fn valid_relay_scheme(relay: &str) -> bool {
@@ -111,6 +241,7 @@ pub enum CompanionRequest {
     Runs { repository: String },
     Reviews { repository: String },
     ReviewSummary { repository: String, number: u64 },
+    ReviewFile { repository: String, number: u64, head: String, file: String, from: u64 },
     Approvals,
     PendingToolCalls,
     Device,
@@ -185,23 +316,61 @@ pub enum CompanionOutcome {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum CompanionReply {
     Waiting,
-    Paired { host: String, capabilities: BTreeSet<CompanionCapability> },
-    Repositories { repositories: Vec<CompanionRepository> },
-    Status { status: CompanionStatus },
-    Worktrees { worktrees: Vec<CompanionWorktree> },
-    Runs { runs: Vec<CompanionRun> },
-    Reviews { reviews: Vec<CompanionReview> },
-    ReviewSummary { summary: CompanionReviewSummary },
-    Approvals { approvals: Vec<CompanionApproval> },
-    PendingToolCalls { calls: Vec<CompanionToolCall> },
-    Device { device: CompanionDeviceInfo },
-    Actions { actions: Vec<CompanionActionRecord> },
-    Run { run: CompanionRun },
-    Step { step: CompanionRunStep },
-    LiveOutput { text: String },
-    Output { text: String },
+    Paired {
+        host: String,
+        #[serde(deserialize_with = "known_capabilities")]
+        capabilities: BTreeSet<CompanionCapability>,
+    },
+    Repositories {
+        repositories: Vec<CompanionRepository>,
+    },
+    Status {
+        status: CompanionStatus,
+    },
+    Worktrees {
+        worktrees: Vec<CompanionWorktree>,
+    },
+    Runs {
+        #[serde(deserialize_with = "known_runs")]
+        runs: Vec<CompanionRun>,
+    },
+    Reviews {
+        reviews: Vec<CompanionReview>,
+    },
+    ReviewSummary {
+        summary: CompanionReviewSummary,
+    },
+    ReviewFile {
+        file: CompanionFileDiff,
+    },
+    Approvals {
+        approvals: Vec<CompanionApproval>,
+    },
+    PendingToolCalls {
+        calls: Vec<CompanionToolCall>,
+    },
+    Device {
+        device: CompanionDeviceInfo,
+    },
+    Actions {
+        actions: Vec<CompanionActionRecord>,
+    },
+    Run {
+        run: CompanionRun,
+    },
+    Step {
+        step: CompanionRunStep,
+    },
+    LiveOutput {
+        text: String,
+    },
+    Output {
+        text: String,
+    },
     Accepted,
-    Refused { code: String },
+    Refused {
+        code: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,11 +484,66 @@ pub struct CompanionReviewSummary {
     pub files: Vec<CompanionReviewFile>,
     pub comment_count: usize,
     pub comments: Vec<CompanionReviewComment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub files_loading: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionFileDiff {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub kind: DiffFileStatus,
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
+    pub content: CompanionDiffContent,
+    pub lines: Vec<CompanionDiffLine>,
+    pub next: Option<u64>,
+    pub comments: Vec<CompanionFileComment>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionDiffContent {
+    Text,
+    Binary,
+    Unchanged,
+    Omitted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionDiffLine {
+    pub kind: CompanionDiffLineKind,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub text: String,
+    pub cut: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionDiffLineKind {
+    Hunk,
+    Context,
+    Addition,
+    Deletion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionFileComment {
+    pub comment: CompanionReviewComment,
+    pub old_side: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompanionReviewFile {
+    #[serde(default)]
+    pub key: String,
     pub path: String,
     pub kind: DiffFileStatus,
     pub additions: Option<u64>,

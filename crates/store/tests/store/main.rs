@@ -85,6 +85,8 @@ mod multiplan_goal_migration;
 mod multiplan_revisions;
 #[path = "../outbox.rs"]
 mod outbox;
+#[path = "../peer_metrics_processes.rs"]
+mod peer_metrics_processes;
 #[path = "../pr_inbox_filters.rs"]
 mod pr_inbox_filters;
 #[path = "../preview.rs"]

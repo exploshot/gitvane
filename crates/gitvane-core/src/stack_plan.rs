@@ -311,3 +311,25 @@ fn roll_back(
     }
     Ok(())
 }
+
+pub fn primary_parent(nodes: &[StackNode], edges: &[StackEdge], index: usize) -> Option<usize> {
+    let name = &nodes[index].branch_name;
+    let edge = edges.iter().find(|edge| edge.primary && &edge.child_branch == name)?;
+    nodes.iter().position(|node| node.branch_name == edge.parent_branch)
+}
+
+pub fn stack_order(nodes: &[StackNode], edges: &[StackEdge]) -> Vec<usize> {
+    let parents: Vec<Option<usize>> =
+        (0..nodes.len()).map(|index| primary_parent(nodes, edges, index)).collect();
+    let mut order = Vec::with_capacity(parents.len());
+    let mut pending: Vec<usize> =
+        (0..parents.len()).rev().filter(|index| parents[*index].is_none()).collect();
+    while let Some(index) = pending.pop() {
+        order.push(index);
+        pending.extend((0..parents.len()).rev().filter(|child| parents[*child] == Some(index)));
+    }
+    let seen = order.clone();
+    order.extend((0..parents.len()).filter(|index| !seen.contains(index)));
+    order.reverse();
+    order
+}

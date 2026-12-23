@@ -5,7 +5,7 @@ use gpui::{
     BorderStyle, Bounds, Canvas, Hsla, Path, Pixels, Point, Window, canvas, fill, outline, point,
     px, rgb, size,
 };
-use workspace_runtime::graph_rows::{RailSegment, RailStyle};
+use workspace_runtime::graph_rows::{RailLevel, RailSegment, RailStyle};
 
 use crate::model::{
     Dimming, DisplayRail, GraphHover, HALF, NodeShape, Vertex, edge_dash, lane_color, lane_x,
@@ -157,6 +157,30 @@ pub fn lane_canvas(
     .h(px(theme::COMMIT_ROW_HEIGHT_PX))
 }
 
+pub fn lane_tail(rail: DisplayRail) -> Canvas<()> {
+    canvas(
+        |_, _, _| (),
+        move |area, (), window, _| {
+            let height = f32::from(area.size.height);
+            for segment in rail.segments.iter().filter(|segment| segment.to == RailLevel::Bottom) {
+                let x = lane_x(segment.to_lane);
+                for (a, b) in spans(&[(x, 0.0), (x, height)], edge_dash(segment)) {
+                    if let Some(path) =
+                        stroke(translated(area, a), translated(area, b), theme::GRAPH_EDGE_WIDTH_PX)
+                    {
+                        window.paint_path(path, tinted(segment.color_lane, 1.0));
+                    }
+                }
+            }
+        },
+    )
+    .absolute()
+    .top(px(theme::COMMIT_ROW_HEIGHT_PX))
+    .bottom_0()
+    .left_0()
+    .w(px(theme::GRAPH_RAIL_WIDTH_PX))
+}
+
 pub fn diamond_layer(surface: Hsla, border: Hsla) -> impl IntoElement + use<> {
     canvas(
         |_, _, _| (),
@@ -183,6 +207,14 @@ pub enum EdgeTone {
 pub type Stroke = (Vertex, Vertex, EdgeTone);
 
 pub fn edge_layer(segments: Rc<[Stroke]>, arrows: Rc<[Stroke]>) -> impl IntoElement + use<> {
+    edge_layer_scaled(segments, arrows, 1.0)
+}
+
+pub fn edge_layer_scaled(
+    segments: Rc<[Stroke]>,
+    arrows: Rc<[Stroke]>,
+    scale: f32,
+) -> impl IntoElement + use<> {
     let palette = theme::palette();
     let faint = Hsla::from(rgb(palette.text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
     let dimmed = faint.opacity(theme::MULTIPLAN_DIMMED_EDGE_OPACITY);
@@ -198,7 +230,7 @@ pub fn edge_layer(segments: Rc<[Stroke]>, arrows: Rc<[Stroke]>) -> impl IntoElem
                     if let Some(path) = stroke(
                         (a.0 + ox, a.1 + oy),
                         (b.0 + ox, b.1 + oy),
-                        theme::CANVAS_EDGE_WIDTH_PX,
+                        theme::CANVAS_EDGE_WIDTH_PX * scale,
                     ) {
                         window.paint_path(path, color);
                     }
@@ -207,11 +239,38 @@ pub fn edge_layer(segments: Rc<[Stroke]>, arrows: Rc<[Stroke]>) -> impl IntoElem
                     if let Some(path) = arrowhead(
                         (tip.0 + ox, tip.1 + oy),
                         (tail.0 + ox, tail.1 + oy),
-                        theme::CANVAS_ARROW_LENGTH_PX,
-                        theme::CANVAS_ARROW_HALF_WIDTH_PX,
+                        theme::CANVAS_ARROW_LENGTH_PX * scale,
+                        theme::CANVAS_ARROW_HALF_WIDTH_PX * scale,
                     ) {
                         window.paint_path(path, color);
                     }
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+pub fn canvas_background() -> impl IntoElement {
+    canvas(
+        |area, _, _| area,
+        |_, area, window, _| {
+            let gap = theme::FLOW_GRID_PX;
+            let columns = (f32::from(area.size.width) / gap).ceil() as usize;
+            let rows = (f32::from(area.size.height) / gap).ceil() as usize;
+            for column in 0..columns.min(theme::CANVAS_GRID_MAX_STEPS) {
+                for row in 0..rows.min(theme::CANVAS_GRID_MAX_STEPS) {
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(
+                                area.origin.x + px(column as f32 * gap),
+                                area.origin.y + px(row as f32 * gap),
+                            ),
+                            size(px(theme::SPACE_HAIRLINE_PX), px(theme::SPACE_HAIRLINE_PX)),
+                        ),
+                        rgb(theme::palette().border),
+                    ));
                 }
             }
         },

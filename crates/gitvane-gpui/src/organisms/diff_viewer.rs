@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString,
     Stateful, Window, div, px, rgb,
 };
-use shared_types::{DiffLineOrigin, DiffSide};
+use shared_types::{DiffLineOrigin, DiffSide, LfsBlobStatus};
 
 use crate::atoms::{
     AvatarSource, ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow,
@@ -34,13 +34,13 @@ use crate::model::{
     RangeGesture, RowHeights, ThreadColumn, UassetPreview, syntax_language,
 };
 use crate::molecules::{
-    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, TicketLinks,
-    blame_cell, context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header, hunk_stepper,
-    image_compare, image_sheet, inline_thread, inspection_row, review_mark_toggle,
-    segmented_control, uasset_compare,
+    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, TicketLinks, blame_cell,
+    context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header, hunk_stepper,
+    inspection_row, review_mark_toggle, segmented_control,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
+use crate::organisms::{ThreadAction, image_compare, image_sheet, inline_thread, uasset_compare};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
@@ -432,7 +432,10 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
         DiffRow::Gap(gap) => context_gap(gap, props.on_context).into_any_element(),
         DiffRow::Hunk { file, hunk, header } => {
             let chosen = model.chosen_count(*file, *hunk);
-            let action = props.hunk_action.and_then(|build| build(*file, *hunk, chosen));
+            let action = props
+                .hunk_action
+                .filter(|_| !model.stored_with_lfs(*file))
+                .and_then(|build| build(*file, *hunk, chosen));
             hunk_header(Some(fold_toggle(props, *file, *hunk)), header.clone(), action)
                 .debug_selector(|| DIFF_HUNK_SELECTOR.to_owned())
                 .into_any_element()
@@ -453,9 +456,13 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             .child(side(old, true, props))
             .child(side(new, false, props))
             .into_any_element(),
-        DiffRow::Binary => {
-            div().px(px(theme::SPACE_16_PX)).child(muted_text(copy::DIFF_BINARY)).into_any_element()
+        DiffRow::Binary(notice) => {
+            div().px(px(theme::SPACE_16_PX)).child(muted_text(*notice)).into_any_element()
         }
+        DiffRow::ContentUnchanged => div()
+            .px(px(theme::SPACE_16_PX))
+            .child(muted_text(copy::DIFF_CONTENT_UNCHANGED))
+            .into_any_element(),
         DiffRow::Thread { slice, block } if *slice == 0 || leads_window => {
             let content = block_slice(
                 *slice,
@@ -644,10 +651,23 @@ fn view_switch(props: &DiffViewer, layout: DiffLayout, on_layout: &LayoutAction)
 
 fn stat_cells(stats: FileStats) -> Div {
     div().flex().flex_none().items_center().gap_1().type_primary().children(
-        file_stat_cells(stats)
+        header_stat_cells(stats)
             .into_iter()
             .map(|(text, color)| div().text_color(rgb(color)).child(text)),
     )
+}
+
+fn header_stat_cells(stats: FileStats) -> Vec<(String, u32)> {
+    let FileStats::Lfs(status) = stats else { return file_stat_cells(stats) };
+    let palette = theme::palette();
+    let (size, state, color) = match status {
+        LfsBlobStatus::Found { size } => (size, "", palette.text_muted),
+        LfsBlobStatus::NotDownloaded { size } => {
+            (size, copy::LFS_HEADER_NOT_DOWNLOADED, palette.text_muted)
+        }
+        LfsBlobStatus::Damaged { size } => (size, copy::LFS_HEADER_DAMAGED, palette.danger),
+    };
+    vec![(copy::stat_lfs_header(size, state), color)]
 }
 
 fn toggle(id: &'static str, label: &'static str, active: bool, action: &FocusAction) -> Div {

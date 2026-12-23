@@ -433,6 +433,7 @@ define_error_codes! {
     Error::Companion { reason: CompanionRejection::MalformedRequest } => "companion_malformed_request", InvalidInput,
     Error::Companion { reason: CompanionRejection::RepositoryUnknown } => "companion_repository_unknown", NotFound,
     Error::Companion { reason: CompanionRejection::ReviewUnknown } => "companion_review_unknown", NotFound,
+    Error::Companion { reason: CompanionRejection::FilesNotLoaded } => "companion_files_loading", Conflict,
     Error::Companion { reason: CompanionRejection::ApprovalSettled } => "companion_approval_settled", Conflict,
     Error::Companion { reason: CompanionRejection::StateChanged } => "companion_state_changed", Conflict,
     Error::Companion { reason: CompanionRejection::ActionReplayed } => "companion_action_replayed", Conflict,

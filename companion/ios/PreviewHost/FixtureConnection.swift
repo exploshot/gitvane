@@ -10,13 +10,19 @@ actor FixtureConnection: CompanionConnection {
     private let state: ConnectionState
     private let world: FixtureWorld
     private var answers: [Answer]
+    private let fileRefusal: String?
+    private(set) var networkChanges = 0
     private(set) var acted: [(sequence: UInt64, action: CompanionAction)] = []
     private var statesGiven = 0
     private var watches: [UInt64: [RunEvent]] = [:]
     private var closed = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
-    init(state: ConnectionState = .connected, world: FixtureWorld = .busy, answers: [Answer] = []) {
+    init(
+        state: ConnectionState = .connected, world: FixtureWorld = .busy, answers: [Answer] = [],
+        fileRefusal: String? = nil
+    ) {
+        self.fileRefusal = fileRefusal
         self.state = state
         self.world = world
         self.answers = answers
@@ -34,6 +40,9 @@ actor FixtureConnection: CompanionConnection {
     }
 
     nonisolated func start() {}
+    nonisolated func networkChanged() {
+        Task { await countNetworkChange() }
+    }
     nonisolated func suspend() {}
     nonisolated func resume() {}
 
@@ -78,6 +87,20 @@ actor FixtureConnection: CompanionConnection {
             throw CompanionError.Refused(code: "companion_review_unknown")
         }
         return world.summary(review)
+    }
+
+    func reviewFile(repository: String, number: UInt64, head: String, file: String, from: UInt64)
+        async throws -> CompanionFileDiff
+    {
+        if let fileRefusal { throw CompanionError.Refused(code: fileRefusal) }
+        guard let diff = world.file(file, from: from) else {
+            throw CompanionError.Refused(code: "companion_review_unknown")
+        }
+        return diff
+    }
+
+    private func countNetworkChange() {
+        networkChanges += 1
     }
 
     func act(sequence: UInt64, action: CompanionAction) async throws {

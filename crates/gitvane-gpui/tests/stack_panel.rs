@@ -288,7 +288,7 @@ fn scrolling_stack_details_leaves_the_rail_and_centre_in_place() {
         detail_after.origin.y, detail_before.origin.y,
         "scrolling the details column did not move its own content"
     );
-    mounted.click(&centre_selector);
+    mounted.click(&stack_table_row_id(0));
     let other_branch = mounted.bounds(&detail_selector).expect("detail field of another branch");
     assert_eq!(
         other_branch.origin.y, detail_before.origin.y,

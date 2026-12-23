@@ -752,6 +752,7 @@ pub const COMPOSER_AUTHOR_NAME_ID: &str = "composer-author-name";
 pub const COMPOSER_AUTHOR_EMAIL_ID: &str = "composer-author-email";
 pub const COMPOSER_AUTHOR_TOGGLE_ID: &str = "composer-author-toggle";
 pub const COMPOSER_AMEND_ID: &str = "composer-amend";
+pub const COMPOSER_AMEND_WARNING_ID: &str = "composer-amend-warning";
 pub const COMPOSER_COMMIT_ID: &str = "composer-commit";
 pub const COMPOSER_RETARGET_ID: &str = "composer-amend-retarget";
 pub const COMPOSER_SUGGESTION_ID: &str = "composer-suggestion";
@@ -876,6 +877,7 @@ pub const CONFLICT_CASE_SELECTOR: &str = "conflict-case";
 pub const CONFLICT_PANE_ANCESTOR_SLUG: &str = "ancestor";
 pub const CONFLICT_RESULT_EDITOR_ID: &str = "conflict-result-editor";
 pub const REBASE_PANEL_SELECTOR: &str = "rebase-panel";
+pub const REBASE_MODAL_SELECTOR: &str = "rebase-modal";
 pub const REBASE_APPLY_ID: &str = "rebase-apply";
 pub const REBASE_CANCEL_ID: &str = "rebase-cancel";
 pub const REBASE_PREVIEW_SELECTOR: &str = "rebase-preview";
@@ -2447,3 +2449,6 @@ pub const SPACE_FINGERPRINT_SELECTOR: &str = "space-fingerprint";
 pub const SPACE_DIALOG_CODE_ID: &str = "space-dialog-code";
 
 formatted_id!(space_control_id(control: &str, target: &str) -> SharedString, "space-{control}-{target}");
+
+pub const CONTEXT_REVERT_INSTEAD_ID: &str = "context-menu-revert-instead";
+pub const REWRITE_WARNING_SUFFIX: &str = "rewrite-warning";

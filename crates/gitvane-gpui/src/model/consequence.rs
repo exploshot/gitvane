@@ -6,9 +6,9 @@ use crate::copy;
 
 #[derive(Debug, Clone)]
 pub enum ConsequenceRead {
-    Pending,
+    Pending { checks_remote: bool },
     Ready(Box<OperationConsequence>),
-    Failed,
+    Failed { checks_remote: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,25 +16,43 @@ pub struct ConsequenceView {
     pub lines: Vec<SharedString>,
     pub blockers: Vec<SharedString>,
     pub confirmable: bool,
+    pub prefer_revert: bool,
+    pub reserves_space: bool,
 }
 
 impl ConsequenceView {
     pub fn none() -> Self {
-        Self { lines: Vec::new(), blockers: Vec::new(), confirmable: true }
+        Self {
+            lines: Vec::new(),
+            blockers: Vec::new(),
+            confirmable: true,
+            prefer_revert: false,
+            reserves_space: false,
+        }
     }
 
     pub fn unconfirmed() -> Self {
-        Self { confirmable: false, ..Self::none() }
-    }
-
-    pub fn unknown() -> Self {
-        Self { lines: vec![copy::CONSEQUENCE_UNKNOWN.into()], ..Self::none() }
+        Self { confirmable: false, reserves_space: true, ..Self::none() }
     }
 
     pub fn of(read: &ConsequenceRead) -> Self {
         match read {
-            ConsequenceRead::Pending | ConsequenceRead::Failed => Self::unconfirmed(),
+            ConsequenceRead::Pending { checks_remote: false }
+            | ConsequenceRead::Failed { checks_remote: false } => Self::unconfirmed(),
+            ConsequenceRead::Pending { checks_remote: true } => Self {
+                lines: vec![copy::REMOTE_CHECK_PENDING.into()],
+                reserves_space: true,
+                ..Self::none()
+            },
+            ConsequenceRead::Failed { checks_remote: true } => Self {
+                lines: vec![copy::REMOTE_CHECK_UNKNOWN.into()],
+                reserves_space: true,
+                ..Self::none()
+            },
             ConsequenceRead::Ready(consequence) => Self {
+                prefer_revert: consequence.remote_rewrite.as_ref().is_some_and(|warning| {
+                    warning.touches_default_branch == Some(true) && warning.published_commits > 0
+                }),
                 lines: consequence_lines(consequence),
                 blockers: consequence
                     .blockers
@@ -43,6 +61,7 @@ impl ConsequenceView {
                     .map(Into::into)
                     .collect(),
                 confirmable: consequence.blockers.is_empty(),
+                reserves_space: true,
             },
         }
     }
@@ -61,12 +80,17 @@ fn consequence_lines(consequence: &OperationConsequence) -> Vec<SharedString> {
         (copy::CONSEQUENCE_CHANGED_PATHS, consequence.changed_paths.clone()),
         (copy::CONSEQUENCE_REMOVED_WORKTREES, consequence.removed_worktree_paths.clone()),
     ];
-    sections
+    consequence
+        .remote_rewrite
+        .as_ref()
+        .map(shared_types::RemoteRewrite::warning_text)
         .into_iter()
-        .filter(|(_, entries)| !entries.is_empty())
-        .flat_map(|(label, entries)| {
-            std::iter::once(copy::consequence_heading(label, entries.len())).chain(entries)
-        })
+        .filter(|line| !line.is_empty())
+        .chain(sections.into_iter().filter(|(_, entries)| !entries.is_empty()).flat_map(
+            |(label, entries)| {
+                std::iter::once(copy::consequence_heading(label, entries.len())).chain(entries)
+            },
+        ))
         .chain(consequence.truncated.then(|| copy::CONSEQUENCE_TRUNCATED.to_owned()))
         .map(Into::into)
         .collect()

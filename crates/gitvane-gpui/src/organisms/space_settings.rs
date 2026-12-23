@@ -228,8 +228,8 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
         .child(open(copy::SPACE_JOIN, page, SpaceStep::JoinName));
     let empty = overview.spaces.is_empty().then(|| muted_row(copy::SPACE_NONE).into_any_element());
     let heading = settings_group(page, None, Some(controls.into_any_element()), empty);
-    let elsewhere = (!overview.elsewhere.is_empty()).then(|| {
-        let rows = overview.elsewhere.iter().map(|space| {
+    let elsewhere = overview.elsewhere.as_ref().filter(|spaces| !spaces.is_empty()).map(|spaces| {
+        let rows = spaces.iter().map(|space| {
             let (id, step) = (space.to_hex(), SpaceStep::RecoverCode { space: *space });
             row(
                 &id,

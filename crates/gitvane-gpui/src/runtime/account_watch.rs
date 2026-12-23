@@ -12,7 +12,11 @@ use super::{RepositoryRuntime, RuntimeFuture};
 use crate::pull_requests::connected_account;
 
 pub async fn resolve_hint(store: &SqlStore, hint: WatchHint) -> Result<Option<Vec<RecordId>>> {
-    let WatchHint::Repository(hint) = hint else { return Ok(None) };
+    let hint = match hint {
+        WatchHint::Repository(hint) => hint,
+        WatchHint::Spaces => return Ok(Some(Vec::new())),
+        WatchHint::RefreshEverything => return Ok(None),
+    };
     let mut repositories = Vec::new();
     for account in store.list_provider_accounts().await? {
         if account.provider_kind == provider_kind_to_stored(hint.kind)

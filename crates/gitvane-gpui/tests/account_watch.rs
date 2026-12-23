@@ -102,3 +102,11 @@ async fn two_instances_with_the_same_remote_id_both_refresh() {
         assert!(sync(&mut dispatch, Some(&matches), repository, false, Duration::ZERO));
     }
 }
+
+#[tokio::test]
+async fn spaces_hint_resolves_to_no_repository_targets() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = store::open_app_sql_store(directory.path()).unwrap();
+    assert_eq!(resolve_hint(&store, WatchHint::Spaces).await.unwrap(), Some(Vec::new()));
+    assert_eq!(resolve_hint(&store, WatchHint::RefreshEverything).await.unwrap(), None);
+}

@@ -200,10 +200,10 @@ private struct CommentRow: View {
                     .font(.caption.monospaced())
                     .foregroundStyle(Palette.muted)
             }
-            Text(verbatim: HostText.passage(comment.body)).font(.callout)
+            MarkdownText(comment.body)
         }
         .padding(.vertical, Spacing.small)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 

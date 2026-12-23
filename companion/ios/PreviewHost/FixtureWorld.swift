@@ -125,7 +125,7 @@ struct FixtureWorld: Sendable {
                 CompanionReviewFile(path: "crates/git-engine/src/commit_graph.rs", kind: .modified, additions: 12, deletions: 90),
                 CompanionReviewFile(path: "crates/git-engine/tests/pages.rs", kind: .added, additions: 77, deletions: 0),
             ],
-            commentCount: 2,
+            commentCount: 6,
             comments: [
                 CompanionReviewComment(
                     author: "mira", body: "Does this keep the page alive while the reader still scrolls?",
@@ -134,7 +134,7 @@ struct FixtureWorld: Sendable {
                 CompanionReviewComment(
                     author: "grace", body: "Benchmarks are in the ticket. The first page is 4 ms faster.",
                     path: nil, line: nil, thread: nil, resolved: nil, createdAt: "2026-12-22T10:02:00Z"),
-            ])
+            ] + Self.comments)
     }
 
     func events(_ id: String) -> [RunEvent] {

@@ -128,6 +128,7 @@ fn column_header() -> Div {
         .child(layout::flexible().child(label(copy::DISCARDS_COLUMN_FILES)))
         .child(fixed_column(theme::DISCARDS_SIZE_WIDTH_PX).child(label(copy::DISCARDS_COLUMN_SIZE)))
         .child(fixed_column(theme::DISCARDS_TIME_WIDTH_PX).child(label(copy::DISCARDS_COLUMN_TIME)))
+        .child(fixed_column(theme::DISCARDS_ACTIONS_WIDTH_PX))
 }
 
 fn list(
@@ -172,7 +173,7 @@ fn row_view(row: &DiscardRow, on_action: &DiscardsModalHandler) -> AnyElement {
                 .text_color(rgb(palette.text_faint))
                 .child(row.time.clone()),
         )
-        .child(row_actions(row, on_action))
+        .child(fixed_column(theme::DISCARDS_ACTIONS_WIDTH_PX).child(row_actions(row, on_action)))
         .id(discards_row_id(&row.id))
         .debug_selector(move || discards_row_selector(&row_id))
         .into_any_element()
@@ -182,6 +183,7 @@ fn row_actions(row: &DiscardRow, on_action: &DiscardsModalHandler) -> Div {
     div()
         .flex()
         .items_center()
+        .justify_end()
         .gap(px(theme::SPACE_4_PX))
         .child(button(
             ButtonKind::Ghost,

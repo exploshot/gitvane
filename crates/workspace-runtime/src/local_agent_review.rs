@@ -223,7 +223,7 @@ impl LocalReviewer for CancellableReviewer {
     ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>> {
         Box::pin(async move {
             let services = self.services.as_ref();
-            let run_id = submit_review(services, request).await?;
+            let run_id = services.submit(request).await?.run_id;
             let output = tokio::select! {
                 biased;
                 () = self.cancel.0.wake.notified() => {

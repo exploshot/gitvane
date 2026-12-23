@@ -44,7 +44,7 @@ impl IsolationBackend {
     ) -> Self {
         let host_runner =
             Arc::new(HostRunner::new(Arc::new(host_output_limit), host_identity_lookup(store)));
-        let host_runner_dyn: Arc<dyn AgentRunner> = Arc::clone(&host_runner);
+        let host_runner_dyn: Arc<dyn AgentRunner> = host_runner.clone();
         let host_lifecycle = Arc::new(RunLifecycle::new(Arc::clone(store), host_runner_dyn));
         Self {
             lifecycle: Arc::new(RunLifecycle::new(Arc::clone(store), Arc::clone(&runner))),

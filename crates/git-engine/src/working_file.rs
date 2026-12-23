@@ -46,9 +46,7 @@ pub(crate) fn working_root(repo: &Repository) -> Result<PathBuf, Error> {
 pub(crate) fn working_root_or_none(repo: &Repository) -> Result<Option<PathBuf>, Error> {
     match repo.workdir() {
         None => Ok(None),
-        Some(root) => root.canonicalize().map(Some).map_err(|error| Error::Validation {
-            reason: format!("repository root cannot be canonicalized: {error}"),
-        }),
+        Some(root) => canonicalize_root(root).map(Some),
     }
 }
 
@@ -75,10 +73,7 @@ pub(crate) fn inspect_working_image(
     inspect_working_image_at(&workdir(repo)?, path)
 }
 
-pub(crate) enum WorkingFileAgainstPointer {
-    Matches,
-    Different,
-}
+const UNCHANGED_LFS_HASH_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(crate) fn working_file_matches_lfs_pointer(
     repo: &Repository,
@@ -86,7 +81,10 @@ pub(crate) fn working_file_matches_lfs_pointer(
     size: u64,
     sha256_hex: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<WorkingFileAgainstPointer, Error> {
+) -> Result<bool, Error> {
+    if size > UNCHANGED_LFS_HASH_MAX_BYTES {
+        return Ok(false);
+    }
     let relative = editable_path(path)?;
     let root = workdir(repo)?;
     platform::hash_against(&root, &relative, path, size, sha256_hex, checkpoint)
@@ -168,13 +166,17 @@ pub fn save_working_file(
     write_source(&root, &relative, request, &scope)
 }
 
+fn canonicalize_root(root: &Path) -> Result<PathBuf, Error> {
+    root.canonicalize().map_err(|error| Error::Validation {
+        reason: format!("repository root cannot be canonicalized: {error}"),
+    })
+}
+
 fn workdir(repo: &Repository) -> Result<PathBuf, Error> {
     let root = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: NO_WORKDIR_REASON.to_string() })?;
-    root.canonicalize().map_err(|error| Error::Validation {
-        reason: format!("repository root cannot be canonicalized: {error}"),
-    })
+    canonicalize_root(root)
 }
 
 fn editable_path(path: &str) -> Result<PathBuf, Error> {
@@ -314,8 +316,8 @@ mod platform {
         GIT_DIRECTORY, NESTED_REPOSITORY_REASON, NO_FILE_NAME_REASON, PERMISSION_BITS,
         PUBLISHED_CHANGED_DETAIL, PUBLISHED_REPLACED_DETAIL, READ_OPERATION, TEMPORARY_ATTEMPTS,
         TEMPORARY_NAME_REASON, TEMPORARY_PREFIX, TEMPORARY_REPLACED_REASON, Text, WRITE_OPERATION,
-        WorkingFileAgainstPointer, WorkingFileInspection, WorkingImageInspection, decode, digest,
-        published, read_result, unavailable_reason, unsupported, working_file_error,
+        WorkingFileInspection, WorkingImageInspection, decode, digest, published, read_result,
+        unavailable_reason, unsupported, working_file_error,
     };
 
     const HASH_CHUNK_BYTES: usize = 64 * 1024;
@@ -592,14 +594,14 @@ mod platform {
         size: u64,
         sha256_hex: &str,
         checkpoint: &dyn Fn() -> Result<(), Error>,
-    ) -> Result<WorkingFileAgainstPointer, Error> {
+    ) -> Result<bool, Error> {
         let found = match locate(root, relative, path)? {
             Located::Found(found) => found,
-            Located::Unavailable(_) => return Ok(WorkingFileAgainstPointer::Different),
+            Located::Unavailable(_) => return Ok(false),
         };
         let metadata = found.file.metadata().map_err(|error| io(READ_OPERATION, path, error))?;
         if metadata.len() != size {
-            return Ok(WorkingFileAgainstPointer::Different);
+            return Ok(false);
         }
         let mut file = found.file;
         let mut hasher = Sha256::new();
@@ -612,11 +614,7 @@ mod platform {
             }
             hasher.update(&buffer[..read]);
         }
-        if format!("{:x}", hasher.finalize()) == sha256_hex {
-            Ok(WorkingFileAgainstPointer::Matches)
-        } else {
-            Ok(WorkingFileAgainstPointer::Different)
-        }
+        Ok(format!("{:x}", hasher.finalize()) == sha256_hex)
     }
 
     pub(super) fn write_source(
@@ -777,8 +775,7 @@ mod platform {
     };
 
     use super::{
-        UNSUPPORTED_PLATFORM_REASON, WorkingFileAgainstPointer, WorkingFileInspection,
-        WorkingImageInspection, unsupported,
+        UNSUPPORTED_PLATFORM_REASON, WorkingFileInspection, WorkingImageInspection, unsupported,
     };
 
     pub(super) fn inspect_source(
@@ -826,7 +823,7 @@ mod platform {
         _size: u64,
         _sha256_hex: &str,
         _checkpoint: &dyn Fn() -> Result<(), Error>,
-    ) -> Result<WorkingFileAgainstPointer, Error> {
+    ) -> Result<bool, Error> {
         Err(unsupported(path, UNSUPPORTED_PLATFORM_REASON))
     }
 }

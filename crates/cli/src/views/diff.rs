@@ -239,10 +239,6 @@ pub fn stats(entries: &[DiffFileStats]) -> String {
 }
 
 fn lfs_stat_line(status: &LfsBlobStatus) -> String {
-    let (size, state) = match status {
-        LfsBlobStatus::Found { size } => (*size, LFS_ON_COMPUTER),
-        LfsBlobStatus::NotDownloaded { size } => (*size, LFS_NOT_DOWNLOADED),
-        LfsBlobStatus::Damaged { size } => (*size, LFS_DAMAGED),
-    };
+    let (size, state) = lfs_size_and_state(status);
     format!("Git LFS, {}, {state}", lfs_size(size))
 }

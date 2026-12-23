@@ -787,24 +787,26 @@ pub fn list_diff_files_filtered_with_progress(
             detail: "Diff file count exceeds progress range".to_owned(),
         })?;
         progress(0, total)?;
-        let mut summaries = Vec::with_capacity(diff.deltas().len());
-        for (index, delta) in diff.deltas().enumerate() {
-            checkpoint()?;
-            summaries.push(DiffFileSummary {
-                old_path: delta.old_file().path_bytes().map(crate::path_identity::encode),
-                new_path: delta.new_file().path_bytes().map(crate::path_identity::encode),
-                status: file_status(delta.status()),
-                similarity: similarity_score(&delta)?,
-                identity: summary_identity(repo, target, &delta)?,
-            });
-            progress(
-                u32::try_from(index + 1).map_err(|_| Error::Diff {
-                    detail: "Diff file count exceeds progress range".to_owned(),
-                })?,
-                total,
-            )?;
-        }
-        Ok(summaries)
+        diff.deltas()
+            .enumerate()
+            .map(|(index, delta)| {
+                checkpoint()?;
+                let summary = DiffFileSummary {
+                    old_path: delta.old_file().path_bytes().map(crate::path_identity::encode),
+                    new_path: delta.new_file().path_bytes().map(crate::path_identity::encode),
+                    status: file_status(delta.status()),
+                    similarity: similarity_score(&delta)?,
+                    identity: summary_identity(repo, target, &delta)?,
+                };
+                progress(
+                    u32::try_from(index + 1).map_err(|_| Error::Diff {
+                        detail: "Diff file count exceeds progress range".to_owned(),
+                    })?,
+                    total,
+                )?;
+                Ok(summary)
+            })
+            .collect()
     })
 }
 
@@ -1525,7 +1527,7 @@ fn lfs_text_eligible(file: &DiffFile) -> bool {
 fn lfs_text_content(
     repo: &Repository,
     root: &Path,
-    blob: &DiffBlob,
+    blob: &mut DiffBlob,
     path: &str,
 ) -> Result<Option<Vec<u8>>, Error> {
     if blob.working.is_some() {
@@ -1553,7 +1555,11 @@ fn lfs_text_content(
         found.content(),
         LFS_TEXT_PATCH_MAX_BYTES,
     )? {
-        crate::lfs_pointer::PointerContent::Found { bytes, .. } => Ok(Some(bytes)),
+        crate::lfs_pointer::PointerContent::Found { bytes } => Ok(Some(bytes)),
+        crate::lfs_pointer::PointerContent::Damaged { size } => {
+            blob.lfs = Some(shared_types::LfsBlobStatus::Damaged { size });
+            Ok(None)
+        }
         _ => Ok(None),
     }
 }
@@ -1567,14 +1573,16 @@ fn rewrite_lfs_text_hunks_for(
     if !lfs_text_eligible(file) {
         return Ok(());
     }
-    let old_bytes = match (&file.old_blob, file.old_path.clone()) {
+    let old_path = file.old_path.clone();
+    let old_bytes = match (&mut file.old_blob, old_path) {
         (Some(blob), Some(path)) => match lfs_text_content(repo, root, blob, &path)? {
             Some(bytes) => bytes,
             None => return Ok(()),
         },
         _ => Vec::new(),
     };
-    let new_bytes = match (&file.new_blob, file.new_path.clone()) {
+    let new_path = file.new_path.clone();
+    let new_bytes = match (&mut file.new_blob, new_path) {
         (Some(blob), Some(path)) => match lfs_text_content(repo, root, blob, &path)? {
             Some(bytes) => bytes,
             None => return Ok(()),
@@ -1704,16 +1712,13 @@ fn unchanged_lfs_file(
         return Ok(false);
     };
     let Some(pointer) = committed_lfs_pointer(repo, old_blob)? else { return Ok(false) };
-    match crate::working_file::working_file_matches_lfs_pointer(
+    crate::working_file::working_file_matches_lfs_pointer(
         repo,
         path,
         pointer.size,
         &pointer.oid,
         checkpoint,
-    )? {
-        crate::working_file::WorkingFileAgainstPointer::Matches => Ok(true),
-        crate::working_file::WorkingFileAgainstPointer::Different => Ok(false),
-    }
+    )
 }
 
 pub(crate) fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {

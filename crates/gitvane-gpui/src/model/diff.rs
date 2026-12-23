@@ -203,6 +203,7 @@ pub enum DiffRow {
     Unified(DiffLineView),
     Split { old: Option<DiffLineView>, new: Option<DiffLineView> },
     Binary,
+    ContentUnchanged,
     ImageSlice { slice: usize, before: Option<PictureId>, after: Option<PictureId> },
     UassetSlice { slice: usize, before: Option<String>, after: Option<String> },
     Thread { slice: usize, block: Arc<ThreadBlock> },
@@ -817,21 +818,25 @@ pub fn flatten(
             status: StatusCode::from(entry.status).label(),
             encoding: entry.encoding.map(encoding_label),
         }));
-        let [before, after] = picture_ids(entry);
-        if before.is_some() || after.is_some() {
-            rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {
-                slice,
-                before: before.clone(),
-                after: after.clone(),
-            }));
-        } else if uasset_blobs(entry).next().is_some() {
-            rows.extend((0..theme::DIFF_UASSET_BLOCK_ROWS).map(|slice| DiffRow::UassetSlice {
-                slice,
-                before: entry.old_blob.as_ref().and_then(uasset_key).cloned(),
-                after: entry.new_blob.as_ref().and_then(uasset_key).cloned(),
-            }));
-        } else if entry.binary {
-            rows.push(DiffRow::Binary);
+        if entry.content_unchanged {
+            rows.push(DiffRow::ContentUnchanged);
+        } else {
+            let [before, after] = picture_ids(entry);
+            if before.is_some() || after.is_some() {
+                rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {
+                    slice,
+                    before: before.clone(),
+                    after: after.clone(),
+                }));
+            } else if uasset_blobs(entry).next().is_some() {
+                rows.extend((0..theme::DIFF_UASSET_BLOCK_ROWS).map(|slice| DiffRow::UassetSlice {
+                    slice,
+                    before: entry.old_blob.as_ref().and_then(uasset_key).cloned(),
+                    after: entry.new_blob.as_ref().and_then(uasset_key).cloned(),
+                }));
+            } else if entry.binary {
+                rows.push(DiffRow::Binary);
+            }
         }
         let gaps = contexts.get(file).and_then(Option::as_ref);
         let push_gap_at = |rows: &mut Vec<DiffRow>, index: usize| {

@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString,
     Stateful, Window, div, px, rgb,
 };
-use shared_types::{DiffLineOrigin, DiffSide};
+use shared_types::{DiffLineOrigin, DiffSide, LfsBlobStatus};
 
 use crate::atoms::{
     AvatarSource, ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow,
@@ -456,6 +456,10 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
         DiffRow::Binary => {
             div().px(px(theme::SPACE_16_PX)).child(muted_text(copy::DIFF_BINARY)).into_any_element()
         }
+        DiffRow::ContentUnchanged => div()
+            .px(px(theme::SPACE_16_PX))
+            .child(muted_text(copy::DIFF_CONTENT_UNCHANGED))
+            .into_any_element(),
         DiffRow::Thread { slice, block } if *slice == 0 || leads_window => {
             let content = block_slice(
                 *slice,
@@ -644,10 +648,23 @@ fn view_switch(props: &DiffViewer, layout: DiffLayout, on_layout: &LayoutAction)
 
 fn stat_cells(stats: FileStats) -> Div {
     div().flex().flex_none().items_center().gap_1().type_primary().children(
-        file_stat_cells(stats)
+        header_stat_cells(stats)
             .into_iter()
             .map(|(text, color)| div().text_color(rgb(color)).child(text)),
     )
+}
+
+fn header_stat_cells(stats: FileStats) -> Vec<(String, u32)> {
+    let FileStats::Lfs(status) = stats else { return file_stat_cells(stats) };
+    let palette = theme::palette();
+    let (size, state, color) = match status {
+        LfsBlobStatus::Found { size } => (size, "", palette.text_muted),
+        LfsBlobStatus::NotDownloaded { size } => {
+            (size, copy::LFS_HEADER_NOT_DOWNLOADED, palette.text_muted)
+        }
+        LfsBlobStatus::Damaged { size } => (size, copy::LFS_HEADER_DAMAGED, palette.danger),
+    };
+    vec![(copy::stat_lfs_header(size, state), color)]
 }
 
 fn toggle(id: &'static str, label: &'static str, active: bool, action: &FocusAction) -> Div {

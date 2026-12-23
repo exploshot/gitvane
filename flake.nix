@@ -70,11 +70,6 @@
               freetype
             ];
 
-          linuxWpeDeps = pkgs.lib.optionals pkgs.stdenv.isLinux [
-            self.packages.${system}.wpewebkit
-            pkgs.libwpe
-          ];
-
           darwinDeps = with pkgs;
             lib.optionals stdenv.isDarwin [ apple-sdk_15 ];
         in
@@ -82,10 +77,6 @@
           packages = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
             gitvane-daemon = import ./nix/gitvane-daemon.nix { inherit pkgs crane; };
             wpewebkit = import ./nix/wpewebkit.nix { inherit pkgs; };
-            webview-wpe = import ./nix/webview-wpe.nix {
-              inherit pkgs crane rustToolchain;
-              wpewebkit = self.packages.${system}.wpewebkit;
-            };
             gitvane-resources = import ./nix/gitvane-resources.nix {
               inherit pkgs;
               daemonBundle = self.packages.${system}.gitvane-daemon;
@@ -138,42 +129,32 @@
             default = gitvane-gpui;
           };
 
-          devShells = {
-            default = pkgs.mkShell {
-              buildInputs = [
-                rustToolchain
-                daggerCli
-                pkgs.git
-                pkgs.watchexec
-                pkgs.pkg-config
-                pkgs.openssl
-                pkgs.direnv
-                pkgs.python3
-                pkgs.oras
-                pkgs.cosign
-              ] ++ linuxGpuiDeps ++ darwinDeps
-              ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
+          devShells.default = pkgs.mkShell {
+            buildInputs = [
+              rustToolchain
+              daggerCli
+              pkgs.git
+              pkgs.watchexec
+              pkgs.pkg-config
+              pkgs.openssl
+              pkgs.direnv
+              pkgs.python3
+              pkgs.oras
+              pkgs.cosign
+            ] ++ linuxGpuiDeps ++ darwinDeps
+            ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
 
-              shellHook = ''
-                export PATH="$PWD/tools/youtrack:$PWD/tools/shims:${pkgs.git}/bin:$PATH:$HOME/.local/bin"
-                export NGG_GIT_REAL_BIN="${pkgs.git}/bin/git"
-                NGG_GIT_EXEC_PATH="$(python3 "$PWD/tools/shims/git-exec-setup" "$NGG_GIT_REAL_BIN")" || exit 1
-                export GIT_EXEC_PATH="$NGG_GIT_EXEC_PATH"
-              '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
-                export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath linuxGpuiDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-                export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
-                export LIBGL_DRIVERS_PATH="${pkgs.mesa}/lib/dri"
-                export GBM_BACKENDS_PATH="${pkgs.mesa}/lib/gbm"
-              '';
-            };
-          } // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
-            webview = pkgs.mkShell {
-              inputsFrom = [ self.devShells.${system}.default ];
-              buildInputs = linuxWpeDeps;
-              shellHook = ''
-                export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath linuxWpeDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-              '';
-            };
+            shellHook = ''
+              export PATH="$PWD/tools/youtrack:$PWD/tools/shims:${pkgs.git}/bin:$PATH:$HOME/.local/bin"
+              export NGG_GIT_REAL_BIN="${pkgs.git}/bin/git"
+              NGG_GIT_EXEC_PATH="$(python3 "$PWD/tools/shims/git-exec-setup" "$NGG_GIT_REAL_BIN")" || exit 1
+              export GIT_EXEC_PATH="$NGG_GIT_EXEC_PATH"
+            '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
+              export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath linuxGpuiDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+              export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
+              export LIBGL_DRIVERS_PATH="${pkgs.mesa}/lib/dri"
+              export GBM_BACKENDS_PATH="${pkgs.mesa}/lib/gbm"
+            '';
           };
         });
 }

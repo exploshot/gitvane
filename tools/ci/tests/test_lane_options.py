@@ -21,7 +21,6 @@ REFUSALS = (
     'lane target is not a test target',
     'lane target needs the root-only runner',
     'lane gate names a package twice',
-    'lane target must be',
 )
 
 sys.path.insert(0, str(ROOT / 'tools/ci'))
@@ -120,16 +119,15 @@ class LaneOptionTests(unittest.TestCase):
         body = verify_body[verify_body.index('const clippyWithPackageTests'):]
         body = body[:body.index('const runRust')]
         self.assertIn("{ name: 'clippy', run: clippyLane }", body)
-        self.assertIn("{ name: 'packageTests', run: () => runPackageTests(() => this.laneGateRun(built, cargoLaneGates, sizePackageTestJobs(capacity), timeoutMs)) }", body)
-        self.assertIn("{ name: NIX_LANE_PACKAGE, run: () => nixPackage(source, NIX_LANE_PACKAGE, '') }", body)
-        self.assertIn('maxConcurrent: tasks.length', body)
+        self.assertIn("{ name: 'packageTests', run: () => runPackageTests(() => this.laneGateRun(built, laneGates, sizePackageTestJobs(capacity), timeoutMs)) }", body)
+        self.assertIn('maxConcurrent: 2', body)
         self.assertNotIn('built.sync()', body)
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
         self.assertNotIn('gates.reduce(', run)
         self.assertIn('maxConcurrent: concurrentGates, reportAll: true, timeoutMs', run)
         self.assertIn('CARGO_SHARDED_TEST_VOLUME', body)
         self.assertIn('const lint = gateRust(CARGO_CLIPPY_VOLUME)', verify_body)
-        self.assertIn("concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || cargoLaneGates.length > 0)]])", verify_body)
+        self.assertIn("concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || laneGates.length > 0)]])", verify_body)
         self.assertNotIn('laneGateSteps', source)
         self.assertNotIn('laneOnlyBody', source)
         self.assertIn('withinFastBudget(gate())', source)
@@ -179,7 +177,7 @@ class LaneOptionTests(unittest.TestCase):
                         'CARGO_SNAPSHOT', "'cargo'", "'build'", "'test'", "'--no-run'"):
             self.assertNotIn(rebuilt, run)
         self.assertIn('withoutMount(CARGO_TARGET_PATH)', run)
-        self.assertIn('laneGateRun(built, cargoLaneGates, sizePackageTestJobs(capacity), timeoutMs)', source)
+        self.assertIn('laneGateRun(built, laneGates, sizePackageTestJobs(capacity), timeoutMs)', source)
         self.assertEqual(source.count('this.laneGateBuild('), 1)
 
     def test_budget_expiry_fails_with_a_typed_error_not_a_process_exit(self):

@@ -260,9 +260,6 @@ const SOAK_SCRIPT = 'tools/ci/soak.py'
 const MAX_SOAK_RUNS = 2_147_483_647
 const PACKAGE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const LANE_TEST_TARGET_PATTERN = /^[A-Za-z0-9_]+$/
-const NIX_LANE_PACKAGE = 'webview-wpe'
-const NIX_LANE_TEST_TARGET = 'headless_smoke'
-const NIX_LANE_LIB_TARGET = 'lib'
 const FAST_GATE_BUDGET_MINUTES = 15
 const FAST_GATE_BUDGET_MS = FAST_GATE_BUDGET_MINUTES * 60_000
 
@@ -1470,11 +1467,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         if (!LANE_TEST_TARGET_PATTERN.test(target)) throw new Error(`lane target is not a test target: ${target}`)
         if (ROOT_ONLY_TESTS.some(test => test.package === packageName && test.target === target)) throw new Error(`lane target needs the root-only runner: ${target}`)
       }
-      if (packageName === NIX_LANE_PACKAGE
-        && (!testTargets.includes(NIX_LANE_TEST_TARGET)
-          || testTargets.some(target => target !== NIX_LANE_TEST_TARGET && target !== NIX_LANE_LIB_TARGET))) {
-        throw new Error(`${NIX_LANE_PACKAGE} lane target must be ${NIX_LANE_PACKAGE}:${NIX_LANE_TEST_TARGET}`)
-      }
       return { packageName, testTargets }
     })
     if (new Set(gates.map(gate => gate.packageName)).size !== gates.length) throw new Error('lane gate names a package twice')
@@ -1514,17 +1506,15 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = '', buildCommit: string = ''): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
-    const cargoLaneGates = laneGates.filter(gate => gate.packageName !== NIX_LANE_PACKAGE)
-    const nixLaneRequested = laneGates.some(gate => gate.packageName === NIX_LANE_PACKAGE)
     const hookTestsTouched = !tests && lanes === '' && (changedPaths === undefined || touchesHookSources(await changedPaths.contents()))
     const baseLaneNames = [...selectLanes(tests ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes), ...(hookTestsTouched ? [HOOK_TESTS_LANE] : [])]
     const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | typeof MACOS_CLIPPY_LANE> = macosSdk === undefined
       ? baseLaneNames
       : [...baseLaneNames, MACOS_CLIPPY_LANE]
     const skippedMacosClippy = macosSdk === undefined ? '\n\n[macosClippy] SKIPPED\nno macOS SDK' : ''
-    const concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || cargoLaneGates.length > 0)]])
+    const concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || laneGates.length > 0)]])
     const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES, concurrentRustProcesses)
-    const sharesCompiler = tests ? laneNames.every(name => name === RUST_LANE || !CARGO_LANE_NAMES.has(name)) : cargoLaneGates.length > 0
+    const sharesCompiler = tests ? laneNames.every(name => name === RUST_LANE || !CARGO_LANE_NAMES.has(name)) : laneGates.length > 0
     const rustcTokens = sharesCompiler ? sizeRustcTokens(capacity, sizing) : undefined
     const sharesTokens = rustcTokens !== undefined
     const runCargo = limitConcurrency(sizing.cargoConcurrency)
@@ -1553,16 +1543,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
       .stdout()
     const clippyWithPackageTests = async (): Promise<string> => {
-      if (cargoLaneGates.length === 0 && !nixLaneRequested) return clippyLane()
-      const tasks = [{ name: 'clippy', run: clippyLane }]
-      if (cargoLaneGates.length > 0) {
-        const built = this.laneGateBuild(gateRust(CARGO_SHARDED_TEST_VOLUME), cargoLaneGates)
-        tasks.push({ name: 'packageTests', run: () => runPackageTests(() => this.laneGateRun(built, cargoLaneGates, sizePackageTestJobs(capacity), timeoutMs)) })
-      }
-      if (nixLaneRequested) {
-        tasks.push({ name: NIX_LANE_PACKAGE, run: () => nixPackage(source, NIX_LANE_PACKAGE, '') })
-      }
-      return verifyLanes(tasks, { maxConcurrent: tasks.length, reportAll: true, timeoutMs })
+      if (laneGates.length === 0) return clippyLane()
+      const built = this.laneGateBuild(gateRust(CARGO_SHARDED_TEST_VOLUME), laneGates)
+      return verifyLanes([
+        { name: 'clippy', run: clippyLane },
+        { name: 'packageTests', run: () => runPackageTests(() => this.laneGateRun(built, laneGates, sizePackageTestJobs(capacity), timeoutMs)) },
+      ], { maxConcurrent: 2, reportAll: true, timeoutMs })
     }
     const guestPinsTest = (container: Container, pins: string, name: string, profile: string[] = []): Promise<string> => container
       .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, `/src/crates/workspace-runtime/tests/fixtures/${pins}`)

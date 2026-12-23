@@ -152,6 +152,7 @@ pub use records::{
     RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord, validate_body_field,
     validate_text_field,
 };
+pub(crate) use records::{deserialize_pull_request_display, serialize_pull_request_display};
 pub use repositories::pr_query::{
     SavedPrViewMatchCount, SavedPrViewMatches, SavedPrViewRepository,
 };

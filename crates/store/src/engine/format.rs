@@ -22,6 +22,7 @@ use super::{
     pull_request_conflict_attempts_migration::append_zero_conflict_attempts,
     pull_request_refresh_facts_migration::backfill_pull_request_refresh_facts,
     pull_request_snapshot_body_bytes_migration::backfill_pull_request_snapshot_body_bytes,
+    pull_request_snapshot_checks_migration::clear_pull_request_checks,
     pull_request_snapshot_manifest_migration::upgrade_pull_request_snapshot_manifests,
     registry::FORMAT_VERSION,
     repository_settings_migration::migrate_repository_settings,
@@ -34,7 +35,7 @@ use crate::{
     sql::{PullRequestFilterView, StoredPullRequest, network_mount::is_local_filesystem},
 };
 
-pub const ENGINE_FORMAT: u32 = 24;
+pub const ENGINE_FORMAT: u32 = 25;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -72,6 +73,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     clear_team_trusted_devices,
     upgrade_agent_records,
     backfill_pull_request_refresh_facts::<StoredPullRequest>,
+    clear_pull_request_checks,
     introduce_agent_run_choices,
 ];
 

@@ -6,8 +6,8 @@ use store::engine::{
     AGENT_RUNS, DEFAULT_COMMIT_LIMITS, Engine, KeyspacePrefix, RecordKey, stored_engine_format,
 };
 
-const PREVIOUS_ENGINE_FORMAT: u32 = 23;
-const UPGRADED_ENGINE_FORMAT: u32 = 24;
+const PREVIOUS_ENGINE_FORMAT: u32 = 24;
+const UPGRADED_ENGINE_FORMAT: u32 = 25;
 const STORED_VALUE_FORMAT: u8 = 1;
 const REPOSITORY: &str = "/repository/.git";
 const ABSENT: Option<String> = None;
@@ -31,7 +31,7 @@ fn key(prefix: KeyspacePrefix, id: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_format_23_store_with_microvm_runs_opens_as_24_unchanged() {
+fn a_format_24_store_with_microvm_runs_opens_as_25_unchanged() {
     let directory = scratch();
     let path = directory.path().join(DURABLE_ENGINE_FILE_NAME);
     let records =

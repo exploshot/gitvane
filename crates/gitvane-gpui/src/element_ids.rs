@@ -2332,6 +2332,9 @@ pub const AGENT_TOOLING_PANEL_SELECTOR: &str = "agent-tooling-panel";
 pub const AGENT_TOOLING_PREVIEW_ID: &str = "agent-tooling-preview";
 pub const AGENT_TOOLING_REFRESH_ID: &str = "agent-tooling-refresh";
 pub const AGENT_TOOLING_APPROVE_ID: &str = "agent-tooling-approve";
+pub const AGENT_TOOLING_TAKE_BACK_REPOSITORY_ID: &str = "agent-tooling-take-back-repository";
+pub const AGENT_TOOLING_SAVED_LIST_ID: &str = "agent-tooling-saved-list";
+pub const AGENT_TOOLING_TAKE_BACK_ALL_ID: &str = "agent-tooling-take-back-all";
 pub const AGENT_TOOLING_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: "agent-tooling-confirm",
     cancel_id: "agent-tooling-confirm-cancel",
@@ -2343,6 +2346,11 @@ formatted_id!(agent_bus_mode_id(principal: &str, mode: &str) -> SharedString, "{
 prefixed_id!(agent_bus_release_id, AGENT_CHANNEL_RELEASE_PREFIX = "agent-bus-release-", &str);
 prefixed_id!(agent_tooling_scope_id, AGENT_TOOLING_SCOPE_PREFIX = "agent-tooling-scope-", &str);
 prefixed_id!(agent_tooling_tool_id, AGENT_TOOLING_TOOL_PREFIX = "agent-tooling-tool-", &str);
+prefixed_id!(
+    agent_tooling_take_back_id,
+    AGENT_TOOLING_TAKE_BACK_PREFIX = "agent-tooling-take-back-",
+    &str
+);
 prefixed_id!(agent_tooling_server_id, AGENT_TOOLING_SERVER_PREFIX = "agent-tooling-server-", &str);
 pub const AGENT_RUNS_RAIL_EMPTY_SELECTOR: &str = "agent-runs-rail-empty";
 pub const AGENT_RUN_OPEN_FLOW_ID: &str = "agent-run-open-flow";

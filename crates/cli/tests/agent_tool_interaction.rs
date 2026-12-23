@@ -7,7 +7,8 @@ use shared_types::agent_runtime::{
     WorktreeDisposition,
 };
 use shared_types::agent_tooling::{
-    ToolApprovalScope, ToolCallRecord, ToolCallRecordInput, ToolDecision, ToolDecisionSource,
+    GitVaneTool, ToolApproval, ToolApprovalScope, ToolCallRecord, ToolCallRecordInput,
+    ToolDecision, ToolDecisionSource,
 };
 use std::sync::Arc;
 use store::open_app_sql_store;
@@ -18,6 +19,7 @@ const INVALID_TOOL_JSON: &str = "[\"unknown_tool\"]";
 const GROUP_ID: &str = "cli-tool-audit";
 const TASK_REF: &str = "cli-tool-audit";
 const CREATED_AT_MS: i64 = 1;
+const OTHER_REPOSITORY: &str = "directory:1:2";
 const AUDIT_SEQUENCE: u64 = 1;
 const AUDIT_FENCE: u64 = 1;
 const AUDIT_ELAPSED_MS: u64 = 3;
@@ -158,4 +160,46 @@ async fn tool_calls_return_typed_denial_audit_for_admitted_run() {
     assert!(output.text.contains(RUN_ID));
     assert!(output.text.contains(AUDIT_TOOL));
     assert!(output.text.contains("Denied"));
+}
+
+#[tokio::test]
+async fn saved_approvals_are_listed_and_taken_back() {
+    let fixture = common::repository();
+    let local = Local::open(
+        fixture.path.clone(),
+        fixture.path.clone(),
+        fixture.path.clone(),
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    let store = Arc::new(open_app_sql_store(&fixture.temp.path().join("app-data")).unwrap());
+    let service = tooling_service(local.scope(), Arc::clone(&store));
+    let path = fixture.path.to_str().unwrap();
+    store::set_tool_approval_scope(&store, ToolApprovalScope::Global).await.unwrap();
+    store::set_tool_approval_policy_digest(&store, OTHER_REPOSITORY, DIGEST).await.unwrap();
+    for tool in [GitVaneTool::CommitDiff, GitVaneTool::RepositoryStatus] {
+        let approval =
+            ToolApproval::new(ToolApprovalScope::Global, None, None, DIGEST.to_owned(), tool)
+                .unwrap();
+        store::put_tool_approval(&store, OTHER_REPOSITORY, &approval).await.unwrap();
+    }
+    let approvals = |take_back: Option<String>, take_back_repository, take_back_all| {
+        let command = ToolCommand::Approvals { take_back, take_back_repository, take_back_all };
+        run_with_service(command, path, &service)
+    };
+    let rows = |output: &serde_json::Value| output.as_array().unwrap().len();
+    let taken = |output: &serde_json::Value| output["takenBack"].as_u64().unwrap();
+    let listed = approvals(None, false, false).await.unwrap();
+    assert_eq!(rows(&listed.result), 2);
+    let id = listed.result[0]["id"].as_str().unwrap().to_owned();
+    assert!(listed.text.contains(&id));
+    assert_eq!(taken(&approvals(None, true, false).await.unwrap().result), 0);
+    assert_eq!(taken(&approvals(Some(id.clone()), false, false).await.unwrap().result), 1);
+    let left = approvals(None, false, false).await.unwrap();
+    assert_eq!(rows(&left.result), 1);
+    assert!(!left.text.contains(&id));
+    assert_eq!(taken(&approvals(None, false, true).await.unwrap().result), 1);
+    assert_eq!(rows(&approvals(None, false, false).await.unwrap().result), 0);
 }

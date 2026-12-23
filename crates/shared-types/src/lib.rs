@@ -44,8 +44,9 @@ pub use agent_tooling::{
     AgentProposalDraftRef, AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitKind,
     LimitSignal, McpServerActivation, McpServerStatus, ModelLane, ModelProvenance,
     PositiveTimestamp, ResetTime, RoleToolTemplate, RunToolGrant, RunToolGrantPreview,
-    ToolApproval, ToolApprovalScope, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision,
-    ToolDecisionSource, ToolGrantPreviewDecision, ToolingConfigurationStatus,
+    SavedToolApproval, ToolApproval, ToolApprovalScope, ToolCallInput, ToolCallOutput,
+    ToolCallRecord, ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
+    ToolingConfigurationStatus,
 };
 pub use microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,

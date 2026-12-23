@@ -92,8 +92,7 @@ fn assert_selected_rename(path: &str, target: &DiffTarget) {
 
 #[test]
 fn selected_rename_matches_both_paths_after_similarity_detection() {
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
+    let (temp, repo) = test_support::repository();
     std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
     std::fs::write(temp.path().join(OTHER_PATH), OTHER_ORIGINAL).unwrap();
     stage(&repo, OLD_PATH);
@@ -118,8 +117,7 @@ fn first_selected_workdir_rename_crosses_directories() {
     const DESTINATION: &str = "docs/a.txt";
 
     for selected in [SOURCE, DESTINATION] {
-        let temp = tempfile::tempdir().unwrap();
-        let repo = Repository::init(temp.path()).unwrap();
+        let (temp, repo) = test_support::repository();
         std::fs::create_dir(temp.path().join("src")).unwrap();
         std::fs::create_dir(temp.path().join("docs")).unwrap();
         std::fs::write(temp.path().join(SOURCE), ORIGINAL).unwrap();
@@ -169,8 +167,7 @@ fn cached_workdir_rename_is_refreshed_after_partner_changes() {
     const REPLACEMENT_PATH: &str = "a_replacement.txt";
     const REPLACEMENT_EDIT: &str = "line1\nline2\nline3\nextra line\nreplacement line\n";
 
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
+    let (temp, repo) = test_support::repository();
     std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
     stage(&repo, OLD_PATH);
     let old = commit(&repo, None);
@@ -201,8 +198,7 @@ fn cached_workdir_rename_is_refreshed_after_partner_changes() {
 
 #[test]
 fn range_rename_flows_through_full_list_and_stats() {
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
+    let (temp, repo) = test_support::repository();
     std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
     stage(&repo, OLD_PATH);
     let old = commit(&repo, None);
@@ -228,8 +224,7 @@ fn range_rename_flows_through_full_list_and_stats() {
 
 #[test]
 fn tree_rename_detection_ignores_diff_renames_disabled_while_live_diff_honors_it() {
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
+    let (temp, repo) = test_support::repository();
     std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
     stage(&repo, OLD_PATH);
     let old = commit(&repo, None);
@@ -257,8 +252,7 @@ fn directory_selection_preserves_rename_with_non_utf8_filename() {
     const NEW_DIRECTORY: &str = "new";
     const RAW_NAME: &[u8] = b"non-utf8-\xff.txt";
 
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
+    let (temp, repo) = test_support::repository();
     std::fs::create_dir(temp.path().join(OLD_DIRECTORY)).unwrap();
     let old_path = Path::new(OLD_DIRECTORY).join(std::ffi::OsStr::from_bytes(RAW_NAME));
     std::fs::write(temp.path().join(&old_path), ORIGINAL).unwrap();
@@ -290,8 +284,7 @@ fn directory_selection_preserves_rename_with_non_utf8_filename() {
 
 #[test]
 fn selected_rename_reports_similarity_failure_instead_of_showing_an_addition() {
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
+    let (temp, repo) = test_support::repository();
     std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
     std::fs::write(temp.path().join(CORRUPT_OLD_PATH), CORRUPT_BODY).unwrap();
     stage(&repo, OLD_PATH);

@@ -14,8 +14,7 @@ const ORIGINAL_BINARY: &[u8] = b"same\0before\n";
 const WORKDIR_BINARY: &[u8] = b"same\0after\n";
 
 fn tracked_repo(original: &[u8], attributes: Option<&[u8]>) -> (tempfile::TempDir, Repository) {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     std::fs::write(directory.path().join(FILE_PATH), original).expect("original file");
     let mut index = repo.index().expect("index");
     index.add_path(Path::new(FILE_PATH)).expect("stage file");

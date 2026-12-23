@@ -106,8 +106,7 @@ fn commit_ignores_daemon_config_count_and_runs_repository_hook() {
 }
 
 fn fixture() -> (tempfile::TempDir, Repository) {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let repository = Repository::init(directory.path()).expect("fixture repository");
+    let (directory, repository) = test_support::repository();
     test_support::configure_identity(&repository, CONFIGURED_NAME, CONFIGURED_EMAIL);
     (directory, repository)
 }

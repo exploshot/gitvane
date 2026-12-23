@@ -16,8 +16,7 @@ fn repository_at(source: &str, directory: &str) -> (tempfile::TempDir, String) {
 }
 
 fn repository_locked(source: &str, directory: &str, lock: &str) -> (tempfile::TempDir, String) {
-    let root = tempfile::tempdir().expect("tempdir");
-    let repo = git2::Repository::init(root.path()).expect("init");
+    let (root, repo) = git_fixtures::repository();
     let package = root.path().join(directory);
     std::fs::create_dir_all(package.join("src")).expect("src");
     std::fs::write(package.join(MANIFEST_PATH), MANIFEST).expect("manifest");

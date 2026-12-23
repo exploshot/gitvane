@@ -37,8 +37,7 @@ fn ready(outcome: HistorySizeOutcome) -> shared_types::repository_insights::Hist
 
 #[test]
 fn known_blob_sizes_rank_with_first_last_and_head_membership() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(directory.path()).unwrap();
+    let (directory, repo) = git_fixtures::repository();
     add(&repo, "small.bin", b"abc");
     add(&repo, "large.bin", b"12345678");
     let first = commit(&repo, "first");
@@ -70,8 +69,7 @@ fn known_blob_sizes_rank_with_first_last_and_head_membership() {
 
 #[test]
 fn reachable_history_includes_stash_and_notes_refs() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(directory.path()).unwrap();
+    let (directory, repo) = git_fixtures::repository();
     add(&repo, "head.bin", b"a");
     commit(&repo, "head");
     add(&repo, "stash.bin", b"12345678");
@@ -99,8 +97,7 @@ fn reachable_history_includes_stash_and_notes_refs() {
 
 #[test]
 fn audit_uses_the_same_default_and_explicit_refs_as_purge() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(directory.path()).unwrap();
+    let (directory, repo) = git_fixtures::repository();
     add(&repo, "local.bin", b"a");
     commit(&repo, "local");
     add(&repo, "remote.bin", b"remote bytes");

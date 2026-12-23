@@ -213,8 +213,7 @@ async fn local_id_resolution_validates_the_stored_repository_worktree() {
 
 #[test]
 fn invalid_remote_reference_is_a_typed_unavailable_snapshot() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repository = git2::Repository::init(directory.path()).expect("repository initialized");
+    let (_directory, repository) = test_support::repository();
 
     let snapshot =
         snapshot_remote_branch_review_at(repository.path(), INVALID_REMOTE_REF.to_string())

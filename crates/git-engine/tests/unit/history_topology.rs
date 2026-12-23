@@ -4,8 +4,7 @@ use super::*;
 
 #[test]
 fn damaged_commit_graph_files_are_left_out() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (_directory, repo) = test_support::repository();
     assert!(CommitGraphFile::open(&repo).unwrap().is_none());
     let info = repo.path().join(INFO_DIRECTORY);
     std::fs::create_dir_all(&info).unwrap();
@@ -22,8 +21,7 @@ fn damaged_commit_graph_files_are_left_out() {
 
 #[test]
 fn log_walk_follows_replace_refs_like_stock_git() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
     let tree = repo.find_tree(tree_id).unwrap();
     let signature =
@@ -94,9 +92,7 @@ fn log_walk_follows_replace_refs_like_stock_git() {
             .unwrap()
     };
     let git_parents = |directory: &std::path::Path, merge: Oid| {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(directory)
+        let output = test_support::git_command(directory)
             .args(["log", "--no-walk", "--format=%P", &merge.to_string()])
             .output()
             .unwrap();
@@ -117,8 +113,7 @@ fn log_walk_follows_replace_refs_like_stock_git() {
 
 #[test]
 fn accelerated_odb_snapshot_matches_raw_order_and_ignores_replace_refs() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
     let tree = repo.find_tree(tree_id).unwrap();
     let signature =

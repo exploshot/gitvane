@@ -63,16 +63,14 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
     use agents::{LeaseService, SystemLeaseClock};
     use workspace_runtime::lease_gate::LeaseMutationAdmission;
 
-    let source_dir = tempfile::tempdir().unwrap();
-    let source = git2::Repository::init(source_dir.path()).unwrap();
+    let (source_dir, source) = git_fixtures::repository();
     subtree_commit(&source, SUBTREE_FILE, "first\n");
     let source_path = source_dir.path().canonicalize().unwrap();
     let source_url = source_path.to_str().unwrap().to_owned();
     let scheduler = GitScheduler::new(Default::default()).unwrap();
 
     for pull in [false, true] {
-        let destination_dir = tempfile::tempdir().unwrap();
-        let destination = git2::Repository::init(destination_dir.path()).unwrap();
+        let (destination_dir, destination) = git_fixtures::repository();
         let mut config = destination.config().unwrap();
         config.set_str("user.name", SUBTREE_AUTHOR).unwrap();
         config.set_str("user.email", SUBTREE_EMAIL).unwrap();

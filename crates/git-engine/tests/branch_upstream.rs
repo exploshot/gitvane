@@ -1,25 +1,17 @@
-use git2::{BranchType, Repository, Signature};
+use git2::{BranchType, Repository};
 use shared_errors::{BranchUpstreamRejection, Error};
 use shared_types::BranchUpstreamRequest;
 use std::{collections::BTreeMap, fs, path::Path, time::SystemTime};
 
 fn fixture() -> (tempfile::TempDir, Repository) {
-    let root = tempfile::tempdir().unwrap();
-    let repo = Repository::init(root.path()).unwrap();
-    fs::write(root.path().join("file"), "original\n").unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new("file")).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = Signature::now("Fixture", "fixture@example.invalid").unwrap();
-    let oid = repo.commit(Some("HEAD"), &signature, &signature, "seed", &tree, &[]).unwrap();
+    let (root, repo) = test_support::repository();
+    let signature = test_support::signature("Fixture", "fixture@example.invalid");
+    let oid = test_support::commit_path(&repo, "file", "original\n", "seed", &signature);
     repo.branch("topic", &repo.find_commit(oid).unwrap(), false).unwrap();
     for remote in ["origin", "other"] {
         repo.remote(remote, &format!("https://example.invalid/{remote}.git")).unwrap();
         repo.reference(&format!("refs/remotes/{remote}/topic"), oid, false, "fixture").unwrap();
     }
-    drop(tree);
-    drop(index);
     (root, repo)
 }
 

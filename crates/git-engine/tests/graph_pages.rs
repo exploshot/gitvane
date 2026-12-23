@@ -47,8 +47,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repo = Repository::init(directory.path()).unwrap();
+        let (directory, repo) = test_support::repository();
         let tree = repo.treebuilder(None).unwrap().write().unwrap();
         Self { directory, repo, tree }
     }

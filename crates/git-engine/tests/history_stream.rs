@@ -13,8 +13,7 @@ fn commit(repo: &Repository, reference: &str, message: &str, time: i64, parents:
     commit_blob_tree(repo, Some(reference), parents, &[], message, &signature)
 }
 fn fixture() -> (tempfile::TempDir, Repository, Oid) {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let root = commit(&repo, "refs/heads/root", "root", 500, &[]);
     let left = commit(&repo, "refs/heads/main", "left", 100, &[root]);
     let right = commit(&repo, "refs/heads/right", "right", 300, &[root]);

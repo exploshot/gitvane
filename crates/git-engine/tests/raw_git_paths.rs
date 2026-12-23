@@ -1,8 +1,7 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::process::Command;
 
-use git2::{Repository, Signature};
+use git2::Signature;
 use shared_types::DiffTarget;
 
 const FIRST_PATH: &[u8] = b"invalid-\xff.txt";
@@ -15,8 +14,7 @@ const PORCELAIN_STATUS_PREFIX_BYTES: usize = 3;
 
 #[test]
 fn status_and_diff_paths_select_distinct_non_utf8_files() {
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
+    let (temp, repo) = test_support::repository();
     let mut index = repo.index().unwrap();
     for bytes in [FIRST_PATH, SECOND_PATH, PREFIX_COLLISION_PATH] {
         let relative = Path::new(std::ffi::OsStr::from_bytes(bytes));
@@ -40,9 +38,7 @@ fn status_and_diff_paths_select_distinct_non_utf8_files() {
     let full = git_engine::get_diff(repo_path, &target).unwrap();
     assert_eq!(full.len(), EXPECTED_CHANGED_PATHS);
 
-    let git = Command::new("git")
-        .arg("-C")
-        .arg(temp.path())
+    let git = test_support::git_command(temp.path())
         .args(["diff", "--name-only", "-z"])
         .output()
         .unwrap();
@@ -53,9 +49,7 @@ fn status_and_diff_paths_select_distinct_non_utf8_files() {
     assert!(git_paths.contains(&FIRST_PATH));
     assert!(git_paths.contains(&SECOND_PATH));
     assert!(git_paths.contains(&PREFIX_COLLISION_PATH));
-    let git_status = Command::new("git")
-        .arg("-C")
-        .arg(temp.path())
+    let git_status = test_support::git_command(temp.path())
         .args(["status", "--porcelain=v1", "-z"])
         .output()
         .unwrap();

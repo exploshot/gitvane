@@ -44,9 +44,7 @@ fn commits_in_distinct_linked_worktrees_do_not_contend_and_both_succeed() {
         (FIRST_BRANCH, first.as_path(), FIRST_FILE),
         (SECOND_BRANCH, second.as_path(), SECOND_FILE),
     ] {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(&fixture.path)
+        let output = test_support::git_command(&fixture.path)
             .args(["worktree", "add", "-b", branch])
             .arg(path)
             .output()

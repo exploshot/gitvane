@@ -4,8 +4,7 @@ use std::collections::HashMap;
 
 #[test]
 fn missing_and_ambiguous_revisions_have_typed_errors() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let path = directory.path().to_str().unwrap();
     let missing = resolve_revision(path, "missing-revision").unwrap_err();
     assert!(matches!(missing, Error::RevisionNotFound { .. }));

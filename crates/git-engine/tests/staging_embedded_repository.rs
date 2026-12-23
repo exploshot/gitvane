@@ -2,7 +2,6 @@ use git_engine::StagePathspecWarning;
 use git2::{FileMode, Oid, Repository, Signature};
 use shared_errors::Error;
 use std::path::Path;
-use std::process::Command;
 use test_support::commit_staged_to;
 
 const TRACKED: &str = "tracked.txt";
@@ -67,12 +66,8 @@ fn stage_whole_repository_stages_embedded_gitlink_and_tracked_change_like_git_ad
         || Ok(()),
     )
     .expect("stage whole repository");
-    let git_output = Command::new("git")
-        .arg("-C")
-        .arg(git_dir.path())
-        .args(["add", "."])
-        .output()
-        .expect("git add");
+    let git_output =
+        test_support::git_command(git_dir.path()).args(["add", "."]).output().expect("git add");
     assert!(git_output.status.success(), "{}", String::from_utf8_lossy(&git_output.stderr));
 
     let gv_modes = index_modes(&gv_repo);
@@ -129,9 +124,7 @@ fn directory_pathspecs_stage_embedded_gitlink_and_sibling_like_git_add() {
             || Ok(()),
         )
         .expect("stage directory pathspec");
-        let git_output = Command::new("git")
-            .arg("-C")
-            .arg(git_dir.path())
+        let git_output = test_support::git_command(git_dir.path())
             .args(["add", "--", pathspec])
             .output()
             .expect("git add");

@@ -16,8 +16,7 @@ const CONCURRENT_MOVE_MESSAGE: &str = "concurrent move";
 const DIRTY_CONTENT: &str = "uncommitted";
 
 fn fixture() -> (tempfile::TempDir, Repository, Oid, Oid) {
-    let root = tempfile::tempdir().unwrap();
-    let repo = Repository::init(root.path()).unwrap();
+    let (root, repo) = test_support::repository();
     let seed = commit(&repo, None, "seed");
     repo.branch(BRANCH, &repo.find_commit(seed).unwrap(), false).unwrap();
     let advanced = commit(&repo, Some(seed), ADVANCED_MESSAGE);

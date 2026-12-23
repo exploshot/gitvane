@@ -22,8 +22,7 @@ const SUCCESSOR_TASK: &str = "recovery";
 const LEASE_WORKERS: usize = 2;
 
 fn setup() -> (tempfile::TempDir, Arc<RepositoryScope>, Arc<RepositoryAdmission>) {
-    let root = tempfile::tempdir().unwrap();
-    let repository = git2::Repository::init(root.path()).unwrap();
+    let (root, repository) = git_fixtures::repository();
     let signature = git_fixtures::signature("fixture", "fixture@example.test");
     git_fixtures::commit_path(&repository, "fixture", "fixture\n", "fixture", &signature);
     let path: PathBuf = root.path().canonicalize().unwrap();

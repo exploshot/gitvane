@@ -67,7 +67,7 @@ impl Fixture {
         let directory = tempfile::tempdir().expect("fixture directory");
         let path = directory.path().join("repository");
         let repository = Repository::init(&path).expect("repository");
-        configure_user(&repository);
+        test_support::configure_identity(&repository, USER_NAME, USER_EMAIL);
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(STRUCTURAL_CORPUS);
         let content = |side: &str| {
             fs::read_to_string(source.join(format!("{side}.rs"))).expect("structural corpus")
@@ -106,7 +106,7 @@ impl Fixture {
         let directory = tempfile::tempdir().expect("fixture directory");
         let path = directory.path().join("repository");
         let repository = Repository::init(&path).expect("repository");
-        configure_user(&repository);
+        test_support::configure_identity(&repository, USER_NAME, USER_EMAIL);
         let root = commit(&repository, Some(ROOT_REF), &[], ROOT_CONTENT, "root");
         let base = commit(&repository, Some(BASE_REF), &[root], BASE_CONTENT, "base");
         let head_parent = if conflicting { root } else { base };
@@ -227,12 +227,6 @@ impl Fixture {
         self.repository.worktree(WORKTREE_NAME, &path, Some(&options)).expect("linked worktree");
         path
     }
-}
-
-fn configure_user(repository: &Repository) {
-    let mut config = repository.config().expect("config");
-    config.set_str("user.name", USER_NAME).expect("user name");
-    config.set_str("user.email", USER_EMAIL).expect("user email");
 }
 
 fn commit(

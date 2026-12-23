@@ -58,8 +58,7 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     write_files(directory.path(), INITIAL_FILES);
     let base_oid = commit(&repository, "base");
     write_files(directory.path(), UPDATED_FILES);
@@ -92,8 +91,7 @@ fn fixture() -> Fixture {
 }
 
 fn single_file_fixture() -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     write_files(directory.path(), &[("src/lib.rs", "pub fn value() -> u8 { 1 }\n")]);
     let base_oid = commit(&repository, "base");
     write_files(directory.path(), &[("src/lib.rs", "pub fn value() -> u8 { 2 }\n")]);
@@ -121,8 +119,7 @@ fn single_file_fixture() -> Fixture {
 }
 
 fn source_fixture(path: &str, base_content: &str, head_content: &str) -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     write_files(directory.path(), &[(path, base_content)]);
     let base_oid = commit(&repository, "base");
     write_files(directory.path(), &[(path, head_content)]);

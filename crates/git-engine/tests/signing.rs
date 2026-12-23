@@ -13,8 +13,7 @@ const SIGNATURE: &str = "-----BEGIN PGP SIGNATURE-----\nfixture\n-----END PGP SI
 const SCRIPT: &str = include_str!("fixtures/fake_signer.sh");
 
 fn fixture() -> (tempfile::TempDir, Repository) {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     let signature = git2::Signature::now("Signer", "signer@example.test").expect("identity");
     std::fs::write(directory.path().join(FILE), "first\n").expect("file");
     let mut index = repo.index().expect("index");

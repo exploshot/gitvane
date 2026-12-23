@@ -69,8 +69,7 @@ impl Drop for ChildGuard {
 }
 
 fn setup() -> (tempfile::TempDir, Arc<RepositoryScope>, PathBuf) {
-    let root = tempfile::tempdir().unwrap();
-    let repository = git2::Repository::init(root.path()).unwrap();
+    let (root, repository) = git_fixtures::repository();
     let signature = git_fixtures::signature("fixture", "fixture@example.test");
     git_fixtures::commit_path(&repository, "fixture", "fixture\n", "fixture", &signature);
     let path = root.path().canonicalize().unwrap();

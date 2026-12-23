@@ -20,8 +20,7 @@ impl CredentialSource for DenyCredentials {
 }
 
 fn fixture(file_count: usize) -> (tempfile::TempDir, ReviewInventoryFence) {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let repository = Repository::init(directory.path()).expect("repository");
+    let (directory, repository) = git_fixtures::repository();
     for index in 0..file_count {
         fs::write(directory.path().join(format!("file-{index:04}.txt")), "before\n")
             .expect("write base file");

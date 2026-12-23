@@ -45,8 +45,7 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = git2::Repository::init(directory.path()).unwrap();
+    let (directory, repository) = test_support::repository();
     repository.remote(REMOTE, "https://example.invalid/repo.git").unwrap();
     let signature = git2::Signature::now("fixture", "fixture@example.invalid").unwrap();
     let tree_oid = repository.treebuilder(None).unwrap().write().unwrap();

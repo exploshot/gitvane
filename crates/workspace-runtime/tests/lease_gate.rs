@@ -134,8 +134,7 @@ async fn launch_publishes_to_admitted_gitdir_after_publication_time_path_swap() 
 
 #[test]
 fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
-    let root = tempfile::tempdir().expect("repository fixture");
-    let _repository = git2::Repository::init(root.path()).expect("repository initialized");
+    let (root, _repository) = git_fixtures::repository();
     let path = root.path().canonicalize().expect("repository path");
     let scope = Arc::new(RepositoryScope::default());
     scope
@@ -252,8 +251,7 @@ fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
 
 #[test]
 fn repository_reservation_modes_scope_refusal_by_operation() {
-    let root = tempfile::tempdir().expect("repository fixture");
-    let _repository = git2::Repository::init(root.path()).expect("repository initialized");
+    let (root, _repository) = git_fixtures::repository();
     let path = root.path().canonicalize().expect("repository path");
     let scope = Arc::new(RepositoryScope::default());
     scope
@@ -352,16 +350,9 @@ fn repository_reservation_modes_scope_refusal_by_operation() {
 
 #[test]
 fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
-    let root = tempfile::tempdir().unwrap();
-    let repository = git2::Repository::init(root.path()).unwrap();
-    std::fs::write(root.path().join("fixture"), "fixture\n").unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new("fixture")).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
-    let tip =
-        repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let (root, repository) = git_fixtures::repository();
+    let signature = git_fixtures::signature("fixture", "fixture@example.test");
+    let tip = git_fixtures::commit_path(&repository, "fixture", "fixture\n", "fixture", &signature);
     let main = root.path().canonicalize().unwrap();
     let branch = "cleanup-target";
     git_engine::add_worktree(
@@ -477,16 +468,9 @@ struct AgentLeaseElsewhere {
 
 fn agent_lease_elsewhere()
 -> (AgentLeaseElsewhere, workspace_runtime::repository_lease_admin::RepositoryLeaseHold) {
-    let root = tempfile::tempdir().unwrap();
-    let repository = git2::Repository::init(root.path()).unwrap();
-    std::fs::write(root.path().join("fixture"), "fixture\n").unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new("fixture")).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
-    let tip =
-        repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let (root, repository) = git_fixtures::repository();
+    let signature = git_fixtures::signature("fixture", "fixture@example.test");
+    let tip = git_fixtures::commit_path(&repository, "fixture", "fixture\n", "fixture", &signature);
     repository.branch(REF_ONLY_BRANCH, &repository.find_commit(tip).unwrap(), false).unwrap();
     let main = root.path().canonicalize().unwrap();
     for name in [LEASED_SIBLING, IDLE_OWN_WORKTREE_BRANCH] {
@@ -566,8 +550,7 @@ fn common_repository_path(scope: &RepositoryScope, path: &Path) -> PathBuf {
 
 #[tokio::test]
 async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
-    let root = tempfile::tempdir().unwrap();
-    let _repo = git2::Repository::init(root.path()).unwrap();
+    let (root, _repo) = git_fixtures::repository();
     let path = root.path().canonicalize().unwrap();
     let scope = Arc::new(RepositoryScope::default());
     scope
@@ -627,15 +610,9 @@ async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
 
 #[tokio::test]
 async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_drain() {
-    let root = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(root.path()).unwrap();
-    std::fs::write(root.path().join("file.txt"), "fixture\n").unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(std::path::Path::new("file.txt")).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let (root, repo) = git_fixtures::repository();
+    let signature = git_fixtures::signature("Fixture", "fixture@example.test");
+    git_fixtures::commit_path(&repo, "file.txt", "fixture\n", "fixture", &signature);
     let path = root.path().canonicalize().unwrap();
     let target = path.join("agent-worktree");
     git_engine::add_worktree(
@@ -724,8 +701,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
 #[tokio::test]
 async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revocation() {
     use workspace_runtime::mutations::execute_admitted_guarded_mutation;
-    let root = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(root.path()).unwrap();
+    let (root, repo) = git_fixtures::repository();
     std::fs::write(root.path().join("file.txt"), "unchanged fixture\n").unwrap();
     let path = root.path().canonicalize().unwrap();
     let identity = repository_identity_from_directory(&path).unwrap();
@@ -851,8 +827,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
 
 #[test]
 fn publication_unwind_releases_and_revoked_release_stays_close_only() {
-    let root = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(root.path()).unwrap();
+    let (root, repo) = git_fixtures::repository();
     let path = root.path().canonicalize().unwrap();
     let identity = repository_identity_from_directory(&path).unwrap();
     let scope = Arc::new(RepositoryScope::default());
@@ -904,8 +879,7 @@ async fn idle_runtime_admission_does_not_block_a_second_runtime_mutation() {
     const IGNORED_THIRD: &str = "first-owner.log";
     const IDLE_MUTATION_BUDGET: Duration = Duration::from_secs(2);
 
-    let root = tempfile::tempdir().unwrap();
-    let _repo = git2::Repository::init(root.path()).unwrap();
+    let (root, _repo) = git_fixtures::repository();
     let path = root.path().canonicalize().unwrap();
     let scope = Arc::new(RepositoryScope::default());
     scope
@@ -1081,8 +1055,7 @@ fn preframe_release_failure_allows_higher_fence_reacquisition() {
     ) {
         return;
     }
-    let root = tempfile::tempdir().unwrap();
-    let _repo = git2::Repository::init(root.path()).unwrap();
+    let (root, _repo) = git_fixtures::repository();
     let path = root.path().canonicalize().unwrap();
     let scope = Arc::new(RepositoryScope::default());
     scope

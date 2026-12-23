@@ -252,27 +252,15 @@ fn approval_refuses_a_proposal_saved_after_the_reviewer_read_it() {
 const SINGLE_PREVIEW_SESSION: usize = 1;
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
-    let file = root.join("web/index.html");
-    std::fs::create_dir_all(file.parent().expect("parent")).expect("web directory");
-    std::fs::write(&file, content).expect("worktree content");
-    let mut index = repository.index().expect("index");
-    index.add_path(Path::new("web/index.html")).expect("stage");
+    git_fixtures::write_file(root, "web/index.html", content);
+    git_fixtures::stage(repository, "web/index.html");
     if root.join("web/src/Card.vue").is_file() {
-        index.add_path(Path::new("web/src/Card.vue")).expect("stage Vue source");
+        git_fixtures::stage(repository, "web/src/Card.vue");
     }
-    let tree_id = index.write_tree().expect("tree id");
-    index.write().expect("index write");
-    let tree = repository.find_tree(tree_id).expect("tree");
-    let signature = Signature::now("Preview Test", "preview@gitvane.invalid").expect("signature");
+    let signature = git_fixtures::signature("Preview Test", "preview@gitvane.invalid");
     let parent = repository.head().ok().and_then(|head| head.peel_to_commit().ok());
-    match parent {
-        Some(parent) => repository
-            .commit(Some("HEAD"), &signature, &signature, "revision", &tree, &[&parent])
-            .expect("commit"),
-        None => repository
-            .commit(Some("HEAD"), &signature, &signature, "revision", &tree, &[])
-            .expect("commit"),
-    }
+    let parents: Vec<_> = parent.iter().map(|parent| parent.id()).collect();
+    git_fixtures::commit_staged_to(repository, Some("HEAD"), &parents, "revision", &signature)
 }
 
 fn proposal() -> PreviewProposal {
@@ -421,8 +409,7 @@ async fn preview_open_without_resources_preserves_authorization_and_foreign_owne
 
 #[test]
 fn preview_workspace_uses_exact_detached_revision_without_switching_active_checkout() {
-    let directory = tempfile::tempdir().expect("directory");
-    let repository = Repository::init(directory.path()).expect("repository");
+    let (directory, repository) = git_fixtures::repository();
     let reviewed = commit(&repository, directory.path(), FIRST_CONTENT);
     let active = commit(&repository, directory.path(), SECOND_CONTENT);
     let authorization = PreviewStartAuthorization::reviewer_action(PreviewIdentity {
@@ -455,8 +442,7 @@ fn preview_workspace_uses_exact_detached_revision_without_switching_active_check
 
 #[test]
 fn preview_snapshot_rejects_lfs_pointer_without_fetching_host_credentials() {
-    let directory = tempfile::tempdir().expect("directory");
-    let repository = Repository::init(directory.path()).expect("repository");
+    let (directory, repository) = git_fixtures::repository();
     let revision = commit(
         &repository,
         directory.path(),
@@ -483,8 +469,7 @@ fn preview_snapshot_rejects_lfs_pointer_without_fetching_host_credentials() {
 
 #[test]
 fn preview_snapshot_rejects_symlink_to_host_path() {
-    let directory = tempfile::tempdir().expect("directory");
-    let repository = Repository::init(directory.path()).expect("repository");
+    let (directory, repository) = git_fixtures::repository();
     let web = directory.path().join("web");
     std::fs::create_dir_all(&web).expect("web");
     std::os::unix::fs::symlink("../../host-secret", web.join("index.html")).expect("symlink");
@@ -564,8 +549,7 @@ fn missing_recovery_repository_preserves_the_error() {
 
 #[test]
 fn startup_recovers_the_registered_preview_snapshot() {
-    let directory = tempfile::tempdir().expect("directory");
-    let repository = Repository::init(directory.path()).expect("repository");
+    let (directory, repository) = git_fixtures::repository();
     let revision = commit(&repository, directory.path(), FIRST_CONTENT);
     let identity = PreviewIdentity {
         repository_identity: "directory:1:2".to_owned(),
@@ -977,8 +961,7 @@ fn launch_fixture_with_configuration(
     configure: bool,
 ) -> LaunchFixture {
     let configured = proposal();
-    let directory = tempfile::tempdir().expect("repository directory");
-    let repository = Repository::init(directory.path()).expect("repository");
+    let (directory, repository) = git_fixtures::repository();
     std::fs::create_dir_all(directory.path().join("web/src")).expect("Vue source directory");
     std::fs::write(directory.path().join("web/src/Card.vue"), "component").expect("Vue source");
     let revision = commit(&repository, directory.path(), FIRST_CONTENT);

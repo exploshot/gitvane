@@ -40,8 +40,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         isolate_ambient_git_config();
-        let directory = tempfile::tempdir().unwrap();
-        let repository = Repository::init(directory.path()).unwrap();
+        let (directory, repository) = test_support::repository();
         write_file(directory.path(), README_FILE, README_BODY);
         let mut index = repository.index().unwrap();
         index.add_path(Path::new(README_FILE)).unwrap();

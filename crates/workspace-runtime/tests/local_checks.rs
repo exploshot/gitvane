@@ -153,8 +153,7 @@ impl Fixture {
     }
 
     fn with_files(files: &[(&str, &str)]) -> Self {
-        let directory = tempfile::tempdir().expect("fixture directory");
-        let repository = Repository::init(directory.path()).expect("fixture repository");
+        let (directory, repository) = git_fixtures::repository();
         fs::write(directory.path().join(FILE_NAME), FILE_CONTENT).expect("fixture file");
         for (name, content) in files {
             let path = directory.path().join(name);

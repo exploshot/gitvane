@@ -934,9 +934,7 @@ fn multiple_push_urls_are_refused_before_any_upload() {
     let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
     advance_local(&fixture);
     let path = fixture_path(&fixture);
-    let add = std::process::Command::new("git")
-        .arg("-C")
-        .arg(path)
+    let add = test_support::git_command(path)
         .arg("config")
         .arg("--add")
         .arg("remote.origin.pushurl")
@@ -944,9 +942,7 @@ fn multiple_push_urls_are_refused_before_any_upload() {
         .status()
         .unwrap();
     assert!(add.success());
-    let add = std::process::Command::new("git")
-        .arg("-C")
-        .arg(path)
+    let add = test_support::git_command(path)
         .arg("config")
         .arg("--add")
         .arg("remote.origin.pushurl")
@@ -983,9 +979,7 @@ fn caller_remote_url_selects_ssh_for_fetch_push_and_delete() {
     };
     let original_url = fixture.local.find_remote("origin").unwrap().url().unwrap().to_owned();
     unsafe { std::env::set_var("GIT_CONFIG_VALUE_0", original_url) };
-    let stock = Command::new("git")
-        .arg("-C")
-        .arg(fixture_path(&fixture))
+    let stock = test_support::git_command(fixture_path(&fixture))
         .args(["remote", "get-url", "origin"])
         .output()
         .unwrap();

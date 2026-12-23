@@ -9,7 +9,7 @@ use shared_types::{
     ConflictAgentNodeIdentity, ConflictResolution, ConflictResolutionChoice, StackId,
     StackOperationId,
 };
-use test_support::{stage, test_signature};
+use test_support::{stage, test_signature, write_file};
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;
 const EXPECTED_HUNK_COUNT: usize = 1;
@@ -73,21 +73,6 @@ fn scratch_repo_path(name: &str) -> PathBuf {
     let mut path = std::env::temp_dir();
     path.push(format!("ngg-git-engine-test-conflicts-{name}-{}", process::id()));
     path
-}
-
-fn write_file(repo_path: &Path, conflict_path: &str, content: &str) {
-    let path = repo_path.join(conflict_path);
-    let parent = path.parent().expect("fixture file must have a parent directory");
-    std::fs::create_dir_all(parent).expect("fixture parent directory must be creatable");
-    std::fs::write(path, content).expect("fixture file must be writable");
-}
-
-fn write_named_file(repo_path: &Path, file_name: &str, content: &str) {
-    let file_path = repo_path.join(file_name);
-    if let Some(parent) = file_path.parent() {
-        std::fs::create_dir_all(parent).expect("fixture directory must be creatable");
-    }
-    std::fs::write(file_path, content).expect("fixture file must be writable");
 }
 
 fn commit(
@@ -176,7 +161,7 @@ fn build_two_conflict_fixture(name: &str) -> Fixture {
     let repo = Repository::init(&path).expect("repository must be initializable");
 
     for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
-        write_named_file(&path, file_name, INITIAL_CONTENT);
+        write_file(&path, file_name, INITIAL_CONTENT);
         stage(&repo, file_name);
     }
     let signature = test_signature();
@@ -189,7 +174,7 @@ fn build_two_conflict_fixture(name: &str) -> Fixture {
     let base = repo.find_commit(base_oid).expect("base commit must be findable");
 
     for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
-        write_named_file(&path, file_name, OURS_CONTENT);
+        write_file(&path, file_name, OURS_CONTENT);
         stage(&repo, file_name);
     }
     commit(&repo, Some("HEAD"), "ours", &base);
@@ -197,7 +182,7 @@ fn build_two_conflict_fixture(name: &str) -> Fixture {
         repo.head().expect("HEAD must be readable").peel_to_commit().expect("HEAD must peel");
 
     for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
-        write_named_file(&path, file_name, THEIRS_CONTENT);
+        write_file(&path, file_name, THEIRS_CONTENT);
         stage(&repo, file_name);
     }
     let theirs_oid = commit(&repo, Some("refs/heads/theirs"), "theirs", &base);
@@ -275,7 +260,7 @@ fn get_merge_conflicts_exposes_all_three_stages_and_hunks() {
 fn get_merge_conflicts_rejects_parent_symlink_outside_repository() {
     let mut fixture = build_fixture_with_conflict_path("parent-symlink", NESTED_CONFLICT_FILE);
     let outside_path = create_outside_path(&mut fixture, "parent-symlink");
-    write_file(&outside_path, CONFLICT_FILE, &conflict_marker_content());
+    write_file(&outside_path, CONFLICT_FILE, conflict_marker_content());
     std::fs::remove_dir_all(fixture.path.join("nested"))
         .expect("fixture conflict parent directory must be removable");
     symlink(&outside_path, fixture.path.join("nested"))

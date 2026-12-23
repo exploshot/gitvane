@@ -37,8 +37,7 @@ fn fixture() -> Fixture {
     let ahead = commit_on(&bare, &format!("refs/heads/{AHEAD}"), "ahead", Some(behind_old));
     commit_on(&bare, &format!("refs/heads/{DIVERGED}"), "diverged-remote", Some(ahead));
 
-    let work_directory = tempfile::tempdir().unwrap();
-    let work = git2::Repository::init(work_directory.path()).unwrap();
+    let (work_directory, work) = test_support::repository();
     let mut remote = work.remote(REMOTE, remote_directory.path().to_str().unwrap()).unwrap();
     remote.fetch(&["+refs/heads/*:refs/remotes/origin/*"], None, None).unwrap();
     for (branch, oid) in [(TRUNK, trunk), (BEHIND, trunk), (AHEAD, ahead)] {

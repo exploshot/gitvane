@@ -1,7 +1,7 @@
 use crate::common;
 
 use common::{assert_failure, assert_success, gv_in, json_in};
-use std::{collections::BTreeMap, path::Path, process::Command, time::SystemTime};
+use std::{collections::BTreeMap, path::Path, time::SystemTime};
 
 fn file_states(root: &Path) -> BTreeMap<std::path::PathBuf, (Vec<u8>, SystemTime)> {
     let mut states = BTreeMap::new();
@@ -169,9 +169,7 @@ fn worktree_add_bare_start_point_matching_a_unique_remote_tracking_branch_checks
     drop(commit);
 
     let stock_path = fixture.temp.path().join("stock-tracking");
-    let stock = Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let stock = test_support::git_command(&fixture.path)
         .args(["worktree", "add", stock_path.to_str().unwrap(), "feature-stock"])
         .output()
         .unwrap();
@@ -205,9 +203,7 @@ fn worktree_add_bare_start_point_naming_a_branch_checked_out_elsewhere_is_refuse
     let current_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
 
     let stock_path = fixture.temp.path().join("stock-conflict");
-    let stock = Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let stock = test_support::git_command(&fixture.path)
         .args(["worktree", "add", stock_path.to_str().unwrap(), &current_branch])
         .output()
         .unwrap();
@@ -438,9 +434,7 @@ fn worktree_remove_rejects_a_dirty_worktree_without_force_and_matches_git() {
     assert_failure(&reply, "worktree", "internal");
     assert!(Path::new(&path).exists());
 
-    let stock = Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let stock = test_support::git_command(&fixture.path)
         .args(["worktree", "remove", &path])
         .output()
         .unwrap();
@@ -507,9 +501,7 @@ fn worktree_remove_force_still_refuses_a_locked_worktree_matching_git() {
     assert_failure(&reply, "worktree_remove_locked", "refused");
     assert!(Path::new(&path).exists());
 
-    let stock = Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let stock = test_support::git_command(&fixture.path)
         .args(["worktree", "remove", "--force", &path])
         .output()
         .unwrap();

@@ -82,8 +82,7 @@ impl Fixture {
 
     fn with_attributes(path: &str, base_attributes: bool, target_attributes: bool) -> Self {
         test_support::isolate_ambient_git_config();
-        let directory = tempfile::tempdir().unwrap();
-        let repository = Repository::init(directory.path()).unwrap();
+        let (directory, repository) = test_support::repository();
         let signature = Signature::now("Checkout filter", "checkout@example.test").unwrap();
         let mut builder = repository.treebuilder(None).unwrap();
         if base_attributes {

@@ -33,8 +33,7 @@ fn scenario_contents(
     our_content: &str,
     their_content: &str,
 ) -> (tempfile::TempDir, Repository) {
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
+    let (temp, repo) = test_support::repository();
     commit_file_at(&repo, PATH, base_content);
     let original_head = repo.head().unwrap().name().unwrap().to_owned();
     let base = repo.head().unwrap().peel_to_commit().unwrap();
@@ -123,9 +122,7 @@ fn independent_functions_resolve_only_when_enabled() {
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
     assert!(refreshed_index(&disabled).has_conflicts());
     let (stock_dir, stock) = scenario("rs_adjacent_functions");
-    let result = std::process::Command::new("git")
-        .arg("-C")
-        .arg(stock_dir.path())
+    let result = test_support::git_command(stock_dir.path())
         .args(["merge", "--no-edit", BRANCH])
         .output()
         .unwrap();

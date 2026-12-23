@@ -438,9 +438,7 @@ fn log_graph_and_oneline_escape_commit_subject_controls() {
     let fixture = common::repository();
     append_commit(&fixture.repo, TRACKED, "two\n", "subject \x1b[31mred\x1b[0m end");
     for flags in [vec!["--graph"], vec!["--oneline"], vec!["--graph", "--oneline"]] {
-        let stock = Command::new("git")
-            .arg("-C")
-            .arg(&fixture.path)
+        let stock = test_support::git_command(&fixture.path)
             .args(["log", "--no-decorate"])
             .args(&flags)
             .output()
@@ -654,13 +652,8 @@ fn hidden_ref_log_matches_stock_git_for_positive_revisions() {
         vec![head.as_str(), "^refs/heads/old"],
         vec![head.as_str(), "refs/heads/old", "^refs/heads/old"],
     ] {
-        let stock = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&fixture.path)
-            .arg("rev-list")
-            .args(&refs)
-            .output()
-            .unwrap();
+        let stock =
+            test_support::git_command(&fixture.path).arg("rev-list").args(&refs).output().unwrap();
         assert!(stock.status.success());
         let expected: BTreeSet<String> =
             String::from_utf8(stock.stdout).unwrap().lines().map(str::to_owned).collect();
@@ -817,9 +810,7 @@ fn paged_graph_and_oneline_logs_concatenate_to_the_unpaged_git_log() {
             let commits = git_log_shas(&fixture.path, &shas_flags).len();
             let population = if filter.is_empty() { UNFILTERED_COMMITS } else { ALICE_COMMITS };
             assert_eq!(commits, population, "{selection:?}");
-            let expected = Command::new("git")
-                .arg("-C")
-                .arg(&fixture.path)
+            let expected = test_support::git_command(&fixture.path)
                 .args(["log", "--no-decorate"])
                 .args(&selection)
                 .output()

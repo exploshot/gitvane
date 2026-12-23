@@ -1,4 +1,3 @@
-use git2::Repository;
 use test_support::stage;
 
 const FILE: &str = "tracked.txt";
@@ -7,8 +6,7 @@ const EDITED: &str = "one\nchanged\nthree\n";
 
 #[test]
 fn committed_and_uncommitted_lines_are_unioned_in_base_coordinates() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     crate::common::write_file(directory.path(), FILE, BASE);
     stage(&repo, FILE);
     let base = crate::common::commit_all(&repo, "base", None);

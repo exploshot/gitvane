@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -288,9 +287,7 @@ async fn pin_change_relayouts_before_serving_any_chunk() {
         .into_commit_range()
         .expect("range");
     assert_eq!(initial.nodes.len(), COMMITS);
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let output = git_fixtures::git_command(&fixture.path)
         .args(["rev-parse", "HEAD~5"])
         .output()
         .expect("pin query");

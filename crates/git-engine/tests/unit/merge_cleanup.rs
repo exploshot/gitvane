@@ -1495,8 +1495,7 @@ fn merge_cleanup_replay_refuses_foreign_repository_identity_without_deletion() {
         .expect("staged repository")
         .set_head("refs/heads/feature")
         .expect("registered branch");
-    let foreign_root = tempfile::tempdir().expect("foreign repository root");
-    let foreign = git2::Repository::init(foreign_root.path()).expect("foreign repository");
+    let (_foreign_root, foreign) = test_support::repository();
     let original = std::fs::read(&fixture.record).expect("journal");
     let mut forged: serde_json::Value = serde_json::from_slice(&original).expect("journal JSON");
     forged["repository_identity"] =

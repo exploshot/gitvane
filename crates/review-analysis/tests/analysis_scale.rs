@@ -1,6 +1,5 @@
 use std::time::{Duration, Instant};
 
-use git2::Repository;
 use shared_errors::ReviewOrderRuleSource;
 use shared_types::{
     ReviewAnalysisInventory, ReviewAnalysisScope, ReviewFileLineCoverage,
@@ -85,8 +84,7 @@ fn dense_content(changed: bool) -> String {
 }
 
 fn scale_fixture() -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     let mut paths = Vec::with_capacity(PLAIN_FILE_COUNT + 1);
     write_file(directory.path(), DENSE_PATH, dense_content(false));
     paths.push(DENSE_PATH.to_string());

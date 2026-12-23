@@ -25,8 +25,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repo = Repository::init(directory.path()).unwrap();
+        let (directory, repo) = test_support::repository();
         let root = commit(&repo, "refs/heads/base", "root", &[]);
         let left = commit(&repo, PIN, "left", &[root]);
         let right = commit(&repo, "refs/heads/visible", "right", &[root]);

@@ -7,8 +7,8 @@ use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 use super::common::pull_request_trigger;
 use super::{StackCards, StackHandler};
 use crate::atoms::{
-    BadgeTone, ButtonKind, IconName, IconSize, action_click, badge, button, icon_sized,
-    lane_canvas, muted_text, press, pressable, section_title, soft_badge, text_action,
+    BadgeTone, ButtonKind, IconName, IconSize, action_click, action_press, badge, button,
+    icon_sized, lane_canvas, muted_text, press, pressable, section_title, soft_badge, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -27,7 +27,7 @@ use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn candidate_chain(index: usize, branches: &[String]) -> Div {
-    div().flex().flex_wrap().items_center().gap_1().children(branches.iter().enumerate().flat_map(
+    layout::inline(layout::COMPACT).flex_wrap().children(branches.iter().enumerate().flat_map(
         |(position, branch)| {
             let separator = (position > 0).then(|| {
                 icon_sized(IconName::ChevronRight, IconSize::Tiny, theme::palette().text_muted)
@@ -69,11 +69,8 @@ fn candidate_card(
         }))
         .child(candidate_chain(index, &row.branches))
         .child(
-            div()
-                .flex()
+            layout::inline(px(theme::SPACE_8_PX))
                 .flex_wrap()
-                .items_center()
-                .gap(px(theme::SPACE_8_PX))
                 .children(row.author.clone().map(muted_text))
                 .children(row.numbers.iter().map(|entry| {
                     match &entry.linked {
@@ -96,7 +93,7 @@ fn candidate_card(
                     kind,
                     stack_candidate_action_id(index, label),
                     *label,
-                    press(action_click(on_action, *action)),
+                    action_press(on_action, *action),
                 )
             },
         )))
@@ -124,7 +121,7 @@ pub fn candidate_section(
                 text_action(
                     STACK_CANDIDATE_OVERFLOW_ID,
                     label.to_owned(),
-                    press(action_click(on_action, StackAction::ToggleCandidateOverflow)),
+                    action_press(on_action, StackAction::ToggleCandidateOverflow),
                 )
             })),
     )
@@ -147,16 +144,13 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                             None,
                         ))
                         .child(
-                            div()
+                            layout::inline(layout::LOOSE)
                                 .debug_selector({
                                     let id = stack_branch_id(index);
                                     move || id
                                 })
                                 .flex_1()
                                 .min_w_0()
-                                .flex()
-                                .items_center()
-                                .gap_3()
                                 .type_primary()
                                 .child(
                                     div()
@@ -185,7 +179,7 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                                 })),
                         ),
                     stack_branch_row_id(index),
-                    press(action_click(on_action, row.select)),
+                    action_press(on_action, row.select),
                 ))
                 .child(layout::inline(layout::COMPACT).pl(px(theme::GRAPH_RAIL_WIDTH_PX)).children(
                     row.chips.iter().enumerate().map(|(position, chip)| {
@@ -201,7 +195,7 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                         .child(text_action(
                             stack_commit_action_id(index, position),
                             copy::STACK_ACTION_HISTORY,
-                            press(action_click(on_action, commit.action)),
+                            action_press(on_action, commit.action),
                         ))
                         .debug_selector({
                             let id = stack_commit_id(index, position);
@@ -231,20 +225,15 @@ pub fn overview_section(groups: &[StackOverviewGroup]) -> Option<Div> {
 
 pub fn lines_block(selector: &'static str, lines: &[String]) -> Option<Div> {
     (!lines.is_empty()).then(|| {
-        div()
+        gpui_base::v_flex()
             .debug_selector(move || selector.to_owned())
-            .flex()
-            .flex_col()
             .children(lines.iter().map(|line| muted_text(line.clone())))
     })
 }
 fn graph_block(graphs: &[StackPreviewGraph]) -> Option<Div> {
     (!graphs.is_empty()).then(|| {
-        div()
+        layout::column(layout::COMPACT)
             .debug_selector(|| STACK_PREVIEW_GRAPH_SELECTOR.to_owned())
-            .flex()
-            .flex_col()
-            .gap_1()
             .child(section_title(copy::STACK_GRAPH_TITLE))
             .children(graphs.iter().map(|graph| {
                 layout::column(layout::COMPACT).child(muted_text(graph.heading)).children(
@@ -267,10 +256,8 @@ pub fn titled(title: &'static str, body: Option<Div>) -> Option<Div> {
 
 pub fn preview_section(sections: &StackSections) -> Option<Div> {
     let grid = stack_grid(STACK_PREVIEW_GRID_SELECTOR, &sections.preview)?;
-    let steps = div()
+    let steps = gpui_base::v_flex()
         .debug_selector(|| STACK_NEXT_STEPS_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .child(section_title(copy::STACK_NEXT_STEPS_TITLE))
         .children(match sections.next_steps.is_empty() {
             true => vec![muted_text(copy::STACK_NEXT_STEPS_NONE)],
@@ -280,11 +267,9 @@ pub fn preview_section(sections: &StackSections) -> Option<Div> {
         layout::column(layout::COMPACT)
             .child(section_title(copy::STACK_PREVIEW_TITLE))
             .child(
-                div()
+                layout::row(layout::COMPACT)
                     .debug_selector(|| STACK_PREVIEW_SUMMARY_SELECTOR.to_owned())
-                    .flex()
                     .flex_wrap()
-                    .gap_1()
                     .children(
                         sections
                             .preview_summary

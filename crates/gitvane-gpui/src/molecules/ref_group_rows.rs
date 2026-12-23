@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -28,11 +29,8 @@ pub fn ref_folder_row(
     let selector = ref_folder_selector(&folder.key);
     let chevron = if folder.expanded { IconName::ChevronDown } else { IconName::ChevronRight };
     let muted = theme::palette().text_muted;
-    let row = div()
+    let row = layout::inline(px(theme::SPACE_6_PX))
         .debug_selector(move || selector)
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_6_PX))
         .h(px(theme::ROW_H_PX))
         .mx(px(theme::REF_ROW_INSET_PX))
         .pl(px(theme::SPACE_8_PX + theme::REF_ROW_INDENT_PX * folder.depth as f32))
@@ -42,7 +40,7 @@ pub fn ref_folder_row(
         .on_mouse_down(MouseButton::Right, on_context)
         .child(icon_sized(chevron, IconSize::Branch, muted))
         .child(icon_sized(IconName::Folder, IconSize::Nav, muted))
-        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(folder.name.clone())))
+        .child(layout::flexible().truncate().child(SharedString::from(folder.name.clone())))
         .child(count_badge(folder.count.to_string()));
     pressable(row, ref_folder_id(&folder.key), press(on_toggle))
 }
@@ -171,7 +169,7 @@ pub fn group_heading(label: &str, action: Option<Stateful<Div>>) -> Div {
         .h(px(theme::ROW_H_PX))
         .type_secondary()
         .text_color(rgb(theme::palette().text_muted))
-        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label.to_owned())))
+        .child(layout::flexible().truncate().child(SharedString::from(label.to_owned())))
         .children(action)
 }
 
@@ -190,17 +188,14 @@ pub fn stash_drop_confirm(
             press(move |_, _, cx| decide(confirmed, cx)),
         )
     };
-    div()
-        .flex()
+    layout::inline(px(theme::SPACE_6_PX))
         .flex_1()
         .min_w_0()
-        .items_center()
-        .gap(px(theme::SPACE_6_PX))
         .pl(px(theme::SPACE_8_PX))
         .h(px(theme::ROW_H_PX))
         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .text_color(rgb(palette.text_muted))
-        .child(div().flex_1().min_w_0().truncate().child(copy::DROP_STASH_TITLE))
+        .child(layout::flexible().truncate().child(copy::DROP_STASH_TITLE))
         .child(decision(true, IconName::Check, copy::STASH_DROP_CONFIRM_YES))
         .child(decision(false, IconName::X, copy::CANCEL))
 }

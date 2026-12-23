@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -7,8 +8,8 @@ use super::menu_row::{menu_row, menu_separator, reason_menu_row};
 use super::popover::{DropdownAlign, dropdown_host};
 use super::split_button::split_button;
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, TooltipExt, action_click, button, icon,
-    icon_button, press, press_if, pressable,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, TooltipExt, action_click, action_press,
+    action_press_if, button, icon, icon_button, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -117,10 +118,7 @@ fn overflow_menu<A: Clone + 'static>(
         IconName::Ellipsis,
         copy::REPO_PR_MORE,
         IconButtonKind::Compact,
-        press(action_click(
-            on_action,
-            wrap(PullRequestBarAction::SetOverflow(!view.overflow_open)),
-        )),
+        action_press(on_action, wrap(PullRequestBarAction::SetOverflow(!view.overflow_open))),
     );
     dropdown_host(
         REPO_PR_MORE_ID,
@@ -149,7 +147,7 @@ fn merge_methods_panel<A: Clone + 'static>(
                         choice_id(REPO_PR_MERGE_METHODS_ID, index),
                         view.menu_label(method),
                         false,
-                        press(action_click(on_action, wrap(PullRequestBarAction::Merge(method)))),
+                        action_press(on_action, wrap(PullRequestBarAction::Merge(method))),
                     )
                 }),
         )
@@ -163,10 +161,7 @@ fn merge_methods_panel<A: Clone + 'static>(
                         choice_id(REPO_PR_MERGE_METHODS_ID, admin_offset + index),
                         admin_merge_label(method),
                         false,
-                        press(action_click(
-                            on_action,
-                            wrap(PullRequestBarAction::AdminMerge(method)),
-                        )),
+                        action_press(on_action, wrap(PullRequestBarAction::AdminMerge(method))),
                     )
                 }),
         )
@@ -186,7 +181,7 @@ pub fn control_button<A: Clone + 'static>(
         kind,
         id,
         control.label(),
-        press_if(blocked.is_none(), action_click(on_action, wrap(control.bar_action()))),
+        action_press_if(blocked.is_none(), on_action, wrap(control.bar_action())),
     )
     .debug_selector(move || selector.clone())
     .when_some(blocked, |button, reason| button.hint(reason))
@@ -212,7 +207,7 @@ fn merge_split<A: Clone + 'static>(
             .text_color(rgb(palette.accent))
             .child(view.merge_label(view.merge_method)),
         id,
-        press(action_click(on_action, wrap(view.primary_action()))),
+        action_press(on_action, wrap(view.primary_action())),
     )
     .debug_selector(move || selector.clone());
     let method_rows = if view.selects_method() {
@@ -241,10 +236,7 @@ fn merge_split<A: Clone + 'static>(
             .bg(palette.accent_bg.rgba())
             .child(icon(IconName::ChevronDown, palette.accent)),
         REPO_PR_MERGE_METHODS_ID,
-        press(action_click(
-            on_action,
-            wrap(PullRequestBarAction::SetMergeMenu(!view.merge_menu_open)),
-        )),
+        action_press(on_action, wrap(PullRequestBarAction::SetMergeMenu(!view.merge_menu_open))),
     )
     .debug_selector(|| REPO_PR_MERGE_METHODS_ID.to_owned())
     .hint(copy::PR_ACTION_MERGE_METHODS);
@@ -291,15 +283,12 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
             ButtonKind::Primary,
             REPO_PR_OPEN_REVIEW_ID,
             copy::REPO_PR_OPEN_REVIEW,
-            press(action_click(on_action, wrap(PullRequestBarAction::OpenReview))),
+            action_press(on_action, wrap(PullRequestBarAction::OpenReview)),
         )
         .debug_selector(|| REPO_PR_OPEN_REVIEW_ID.to_owned())
     });
-    div()
-        .flex()
+    layout::inline(layout::NORMAL)
         .min_w_0()
-        .items_center()
-        .gap_2()
         .children(primary)
         .children(open_review)
         .child(overflow_menu(row, view, !open_review_primary, wrap, on_action))

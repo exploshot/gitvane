@@ -75,7 +75,7 @@ fn trailing_slot(
 ) -> Option<gpui::Div> {
     let stats = stats_cell(file);
     (stats.is_some() || reveal.is_some()).then(|| {
-        let slot = div().flex().flex_none().items_center().gap(px(theme::SPACE_6_PX));
+        let slot = layout::inline(px(theme::SPACE_6_PX)).flex_none();
         let Some(RowReveal { revealed, action }) = reveal else {
             return slot.children(stats);
         };
@@ -112,11 +112,8 @@ pub fn changed_file_row(
 ) -> Stateful<gpui::Div> {
     let row_id = id.into();
     let row = pressable(
-        div()
-            .flex()
+        layout::inline(px(theme::SPACE_6_PX))
             .size_full()
-            .items_center()
-            .gap(px(theme::SPACE_6_PX))
             .pl(px(theme::SPACE_16_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
             .pr(px(theme::SPACE_16_PX))
             .text_size(px(theme::TYPE_ROW_SECONDARY_PX))

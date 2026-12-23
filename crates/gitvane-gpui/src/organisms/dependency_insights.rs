@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, action_click, icon_button, muted_text, press,
+    ActionHandler, IconButtonKind, IconName, action_click, action_press, icon_button, muted_text,
     secondary_button, skeleton_block, virtual_list,
 };
 use crate::copy;
@@ -27,11 +27,8 @@ use gpui_component::scroll::Scrollable;
 
 pub fn dependency_row(row: &DependencyRowView) -> Div {
     let selector = dependency_row_selector(&row.path);
-    div()
+    layout::inline(layout::NORMAL)
         .debug_selector(move || selector)
-        .flex()
-        .items_center()
-        .gap_2()
         .child(dependency_status_icon(DEPENDENCY_SURFACE_ROW, &row.path, row.status))
         .child(div().truncate().child(SharedString::from(row.path.clone())))
         .child(muted_text(SharedString::from(row.summary.clone())))
@@ -47,11 +44,8 @@ pub struct DependencyInventoryPanel<'a> {
 }
 
 fn bar(padding_y: f32) -> Div {
-    div()
-        .flex()
+    layout::inline(layout::NORMAL)
         .flex_wrap()
-        .items_center()
-        .gap_2()
         .py(px(padding_y))
         .px(px(theme::SPACE_12_PX))
         .border_b_1()
@@ -66,7 +60,7 @@ fn toolbar(search: Div, sidebar_open: bool, on_action: &ActionHandler<Dependency
             IconName::ListFilter,
             copy::DEPENDENCY_SIDEBAR_TOGGLE,
             IconButtonKind::Toggle { pressed: sidebar_open },
-            press(action_click(on_action, DependencyAction::ToggleSidebar)),
+            action_press(on_action, DependencyAction::ToggleSidebar),
         ))
         .child(layout::flexible().child(search))
 }
@@ -192,10 +186,8 @@ pub fn dependency_inventory_panel(
         .px(px(theme::SPACE_16_PX))
         .into_any_element(),
     };
-    div()
+    gpui_base::v_flex()
         .debug_selector(|| DEPENDENCIES_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .flex_1()
         .min_h_0()
         .child(toolbar)

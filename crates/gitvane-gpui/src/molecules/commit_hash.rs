@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -65,11 +66,8 @@ pub fn commit_hash(props: &CommitHash) -> Div {
         move |_: &ClickEvent, _: &mut Window, cx: &mut App| action(&sha, cx)
     };
     let glyph = if props.copied { IconName::Check } else { IconName::Copy };
-    div()
-        .flex()
+    layout::inline(px(theme::SPACE_4_PX))
         .flex_wrap()
-        .items_center()
-        .gap(px(theme::SPACE_4_PX))
         .child(
             pressable(
                 div()

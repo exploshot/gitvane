@@ -1,11 +1,10 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px};
+use gpui::{Div, SharedString, px};
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, meta_text, press_if,
-    section_title,
+    ActionHandler, BadgeTone, ButtonKind, action_press_if, badge, button, meta_text, section_title,
 };
 use crate::copy;
 use crate::element_ids::{AGENT_SETUP_CHECK_ID, AGENT_SETUP_CLOSE_ID, AGENT_SETUP_SELECTOR};
@@ -23,7 +22,7 @@ fn step_row(number: usize, step: &SetupStep, on_action: &ActionHandler<AgentSetu
             ButtonKind::Secondary,
             *id,
             *text,
-            press_if(true, action_click(on_action, AgentSetupAction::OpenSettings(*page))),
+            action_press_if(true, on_action, AgentSetupAction::OpenSettings(*page)),
         ))
     });
     layout::column(layout::NORMAL)
@@ -61,13 +60,13 @@ pub fn agent_setup_guide(
             ButtonKind::Primary,
             AGENT_SETUP_CHECK_ID,
             copy::AGENT_SETUP_CHECK_AGAIN,
-            press_if(!model.gaps.loading(), action_click(on_action, AgentSetupAction::Recheck)),
+            action_press_if(!model.gaps.loading(), on_action, AgentSetupAction::Recheck),
         ))
         .child(button(
             ButtonKind::Ghost,
             AGENT_SETUP_CLOSE_ID,
             copy::AGENT_SETUP_CLOSE,
-            press_if(true, action_click(on_action, AgentSetupAction::Close)),
+            action_press_if(true, on_action, AgentSetupAction::Close),
         ));
     let content = steps
         .fold(
@@ -80,10 +79,8 @@ pub fn agent_setup_guide(
         .child(explanations)
         .child(readiness_row(model))
         .child(controls);
-    div()
+    gpui_base::v_flex()
         .debug_selector(|| AGENT_SETUP_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .size_full()
         .p(px(theme::SPACE_16_PX))
         .child(content)

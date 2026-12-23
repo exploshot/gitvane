@@ -1,5 +1,6 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Window, px, rgb};
 
 use crate::atoms::{ClickHandler, IconButtonKind, IconName, TooltipExt, icon_button, press};
 use crate::copy;
@@ -27,12 +28,9 @@ pub fn sidebar_header(
     } else {
         (IconName::ChevronLeft, copy::SIDEBAR_COLLAPSE)
     };
-    div()
+    layout::inline(px(theme::SPACE_4_PX))
         .debug_selector(|| SIDEBAR_HEADER_SELECTOR.to_owned())
-        .flex()
         .flex_none()
-        .items_center()
-        .gap(px(theme::SPACE_4_PX))
         .h(px(theme::SIDEBAR_HEADER_HEIGHT_PX))
         .px(px(theme::CHIP_GAP_PX))
         .border_b_1()
@@ -47,10 +45,8 @@ pub fn sidebar_header(
         .when(!collapsed, |header| {
             header
                 .child(
-                    div()
+                    layout::flexible()
                         .id(SIDEBAR_NAME_ID)
-                        .flex_1()
-                        .min_w_0()
                         .truncate()
                         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -84,13 +80,10 @@ fn header_button(
 }
 
 pub fn sidebar_rail(reveal_head: Option<ClickHandler>) -> Div {
-    div()
+    layout::column(px(theme::SPACE_4_PX))
         .debug_selector(|| SIDEBAR_RAIL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .flex_none()
         .items_center()
-        .gap(px(theme::SPACE_4_PX))
         .py(px(theme::CHIP_GAP_PX))
         .child(header_button(
             SIDEBAR_RAIL_HEAD_ID,

@@ -30,7 +30,7 @@ use crate::theme;
 use gpui_base::v_flex;
 
 pub fn commit_rows_scope(rows: impl IntoElement, focus: &FocusHandle) -> Div {
-    div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().track_focus(focus).child(rows)
+    gpui_base::v_flex().relative().flex_1().min_w_0().min_h_0().track_focus(focus).child(rows)
 }
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
@@ -100,10 +100,8 @@ fn ref_menu(
         let handler: ClickHandler = Box::new(move |_, _, cx| act(&target, cx));
         ref_menu_row(entry, props.open_pending, props.menu_highlight == Some(index), handler)
     });
-    div()
+    gpui_base::v_flex()
         .debug_selector(|| GRAPH_MENU_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
         .scroll_y_fit(GRAPH_MENU_ID)
         .children(rows)

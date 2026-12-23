@@ -91,12 +91,10 @@ fn body_content(
         StackBody::Sections(sections) => {
             let main = match plan {
                 Some(plan) => stack_plan_surface(plan.view, &plan.on_action).into_any_element(),
-                None => div()
-                    .flex()
+                None => layout::row(px(theme::SPACE_12_PX))
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .gap(px(theme::SPACE_12_PX))
                     .child(stack_rail(sections, draft, &side.cards, on_action))
                     .child(centre_column(sections, &side.tree, &side.cards, on_action))
                     .children(side.card_host)
@@ -119,11 +117,8 @@ fn body_content(
 
 fn stack_form(view: StackFormView, on_action: &StackHandler) -> Div {
     let StackFormView { subject, input } = view;
-    div()
+    layout::column(layout::NORMAL)
         .debug_selector(|| STACK_FORM_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
         .child(section_title(copy::STACK_ACTION_RENAME))
         .children(subject.map(muted_text))
         .child(
@@ -151,13 +146,10 @@ pub fn stack_panel(
     side: StackSide<'_>,
     on_action: &StackHandler,
 ) -> Div {
-    div()
+    layout::column(layout::NORMAL)
         .debug_selector(|| STACK_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .flex_1()
         .min_h_0()
-        .gap_2()
         .px(px(theme::SPACE_16_PX))
         .py_2()
         .border_b_1()

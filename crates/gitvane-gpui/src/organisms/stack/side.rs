@@ -6,8 +6,7 @@ use gpui_component::scroll::Scrollable;
 use super::StackHandler;
 use super::common::{entry_section, pill, stack_button};
 use crate::atoms::{
-    BadgeTone, action_click, badge, caps_title, meta_text, muted_text, press, scroll_column,
-    text_action,
+    BadgeTone, action_press, badge, caps_title, meta_text, muted_text, scroll_column, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -55,14 +54,14 @@ fn inspector_actions(inspector: &StackInspector, on_action: &StackHandler) -> Di
                     stack_button(
                         STACK_INSPECTOR_CHECKOUT_ID,
                         copy::STACK_ACTION_CHECKOUT,
-                        press(action_click(on_action, action)),
+                        action_press(on_action, action),
                     )
                 }))
                 .children(inspector.open_pull_request.map(|action| {
                     stack_button(
                         STACK_INSPECTOR_OPEN_PR_ID,
                         copy::STACK_ACTION_OPEN_PR,
-                        press(action_click(on_action, action)),
+                        action_press(on_action, action),
                     )
                 })),
         )
@@ -70,7 +69,7 @@ fn inspector_actions(inspector: &StackInspector, on_action: &StackHandler) -> Di
             stack_button(
                 STACK_RESTACK_SUBTREE_ID,
                 copy::STACK_ACTION_RESTACK_SUBTREE,
-                press(action_click(on_action, StackAction::PreviewSubtree)),
+                action_press(on_action, StackAction::PreviewSubtree),
             )
             .w_full(),
         )
@@ -78,7 +77,7 @@ fn inspector_actions(inspector: &StackInspector, on_action: &StackHandler) -> Di
             stack_button(
                 STACK_SUBMIT_SUBTREE_ID,
                 copy::STACK_ACTION_SUBMIT_SUBTREE,
-                press(action_click(on_action, StackAction::SubmitSubtree)),
+                action_press(on_action, StackAction::SubmitSubtree),
             )
             .w_full(),
         )
@@ -89,11 +88,8 @@ fn branch_details(
     pull_request: Option<AnyElement>,
     on_action: &StackHandler,
 ) -> Div {
-    div()
+    layout::column(layout::NORMAL)
         .debug_selector(|| STACK_INSPECTOR_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
         .child(inspector_header(inspector, pull_request))
         .children(inspector.fields.iter().map(|field| {
             let id = stack_inspector_field_id(&field.label.to_lowercase().replace(' ', "-"));
@@ -109,46 +105,39 @@ fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) ->
         .min_w_0()
         .gap_1()
         .child(
-            div()
-                .flex()
+            layout::inline(layout::NORMAL)
                 .flex_wrap()
-                .items_center()
-                .gap_2()
                 .type_primary()
                 .child(div().min_w_0().child(SharedString::from(row.label.clone())))
                 .child(badge(row.count.clone(), BadgeTone::Neutral)),
         )
         .children(row.age.as_ref().map(|age| meta_text(age.clone())));
-    let actions = div().flex().flex_none().items_start().gap_2().children(row.actions.iter().map(
-        |(action, label)| {
+    let actions = layout::row(layout::NORMAL).flex_none().items_start().children(
+        row.actions.iter().map(|(action, label)| {
             text_action(
                 stack_restore_action_id(index, label),
                 *label,
-                press(action_click(on_action, *action)),
+                action_press(on_action, *action),
             )
-        },
-    ));
+        }),
+    );
     layout::column(layout::COMPACT)
         .child(
-            div()
+            layout::row(layout::NORMAL)
                 .debug_selector(move || selector.clone())
-                .flex()
                 .items_start()
                 .justify_between()
-                .gap_2()
                 .child(summary)
                 .child(actions),
         )
         .child(text_action(
             stack_restore_branches_action_id(index, copy::STACK_RESTORE_BRANCHES_SLUG),
             row.disclosure.clone(),
-            press(action_click(on_action, StackAction::ToggleRestore(index))),
+            action_press(on_action, StackAction::ToggleRestore(index)),
         ))
         .children(row.expanded.then(|| {
-            div()
+            gpui_base::v_flex()
                 .debug_selector(move || stack_restore_branches_id(index))
-                .flex()
-                .flex_col()
                 .children(row.branches.iter().map(|line| muted_text(line.clone())))
         }))
 }
@@ -174,7 +163,7 @@ fn restore_section(sections: &StackSections, on_action: &StackHandler) -> Div {
             text_action(
                 STACK_RESTORE_OVERFLOW_ID,
                 label.clone(),
-                press(action_click(on_action, StackAction::ToggleRestoreOverflow)),
+                action_press(on_action, StackAction::ToggleRestoreOverflow),
             )
         }))
 }

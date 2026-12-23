@@ -54,6 +54,21 @@ pub fn action_click<A: Clone + 'static>(
     move |_, _, cx| handler(action.clone(), cx)
 }
 
+pub fn action_press<A: Clone + 'static>(
+    handler: &ActionHandler<A>,
+    action: A,
+) -> Option<ClickHandler> {
+    press(action_click(handler, action))
+}
+
+pub fn action_press_if<A: Clone + 'static>(
+    enabled: bool,
+    handler: &ActionHandler<A>,
+    action: A,
+) -> Option<ClickHandler> {
+    press_if(enabled, action_click(handler, action))
+}
+
 pub fn control_chrome(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
     let palette = theme::palette();
     button.when(enabled, |button| {

@@ -1,5 +1,6 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div};
+use gpui::{Div, SharedString};
 
 use crate::atoms::{BadgeTone, ChipSize, meta_text, outline_badge, outline_chip, tinted_badge};
 use crate::copy;
@@ -35,10 +36,7 @@ pub fn dependency_status_pills(
     };
     let update = update
         .map(|(kind, tone, major)| update_badge(copy::dependency_update_pill(kind), tone, major));
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .child(pill)
         .children(marker.map(|(text, tone)| {
             outline_chip(SharedString::from(text.clone()), tone, ChipSize::Compact)

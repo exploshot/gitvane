@@ -3,8 +3,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconName, IconSize, TooltipExt, action_click, count_badge, icon_sized, press,
-    pressable,
+    ActionHandler, IconName, IconSize, TooltipExt, action_press, count_badge, icon_sized, pressable,
 };
 use crate::element_ids::{
     DEPENDENCIES_PART_FACET_LABEL, dependencies_chip_id, dependencies_facet_id,
@@ -38,7 +37,7 @@ pub fn dependency_facet_row(
     pressable(
         body,
         dependencies_facet_id(&row.value.slug()),
-        press(action_click(on_action, DependencyAction::ToggleFacet(row.value))),
+        action_press(on_action, DependencyAction::ToggleFacet(row.value)),
     )
 }
 
@@ -59,11 +58,8 @@ pub fn dependency_facet_chip(
     };
     let selected_fill =
         theme::tint(palette.accent, theme::DEPENDENCY_FACET_SELECTED_BACKGROUND_PERCENT).rgba();
-    let body = div()
-        .flex()
+    let body = layout::inline(px(theme::SPACE_6_PX))
         .flex_none()
-        .items_center()
-        .gap(px(theme::SPACE_6_PX))
         .h(px(theme::DEPENDENCY_FACET_CHIP_HEIGHT_PX))
         .px(px(theme::SPACE_10_PX))
         .rounded_full()
@@ -89,6 +85,6 @@ pub fn dependency_facet_chip(
     pressable(
         body,
         dependencies_chip_id(&row.value.slug()),
-        press(action_click(on_action, DependencyAction::ToggleFacet(row.value))),
+        action_press(on_action, DependencyAction::ToggleFacet(row.value)),
     )
 }

@@ -12,11 +12,8 @@ fn header(row: &PullRequestRowView) -> Div {
     let state = row.detail.state.as_ref().map(state_pill);
     layout::column(layout::NORMAL)
         .child(
-            div()
-                .flex()
+            layout::inline(layout::NORMAL)
                 .flex_wrap()
-                .items_center()
-                .gap_2()
                 .child(meta_text(copy::pr_number(row.number)))
                 .children(state.map(|pill| badge(pill.label, pill.tone)))
                 .children(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone)))

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{
     App, ClickEvent, Div, Hsla, MouseButton, MouseDownEvent, SharedString, Stateful, Window, div,
@@ -39,13 +40,7 @@ fn status_badge(selector: String, label: &'static str, tone: BadgeTone) -> Div {
 }
 
 fn status_pills(index: usize, status: TabStatus) -> Div {
-    let pills = div()
-        .flex()
-        .flex_shrink_1()
-        .min_w_0()
-        .overflow_hidden()
-        .items_center()
-        .gap(px(theme::SPACE_6_PX));
+    let pills = layout::inline(px(theme::SPACE_6_PX)).flex_shrink_1().min_w_0().overflow_hidden();
     match status {
         TabStatus::Local => pills.child(status_badge(
             tab_local_selector(index),
@@ -63,9 +58,7 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
             pills
                 .max_w(px(theme::TAB_REMOTE_STATUS_MAX_WIDTH_PX))
                 .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
+                    layout::flexible()
                         .debug_selector(move || tab_remote_host_selector(index))
                         .child(icon_badge(IconName::Server, host, BadgeTone::Info)),
                 )
@@ -117,10 +110,8 @@ pub fn workspace_tab(
     let show_pills = props.width_px >= theme::TAB_PILLS_COLLAPSE_WIDTH_PX;
     let color = if props.current { palette.text } else { palette.text_secondary };
     let member = pressable(
-        div()
+        layout::flexible()
             .flex()
-            .flex_1()
-            .min_w_0()
             .items_center()
             .when(!show_label, |member| member.justify_center())
             .gap(px(theme::SPACE_6_PX))

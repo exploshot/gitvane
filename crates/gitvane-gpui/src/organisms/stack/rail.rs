@@ -6,8 +6,8 @@ use gpui_component::scroll::Scrollable;
 use super::common::{ci_word, entry_rows, pull_request_trigger, stack_button, status_word};
 use super::{StackCards, StackHandler};
 use crate::atoms::{
-    BadgeTone, IconButtonKind, IconName, IconSize, ScrollRegion, action_click, caps_title,
-    count_badge, focus_ring, icon_button, icon_sized, meta_text, muted_text, press,
+    BadgeTone, IconButtonKind, IconName, IconSize, ScrollRegion, action_click, action_press,
+    caps_title, count_badge, focus_ring, icon_button, icon_sized, meta_text, muted_text,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,7 +25,7 @@ fn rail_buttons(sections: &StackSections, on_action: &StackHandler) -> Div {
             stack_button(
                 STACK_PLAN_ENTRY_ID,
                 copy::STACK_ACTION_PLAN,
-                press(action_click(on_action, StackAction::OpenPlan)),
+                action_press(on_action, StackAction::OpenPlan),
             )
             .flex_1(),
         )
@@ -33,7 +33,7 @@ fn rail_buttons(sections: &StackSections, on_action: &StackHandler) -> Div {
             stack_button(
                 STACK_IMPORT_ID,
                 copy::STACK_ACTION_IMPORT,
-                press(action_click(on_action, StackAction::OpenImport)),
+                action_press(on_action, StackAction::OpenImport),
             )
             .flex_1()
         }))
@@ -109,11 +109,8 @@ pub fn stack_rail(
     cards: &StackCards<'_>,
     on_action: &StackHandler,
 ) -> Div {
-    div()
+    layout::column(layout::NORMAL)
         .debug_selector(|| STACK_RAIL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
         .flex_none()
         .w(px(theme::PANE_NAV_DEFAULT_PX))
         .h_full()
@@ -131,7 +128,7 @@ pub fn stack_rail(
                     IconName::RefreshCw,
                     copy::STACK_REFRESH,
                     IconButtonKind::Compact,
-                    press(action_click(on_action, StackAction::Refresh)),
+                    action_press(on_action, StackAction::Refresh),
                 )),
         )
         .children(entry_rows(

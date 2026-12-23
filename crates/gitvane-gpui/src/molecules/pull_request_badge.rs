@@ -1,5 +1,6 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, FocusHandle, Stateful, div, px, rgb};
+use gpui::{Div, FocusHandle, Stateful, px, rgb};
 
 use crate::atoms::{HoverHandler, focus_ring, meta_text, pull_request_state_icon};
 use crate::copy;
@@ -15,11 +16,8 @@ pub struct PullRequestBadgeHandlers {
 }
 
 pub fn pull_request_badge(row: &PullRequestRowView) -> Div {
-    div()
-        .flex()
+    layout::inline(px(theme::SPACE_4_PX))
         .flex_none()
-        .items_center()
-        .gap(px(theme::SPACE_4_PX))
         .children(
             row.detail.state.as_ref().map(|state| pull_request_state_icon(state, row.detail.draft)),
         )

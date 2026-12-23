@@ -11,11 +11,9 @@ pub struct LogLine {
 }
 
 fn log_surface(id: impl Into<ElementId>, selector: &'static str) -> Stateful<Div> {
-    div()
+    gpui_base::v_flex()
         .id(id)
         .debug_selector(move || selector.to_owned())
-        .flex()
-        .flex_col()
         .radius_md()
         .bg(rgb(theme::palette().surface))
         .font_family(theme::MONO_FONT_FAMILY)

@@ -57,7 +57,7 @@ impl FenceBoundaries {
         let mut boundaries = Vec::new();
         let mut offset = 0;
         for line in text.split_inclusive('\n') {
-            if is_fence(line.strip_suffix('\n').unwrap_or(line)) {
+            if is_fence(line.trim_end_matches('\n')) {
                 boundaries.push(offset);
             }
             offset += line.len();

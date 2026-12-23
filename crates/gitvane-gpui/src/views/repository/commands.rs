@@ -1,5 +1,7 @@
+use crate::model::{FetchHistory, times::epoch_seconds};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
@@ -22,6 +24,49 @@ use crate::runtime::RepositoryRuntime;
 const PULL_SCHEDULER_JOB: &str = "repository-pull";
 
 impl RepositoryView {
+    pub fn automatic_fetch_remotes(&self) -> Vec<(PathBuf, String)> {
+        match &self.state {
+            RepositoryState::Ready(data) if !crate::runtime::is_remote_path(&self.path) => {
+                data.remotes.iter().map(|remote| (self.path.clone(), remote.name.clone())).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn start_automatic_fetch(&mut self, remote: String, prune: bool, cx: &mut Context<Self>) {
+        let key = (self.path.clone(), remote.clone());
+        let state = cx.default_global::<FetchHistory>().0.entry(key.clone()).or_default();
+        state.last_start = Some(epoch_seconds(SystemTime::now()));
+        state.running = true;
+        let fetching = self.runtime.automatic_fetch(self.path.clone(), remote, prune);
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result = fetching.await;
+            if let Ok(true) = cx.update(|cx| {
+                cx.default_global::<FetchHistory>()
+                    .0
+                    .entry(key.clone())
+                    .or_default()
+                    .finish(epoch_seconds(SystemTime::now()), result.as_ref().map(|_| ()))
+            }) {
+                crate::messages::deliver_from_task(
+                    &messages,
+                    copy::automatic_fetch_paused(&key.0, &key.1),
+                    result.as_ref().err().map(ToString::to_string),
+                    cx,
+                );
+            }
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if result.is_ok() {
+                        view.reload(cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
     pub(super) fn load_command_options(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.command_options(self.path.clone());
         self.spawn_single_flight(
@@ -291,6 +336,18 @@ impl RepositoryView {
         if outcome.as_ref().err().is_some_and(is_outcome_unknown) {
             self.warn(copy::TRANSPORT_OUTCOME_UNKNOWN, None, cx);
             return true;
+        }
+        if plan.kind == CommandKind::Fetch
+            && let Some(remote) = plan.remote()
+        {
+            cx.default_global::<crate::model::FetchHistory>()
+                .0
+                .entry((self.path.clone(), remote.to_owned()))
+                .or_default()
+                .finish(
+                    crate::model::times::epoch_seconds(std::time::SystemTime::now()),
+                    outcome.as_ref().map(|_| ()),
+                );
         }
         match outcome.and_then(|result| plan.report(result)) {
             Ok(report) => {

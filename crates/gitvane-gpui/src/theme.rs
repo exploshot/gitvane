@@ -1112,6 +1112,7 @@ pub const BLAME_HEAT_STEPS: [(i64, f32); 4] = [(1, 0.75), (3, 0.5), (10, 0.3), (
 pub const TOGGLE_WIDTH_PX: f32 = 36.0;
 pub const TOGGLE_HEIGHT_PX: f32 = 20.0;
 pub const TOGGLE_KNOB_PX: f32 = 16.0;
+pub const FETCH_AGE_WIDTH_PX: f32 = 240.0;
 pub const SETTINGS_CONTROL_WIDTH_PX: f32 = 320.0;
 pub const SETTINGS_ROW_DETAIL_GROW: f32 = 1.0;
 pub const SETTINGS_ROW_DETAIL_BASIS_PX: f32 = 220.0;

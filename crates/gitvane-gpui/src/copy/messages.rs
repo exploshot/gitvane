@@ -48,6 +48,13 @@ pub const REPEAT_SUFFIX: &str = "×";
 pub const TOAST_UNAVAILABLE: &str = "The notification is no longer available.";
 pub const COPY_UNAVAILABLE: &str = "The message is no longer available to copy.";
 
+pub fn automatic_fetch_paused(path: &std::path::Path, remote: &str) -> String {
+    format!(
+        "Automatic fetch paused for {} / {remote}. Fetch manually to sign in or verify the host, then automatic fetching will resume.",
+        path.display()
+    )
+}
+
 pub fn repository_source(source: &str, label: &str) -> String {
     format!("{source} · {label}")
 }

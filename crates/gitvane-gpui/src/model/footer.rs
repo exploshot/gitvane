@@ -1,4 +1,6 @@
 use crate::model::HeadChip;
+use std::{collections::BTreeMap, path::PathBuf};
+use workspace_runtime::automatic_fetch::RemoteFetchState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FooterHead {
@@ -12,6 +14,8 @@ pub struct FooterBranch {
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
     pub changes: usize,
+    pub fetched_at: Option<i64>,
+    pub fetch_failed: bool,
 }
 
 impl FooterBranch {
@@ -26,6 +30,8 @@ impl FooterBranch {
             ahead: tracking.map(|(ahead, _)| ahead),
             behind: tracking.map(|(_, behind)| behind),
             changes,
+            fetched_at: None,
+            fetch_failed: false,
         }
     }
 
@@ -33,3 +39,7 @@ impl FooterBranch {
         self.ahead.is_some_and(|count| count > 0) || self.behind.is_some_and(|count| count > 0)
     }
 }
+
+#[derive(Default)]
+pub struct FetchHistory(pub BTreeMap<(PathBuf, String), RemoteFetchState>);
+impl gpui::Global for FetchHistory {}

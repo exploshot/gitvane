@@ -199,8 +199,13 @@ where
         _ => None,
     };
     let common = admission.common().to_path_buf();
+    let kind = if credentials.unattended() {
+        GitOperationKind::AutomaticFetch
+    } else {
+        GitOperationKind::BackgroundTransportMutation
+    };
     scheduler
-        .run(GitOperationKind::BackgroundTransportMutation, Some(common), job, move |context| {
+        .run(kind, Some(common), job, move |context| {
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
             external_checkpoint(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
@@ -208,8 +213,13 @@ where
                 .canonical()
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+            let unattended = credentials.unattended();
             let publication = LazyPublication::new(gate.as_ref(), publication_admission)
                 .for_transport(&operation);
+            if unattended {
+                *publication.held.borrow_mut() =
+                    Some(gate.try_acquire(Arc::clone(&admission))?.enter_publication()?);
+            }
             let checkpoint = |phase| {
                 scope.validate_repository_admission(&admission)?;
                 context.checkpoint()?;

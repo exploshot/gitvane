@@ -369,6 +369,35 @@ pub fn setting_row(
         )
         .into_any_element()
     });
+    if matches!(id, SettingId::AutomaticFetchScope | SettingId::AutomaticFetchInterval)
+        && let SettingDisplay::Choice { options, current } = &row.display
+    {
+        let open = state.editing.is_some();
+        let (begin, close, edit) =
+            (Rc::clone(&handlers.begin), Rc::clone(&handlers.commit), Rc::clone(&handlers.edit));
+        let choose: ActionHandler<Option<SettingChoice>> = Rc::new(move |choice, cx| {
+            if let Some(choice) = choice {
+                close((), cx);
+                edit(
+                    SettingEdit { key, change: SettingChange::Set(SettingValue::Choice(choice)) },
+                    cx,
+                );
+            } else if open {
+                close((), cx);
+            } else {
+                begin(key, cx);
+            }
+        });
+        return crate::molecules::select_row(
+            key,
+            text.label,
+            copy::choice_label(*current),
+            crate::molecules::SelectState { open, enabled: true },
+            |_| None,
+            options.iter().map(|option| (copy::choice_label(*option), Some(*option))).collect(),
+            &choose,
+        );
+    }
     setting_row_frame(
         setting_row_selector(key),
         SettingRowMeta {

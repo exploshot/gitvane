@@ -40,7 +40,7 @@ mod ssh_identity;
 mod ssh_session;
 
 pub(crate) use remote_urls::is_ssh;
-pub use ssh_identity::ssh_login_user;
+pub use ssh_identity::{interactive_agent_socket, ssh_login_user};
 pub(crate) use ssh_session::SshContext;
 use ssh_session::SshSession;
 
@@ -108,6 +108,8 @@ const INVALID_PUSH_DESTINATION_REF: &str =
     "push destination is not a well-formed full git reference";
 const MAX_PUSH_DESTINATION_REF_LENGTH: usize = 1024;
 const REFSPEC_REQUIRED: &str = "fetch requires at least one explicit refspec";
+const FETCH_HEAD_FILE: &str = "FETCH_HEAD";
+const OP_FETCH_HEAD_MODIFIED: &str = "fetch_head_modified";
 const FETCH_CHECKED_OUT_BRANCH_REFUSED: &str =
     "fetch refspec would overwrite the checked-out branch";
 const REFSPEC_DESTINATION_SEPARATOR: char = ':';
@@ -1061,6 +1063,24 @@ fn open_repository_identity(repo_path: &str) -> Result<Repository, Error> {
     Ok(repository)
 }
 
+pub fn fetch_head_modified(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<Option<i64>, Error> {
+    use std::os::unix::fs::MetadataExt;
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let fetch_head = repo.path().join(FETCH_HEAD_FILE);
+    match std::fs::metadata(&fetch_head) {
+        Ok(metadata) => Ok(Some(metadata.mtime())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Error::Repo {
+            operation: OP_FETCH_HEAD_MODIFIED,
+            path: Some(fetch_head),
+            detail: error.to_string(),
+        }),
+    }
+}
+
 pub fn fetch_remote(
     repo_path: &str,
     request: &FetchRequest,
@@ -1105,6 +1125,9 @@ fn fetch_remote_inner(
     let repo = crate::caller_config::open(repo_path, environment)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
     let refspecs = validated_fetch_refspecs(&request.refspecs)?;
+    if source.unattended() && !fetch_preserves_local_branches(&refspecs)? {
+        return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));
+    }
     refuse_checked_out_fetch_destination(&repo, &refspecs)?;
     if cancelled() {
         return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));

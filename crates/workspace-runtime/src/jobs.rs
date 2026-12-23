@@ -48,6 +48,7 @@ pub enum GitOperationKind {
     Mutation,
     TransportMutation,
     BackgroundTransportMutation,
+    AutomaticFetch,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -63,13 +64,14 @@ impl GitOperationKind {
             Self::BackgroundRead
             | Self::IndexBuild
             | Self::CodeIndexBuild
-            | Self::BackgroundTransportMutation => JobLane::Background,
+            | Self::BackgroundTransportMutation
+            | Self::AutomaticFetch => JobLane::Background,
             _ => JobLane::Interactive,
         }
     }
 
     fn is_mutation(self) -> bool {
-        matches!(self, Self::Mutation | Self::TransportMutation | Self::BackgroundTransportMutation)
+        self == Self::Mutation || self.is_transport()
     }
 
     fn excludes_refresh(self) -> bool {
@@ -81,7 +83,10 @@ impl GitOperationKind {
     }
 
     fn is_transport(self) -> bool {
-        matches!(self, Self::TransportMutation | Self::BackgroundTransportMutation)
+        matches!(
+            self,
+            Self::TransportMutation | Self::BackgroundTransportMutation | Self::AutomaticFetch
+        )
     }
 }
 
@@ -1029,7 +1034,10 @@ impl GitScheduler {
             started: false,
         };
         let class_slots = match (lane, kind) {
-            (_, GitOperationKind::BackgroundTransportMutation) => &self.inner.background_transport,
+            (
+                _,
+                GitOperationKind::BackgroundTransportMutation | GitOperationKind::AutomaticFetch,
+            ) => &self.inner.background_transport,
             (_, GitOperationKind::Mutation | GitOperationKind::TransportMutation) => {
                 &self.inner.mutations
             }
@@ -1483,7 +1491,7 @@ impl GitScheduler {
             }
             _ => None,
         };
-        let mutation_slot = if kind.is_mutation() {
+        let mutation_slot = if kind.is_mutation() && kind != GitOperationKind::AutomaticFetch {
             match repository.as_ref() {
                 None => Some(Arc::clone(&self.inner.legacy_mutation)),
                 Some(path) => {

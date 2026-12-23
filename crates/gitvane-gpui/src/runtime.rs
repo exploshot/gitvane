@@ -2842,13 +2842,19 @@ impl RepositoryRuntime {
                 clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
                 branches
             };
-            let (branches, remotes, stashes, progress) = tokio::join!(
+            let (branches, remotes, fetch_head_modified, stashes, progress) = tokio::join!(
                 branches,
                 read_retried(
                     &session,
                     &path,
                     ReadOperation::Remotes {},
                     ReadResult::into_list_remotes
+                ),
+                read_retried(
+                    &session,
+                    &path,
+                    ReadOperation::FetchHeadModified {},
+                    ReadResult::into_fetch_head_modified
                 ),
                 read_retried(
                     &session,
@@ -2866,6 +2872,7 @@ impl RepositoryRuntime {
             clock.emit(REPOSITORY_SECONDARY_READS_EVENT);
             let branches = branches?;
             let remotes = remotes?;
+            let fetch_head_modified = fetch_head_modified?;
             let stashes = stashes?;
             let progress = progress?;
             let uncounted = RepositoryData::uncounted_branches(&branches);
@@ -2873,6 +2880,7 @@ impl RepositoryRuntime {
                 branches,
                 tags: Listing::Pending,
                 remotes,
+                fetch_head_modified,
                 stashes: stashes.entries,
                 worktrees: Listing::Pending,
                 submodules: Listing::Pending,
@@ -3404,6 +3412,36 @@ impl RepositoryRuntime {
 
     pub fn provider_accounts(&self) -> RuntimeFuture<ProviderAccounts> {
         self.on_session(move |session| async move { session.provider_accounts().await })
+    }
+
+    pub fn automatic_fetch(
+        &self,
+        path: PathBuf,
+        remote: String,
+        prune: bool,
+    ) -> RuntimeFuture<shared_types::FetchOutcome> {
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let operation = with_configured_refspecs(
+                &session,
+                &path,
+                TransportOperation::Fetch {
+                    request: workspace_runtime::automatic_fetch::fetch_request(remote, prune),
+                },
+            )
+            .await?;
+            session
+                .transport(
+                    path,
+                    operation,
+                    Arc::new(providers::git_config_credentials::UnattendedFetchCredentials),
+                    Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
+                    None,
+                )
+                .await
+                .result?
+                .into_fetch_remote()
+        })
     }
 
     pub fn transport(

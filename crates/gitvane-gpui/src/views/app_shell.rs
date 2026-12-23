@@ -1511,7 +1511,7 @@ impl AppShell {
             .tabs
             .active()
             .and_then(OpenRepository::view)
-            .and_then(|view| view.read(cx).footer_branch());
+            .and_then(|view| view.read(cx).footer_branch(cx));
         self.footer.update(cx, |footer, cx| {
             footer.set_branch(branch, cx);
             footer.set_review_label(label, cx);
@@ -1740,6 +1740,50 @@ impl AppShell {
         }
     }
 
+    fn automatic_fetch_tick(&mut self, cx: &mut Context<Self>) {
+        let Some(settings) = self.stored_settings(cx) else {
+            return;
+        };
+        let live: Vec<_> = self
+            .open_repository_views()
+            .iter()
+            .flat_map(|view| view.read(cx).automatic_fetch_remotes())
+            .collect();
+        let open_tabs: Vec<_> =
+            self.repository_tabs().map(|(_, path)| path.to_path_buf()).collect();
+        let active = (self.navigation.underlying() == ShellPage::Workspace)
+            .then(|| self.tabs.active().and_then(OpenRepository::path))
+            .flatten();
+        let history = cx.default_global::<crate::model::FetchHistory>();
+        history.0.retain(|key, state| state.running || state.blocked || live.contains(key));
+        for key in live {
+            history.0.entry(key).or_default();
+        }
+        let remotes: Vec<_> = history
+            .0
+            .iter()
+            .map(|((path, remote), state)| (path.clone(), remote.clone(), state.clone()))
+            .collect();
+        let now = crate::model::times::epoch_seconds(std::time::SystemTime::now());
+        if let Some(index) = workspace_runtime::automatic_fetch::next_fetch(
+            now,
+            &settings.automatic_fetch,
+            &remotes,
+            active,
+            &open_tabs,
+        ) {
+            let (path, remote, _) = &remotes[index];
+            if let Some(view) =
+                self.tabs.entry_for_path(path).and_then(OpenRepository::view).cloned()
+            {
+                view.update(cx, |view, cx| {
+                    view.start_automatic_fetch(remote.clone(), settings.automatic_fetch.prune, cx)
+                });
+            }
+        }
+        cx.notify();
+    }
+
     fn observe_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.window_observers.is_some() {
             return;
@@ -1767,6 +1811,7 @@ impl AppShell {
                     return;
                 };
                 shell.update(cx, |shell, cx| {
+                    shell.automatic_fetch_tick(cx);
                     if let Some(view) = shell.shown_repository_view().cloned() {
                         view.update(cx, |view, cx| view.sync_pull_requests_quietly(cx));
                     }

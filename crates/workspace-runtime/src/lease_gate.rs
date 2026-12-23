@@ -36,10 +36,11 @@ pub struct LeaseMutationAdmission {
     scope: Arc<RepositoryScope>,
     leases: Arc<LeaseService>,
     handoff: Option<Arc<RepositoryLeaseHandoff>>,
+    try_only: bool,
 }
 impl LeaseMutationAdmission {
     pub fn new(scope: Arc<RepositoryScope>, leases: Arc<LeaseService>) -> Self {
-        Self { scope, leases, handoff: None }
+        Self { scope, leases, handoff: None, try_only: false }
     }
     pub fn with_handoff(mut self, handoff: Arc<RepositoryLeaseHandoff>) -> Self {
         self.handoff = Some(handoff);
@@ -245,6 +246,23 @@ impl MutationGuard for Guard {
     }
 }
 impl MutationAdmission for LeaseMutationAdmission {
+    fn try_acquire(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        Self {
+            scope: Arc::clone(&self.scope),
+            leases: Arc::clone(&self.leases),
+            handoff: None,
+            try_only: true,
+        }
+        .acquire_repository(
+            admission,
+            RepositoryReservation::Exclusive,
+            MutationLeaseScope::Repository,
+        )
+    }
+
     fn acquire_for_operation(
         &self,
         admission: Arc<RepositoryAdmission>,
@@ -469,8 +487,6 @@ pub fn missing_worktree_identity(path: &Path) -> Result<PathBuf, Error> {
 }
 
 impl LeaseMutationAdmission {
-    // ref-only branches are busy under a foreign lease;
-    // branches with their own worktree proceed
     fn acquire_ref_only_cleanup(
         &self,
         admission: Arc<RepositoryAdmission>,
@@ -653,6 +669,7 @@ impl LeaseMutationAdmission {
             Some(handoff) => {
                 Some((handoff.descriptor(), handoff.fence(), handoff.common().to_path_buf()))
             }
+            None if self.try_only => None,
             None => handoff_environment()?,
         };
         let backend = match (lease_scope, &inherited) {
@@ -689,7 +706,8 @@ impl LeaseMutationAdmission {
                     match attempt {
                         Ok(permit) => break permit,
                         Err(error)
-                            if retry_runtime_lease(&error)
+                            if !self.try_only
+                                && retry_runtime_lease(&error)
                                 && started.elapsed() < MUTATION_LEASE_WAIT =>
                         {
                             std::thread::sleep(MUTATION_LEASE_RETRY);
@@ -708,7 +726,6 @@ impl LeaseMutationAdmission {
         }))
     }
 }
-// A lease on a sibling worktree is repository-level busy
 fn sibling_occupant_as_repository_busy(error: Error, own: Option<&Path>) -> Error {
     match error {
         Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id }

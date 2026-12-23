@@ -70,6 +70,7 @@ fn data() -> RepositoryData {
         ],
         tags: Listing::Listed(vec!["v1".to_owned()]),
         remotes: Vec::new(),
+        fetch_head_modified: None,
         stashes: vec![stash()],
         worktrees: Listing::Listed(Vec::new()),
         submodules: Listing::Listed(SubmoduleListing {

@@ -41,6 +41,10 @@ const TRANSPORT_PROGRAM_MISSING: &str = "SSH transport program was not found";
 const SSH_OUTPUT_LIMIT: &str = "SSH command output exceeded the limit";
 const SSH_COMMAND_TIMEOUT: &str = "SSH transport command timed out";
 const SSH_IDENTITY_KEY: &str = "identityfile ";
+const SSH_IDENTITY_AGENT_KEY: &str = "identityagent ";
+const IDENTITY_AGENT_NONE: &str = "none";
+const IDENTITY_AGENT_ENV_MARKER: &str = "SSH_AUTH_SOCK";
+const INTERACTIVE_AGENT_MARKERS: [&str; 3] = ["1password", "secretive", "gpg-agent"];
 const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 const SSH_HOSTNAME_KEY: &str = "hostname ";
 const SSH_USER_KEY: &str = "user ";
@@ -133,9 +137,29 @@ pub fn ssh_login_user(request: &CredentialRequest) -> Result<String, Error> {
 
 struct SshConfig {
     identities: Vec<String>,
+    identity_agent: Option<String>,
     hostname: String,
     user: String,
     port: String,
+}
+
+pub fn interactive_agent_socket(url: &str) -> Result<Option<String>, Error> {
+    let identity = RemoteIdentity::parse(url)?;
+    let (user, port) = ssh_url_options(url);
+    let config = ssh_config(identity.host(), user, port, None)?;
+    let socket = match config.identity_agent.as_deref() {
+        Some(IDENTITY_AGENT_NONE) => return Ok(None),
+        Some(IDENTITY_AGENT_ENV_MARKER) | None => {
+            std::env::var_os(SSH_AGENT_VARIABLE).and_then(|path| path.into_string().ok())
+        }
+        Some(path) => Some(path.to_owned()),
+    };
+    Ok(socket.filter(|path| known_interactive_agent(path)))
+}
+
+fn known_interactive_agent(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    INTERACTIVE_AGENT_MARKERS.iter().any(|marker| lower.contains(marker))
 }
 
 fn ssh_config(
@@ -170,8 +194,11 @@ fn ssh_config(
             .map(str::to_owned)
             .ok_or(Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE })
     };
+    let identity_agent =
+        text.lines().find_map(|line| line.strip_prefix(SSH_IDENTITY_AGENT_KEY)).map(str::to_owned);
     Ok(SshConfig {
         identities,
+        identity_agent,
         hostname: value(SSH_HOSTNAME_KEY)?,
         user: value(SSH_USER_KEY)?,
         port: value(SSH_PORT_KEY)?,

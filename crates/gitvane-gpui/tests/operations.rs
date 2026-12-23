@@ -48,6 +48,7 @@ fn data() -> RepositoryData {
         branches: vec![branch("main", true, HEAD_OID), branch("feature", false, FEATURE_OID)],
         tags: Listing::Listed(Vec::new()),
         remotes: Vec::new(),
+        fetch_head_modified: None,
         stashes: Vec::new(),
         worktrees: Listing::Listed(Vec::new()),
         submodules: Listing::Listed(SubmoduleListing {

@@ -2,6 +2,7 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
+use crate::atoms::TooltipExt;
 use crate::copy;
 use crate::element_ids::FOOTER_SYNC_SELECTOR;
 use crate::model::FooterBranch;
@@ -23,11 +24,28 @@ pub fn ahead_behind(branch: &FooterBranch) -> Div {
         .debug_selector(|| FOOTER_SYNC_SELECTOR.to_owned())
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::TYPE_CAPTION_PX));
-    if !branch.diverged() {
-        return base.child(working_tree(branch.changes));
-    }
-    base.children(
-        branch.ahead.map(|count| counter(copy::AHEAD_PREFIX, count, theme::palette().success)),
+    let counts = if !branch.diverged() {
+        base.child(working_tree(branch.changes))
+    } else {
+        base.children(
+            branch.ahead.map(|count| counter(copy::AHEAD_PREFIX, count, theme::palette().success)),
+        )
+        .children(
+            branch.behind.map(|count| counter(copy::BEHIND_PREFIX, count, theme::palette().blue)),
+        )
+    };
+    counts.child(
+        div()
+            .id(crate::element_ids::FOOTER_FETCH_AGE_ID)
+            .w(px(theme::FETCH_AGE_WIDTH_PX))
+            .flex_none()
+            .truncate()
+            .text_color(rgb(if branch.fetch_failed {
+                theme::palette().warning
+            } else {
+                theme::palette().text_muted
+            }))
+            .child(copy::fetch_age(branch.fetched_at))
+            .hint(crate::model::times::fetch_time_label(branch.fetched_at)),
     )
-    .children(branch.behind.map(|count| counter(copy::BEHIND_PREFIX, count, theme::palette().blue)))
 }

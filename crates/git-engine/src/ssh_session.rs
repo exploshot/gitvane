@@ -28,6 +28,9 @@ use terminal_resume::{
 };
 
 const SSH: &str = "ssh";
+const UNATTENDED_ENVIRONMENT: [(&str, &str); 3] =
+    [("GIT_ASKPASS", ""), ("SSH_ASKPASS", ""), ("SSH_ASKPASS_REQUIRE", "never")];
+const UNATTENDED_SSH_OPTIONS: &str = " -o BatchMode=yes -o StrictHostKeyChecking=yes -o PKCS11Provider=none -o SecurityKeyProvider=none";
 const SSH_BATCH_COMMAND: &str = "ssh -o BatchMode=yes";
 const GIT_SSH_COMMAND: &str = "GIT_SSH_COMMAND";
 const GIT_SSH: &str = "GIT_SSH";
@@ -115,7 +118,7 @@ impl<'a> SshSession<'a> {
         context: SshContext<'_, 'a>,
     ) -> Result<Self, Error> {
         let policy = authorize(source, url, intent)?;
-        let interactive = source.interactive_credentials();
+        let interactive = source.interactive_credentials() && !source.unattended();
         let config = match context.repo {
             Some(repo) => repo.config(),
             None if matches!(policy, SshTransport::Agent { .. })
@@ -126,7 +129,7 @@ impl<'a> SshSession<'a> {
             None => Config::open_default(),
         }
         .map_err(|error| crate::repository::git_err(SSH, error))?;
-        let command = ssh_command(&policy, &config)?;
+        let command = ssh_command(&policy, &config, source.unattended())?;
         if let (SshTransport::UserConfig, Some(repo)) = (&policy, context.repo) {
             prepare(repo, &config, url)?;
         }
@@ -140,7 +143,7 @@ impl<'a> SshSession<'a> {
             command: c_string(command.line.into_vec())?,
             command_is_shell: command.shell,
             cwd,
-            env: environment(&policy, context.environment, interactive)?,
+            env: environment(&policy, context.environment, interactive, source.unattended())?,
             interactive,
             upload_pack: server_command(&config, context.remote_name, UPLOAD_PACK_CONFIG_SUFFIX)?,
             receive_pack: server_command(&config, context.remote_name, RECEIVE_PACK_CONFIG_SUFFIX)?,
@@ -299,20 +302,28 @@ fn authorize(
     source.ssh_transport(&request)
 }
 
-fn ssh_command(policy: &SshTransport, config: &Config) -> Result<SshCommand, Error> {
-    if let SshTransport::Agent { .. } = policy {
-        return Ok(SshCommand { line: SSH_BATCH_COMMAND.into(), shell: true });
+fn ssh_command(
+    policy: &SshTransport,
+    config: &Config,
+    unattended: bool,
+) -> Result<SshCommand, Error> {
+    let command = if let SshTransport::Agent { .. } = policy {
+        SshCommand { line: SSH_BATCH_COMMAND.into(), shell: true }
+    } else if let Some(line) = std::env::var_os(GIT_SSH_COMMAND) {
+        SshCommand { line, shell: true }
+    } else if let Some(line) = optional_config(config.get_string(CORE_SSH_COMMAND), SSH)? {
+        SshCommand { line: line.into(), shell: true }
+    } else if let Some(line) = std::env::var_os(GIT_SSH) {
+        SshCommand { line, shell: false }
+    } else {
+        SshCommand { line: SSH.into(), shell: false }
+    };
+    if !unattended {
+        return Ok(command);
     }
-    if let Some(line) = std::env::var_os(GIT_SSH_COMMAND) {
-        return Ok(SshCommand { line, shell: true });
-    }
-    if let Some(line) = optional_config(config.get_string(CORE_SSH_COMMAND), SSH)? {
-        return Ok(SshCommand { line: line.into(), shell: true });
-    }
-    if let Some(line) = std::env::var_os(GIT_SSH) {
-        return Ok(SshCommand { line, shell: false });
-    }
-    Ok(SshCommand { line: SSH.into(), shell: false })
+    let mut line = command.line;
+    line.push(UNATTENDED_SSH_OPTIONS);
+    Ok(SshCommand { line, shell: true })
 }
 
 fn server_command(
@@ -333,12 +344,16 @@ fn environment(
     policy: &SshTransport,
     environment: GitEnvironmentPolicy,
     interactive: bool,
+    unattended: bool,
 ) -> Result<Vec<CString>, Error> {
     let mut removed: Vec<&str> = REPOSITORY_ENVIRONMENT.to_vec();
     removed.extend(inherited_config_variables(environment));
     let mut added: Vec<(&str, OsString)> = Vec::new();
     if !interactive {
         added.push((GIT_TERMINAL_PROMPT, PROMPT_DISABLED.into()));
+    }
+    if unattended {
+        added.extend(UNATTENDED_ENVIRONMENT.map(|(key, value)| (key, value.into())));
     }
     if let SshTransport::Agent { socket } = policy {
         removed.push(GIT_SSH);

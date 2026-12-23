@@ -266,6 +266,7 @@ pub struct RepositoryData {
     pub branches: Vec<BranchRef>,
     pub tags: Listing<Vec<String>>,
     pub remotes: Vec<RemoteEntry>,
+    pub fetch_head_modified: Option<i64>,
     pub stashes: Vec<StashEntry>,
     pub worktrees: Listing<Vec<Worktree>>,
     pub submodules: Listing<SubmoduleListing>,

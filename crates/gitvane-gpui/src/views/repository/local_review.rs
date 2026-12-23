@@ -36,12 +36,25 @@ impl RepositoryView {
         }
     }
 
-    pub fn footer_branch(&self) -> Option<FooterBranch> {
+    pub fn footer_branch(&self, cx: &App) -> Option<FooterBranch> {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
         let changes = self.working.change_count()?;
-        Some(FooterBranch::from_head(HeadChip::of(data, Some(changes)), changes))
+        let mut branch = FooterBranch::from_head(HeadChip::of(data, Some(changes)), changes);
+        branch.fetched_at = data.fetch_head_modified;
+        let upstream = data.head_branch().and_then(|head| head.upstream.as_deref());
+        branch.fetch_failed = upstream
+            .zip(cx.try_global::<crate::model::FetchHistory>())
+            .and_then(|(upstream, history)| {
+                data.remotes
+                    .iter()
+                    .filter(|remote| upstream.starts_with(&format!("{}/", remote.name)))
+                    .max_by_key(|remote| remote.name.len())
+                    .and_then(|remote| history.0.get(&(self.path.clone(), remote.name.clone())))
+            })
+            .is_some_and(|state| state.failures > 0);
+        Some(branch)
     }
 
     pub fn review_label(&self) -> Option<SharedString> {

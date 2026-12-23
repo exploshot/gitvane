@@ -91,6 +91,7 @@ fn data() -> RepositoryData {
             RemoteEntry { name: "origin".to_owned(), sanitized_url: "u".to_owned() },
             RemoteEntry { name: "backup".to_owned(), sanitized_url: "b".to_owned() },
         ],
+        fetch_head_modified: None,
         stashes: vec![stash(0, "wip login"), stash(1, "experiment")],
         worktrees: Listing::Listed(vec![
             worktree("/work/repo", Some("main")),

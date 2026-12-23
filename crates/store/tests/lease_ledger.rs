@@ -1,14 +1,35 @@
+use crate::engine_format;
 use shared_errors::Error;
 use std::{
     path::PathBuf,
     sync::{Arc, Barrier},
     thread,
 };
+use store::engine::{ENGINE_FORMAT, stored_engine_format};
 use store::lease_ledger::{
-    LeaseLedger, LeaseLedgerStore, LedgerLease, LedgerLeaseState, LedgerProcess,
+    LEASE_LEDGER_FILE_NAME, LeaseLedger, LeaseLedgerStore, LedgerLease, LedgerLeaseState,
+    LedgerProcess,
 };
 
 const HANDLES: usize = 6;
+const NEXT_FORMAT: u32 = ENGINE_FORMAT + 1;
+
+#[test]
+fn newer_ledger_format_requires_updating_gitvane_without_changing_the_file() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join(LEASE_LEDGER_FILE_NAME);
+    engine_format::set_format(&path, NEXT_FORMAT);
+    let before = std::fs::read(&path).expect("read ledger");
+    let error = LeaseLedgerStore::open(directory.path()).err().expect("newer ledger refused");
+    assert!(matches!(
+        error,
+        Error::Migration { version_found: NEXT_FORMAT, version_expected: ENGINE_FORMAT }
+    ));
+    let message = error.to_string();
+    assert!(message.contains("a newer GitVane or gv wrote this data, update this one"));
+    assert_eq!(std::fs::read(&path).expect("read ledger"), before);
+    assert_eq!(stored_engine_format(&path).expect("stored format"), Some(NEXT_FORMAT));
+}
 
 fn ledger(fence: u64) -> LeaseLedger {
     LeaseLedger {

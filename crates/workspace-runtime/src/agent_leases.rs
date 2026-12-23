@@ -1,3 +1,4 @@
+use crate::lease_gate::ledger_storage_failure;
 use crate::repository_scope::RepositoryAdmission;
 use agents::{LeaseError, LeaseId, LeaseService, LeaseSnapshot, LeaseStatus};
 use shared_errors::Error;
@@ -137,6 +138,7 @@ fn map_lease_error(error: LeaseError) -> Error {
             Error::Ipc { detail: AGENT_LEASE_STATE_UNAVAILABLE.to_string() }
         }
         LeaseError::LedgerBusy => Error::RepositoryScopeBusy,
+        LeaseError::Storage { detail } => ledger_storage_failure(detail),
         LeaseError::InvalidClock => {
             Error::Validation { reason: AGENT_LEASE_CLOCK_INVALID.to_string() }
         }

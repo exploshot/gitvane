@@ -21,7 +21,7 @@ use crate::multiplan_patch::{
 use crate::multiplan_questions::text_valid;
 use crate::multiplan_selectors::attach;
 
-const REPOSITORY_NOT_REGISTERED: &str = "selected repository is not registered";
+const REPOSITORY_NOT_REGISTERED: &str = "is not registered; open it in GitVane first";
 const GROUP_SEGMENT: &str = "group";
 const PLANNED_BRANCH_FALLBACK: &str = "pull-request";
 const PLANNED_BRANCH_MAX_CHARS: usize = 40;
@@ -40,7 +40,7 @@ pub async fn registered_repository(store: &SqlStore, path: &Path) -> Result<Reco
         .await?
         .ok_or_else(|| Error::RecordNotFound {
             table: store::REPOSITORY_TABLE,
-            detail: REPOSITORY_NOT_REGISTERED.to_owned(),
+            detail: format!("repository '{}' {REPOSITORY_NOT_REGISTERED}", root.display()),
         })?;
     Ok(repository.id)
 }

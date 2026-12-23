@@ -6,6 +6,9 @@ pub const ENGINE_METRICS_REFRESH_FAILED: &str = "Could not read the storage engi
 pub const ENGINE_METRICS_TITLE: &str = "Storage engine: queue depth, commit lock wait, enqueue-to-durable latency and write conflicts.";
 
 pub fn engine_metrics_label(metrics: &MetricsSnapshot) -> String {
+    if metrics.enqueue_to_durable.samples == 0 && metrics.write_conflicts == 0 {
+        return format!("Engine queue {} \u{b7} no writes since start", metrics.queue_depth);
+    }
     let conflicts = metrics.conflict_rate_basis_points();
     format!(
         "Engine queue {} \u{b7} lock p50 {}us p99 {}us \u{b7} durable p50 {}us p99 {}us \u{b7} conflicts {}.{:02}%",

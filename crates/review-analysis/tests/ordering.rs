@@ -1331,7 +1331,7 @@ fn limited_v1_v2_files_have_no_parsed_definitions() {
     assert_eq!(analysis.files.len(), fixture.inventory.files.len());
     assert!(analysis.files.len() > 1);
     assert!(analysis.files.iter().all(|file| file.explanation.contains("plain word scan")));
-    assert!(analysis.summary.contains("api/v1/client.ts and 1 more files"));
+    assert!(analysis.summary.contains("api/v1/client.ts and 1 more file"));
     let linked = analysis.relations.iter().any(|r| r.kind == ReviewRelationKind::SymbolDefUse);
     assert!(!linked);
 }

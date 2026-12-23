@@ -15,13 +15,13 @@ use crate::structural_parse::{
 const MIN_NAME_BYTES: usize = 3;
 const MAX_NAME_BYTES: usize = 128;
 const MAX_LINE_WORDS: usize = 96;
-pub const MAX_SYNTAX_FACT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_SYNTAX_FACT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SYNTAX_DURATION: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
 pub struct SyntaxBudget {
     pub source_bytes: usize,
-    pub allocated_bytes: usize,
+    allocated_bytes: usize,
     elapsed: Duration,
 }
 const SCRIPT_OPEN: &str = "<script";
@@ -168,7 +168,6 @@ struct Budget<'a> {
 impl Budget<'_> {
     fn reserve(&mut self, bytes: usize) -> Result<()> {
         if bytes > MAX_SYNTAX_FACT_BYTES - self.review.allocated_bytes {
-            self.review.allocated_bytes = MAX_SYNTAX_FACT_BYTES;
             return Err(skipped(CodeIndexSkip::NodeBudget));
         }
         self.review.allocated_bytes += bytes;
@@ -181,8 +180,7 @@ impl Budget<'_> {
     }
 
     fn check(&self, depth: usize, pending: usize) -> Result<()> {
-        if self.review.allocated_bytes >= MAX_SYNTAX_FACT_BYTES
-            || depth > MAX_STRUCTURAL_DEPTH
+        if depth > MAX_STRUCTURAL_DEPTH
             || self.visited[usize::from(self.declarations)] + pending > MAX_STRUCTURAL_NODES
         {
             return Err(skipped(CodeIndexSkip::NodeBudget));
@@ -283,9 +281,7 @@ fn rust_imports(
             "scoped_use_list" => {
                 let mut prefix = prefix;
                 if let Some(path) = node.child_by_field_name("path") {
-                    let path = rust_path(path, source, depth + 1, budget)?;
-                    budget.reserve(path.len())?;
-                    prefix.push_str(&path);
+                    prefix.push_str(&rust_path(path, source, depth + 1, budget)?);
                 }
                 prefix.push_str("::");
                 let list = node
@@ -653,17 +649,10 @@ pub fn syntax_facts(
     path: &str,
     source: &str,
     lines: &[RangeInclusive<u32>],
-) -> Result<SyntaxFacts> {
-    syntax_facts_with_budget(path, source, lines, &mut SyntaxBudget::default())
-}
-
-pub fn syntax_facts_with_budget(
-    path: &str,
-    source: &str,
-    lines: &[RangeInclusive<u32>],
     review: &mut SyntaxBudget,
 ) -> Result<SyntaxFacts> {
     let started = Instant::now();
+    let allocated_bytes = review.allocated_bytes;
     let mut budget = Budget {
         deadline: started
             + MAX_STRUCTURAL_PARSE_DURATION.min(MAX_SYNTAX_DURATION.saturating_sub(review.elapsed)),
@@ -676,7 +665,10 @@ pub fn syntax_facts_with_budget(
     match result {
         Err(Error::CodeIndexSkipped {
             reason: reason @ (CodeIndexSkip::NodeBudget | CodeIndexSkip::ParseTimeout),
-        }) => Ok(SyntaxFacts { word_scan: Some(reason), ..SyntaxFacts::default() }),
+        }) => {
+            budget.review.allocated_bytes = allocated_bytes;
+            Ok(SyntaxFacts { word_scan: Some(reason), ..SyntaxFacts::default() })
+        }
         result => result,
     }
 }
@@ -787,6 +779,5 @@ fn parse_facts(
     let definitions: BTreeSet<_> =
         facts.definitions.iter().map(|name| (name.line, name.name.as_str())).collect();
     facts.references.retain(|name| !definitions.contains(&(name.line, name.name.as_str())));
-    budget.check(0, 0)?;
     Ok(facts)
 }

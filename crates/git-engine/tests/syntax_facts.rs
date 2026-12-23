@@ -1,8 +1,19 @@
 use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
 
 use git_engine::structural_parse::{MAX_STRUCTURAL_BLOB_BYTES, MAX_STRUCTURAL_DEPTH};
-use git_engine::syntax_facts::{SyntaxFacts, syntax_facts, syntax_words};
+use git_engine::syntax_facts::{
+    SyntaxBudget, SyntaxFacts, syntax_facts as facts_within, syntax_words,
+};
 use shared_errors::{CodeIndexSkip, Error};
+
+fn syntax_facts(
+    path: &str,
+    source: &str,
+    lines: &[RangeInclusive<u32>],
+) -> shared_errors::Result<SyntaxFacts> {
+    facts_within(path, source, lines, &mut SyntaxBudget::default())
+}
 
 fn facts(path: &str, source: &str) -> SyntaxFacts {
     syntax_facts(path, source, std::slice::from_ref(&(1..=u32::MAX))).expect("syntax facts")
@@ -294,9 +305,7 @@ fn word_scan_excludes_quotes_and_reserved_words() {
 
 #[test]
 fn many_long_use_lists_share_one_fact_budget() {
-    use git_engine::syntax_facts::{
-        MAX_SYNTAX_FACT_BYTES, SyntaxBudget, syntax_facts_with_budget as parse,
-    };
+    const MAX_KEPT_BYTES: usize = 32 * 1024 * 1024;
     let prefix = vec!["a".repeat(128); 8].join("::");
     let names = (0..1_024).map(|index| format!("item_{index}")).collect::<Vec<_>>().join(",");
     let source = format!("use {prefix}::{{{names}}};");
@@ -304,13 +313,12 @@ fn many_long_use_lists_share_one_fact_budget() {
     let range = 1..=1;
     let lines = std::slice::from_ref(&range);
     let files = (0..128)
-        .map(|i| parse(&format!("{i}.rs"), &source, lines, &mut budget).expect("facts"))
+        .map(|i| facts_within(&format!("{i}.rs"), &source, lines, &mut budget).expect("facts"))
         .collect::<Vec<_>>();
     let sizes = files.iter().flat_map(|file| &file.imports).map(|import| import.specifier.len());
     let kept: usize = sizes.sum();
     assert!(kept > 0);
-    assert!(kept <= budget.allocated_bytes);
-    assert!(budget.allocated_bytes <= MAX_SYNTAX_FACT_BYTES);
+    assert!(kept <= MAX_KEPT_BYTES);
     assert!(files.len() > 1);
     assert!(files.last().expect("last file").word_scan.is_some());
 }

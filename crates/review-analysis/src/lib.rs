@@ -31,9 +31,7 @@ use crate::ordering::{
 };
 use crate::phase::{PhaseTimer, PhaseTotal};
 use crate::tokens::tokenize_hunk;
-use git_engine::syntax_facts::{
-    SyntaxBudget, SyntaxFacts, syntax_facts_supported, syntax_facts_with_budget,
-};
+use git_engine::syntax_facts::{SyntaxBudget, SyntaxFacts, syntax_facts, syntax_facts_supported};
 use shared_errors::{Error, Result, ReviewOrderRuleSource};
 use shared_types::account_registry::MAX_ACCOUNTS;
 use shared_types::pull_request_inbox::PrInboxStaleReason;
@@ -72,9 +70,10 @@ const PUBLICATION_PHASE: &str = "analyze-publication";
 const ANALYSIS_VALIDATION_PHASE: &str = "analyze-validation";
 const SYNTAX_LIMIT_NOTICE: &str =
     "Review syntax limit reached; connections come from a plain word scan";
+const OLD_SYNTAX_LIMIT_NOTICE: &str =
+    "Review syntax limit reached; removed blank lines were not checked";
 const UNREADABLE_IMPORT_NOTICE: &str = "Rust import contains incomplete syntax";
-const MORE_FILES: &str = "and";
-const MORE_FILES_SUFFIX: &str = "more files";
+const MORE_FILES_ONE: &str = " and 1 more file";
 const HOTSPOT_UNAVAILABLE_SUMMARY: &str = "Hotspot history unavailable:";
 const STACK_ID_PREFIX: &str = "stack";
 const SECTION_ID_PREFIX: &str = "section";
@@ -772,6 +771,7 @@ fn review_syntax_facts(
     source: Option<&str>,
     lines: &[RangeInclusive<u32>],
     budget: &mut SyntaxBudget,
+    limit_notice: &str,
     notices: &mut Vec<String>,
 ) -> Result<Option<SyntaxFacts>> {
     let Some(source) = source else {
@@ -779,10 +779,10 @@ fn review_syntax_facts(
     };
     if source.len() > MAX_REVIEW_SYNTAX_BYTES - budget.source_bytes {
         budget.source_bytes = MAX_REVIEW_SYNTAX_BYTES;
-        notices.push(SYNTAX_LIMIT_NOTICE.to_owned());
+        notices.push(limit_notice.to_owned());
         return Ok(None);
     }
-    let (facts, reason) = match syntax_facts_with_budget(path, source, lines, budget) {
+    let (facts, reason) = match syntax_facts(path, source, lines, budget) {
         Ok(facts) => {
             let reason = facts.word_scan;
             (Some(facts), reason)
@@ -794,7 +794,7 @@ fn review_syntax_facts(
         budget.source_bytes += source.len();
     }
     if reason.is_some() {
-        notices.push(SYNTAX_LIMIT_NOTICE.to_owned());
+        notices.push(limit_notice.to_owned());
     }
     Ok(facts)
 }
@@ -834,6 +834,7 @@ fn build_file(
             source.as_deref(),
             &changed_lines,
             syntax_budget,
+            SYNTAX_LIMIT_NOTICE,
             &mut notices,
         )?;
         if facts.as_ref().is_some_and(|facts| !facts.unreadable_import_lines.is_empty()) {
@@ -860,6 +861,7 @@ fn build_file(
                 old_source.as_deref(),
                 &old_lines,
                 syntax_budget,
+                OLD_SYNTAX_LIMIT_NOTICE,
                 &mut notices,
             )?
         } else {
@@ -1124,17 +1126,24 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         Some(reason) => format!(" {HOTSPOT_UNAVAILABLE_SUMMARY} {reason}."),
         None => String::new(),
     };
-    let mut noticed = drafts.iter().filter(|draft| !draft.notices.is_empty());
-    let syntax_notice = match noticed.next() {
-        Some(draft) => {
-            let more = match noticed.count() {
-                0 => String::new(),
-                remaining => format!(" {MORE_FILES} {remaining} {MORE_FILES_SUFFIX}"),
-            };
-            format!(" {}{more} ({}).", draft.facts.path, draft.notices.join("; "))
+    let mut noticed = BTreeMap::new();
+    for draft in drafts.iter() {
+        for notice in &draft.notices {
+            noticed
+                .entry(notice.as_str())
+                .and_modify(|(_, more)| *more += 1)
+                .or_insert((draft.facts.path.as_str(), 0_usize));
         }
-        None => String::new(),
-    };
+    }
+    let mut syntax_notice = String::new();
+    for (notice, (path, more)) in noticed {
+        let more = match more {
+            0 => String::new(),
+            1 => MORE_FILES_ONE.to_owned(),
+            more => format!(" and {more} more files"),
+        };
+        syntax_notice.push_str(&format!(" {path}{more} ({notice})."));
+    }
     let mut analysis = ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
         scope: inventory.scope.clone(),

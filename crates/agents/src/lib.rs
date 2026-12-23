@@ -27,7 +27,13 @@ pub use child_io::{
 };
 mod process;
 pub use host_process::{
-    HostProcess, ProcessGroupGuard, start_bounded_host_process, start_bounded_host_process_stdout,
+    HostProcess, HostProcessIo, ProcessGroupGuard, deliver_stdin, group_is_empty,
+    start_bounded_host_process, start_bounded_host_process_io, start_bounded_host_process_stdout,
+    stop_group_blocking,
+};
+mod host_runner;
+pub use host_runner::{
+    HostBackendHandle, HostContainedWorkerBackend, HostRunner, host_run_environment,
 };
 pub use process::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerCompletion,
@@ -79,9 +85,9 @@ pub use model_lanes::{
 };
 pub use run_lifecycle::{
     AgentEnvironmentCommand, AgentEnvironmentRun, AgentRunFuture, AgentRunner, GuestLaunchProfile,
-    GuestMcpAdmission, GuestRunLaunch, MAX_LIMIT_ATTEMPTS, MicroVmBackendHandle,
-    PreparedEnvironmentKey, RETAINED_AUTHOR_WORKTREE_LIMIT, ReconcileObservation, ReconcileReport,
-    RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunStartFence, RunTransition,
+    GuestMcpAdmission, GuestRunLaunch, MAX_LIMIT_ATTEMPTS, PreparedEnvironmentKey,
+    RETAINED_AUTHOR_WORKTREE_LIMIT, ReconcileObservation, ReconcileReport, RepositoryLeaseScope,
+    RunBackendHandle, RunContext, RunHandle, RunLifecycle, RunStartFence, RunTransition,
     RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerOutputStream,
     RunnerStopProof, RunnerStopReport, RunnerStopVerdict, apply_run_transition,
 };

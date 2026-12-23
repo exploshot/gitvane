@@ -6,11 +6,10 @@ mod lost_runner;
 use lost_runner::LostRunner;
 
 use agents::{
-    AgentRunFuture, AgentRunner, LeaseId, MicroVmBackendHandle, ReconcileObservation,
-    RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
-    RepositoryLeaseHolder, RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle,
-    RunLifecycle, RunTransition, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
-    apply_run_transition,
+    AgentRunFuture, AgentRunner, LeaseId, ReconcileObservation, RepositoryLeaseControlRecord,
+    RepositoryLeaseFence, RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeaseScope,
+    RepositoryLeaseStatus, RunBackendHandle, RunContext, RunHandle, RunLifecycle, RunTransition,
+    RunnerLiveness, RunnerStopReport, RunnerStopVerdict, apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error, MicroVmRefusal};
@@ -163,7 +162,7 @@ struct FakeMicroVmBackend {
     teardown: TeardownReport,
 }
 
-impl MicroVmBackendHandle for FakeMicroVmBackend {
+impl RunBackendHandle for FakeMicroVmBackend {
     fn probe_liveness(&self) -> AgentRunFuture<bool> {
         Box::pin(async { Ok(true) })
     }
@@ -194,7 +193,7 @@ impl MicroVmBackendHandle for FakeMicroVmBackend {
 
 fn fake_micro_vm(
     teardown: TeardownReport,
-) -> (Box<dyn MicroVmBackendHandle>, watch::Sender<RunnerLiveness>) {
+) -> (Box<dyn RunBackendHandle>, watch::Sender<RunnerLiveness>) {
     let (status, _) = watch::channel(RunnerLiveness::Alive);
     (Box::new(FakeMicroVmBackend { status: status.clone(), teardown }), status)
 }

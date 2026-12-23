@@ -95,7 +95,7 @@ pub(super) struct RunnerVmHandle {
     pub(super) events: Mutex<Option<SessionEvents>>,
 }
 
-impl MicroVmBackendHandle for RunnerVmHandle {
+impl RunBackendHandle for RunnerVmHandle {
     fn console_tail(&self) -> Result<Option<Vec<u8>>> {
         self.session.inner.backend.console_tail()
     }

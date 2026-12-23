@@ -317,7 +317,7 @@ impl RunnerStopReport {
 pub struct RunHandle {
     run_id: AgentRunId,
     attempt: RunAttempt,
-    runner: Arc<dyn MicroVmBackendHandle>,
+    runner: Arc<dyn RunBackendHandle>,
     status: watch::Receiver<RunnerLiveness>,
     publication: watch::Receiver<PublicationState>,
     checkpoint: Option<mpsc::Sender<oneshot::Sender<Result<()>>>>,
@@ -325,7 +325,7 @@ pub struct RunHandle {
     settled_stop: Mutex<Option<RunnerStopReport>>,
 }
 
-pub trait MicroVmBackendHandle: Send + Sync {
+pub trait RunBackendHandle: Send + Sync {
     fn session_id(&self) -> MicroVmSessionId;
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness>;
     fn probe_liveness(&self) -> AgentRunFuture<bool>;
@@ -334,6 +334,10 @@ pub trait MicroVmBackendHandle: Send + Sync {
     }
     fn recorded_exit(&self) -> Result<Option<GuestExit>> {
         Ok(None)
+    }
+    // NGG-4361: lane 3 hook for durable process-identity persistence.
+    fn child_process_identity_json(&self) -> Option<String> {
+        None
     }
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>>;
     fn cancel(&self);
@@ -372,6 +376,10 @@ impl RunHandle {
         self.runner.cancel();
     }
 
+    pub fn child_process_identity_json(&self) -> Option<String> {
+        self.runner.child_process_identity_json()
+    }
+
     pub fn open_host_mcp_channel(
         &self,
         fence: RepositoryLeaseFence,
@@ -390,7 +398,7 @@ impl RunHandle {
     pub fn micro_vm(
         run_id: AgentRunId,
         attempt: RunAttempt,
-        backend: Box<dyn MicroVmBackendHandle>,
+        backend: Box<dyn RunBackendHandle>,
     ) -> Result<Self> {
         let status = backend.terminal_status();
         let (_publication_sender, publication) = watch::channel(PublicationState::Inactive);
@@ -523,7 +531,7 @@ impl RunHandle {
 }
 
 fn settled_micro_vm_liveness(
-    backend: &dyn MicroVmBackendHandle,
+    backend: &dyn RunBackendHandle,
     status: &watch::Receiver<RunnerLiveness>,
 ) -> Result<RunnerLiveness> {
     let observed = observed_liveness(status.borrow().clone());

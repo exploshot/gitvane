@@ -5,7 +5,10 @@ use gitvane_gpui::element_ids::{
     SWITCH_DIALOG_NOTICE_ID, SWITCH_DIALOG_SELECTOR, SWITCH_DIALOG_STASH_SWITCH_ID,
     SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID,
 };
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, TestAppContext,
+    VisualTestContext,
+};
 use tokio::runtime::Runtime;
 
 use crate::git_fixture::git;
@@ -30,6 +33,69 @@ fn switch_to_feature(window: &mut VisualTestContext) {
         present(window, FEATURE_ITEM_SELECTOR)
     });
     click_support::click(window, FEATURE_ITEM_SELECTOR.to_owned());
+}
+
+#[test]
+fn a_plain_switch_retries_a_stale_view_without_asking_to_stash() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = init_repository(root.path());
+    commit_files(
+        &repository,
+        &[
+            (SHARED_FILE.to_owned(), "base\n".to_owned()),
+            (NEW_FILE.to_owned(), "base\n".to_owned()),
+        ],
+        "base",
+    );
+    git(&repository, &["checkout", "--quiet", "-b", "feature"]);
+    commit_files(
+        &repository,
+        &[(SHARED_FILE.to_owned(), "feature\n".to_owned())],
+        "feature change",
+    );
+    git(&repository, &["checkout", "--quiet", "main"]);
+    fs::write(repository.join(NEW_FILE), "local\n").expect("local edit");
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (_, _, window) = mount(&mut cx, &tokio, root.path());
+    click_support::click(window, gitvane_gpui::element_ids::BRANCH_SWITCHER_ID.to_owned());
+    wait_until(window, "feature branch entry never appeared", |window| {
+        present(window, FEATURE_ITEM_SELECTOR)
+    });
+    let position = support::bounds(window, FEATURE_ITEM_SELECTOR.to_owned())
+        .expect("feature branch entry")
+        .center();
+    let loaded_head = git(&repository, &["rev-parse", "HEAD"]);
+    window.update(|window, cx| {
+        git(&repository, &["commit", "--quiet", "--allow-empty", "-m", "head moved"]);
+        assert_ne!(git(&repository, &["rev-parse", "HEAD"]), loaded_head);
+        window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position,
+                modifiers: Modifiers::none(),
+                button: MouseButton::Left,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                position,
+                modifiers: Modifiers::none(),
+                button: MouseButton::Left,
+                click_count: 1,
+            }),
+            cx,
+        );
+    });
+    wait_until(window, "plain switch did not retry the stale view", |_| {
+        current_branch(&repository) == "feature"
+    });
+    assert!(!present(window, SWITCH_DIALOG_SELECTOR));
+    assert_eq!(fs::read_to_string(repository.join(NEW_FILE)).expect("local file"), "local\n");
+    assert_eq!(git(&repository, &["diff", "--name-only"]), NEW_FILE);
+    assert_eq!(git(&repository, &["stash", "list"]), "");
 }
 
 #[test]

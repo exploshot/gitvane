@@ -90,15 +90,24 @@ fn untracked_consent(state: &SwitchDialogState, on_action: &SwitchDialogHandler)
                     ),
                 ),
             ))
-            .children(
-                (!state.agree_stash_untracked)
-                    .then(|| div().type_secondary().child(copy::SWITCH_DIALOG_UNTRACKED_REQUIRED)),
+            .child(
+                div().h_6().flex_none().children(
+                    (!state.agree_stash_untracked).then(|| {
+                        div().type_secondary().child(copy::SWITCH_DIALOG_UNTRACKED_REQUIRED)
+                    }),
+                ),
             ),
     )
 }
 
 fn body(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
-    let detached = state.head_branch.is_none();
+    let head_hint = if state.head_oid.is_none() {
+        Some(copy::SWITCH_DIALOG_UNBORN)
+    } else if state.head_branch.is_none() {
+        Some(copy::SWITCH_DIALOG_DETACHED)
+    } else {
+        None
+    };
     v_flex()
         .flex_1()
         .min_h_0()
@@ -126,9 +135,11 @@ fn body(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
         )
         .children(untracked_consent(state, on_action))
         .child(
-            div().px_3().h_6().flex_none().children(
-                detached.then(|| div().type_secondary().child(copy::SWITCH_DIALOG_DETACHED)),
-            ),
+            div()
+                .px_3()
+                .h_6()
+                .flex_none()
+                .children(head_hint.map(|hint| div().type_secondary().child(hint))),
         )
 }
 

@@ -33,8 +33,10 @@ impl SwitchDialogState {
         match choice {
             SwitchChangesChoice::Unspecified => false,
             SwitchChangesChoice::Carry => self.carry_available,
-            SwitchChangesChoice::StashAndSwitch => true,
-            SwitchChangesChoice::StashAndReturn => self.head_branch.is_some(),
+            SwitchChangesChoice::StashAndSwitch => self.head_oid.is_some(),
+            SwitchChangesChoice::StashAndReturn => {
+                self.head_oid.is_some() && self.head_branch.is_some()
+            }
         }
     }
 }

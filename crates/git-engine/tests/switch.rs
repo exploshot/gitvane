@@ -146,6 +146,44 @@ fn return_preserves_index_worktree_and_all_untracked_files_despite_a_decoy_stash
 }
 
 #[test]
+fn return_stash_conflicts_name_the_kept_stash_and_paths() {
+    for local_changes in [true, false] {
+        let fixture = Fixture::new();
+        git(fixture.path(), &["branch", "same-tree"]);
+        write_file(fixture.path(), FILE, "stashed\n");
+        let stash = fixture
+            .switch("same-tree", SwitchChangesChoice::StashAndReturn, false)
+            .expect("switch away")
+            .stash
+            .expect("return stash");
+        if local_changes {
+            write_file(fixture.path(), FILE, UNSTAGED);
+        } else {
+            git(fixture.path(), &["checkout", "-q", MAIN]);
+            write_file(fixture.path(), FILE, "committed since stash\n");
+            git(fixture.path(), &["commit", "-qam", "change return branch"]);
+            git(fixture.path(), &["checkout", "-q", "same-tree"]);
+        }
+        let outcome = fixture
+            .switch(MAIN, SwitchChangesChoice::Unspecified, false)
+            .expect("switch succeeds despite restore conflict");
+        assert_eq!(outcome.checkout.branch_name.as_deref(), Some(MAIN));
+        let warning = outcome.post_checkout_warning.expect("restore warning");
+        assert!(warning.contains(&format!("stash {} was kept", &stash.oid[..8])), "{warning}");
+        assert!(warning.contains(FILE), "{warning}");
+        let remaining = fixture.stashes();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].oid, stash.oid);
+        if local_changes {
+            assert_eq!(std::fs::read_to_string(fixture.path().join(FILE)).unwrap(), UNSTAGED);
+            assert_eq!(git(fixture.path(), &["diff", "--name-only", "--diff-filter=U"]), "");
+        } else {
+            assert_eq!(git(fixture.path(), &["diff", "--name-only", "--diff-filter=U"]), FILE);
+        }
+    }
+}
+
+#[test]
 fn failed_post_checkout_hook_reports_success_and_keeps_the_identified_stash() {
     let fixture = Fixture::new();
     fixture.partial();

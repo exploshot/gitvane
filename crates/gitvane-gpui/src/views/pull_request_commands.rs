@@ -97,24 +97,27 @@ pub fn spawn_pull_request_command<V: 'static>(
         let delivered = outcome.is_ok()
             && !(confirmation_required
                 && matches!(outcome, Ok(PullRequestCommandOutcome::Uncertain(_))));
-        if let Some(view) = this.upgrade() {
+        let blocked = if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {
                 let blocked = matches!(&outcome, Err(error) if on_blocked(view, error, cx));
-                if !blocked {
-                    messages.update(cx, |messages, cx| match &outcome {
-                        Ok(PullRequestCommandOutcome::Done) => {}
-                        Ok(PullRequestCommandOutcome::Uncertain(detail)) => messages.push_severity(
-                            MessageSeverity::Warning,
-                            copy::PR_ACTION_UNCONFIRMED,
-                            Some(detail.clone()),
-                            None,
-                            cx,
-                        ),
-                        Err(error) => messages.push_error(failure_summary, error, cx),
-                    });
-                }
                 settled(view, delivered, cx);
                 cx.notify();
+                blocked
+            })
+        } else {
+            false
+        };
+        if !blocked {
+            messages.update(cx, |messages, cx| match outcome {
+                Ok(PullRequestCommandOutcome::Done) => {}
+                Ok(PullRequestCommandOutcome::Uncertain(detail)) => messages.push_severity(
+                    MessageSeverity::Warning,
+                    copy::PR_ACTION_UNCONFIRMED,
+                    Some(detail),
+                    None,
+                    cx,
+                ),
+                Err(error) => messages.push_error(failure_summary, &error, cx),
             });
         }
     })

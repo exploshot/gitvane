@@ -21,7 +21,10 @@ impl RepositoryView {
             RepositoryState::Ready(data) => {
                 (data.head_oid(&self.path), data.head_branch().map(|branch| branch.name.clone()))
             }
-            _ => return,
+            _ => {
+                self.warn(copy::REFUSAL_TARGET_CHANGED, None, cx);
+                return;
+            }
         };
         self.run_switch(
             SwitchWithChangesRequest {
@@ -78,7 +81,30 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let reload_on_refusal = request.choice != SwitchChangesChoice::Unspecified;
-        let working = self.runtime.switch_with_changes(self.path.clone(), request);
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let working = async move {
+            let outcome = runtime.switch_with_changes(path.clone(), request.clone()).await;
+            if request.choice == SwitchChangesChoice::Unspecified
+                && let Err(Error::SwitchMutationRefused {
+                    reason: SwitchMutationRefusal::StaleHead,
+                    context,
+                    ..
+                }) = &outcome
+            {
+                return runtime
+                    .switch_with_changes(
+                        path,
+                        SwitchWithChangesRequest {
+                            expected_head_oid: context.head_oid.clone(),
+                            expected_branch: context.head_branch.clone(),
+                            ..request
+                        },
+                    )
+                    .await;
+            }
+            outcome
+        };
         self.ref_mutations += 1;
         let selected = self.graph_selected.clone();
         self.spawn_tracked(copy::JOB_CONTEXT_CHECKOUT, working, cx, move |view, outcome, cx| {
@@ -148,6 +174,9 @@ impl RepositoryView {
                 dialog.carry_available = *carry_available;
             }
             SwitchMutationRefusal::UntrackedConsentRequired { paths } => {
+                if let Some(previous) = &self.switch_dialog {
+                    dialog.tracked = previous.tracked.clone();
+                }
                 dialog.untracked = paths.clone();
             }
             SwitchMutationRefusal::CheckedOutElsewhere { branch_name, worktree_path } => {

@@ -23,6 +23,7 @@ const REGULAR_MODE: i32 = 0o100644;
 const EXECUTABLE_MODE: i32 = 0o100755;
 const INDEX_STAGE: i32 = 0;
 const MISSING_DELTA_PATH: &str = "switch change did not identify a path";
+const STASH_OID_PREFIX_LEN: usize = 8;
 
 #[derive(Default)]
 struct Blockers {
@@ -539,5 +540,11 @@ fn apply_pending_switch_return(
         }
         restore_stash(repo_path, &stash, environment)
     };
-    apply().map(Some)
+    apply().map(Some).map_err(|error| Error::Git {
+        operation: SWITCH,
+        detail: format!(
+            "stash {} was kept: {error}",
+            stash.oid.chars().take(STASH_OID_PREFIX_LEN).collect::<String>()
+        ),
+    })
 }

@@ -1475,8 +1475,16 @@ fn push_named_branch_with_checkpoint(
     let remote_name = validated_remote_name(target.remote_name)?;
     let source_branch = target.source_branch;
     let destination_branch = target.destination_branch;
-    let (source_ref, local_oid, source_is_tag) =
+    let (mut source_ref, mut local_oid, source_is_tag) =
         resolve_push_source(&repo, source_branch, target.allow_non_branch_source)?;
+    if source_is_tag && destination_branch.starts_with(LOCAL_BRANCH_REF_PREFIX) {
+        local_oid = repo
+            .find_object(local_oid, None)
+            .and_then(|object| object.peel_to_commit())
+            .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?
+            .id();
+        source_ref = local_oid.to_string();
+    }
     let local_oid_text = local_oid.to_string();
     let (destination_ref, branch_name, is_tag) =
         if let Some(short_name) = destination_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {

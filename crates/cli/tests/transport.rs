@@ -702,7 +702,8 @@ fn push_refspec_refuses_stale_expected_oid_and_non_fast_forward() {
 fn a_full_branch_destination_stays_a_branch_for_a_tag_source() {
     let fixture = common::repository();
     let head = fixture.repo.find_object(fixture.head, None).unwrap();
-    fixture.repo.tag_lightweight("v1", &head, false).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    fixture.repo.tag("v1", &head, &signature, "release", false).unwrap();
     let bare_path = init_bare_remote(fixture.temp.path(), "tag-source-remote.git");
     add_remote(&fixture.repo, "origin", &bare_path);
     let (exit, reply) = json_in(&fixture.path, ["push", "origin", "v1:refs/heads/release"]);

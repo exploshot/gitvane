@@ -5,15 +5,19 @@ actor FixtureConnection: CompanionConnection {
         case accepted
         case refused(String)
         case unanswered
+        case answerLost
+        case answerAndReadLost
+        case failed(String)
     }
 
     private let state: ConnectionState
-    private let world: FixtureWorld
+    private var world: FixtureWorld
     private var answers: [Answer]
     private let fileRefusal: String?
     private(set) var networkChanges = 0
     private(set) var acted: [(sequence: UInt64, action: CompanionAction)] = []
     private var statesGiven = 0
+    private var losesNextRead = false
     private var watches: [UInt64: [RunEvent]] = [:]
     private var closed = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -80,7 +84,13 @@ actor FixtureConnection: CompanionConnection {
     func approvals() async throws -> [CompanionApproval] { world.approvals }
     func pendingToolCalls() async throws -> [CompanionToolCall] { world.toolCalls }
     func reviews(repository: String) async throws -> [CompanionReview] { world.reviews[repository] ?? [] }
-    func actions() async throws -> [CompanionActionRecord] { world.actions }
+    func actions() async throws -> [CompanionActionRecord] {
+        if losesNextRead {
+            losesNextRead = false
+            throw CompanionError.Unanswered
+        }
+        return world.actions
+    }
 
     func reviewSummary(repository: String, number: UInt64) async throws -> CompanionReviewSummary {
         guard let review = world.reviews[repository]?.first(where: { $0.number == number }) else {
@@ -106,10 +116,28 @@ actor FixtureConnection: CompanionConnection {
     func act(sequence: UInt64, action: CompanionAction) async throws {
         acted.append((sequence, action))
         switch answers.isEmpty ? .accepted : answers.removeFirst() {
-        case .accepted: return
+        case .accepted: record(sequence, action, .done)
+        case .failed(let code): record(sequence, action, .failed(code: code))
         case .refused(let code): throw CompanionError.Refused(code: code)
         case .unanswered: throw CompanionError.Unanswered
+        case .answerLost:
+            record(sequence, action, .done)
+            throw CompanionError.Unanswered
+        case .answerAndReadLost:
+            record(sequence, action, .done)
+            losesNextRead = true
+            throw CompanionError.Unanswered
         }
+    }
+
+    private func record(_ sequence: UInt64, _ action: CompanionAction, _ outcome: CompanionOutcome) {
+        guard case .review(_, let number, _, let write) = action else { return }
+        if outcome == .done { world.apply(write) }
+        world.actions.insert(
+            CompanionActionRecord(
+                sequence: sequence, capability: .writeReviews, approve: nil, target: "#\(number)",
+                atMs: FixtureWorld.ago(0), outcome: outcome),
+            at: 0)
     }
 
     func watchRun(runId: String) async throws -> UInt64 {

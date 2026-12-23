@@ -36,14 +36,14 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::{RunToolGrant, ToolCallAnswerer, ToolCallInput};
 use shared_types::companion::{
-    CompanionAction, CompanionActionRecord, CompanionCapability, CompanionDevice,
+    CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionCapability, CompanionDevice,
     CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff, CompanionOutcome,
-    CompanionReply, CompanionRequest, CompanionReviewDecision, CompanionReviewSummary,
-    CompanionToolCall, MAX_COMPANION_REPLY_BYTES, PairingLink,
+    CompanionReply, CompanionRequest, CompanionReviewSummary, CompanionReviewWrite,
+    CompanionToolCall, CompanionVerdict, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
-    ProviderChangedFile, ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile,
-    ProviderReviewComment, ProviderTokenKind,
+    ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions, ProviderConnectRequest,
+    ProviderDeployment, ProviderKind, ProviderProfile, ProviderReviewComment, ProviderTokenKind,
 };
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotDelta, SnapshotMark,
@@ -51,8 +51,8 @@ use shared_types::pull_request_snapshot::{
 };
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::{
-    AgentRunRecord, CommitOid, ProviderRepositoryRecord, PullRequestRecord, PullRequestState,
-    RecordId, SqlStore,
+    AgentRunRecord, CommitOid, LocalDirectoryPath, ProviderRepositoryRecord, PullRequestRecord,
+    PullRequestState, RecordId, RepositoryRecord, SqlStore,
 };
 use team_docs::{DeviceId, KeyVault};
 use tokio::sync::mpsc;
@@ -139,6 +139,20 @@ fn refused(outcome: Result<()>, reason: CompanionRejection) {
 
 fn pair(secret: &str) -> CompanionRequest {
     CompanionRequest::Pair { secret: secret.to_owned(), name: "Phone".to_owned() }
+}
+
+fn approval(repository: String, head: &str) -> CompanionAction {
+    let write = CompanionWrite::Submit {
+        verdict: CompanionVerdict::Approve,
+        body: String::new(),
+        revision: None,
+    };
+    CompanionAction::Review(CompanionReviewWrite {
+        repository,
+        number: 7,
+        head: head.to_owned(),
+        write,
+    })
 }
 
 fn act(sequence: u64, action: CompanionAction) -> CompanionRequest {
@@ -270,13 +284,7 @@ async fn an_action_is_refused_without_its_right_on_stale_state_and_when_sent_twi
     let (_repository, phone, run_id) = phone_with_run(&desktop).await;
     let Desktop { store, host, .. } = &desktop;
     let device = phone.to_hex();
-    let review = CompanionReviewDecision {
-        repository: first_repository(host, phone).await,
-        number: 1,
-        head: "head".to_owned(),
-        approve: true,
-        body: String::new(),
-    };
+    let repository = first_repository(host, phone).await;
     let instruction = "go on\n".repeat(100) + "end";
     let cancel = CompanionAction::CancelRun { run_id, revision: 1 };
     let step = CompanionAction::TriggerAgentStep { run_id, revision: 1, text: instruction.clone() };
@@ -284,7 +292,7 @@ async fn an_action_is_refused_without_its_right_on_stale_state_and_when_sent_twi
         CompanionAction::Decide { execution: "flow".to_owned(), revision: 1, approve: true },
         cancel.clone(),
         step.clone(),
-        CompanionAction::SubmitReviewDecision(review),
+        approval(repository, "head"),
     ];
     for (sequence, action) in (1..).zip(actions) {
         let answer = ask(host, phone, act(sequence, action)).await;
@@ -511,7 +519,7 @@ async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_s
 
 struct GitHub {
     store: Arc<SqlStore>,
-    phone: String,
+    phone: Option<String>,
     sent: Mutex<Vec<(Method, String)>>,
 }
 
@@ -527,7 +535,9 @@ impl HttpTransport for GitHub {
                 "permissions": {"pull": true, "push": true, "admin": false},
                 "html_url": "https://github.com/group/project"}),
             PULL_PATH => {
-                store::revoke_companion_device(&self.store, &self.phone).unwrap();
+                if let Some(phone) = &self.phone {
+                    store::revoke_companion_device(&self.store, phone).unwrap();
+                }
                 json!({"id": 900, "node_id": "PR_kwDOAAAB", "number": 7, "title": "Review",
                     "body": "body", "state": "open", "draft": false, "user": {"login": "author"},
                     "head": {"repo": project, "ref": "topic", "sha": HEAD},
@@ -682,7 +692,7 @@ fn comment(id: usize, path: &str, side: &str, body: &str) -> SnapshotUpsert<Prov
 
 struct Reviewed {
     desktop: Desktop,
-    _repository: tempfile::TempDir,
+    directory: tempfile::TempDir,
     phone: DeviceId,
     key: PullRequestSnapshotKey,
     repository: String,
@@ -693,7 +703,7 @@ async fn reviewed() -> Reviewed {
     let desktop = desktop_with(|store| {
         let github = Arc::new(GitHub {
             store: Arc::clone(&store),
-            phone: DeviceId::from_bytes([1; 32]).to_hex(),
+            phone: None,
             sent: Mutex::new(Vec::new()),
         });
         let provider = Arc::new(
@@ -736,7 +746,7 @@ async fn reviewed() -> Reviewed {
     };
     desktop.store.upsert_pull_request(record).await.unwrap();
     let repository = first_repository(&desktop.host, phone).await;
-    Reviewed { desktop, _repository: directory, phone, key, repository }
+    Reviewed { desktop, directory, phone, key, repository }
 }
 
 impl Reviewed {
@@ -898,14 +908,7 @@ async fn a_head_without_its_files_shows_no_diff_and_takes_no_approval() {
 
     let right = CompanionCapability::SubmitReviews;
     allow_companion(store, &reviewed.phone.to_hex(), right, true).unwrap();
-    let review = CompanionReviewDecision {
-        repository: reviewed.repository.clone(),
-        number: 7,
-        head: moved,
-        approve: true,
-        body: String::new(),
-    };
-    let action = CompanionAction::SubmitReviewDecision(review);
+    let action = approval(reviewed.repository.clone(), &moved);
     refused(
         ask(&reviewed.desktop.host, reviewed.phone, act(1, action)).await,
         CompanionRejection::FilesNotLoaded,
@@ -918,7 +921,7 @@ async fn a_phone_revoked_while_the_provider_is_read_submits_no_review() {
     let desktop = desktop_with(|store| {
         let github = Arc::new(GitHub {
             store: Arc::clone(&store),
-            phone: DeviceId::from_bytes([1; 32]).to_hex(),
+            phone: Some(DeviceId::from_bytes([1; 32]).to_hex()),
             sent: Mutex::new(Vec::new()),
         });
         let provider = Arc::new(
@@ -945,14 +948,8 @@ async fn a_phone_revoked_while_the_provider_is_read_submits_no_review() {
     let right = CompanionCapability::SubmitReviews;
     allow_companion(&desktop.store, &phone.to_hex(), right, true).unwrap();
 
-    let review = CompanionReviewDecision {
-        repository: first_repository(&desktop.host, phone).await,
-        number: 7,
-        head: HEAD.to_owned(),
-        approve: true,
-        body: String::new(),
-    };
-    let action = CompanionAction::SubmitReviewDecision(review);
+    let repository = first_repository(&desktop.host, phone).await;
+    let action = approval(repository, HEAD);
     refused(ask(&desktop.host, phone, act(1, action)).await, CompanionRejection::NotPaired);
     let sent = github.sent.lock().unwrap();
     assert!(sent.iter().any(|(_, path)| path == PULL_PATH));
@@ -1059,4 +1056,258 @@ async fn the_relay_knows_a_phone_only_while_it_is_paired_and_the_account_relay_i
         () = host.keep_phones_registered(Arc::new(account)) => {}
         () = phone_comes_and_goes => {}
     }
+}
+
+const OTHERS_COMMENT: &str = "PRRC_others";
+const OWN_COMMENT: &str = "PRRC_own";
+const NOTES: &str = "notes.txt";
+
+fn review_write(reviewed: &Reviewed, head: &str, write: CompanionWrite) -> CompanionAction {
+    CompanionAction::Review(CompanionReviewWrite {
+        repository: reviewed.repository.clone(),
+        number: 7,
+        head: head.to_owned(),
+        write,
+    })
+}
+
+async fn sent(reviewed: &Reviewed, sequence: u64, head: &str, write: CompanionWrite) -> Result<()> {
+    let action = review_write(reviewed, head, write);
+    ask(&reviewed.desktop.host, reviewed.phone, act(sequence, action)).await
+}
+
+fn may_write(reviewed: &Reviewed, capability: CompanionCapability) {
+    let device = reviewed.phone.to_hex();
+    allow_companion(&reviewed.desktop.store, &device, capability, true).unwrap();
+}
+
+fn threaded(id: usize, node: &str, own: bool) -> SnapshotUpsert<ProviderReviewComment> {
+    let mut held = comment(id, NOTES, "new", "look here");
+    held.body.node_id = Some(node.to_owned());
+    held.body.thread_id = Some(format!("thread-{id}"));
+    held.body.kind = Some(ProviderCommentKind::ReviewThreadComment);
+    held.body.viewer_can_reply = Some(true);
+    held.body.viewer_can_resolve = Some(true);
+    held.body.permissions = Some(ProviderCommentPermissions {
+        update: true,
+        delete: true,
+        did_author: own,
+        ..ProviderCommentPermissions::default()
+    });
+    held
+}
+
+async fn hold_comments(
+    store: &SqlStore,
+    key: &PullRequestSnapshotKey,
+    head: &str,
+    upserts: Vec<SnapshotUpsert<ProviderReviewComment>>,
+) {
+    let delta = SnapshotDelta {
+        resource: SnapshotResource::Threads,
+        synced_head: head.to_owned(),
+        mark: SnapshotMark { validator: None, cursor: None, server_at: 1 },
+        upserts,
+        deletes: Vec::new(),
+        replace: true,
+    };
+    store.commit_snapshot_delta(key.clone(), delta, None).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_phone_changes_no_comment_of_another_person_and_needs_the_right_to_write() {
+    let reviewed = reviewed().await;
+    let store = &reviewed.desktop.store;
+    let held = vec![threaded(1, OTHERS_COMMENT, false), threaded(2, OWN_COMMENT, true)];
+    hold_comments(store, &reviewed.key, HEAD, held).await;
+
+    let summary = reviewed.summary().await;
+    let mut flags = summary
+        .comments
+        .iter()
+        .map(|held| (held.id.clone().unwrap(), held.can_edit, held.can_delete, held.can_reply))
+        .collect::<Vec<_>>();
+    flags.sort();
+    let others = (OTHERS_COMMENT.to_owned(), false, false, true);
+    assert_eq!(flags, vec![(OWN_COMMENT.to_owned(), true, true, true), others]);
+
+    let edit = |comment: &str| CompanionWrite::Edit {
+        comment: comment.to_owned(),
+        body: "changed".to_owned(),
+    };
+    may_write(&reviewed, CompanionCapability::SubmitReviews);
+    let unallowed = sent(&reviewed, 1, HEAD, edit(OWN_COMMENT)).await;
+    refused(unallowed, CompanionRejection::CapabilityMissing);
+    may_write(&reviewed, CompanionCapability::WriteReviews);
+    let edited = sent(&reviewed, 2, HEAD, edit(OTHERS_COMMENT)).await;
+    refused(edited, CompanionRejection::CommentNotYours);
+    let delete = CompanionWrite::Delete { comment: OTHERS_COMMENT.to_owned() };
+    refused(sent(&reviewed, 3, HEAD, delete).await, CompanionRejection::CommentNotYours);
+    let moved = sent(&reviewed, 4, &"c".repeat(40), edit(OWN_COMMENT)).await;
+    refused(moved, CompanionRejection::StateChanged);
+    let reply = CompanionWrite::Reply { thread: "gone".to_owned(), body: "yes".to_owned() };
+    refused(sent(&reviewed, 5, HEAD, reply).await, CompanionRejection::StateChanged);
+}
+
+async fn committed_head(reviewed: &Reviewed) -> String {
+    let store = &reviewed.desktop.store;
+    let repository = git2::Repository::open(reviewed.directory.path()).unwrap();
+    let author = git2::Signature::now("a", "a@example.com").unwrap();
+    let commit = |content: &str, parents: &[&git2::Commit<'_>]| {
+        let mut tree = repository.treebuilder(None).unwrap();
+        let blob = repository.blob(content.as_bytes()).unwrap();
+        tree.insert(NOTES, blob, i32::from(git2::FileMode::Blob)).unwrap();
+        let tree = repository.find_tree(tree.write().unwrap()).unwrap();
+        repository.commit(None, &author, &author, "notes", &tree, parents).unwrap()
+    };
+    let base = commit("", &[]);
+    let head = commit("one\ntwo\n", &[&repository.find_commit(base).unwrap()]).to_string();
+
+    let mut manifest =
+        store.read_pull_request_snapshot(reviewed.key.clone()).await.unwrap().unwrap();
+    manifest.head_oid = head.clone();
+    manifest.base_oid = Some(base.to_string());
+    store.cache_pull_request_snapshot(manifest).await.unwrap();
+    let delta = SnapshotDelta {
+        resource: SnapshotResource::FilesAndDiff,
+        synced_head: head.clone(),
+        mark: SnapshotMark { validator: None, cursor: None, server_at: 2 },
+        upserts: vec![changed_file(NOTES, DiffFileStatus::Modified, added_lines("x", 2))],
+        deletes: Vec::new(),
+        replace: true,
+    };
+    store.commit_snapshot_delta(reviewed.key.clone(), delta, None).await.unwrap();
+
+    let common = repository.path().canonicalize().unwrap();
+    let id = RecordId::parse(&reviewed.key.provider_repository_id).unwrap();
+    let provider = store.find_provider_repository(id).await.unwrap().unwrap();
+    let directory = LocalDirectoryPath::parse(common.to_str().unwrap()).unwrap();
+    let known = store.find_repository_by_canonical_git_dir(directory.clone()).await.unwrap();
+    let local = known.unwrap_or_else(|| RepositoryRecord {
+        id: RecordId::generate().unwrap(),
+        canonical_git_dir: directory,
+        display_name: "project".to_owned(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    });
+    store.relink_repository_provider_link(local, provider, 1).await.unwrap();
+    head
+}
+
+#[tokio::test]
+async fn a_pending_comment_sent_twice_is_held_once_in_the_computers_draft() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::WriteReviews);
+    let head = committed_head(&reviewed).await;
+    let add = |line| CompanionWrite::AddDraft {
+        anchor: CompanionAnchor { path: NOTES.to_owned(), old_side: false, line, start: None },
+        body: "why two?".to_owned(),
+    };
+
+    let outside = sent(&reviewed, 1, &head, add(9)).await;
+    refused(outside, CompanionRejection::MalformedRequest);
+    sent(&reviewed, 2, &head, add(2)).await.unwrap();
+    let again = sent(&reviewed, 2, &head, add(2)).await;
+    refused(again, CompanionRejection::ActionReplayed);
+
+    let draft = reviewed.summary().await.writing.unwrap().draft.unwrap();
+    assert_eq!((draft.comment_count, draft.head.as_str()), (1, head.as_str()));
+    let held = &draft.comments[0];
+    assert_eq!((held.anchor.line, held.body.as_str(), held.editable), (2, "why two?", true));
+
+    let submit = |revision| CompanionWrite::Submit {
+        verdict: CompanionVerdict::Comment,
+        body: String::new(),
+        revision,
+    };
+    let stale = sent(&reviewed, 3, &head, submit(Some("seen-before".to_owned()))).await;
+    refused(stale, CompanionRejection::StateChanged);
+    let unseen = sent(&reviewed, 4, &head, submit(None)).await;
+    refused(unseen, CompanionRejection::StateChanged);
+
+    let remove = |revision: &str| CompanionWrite::RemoveDraft {
+        comment: held.id.clone(),
+        revision: revision.to_owned(),
+    };
+    let edit = CompanionWrite::EditDraft {
+        comment: held.id.clone(),
+        body: "over a newer edit".to_owned(),
+        revision: "seen-before".to_owned(),
+    };
+    refused(sent(&reviewed, 5, &head, edit).await, CompanionRejection::StateChanged);
+    let unseen = sent(&reviewed, 6, &head, remove("seen-before")).await;
+    refused(unseen, CompanionRejection::StateChanged);
+    sent(&reviewed, 7, &head, remove(&draft.revision)).await.unwrap();
+    let emptied = reviewed.summary().await.writing.unwrap().draft.unwrap();
+    assert_eq!(emptied.comment_count, 0);
+}
+
+#[tokio::test]
+async fn a_verdict_and_a_comment_review_each_need_their_own_right() {
+    let reviewed = reviewed().await;
+    let submit = |verdict| CompanionWrite::Submit { verdict, body: String::new(), revision: None };
+
+    may_write(&reviewed, CompanionCapability::WriteReviews);
+    let approved = sent(&reviewed, 1, HEAD, submit(CompanionVerdict::Approve)).await;
+    refused(approved, CompanionRejection::CapabilityMissing);
+    let empty = sent(&reviewed, 2, HEAD, submit(CompanionVerdict::Comment)).await;
+    refused(empty, CompanionRejection::MalformedRequest);
+}
+
+#[tokio::test]
+async fn a_right_to_approve_alone_does_not_send_pending_comments() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::WriteReviews);
+    let head = committed_head(&reviewed).await;
+    let add = CompanionWrite::AddDraft {
+        anchor: CompanionAnchor { path: NOTES.to_owned(), old_side: false, line: 1, start: None },
+        body: "why?".to_owned(),
+    };
+    sent(&reviewed, 1, &head, add).await.unwrap();
+    let revision = reviewed.summary().await.writing.unwrap().draft.unwrap().revision;
+    let device = reviewed.phone.to_hex();
+    let store = &reviewed.desktop.store;
+    allow_companion(store, &device, CompanionCapability::WriteReviews, false).unwrap();
+    may_write(&reviewed, CompanionCapability::SubmitReviews);
+
+    let approve = CompanionWrite::Submit {
+        verdict: CompanionVerdict::Approve,
+        body: String::new(),
+        revision: Some(revision),
+    };
+    let unallowed = sent(&reviewed, 2, &head, approve).await;
+    refused(unallowed, CompanionRejection::CapabilityMissing);
+    assert_eq!(reviewed.summary().await.writing.unwrap().draft, None);
+    may_write(&reviewed, CompanionCapability::WriteReviews);
+    let draft = reviewed.summary().await.writing.unwrap().draft.unwrap();
+    assert_eq!((draft.locked, draft.comment_count), (false, 1));
+}
+
+#[tokio::test]
+async fn comments_written_on_an_older_commit_are_marked_and_not_submitted() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::WriteReviews);
+    let head = committed_head(&reviewed).await;
+    let add = CompanionWrite::AddDraft {
+        anchor: CompanionAnchor { path: NOTES.to_owned(), old_side: false, line: 1, start: None },
+        body: "why?".to_owned(),
+    };
+    sent(&reviewed, 1, &head, add).await.unwrap();
+    let store = &reviewed.desktop.store;
+    let repository = RecordId::parse(&reviewed.key.provider_repository_id).unwrap();
+    let held = store.find_pull_request_by_provider_repository_and_number(repository, 7).await;
+    let record = held.unwrap().unwrap().id;
+    for moved in ["c".repeat(40), head.clone()] {
+        let oid = CommitOid::parse(&moved).unwrap();
+        store.advance_pull_request_head(record.clone(), oid, 5).await.unwrap();
+    }
+
+    let draft = reviewed.summary().await.writing.unwrap().draft.unwrap();
+    assert!(draft.comments[0].outdated);
+    let submit = CompanionWrite::Submit {
+        verdict: CompanionVerdict::Comment,
+        body: String::new(),
+        revision: Some(draft.revision),
+    };
+    refused(sent(&reviewed, 2, &head, submit).await, CompanionRejection::DraftOutdated);
 }

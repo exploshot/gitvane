@@ -665,6 +665,18 @@ async fn refresh_threads(
     commit_delta(store, &manifest.key, delta, sweep_due.then_some(now), sink).await
 }
 
+pub async fn refresh_pull_request_threads(
+    store: &store::SqlStore,
+    source: &dyn DeltaSource,
+    key: &PullRequestSnapshotKey,
+    now: i64,
+) -> Result<(), Error> {
+    let manifest = store.read_pull_request_snapshot(key.clone()).await?.ok_or_else(not_cached)?;
+    let mut delta = source.threads_since(None).await?;
+    delta.synced_head = manifest.head_oid;
+    commit_delta(store, key, delta, Some(now), None).await.map(drop)
+}
+
 pub async fn sync_pull_request_snapshot(
     store: &store::SqlStore,
     source: &dyn DeltaSource,

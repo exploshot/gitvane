@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::future::Future;
+use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -17,6 +18,183 @@ use shared_types::review_draft_ipc::{
 };
 use store::engine::{DRAFT_COMMENTS, REVIEW_DRAFTS};
 use store::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
+use workspace_runtime::blocking::run_blocking;
+
+pub const REVIEW_DRAFT_HEAD_MOVED: &str =
+    "The pull request head moved since the pending comments were written";
+pub const REVIEW_DRAFT_CHANGED: &str = "the review draft changed since it was shown";
+pub const REVIEW_DRAFT_LOCKED: &str =
+    "The pending comments are locked by an earlier submission. Resolve them in the Pending tab";
+const REVIEW_DRAFT_BASE_MISSING: &str = "The provider did not report the base commit";
+pub const REVIEW_DRAFT_LINE_INVALID: &str = "The commented line number is out of range";
+const REVIEW_DRAFT_NOT_FOUND: &str = "The pending comment no longer exists";
+const ANCHOR_HASH_OPERATION: &str = "review_draft_anchor_hash";
+
+pub struct DraftPlace {
+    pub pull_request_id: String,
+    pub local_repository_id: String,
+    pub repo_path: String,
+    pub base_oid: Option<String>,
+    pub head_oid: String,
+}
+
+pub struct DraftLines {
+    pub path: String,
+    pub side: shared_types::DiffSide,
+    pub first: u32,
+    pub line: u32,
+}
+
+pub enum DraftChange {
+    Add(DraftLines, String),
+    Replace { id: String, body: String, revision: Option<String> },
+}
+
+fn refused(reason: &'static str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
+}
+
+async fn anchored_comment(
+    place: &DraftPlace,
+    draft_id: &str,
+    base_oid: &str,
+    target: DraftLines,
+    body: String,
+    updated_at: i64,
+) -> Result<DraftCommentDto, Error> {
+    let invalid = || refused(REVIEW_DRAFT_LINE_INVALID);
+    let first = NonZeroU32::new(target.first).ok_or_else(invalid)?;
+    let line = NonZeroU32::new(target.line).ok_or_else(invalid)?;
+    let line_start = i32::try_from(target.first).map_err(|_| invalid())?;
+    let line_end = i32::try_from(target.line).map_err(|_| invalid())?;
+    let hash_request = AnchorContextHashRequest {
+        repo_path: place.repo_path.clone(),
+        file_path: target.path.clone(),
+        side: target.side,
+        line_start: first,
+        line_end: line,
+        base_oid: base_oid.to_owned(),
+        head_oid: place.head_oid.clone(),
+    };
+    let context_hash = run_blocking(ANCHOR_HASH_OPERATION, move || {
+        compute_anchor_context_hash_in_repository(&hash_request)
+    })
+    .await?;
+    Ok(DraftCommentDto {
+        id: store::RecordId::generate()?.as_str().to_owned(),
+        review_draft_id: draft_id.to_owned(),
+        path: target.path,
+        side: target.side,
+        line_start,
+        line_end,
+        context_hash,
+        body,
+        anchor_head_oid: place.head_oid.clone(),
+        anchor_state: AnchorStateDto::Fresh,
+        updated_at,
+    })
+}
+
+pub fn review_draft_request(
+    draft: ReviewDraftDto,
+    verdict: ReviewDraftVerdictDto,
+    body: String,
+    clock: &dyn Clock,
+) -> Result<SaveReviewDraftRequest, Error> {
+    Ok(SaveReviewDraftRequest {
+        id: draft.id,
+        pull_request_id: draft.pull_request_id,
+        local_repository_id: draft.local_repository_id,
+        worktree_id: draft.worktree_id,
+        base_oid: draft.base_oid,
+        head_oid: draft.head_oid,
+        verdict,
+        body,
+        updated_at: clock.unix_seconds()?,
+        revision: Some(draft.revision),
+        comments: draft.comments,
+    })
+}
+
+pub async fn remove_review_draft_comment_impl(
+    store: &store::SqlStore,
+    clock: &dyn Clock,
+    pull_request_id: &str,
+    comment_id: &str,
+    revision: &str,
+) -> Result<(), Error> {
+    let draft = load_review_draft_impl(store, pull_request_id)
+        .await?
+        .filter(|draft| draft.revision == revision)
+        .ok_or_else(|| refused(REVIEW_DRAFT_CHANGED))?;
+    if draft.state != store::OutboxState::Queued {
+        return Err(refused(REVIEW_DRAFT_LOCKED));
+    }
+    let (verdict, body) = (draft.verdict, draft.body.clone());
+    let mut request = review_draft_request(draft, verdict, body, clock)?;
+    request.comments.retain(|comment| comment.id != comment_id);
+    save_review_draft_impl(store, request).await.map(drop)
+}
+
+pub async fn change_review_draft_impl(
+    store: &store::SqlStore,
+    clock: &dyn Clock,
+    place: DraftPlace,
+    change: DraftChange,
+) -> Result<ReviewDraftDto, Error> {
+    let mut request = match load_review_draft_impl(store, &place.pull_request_id).await? {
+        Some(draft) => {
+            if draft.state != store::OutboxState::Queued {
+                return Err(refused(REVIEW_DRAFT_LOCKED));
+            }
+            if draft.head_oid != place.head_oid {
+                return Err(refused(REVIEW_DRAFT_HEAD_MOVED));
+            }
+            let (verdict, body) = (draft.verdict, draft.body.clone());
+            review_draft_request(draft, verdict, body, clock)?
+        }
+        None => SaveReviewDraftRequest {
+            id: store::RecordId::generate()?.as_str().to_owned(),
+            pull_request_id: place.pull_request_id.clone(),
+            local_repository_id: place.local_repository_id.clone(),
+            worktree_id: None,
+            base_oid: place.base_oid.clone().ok_or_else(|| refused(REVIEW_DRAFT_BASE_MISSING))?,
+            head_oid: place.head_oid.clone(),
+            verdict: ReviewDraftVerdictDto::Pending,
+            body: String::new(),
+            updated_at: clock.unix_seconds()?,
+            revision: None,
+            comments: Vec::new(),
+        },
+    };
+    match change {
+        DraftChange::Add(lines, body) => {
+            let comment = anchored_comment(
+                &place,
+                &request.id,
+                &request.base_oid,
+                lines,
+                body,
+                request.updated_at,
+            )
+            .await?;
+            request.comments.push(comment);
+        }
+        DraftChange::Replace { id, body, revision } => {
+            if revision.is_some() && revision != request.revision {
+                return Err(refused(REVIEW_DRAFT_CHANGED));
+            }
+            let comment = request
+                .comments
+                .iter_mut()
+                .find(|comment| comment.id == id)
+                .ok_or_else(|| refused(REVIEW_DRAFT_NOT_FOUND))?;
+            comment.body = body;
+            comment.updated_at = request.updated_at;
+        }
+    }
+    save_review_draft_impl(store, request).await
+}
 
 pub struct ConnectedAccountIdentity {
     pub provider_kind: store::StoredProviderKind,
@@ -392,6 +570,28 @@ pub async fn submit_review_draft_within(
     request: SubmitReviewDraftRequest,
     provider_timeout: Duration,
 ) -> Result<SubmitReviewDraftReceipt, Error> {
+    submit_held_review_draft(store, provider, clock, request, None, provider_timeout).await
+}
+
+pub(crate) async fn submit_review_draft_at_revision(
+    store: &store::SqlStore,
+    provider: &impl ReviewDraftProvider,
+    clock: &dyn Clock,
+    request: SubmitReviewDraftRequest,
+    revision: String,
+) -> Result<SubmitReviewDraftReceipt, Error> {
+    let timeout = SUBMIT_REVIEW_PROVIDER_TIMEOUT;
+    submit_held_review_draft(store, provider, clock, request, Some(revision), timeout).await
+}
+
+async fn submit_held_review_draft(
+    store: &store::SqlStore,
+    provider: &impl ReviewDraftProvider,
+    clock: &dyn Clock,
+    request: SubmitReviewDraftRequest,
+    expected_revision: Option<String>,
+    provider_timeout: Duration,
+) -> Result<SubmitReviewDraftReceipt, Error> {
     let draft_id = store::RecordId::parse(&request.review_draft_id)?;
     let draft = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
         missing_record(
@@ -413,6 +613,7 @@ pub async fn submit_review_draft_within(
             draft.pull_request_id,
             clock.unix_seconds()?,
             server_started_at,
+            expected_revision,
         )
         .await?;
 

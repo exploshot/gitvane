@@ -20,7 +20,7 @@ const CONTENT_SAVE_STATE_CONFLICT: &str =
 const REPOSITORY_CONFLICT: &str =
     "review draft repository changed; refresh the linked repository before saving";
 const PULL_REQUEST_CONFLICT: &str = "review draft pull request cannot change after creation";
-const REVISION_CONFLICT: &str =
+pub const REVIEW_DRAFT_REVISION_CONFLICT: &str =
     "the review draft or its comments changed since they were read; reload it before saving";
 const LIVE_DRAFT_CONFLICT: &str =
     "the pull request already has an open review draft; reload it before saving";
@@ -72,7 +72,9 @@ pub(crate) fn require_revision(
         }
     };
     if current.as_deref() != expected {
-        return Err(Error::Validation { reason: format!("{REVISION_CONFLICT}: {id}") });
+        return Err(Error::Validation {
+            reason: format!("{REVIEW_DRAFT_REVISION_CONFLICT}: {id}"),
+        });
     }
     Ok(())
 }

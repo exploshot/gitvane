@@ -30,12 +30,22 @@ pub enum CompanionRejection {
     ActionLimit,
     #[error("no agent of this run takes messages now")]
     RunNotListening,
-    #[error("the provider does not offer this decision on the review")]
+    #[error("the provider does not offer this on the review")]
     ReviewActionUnavailable,
-    #[error("a review with unsent comments is open; send or discard it on the computer first")]
+    #[error("the provider holds an unsent review; submit or discard the open review first")]
     ReviewStarted,
-    #[error("the provider did not confirm the review; check it on the computer")]
+    #[error("the provider did not confirm it; check the review on the computer")]
     ReviewUnconfirmed,
+    #[error("only your own comments can be edited or deleted")]
+    CommentNotYours,
+    #[error("the computer could not get this commit; open the review on it once")]
+    CommitsMissing,
+    #[error("an earlier submission locks the pending comments; resolve it on the computer")]
+    DraftLocked,
+    #[error("the pending comments belong to an older commit")]
+    DraftOutdated,
+    #[error("a pending comment cannot be shown whole on the phone; submit on the computer")]
+    DraftUnshown,
     #[error("this computer has no network address a phone can reach")]
     NoAddress,
     #[error("the pairing code could not be drawn")]

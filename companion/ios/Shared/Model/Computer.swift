@@ -48,7 +48,10 @@ struct Right: Equatable {
 
 extension CompanionCapability: CaseIterable {
     public static var allCases: [Self] {
-        [.decideApprovals, .cancelRuns, .steerRuns, .submitReviews, .readToolOutput, .decideToolCalls]
+        [
+            .decideApprovals, .cancelRuns, .steerRuns, .writeReviews, .submitReviews, .readToolOutput,
+            .decideToolCalls,
+        ]
     }
 }
 

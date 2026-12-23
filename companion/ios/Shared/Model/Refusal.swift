@@ -2,6 +2,7 @@ import Foundation
 
 enum Refusal {
     static let actionLimit = "companion_action_limit"
+    static let actionReplayed = "companion_action_replayed"
     static let capabilityMissing = "companion_capability_missing"
     static let malformedRequest = "companion_malformed_request"
     static let stateChanged = "companion_state_changed"
@@ -17,12 +18,17 @@ enum Refusal {
         "companion_approval_settled": .refusedApprovalSettled,
         stateChanged: .refusedStateChanged,
         "companion_files_loading": .filesLoading,
-        "companion_action_replayed": .refusedActionReplayed,
+        actionReplayed: .refusedActionReplayed,
         actionLimit: .refusedActionLimit,
         "companion_run_not_listening": .refusedRunNotListening,
         "companion_review_action_unavailable": .refusedReviewActionUnavailable,
         "companion_review_started": .refusedReviewStarted,
         "companion_review_unconfirmed": .refusedReviewUnconfirmed,
+        "companion_comment_not_yours": .refusedCommentNotYours,
+        "companion_commits_missing": .refusedCommitsMissing,
+        "companion_draft_locked": .refusedDraftLocked,
+        "companion_draft_outdated": .refusedDraftOutdated,
+        "companion_draft_unshown": .refusedDraftUnshown,
         "companion_no_address": .refusedNoAddress,
         "companion_code_unavailable": .refusedCodeUnavailable,
         "companion_not_connected": .failureNotConnected,

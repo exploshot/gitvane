@@ -6358,7 +6358,7 @@ impl RepositoryView {
                     self.history_scopes.pull_requests.clone().into_any_element()
                 }
                 RepositorySubview::Stacks => {
-                    Self::subview_body(self.subview, self.stack_panel(cx)).into_any_element()
+                    Self::fixed_subview_body(self.subview, self.stack_panel(cx)).into_any_element()
                 }
                 RepositorySubview::Issues => {
                     self.history_scopes.issues.clone().cached(fill_style()).into_any_element()

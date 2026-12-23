@@ -11,8 +11,8 @@ use gitvane_core::stack_panel::{
 };
 use gitvane_gpui::element_ids::{
     STACK_APPLY_ID, STACK_CONFIRM_ID, STACK_MENU_ID, STACK_PREVIEW_ID,
-    STACK_RESTORE_EMPTY_SELECTOR, STACK_TIMELINE_SELECTOR, stack_restore_id, stack_row_id,
-    stack_table_row_id,
+    STACK_RESTORE_EMPTY_SELECTOR, STACK_TIMELINE_SELECTOR, stack_inspector_field_id,
+    stack_restore_id, stack_row_id, stack_table_row_id,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
@@ -20,7 +20,10 @@ use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{RepositorySubview, StackBody, StackSections};
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView};
-use gpui::{AppContext, Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    AppContext, Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px, size,
+};
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::DashboardSession;
 
@@ -32,6 +35,8 @@ const READY_POLLS: usize = 200;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const WINDOW_WIDTH_PX: f32 = 1920.0;
 const WINDOW_HEIGHT_PX: f32 = 1080.0;
+const STACK_DETAILS_SCROLL_WINDOW_HEIGHT_PX: f32 = 600.0;
+const STACK_DETAILS_SCROLL_LINES: f32 = -200.0;
 const CHAIN: [&str; 3] = ["feat-a", "feat-b", "feat-c"];
 const SIDE_BRANCH: &str = "side";
 const SIDE_STACK_NAME: &str = "Side work";
@@ -244,6 +249,42 @@ fn applying_a_restack_lands_an_undo_entry_in_the_timeline() {
     assert!(
         mounted.settle(|mounted| mounted.present(&stack_restore_id(0))),
         "no restore point after the restack"
+    );
+}
+
+#[test]
+fn scrolling_stack_details_leaves_the_rail_and_centre_in_place() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    mounted.select_chain();
+    mounted
+        .cx
+        .simulate_resize(size(px(WINDOW_WIDTH_PX), px(STACK_DETAILS_SCROLL_WINDOW_HEIGHT_PX)));
+    mounted.redraw();
+    let rail_selector = stack_row_id(mounted.chain);
+    let centre_selector = stack_table_row_id(CHAIN_BRANCHES - 1);
+    let detail_selector = stack_inspector_field_id("state");
+    let rail_before = mounted.bounds(&rail_selector).expect("rail row before scroll");
+    let centre_before = mounted.bounds(&centre_selector).expect("centre row before scroll");
+    let detail_before = mounted.bounds(&detail_selector).expect("detail field before scroll");
+    let details = mounted.bounds(STACK_TIMELINE_SELECTOR).expect("details column");
+    mounted.cx.simulate_event(ScrollEvent {
+        position: details.center(),
+        delta: ScrollDelta::Lines(point(0.0, STACK_DETAILS_SCROLL_LINES)),
+        ..Default::default()
+    });
+    mounted.redraw();
+    mounted.cx.executor().advance_clock(Duration::from_millis(16));
+    mounted.redraw();
+    let rail_after = mounted.bounds(&rail_selector).expect("rail row after scroll");
+    let centre_after = mounted.bounds(&centre_selector).expect("centre row after scroll");
+    let detail_after = mounted.bounds(&detail_selector).expect("detail field after scroll");
+    assert_eq!(rail_after, rail_before, "scrolling the details column moved the rail");
+    assert_eq!(centre_after, centre_before, "scrolling the details column moved the centre");
+    assert_ne!(
+        detail_after.origin.y, detail_before.origin.y,
+        "scrolling the details column did not move its own content"
     );
 }
 

@@ -83,8 +83,6 @@ pub const PR_COMMENT_PLACEHOLDER: &str = "Leave a comment";
 pub const PR_COMMENT_POST: &str = "Comment";
 pub const PR_CHECKOUT_FAILED: &str = "Could not check out the pull request";
 pub const PR_ACTION_UNCONFIRMED: &str = "The provider did not confirm the pull request action";
-pub const PR_CHECKOUT_DIRTY: &str =
-    "Pull request checkout refused: the working tree has local changes";
 pub const PROVIDER_ACCOUNT_NOT_CONNECTED: &str =
     "The provider account for this pull request is not connected";
 pub const PR_ACTION_NO_REPOSITORY: &str = "No local repository is open for this pull request";

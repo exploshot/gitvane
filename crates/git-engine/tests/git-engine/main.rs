@@ -272,6 +272,8 @@ mod submodules;
 mod subtrees;
 #[path = "../suggestion_apply.rs"]
 mod suggestion_apply;
+#[path = "../switch.rs"]
+mod switch;
 #[path = "../syntax_facts.rs"]
 mod syntax_facts;
 #[path = "../tags.rs"]

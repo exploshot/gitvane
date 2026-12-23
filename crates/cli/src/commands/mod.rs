@@ -73,6 +73,7 @@ pub mod status;
 pub mod storage;
 pub mod submodule;
 pub mod subtree;
+pub mod switch;
 pub mod tag;
 pub mod team_document;
 pub mod transport;
@@ -167,6 +168,8 @@ const CLONE_ABOUT: &str = "Clone a repository";
 const FORGE_ABOUT: &str = "Browse provider repositories";
 const BRANCH_ABOUT: &str = "Inspect and manage branches";
 const CHECKOUT_ABOUT: &str = "Check out a branch or revision";
+const SWITCH_ABOUT: &str =
+    "Switch branches, carrying or stashing local changes that would be overwritten";
 const TAG_ABOUT: &str = "Inspect and manage tags";
 const BUNDLE_ABOUT: &str = "Create, verify and fetch from bundle files";
 const REF_ABOUT: &str = "Create, update and delete arbitrary references";
@@ -592,6 +595,11 @@ pub enum Command {
     Checkout {
         #[command(flatten)]
         args: checkout::CheckoutArgs,
+    },
+    #[command(about = SWITCH_ABOUT)]
+    Switch {
+        #[command(flatten)]
+        args: switch::SwitchArgs,
     },
     #[command(about = TAG_ABOUT)]
     Tag {
@@ -1223,6 +1231,7 @@ async fn dispatch(
         Command::Forge { command } => Box::pin(forge::run(command)).await,
         Command::Branch { command } => Box::pin(branch::run(command, target)).await,
         Command::Checkout { args } => Box::pin(checkout::run(target, args)).await,
+        Command::Switch { args } => Box::pin(switch::run(target, args)).await,
         Command::Tag { command } => Box::pin(tag::run(command, target)).await,
         Command::Bundle { command } => Box::pin(bundle::run(command, target)).await,
         Command::Ref { command } => Box::pin(refs::run(command, target)).await,

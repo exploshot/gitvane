@@ -368,6 +368,13 @@ pub use stash::{
     StashSaveRequest,
 };
 
+pub mod switch;
+
+pub use switch::{
+    SwitchChangesChoice, SwitchReturnOutcome, SwitchReturnStatus, SwitchWithChangesOutcome,
+    SwitchWithChangesRequest,
+};
+
 pub mod branch_integration;
 pub mod durable;
 pub mod shortcut_ids;

@@ -707,6 +707,7 @@ impl RepositoryView {
     pub(super) fn apply_context_effect(&mut self, effect: ContextEffect, cx: &mut Context<Self>) {
         match effect {
             ContextEffect::Plan(plan) => self.spawn_plan(plan, cx),
+            ContextEffect::Switch(target) => self.spawn_switch(target, None, cx),
             ContextEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ContextEffect::OpenFile(index) => self.select_file(index, cx),
             ContextEffect::Rebase { upstream, head } => {

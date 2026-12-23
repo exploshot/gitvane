@@ -23,7 +23,7 @@ pub const REPOSITORY_DIRECTORY: &str = "repository";
 pub const STATE_DIRECTORY: &str = "state";
 
 pub fn init_repository(root: &Path) -> PathBuf {
-    git(root, &["init", "--quiet", REPOSITORY_DIRECTORY]);
+    git(root, &["init", "--quiet", "--initial-branch=main", REPOSITORY_DIRECTORY]);
     root.join(REPOSITORY_DIRECTORY)
 }
 

@@ -77,6 +77,7 @@ pub mod structural_identity;
 pub mod submodule;
 pub mod subtree;
 pub mod suggestion_apply;
+pub mod switch;
 
 pub use account_registry::AccountRegistryRejection;
 pub use branch_hygiene::BranchHygieneRejection;
@@ -98,6 +99,7 @@ pub use structural_identity::StructuralIdentityRejection;
 pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 pub use suggestion_apply::SuggestionApplyRejection;
+pub use switch::{SwitchMutationContext, SwitchMutationRefusal};
 
 use std::path::PathBuf;
 
@@ -1459,6 +1461,13 @@ pub enum Error {
 
     #[error("stash operation refused: {reason}")]
     StashMutationRefused { operation: &'static str, reason: StashMutationRefusal },
+
+    #[error("switch operation refused: {reason}")]
+    SwitchMutationRefused {
+        operation: &'static str,
+        reason: SwitchMutationRefusal,
+        context: Box<SwitchMutationContext>,
+    },
 
     #[error(
         "subtree {operation} at '{prefix}' failed ({original}); rollback also failed: {rollback_detail}"

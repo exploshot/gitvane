@@ -38,6 +38,7 @@ use shared_types::{
     SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, WorktreeLockRequest,
     WorktreeRemoveWithBranchRequest, WorktreeState,
 };
+use shared_types::{SwitchWithChangesOutcome, SwitchWithChangesRequest};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::oneshot::{self, error::TryRecvError};
@@ -380,6 +381,9 @@ pub enum MutationOperation {
         request: MergeLocalPullRequestRequest,
         checks: LocalCheckVerdict,
     },
+    SwitchWithChanges {
+        request: SwitchWithChangesRequest,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -480,6 +484,7 @@ pub enum MutationResult {
     PopStash(StashListing),
     DropStash(StashListing),
     MergeLocalPullRequest(MergeLocalPullRequestOutcome),
+    SwitchWithChanges(SwitchWithChangesOutcome),
 }
 
 impl shared_types::remote_protocol::RpcOperation for MutationOperation {
@@ -621,6 +626,7 @@ impl MutationOperation {
             Self::PopStash { .. } => "pop_stash",
             Self::DropStash { .. } => "drop_stash",
             Self::MergeLocalPullRequest { .. } => "merge_local_pull_request",
+            Self::SwitchWithChanges { .. } => "switch_with_changes",
         }
     }
 }
@@ -734,6 +740,7 @@ impl MutationResult {
         into_apply_stash => ApplyStash: StashListing,
         into_pop_stash => PopStash: StashListing,
         into_drop_stash => DropStash: StashListing,
+        into_switch_with_changes => SwitchWithChanges: SwitchWithChangesOutcome,
     );
 
     pub fn matches(&self, operation: &MutationOperation) -> bool {
@@ -862,6 +869,7 @@ impl MutationResult {
                 | (Self::PopStash(_), MutationOperation::PopStash { .. })
                 | (Self::DropStash(_), MutationOperation::DropStash { .. })
                 | (Self::MergeLocalPullRequest(_), MutationOperation::MergeLocalPullRequest { .. },)
+                | (Self::SwitchWithChanges(_), MutationOperation::SwitchWithChanges { .. })
         )
     }
 }
@@ -1699,6 +1707,10 @@ fn dispatch_mutation(
         }
         MutationOperation::MergeLocalPullRequest { .. } => {
             Err(Error::Multiplan { reason: shared_errors::MultiplanRejection::ApprovalRequired })
+        }
+        MutationOperation::SwitchWithChanges { request } => {
+            git_engine::switch_with_changes(path, &request, environment)
+                .map(MutationResult::SwitchWithChanges)
         }
     }
 }

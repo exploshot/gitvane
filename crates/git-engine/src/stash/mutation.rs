@@ -27,7 +27,7 @@ const APPLY_OPERATION: &str = "apply_stash";
 const POP_OPERATION: &str = "pop_stash";
 const DROP_OPERATION: &str = "drop_stash";
 const INVALID_CONFLICT_PATH: &str = "stash conflict path is not valid UTF-8";
-const NEWEST_STASH_MISSING: &str = "no stash entry found after a successful save";
+const SAVED_STASH_MISSING: &str = "saved stash entry is no longer in the stash list";
 const STASH_INDEX_PATH_MISSING: &str = "stash index has no on-disk path";
 const STASH_INDEX_TIMESTAMP_INVALID: &str = "stash index timestamp predates the Unix epoch";
 const GITLINK_MODE: u32 = 0o160000;
@@ -70,11 +70,26 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     if request.keep_index {
         flags |= StashFlags::KEEP_INDEX;
     }
-    repository
-        .stash_save2(&signature, request.message.as_deref(), Some(flags))
-        .map_err(|err| git_err(SAVE_OPERATION, err))?;
-
-    newest_entry(SAVE_OPERATION, repo_path)
+    let oid = repository.stash_save2(&signature, request.message.as_deref(), Some(flags)).map_err(
+        |error| Error::Git {
+            operation: SAVE_OPERATION,
+            detail: format!("{error}; changes may be in the stash list"),
+        },
+    )?;
+    let saved = || {
+        crate::stash::list_stashes(repo_path)?
+            .entries
+            .into_iter()
+            .find(|entry| entry.oid == oid.to_string())
+            .ok_or_else(|| Error::Git {
+                operation: SAVE_OPERATION,
+                detail: SAVED_STASH_MISSING.to_owned(),
+            })
+    };
+    saved().map_err(|error| Error::Git {
+        operation: SAVE_OPERATION,
+        detail: format!("stash {oid}: {error}; changes may be in the stash list"),
+    })
 }
 
 fn mark_same_second_index_entries_for_content_check(repository: &Repository) -> Result<(), Error> {
@@ -138,6 +153,16 @@ pub fn pop_stash(
     request: &StashPopRequest,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<StashListing, Error> {
+    pop_stash_reporting_removal(repo_path, request, environment)??;
+    crate::stash::list_stashes(repo_path)
+}
+
+// see NGG-4366
+pub(crate) fn pop_stash_reporting_removal(
+    repo_path: &str,
+    request: &StashPopRequest,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<Result<(), Error>, Error> {
     let mut repository = open_repository(repo_path)?;
     let lock_repository = open_repository(repo_path)?;
     let stash = LockedStash::new(
@@ -154,9 +179,7 @@ pub fn pop_stash(
         &request.oid,
         request.reinstate_index,
     )?;
-    stash.remove()?;
-    drop(repository);
-    crate::stash::list_stashes(repo_path)
+    Ok(stash.remove())
 }
 
 fn apply_without_conflict(
@@ -382,13 +405,4 @@ fn require_local_changes(
         return Err(refused(operation, StashMutationRefusal::NoLocalChanges));
     }
     Ok(())
-}
-
-fn newest_entry(operation: &'static str, repo_path: &str) -> Result<StashEntry, Error> {
-    let listing = crate::stash::list_stashes(repo_path)?;
-    listing
-        .entries
-        .into_iter()
-        .find(|entry| entry.index == 0)
-        .ok_or_else(|| Error::Git { operation, detail: NEWEST_STASH_MISSING.to_string() })
 }

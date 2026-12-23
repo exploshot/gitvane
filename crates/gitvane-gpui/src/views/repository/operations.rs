@@ -386,7 +386,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match plan {
-            Some(Ok(plan)) => self.spawn_plan_at(path, plan, None, cx),
+            Some(Ok(plan)) => self.spawn_plan_at(path, plan, cx),
             Some(Err(refusal)) => self.refuse_operation(refusal, cx),
             None => {}
         }
@@ -557,49 +557,36 @@ impl RepositoryView {
 
     pub(super) fn spawn_plan(&mut self, plan: OperationPlan, cx: &mut Context<Self>) {
         let path = self.path.clone();
-        self.spawn_plan_at(path, plan, None, cx);
+        self.spawn_plan_at(path, plan, cx);
     }
 
     pub(super) fn spawn_plan_at(
         &mut self,
         path: PathBuf,
         plan: OperationPlan,
-        reveal: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let OperationPlan { operations, job, failure, checkout } = plan;
+        let OperationPlan { operations, job, failure } = plan;
         self.release_shown_stash(&operations);
         let request = self.session_request();
         let working = self.runtime.mutate_all(path, operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
-        self.ref_mutations += u32::from(checkout);
-        let selected = self.graph_selected.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, job, working, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.ref_mutations = view.ref_mutations.saturating_sub(u32::from(checkout));
-                    match outcome {
-                        Ok(results) => {
-                            let outcome = classify_results(&results, request.as_ref());
-                            let switched = matches!(outcome, OperationOutcome::Completed);
-                            for leftover in results.iter().filter_map(integration_leftover) {
-                                view.warn_leftover(Some(leftover), cx);
-                            }
-                            view.finish_plan_outcome(outcome, job, cx);
-                            if switched
-                                && view.graph_selected == selected
-                                && let Some(sha) = &reveal
-                            {
-                                view.select_revealed(sha, cx);
-                            }
+                view.update(cx, |view, cx| match outcome {
+                    Ok(results) => {
+                        let outcome = classify_results(&results, request.as_ref());
+                        for leftover in results.iter().filter_map(integration_leftover) {
+                            view.warn_leftover(Some(leftover), cx);
                         }
-                        Err(error) => {
-                            view.report_operation_error(failure, &error, cx);
-                            if !matches!(view.state, RepositoryState::Unavailable(_)) {
-                                view.reload(cx);
-                            }
+                        view.finish_plan_outcome(outcome, job, cx);
+                    }
+                    Err(error) => {
+                        view.report_operation_error(failure, &error, cx);
+                        if !matches!(view.state, RepositoryState::Unavailable(_)) {
+                            view.reload(cx);
                         }
                     }
                 });

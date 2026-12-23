@@ -217,7 +217,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-errors': '5f9425d82c163ee366a7051b28ddf4b00bd4928acb0ead41fd811a5671a7fcd0',
     'shared-types': '8d62cd613e60037f2f63d450a93e3107db2e07e3d54f3904567c9b933e1b56f0',
     'gitvane-cli': '5e7781924bb03fdf276f1a69849e54863d3739e478b92ae8cc190a98a58b302c',
-    'gitvane-gpui': '8a3738c187edbeb4734507869883356cdf31631bf435ef06ad8efb5ff7bbdf76',
+    'gitvane-gpui': '5808cd811a78179a61231a5a9209f34b5197e035384346d2549231dc404b7608',
     'workspace-runtime': 'fdb8a13b5f3c6aa797de4790ddf7bdf39d2e50e66b085bb16fbe348e2d66ed1e',
     'review-analysis/ordering': 'd1cfc3f57a5512297f6905e27183942d9511c95f99aaff4d84eace6da2b67dfe',
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',

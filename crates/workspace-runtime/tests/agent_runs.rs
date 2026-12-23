@@ -310,6 +310,9 @@ async fn store_guest_mcp_configuration_with_definition(
     .await
     .expect("policy digest");
     assert!(!approved_tools.is_empty());
+    store::set_tool_approval_scope(fixture.store.as_ref(), ToolApprovalScope::Global)
+        .await
+        .expect("global approval scope");
     for tool in approved_tools {
         let approval = ToolApproval::new(
             ToolApprovalScope::Global,

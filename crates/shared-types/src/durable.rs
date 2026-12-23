@@ -640,6 +640,7 @@ pub fn team_relay_url_valid(raw: &str) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct AppSettings {
+    pub automatic_fetch: crate::automatic_fetch::AutomaticFetchSettings,
     pub general: GeneralSettings,
     pub appearance: AppearanceSettings,
     pub diff_layout: DiffLayout,

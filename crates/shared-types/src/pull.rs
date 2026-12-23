@@ -10,7 +10,19 @@ pub enum PullPolicy {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullTarget {
+    pub remote_name: String,
+    pub branch_name: String,
+    pub expected_oid: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PullRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<PullTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_branch: Option<String>,
     pub policy: PullPolicy,
 }
 
@@ -35,6 +47,7 @@ pub enum PullRefusalReason {
     OperationInProgress,
     Diverged,
     HeadChanged,
+    RemoteChanged,
     UnrelatedHistories,
 }
 

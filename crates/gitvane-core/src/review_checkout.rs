@@ -2,6 +2,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use git_engine::RepositoryCredentials;
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
@@ -52,11 +53,12 @@ pub async fn fetch_pull_request(
     path: PathBuf,
     request: FetchRequest,
 ) -> Result<FetchOutcome> {
+    let credentials = GitConfigCredentials.for_repository(&path, Arc::default());
     let settlement = session
         .transport(
             path,
             TransportOperation::Fetch { request },
-            Arc::new(GitConfigCredentials),
+            credentials,
             Arc::new(crate::team_document_endpoint::local_key_vault()),
             None,
         )

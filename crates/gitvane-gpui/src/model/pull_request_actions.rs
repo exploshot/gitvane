@@ -277,10 +277,8 @@ pub fn control_block(
                 && row.detail.unsuccessful_checks.is_some_and(|count| count > 0)
             {
                 Some(copy::PR_ACTION_CHECKS_FAILING)
-            } else if row.detail.checks_unknown {
-                Some(copy::PR_ACTION_CHECKS_UNKNOWN)
             } else {
-                None
+                row.detail.checks_block
             }
         }),
         PullRequestControl::Review => write_block(row, bar).or_else(|| {

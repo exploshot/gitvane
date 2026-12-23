@@ -30,7 +30,7 @@ const SSH_EMPTY_CONFIG: &str = "/dev/null";
 const GIT_SSH_COMMAND: &str = "GIT_SSH_COMMAND";
 const GIT_SSH: &str = "GIT_SSH";
 const CORE_SSH_COMMAND: &str = "core.sshCommand";
-const IDENTITY_NONE: &str = "none";
+const SSH_NONE: &str = "none";
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const TIMEOUT_CONFIGURATION_INVALID: &str = "SSH command timeout is invalid";
 const PASSWD_BUFFER_BYTES: usize = 16384;
@@ -40,7 +40,18 @@ const SSH_LOCAL_USER_UNAVAILABLE: &str = "local account name could not be resolv
 const TRANSPORT_PROGRAM_MISSING: &str = "SSH transport program was not found";
 const SSH_OUTPUT_LIMIT: &str = "SSH command output exceeded the limit";
 const SSH_COMMAND_TIMEOUT: &str = "SSH transport command timed out";
+const SSH_ACCEPTED_KEYS: [&str; 2] = ["pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes"];
+const SSH_PROXY_KEYS: [&str; 2] = ["proxyjump", "proxycommand"];
+const SSH_BATCH_MODE_KEY: &str = "batchmode ";
+const SSH_BATCH_MODE_ENABLED: &str = "yes";
+const SSH_SECURITY_KEY_PREFIX: &str = "sk-";
+const SSH_SECURITY_PROVIDER_KEY: &str = "securitykeyprovider ";
+const SSH_DISABLE_SECURITY_PROVIDER: &str = " -o SecurityKeyProvider=none";
 const SSH_IDENTITY_KEY: &str = "identityfile ";
+const SSH_IDENTITY_AGENT_KEY: &str = "identityagent ";
+const INTERACTIVE_AGENT_MARKERS: [&str; 5] =
+    ["1password", "secretive", "gpg-agent", "bitwarden", "yubikey-agent"];
+const SSH_AGENT_SOCKET_UNREADABLE: &str = "SSH agent socket could not be resolved";
 const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 const SSH_HOSTNAME_KEY: &str = "hostname ";
 const SSH_USER_KEY: &str = "user ";
@@ -60,7 +71,7 @@ pub(super) fn prepare(repo: &Repository, config: &Config, url: &str) -> Result<(
     let core_command = match config.get_string(CORE_SSH_COMMAND) {
         Ok(command) => Some(command),
         Err(error) if error.code() == git2::ErrorCode::NotFound => None,
-        Err(_) => return Err(Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE }),
+        Err(_) => return Err(config_unavailable()),
     };
     if std::env::var_os(GIT_SSH_COMMAND).is_some()
         || std::env::var_os(GIT_SSH).is_some()
@@ -69,15 +80,17 @@ pub(super) fn prepare(repo: &Repository, config: &Config, url: &str) -> Result<(
         return Ok(());
     }
     let identity = RemoteIdentity::parse(url)?;
-    let (user, port) = ssh_url_options(url);
-    let configured = ssh_config(identity.host(), user, port, None)?;
-    let defaults = ssh_config(identity.host(), user, port, Some(Path::new(SSH_EMPTY_CONFIG)))?;
-    if configured.identities == defaults.identities {
+    let configured = ssh_config(&mut Command::new(SSH), url)?;
+    let defaults =
+        ssh_config(Command::new(SSH).args([SSH_CONFIG_FILE_FLAG, SSH_EMPTY_CONFIG]), url)?;
+    let configured_identities = configured.identities();
+    let default_identities = defaults.identities();
+    if configured_identities == default_identities {
         return Ok(());
     }
     let custom: Vec<_> =
-        configured.identities.iter().filter(|path| !defaults.identities.contains(path)).collect();
-    let selected = if custom.is_empty() { configured.identities.iter().collect() } else { custom };
+        configured_identities.iter().filter(|path| !default_identities.contains(path)).collect();
+    let selected = if custom.is_empty() { configured_identities.iter().collect() } else { custom };
     let repository_directory = repository_directory(repo)?;
     for path in selected {
         let Some(path) = expand_identity(path, &configured, identity.host(), repository_directory)?
@@ -123,59 +136,126 @@ pub fn ssh_login_user(request: &CredentialRequest) -> Result<String, Error> {
     if let Some(user) = request.username_from_url() {
         return Ok(user.to_owned());
     }
-    let (_, port) = ssh_url_options(request.url());
-    match ssh_config(request.remote().host(), None, port, None) {
-        Ok(config) => Ok(config.user),
+    match ssh_config(&mut Command::new(SSH), request.url()) {
+        Ok(config) => Ok(config.value(SSH_USER_KEY)?.to_owned()),
         Err(Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING }) => current_account_name(),
         Err(error) => Err(error),
     }
 }
 
-struct SshConfig {
-    identities: Vec<String>,
-    hostname: String,
-    user: String,
-    port: String,
+pub(super) struct SshConfig(String);
+
+impl SshConfig {
+    fn value(&self, key: &str) -> Result<&str, Error> {
+        self.0.lines().find_map(|line| line.strip_prefix(key)).ok_or_else(config_unavailable)
+    }
+
+    fn identities(&self) -> Vec<&str> {
+        self.0
+            .lines()
+            .filter_map(|line| line.strip_prefix(SSH_IDENTITY_KEY))
+            .filter(|path| *path != SSH_NONE)
+            .collect()
+    }
+
+    fn accepted_algorithms(&self) -> Result<(&str, &str), Error> {
+        self.0
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .find(|(key, _)| SSH_ACCEPTED_KEYS.contains(key))
+            .ok_or_else(config_unavailable)
+    }
+
+    pub(super) fn may_ask(&self) -> Result<bool, Error> {
+        let (_, algorithms) = self.accepted_algorithms()?;
+        Ok(self.value(SSH_BATCH_MODE_KEY)? != SSH_BATCH_MODE_ENABLED
+            || algorithms
+                .split(',')
+                .any(|algorithm| algorithm.starts_with(SSH_SECURITY_KEY_PREFIX))
+            || self
+                .0
+                .lines()
+                .filter_map(|line| line.split_once(' '))
+                .any(|(key, value)| SSH_PROXY_KEYS.contains(&key) && value != SSH_NONE))
+    }
+
+    pub(super) fn unattended_options(
+        &self,
+        url: &str,
+        directory: &Path,
+    ) -> Result<Option<String>, Error> {
+        let identity = RemoteIdentity::parse(url)?;
+        let socket = match self.0.lines().find_map(|line| line.strip_prefix(SSH_IDENTITY_AGENT_KEY))
+        {
+            Some(SSH_NONE) => None,
+            Some(SSH_AGENT_VARIABLE) | None => {
+                std::env::var_os(SSH_AGENT_VARIABLE).map(PathBuf::from)
+            }
+            Some(path) => {
+                let Some(socket) = expand_identity(path, self, identity.host(), directory)? else {
+                    return Ok(None);
+                };
+                Some(socket)
+            }
+        };
+        if let Some(socket) = socket {
+            if named_interactive_agent(&socket) {
+                return Ok(None);
+            }
+            match std::fs::canonicalize(&socket) {
+                Ok(resolved) if named_interactive_agent(&resolved) => return Ok(None),
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(Error::Git {
+                        operation: SSH,
+                        detail: format!("{SSH_AGENT_SOCKET_UNREADABLE}: {error}"),
+                    });
+                }
+            }
+        }
+        let (key, algorithms) = self.accepted_algorithms()?;
+        let algorithms = algorithms
+            .split(',')
+            .filter(|algorithm| !algorithm.starts_with(SSH_SECURITY_KEY_PREFIX))
+            .collect::<Vec<_>>()
+            .join(",");
+        if algorithms.is_empty() {
+            return Err(config_unavailable());
+        }
+        let mut options = format!(" -o '{key}={}'", algorithms.replace('\'', "'\\''"));
+        if self.0.lines().any(|line| line.starts_with(SSH_SECURITY_PROVIDER_KEY)) {
+            options.push_str(SSH_DISABLE_SECURITY_PROVIDER);
+        }
+        Ok(Some(options))
+    }
 }
 
-fn ssh_config(
-    host: &str,
-    user: Option<&str>,
-    port: Option<&str>,
-    config: Option<&Path>,
-) -> Result<SshConfig, Error> {
-    let mut command = Command::new(SSH);
-    if let Some(path) = config {
-        command.arg(SSH_CONFIG_FILE_FLAG).arg(path);
-    }
+fn named_interactive_agent(path: &Path) -> bool {
+    let lower = path.to_string_lossy().to_ascii_lowercase();
+    INTERACTIVE_AGENT_MARKERS.iter().any(|marker| lower.contains(marker))
+}
+
+pub(super) fn ssh_config(command: &mut Command, url: &str) -> Result<SshConfig, Error> {
+    let identity = RemoteIdentity::parse(url)?;
+    let (user, port) = ssh_url_options(url);
     if let Some(user) = user {
         command.arg(SSH_CONFIG_USER_FLAG).arg(user);
     }
     if let Some(port) = port {
         command.arg(SSH_CONFIG_PORT_FLAG).arg(port);
     }
-    command.arg(SSH_CONFIG_QUERY).arg(host);
-    let stdout = query(&mut command)?;
-    let text = std::str::from_utf8(&stdout)
-        .map_err(|_| Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE })?;
-    let identities = text
-        .lines()
-        .filter_map(|line| line.strip_prefix(SSH_IDENTITY_KEY))
-        .filter(|path| *path != IDENTITY_NONE)
-        .map(str::to_owned)
-        .collect();
-    let value = |key: &str| {
-        text.lines()
-            .find_map(|line| line.strip_prefix(key))
-            .map(str::to_owned)
-            .ok_or(Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE })
-    };
-    Ok(SshConfig {
-        identities,
-        hostname: value(SSH_HOSTNAME_KEY)?,
-        user: value(SSH_USER_KEY)?,
-        port: value(SSH_PORT_KEY)?,
-    })
+    command.arg(SSH_CONFIG_QUERY).arg(identity.host());
+    let stdout = query(command)?;
+    let config = SshConfig(String::from_utf8(stdout).map_err(|_| config_unavailable())?);
+    for key in [SSH_HOSTNAME_KEY, SSH_USER_KEY, SSH_PORT_KEY] {
+        config.value(key)?;
+    }
+    Ok(config)
+}
+
+fn config_unavailable() -> Error {
+    Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE }
 }
 
 fn expand_identity(
@@ -195,14 +275,13 @@ fn expand_identity(
             expanded.push(character);
             continue;
         }
-        let token =
-            chars.next().ok_or(Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE })?;
+        let token = chars.next().ok_or_else(config_unavailable)?;
         match token {
             SSH_TOKEN_MARKER => expanded.push(SSH_TOKEN_MARKER),
-            SSH_TOKEN_HOST => expanded.push_str(&config.hostname),
+            SSH_TOKEN_HOST => expanded.push_str(config.value(SSH_HOSTNAME_KEY)?),
             SSH_TOKEN_ORIGINAL_HOST => expanded.push_str(original_host),
-            SSH_TOKEN_REMOTE_USER => expanded.push_str(&config.user),
-            SSH_TOKEN_PORT => expanded.push_str(&config.port),
+            SSH_TOKEN_REMOTE_USER => expanded.push_str(config.value(SSH_USER_KEY)?),
+            SSH_TOKEN_PORT => expanded.push_str(config.value(SSH_PORT_KEY)?),
             SSH_TOKEN_HOME => expanded.push_str(&home.to_string_lossy()),
             _ => return Ok(None),
         }
@@ -258,8 +337,7 @@ fn current_account<T>(
 }
 
 fn user_home(user: &str) -> Result<PathBuf, Error> {
-    let name = CString::new(user)
-        .map_err(|_| Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE })?;
+    let name = CString::new(user).map_err(|_| config_unavailable())?;
     let mut account = std::mem::MaybeUninit::<libc::passwd>::uninit();
     let mut result = std::ptr::null_mut();
     let mut buffer = vec![0_u8; PASSWD_BUFFER_BYTES];
@@ -277,11 +355,11 @@ fn user_home(user: &str) -> Result<PathBuf, Error> {
 
 fn account_home(status: libc::c_int, account: *mut libc::passwd) -> Result<PathBuf, Error> {
     if status != 0 || account.is_null() {
-        return Err(Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE });
+        return Err(config_unavailable());
     }
     let directory_pointer = unsafe { (*account).pw_dir };
     if directory_pointer.is_null() {
-        return Err(Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE });
+        return Err(config_unavailable());
     }
     let directory = unsafe { CStr::from_ptr(directory_pointer) };
     Ok(PathBuf::from(OsStr::from_bytes(directory.to_bytes())))
@@ -318,8 +396,10 @@ pub(super) fn ssh_url_options(url: &str) -> (Option<&str>, Option<&str>) {
 }
 
 fn query(command: &mut Command) -> Result<Vec<u8>, Error> {
+    unsafe {
+        command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(std::io::Error::from));
+    }
     let mut child = command
-        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

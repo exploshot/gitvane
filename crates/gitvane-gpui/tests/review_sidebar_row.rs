@@ -1,3 +1,4 @@
+use gitvane_gpui::atoms::BadgeTone;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     LabelView, ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect,
@@ -5,9 +6,10 @@ use gitvane_gpui::model::{
     PullRequestHead, PullRequestRowView, ReviewTarget, StatusEffect, control_block,
 };
 use pull_request_support::pull_request;
+use shared_types::check_outcome::FORK_PIPELINE_NOT_COUNTED;
 use shared_types::provider::{
-    ProviderCheck, ProviderCheckPage, ProviderPullRequestAction, ProviderReviewDetail,
-    ProviderReviewStatus,
+    ProviderCheck, ProviderCheckDiagnostic, ProviderCheckPage, ProviderPullRequestAction,
+    ProviderReviewDetail, ProviderReviewStatus,
 };
 use shared_types::pull_request_ipc::{PullRequestReviewerDisplay, PullRequestReviewerDisplayKind};
 
@@ -127,6 +129,35 @@ fn open_review_sidebar_row_matches_the_listed_row() {
         control_block(PullRequestControl::Merge, unknown.pull_request_row().expect("row"), &bar),
         Some(copy::PR_ACTION_CHECKS_UNKNOWN)
     );
+    let mut fork = pull_request(NUMBER, false);
+    fork.display.head_branch = Some("topic".to_owned());
+    fork.display.ci_rollup = Some(FORK_PIPELINE_NOT_COUNTED.to_owned());
+    let listed = pull_request_support::listed_rows(vec![fork]).into_iter().next().expect("row");
+    let mut checks = check_page(Vec::new(), None);
+    checks.diagnostics.push(ProviderCheckDiagnostic {
+        run_id: "52".to_owned(),
+        message: FORK_PIPELINE_NOT_COUNTED.to_owned(),
+    });
+    let unlisted = ReviewTarget { source: None, ..ReviewTarget::from_row(&listed) };
+    let review = opened(unlisted, &listed, checks);
+    assert_eq!(review.checks_empty(), copy::PR_ACTION_CHECKS_FORK);
+    for row in [&listed, review.pull_request_row().expect("sidebar row")] {
+        assert_eq!(row.detail.ci.as_ref().expect("badge").tone, BadgeTone::Neutral);
+        assert_eq!(
+            control_block(PullRequestControl::Merge, row, &bar),
+            Some(copy::PR_ACTION_CHECKS_FORK)
+        );
+    }
+    let counted = opened(
+        ReviewTarget::from_row(&listed),
+        &listed,
+        check_page(
+            vec![ProviderCheck { conclusion: Some("success".to_owned()), ..failed_check(0) }],
+            None,
+        ),
+    );
+    let sidebar = counted.pull_request_row().expect("sidebar row");
+    assert_eq!(control_block(PullRequestControl::Merge, sidebar, &bar), None);
 }
 
 #[test]

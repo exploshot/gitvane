@@ -468,6 +468,17 @@ impl GithubAdapter {
         Ok(ForgeRepositoryListing { items, has_more })
     }
 
+    pub async fn branch_protected(
+        &self,
+        repository: &RepositoryIdentity,
+        branch: &str,
+    ) -> Result<bool> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["branches".to_owned(), branch.to_owned()]);
+        let value = self.client.get(&borrow_path(&path)).await?;
+        wire::flag(&value, "protected")
+    }
+
     pub async fn repository(&self, locator: &RepositoryLocator) -> Result<RepositorySummary> {
         let (owner, name) = locator.require_flat()?;
         parse_repository(&self.client.get(&["repos", owner, name]).await?, self.scope().instance())

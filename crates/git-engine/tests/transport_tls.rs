@@ -343,7 +343,11 @@ fn trusted_tls_transport_regressions() {
     }
     let error = git_engine::pull_branch(
         fixture.local.workdir().unwrap().to_str().unwrap(),
-        &shared_types::PullRequest { policy: shared_types::PullPolicy::FastForwardOnly },
+        &shared_types::PullRequest {
+            target: None,
+            expected_branch: None,
+            policy: shared_types::PullPolicy::FastForwardOnly,
+        },
         &Missing,
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -387,7 +391,7 @@ fn trusted_tls_transport_regressions() {
         fixture.local.remote_set_url("origin", &server.url()).unwrap();
         let error = git_engine::push_branch(
             fixture.local.workdir().unwrap().to_str().unwrap(),
-            &PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false },
+            &PushRequest { remote_name: "origin".into(), branch_name: "main".into() },
             &Credentials::default(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
@@ -431,7 +435,7 @@ fn trusted_tls_transport_regressions() {
     fixture.local.remote_set_url("origin", &server.url()).unwrap();
     let error = git_engine::push_branch(
         fixture.local.workdir().unwrap().to_str().unwrap(),
-        &PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false },
+        &PushRequest { remote_name: "origin".into(), branch_name: "main".into() },
         &Credentials::default(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )

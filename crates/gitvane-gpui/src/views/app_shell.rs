@@ -228,6 +228,7 @@ pub struct AppShell {
     review_origins: HashMap<TabKey, ReviewOrigin>,
     review_panes: Entity<ReviewPanes>,
     session_save_failed: bool,
+    automatic_fetch_settings_failed: bool,
     saved_on_dashboard: bool,
     local_pull_requests_generation: u64,
     window_observers: Option<(Subscription, Subscription, Subscription)>,
@@ -323,6 +324,7 @@ impl AppShell {
             review_origins: HashMap::new(),
             review_panes: cx.new(|_| ReviewPanes::default()),
             session_save_failed: false,
+            automatic_fetch_settings_failed: false,
             saved_on_dashboard: false,
             local_pull_requests_generation: 0,
             window_observers: None,
@@ -1511,7 +1513,7 @@ impl AppShell {
             .tabs
             .active()
             .and_then(OpenRepository::view)
-            .and_then(|view| view.read(cx).footer_branch());
+            .and_then(|view| view.read(cx).footer_branch(cx));
         self.footer.update(cx, |footer, cx| {
             footer.set_branch(branch, cx);
             footer.set_review_label(label, cx);
@@ -1740,6 +1742,69 @@ impl AppShell {
         }
     }
 
+    fn automatic_fetch_tick(
+        &mut self,
+        settings: shared_errors::Result<AppSettings>,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = match settings {
+            Ok(settings) => {
+                self.automatic_fetch_settings_failed = false;
+                settings
+            }
+            Err(error) => {
+                if !std::mem::replace(&mut self.automatic_fetch_settings_failed, true) {
+                    self.report(copy::SETTINGS_APPLY_FAILED, error, cx);
+                }
+                return;
+            }
+        };
+        self.sync_footer_review(cx);
+        let views = self.open_repository_views();
+        for view in &views {
+            view.update(cx, |view, cx| view.refresh_fetch_status(cx));
+        }
+        let live: Vec<_> =
+            views.iter().flat_map(|view| view.read(cx).automatic_fetch_remotes()).collect();
+        let now = crate::model::times::epoch_seconds(std::time::SystemTime::now());
+        let open_tabs: Vec<_> = live.iter().map(|(common, _)| common.clone()).collect();
+        let active = (self.navigation.underlying() == ShellPage::Workspace)
+            .then(|| self.repository_view().map(|view| view.read(cx).automatic_fetch_remotes()))
+            .flatten()
+            .and_then(|remotes| remotes.into_iter().next().map(|(common, _)| common));
+        let history = cx.default_global::<crate::model::FetchHistory>();
+        history.0.retain(|key, state| {
+            state.blocked || state.running || state.refused.is_some() || live.contains(key)
+        });
+        for key in &live {
+            history.0.entry(key.clone()).or_default();
+        }
+        let remotes: Vec<_> = history
+            .0
+            .iter()
+            .filter(|(key, state)| state.running || live.contains(key))
+            .map(|((path, remote), state)| (path.clone(), remote.clone(), state.clone()))
+            .collect();
+        if let Some(index) = workspace_runtime::automatic_fetch::next_fetch(
+            now,
+            &settings.automatic_fetch,
+            &remotes,
+            active.as_deref(),
+            &open_tabs,
+        ) {
+            let (path, remote, _) = &remotes[index];
+            let key = (path.clone(), remote.clone());
+            if let Some(view) = views
+                .into_iter()
+                .find(|view| view.read(cx).automatic_fetch_remotes().contains(&key))
+            {
+                view.update(cx, |view, cx| {
+                    view.start_automatic_fetch(key, settings.automatic_fetch.prune, cx)
+                });
+            }
+        }
+    }
+
     fn observe_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.window_observers.is_some() {
             return;
@@ -1771,6 +1836,32 @@ impl AppShell {
                         view.update(cx, |view, cx| view.sync_pull_requests_quietly(cx));
                     }
                 });
+            }
+        })
+        .detach();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(theme::AUTOMATIC_FETCH_TICK_INTERVAL).await;
+                let Some(shell) = this.upgrade() else {
+                    return;
+                };
+                let (state, store) = shell.read_with(cx, |shell, cx| {
+                    let state =
+                        shell.settings.as_ref().map(|view| view.read(cx).model().state().clone());
+                    (state, shell.store.clone())
+                });
+                let settings = cx
+                    .background_spawn(async move {
+                        if let Some(crate::model::SettingsState::Loaded(document)) = state {
+                            return document.app_settings();
+                        }
+                        let store = store.ok_or_else(|| Error::Validation {
+                            reason: copy::SETTINGS_STORE_UNAVAILABLE.to_owned(),
+                        })?;
+                        app_settings(&store)
+                    })
+                    .await;
+                shell.update(cx, |shell, cx| shell.automatic_fetch_tick(settings, cx));
             }
         })
         .detach();

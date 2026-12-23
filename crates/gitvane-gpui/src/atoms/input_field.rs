@@ -220,9 +220,9 @@ impl CodeEditor {
     }
 
     pub fn element(&self, readonly: bool) -> Div {
-        div().key_context(CODE_EDITOR_CONTEXT).h_full().child(
-            field_frame(code_editor(&self.state, self.language, readonly).bordered(false).h_full())
-                .h_full(),
-        )
+        div()
+            .key_context(CODE_EDITOR_CONTEXT)
+            .h_full()
+            .child(field_frame(code_editor(&self.state, self.language, readonly).h_full()).h_full())
     }
 }

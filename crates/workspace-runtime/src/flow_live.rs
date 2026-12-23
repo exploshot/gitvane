@@ -1349,7 +1349,12 @@ impl LiveFlowRunner {
         if target_oid != expected_start {
             return Err(unavailable());
         }
-        let mut sources_confirmed = true;
+        let mut sources_confirmed = is_commit_confirmed_or_own(
+            self.store.as_ref(),
+            &common,
+            &execution.package.repository_path,
+            &target_oid,
+        )?;
         for pull_request in pull_requests {
             progress.ensure_active()?;
             if pull_request.state == git_engine::LocalPullRequestState::Merged {

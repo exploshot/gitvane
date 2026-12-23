@@ -223,14 +223,16 @@ pub const AGENT_ACCESS_FORK_RUN: &str = "Run";
 
 pub const ACCOUNT_PREFERENCE_TITLE: &str = "Model account";
 pub const ACCOUNT_PREFERENCE_CLOSE: &str = "Cancel";
-pub const ACCOUNT_PREFERENCE_BOTH_BODY: &str = "This repository has both a subscription account and an account paid by key. Choose how \
-     agents use them.";
-pub const ACCOUNT_PREFERENCE_SOLO_BODY: &str =
-    "This repository has an account paid by key and no subscription account. May agents use it?";
+pub const ACCOUNT_PREFERENCE_BOTH_BODY: &str = "You have a subscription account and an API key account. Choose how agent runs use them. You can change this in the account settings.";
+pub const ACCOUNT_PREFERENCE_SOLO_BODY: &str = "You have an API key account and no subscription account. May agent runs use it? Its use is charged to the key.";
 pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_LABEL: &str =
     "Subscription first, API key when it is at its limit or busy";
-pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_DETAIL: &str = "At the spending limit the run ends with the reason; it does not move to the key account \
-     silently.";
+pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_DETAIL: &str =
+    "The key is charged only while the subscription cannot take the run.";
+pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_DETAIL: &str =
+    "At its limit a run waits or ends with the reason. The key is used only when you choose it.";
+pub const ACCOUNT_PREFERENCE_KEY_FIRST_DETAIL: &str = "At the spending limit of the key the run ends with the reason. It does not move to the \
+     subscription.";
 pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_LABEL: &str = "Subscription only";
 pub const ACCOUNT_PREFERENCE_KEY_FIRST_LABEL: &str = "API key first";
 pub const ACCOUNT_PREFERENCE_ALLOW_LABEL: &str = "Agents may use it";

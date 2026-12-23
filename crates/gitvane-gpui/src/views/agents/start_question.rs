@@ -55,13 +55,13 @@ const ACCOUNT_PREFERENCE_BOTH_OPTIONS: [AgentAccessOption<AgentRunAction>; 3] = 
     AgentAccessOption {
         id: ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_ID,
         label: copy::ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_LABEL,
-        detail: "",
+        detail: copy::ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_DETAIL,
         action: AgentRunAction::ChooseAccountPreference(KeyAccountUse::OnlyWhenChosen),
     },
     AgentAccessOption {
         id: ACCOUNT_PREFERENCE_KEY_FIRST_ID,
         label: copy::ACCOUNT_PREFERENCE_KEY_FIRST_LABEL,
-        detail: "",
+        detail: copy::ACCOUNT_PREFERENCE_KEY_FIRST_DETAIL,
         action: AgentRunAction::ChooseAccountPreference(KeyAccountUse::First),
     },
 ];
@@ -140,15 +140,11 @@ impl AgentsView {
                 } else {
                     copy::ACCOUNT_PREFERENCE_SOLO_BODY
                 };
-                let body = match repository_label {
-                    Some(label) => format!("{label}{}{prompt}", copy::AGENT_RUNS_SEPARATOR),
-                    None => prompt.to_owned(),
-                };
                 Some(agent_access_modal(
                     AgentAccessModal {
                         selector: ACCOUNT_PREFERENCE_MODAL_SELECTOR,
                         title: copy::ACCOUNT_PREFERENCE_TITLE,
-                        body: Some(body.into()),
+                        body: Some(prompt.into()),
                         options,
                         close_label: copy::ACCOUNT_PREFERENCE_CLOSE,
                         focus: &self.question_focus,

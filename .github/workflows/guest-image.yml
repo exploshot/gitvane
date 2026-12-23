@@ -149,7 +149,7 @@ jobs:
       SIGNATURE_VERIFY_ATTEMPTS: 6
       SIGNATURE_VERIFY_PAUSE_SECONDS: 10
       OIDC_ISSUER: https://token.actions.githubusercontent.com
-      CERTIFICATE_IDENTITY: https://github.com/exploshot/next-git-gui/.github/workflows/guest-image.yml@refs/heads/main
+      CERTIFICATE_IDENTITY: https://github.com/exploshot/gitvane/.github/workflows/guest-image.yml@refs/heads/main
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

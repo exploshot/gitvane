@@ -389,6 +389,9 @@ impl GraphModel {
             let view = GraphRefView::of(branch, &trackers, trunk);
             self.refs.entry(branch.target_sha.clone()).or_default().push(view);
         }
+        for refs in self.refs.values_mut() {
+            refs.sort_by_key(|view| (!view.current(), view.color != Some(theme::TRUNK_COLOR)));
+        }
         self.match_count.take();
         self.reconcile(branches)
     }

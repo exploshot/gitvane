@@ -184,6 +184,7 @@ pub fn select_row<A: Clone + 'static>(
             DropdownAlign::End,
             move |_, _, cx| dismiss(close.clone(), cx),
         )
+        .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
         .into_any_element()],
     )
 }

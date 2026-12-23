@@ -64,6 +64,7 @@ fn stash() -> StashEntry {
 fn data() -> RepositoryData {
     RepositoryData {
         trunk: Listing::Listed("main".to_owned()),
+        common_directory: Some(std::path::PathBuf::from("/repo/.git")),
         branches: vec![
             branch("main", true, HEAD_OID),
             branch("feature", false, FEATURE_OID),
@@ -71,6 +72,7 @@ fn data() -> RepositoryData {
         ],
         tags: Listing::Listed(vec!["v1".to_owned()]),
         remotes: Vec::new(),
+        fetch_status: Listing::Listed(Default::default()),
         stashes: vec![stash()],
         worktrees: Listing::Listed(Vec::new()),
         submodules: Listing::Listed(SubmoduleListing {

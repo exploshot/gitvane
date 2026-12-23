@@ -344,9 +344,11 @@ fn engine_rows_disable_push_on_a_detached_head() {
     }];
     let detached = RepositoryData {
         trunk: Listing::Listed("main".to_owned()),
+        common_directory: Some(std::path::PathBuf::from("/repo/.git")),
         branches: Vec::new(),
         tags: Listing::Listed(Vec::new()),
         remotes,
+        fetch_status: Listing::Listed(Default::default()),
         stashes: Vec::new(),
         worktrees: Listing::Listed(Vec::new()),
         submodules: Listing::Listed(SubmoduleListing {

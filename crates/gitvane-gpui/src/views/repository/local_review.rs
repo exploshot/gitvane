@@ -19,6 +19,7 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     DiffStatus, FooterBranch, HeadChip, LocalReviewAction, LocalReviewField, MergeChoice,
     RepositoryPullRequestsBody, SplitSide,
+    times::{MILLIS_PER_SECOND, absolute_label},
 };
 use crate::molecules::RowContext;
 use crate::organisms::{LocalReviewWorkspace, ReviewGutters, local_review_workspace};
@@ -36,12 +37,47 @@ impl RepositoryView {
         }
     }
 
-    pub fn footer_branch(&self) -> Option<FooterBranch> {
+    pub fn footer_branch(&self, cx: &App) -> Option<FooterBranch> {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
         let changes = self.working.change_count()?;
-        Some(FooterBranch::from_head(HeadChip::of(data, Some(changes)), changes))
+        let mut branch = FooterBranch::from_head(HeadChip::of(data, Some(changes)), changes);
+        let status = data.fetch_status.listed();
+        branch.fetch_age = match status {
+            Some(status) => copy::fetch_age(status.fetched_at),
+            None => copy::FETCH_AGE_UNAVAILABLE.to_owned(),
+        };
+        branch.fetch_hint = match data.fetch_status.failure() {
+            Some(error) => error.to_string(),
+            None => match status
+                .and_then(|status| status.fetched_at)
+                .and_then(|at| at.checked_mul(MILLIS_PER_SECOND))
+                .and_then(absolute_label)
+            {
+                Some(label) => label,
+                None => copy::FETCHED_UNAVAILABLE.to_owned(),
+            },
+        };
+        let state = data
+            .common_directory
+            .as_ref()
+            .zip(cx.try_global::<crate::model::FetchHistory>())
+            .and_then(|(common, history)| {
+                let upstream = data.head_branch()?.upstream.as_deref()?;
+                let remote = data
+                    .remotes
+                    .iter()
+                    .filter(|remote| upstream.starts_with(&format!("{}/", remote.name)))
+                    .max_by_key(|remote| remote.name.len())?;
+                history.0.get(&(common.clone(), remote.name.clone()))
+            });
+        branch.fetch_failed = state.is_some_and(|state| state.failures > 0);
+        if let Some(error) = state.and_then(|state| state.last_error.as_deref()) {
+            branch.fetch_hint.push('\n');
+            branch.fetch_hint.push_str(error);
+        }
+        Some(branch)
     }
 
     pub fn review_label(&self) -> Option<SharedString> {

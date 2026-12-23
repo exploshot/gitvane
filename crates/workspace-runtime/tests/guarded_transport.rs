@@ -99,15 +99,17 @@ impl Fixture {
         }
     }
     fn pull() -> TransportOperation {
-        TransportOperation::Pull { request: PullRequest { policy: PullPolicy::FastForwardOnly } }
+        TransportOperation::Pull {
+            request: PullRequest {
+                target: None,
+                expected_branch: None,
+                policy: PullPolicy::FastForwardOnly,
+            },
+        }
     }
     fn push() -> TransportOperation {
         TransportOperation::Push {
-            request: PushRequest {
-                remote_name: "origin".into(),
-                branch_name: "main".into(),
-                force: false,
-            },
+            request: PushRequest { remote_name: "origin".into(), branch_name: "main".into() },
         }
     }
     fn unchanged(&self) {

@@ -71,7 +71,7 @@ fn cases() -> Vec<(Value, Value)> {
             json!({"operation":"pull","data":{"branchName":"main","remoteName":"origin","upstreamRef":"refs/remotes/origin/main","previousOid":null,"targetOid":null,"headOid":null,"status":"upToDate","refusalReason":null,"rebase":null}}),
         ),
         (
-            request("push", json!({"remoteName":"origin","branchName":"main","force":false})),
+            request("push", json!({"remoteName":"origin","branchName":"main"})),
             json!({"operation":"push","data":{"remoteName":"origin","branchName":"main","localOid":"2222222222222222222222222222222222222222","advertisedRemoteOid":"1111111111111111111111111111111111111111","remoteOid":"2222222222222222222222222222222222222222","warnings":[]}}),
         ),
     ]

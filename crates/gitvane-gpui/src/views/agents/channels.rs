@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use gpui::{Context, Window};
 use shared_types::{AgentRunId, RunState};
+use workspace_runtime::agent_tooling::TakeBack;
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
@@ -90,7 +91,31 @@ impl AgentsView {
         );
     }
 
+    fn load_saved(&mut self, cx: &mut Context<Self>) {
+        let label = match self.channels.model.saved.start() {
+            Begin::Deferred => return,
+            Begin::First => Some(copy::JOB_LOADING_AGENT_TOOLING),
+            Begin::Refresh => None,
+        };
+        let job =
+            RunsJob::new(label, copy::AGENT_TOOLING_SAVED_FAILED, copy::AGENT_TOOLING_SAVED_GROUP);
+        self.runs_job(
+            job.failing(|view| {
+                view.channels.model.saved.reset();
+                view.channels.model.saved.abort();
+            }),
+            self.runs_backend.saved_tool_approvals(),
+            move |view, saved, cx| {
+                if view.channels.model.saved.apply(Some(()), (), saved) {
+                    view.load_saved(cx);
+                }
+            },
+            cx,
+        );
+    }
+
     fn load_tooling(&mut self, run: AgentRunId, cx: &mut Context<Self>) {
+        self.load_saved(cx);
         let Some(path) = self.repository_key() else {
             return;
         };
@@ -122,6 +147,12 @@ impl AgentsView {
         cx: &mut Context<Self>,
     ) {
         self.runs_job(act_job(label), work, |view, (), cx| view.channel_tab_opened(cx), cx);
+    }
+
+    fn take_back(&mut self, selection: TakeBack, cx: &mut Context<Self>) {
+        self.channels.model.drop_grants();
+        let work = self.runs_backend.tool_take_back(selection);
+        self.channel_mutation(copy::JOB_TAKING_BACK_AGENT_TOOLS, work, cx);
     }
 
     fn channel_action(&mut self, action: ChannelAction, cx: &mut Context<Self>) {
@@ -217,6 +248,9 @@ impl AgentsView {
                 let work = self.runs_backend.tool_activation(path, server_id, digest, active);
                 self.channel_mutation(copy::JOB_SETTING_AGENT_ACTIVATION, work, cx);
             }
+            ChannelAction::TakeBackOne(id) => self.take_back(TakeBack::One(id), cx),
+            ChannelAction::TakeBackRepository => self.take_back(TakeBack::Repository(path), cx),
+            ChannelAction::TakeBackAll => self.take_back(TakeBack::All, cx),
             ChannelAction::Refresh => self.channel_tab_opened(cx),
             ChannelAction::ConfirmPending | ChannelAction::DismissPending => {}
         }

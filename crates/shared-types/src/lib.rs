@@ -1,4 +1,5 @@
 pub mod account_registry;
+pub mod automatic_fetch;
 mod merge_recovery;
 pub use merge_recovery::{MergeRecoveryState, MergeRecoveryToken};
 
@@ -44,8 +45,9 @@ pub use agent_tooling::{
     AgentProposalDraftRef, AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitKind,
     LimitSignal, McpServerActivation, McpServerStatus, ModelLane, ModelProvenance,
     PositiveTimestamp, ResetTime, RoleToolTemplate, RunToolGrant, RunToolGrantPreview,
-    ToolApproval, ToolApprovalScope, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision,
-    ToolDecisionSource, ToolGrantPreviewDecision, ToolingConfigurationStatus,
+    SavedToolApproval, ToolApproval, ToolApprovalScope, ToolCallInput, ToolCallOutput,
+    ToolCallRecord, ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
+    ToolingConfigurationStatus,
 };
 pub use microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,
@@ -166,7 +168,7 @@ pub use pr_query::{
     PR_QUERY_EMPTY_GROUP, PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH, PR_QUERY_MAX_LABEL_BYTES,
     PR_QUERY_MAX_TEXT_BYTES, PrQuery, PrQueryRange, PrQueryReview, PrQueryState,
 };
-pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus};
+pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus, PullTarget};
 pub use pull_request_inbox::{
     ConditionalValidatorRecord, DASHBOARD_RECENT_PR_MAX_PAGES, DASHBOARD_RECENT_PR_WINDOW_DAYS,
     MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES, MAX_CONDITIONAL_REQUEST_KEY_BYTES,
@@ -1627,7 +1629,6 @@ pub struct FetchOutcome {
 pub struct PushRequest {
     pub remote_name: String,
     pub branch_name: String,
-    pub force: bool,
 }
 
 pub fn branch_push_ref(branch_name: &str) -> String {
@@ -1641,12 +1642,42 @@ pub fn branch_push_ref(branch_name: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PushRefspecRequest {
+    #[serde(default)]
+    pub expected_local_oid: Option<String>,
     pub remote_name: String,
     pub source_branch: String,
     pub destination_branch: String,
     pub expected_remote_oid: Option<String>,
     #[serde(default)]
     pub no_verify: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RejectedPush {
+    pub branch_name: String,
+    pub local_oid: String,
+    pub remote_url: String,
+    pub remote_oid: Option<String>,
+    pub is_default_branch: Option<bool>,
+    pub comparison: RemoteCommitLoss,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum RemoteCommitLoss {
+    Unknown,
+    Known { commits: Vec<RemoteOnlyCommit>, total: usize, lost_total: usize },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteOnlyCommit {
+    pub oid: String,
+    pub subject: String,
+    pub author: String,
+    pub time: i64,
+    pub would_be_lost: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

@@ -184,6 +184,7 @@ mod pin;
 mod pull_request_preview;
 mod pull_requests;
 mod ref_menu;
+mod rejected_push;
 mod release;
 mod revision_browser;
 mod searches;
@@ -527,6 +528,7 @@ pub struct RepositoryView {
     management_focus: FocusHandle,
     worktrees_modal: worktrees_modal::WorktreesModalState,
     submodule_modal: modal_focus::ModalFocus,
+    rejected_push: rejected_push::RejectedPushState,
     revision_browser: revision_browser::RevisionBrowserState,
     workers: workers::WorkersState,
     account_emails_failure_reported: bool,
@@ -759,6 +761,7 @@ impl RepositoryView {
             management_focus: cx.focus_handle(),
             worktrees_modal: worktrees_modal::WorktreesModalState::new(cx),
             submodule_modal: modal_focus::ModalFocus::new(cx),
+            rejected_push: rejected_push::RejectedPushState::new(cx),
             revision_browser: revision_browser::RevisionBrowserState::new(cx),
             workers: workers::WorkersState::new(),
             account_emails_failure_reported: false,
@@ -1008,6 +1011,7 @@ impl RepositoryView {
         }
         self.sync_graph_worktrees();
         self.sync_operation_job(cx);
+        self.refresh_fetch_status(cx);
         if matches!(self.state, RepositoryState::Ready(_)) && !self.graph.in_flight() {
             self.finish_first_page(cx);
         }
@@ -1627,6 +1631,7 @@ impl RepositoryView {
             || self.context.is_open()
             || self.submodule_modal_open()
             || self.revision_browser_open()
+            || self.rejected_push.pending.is_some()
     }
 
     fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -4338,6 +4343,8 @@ impl RepositoryView {
                     ready: matches!(self.state, RepositoryState::Ready(_)),
                     running: self.commands.running(),
                 },
+                command_options_ready: self.remote_host.is_some()
+                    || self.commands.options().is_some(),
                 compact,
                 remote_host: self.remote_host.clone(),
                 open_menu: self.toolbar_menu,
@@ -6626,6 +6633,7 @@ impl Render for RepositoryView {
             window.focus(&self.root_focus, cx);
         }
         self.surface_was_open = surface_open;
+        self.rejected_push.modal.take_focus(window, cx);
         let branch_form_open = self.management.branch_form_open();
         if branch_form_open != self.branch_blur.is_some() {
             if branch_form_open {
@@ -6686,6 +6694,7 @@ impl Render for RepositoryView {
             .children(self.operations_toolbar(cx))
             .children(self.management_toolbar(cx))
             .child(body)
+            .children(self.rejected_push_modal(cx))
             .children(self.discard_modal(cx))
             .children(self.dependency_config_modal(cx))
             .children(self.preview_form(&Self::preview_handler(&cx.entity())))

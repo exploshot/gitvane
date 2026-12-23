@@ -17,7 +17,7 @@ use git_engine::{
     CloneProcess, CredentialRequest, CredentialSource, GitCredential, RepositoryCredentials,
     SshTransport, fetch_remote,
 };
-use shared_errors::{Error, TransportCause};
+use shared_errors::{AutomaticFetchRefusal, Error, TransportCause};
 use shared_types::{FetchRequest, PullPolicy, PullRequest, PullStatus};
 
 use crate::common;
@@ -143,6 +143,12 @@ fn isolated_environment() -> (tempfile::TempDir, Environment) {
     let temp = tempfile::tempdir().unwrap();
     let environment = Environment::new(temp.path());
     (temp, environment)
+}
+
+fn isolated_global_config(root: &Path) -> PathBuf {
+    let home = root.join("home");
+    unsafe { git2::opts::set_search_path(git2::ConfigLevel::Global, home.as_path()).unwrap() };
+    home.join(".gitconfig")
 }
 
 struct NoCredential;
@@ -430,11 +436,7 @@ fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
     let push_phases = Mutex::new(Vec::new());
     let push = push_branch_with_checkpoint(
         fixture_path(&fixture),
-        &PushRequest {
-            remote_name: "origin".to_owned(),
-            branch_name: "main".to_owned(),
-            force: false,
-        },
+        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
         &NoCredential,
         &|phase| {
             push_phases.lock().unwrap().push(phase);
@@ -534,6 +536,7 @@ fn expected_oid_lease_refuses_a_remote_move_before_upload() {
     let result = push_refspec_with_checkpoint(
         fixture_path(&fixture),
         &PushRefspecRequest {
+            expected_local_oid: None,
             remote_name: "origin".to_owned(),
             source_branch: "main".to_owned(),
             destination_branch: "main".to_owned(),
@@ -571,11 +574,7 @@ fn ssh_push_reports_remote_hook_rejection() {
     script(&fixture.remote.path().join("hooks/pre-receive"), "#!/bin/sh\nexit 1\n");
     let result = push_branch_with_checkpoint(
         fixture_path(&fixture),
-        &PushRequest {
-            remote_name: "origin".to_owned(),
-            branch_name: "main".to_owned(),
-            force: false,
-        },
+        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
         &NoCredential,
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -601,11 +600,7 @@ fn user_hook_stderr_cannot_report_an_authentication_failure() {
     script(&hooks.join("pre-push"), "#!/bin/sh\nprintf 'permission denied\\n' >&2\nexit 1\n");
     let result = push_branch_with_checkpoint(
         fixture_path(&fixture),
-        &PushRequest {
-            remote_name: "origin".to_owned(),
-            branch_name: "main".to_owned(),
-            force: false,
-        },
+        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
         &NoCredential,
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -666,7 +661,7 @@ fn ssh_pull_cancellation_stops_an_active_transfer() {
     let start = std::time::Instant::now();
     let outcome = git_engine::pull_branch(
         fixture_path(&fixture),
-        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &PullRequest { target: None, expected_branch: None, policy: PullPolicy::FastForwardOnly },
         &NoCredential,
         &|| invoked.exists(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -942,11 +937,7 @@ fn multiple_push_urls_are_refused_before_any_upload() {
     assert!(add.success());
     let result = push_branch_with_checkpoint(
         path,
-        &PushRequest {
-            remote_name: "origin".to_owned(),
-            branch_name: "main".to_owned(),
-            force: false,
-        },
+        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
         &NoCredential,
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -984,11 +975,7 @@ fn caller_remote_url_selects_ssh_for_fetch_push_and_delete() {
     advance_local(&fixture);
     let push = push_branch_with_checkpoint(
         fixture_path(&fixture),
-        &PushRequest {
-            remote_name: "origin".to_owned(),
-            branch_name: "main".to_owned(),
-            force: false,
-        },
+        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
         &RefusingCredential,
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::HonourCaller,
@@ -1028,11 +1015,7 @@ fn push_authorizes_the_push_instead_of_url() {
     let source = SignallingCredential { authorized: Mutex::new(authorized) };
     let result = push_branch_with_checkpoint(
         fixture_path(&fixture),
-        &PushRequest {
-            remote_name: "origin".to_owned(),
-            branch_name: "main".to_owned(),
-            force: false,
-        },
+        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
         &source,
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -1066,6 +1049,7 @@ fn ssh_no_verify_skips_the_user_hook_but_keeps_the_upload_fence() {
         &format!("#!/bin/sh\nprintf invoked > '{}'\nexit 1\n", invoked.display()),
     );
     let request = PushRefspecRequest {
+        expected_local_oid: None,
         remote_name: "origin".to_owned(),
         source_branch: "main".to_owned(),
         destination_branch: "main".to_owned(),
@@ -1114,6 +1098,7 @@ fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
     let commit = fixture.local.find_commit(local).unwrap();
     fixture.local.tag_lightweight(SSH_TAG_NAME, commit.as_object(), false).unwrap();
     let request = PushRefspecRequest {
+        expected_local_oid: None,
         remote_name: "origin".to_owned(),
         source_branch: SSH_TAG_NAME.to_owned(),
         destination_branch: SSH_TAG_NAME.to_owned(),
@@ -1483,11 +1468,7 @@ fn ssh_push_runs_the_user_hook_once_with_the_update_and_stops_on_failure() {
     );
     let refused = push_branch_with_checkpoint(
         fixture_path(&fixture),
-        &PushRequest {
-            remote_name: "origin".to_owned(),
-            branch_name: "main".to_owned(),
-            force: false,
-        },
+        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
         &NoCredential,
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -1618,4 +1599,180 @@ fn an_ssh_clone_uses_the_ssh_program_and_keeps_the_typed_url_as_origin() {
     let cloned = git2::Repository::open(&destination).unwrap();
     let origin = cloned.config().unwrap().get_string("remote.origin.url").unwrap();
     assert_eq!(origin, typed);
+}
+
+struct Unattended;
+
+impl CredentialSource for Unattended {
+    fn unattended(&self) -> bool {
+        true
+    }
+    fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
+        panic!("unattended SSH requested a credential")
+    }
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport, Error> {
+        Ok(SshTransport::UserConfig)
+    }
+}
+
+#[test]
+fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command() {
+    if isolated_ssh_test(
+        "ssh_transport::unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command",
+    ) {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let log = temp.path().join("unattended-arguments");
+    let command = script(
+        &temp.path().join("configured ssh"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ncase \" $* \" in *' -G '*) cat \"$1\"; exit 0 ;; esac\nexit 1\n",
+            log.display()
+        ),
+    );
+    let config_file = temp.path().join("effective-config");
+    let global = isolated_global_config(temp.path());
+    for key in ["pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes"] {
+        for provider in ["", "securitykeyprovider internal\n"] {
+            for agent in ["none", "${OP_SOCK}", "%x", "/agent/1password.sock"] {
+                std::fs::write(&config_file, format!("hostname example.test\nuser git\nport 22\nidentityagent {agent}\n{key} ssh-ed25519,sk-ssh-ed25519@openssh.com,ssh-rsa,sk-ecdsa-sha2-nistp256@openssh.com\n{provider}")).unwrap();
+                std::fs::write(
+                    &global,
+                    format!(
+                        "[core]\n sshCommand = \"'{}' '{}'\"\n",
+                        command.display(),
+                        config_file.display()
+                    ),
+                )
+                .unwrap();
+                for from_environment in [false, true] {
+                    unsafe {
+                        if from_environment {
+                            std::env::set_var(
+                                "GIT_SSH_COMMAND",
+                                format!("'{}' '{}'", command.display(), config_file.display()),
+                            );
+                        } else {
+                            std::env::remove_var("GIT_SSH_COMMAND");
+                        }
+                    }
+                    std::fs::write(&log, "").unwrap();
+                    let result = fetch_remote(
+                        repo.workdir().unwrap().to_str().unwrap(),
+                        &request(),
+                        &Unattended,
+                        git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    );
+                    let arguments = std::fs::read_to_string(&log).unwrap();
+                    assert!(
+                        arguments.starts_with(&format!(
+                            "{}\n-l\ngit\n-G\nexample.test\n",
+                            config_file.display()
+                        )),
+                        "{arguments}"
+                    );
+                    if agent == "none" {
+                        assert!(result.is_err());
+                        assert!(
+                            arguments.contains(&format!("{key}=ssh-ed25519,ssh-rsa\n")),
+                            "{arguments}"
+                        );
+                        assert_eq!(
+                            arguments.contains("SecurityKeyProvider=none"),
+                            !provider.is_empty()
+                        );
+                        assert!(arguments.contains("BatchMode=yes\n"));
+                        assert!(arguments.contains("StrictHostKeyChecking=yes\n"));
+                        assert!(arguments.contains("PKCS11Provider=none\n"));
+                        assert!(arguments.contains("ControlPath=none\n"));
+                        assert!(!arguments.contains("-*sk-*"));
+                    } else {
+                        assert!(
+                            matches!(
+                                result,
+                                Err(Error::AutomaticFetchRefused {
+                                    reason: AutomaticFetchRefusal::SshMayAsk,
+                                    ..
+                                })
+                            ),
+                            "{result:?}"
+                        );
+                        assert!(!arguments.contains("git-upload-pack"), "{arguments}");
+                    }
+                }
+            }
+        }
+    }
+    std::fs::write(&config_file, "not an SSH configuration\n").unwrap();
+    std::fs::write(&log, "").unwrap();
+    let result = fetch_remote(
+        repo.workdir().unwrap().to_str().unwrap(),
+        &request(),
+        &Unattended,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(result, Err(Error::RemoteTransport { .. })));
+    let arguments = std::fs::read_to_string(&log).unwrap();
+    assert!(arguments.contains("-G\n"));
+    assert!(!arguments.contains("git-upload-pack"));
+}
+
+#[test]
+fn unattended_ssh_refuses_overridden_security_key_filter() {
+    if isolated_ssh_test("ssh_transport::unattended_ssh_refuses_overridden_security_key_filter") {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let log = temp.path().join("ssh-arguments");
+    let fetched = temp.path().join("fetch-ran");
+    let resolved = temp.path().join("resolved-configuration");
+    let command = script(
+        &temp.path().join("configured ssh"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ncase \" $* \" in *' -G '*) printf '%s\\n' 'hostname example.test' 'user git' 'port 22' 'identityagent none' 'batchmode yes'; cat '{}'; exit 0 ;; esac\ntouch '{}'\nexit 1\n",
+            log.display(),
+            resolved.display(),
+            fetched.display(),
+        ),
+    );
+    std::fs::write(
+        isolated_global_config(temp.path()),
+        format!(
+            "[core]\n sshCommand = \"'{}' -o PubkeyAcceptedKeyTypes=+ssh-rsa\"\n",
+            command.display(),
+        ),
+    )
+    .unwrap();
+
+    for settings in [
+        "pubkeyacceptedkeytypes ssh-ed25519,sk-ssh-ed25519@openssh.com,ssh-rsa\n",
+        "pubkeyacceptedkeytypes ssh-ed25519,ssh-rsa\nproxyjump bastion\n",
+        "pubkeyacceptedkeytypes ssh-ed25519,ssh-rsa\nproxycommand ssh -W %h:%p bastion\n",
+    ] {
+        std::fs::write(&resolved, settings).unwrap();
+        std::fs::write(&log, "").unwrap();
+        let result = fetch_remote(
+            repo.workdir().unwrap().to_str().unwrap(),
+            &request(),
+            &Unattended,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        );
+
+        assert!(
+            matches!(
+                result,
+                Err(Error::AutomaticFetchRefused { reason: AutomaticFetchRefusal::SshMayAsk, .. })
+            ),
+            "{result:?}"
+        );
+        let arguments = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(arguments.lines().filter(|line| *line == "-G").count(), 2);
+        assert_eq!(arguments.matches("PubkeyAcceptedKeyTypes=+ssh-rsa\n").count(), 2);
+        assert!(arguments.contains("pubkeyacceptedkeytypes=ssh-ed25519,ssh-rsa\n"));
+        assert!(arguments.contains("BatchMode=yes\n"));
+        assert!(!fetched.try_exists().unwrap());
+    }
 }

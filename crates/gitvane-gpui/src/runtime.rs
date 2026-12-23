@@ -3,7 +3,7 @@ pub mod dashboard_startup;
 pub mod index_ready;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::future::Future;
+use std::future::{Future, ready};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -15,7 +15,7 @@ use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
-use git_engine::GitEnvironmentPolicy;
+use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
 use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
 };
@@ -91,7 +91,7 @@ use gitvane_core::stack_submission_session::CredentialWarningSink;
 use gpui::SvgRenderer;
 use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::time::SystemClock;
-use providers::git_config_credentials::GitConfigCredentials;
+use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use shared_errors::{Error, JobCancellationCause, Result, RunHostUnavailableReason};
@@ -1034,15 +1034,14 @@ async fn repository_source(
 }
 
 async fn linked_connection(
-    session: &Arc<DashboardSession>,
     providers: Option<RepositoryProviders>,
-    path: PathBuf,
+    source: impl Future<Output = Result<RepositorySource>>,
 ) -> Result<Option<(ProviderRepository, Arc<Connection>)>> {
     let Some(providers) = providers else {
         return Ok(None);
     };
-    let source = repository_source(session, path).await?;
-    let Some(repository) = resolve_linked_repository(&providers.environment, source).await? else {
+    let Some(repository) = resolve_linked_repository(&providers.environment, source.await?).await?
+    else {
         return Ok(None);
     };
     let connection = providers.environment.provider().connection(&repository.connection_id).await?;
@@ -1203,7 +1202,7 @@ impl RepositoryRuntime {
         run_started_on(&self.handle, body(Arc::clone(&self.session)))
     }
 
-    fn read_operation<T: Send + 'static>(
+    pub(crate) fn read_operation<T: Send + 'static>(
         &self,
         path: PathBuf,
         operation: ReadOperation,
@@ -1736,7 +1735,7 @@ impl RepositoryRuntime {
         let providers = self.providers.clone();
         self.on_session(move |session| async move {
             let Some((repository, connection)) =
-                linked_connection(&session, providers, path).await?
+                linked_connection(providers, repository_source(&session, path)).await?
             else {
                 return Ok(None);
             };
@@ -1754,7 +1753,9 @@ impl RepositoryRuntime {
             else {
                 return Ok(None);
             };
-            let Some((repository, _)) = linked_connection(&session, providers, path).await? else {
+            let Some((repository, _)) =
+                linked_connection(providers, repository_source(&session, path)).await?
+            else {
                 return Ok(None);
             };
             cached_account_emails(cache, &repository).await
@@ -1772,7 +1773,7 @@ impl RepositoryRuntime {
                 return Ok(None);
             };
             let Some((repository, connection)) =
-                linked_connection(&session, providers, path).await?
+                linked_connection(providers, repository_source(&session, path)).await?
             else {
                 return Ok(None);
             };
@@ -2881,9 +2882,15 @@ impl RepositoryRuntime {
             let uncounted = RepositoryData::uncounted_branches(&branches);
             Ok(RepositoryData {
                 trunk: Listing::from_read(trunk),
+                common_directory: if is_remote_path(&path) {
+                    None
+                } else {
+                    Some(session.granted_common(&path)?)
+                },
                 branches,
                 tags: Listing::Pending,
                 remotes,
+                fetch_status: Listing::Pending,
                 stashes: stashes.entries,
                 worktrees: Listing::Pending,
                 submodules: Listing::Pending,
@@ -2958,6 +2965,62 @@ impl RepositoryRuntime {
                     result => return result,
                 }
             }
+        })
+    }
+
+    pub fn rejected_push(
+        &self,
+        path: PathBuf,
+        request: shared_types::PushRefspecRequest,
+        list_limit: usize,
+    ) -> RuntimeFuture<(
+        shared_types::RejectedPush,
+        Result<bool>,
+        Result<Option<shared_types::PullPolicy>>,
+    )> {
+        let providers = self.providers.clone();
+        let remote_name = request.remote_name.clone();
+        let policy = self.read_operation(
+            path.clone(),
+            ReadOperation::ConfiguredPullPolicy {},
+            ReadResult::into_configured_pull_policy,
+        );
+        self.on_session(move |session| async move {
+            let credentials = GitConfigCredentials.for_repository(&path, Arc::default());
+            let report = session
+                .read_from_remote(
+                    path,
+                    ReadOperation::RejectedPush { request, list_limit },
+                    credentials,
+                )
+                .await?
+                .into_rejected_push()?;
+            let policy = policy.await;
+            let protection = async {
+                let providers = providers.ok_or_else(|| Error::Validation {
+                    reason: crate::copy::REJECTED_PUSH_NO_PROVIDER.to_owned(),
+                })?;
+                let source = RepositorySource::Remote {
+                    remotes: vec![shared_types::RemoteEntry {
+                        name: remote_name,
+                        sanitized_url: report.remote_url.clone(),
+                    }],
+                };
+                let linked = linked_connection(Some(providers), ready(Ok(source))).await?;
+                let (repository, connection) = linked.ok_or_else(|| Error::Validation {
+                    reason: crate::copy::REJECTED_PUSH_NOT_LINKED.to_owned(),
+                })?;
+                let identity = repository_identity(connection.adapter.scope(), &repository)?;
+                connection
+                    .adapter
+                    .branch_protected(&identity, &report.branch_name)
+                    .await?
+                    .ok_or_else(|| Error::Validation {
+                        reason: crate::copy::REJECTED_PUSH_UNSUPPORTED.to_owned(),
+                    })
+            }
+            .await;
+            Ok((report, protection, policy))
         })
     }
 
@@ -3406,10 +3469,30 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move { session.provider_accounts().await })
     }
 
+    pub fn automatic_fetch(
+        &self,
+        path: PathBuf,
+        request: shared_types::FetchRequest,
+    ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
+        let credentials = Arc::new(GitConfigCredentialSource::unattended(path.clone()));
+        self.transport_with(path, TransportOperation::Fetch { request }, credentials, None)
+    }
+
     pub fn transport(
         &self,
         path: PathBuf,
         operation: TransportOperation,
+        job: Option<JobId>,
+    ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
+        let credentials = GitConfigCredentials.for_repository(&path, Arc::default());
+        self.transport_with(path, operation, credentials, job)
+    }
+
+    fn transport_with(
+        &self,
+        path: PathBuf,
+        operation: TransportOperation,
+        credentials: Arc<dyn git_engine::CredentialSource>,
         job: Option<JobId>,
     ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
         self.on_session(move |session| async move {
@@ -3418,7 +3501,7 @@ impl RepositoryRuntime {
                 .transport(
                     path,
                     operation,
-                    Arc::new(GitConfigCredentials),
+                    credentials,
                     Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
                     job,
                 )

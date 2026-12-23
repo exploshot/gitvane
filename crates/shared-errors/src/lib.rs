@@ -282,6 +282,27 @@ impl std::fmt::Display for TransportCause {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutomaticFetchRefusal {
+    UntrustedConfig,
+    UnsafeRefspec,
+    UnsupportedAddress,
+    SshMayAsk,
+}
+
+impl std::fmt::Display for AutomaticFetchRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::UntrustedConfig => "its configuration is not trusted for an unattended fetch",
+            Self::UnsafeRefspec => "its fetch refspec would move a local branch",
+            Self::UnsupportedAddress => "its address is not an HTTPS or SSH address",
+            Self::SshMayAsk => {
+                "its SSH settings use a jump host, a proxy command or options that may ask for input"
+            }
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DispatchPhase {
     PreSend,
     PostSend,
@@ -977,8 +998,7 @@ pub enum Error {
     Signing { detail: String },
 
     #[error(
-        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid}); to overwrite deliberately pass --expected-remote-oid {}",
-        remote_oid_display(remote_oid),
+        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid})",
         remote_oid_display(remote_oid)
     )]
     PushNonFastForward {
@@ -986,6 +1006,16 @@ pub enum Error {
         branch_name: String,
         remote_oid: Option<String>,
         local_oid: String,
+    },
+
+    #[error(
+        "overwrite of '{branch_name}' on '{remote_name}' refused: the remote branch moved (remote {})",
+        remote_oid_display(observed_remote_oid)
+    )]
+    PushOverwriteRefused {
+        remote_name: String,
+        branch_name: String,
+        observed_remote_oid: Option<String>,
     },
 
     #[error(
@@ -1013,6 +1043,9 @@ pub enum Error {
 
     #[error("credential for '{host}' is missing")]
     MissingCredential { host: String, username: Option<String> },
+
+    #[error("automatic fetch refused for '{remote_name}': {reason}")]
+    AutomaticFetchRefused { remote_name: String, reason: AutomaticFetchRefusal },
 
     #[error("credential store unavailable: {reason}")]
     CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason },

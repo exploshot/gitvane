@@ -72,6 +72,7 @@ fn refusal_word(reason: PullRefusalReason) -> &'static str {
         PullRefusalReason::OperationInProgress => "operation_in_progress",
         PullRefusalReason::Diverged => "diverged",
         PullRefusalReason::HeadChanged => "head_changed",
+        PullRefusalReason::RemoteChanged => "remote_changed",
         PullRefusalReason::UnrelatedHistories => "unrelated_histories",
     }
 }

@@ -195,3 +195,5 @@ mod working_tree;
 mod worktree_health;
 #[path = "../worktree_inspection.rs"]
 mod worktree_inspection;
+#[path = "../written_markdown.rs"]
+mod written_markdown;

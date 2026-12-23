@@ -246,6 +246,7 @@ impl PartialEq for MarkdownNode {
 pub struct MarkdownExtensions {
     enable_mdx: bool,
     enable_frontmatter: bool,
+    preserve_hard_wraps: bool,
     block_parsers: Vec<Arc<MarkdownBlockParserFn>>,
     block_renderers: HashMap<SharedString, Arc<MarkdownBlockRenderFn>>,
     inline_parsers: Vec<Arc<MarkdownInlineParserFn>>,
@@ -283,6 +284,22 @@ impl MarkdownExtensions {
         self.enable_mdx = true;
         self.bump_revision();
         self
+    }
+
+    /// Keep a single newline inside a paragraph as a rendered line break.
+    ///
+    /// Off by default: a CommonMark soft break collapses to a space so a
+    /// paragraph reflows to the available width. Set this for text whose
+    /// author already chose its line breaks (a provider comment or issue
+    /// body), not for hard-wrapped Markdown files such as a README.
+    pub fn preserve_hard_wraps(mut self) -> Self {
+        self.preserve_hard_wraps = true;
+        self.bump_revision();
+        self
+    }
+
+    pub(crate) fn preserves_hard_wraps(&self) -> bool {
+        self.preserve_hard_wraps
     }
 
     /// Register a parser for block-level Markdown AST nodes.
@@ -352,6 +369,7 @@ impl MarkdownExtensions {
         self.parser_revision == other.parser_revision
             && self.enable_mdx == other.enable_mdx
             && self.enable_frontmatter == other.enable_frontmatter
+            && self.preserve_hard_wraps == other.preserve_hard_wraps
             && self.block_parsers.len() == other.block_parsers.len()
             && self.block_renderers.len() == other.block_renderers.len()
             && self.inline_parsers.len() == other.inline_parsers.len()

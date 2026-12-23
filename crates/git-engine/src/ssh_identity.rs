@@ -30,7 +30,7 @@ const SSH_EMPTY_CONFIG: &str = "/dev/null";
 const GIT_SSH_COMMAND: &str = "GIT_SSH_COMMAND";
 const GIT_SSH: &str = "GIT_SSH";
 const CORE_SSH_COMMAND: &str = "core.sshCommand";
-const IDENTITY_NONE: &str = "none";
+const SSH_NONE: &str = "none";
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const TIMEOUT_CONFIGURATION_INVALID: &str = "SSH command timeout is invalid";
 const PASSWD_BUFFER_BYTES: usize = 16384;
@@ -41,6 +41,7 @@ const TRANSPORT_PROGRAM_MISSING: &str = "SSH transport program was not found";
 const SSH_OUTPUT_LIMIT: &str = "SSH command output exceeded the limit";
 const SSH_COMMAND_TIMEOUT: &str = "SSH transport command timed out";
 const SSH_ACCEPTED_KEYS: [&str; 2] = ["pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes"];
+const SSH_PROXY_KEYS: [&str; 2] = ["proxyjump", "proxycommand"];
 const SSH_BATCH_MODE_KEY: &str = "batchmode ";
 const SSH_BATCH_MODE_ENABLED: &str = "yes";
 const SSH_SECURITY_KEY_PREFIX: &str = "sk-";
@@ -153,7 +154,7 @@ impl SshConfig {
         self.0
             .lines()
             .filter_map(|line| line.strip_prefix(SSH_IDENTITY_KEY))
-            .filter(|path| *path != IDENTITY_NONE)
+            .filter(|path| *path != SSH_NONE)
             .collect()
     }
 
@@ -165,17 +166,17 @@ impl SshConfig {
             .ok_or_else(config_unavailable)
     }
 
-    pub(super) fn require_unattended(&self, url: &str) -> Result<(), Error> {
+    pub(super) fn may_ask(&self) -> Result<bool, Error> {
         let (_, algorithms) = self.accepted_algorithms()?;
-        if self.value(SSH_BATCH_MODE_KEY)? != SSH_BATCH_MODE_ENABLED
-            || algorithms.split(',').any(|algorithm| algorithm.starts_with(SSH_SECURITY_KEY_PREFIX))
-        {
-            return Err(Error::MissingCredential {
-                host: RemoteIdentity::parse(url)?.host().to_owned(),
-                username: ssh_url_options(url).0.map(str::to_owned),
-            });
-        }
-        Ok(())
+        Ok(self.value(SSH_BATCH_MODE_KEY)? != SSH_BATCH_MODE_ENABLED
+            || algorithms
+                .split(',')
+                .any(|algorithm| algorithm.starts_with(SSH_SECURITY_KEY_PREFIX))
+            || self
+                .0
+                .lines()
+                .filter_map(|line| line.split_once(' '))
+                .any(|(key, value)| SSH_PROXY_KEYS.contains(&key) && value != SSH_NONE))
     }
 
     pub(super) fn unattended_options(&self, url: &str, directory: &Path) -> Result<String, Error> {
@@ -186,7 +187,7 @@ impl SshConfig {
         };
         let socket = match self.0.lines().find_map(|line| line.strip_prefix(SSH_IDENTITY_AGENT_KEY))
         {
-            Some(IDENTITY_NONE) => None,
+            Some(SSH_NONE) => None,
             Some(SSH_AGENT_VARIABLE) | None => {
                 std::env::var_os(SSH_AGENT_VARIABLE).map(PathBuf::from)
             }

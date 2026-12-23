@@ -17,7 +17,7 @@ use git_engine::{
     CloneProcess, CredentialRequest, CredentialSource, GitCredential, RepositoryCredentials,
     SshTransport, fetch_remote,
 };
-use shared_errors::{Error, TransportCause};
+use shared_errors::{AutomaticFetchRefusal, Error, TransportCause};
 use shared_types::{FetchRequest, PullPolicy, PullRequest, PullStatus};
 
 use crate::common;
@@ -1740,11 +1740,13 @@ fn unattended_ssh_refuses_overridden_security_key_filter() {
     let repo = repository(temp.path());
     let log = temp.path().join("ssh-arguments");
     let fetched = temp.path().join("fetch-ran");
+    let resolved = temp.path().join("resolved-configuration");
     let command = script(
         &temp.path().join("configured ssh"),
         &format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ncase \" $* \" in *' -G '*) printf '%s\\n' 'hostname example.test' 'user git' 'port 22' 'identityagent none' 'batchmode yes' 'pubkeyacceptedkeytypes ssh-ed25519,sk-ssh-ed25519@openssh.com,ssh-rsa'; exit 0 ;; esac\ntouch '{}'\nexit 1\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ncase \" $* \" in *' -G '*) printf '%s\\n' 'hostname example.test' 'user git' 'port 22' 'identityagent none' 'batchmode yes'; cat '{}'; exit 0 ;; esac\ntouch '{}'\nexit 1\n",
             log.display(),
+            resolved.display(),
             fetched.display(),
         ),
     );
@@ -1757,18 +1759,32 @@ fn unattended_ssh_refuses_overridden_security_key_filter() {
     )
     .unwrap();
 
-    let result = fetch_remote(
-        repo.workdir().unwrap().to_str().unwrap(),
-        &request(),
-        &Unattended,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    );
+    for settings in [
+        "pubkeyacceptedkeytypes ssh-ed25519,sk-ssh-ed25519@openssh.com,ssh-rsa\n",
+        "pubkeyacceptedkeytypes ssh-ed25519,ssh-rsa\nproxyjump bastion\n",
+        "pubkeyacceptedkeytypes ssh-ed25519,ssh-rsa\nproxycommand ssh -W %h:%p bastion\n",
+    ] {
+        std::fs::write(&resolved, settings).unwrap();
+        std::fs::write(&log, "").unwrap();
+        let result = fetch_remote(
+            repo.workdir().unwrap().to_str().unwrap(),
+            &request(),
+            &Unattended,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        );
 
-    assert!(matches!(result, Err(Error::MissingCredential { .. })), "{result:?}");
-    let arguments = std::fs::read_to_string(&log).unwrap();
-    assert_eq!(arguments.lines().filter(|line| *line == "-G").count(), 2);
-    assert_eq!(arguments.matches("PubkeyAcceptedKeyTypes=+ssh-rsa\n").count(), 2);
-    assert!(arguments.contains("pubkeyacceptedkeytypes=ssh-ed25519,ssh-rsa\n"));
-    assert!(arguments.contains("BatchMode=yes\n"));
-    assert!(!fetched.try_exists().unwrap());
+        assert!(
+            matches!(
+                result,
+                Err(Error::AutomaticFetchRefused { reason: AutomaticFetchRefusal::SshMayAsk, .. })
+            ),
+            "{result:?}"
+        );
+        let arguments = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(arguments.lines().filter(|line| *line == "-G").count(), 2);
+        assert_eq!(arguments.matches("PubkeyAcceptedKeyTypes=+ssh-rsa\n").count(), 2);
+        assert!(arguments.contains("pubkeyacceptedkeytypes=ssh-ed25519,ssh-rsa\n"));
+        assert!(arguments.contains("BatchMode=yes\n"));
+        assert!(!fetched.try_exists().unwrap());
+    }
 }

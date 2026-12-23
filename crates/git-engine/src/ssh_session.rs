@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use git2::{Config, Repository, SshExec, SshExecMonitor};
 use rustix::process::Pid;
-use shared_errors::{Error, TransportCause};
+use shared_errors::{AutomaticFetchRefusal, Error, TransportCause};
 use shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT;
 
 use super::TransportCheckpointPhase;
@@ -141,7 +141,9 @@ impl<'a> SshSession<'a> {
                 Some(repo) => repository_directory(repo)?.to_path_buf(),
                 None => std::env::current_dir().map_err(|_| transport_failed())?,
             };
-            command = unattended_ssh_command(command, url, &directory, context.environment)?;
+            let remote_name = context.remote_name.ok_or_else(transport_failed)?;
+            command =
+                unattended_ssh_command(command, url, &directory, remote_name, context.environment)?;
         }
         if let (SshTransport::UserConfig, Some(repo)) = (&policy, context.repo) {
             prepare(repo, &config, url)?;
@@ -335,6 +337,7 @@ fn unattended_ssh_command(
     command: SshCommand,
     url: &str,
     directory: &std::path::Path,
+    remote_name: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<SshCommand, Error> {
     let mut line = if command.shell {
@@ -354,7 +357,12 @@ fn unattended_ssh_command(
         .unattended_options(url, directory)?;
     line.push(UNATTENDED_SSH_OPTIONS);
     line.push(options);
-    unattended_ssh_config(&line, url, directory, environment)?.require_unattended(url)?;
+    if unattended_ssh_config(&line, url, directory, environment)?.may_ask()? {
+        return Err(Error::AutomaticFetchRefused {
+            remote_name: remote_name.to_owned(),
+            reason: AutomaticFetchRefusal::SshMayAsk,
+        });
+    }
     Ok(SshCommand { line, shell: true })
 }
 

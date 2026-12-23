@@ -286,6 +286,7 @@ pub enum AutomaticFetchRefusal {
     UntrustedConfig,
     UnsafeRefspec,
     UnsupportedAddress,
+    SshMayAsk,
 }
 
 impl std::fmt::Display for AutomaticFetchRefusal {
@@ -294,6 +295,9 @@ impl std::fmt::Display for AutomaticFetchRefusal {
             Self::UntrustedConfig => "its configuration is not trusted for an unattended fetch",
             Self::UnsafeRefspec => "its fetch refspec would move a local branch",
             Self::UnsupportedAddress => "its address is not an HTTPS or SSH address",
+            Self::SshMayAsk => {
+                "its SSH settings use a jump host, a proxy command or options that may ask for input"
+            }
         })
     }
 }

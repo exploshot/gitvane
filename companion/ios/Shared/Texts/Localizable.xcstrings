@@ -343,6 +343,83 @@
         }
       }
     },
+    "checkCancelled" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelled"
+          }
+        }
+      }
+    },
+    "checkFailed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed"
+          }
+        }
+      }
+    },
+    "checkPassed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passed"
+          }
+        }
+      }
+    },
+    "checkPending" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting"
+          }
+        }
+      }
+    },
+    "checkRunning" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running"
+          }
+        }
+      }
+    },
+    "checkSkipped" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skipped"
+          }
+        }
+      }
+    },
+    "checkUnknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unknown"
+          }
+        }
+      }
+    },
     "clean" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -641,6 +718,17 @@
         }
       }
     },
+    "didChangePullRequest" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change pull request"
+          }
+        }
+      }
+    },
     "didDeny" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -659,6 +747,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Instruct agent"
+          }
+        }
+      }
+    },
+    "didMerge" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merge pull request"
           }
         }
       }
@@ -828,6 +927,17 @@
         }
       }
     },
+    "factSource" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From"
+          }
+        }
+      }
+    },
     "factStaged" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -835,6 +945,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Staged"
+          }
+        }
+      }
+    },
+    "factTarget" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Into"
           }
         }
       }
@@ -1502,6 +1623,50 @@
         }
       }
     },
+    "logEarlier" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Earlier lines are only on the computer or at the provider."
+          }
+        }
+      }
+    },
+    "logEmpty" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The log is empty"
+          }
+        }
+      }
+    },
+    "logLater" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The log was cut before its end."
+          }
+        }
+      }
+    },
+    "logTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Log"
+          }
+        }
+      }
+    },
     "markdownCaution" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1641,6 +1806,127 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Warning"
+          }
+        }
+      }
+    },
+    "mergeBlockedDraft" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A draft cannot be merged."
+          }
+        }
+      }
+    },
+    "mergeBlockedFiles" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The files of this commit are not loaded on the computer yet."
+          }
+        }
+      }
+    },
+    "mergeBlockedHeadChanged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer has not loaded the newest commit of this pull request yet."
+          }
+        }
+      }
+    },
+    "mergeBlockedNotOpen" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This pull request is not open."
+          }
+        }
+      }
+    },
+    "mergeBlockedProvider" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The provider does not allow merging it now."
+          }
+        }
+      }
+    },
+    "mergeCommit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merge commit"
+          }
+        }
+      }
+    },
+    "mergeCommitMeaning" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commit %1$@ of %2$@ goes into %3$@ with a merge commit. This phone cannot undo it."
+          }
+        }
+      }
+    },
+    "mergeRebase" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rebase"
+          }
+        }
+      }
+    },
+    "mergeRebaseMeaning" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The commits of %2$@ up to %1$@ are replayed onto %3$@. This phone cannot undo it."
+          }
+        }
+      }
+    },
+    "mergeSquash" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Squash"
+          }
+        }
+      }
+    },
+    "mergeSquashMeaning" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The changes of %2$@ up to commit %1$@ go into %3$@ as one new commit. This phone cannot undo it."
           }
         }
       }
@@ -1898,6 +2184,28 @@
         }
       }
     },
+    "ownerMerge" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merge the pull request"
+          }
+        }
+      }
+    },
+    "ownerNeedsFaceID" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merging needs Face ID, and Face ID is not set up or is locked. Nothing was merged."
+          }
+        }
+      }
+    },
     "ownerOpen" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2096,6 +2404,325 @@
         }
       }
     },
+    "pullAdd" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add"
+          }
+        }
+      }
+    },
+    "pullAddLabel" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add a label"
+          }
+        }
+      }
+    },
+    "pullAddReviewer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Request a reviewer"
+          }
+        }
+      }
+    },
+    "pullChecks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checks and merge"
+          }
+        }
+      }
+    },
+    "pullChecksSection" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checks"
+          }
+        }
+      }
+    },
+    "pullConvertDraft" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Convert to draft"
+          }
+        }
+      }
+    },
+    "pullDraft" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Draft"
+          }
+        }
+      }
+    },
+    "pullFindReviewer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find a reviewer"
+          }
+        }
+      }
+    },
+    "pullFindReviewerDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Type a name or login in the search field."
+          }
+        }
+      }
+    },
+    "pullLabelName" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Label name"
+          }
+        }
+      }
+    },
+    "pullLabels" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Labels"
+          }
+        }
+      }
+    },
+    "pullMarkReady" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mark ready for review"
+          }
+        }
+      }
+    },
+    "pullMerge" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merge"
+          }
+        }
+      }
+    },
+    "pullMergeFaceID" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Face ID is asked next."
+          }
+        }
+      }
+    },
+    "pullMergeMethod" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Method"
+          }
+        }
+      }
+    },
+    "pullMergeQuestion" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merge this pull request?"
+          }
+        }
+      }
+    },
+    "pullMergeScheduled" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A merge is scheduled for this pull request. Reviewers and labels can only be changed on the computer."
+          }
+        }
+      }
+    },
+    "pullMergeSection" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merge"
+          }
+        }
+      }
+    },
+    "pullNobodyFound" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nobody found"
+          }
+        }
+      }
+    },
+    "pullNobodyFoundDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try another name or login."
+          }
+        }
+      }
+    },
+    "pullNoChecks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No checks on this commit"
+          }
+        }
+      }
+    },
+    "pullNoLabels" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No labels"
+          }
+        }
+      }
+    },
+    "pullNoManageRight" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This phone may not change checks, reviewers, labels or draft state. Allow it in GitVane on the computer: Settings, Phone companion."
+          }
+        }
+      }
+    },
+    "pullNoMergeRight" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This phone may not merge. Allow it in GitVane on the computer: Settings, Phone companion."
+          }
+        }
+      }
+    },
+    "pullNoReviewers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No reviewer is requested"
+          }
+        }
+      }
+    },
+    "pullNoRight" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This phone may only look. Allow changes in GitVane on the computer: Settings, Phone companion."
+          }
+        }
+      }
+    },
+    "pullRemove" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove"
+          }
+        }
+      }
+    },
+    "pullRerun" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rerun failed checks"
+          }
+        }
+      }
+    },
+    "pullReviewers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reviewers"
+          }
+        }
+      }
+    },
     "refusedActionLimit" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2129,6 +2756,17 @@
         }
       }
     },
+    "refusedAutoMergeOn" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A merge is already scheduled for this pull request. Change it on the computer."
+          }
+        }
+      }
+    },
     "refusedCallNotWaiting" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2147,6 +2785,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This phone may not do that. Allow it in GitVane on the computer: Settings, Phone companion. Sending waiting comments also needs the right for review comments."
+          }
+        }
+      }
+    },
+    "refusedChecksNotGreen" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merging needs all checks of this commit to have passed."
           }
         }
       }
@@ -2393,6 +3042,28 @@
         }
       }
     },
+    "reviewApproveMayMerge" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Whether an automatic merge is scheduled could not be read. If one is, your approval will merge this pull request."
+          }
+        }
+      }
+    },
+    "reviewApproveMerges" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An automatic merge is scheduled. Once you approve, this pull request will be merged automatically."
+          }
+        }
+      }
+    },
     "reviewChangesRequested" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2611,6 +3282,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Not allowed. Last checked:"
+          }
+        }
+      }
+    },
+    "rightManagePullRequests" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rerun checks and change reviewers, labels and draft state"
+          }
+        }
+      }
+    },
+    "rightMergePullRequests" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merge pull requests"
           }
         }
       }

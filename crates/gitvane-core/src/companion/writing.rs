@@ -26,6 +26,7 @@ use workspace_runtime::pull_request_snapshot::{
 };
 use workspace_runtime::pull_request_sync_coordinator::DeltaSourceFactory;
 
+use super::pull_request::unscheduled;
 use super::{
     CompanionHost, MAX_COMMENT_CHARACTERS, MAX_REVIEW_COMMENT_BYTES, Right, Work, rejected,
     within_budget,
@@ -37,6 +38,7 @@ use crate::provider_commands::{
 };
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_patch::parse_provider_patch;
+use crate::provider_service::change_standing_on_provider;
 use crate::pull_request_snapshots::ProviderSnapshotSources;
 use crate::repository_pull_requests::{RepositorySource, cached_repository};
 use crate::review_analysis::admitted_linked_review_repository;
@@ -47,6 +49,12 @@ use crate::review_drafts::{
     DraftChange, DraftLines, DraftPlace, REVIEW_DRAFT_CHANGED, change_review_draft_impl,
     load_review_draft_impl, remove_review_draft_comment_impl,
 };
+
+struct Decision {
+    verdict: CompanionVerdict,
+    body: String,
+    merge_shown: bool,
+}
 
 struct HeldReview {
     pub source: RepositorySource,
@@ -202,7 +210,7 @@ async fn refresh_comments(environment: &ProviderEnvironment, key: PullRequestSna
     }
 }
 
-async fn provider_repository(
+pub(super) async fn provider_repository(
     environment: &ProviderEnvironment,
     source: &RepositorySource,
 ) -> Result<ProviderRepository> {
@@ -346,10 +354,13 @@ impl CompanionHost {
             if publishes {
                 require_no_unsent_provider_review(&environment, &repository, held.number).await?;
             }
+            let write = write(repository.clone());
+            if matches!(write, ProviderCommentWrite::Resolve(_)) {
+                unscheduled(&environment, &repository, held.number, &held.head).await?;
+            }
             right.require()?;
             let provider = environment.provider();
-            let receipt =
-                write_provider_review_comment_impl(provider.as_ref(), write(repository)).await?;
+            let receipt = write_provider_review_comment_impl(provider.as_ref(), write).await?;
             if !receipt.confirmed {
                 return Err(rejected(CompanionRejection::ReviewUnconfirmed));
             }
@@ -366,7 +377,7 @@ impl CompanionHost {
         let CompanionReviewWrite { repository, number, head, write } = write;
         let (source, stored) = self.stored_repository(&repository).await?;
         let (key, held) = self.held_head(&stored, number).await?;
-        if held != head {
+        if held.head_oid != head {
             return Err(rejected(CompanionRejection::StateChanged));
         }
         let held = HeldReview { source, stored, key, number, head };
@@ -517,12 +528,13 @@ impl CompanionHost {
                     .map_err(draft_changed)
                 }))
             }
-            CompanionWrite::Submit { verdict, body, revision } => {
+            CompanionWrite::Submit { verdict, body, revision, merge_shown } => {
                 let phone = store::companion_device(&right.store, &right.device)?
                     .ok_or_else(|| rejected(CompanionRejection::NotPaired))?;
                 let writes = phone.capabilities.contains(&CompanionCapability::WriteReviews);
                 let draft = self.shown_to_submit(&held, revision, writes).await?;
-                self.submit_verdict(held, verdict, written(&body)?, draft, right).await
+                let decision = Decision { verdict, body: written(&body)?, merge_shown };
+                self.submit_verdict(held, decision, draft, right).await
             }
         }
     }
@@ -623,11 +635,11 @@ impl CompanionHost {
     async fn submit_verdict(
         &self,
         held: HeldReview,
-        verdict: CompanionVerdict,
-        body: String,
+        decision: Decision,
         draft: Option<ReviewDraftDto>,
         right: Right,
     ) -> Result<Work> {
+        let Decision { verdict, body, merge_shown } = decision;
         let draft = draft.filter(|draft| !draft.comments.is_empty());
         if verdict == CompanionVerdict::Comment && draft.is_none() && body.trim().is_empty() {
             return Err(rejected(CompanionRejection::MalformedRequest));
@@ -650,11 +662,10 @@ impl CompanionHost {
         if let Some(comments) = &comments {
             comments.require()?;
         }
-        let admit = move || {
-            if let Some(comments) = &comments {
-                comments.require()?;
-            }
-            right.require().map(drop)
+        let merge_right = Right {
+            store: Arc::clone(&right.store),
+            device: right.device.clone(),
+            capability: CompanionCapability::MergePullRequests,
         };
         let environment = Arc::clone(&self.providers);
         let session = Arc::clone(&self.session);
@@ -683,6 +694,25 @@ impl CompanionHost {
             if !current.actions.contains(&action) {
                 return Err(rejected(CompanionRejection::ReviewActionUnavailable));
             }
+            let merges = action == ProviderReviewAction::Approve
+                && change_standing_on_provider(provider.as_ref(), repository.clone(), number)
+                    .await?
+                    .auto_merge;
+            if merges {
+                if !merge_shown {
+                    return Err(rejected(CompanionRejection::AutoMergeOn));
+                }
+                merge_right.require()?;
+            }
+            let admit = move || {
+                if let Some(comments) = &comments {
+                    comments.require()?;
+                }
+                if merges {
+                    merge_right.require()?;
+                }
+                right.require().map(drop)
+            };
             let confirmed = match (draft, path) {
                 (Some(draft), Some(path)) => {
                     let submission = DraftSubmission {

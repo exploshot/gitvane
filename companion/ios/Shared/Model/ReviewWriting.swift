@@ -7,6 +7,14 @@ struct UnsentKey: Hashable, Codable {
         case edit(comment: String)
         case draft(comment: String)
         case summary
+        case change(CompanionChange)
+
+        var keepsText: Bool {
+            if case .change = self { return false }
+            return true
+        }
+
+        var startsEmpty: Bool { self == .summary || !keepsText }
     }
 
     let repository: String
@@ -88,11 +96,33 @@ extension [CompanionReviewComment] {
     }
 }
 
+extension CompanionChange {
+    var isMerge: Bool {
+        if case .merge = self { return true }
+        return false
+    }
+}
+
+extension CompanionPullRequest {
+    func allows(_ change: CompanionChange) -> Bool {
+        if case .merge(let method, let target) = change {
+            return mayMerge && checksGreen && mergeBlocker == nil && mergeMethods.contains(method)
+                && target == targetBranch
+        }
+        return mayManage && state == .open && (!autoMerge || change == .setDraft(draft: true))
+    }
+}
+
 extension CompanionAction {
+    var isMerge: Bool {
+        if case .pullRequest(_, _, _, let change) = self { return change.isMerge }
+        return false
+    }
+
     func isSameRequest(as other: CompanionAction) -> Bool {
         guard
-            case .review(let repository, let number, let head, .submit(let verdict, let body, _)) = self,
-            case .review(let asked, let askedNumber, let askedHead, .submit(let askedVerdict, let askedBody, _)) =
+            case .review(let repository, let number, let head, .submit(let verdict, let body, _, _)) = self,
+            case .review(let asked, let askedNumber, let askedHead, .submit(let askedVerdict, let askedBody, _, _)) =
                 other
         else { return self == other }
         return repository == asked && number == askedNumber && head == askedHead

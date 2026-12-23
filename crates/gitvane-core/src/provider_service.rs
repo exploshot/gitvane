@@ -1298,6 +1298,68 @@ pub async fn merge_options_on_provider(
     }
 }
 
+pub async fn change_standing_on_provider(
+    state: &ProviderService,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<domain::ChangeStanding, Error> {
+    let (_, current) = core::resolve_current_provider_repository(state, &repository).await?;
+    let connection = state.connection(&current.connection_id).await?;
+    let identity = core::repository_identity(connection.adapter.scope(), &current)?;
+    let mut standing = connection.adapter.change_standing(&identity, number).await?;
+    if !connection.can_review() || !current.can_write {
+        standing.merge_methods = standing.merge_methods.map(|_| Vec::new());
+    }
+    Ok(standing)
+}
+
+pub struct PipelineChecks {
+    pub passed: bool,
+    pub rerunnable: bool,
+    pub jobs: Vec<ProviderCheck>,
+    pub count: usize,
+}
+
+pub async fn pipeline_checks_on_provider(
+    state: &ProviderService,
+    repository: ProviderRepository,
+    number: u64,
+    expected_head: &str,
+) -> Result<Option<PipelineChecks>, Error> {
+    let (_, current) = core::resolve_current_provider_repository(state, &repository).await?;
+    let connection = state.connection(&current.connection_id).await?;
+    let identity = core::repository_identity(connection.adapter.scope(), &current)?;
+    let adapter = &connection.adapter;
+    let Some(found) = adapter.head_pipeline(&identity, number, expected_head).await? else {
+        return Ok(None);
+    };
+    let mut checks =
+        PipelineChecks { passed: false, rerunnable: false, jobs: Vec::new(), count: 0 };
+    if let Some(pipeline) = found {
+        let page = core::collect_reference_check_pages(
+            |cursor| adapter.pipeline_jobs(&identity, &pipeline, cursor),
+            core::ReferenceCheckSelection::All,
+        )
+        .await?;
+        checks.passed = pipeline.passed;
+        checks.rerunnable = pipeline.sha == expected_head;
+        checks.count = page.items.len() + usize::from(page.next_cursor.is_some());
+        checks.jobs = page.items;
+    }
+    Ok(Some(checks))
+}
+
+pub async fn unpassed_head_runs_on_provider(
+    state: &ProviderService,
+    repository: ProviderRepository,
+    expected_head: &str,
+) -> Result<Vec<ProviderCheck>, Error> {
+    let (_, current) = core::resolve_current_provider_repository(state, &repository).await?;
+    let connection = state.connection(&current.connection_id).await?;
+    let identity = core::repository_identity(connection.adapter.scope(), &current)?;
+    connection.adapter.unpassed_head_runs(&identity, expected_head).await
+}
+
 pub async fn reviewer_candidates_on_provider(
     state: &ProviderService,
     repository: ProviderRepository,

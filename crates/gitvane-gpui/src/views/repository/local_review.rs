@@ -41,10 +41,7 @@ impl RepositoryView {
             return None;
         };
         let changes = self.working.change_count()?;
-        Some(FooterBranch::from_head(
-            HeadChip::of(data, Some(changes), self.graph.default_branch.as_deref()),
-            changes,
-        ))
+        Some(FooterBranch::from_head(HeadChip::of(data, Some(changes)), changes))
     }
 
     pub fn review_label(&self) -> Option<SharedString> {

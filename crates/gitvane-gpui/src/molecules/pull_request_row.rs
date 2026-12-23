@@ -84,7 +84,7 @@ fn stack_toggle(key: &str, disclosure: StackDisclosure) -> Div {
 }
 
 pub struct PullRequestRowOptions {
-    pub default_branch: Option<String>,
+    pub branch_color: Option<usize>,
     pub shows_repository: bool,
     pub density: PrDensity,
     pub shows_updated: bool,
@@ -97,7 +97,7 @@ pub struct PullRequestRowOptions {
 impl PullRequestRowOptions {
     pub fn dashboard(density: PrDensity) -> Self {
         Self {
-            default_branch: None,
+            branch_color: None,
             shows_repository: true,
             density,
             shows_updated: true,
@@ -190,6 +190,12 @@ pub fn pull_request_row(
         (false, false) => transparent_black(),
     };
     let compact = options.density == PrDensity::Compact;
+    let chip = row.head.as_ref().and_then(|head| head.branch.as_deref()).map(|branch| {
+        let color = options
+            .branch_color
+            .map_or_else(|| theme::branch_color_index(branch, None), |index| index);
+        ref_chip(branch.to_owned(), Some(color), RefRowKind::LocalBranch)
+    });
     let headline = layout::inline(layout::NORMAL)
         .children(options.stack.take().map(|disclosure| stack_toggle(&row.key, disclosure)))
         .children(
@@ -209,18 +215,7 @@ pub fn pull_request_row(
                 .w(px(theme::PR_BRANCH_WIDTH_PX))
                 .h(px(theme::REF_CHIP_HEIGHT_PX))
                 .overflow_hidden()
-                .children(row.head.as_ref().and_then(|head| head.branch.as_deref()).map(
-                    |branch| {
-                        ref_chip(
-                            branch.to_owned(),
-                            Some(theme::branch_color_index(
-                                branch,
-                                options.default_branch.as_deref(),
-                            )),
-                            RefRowKind::LocalBranch,
-                        )
-                    },
-                )),
+                .children(chip),
         )
         .child(reviewer_stack(&row.key, row.detail.reviewers.as_deref()))
         .child(

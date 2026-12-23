@@ -23,16 +23,15 @@ pub fn ref_chip(label: impl Into<SharedString>, color: Option<usize>, kind: RefR
     let label: SharedString = label.into();
     let (text, fill, edge) = match color {
         Some(index) => {
-            let fill =
-                theme::tint(theme::GRAPH_LANE_COLORS[index], theme::GRAPH_LABEL_FILL_PERCENT);
+            let fill = rgb(theme::GRAPH_LANE_COLORS[index]);
             (theme::GRAPH_LABEL_TEXT, fill, fill)
         }
         None => {
             let text = theme::palette().text_secondary;
             (
                 text,
-                theme::tint(text, theme::REF_NEUTRAL_FILL_PERCENT),
-                theme::tint(text, theme::REF_NEUTRAL_EDGE_PERCENT),
+                theme::tint(text, theme::REF_NEUTRAL_FILL_PERCENT).rgba(),
+                theme::tint(text, theme::REF_NEUTRAL_EDGE_PERCENT).rgba(),
             )
         }
     };
@@ -46,8 +45,8 @@ pub fn ref_chip(label: impl Into<SharedString>, color: Option<usize>, kind: RefR
         .px(px(theme::CHIP_PADDING_X_PX))
         .rounded(px(theme::RADIUS_SM_PX))
         .border_1()
-        .border_color(edge.rgba())
-        .bg(fill.rgba())
+        .border_color(edge)
+        .bg(fill)
         .text_size(px(theme::TYPE_CAPTION_PX))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(text))

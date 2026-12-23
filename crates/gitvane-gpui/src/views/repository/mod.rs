@@ -97,8 +97,8 @@ use crate::model::{
     WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
     WorktreeRowView, commit_prefix, contains_revision, current_worktree, message_notices, next_hit,
     reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, stash_label,
-    tracker_index, unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts,
-    worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Revised, Unavailable, diff_read};
 use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
@@ -322,6 +322,11 @@ struct DependenciesInputs {
     scroll: [u32; 2],
     clock: i64,
 }
+
+#[derive(Default)]
+pub(super) struct OpenRepositories(HashMap<PathBuf, gpui::WeakEntity<RepositoryView>>);
+
+impl gpui::Global for OpenRepositories {}
 
 pub struct RepositoryView {
     history_scopes: HistoryScopes,
@@ -849,7 +854,7 @@ impl RepositoryView {
                         view.data_revision += 1;
                         if let RepositoryState::Ready(data) = &mut view.state {
                             data.adopt_divergence(&counted, &HashSet::new());
-                            view.graph.set_refs(&data.branches, &data.uncounted);
+                            view.graph.set_refs(&data.branches, &data.uncounted, data.trunk());
                         }
                         view.load_divergence(cx);
                     }
@@ -876,6 +881,8 @@ impl RepositoryView {
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
             LoadEffect::Ready(mut data) => {
+                let weak = cx.entity().downgrade();
+                cx.default_global::<OpenRepositories>().0.insert(self.path.clone(), weak);
                 let opening = !matches!(self.state, RepositoryState::Ready(_));
                 let group = self.notice_group(REPOSITORY_UNAVAILABLE_GROUP);
                 self.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
@@ -919,7 +926,7 @@ impl RepositoryView {
                     self.code_search.clear();
                     self.run_file_search(true, cx);
                 }
-                let pin = self.graph.set_refs(&data.branches, &data.uncounted);
+                let pin = self.graph.set_refs(&data.branches, &data.uncounted, data.trunk());
                 if let Some((generation, revision)) = self.branch_contains.refresh() {
                     self.scan_branch_contains(generation, revision, cx);
                 }
@@ -944,7 +951,6 @@ impl RepositoryView {
                 self.reorder_due = !self.open_deferred;
                 self.open_probe.mark(REPOSITORY_REFS_LOADED_EVENT);
                 if opening {
-                    self.load_branch_trunk(false, cx);
                     cx.emit(RepositoryEvent::WorkingTreeChanged);
                 }
                 RepositoryState::Ready(data)
@@ -2486,7 +2492,7 @@ impl RepositoryView {
                 cached.sections.clone()
             }
             _ => {
-                let sections = sidebar_sections(data, query, self.graph.default_branch.as_deref());
+                let sections = sidebar_sections(data, query);
                 *cache = Some(BaseSections {
                     revision: self.data_revision,
                     clock,
@@ -4148,9 +4154,7 @@ impl RepositoryView {
         let term = self.switcher_search.query().trim().to_lowercase();
         match (menu, &self.state) {
             (SwitcherMenu::Repository, _) => self.repository_entries(&term),
-            (SwitcherMenu::Branch, RepositoryState::Ready(data)) => {
-                self.branch_entries(data, &term)
-            }
+            (SwitcherMenu::Branch, RepositoryState::Ready(_)) => self.branch_entries(&term),
             (SwitcherMenu::Remotes, RepositoryState::Ready(data)) => data
                 .remotes
                 .iter()
@@ -4189,27 +4193,18 @@ impl RepositoryView {
             .collect()
     }
 
-    fn branch_entries(&self, data: &RepositoryData, term: &str) -> Vec<SwitcherEntry> {
-        let worktrees = match &data.worktrees {
-            Listing::Listed(worktrees) => worktrees.as_slice(),
-            _ => &[],
-        };
-        let mut local: Vec<&BranchRef> = data
-            .branches
-            .iter()
-            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
-            .filter(|branch| term_matches(term, &[branch.name.as_str()]))
+    fn branch_entries(&self, term: &str) -> Vec<SwitcherEntry> {
+        let mut local: Vec<_> = self
+            .graph
+            .refs()
+            .filter(|entry| entry.kind == RefRowKind::LocalBranch)
+            .filter(|entry| term_matches(term, &[entry.name.as_str()]))
+            .cloned()
             .collect();
-        local.sort_by(|a, b| b.is_head.cmp(&a.is_head).then_with(|| a.name.cmp(&b.name)));
+        local.sort_by(|a, b| b.current().cmp(&a.current()).then_with(|| a.name.cmp(&b.name)));
         local
             .into_iter()
-            .map(|branch| {
-                let mut entry = GraphRefView::of(
-                    branch,
-                    &tracker_index(&[], &data.uncounted),
-                    self.graph.default_branch.as_deref(),
-                );
-                entry.occupy(&self.path, worktrees);
+            .map(|entry| {
                 let occupied = entry.worktree.clone().filter(|_| !entry.current());
                 let meta = match entry.action {
                     _ if entry.current() => Some(copy::GRAPH_REF_MENU_CURRENT),
@@ -4351,10 +4346,7 @@ impl RepositoryView {
                     RepositoryState::Ready(data) => Some(CommandPanelState {
                         kind,
                         draft: self.commands.draft(),
-                        remotes: &data.remotes,
-                        branch: data.current_branch(),
-                        default_branch: self.graph.default_branch.as_deref(),
-                        upstream: data.current_upstream(),
+                        repository: data,
                         no_verify: self.commands.push_no_verify(),
                         pull_outcome: self.commands.pull_outcome_for(data.current_branch()),
                     }),
@@ -4636,11 +4628,30 @@ impl RepositoryView {
         }
     }
 
+    fn repository_data(&self) -> Option<&RepositoryData> {
+        match &self.state {
+            RepositoryState::Ready(data) => Some(data),
+            _ => None,
+        }
+    }
+
+    pub fn branch_color(path: &str, branch: &str, cx: &App) -> usize {
+        let repository = cx
+            .try_global::<OpenRepositories>()
+            .and_then(|open| open.0.get(Path::new(path)))
+            .and_then(|view| view.upgrade());
+        let trunk = repository
+            .as_ref()
+            .and_then(|view| view.read(cx).repository_data())
+            .and_then(|data| data.trunk());
+        theme::branch_color_index(branch, trunk)
+    }
+
     pub fn palette_refs(&self) -> Vec<RefRowView> {
         let RepositoryState::Ready(data) = &self.state else {
             return Vec::new();
         };
-        sidebar_sections(data, "", None)
+        sidebar_sections(data, "")
             .into_iter()
             .filter(|section| {
                 matches!(

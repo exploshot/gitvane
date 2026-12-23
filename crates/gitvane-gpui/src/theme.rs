@@ -910,7 +910,6 @@ pub const GRAPH_LANE_COLORS: [u32; 12] = [
     0x60a5fa, 0xf472b6, 0x34d399, 0xfbbf24, 0xa78bfa, 0xf87171, 0x22d3ee, 0xfb923c, 0x818cf8,
     0xa3e635, 0xe879f9, 0x2dd4bf,
 ];
-pub const GRAPH_LABEL_FILL_PERCENT: u32 = 100;
 pub const GRAPH_LABEL_TEXT: u32 = 0x0b0d12;
 const BRANCH_HASH_OFFSET: u64 = 0xcbf29ce484222325;
 const BRANCH_HASH_PRIME: u64 = 0x100000001b3;
@@ -918,21 +917,17 @@ const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const REMOTE_BRANCH_PREFIX: &str = "refs/remotes/";
 
 pub fn branch_name(name: &str) -> &str {
-    if let Some(local) = name.strip_prefix(LOCAL_BRANCH_PREFIX) {
-        return local;
-    }
-    match name.strip_prefix(REMOTE_BRANCH_PREFIX).and_then(|remote| remote.split_once('/')) {
-        Some((_, branch)) => branch,
-        None => name,
-    }
+    let local = name.strip_prefix(LOCAL_BRANCH_PREFIX);
+    let remote = name.strip_prefix(REMOTE_BRANCH_PREFIX).and_then(|remote| remote.split_once('/'));
+    local.or(remote.map(|(_, branch)| branch)).map_or(name, |branch| branch)
 }
 
 pub fn branch_color_index(name: &str, default_branch: Option<&str>) -> usize {
     let name = branch_name(name);
-    if match default_branch {
-        Some(default) => branch_name(default) == name,
-        None => git_engine::DEFAULT_BRANCH_NAMES.contains(&name),
-    } {
+    if default_branch.map_or_else(
+        || git_engine::DEFAULT_BRANCH_NAMES.contains(&name),
+        |default| branch_name(default) == name,
+    ) {
         return 0;
     }
     let hash = name.bytes().fold(BRANCH_HASH_OFFSET, |hash, byte| {

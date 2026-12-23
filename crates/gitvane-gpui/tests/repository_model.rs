@@ -79,6 +79,7 @@ fn subtree(prefix: &str) -> SubtreeEntry {
 
 fn data() -> RepositoryData {
     RepositoryData {
+        trunk: Listing::Listed("main".to_owned()),
         branches: vec![
             branch("zeta", RefKind::LocalBranch, None, false, 0),
             branch("main", RefKind::LocalBranch, None, true, 2),
@@ -128,7 +129,7 @@ fn listed_subtree_count(data: &RepositoryData) -> usize {
 }
 
 fn labels(data: &RepositoryData, query: &str, kind: RefSectionKind) -> Vec<String> {
-    sidebar_sections(data, query, None)
+    sidebar_sections(data, query)
         .into_iter()
         .filter(|section| section.kind == kind)
         .flat_map(|section| section.groups)
@@ -260,7 +261,7 @@ fn a_failed_listing_read_marks_only_its_section_unavailable() {
         let LoadEffect::Ready(loaded) = gate.resolve(generation, Ok(fixture)) else {
             panic!("a failed listing read must not fail the load");
         };
-        let sections = sidebar_sections(&loaded, "", None);
+        let sections = sidebar_sections(&loaded, "");
         for (kind, count) in populated {
             let section: Vec<_> = sections.iter().filter(|section| section.kind == kind).collect();
             assert_eq!(section.len(), 1);
@@ -290,7 +291,7 @@ fn ref_selection_resolves_the_commit_the_graph_must_focus() {
     let mut fixture = data();
     fixture.branches[1].target_sha = "a".repeat(40);
     fixture.branches[3].target_sha = "b".repeat(40);
-    let rows: Vec<_> = sidebar_sections(&fixture, "", None)
+    let rows: Vec<_> = sidebar_sections(&fixture, "")
         .into_iter()
         .flat_map(|section| section.groups)
         .flat_map(|group| group.rows)

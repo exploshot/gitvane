@@ -165,7 +165,7 @@ pub fn sticky_section(tops: &[f32], viewport_top: f32, header_px: f32) -> Option
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeadChip {
-    pub default_branch: Option<String>,
+    pub color: usize,
     pub id: String,
     pub name: String,
     pub tracking: Option<(u32, u32)>,
@@ -173,10 +173,10 @@ pub struct HeadChip {
 }
 
 impl HeadChip {
-    pub fn of(data: &RepositoryData, changes: Option<usize>, trunk: Option<&str>) -> Option<Self> {
+    pub fn of(data: &RepositoryData, changes: Option<usize>) -> Option<Self> {
         let head = data.head_branch()?;
         Some(Self {
-            default_branch: trunk.map(str::to_owned),
+            color: data.branch_color(&head.full_name),
             id: format!("{BRANCH_ID_PREFIX}{}", head.full_name),
             name: head.name.clone(),
             tracking: head
@@ -266,6 +266,7 @@ impl<T> Listing<T> {
 
 #[derive(Debug, Clone)]
 pub struct RepositoryData {
+    pub trunk: Listing<String>,
     pub branches: Vec<BranchRef>,
     pub tags: Listing<Vec<String>>,
     pub remotes: Vec<RemoteEntry>,
@@ -336,6 +337,14 @@ impl Listing<Vec<Worktree>> {
 }
 
 impl RepositoryData {
+    pub fn trunk(&self) -> Option<&str> {
+        self.trunk.listed().map(String::as_str)
+    }
+
+    pub fn branch_color(&self, name: &str) -> usize {
+        crate::theme::branch_color_index(name, self.trunk())
+    }
+
     pub fn uncounted_branches(branches: &[BranchRef]) -> HashSet<String> {
         let remotes = remote_targets(branches);
         branches
@@ -842,17 +851,20 @@ fn branch_tracking(trackers: &TrackerIndex, branch: &BranchRef) -> (u32, u32, To
 }
 
 fn branch_row(
+    data: &RepositoryData,
     trackers: &TrackerIndex,
     branch: &BranchRef,
     label: String,
-    kind: RefRowKind,
-    prefix: &str,
-    trunk: Option<&str>,
 ) -> RefRowView {
+    let (kind, prefix) = match branch.kind {
+        RefKind::LocalBranch => (RefRowKind::LocalBranch, BRANCH_ID_PREFIX),
+        RefKind::RemoteBranch => (RefRowKind::RemoteBranch, REMOTE_ID_PREFIX),
+        RefKind::Tag => (RefRowKind::Tag, TAG_ID_PREFIX),
+    };
     let (ahead, behind, tooltip) = branch_tracking(trackers, branch);
     RefRowView {
         id: format!("{prefix}{}", branch.full_name),
-        color: Some(crate::theme::branch_color_index(&branch.full_name, trunk)),
+        color: (branch.kind != RefKind::Tag).then(|| data.branch_color(&branch.full_name)),
         kind,
         label,
         current: branch.is_head,
@@ -864,23 +876,14 @@ fn branch_row(
     }
 }
 
-fn local_group(data: &RepositoryData, query: &str, trunk: Option<&str>) -> RefGroup {
+fn local_group(data: &RepositoryData, query: &str) -> RefGroup {
     let trackers = tracker_index(&data.branches, &data.uncounted);
     let mut rows: Vec<RefRowView> = data
         .branches
         .iter()
         .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
         .filter(|branch| matches_query(&branch.name, query))
-        .map(|branch| {
-            branch_row(
-                &trackers,
-                branch,
-                branch.name.clone(),
-                RefRowKind::LocalBranch,
-                BRANCH_ID_PREFIX,
-                trunk,
-            )
-        })
+        .map(|branch| branch_row(data, &trackers, branch, branch.name.clone()))
         .collect();
     rows.sort_by(|left, right| {
         right.current.cmp(&left.current).then_with(|| left.label.cmp(&right.label))
@@ -892,7 +895,7 @@ fn remote_branch_label<'a>(branch: &'a BranchRef, remote: &str) -> Option<&'a st
     branch.name.strip_prefix(remote)?.strip_prefix('/')
 }
 
-fn remote_groups(data: &RepositoryData, query: &str, trunk: Option<&str>) -> Vec<RefGroup> {
+fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
     let mut names: Vec<&str> = data.remotes.iter().map(|remote| remote.name.as_str()).collect();
     names.sort_unstable();
     let trackers = tracker_index(&data.branches, &data.uncounted);
@@ -909,14 +912,7 @@ fn remote_groups(data: &RepositoryData, query: &str, trunk: Option<&str>) -> Vec
                 .filter(|branch| matches_query(&branch.name, query))
                 .filter_map(|branch| {
                     let label = remote_branch_label(branch, name)?;
-                    Some(branch_row(
-                        &trackers,
-                        branch,
-                        label.to_owned(),
-                        RefRowKind::RemoteBranch,
-                        REMOTE_ID_PREFIX,
-                        trunk,
-                    ))
+                    Some(branch_row(data, &trackers, branch, label.to_owned()))
                 })
                 .collect();
             rows.sort_by(|left, right| left.label.cmp(&right.label));
@@ -1130,13 +1126,13 @@ fn listed<T>(kind: RefSectionKind, groups: Vec<RefGroup>, listing: &Listing<T>) 
     }
 }
 
-pub fn sidebar_sections(data: &RepositoryData, term: &str, trunk: Option<&str>) -> Vec<RefSection> {
+pub fn sidebar_sections(data: &RepositoryData, term: &str) -> Vec<RefSection> {
     let query = term.trim();
     let section =
         |kind, groups| RefSection { kind, groups, unavailable: false, loading: false, count: None };
     let sections = [
-        section(RefSectionKind::Branches, vec![local_group(data, query, trunk)]),
-        section(RefSectionKind::Remotes, remote_groups(data, query, trunk)),
+        section(RefSectionKind::Branches, vec![local_group(data, query)]),
+        section(RefSectionKind::Remotes, remote_groups(data, query)),
         listed(RefSectionKind::Tags, vec![tag_group(data, query)], &data.tags),
         section(RefSectionKind::Stashes, vec![stash_group(data, query)]),
         listed(RefSectionKind::Worktrees, vec![worktree_group(data, query)], &data.worktrees),

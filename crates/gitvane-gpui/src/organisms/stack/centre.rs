@@ -270,7 +270,6 @@ pub fn centre_column(
             on_action,
         ))
         .children(candidate_section(
-            sections.default_branch.as_deref(),
             &sections.candidates,
             sections.candidate_total,
             sections.candidate_overflow.as_deref(),

@@ -35,11 +35,7 @@ pub fn head_chip(
         .bg(rgb(palette.panel_background))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::TYPE_CAPTION_PX))
-        .child(ref_chip(
-            chip.name.clone(),
-            Some(theme::branch_color_index(&chip.name, chip.default_branch.as_deref())),
-            RefRowKind::LocalBranch,
-        ))
+        .child(ref_chip(chip.name.clone(), Some(chip.color), RefRowKind::LocalBranch))
         .children(chip.tracking.map(|(ahead, behind)| {
             layout::row(px(theme::SPACE_4_PX))
                 .children((ahead > 0).then(|| counter(copy::AHEAD_PREFIX, ahead, palette.success)))

@@ -35,11 +35,7 @@ impl RepositoryView {
         let props = SidebarProps {
             name: self.repository_label.clone(),
             location,
-            chip: HeadChip::of(
-                data,
-                self.working.change_count(),
-                self.graph.default_branch.as_deref(),
-            ),
+            chip: HeadChip::of(data, self.working.change_count()),
             sections: self.sidebar_sections(data),
             selected: self.selected.clone(),
             layout: self.sidebar,

@@ -3,7 +3,7 @@ use gpui::Context;
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
-    GraphModel, PLAN_COMMIT_CANDIDATES, PlacedCommit, PlanCommit, PlanContext, PlanEffect,
+    GraphModel, Listing, PLAN_COMMIT_CANDIDATES, PlacedCommit, PlanCommit, PlanContext, PlanEffect,
     RepositorySurface, SaveNext, StackModel, StackPlanAction, StackPlanModel,
 };
 use crate::organisms::{PlanHandler, StackPlanSurface};
@@ -67,7 +67,14 @@ impl RepositoryView {
             PlanEffect::Unchanged => {}
             PlanEffect::Edited => self.save_plan(cx),
             PlanEffect::Load => self.load_plan(cx),
-            PlanEffect::ResolveTrunk => self.resolve_plan_trunk(cx),
+            PlanEffect::ResolveTrunk => match self.repository_data().map(|data| data.trunk.clone())
+            {
+                Some(Listing::Listed(trunk)) => self.stack_plan.opened(trunk),
+                Some(Listing::Unavailable(error)) => {
+                    self.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx)
+                }
+                _ => self.refuse_management(copy::STACK_PLAN_LOAD_FAILED, cx),
+            },
             PlanEffect::Discard => self.discard_plan(cx),
             PlanEffect::Create => {
                 self.stack_plan.defer_create();
@@ -90,29 +97,6 @@ impl RepositoryView {
                 }
                 Err(error) => {
                     view.stack_plan.load_failed();
-                    view.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx);
-                }
-            }
-        });
-    }
-
-    fn resolve_plan_trunk(&mut self, cx: &mut Context<Self>) {
-        self.load_branch_trunk(true, cx);
-    }
-
-    pub(super) fn load_branch_trunk(&mut self, opening_plan: bool, cx: &mut Context<Self>) {
-        let resolving = self.runtime.read_stack_trunk(self.path.clone());
-        self.spawn_tracked(None::<&'static str>, resolving, cx, move |view, outcome, cx| {
-            match outcome {
-                Ok(trunk) => {
-                    view.graph.set_default_branch(trunk.clone());
-                    view.stack.default_branch = Some(trunk.clone());
-                    view.base_sections.borrow_mut().take();
-                    if opening_plan {
-                        view.stack_plan.opened(trunk);
-                    }
-                }
-                Err(error) => {
                     view.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx);
                 }
             }

@@ -25,22 +25,15 @@ use crate::molecules::{identified_branch_chip, section_caption, stack_grid};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
-fn candidate_chain(index: usize, branches: &[String], default_branch: Option<&str>) -> Div {
-    layout::inline(layout::COMPACT).flex_wrap().children(branches.iter().enumerate().flat_map(
+fn candidate_chain(index: usize, branches: &[(String, usize)]) -> Div {
+    let color = theme::palette().text_muted;
+    layout::inline(layout::COMPACT).flex_wrap().children(branches.iter().enumerate().map(
         |(position, branch)| {
-            let separator = (position > 0).then(|| {
-                icon_sized(IconName::ChevronRight, IconSize::Tiny, theme::palette().text_muted)
-                    .into_any_element()
-            });
-            separator.into_iter().chain(std::iter::once(
-                identified_branch_chip(
-                    stack_candidate_chip_id(index, position),
-                    branch.clone(),
-                    default_branch,
-                )
-                .flex_none()
-                .into_any_element(),
-            ))
+            let separator =
+                (position > 0).then(|| icon_sized(IconName::ChevronRight, IconSize::Tiny, color));
+            layout::inline(layout::COMPACT).flex_none().children(separator).child(
+                identified_branch_chip(stack_candidate_chip_id(index, position), branch.clone()),
+            )
         },
     ))
 }
@@ -48,7 +41,6 @@ fn candidate_chain(index: usize, branches: &[String], default_branch: Option<&st
 fn candidate_card(
     index: usize,
     row: &StackCandidateRow,
-    default_branch: Option<&str>,
     cards: &StackCards<'_>,
     on_action: &StackHandler,
 ) -> Div {
@@ -71,7 +63,7 @@ fn candidate_card(
         .children(row.title.clone().map(|title| {
             div().min_w_0().font_weight(FontWeight::SEMIBOLD).child(SharedString::from(title))
         }))
-        .child(candidate_chain(index, &row.branches, default_branch))
+        .child(candidate_chain(index, &row.branches))
         .child(
             layout::inline(px(theme::SPACE_8_PX))
                 .flex_wrap()
@@ -104,7 +96,6 @@ fn candidate_card(
 }
 
 pub fn candidate_section(
-    default_branch: Option<&str>,
     rows: &[StackCandidateRow],
     total: usize,
     overflow: Option<&str>,
@@ -118,9 +109,9 @@ pub fn candidate_section(
         layout::column(layout::NORMAL)
             .child(section_caption(copy::STACK_CANDIDATES, Some(total)))
             .children(
-                rows.iter().enumerate().map(|(index, row)| {
-                    candidate_card(index, row, default_branch, cards, on_action)
-                }),
+                rows.iter()
+                    .enumerate()
+                    .map(|(index, row)| candidate_card(index, row, cards, on_action)),
             )
             .children(overflow.map(|label| {
                 text_action(

@@ -63,6 +63,7 @@ fn stash() -> StashEntry {
 
 fn data() -> RepositoryData {
     RepositoryData {
+        trunk: Listing::Listed("main".to_owned()),
         branches: vec![
             branch("main", true, HEAD_OID),
             branch("feature", false, FEATURE_OID),

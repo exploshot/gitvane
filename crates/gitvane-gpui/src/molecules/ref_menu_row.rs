@@ -39,7 +39,13 @@ pub fn ref_menu_row(
     on_act: ClickHandler,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    let text = palette.text_muted;
+    let text = match entry.tone {
+        crate::model::RefTone::Head => palette.teal,
+        crate::model::RefTone::Tracked => palette.blue,
+        crate::model::RefTone::Untracked => palette.pink,
+        crate::model::RefTone::Remote => palette.accent,
+        crate::model::RefTone::Tag => palette.text_secondary,
+    };
     let detail = match &entry.worktree {
         Some(path) => copy::graph_ref_worktree(path),
         None => entry.kind_label().to_owned(),

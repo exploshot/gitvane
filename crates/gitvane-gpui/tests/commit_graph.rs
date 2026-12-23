@@ -403,7 +403,7 @@ fn ref_of(name: &str, kind: RefKind, is_head: bool, upstream: bool, target: usiz
 
 fn model_with_refs(refs: &[BranchRef]) -> GraphModel {
     let mut model = loaded(PAGE_ROWS);
-    model.set_refs(refs, &HashSet::new());
+    model.set_refs(refs, &HashSet::new(), None);
     model
 }
 
@@ -674,72 +674,39 @@ fn unavailable_tree(path: &str) -> WorktreeRowView {
 }
 
 #[test]
-fn branch_colors_survive_filtering_lane_changes_and_remote_aliases() {
-    branch_color_picture(false);
-}
-
-#[test]
-fn adjacent_branch_color_collisions_preserve_priority_and_ignore_input_order() {
-    branch_color_picture(true);
-}
-
-fn branch_color_picture(reversed: bool) {
-    let mut branches: Vec<_> = (0..40)
-        .map(|index| {
-            ref_of(&format!("heads/feature-{index:02}"), RefKind::LocalBranch, false, false, index)
-        })
-        .collect();
-    branches.push(ref_of("heads/trunk", RefKind::LocalBranch, false, false, 40));
-    branches.push(ref_of("heads/zzz", RefKind::LocalBranch, false, false, 40));
-    let mut snapshot = page(SNAPSHOT, 0, 43, false);
-    snapshot.nodes[0].parents[0] = sha(2);
-    snapshot.layout[0].edges[0].parent_sha = sha(2);
-    snapshot.layout[0].edges[0].parent_row = 2;
+fn branch_colors_reach_unlabelled_shared_history_with_visible_owners() {
+    let branches = [
+        ref_of("heads/alpha", RefKind::LocalBranch, false, false, 0),
+        ref_of("heads/bravo", RefKind::LocalBranch, false, false, 2),
+        ref_of("heads/develop", RefKind::LocalBranch, false, false, 5),
+    ];
+    let mut snapshot = page(SNAPSHOT, 0, 7, false);
+    snapshot.nodes[1].parents[0] = sha(3);
+    snapshot.layout[1].edges[0].parent_sha = sha(3);
+    snapshot.layout[1].edges[0].parent_row = 3;
+    snapshot.layout[2].lane = 1;
     let mut model = GraphModel::default();
-    model.set_default_branch("trunk".to_owned());
-    let mut refs = branches.clone();
-    if reversed {
-        refs.reverse();
-    }
-    model.set_refs(&refs, &HashSet::new());
+    model.set_refs(&branches, &HashSet::new(), Some("develop"));
+    let generation = model.begin_reload();
+    issue(&mut model);
+    assert_eq!(model.apply(generation, Ok(snapshot)), PageEffect::Applied);
+    let alpha = theme::branch_color_index("alpha", Some("develop"));
+    let bravo = theme::branch_color_index("bravo", Some("develop"));
+    assert_ne!(alpha, bravo);
     for filtered in [false, true, false] {
         model.set_seed_filter(filtered.then(|| shared_types::GraphSeedFilter {
             hidden_refs: vec![branches[0].full_name.clone()],
             solo_ref: None,
         }));
-        let mut incoming = snapshot.clone();
-        if filtered {
-            incoming.nodes.remove(0);
-            incoming.layout.remove(0);
-        }
-        for (index, row) in incoming.layout.iter_mut().enumerate() {
-            row.row = index;
-            row.lane = index + usize::from(filtered);
-            for edge in &mut row.edges {
-                edge.parent_row -= usize::from(filtered);
-            }
-        }
-        let generation = model.begin_reload();
-        issue(&mut model);
-        assert_eq!(model.apply(generation, Ok(incoming)), PageEffect::Applied);
-        let picture: std::collections::BTreeMap<_, _> = model
-            .rows(0..model.len())
-            .into_iter()
-            .map(|row| match row {
-                GraphRow::Commit(view, rail) => (view.sha.to_string(), rail.node_color()),
-                GraphRow::Wip { .. } => panic!("unexpected worktree row"),
-            })
-            .collect();
-        assert_eq!(picture.len(), snapshot.nodes.len() - usize::from(filtered));
-        assert!(branches.len() > theme::GRAPH_LANE_COLORS.len());
-        for branch in branches.iter().take(40).skip(usize::from(filtered)) {
-            let index = theme::branch_color_index(&branch.full_name, Some("trunk"));
-            assert_eq!(picture[&branch.target_sha], theme::GRAPH_LANE_COLORS[index]);
-            let remote = format!("refs/remotes/origin/{}", theme::branch_name(&branch.full_name));
-            assert_eq!(index, theme::branch_color_index(&remote, Some("trunk")));
-        }
-        for index in 40..43 {
-            assert_eq!(picture[&sha(index)], theme::GRAPH_LANE_COLORS[0]);
+        let rows = model.rows(0..model.len());
+        assert!(rows.len() > branches.len());
+        let owner = if filtered { bravo } else { alpha };
+        let tip = if filtered { 0 } else { alpha };
+        let expected = [tip, tip, bravo, owner, owner, 0, 0];
+        assert_eq!(rows.len(), expected.len());
+        for (row, index) in rows.iter().zip(expected) {
+            let GraphRow::Commit(_, rail) = row else { panic!("unexpected worktree row") };
+            assert_eq!(rail.node_color(), theme::GRAPH_LANE_COLORS[index]);
         }
     }
 }

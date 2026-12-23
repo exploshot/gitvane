@@ -112,7 +112,6 @@ pub const DEPENDENCY_UNAVAILABLE_REVISION: &str =
     "This revision is not available in the local repository.";
 pub const DEPENDENCY_UNAVAILABLE_DETAIL: &str = "Check the repository path and the ref names.";
 pub const DEPENDENCY_ORIGIN_TITLE: &str = "Introduced in";
-pub const DEPENDENCY_ORIGIN_TRUNCATED: &str = "Older than the searched history window";
 pub const DEPENDENCY_ORIGIN_ABSENT: &str = "No origin commit found";
 pub const DEPENDENCY_ORIGIN_UNKNOWN: &str =
     "Origin unknown: the history could not be searched completely";
@@ -156,7 +155,7 @@ pub fn dependency_releases_failed(batch: (usize, usize), failed: usize, unstable
 
 pub fn dependency_origin_found(oid: &str, summary: &str, truncated: bool) -> String {
     if truncated {
-        format!("{DEPENDENCY_ORIGIN_TRUNCATED}: {oid} {summary}")
+        format!("or before {oid} {summary}")
     } else {
         format!("{oid} {summary}")
     }

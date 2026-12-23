@@ -51,11 +51,13 @@ class ApprovedCommitTests(unittest.TestCase):
 
     def test_a_commit_that_tracks_a_private_path_is_refused(self):
         signed = commit('fix\n\nSigned-off-by: Ada <ada@example.test>')
-        harmless = ('a/README.md', 'a/AGENTS.md', 'a/.envrc', 'a/tools/shims.py', 'a/claude.md.txt')
+        harmless = ('a/README.md', 'a/AGENTS.md', 'a/.envrc', 'a/tools/shims.py', 'a/claude.md.txt',
+                    'a/.env.dagger.example', 'a/.env.example')
         self.admit([signed], paths=harmless)
         private = ('.envrc.local', 'CLAUDE.md', 'crates/a/CLAUDE.local.md', 'AGENTS.override.md', '.mcp.json',
                    '.claude/settings.json', '.Claude', 'a/.codex/hooks.json', 'tools/shims', 'Tools/Shims/git',
-                   'tools/youtrack/yt')
+                   'tools/youtrack/yt', '.env', 'a/.env.op', '.env.dagger', '.ENV.dagger.local', '.env.guest-registry',
+                   '.direnv/x', '.agents/a.md', '.gemini/settings.json', 'a/.cursor/rules', 'GEMINI.md')
         for name in private:
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'must not be tracked'):
                 self.admit([signed], paths=(*harmless, name))

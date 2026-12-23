@@ -147,7 +147,7 @@
               export NGG_GIT_REAL_BIN="${pkgs.git}/bin/git"
               root="$(git rev-parse --show-toplevel 2>/dev/null)"
               if [ -n "$root" ] && cmp -s "$root/flake.nix" ${./flake.nix} \
-                && [ -f "$root/.envrc.local" ] && [ -z "$(git -C "$root" ls-files -- .envrc.local)" ]; then
+                && [ -f "$root/.envrc.local" ] && [ -z "$(git -C "$root" ls-files -- ':(icase).envrc.local')" ]; then
                 . "$root/.envrc.local"
               fi
               unset root

@@ -14,8 +14,9 @@ SIGN_OFF = re.compile(r'^Signed-off-by: [^<\n]*[^<\s][^<\n]*<([^<>\s]+)>\s*$', r
 PAGE_SIZE = 100
 MAX_PAGES = 10
 TIMEOUT_SECONDS = 30
-PRIVATE_NAMES = {'.envrc.local', '.mcp.json', 'agents.override.md', 'claude.local.md', 'claude.md'}
-PRIVATE_FOLDERS = {'.claude', '.codex'}
+PRIVATE_NAMES = {'.env', '.env.dagger', '.env.dagger.local', '.env.guest-registry', '.env.op', '.envrc.local',
+                 '.mcp.json', 'agents.override.md', 'claude.local.md', 'claude.md', 'gemini.md'}
+PRIVATE_FOLDERS = {'.agents', '.claude', '.codex', '.cursor', '.direnv', '.gemini'}
 PRIVATE_ROOTS = ('tools/shims', 'tools/youtrack')
 PRIVATE_MESSAGE = 'these paths run on a maintainer\'s computer and must not be tracked: {paths}'
 ROOT = Path(__file__).resolve().parents[2]

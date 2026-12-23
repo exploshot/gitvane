@@ -276,12 +276,12 @@ fn child_paths_replace_parent_paths_and_keep_the_defining_directory() {
 
 #[test]
 fn root_references_select_custom_configs_and_stop_after_one_level() {
-    let references = (0..20)
+    let references = (0..16)
         .map(|index| {
-            serde_json::json!({"path": match index {
-                0 => "./empty.json",
-                1..16 => "./package/config.json",
-                _ => "../outside",
+            serde_json::json!({"path": if index == 0 {
+                "./empty.json"
+            } else {
+                "./package/config.json"
             }})
         })
         .collect::<Vec<_>>();

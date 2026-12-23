@@ -17,14 +17,18 @@ RUNNER_GUARD = ROOT / 'tools/ci/runner_job_guard.sh'
 TRIGGERS = True
 LATER_STEP = 'later step ran'
 WORKER = 'import subprocess, sys; subprocess.run([sys.argv[1]]); print(sys.argv[2])'
+PR_CHECKS_WORKFLOW = 'pr-checks.yml'
+LANDING_WORKFLOWS = {'desktop-bundles.yml', 'guest-image.yml', 'verify.yml'}
 
 
 class WorkflowRunnerTests(unittest.TestCase):
     def test_only_main_and_release_tags_start_a_job_and_secrets_need_an_environment(self):
         paths = sorted(WORKFLOWS.glob('*.yml'))
-        self.assertEqual(len(paths), 3)
+        self.assertEqual({path.name for path in paths}, LANDING_WORKFLOWS | {PR_CHECKS_WORKFLOW})
         jobs = []
         for path in paths:
+            if path.name == PR_CHECKS_WORKFLOW:
+                continue
             workflow = yaml.safe_load(path.read_text())
             triggers = workflow[TRIGGERS]
             self.assertLessEqual(set(triggers), {'push', 'workflow_dispatch'}, path.name)
@@ -35,6 +39,27 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(len(jobs), 7)
         self.assertEqual([name for _, name, job in jobs if job['runs-on'] != ['arc-next-git-gui']], [])
         self.assertEqual([name for _, name, job in jobs if 'secrets.' in str(job) and 'environment' not in job], [])
+
+    def test_pr_checks_runs_secret_free_on_a_github_hosted_runner(self):
+        workflow = yaml.safe_load((WORKFLOWS / PR_CHECKS_WORKFLOW).read_text())
+        self.assertEqual(workflow[TRIGGERS], {'pull_request': None})
+        self.assertEqual(workflow['permissions'], {'contents': 'read'})
+        self.assertNotIn('environment', str(workflow))
+        self.assertNotIn('secrets.', str(workflow))
+        self.assertTrue(workflow['concurrency']['cancel-in-progress'])
+        jobs = list(workflow['jobs'].values())
+        self.assertEqual(len(jobs), 1)
+        job = jobs[0]
+        self.assertEqual(job['runs-on'], 'ubuntu-latest')
+        self.assertEqual(job['timeout-minutes'], 30)
+        lanes = job['strategy']['matrix']['lane']
+        self.assertEqual(len(lanes), len(set(lanes)))
+        source = (ROOT / 'ci/src/verify-lane-names.ts').read_text()
+        inventory = re.search(r'VERIFY_LANE_NAMES = \[(.*?)\] as const', source, re.DOTALL).group(1)
+        known = set(re.findall(r"'(\w+)'", inventory))
+        self.assertGreaterEqual(len(known), 8)
+        self.assertTrue(set(lanes) <= known)
+        self.assertNotIn('rust', lanes)
 
     def test_a_job_that_may_write_never_checks_out_the_commit_under_test(self):
         jobs = yaml.safe_load((WORKFLOWS / 'verify.yml').read_text())['jobs']

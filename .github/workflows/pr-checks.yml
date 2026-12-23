@@ -1,0 +1,53 @@
+name: Pull request checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  DAGGER_VERSION: 0.21.12
+  DAGGER_SHA256_LINUX_AMD64: 1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f
+  DAGGER_DOWNLOAD_RETRIES: 3
+  DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS: 2
+  DAGGER_DOWNLOAD_TIMEOUT_SECONDS: 120
+
+jobs:
+  check:
+    name: Informational check (${{ matrix.lane }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        lane:
+          - muslClippy
+          - gitCredentialAttributes
+          - licenseAudit
+          - youtrackTests
+          - hookTests
+          - ciTests
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: true
+
+      - name: Install Dagger
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/dagger-tools"
+          mkdir -p "$tools"
+          archive="$RUNNER_TEMP/dagger.tar.gz"
+          curl --retry "$DAGGER_DOWNLOAD_RETRIES" --retry-delay "$DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS" --retry-all-errors --max-time "$DAGGER_DOWNLOAD_TIMEOUT_SECONDS" -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$tools" dagger
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/dagger" version
+
+      - name: Run the lane
+        run: dagger --mod ci call --engine-slots=1 verify --source=. --lanes="${{ matrix.lane }}" --verify-minutes=30 --progress plain

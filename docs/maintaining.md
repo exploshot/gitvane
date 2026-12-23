@@ -2,9 +2,9 @@
 
 ## Verify a contribution
 
-Nothing runs by itself on a pull request. A maintainer starts the verification for one exact commit.
+Nothing that reaches our secrets, our engines or our build caches runs by itself on a pull request. A maintainer starts the verification for one exact commit.
 
-This run is only for the landing. Start it when the whole change has been read and you have decided to merge it. From then on it is our own code: `main` runs it on the same machines right after the merge. The first check of a contribution never happens here.
+This run is only for the landing. Start it when the whole change has been read and you have decided to merge it. From then on it is our own code: `main` runs it on the same machines right after the merge. The first check of a contribution never happens here; see below.
 
 - **Exact commit.** Name the full 40-character id of the commit you have read, never a branch or a short id. A new push needs a new reading.
 - **Same commit on `main`.** Exactly this commit goes to `main`, as a fast-forward. The run refuses a commit that lacks something `main` has. After a squash, a rebase or when `main` has moved, start again with the new commit.
@@ -25,11 +25,19 @@ The workflow file always comes from `main`, so a commit cannot start itself or s
 
 A green "Dagger verification" on a pull request proves nothing: anyone can add a job with that name. What counts is the deployment to the environment `verified`. A fork cannot record one. Anyone with write access can, through the GitHub API, so the record protects against outsiders and mistakes, not against a person with write access.
 
+## The first check of a contribution
+
+`.github/workflows/pr-checks.yml` runs on GitHub's hosted `ubuntu-latest` runners when someone opens or updates a pull request. For a contributor from outside, each run waits for your approval (see the settings below); look at the changed files first. It reads only `contents`, gets no secret, no environment, no tailnet, no broker and no engine lease: it provisions its own throwaway Dagger engine through Docker, the same way a workstation without `.env.dagger` does. Each job times out at 30 minutes.
+
+It runs the lanes measured to fit a GitHub-hosted runner's budget (4 CPU, 16 GiB memory, 14 GB disk) with an empty cache; a lane too large for that budget stays out of this workflow and still runs only through "Verify a contribution" above.
+
+It is informational only, never the proof for landing: the pull request's own branch can change this very workflow file, so a green run here says nothing about code a maintainer has not yet read. "Verify a contribution" above remains the only gate that matters, and the only one GitHub's branch protection requires.
+
 ## Settings of the public repository
 
 | Where | Setting |
 | --- | --- |
-| Actions, General | "Require approval for all external contributors". Never approve such a run: none of our workflows starts on a pull request. |
+| Actions, General | "Require approval for all external contributors". Approving a run lets `pr-checks.yml` start for that push; `verify.yml` has no `pull_request` trigger at all, so there is never a landing run to approve here. |
 | Actions, General | Workflow permissions: read repository contents only |
 | Security | Private vulnerability reporting: on. `SECURITY.md` sends people there |
 | Environment `ci` | Deployment branches and tags: `main` and `v*`. Secrets: `DAGGER_BROKER_URL`, `DAGGER_BROKER_TOKEN`, `GUEST_IMAGE_DEV_REGISTRY`, `TS_OAUTH_SECRET`, `OP_SERVICE_ACCOUNT_TOKEN`, `DAGGER_CLOUD_TOKEN_REFERENCE` and the `APPLE_*` secrets |

@@ -81,7 +81,7 @@ pub(crate) fn verify_records<T: Record>(records: &Records) -> Result<()> {
         let stated = parse::<T>(key)?;
         require(
             DeviceId::from_hex(author)?.to_hex() == author,
-            TeamDocumentRejection::InvalidIdentifier,
+            TeamDocumentRejection::invalid_identifier(author),
         )?;
         require(
             position_text(stated.revision) == revision && stated.revision <= records.operations(),

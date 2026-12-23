@@ -173,7 +173,7 @@ macro_rules! define_error_codes {
                     Error::PrimaryCleanup { primary, .. } => primary.code(),
                     Error::TeamDocumentRef { reason, .. }
                     | Error::TeamDocumentDevice { reason, .. } => {
-                        Error::TeamDocument { reason: *reason }.code()
+                        Error::TeamDocument { reason: reason.clone() }.code()
                     }
                     $($pattern => $code,)+
                 }
@@ -186,7 +186,7 @@ macro_rules! define_error_codes {
                     Error::PrimaryCleanup { primary, .. } => primary.class(),
                     Error::TeamDocumentRef { reason, .. }
                     | Error::TeamDocumentDevice { reason, .. } => {
-                        Error::TeamDocument { reason: *reason }.class()
+                        Error::TeamDocument { reason: reason.clone() }.class()
                     }
                     $($pattern => ErrorClass::$class,)+
                 }
@@ -452,7 +452,7 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::Encode } => "team_document_encode", Internal,
     Error::TeamDocument { reason: TeamDocumentRejection::Decode } => "team_document_decode", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::Mutation } => "team_document_mutation", Internal,
-    Error::TeamDocument { reason: TeamDocumentRejection::InvalidIdentifier } => "team_document_invalid_identifier", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::InvalidIdentifier { .. } } => "team_document_invalid_identifier", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::OutdatedUpdate } => "team_document_outdated_update", Conflict,
     Error::TeamDocument { reason: TeamDocumentRejection::NoTrustedPeer } => "team_document_no_trusted_peer", Unavailable,
     Error::TeamDocument { reason: TeamDocumentRejection::PeerAddressUnavailable } => "team_document_peer_address_unavailable", Unavailable,

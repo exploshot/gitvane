@@ -542,14 +542,14 @@ fn verify_record(shape: &ContainerShape, key: &str) -> Result<()> {
 
 pub(crate) fn require_identifier(identifier: &str) -> Result<()> {
     if identifier.is_empty() || identifier.contains(SEPARATOR) {
-        return Err(rejected(TeamDocumentRejection::InvalidIdentifier));
+        return Err(rejected(TeamDocumentRejection::invalid_identifier(identifier)));
     }
     Ok(())
 }
 
 pub(crate) fn require_text(text: &str) -> Result<()> {
     if text.is_empty() {
-        return Err(rejected(TeamDocumentRejection::InvalidIdentifier));
+        return Err(rejected(TeamDocumentRejection::invalid_identifier(text)));
     }
     Ok(())
 }

@@ -74,6 +74,15 @@ pub struct ForgeRepositoryPage {
     pub items: Vec<ForgeRepository>,
     pub page: u32,
     pub has_more: bool,
+    #[serde(default)]
+    pub unavailable_local_repositories: Vec<LocalRepositoryUnavailable>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalRepositoryUnavailable {
+    pub path: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

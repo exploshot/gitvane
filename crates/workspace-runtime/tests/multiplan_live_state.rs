@@ -1,8 +1,8 @@
+use crate::multiplan_fixture::{local_pr, snapshot as plan_snapshot};
 use shared_types::multiplan::{
     Multiplan, MultiplanBucket, MultiplanBuildWindow, MultiplanCiStatus, MultiplanDependency,
-    MultiplanDependencyKind, MultiplanGroup, MultiplanPr, MultiplanPrLiveState, MultiplanPrSource,
-    MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
-    MultiplanSnapshot, ProviderPrIdentity,
+    MultiplanDependencyKind, MultiplanPr, MultiplanPrLiveState, MultiplanPrSource,
+    MultiplanPrStatus, MultiplanSize, MultiplanSnapshot, ProviderPrIdentity,
 };
 use shared_types::{PrReviewDecision, PullRequestMergeability};
 use workspace_runtime::multiplan::analyse_multiplan;
@@ -16,9 +16,6 @@ fn live_state(
 
 fn pr(id: &str, status: MultiplanPrStatus, live: Option<MultiplanPrLiveState>) -> MultiplanPr {
     MultiplanPr {
-        id: id.to_owned(),
-        multiplan_id: "multiplan".to_owned(),
-        key: id.to_owned(),
         source: MultiplanPrSource::Provider {
             identity: ProviderPrIdentity {
                 provider_account_id: "provider".to_owned(),
@@ -26,28 +23,18 @@ fn pr(id: &str, status: MultiplanPrStatus, live: Option<MultiplanPrLiveState>) -
                 remote_pull_request_id: id.to_owned(),
             },
         },
-        repository_id: "repository".to_owned(),
-        repository: MultiplanRepository::unresolved("repository"),
-        repository_state: MultiplanRepositoryState::Available,
-        group_id: "group".to_owned(),
-        title: id.to_owned(),
-        stack_id: None,
-        stack_position: None,
         status,
         ci: MultiplanCiStatus::Green,
         live_state: live,
-        content_hash: "hash".to_owned(),
-        steps: Vec::new(),
-        verify_checks: Vec::new(),
         size: MultiplanSize::M,
-        estimated_minutes: None,
         updated_at_ms: 0,
+        ..local_pr("multiplan", id, "repository", "hash")
     }
 }
 
 fn snapshot(prs: Vec<MultiplanPr>, dependencies: Vec<MultiplanDependency>) -> MultiplanSnapshot {
-    MultiplanSnapshot {
-        multiplan: Multiplan {
+    let mut data = plan_snapshot(
+        Multiplan {
             id: "multiplan".to_owned(),
             title: "Multiplan".to_owned(),
             revision: 1,
@@ -58,27 +45,19 @@ fn snapshot(prs: Vec<MultiplanPr>, dependencies: Vec<MultiplanDependency>) -> Mu
             created_at_ms: 0,
             updated_at_ms: 0,
         },
-        groups: vec![MultiplanGroup {
-            id: "group".to_owned(),
-            multiplan_id: "multiplan".to_owned(),
-            label: "Group".to_owned(),
-            order: 0,
-        }],
+        "group",
         prs,
-        dependencies,
-        questions: Vec::new(),
-        decisions: Vec::new(),
-        approvals: Vec::new(),
-        read_marks: Vec::new(),
-        build_window: Some(MultiplanBuildWindow {
-            multiplan_id: "multiplan".to_owned(),
-            zone: "Europe/Berlin".to_owned(),
-            local_start: "23:00".to_owned(),
-            local_end: None,
-            days: vec![0],
-            enabled: true,
-        }),
-    }
+    );
+    data.dependencies = dependencies;
+    data.build_window = Some(MultiplanBuildWindow {
+        multiplan_id: "multiplan".to_owned(),
+        zone: "Europe/Berlin".to_owned(),
+        local_start: "23:00".to_owned(),
+        local_end: None,
+        days: vec![0],
+        enabled: true,
+    });
+    data
 }
 
 fn stacked(mut pr: MultiplanPr, position: i64) -> MultiplanPr {

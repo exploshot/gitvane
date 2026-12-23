@@ -1,3 +1,4 @@
+use crate::multiplan_fixture::{local_pr, snapshot as plan_snapshot};
 use crate::record_seed::SeedStore;
 
 use std::sync::Arc;
@@ -8,10 +9,10 @@ use shared_types::multiplan::{
     Multiplan, MultiplanApproval, MultiplanApprovalState, MultiplanApprovedDecision,
     MultiplanAskRequest, MultiplanBucket, MultiplanBuildState, MultiplanBuildWindow,
     MultiplanCiStatus, MultiplanDecision, MultiplanDependency, MultiplanDependencyKind,
-    MultiplanEdit, MultiplanGroup, MultiplanPatchOp, MultiplanPr, MultiplanPrSource,
-    MultiplanPrStatus, MultiplanQuestion, MultiplanQuestionOption, MultiplanQuestionSource,
-    MultiplanQuestionState, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
-    MultiplanSnapshot, MultiplanStandingState, ProviderPrIdentity,
+    MultiplanEdit, MultiplanPatchOp, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
+    MultiplanQuestion, MultiplanQuestionOption, MultiplanQuestionSource, MultiplanQuestionState,
+    MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot, MultiplanStandingState,
+    ProviderPrIdentity,
 };
 use workspace_runtime::multiplan::{
     analyse_multiplan, approval_gate, approval_state, approve_snapshot, build_state, merge_guard,
@@ -32,32 +33,17 @@ const SECOND_HASH: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
 fn approval_pr(id: &str, key: &str, repository_id: &str, content_hash: &str) -> MultiplanPr {
     MultiplanPr {
-        id: id.to_owned(),
-        multiplan_id: MULTIPLAN_ID.to_owned(),
         key: key.to_owned(),
         source: MultiplanPrSource::Local { branch_ref: format!("refs/heads/{key}") },
-        repository_id: repository_id.to_owned(),
-        repository: MultiplanRepository::unresolved(repository_id),
-        repository_state: MultiplanRepositoryState::Available,
         group_id: "group-1".to_owned(),
         title: key.to_owned(),
-        stack_id: None,
-        stack_position: None,
-        status: MultiplanPrStatus::NotStarted,
-        ci: MultiplanCiStatus::Unknown,
-        live_state: None,
-        content_hash: content_hash.to_owned(),
-        steps: Vec::new(),
-        verify_checks: Vec::new(),
-        size: MultiplanSize::S,
-        estimated_minutes: None,
-        updated_at_ms: 1,
+        ..local_pr(MULTIPLAN_ID, id, repository_id, content_hash)
     }
 }
 
 fn fixture() -> MultiplanSnapshot {
-    let mut snapshot = MultiplanSnapshot {
-        multiplan: Multiplan {
+    let mut snapshot = plan_snapshot(
+        Multiplan {
             id: MULTIPLAN_ID.to_owned(),
             title: "Release".to_owned(),
             revision: 1,
@@ -68,23 +54,12 @@ fn fixture() -> MultiplanSnapshot {
             created_at_ms: 1,
             updated_at_ms: 1,
         },
-        groups: vec![MultiplanGroup {
-            id: "group-1".to_owned(),
-            multiplan_id: MULTIPLAN_ID.to_owned(),
-            label: "Group".to_owned(),
-            order: 0,
-        }],
-        prs: vec![
+        "group-1",
+        vec![
             approval_pr(FIRST_ID, FIRST_KEY, "repo-1", FIRST_HASH),
             approval_pr(SECOND_ID, SECOND_KEY, "repo-1", SECOND_HASH),
         ],
-        dependencies: Vec::new(),
-        questions: Vec::new(),
-        decisions: Vec::new(),
-        approvals: Vec::new(),
-        read_marks: Vec::new(),
-        build_window: None,
-    };
+    );
     refresh_hashes(&mut snapshot);
     snapshot
 }
@@ -772,9 +747,6 @@ async fn cancellation_during_multiplan_merge_preparation_preserves_refs() {
 
 fn pr(id: &str, status: MultiplanPrStatus) -> MultiplanPr {
     MultiplanPr {
-        id: id.to_owned(),
-        multiplan_id: "multiplan".to_owned(),
-        key: id.to_owned(),
         source: MultiplanPrSource::Provider {
             identity: ProviderPrIdentity {
                 provider_account_id: "provider".to_owned(),
@@ -782,28 +754,18 @@ fn pr(id: &str, status: MultiplanPrStatus) -> MultiplanPr {
                 remote_pull_request_id: id.to_owned(),
             },
         },
-        repository_id: "repository".to_owned(),
-        repository: MultiplanRepository::unresolved("repository"),
-        repository_state: MultiplanRepositoryState::Available,
-        group_id: "group".to_owned(),
-        title: id.to_owned(),
-        stack_id: None,
-        stack_position: None,
         status,
         ci: MultiplanCiStatus::Green,
-        live_state: None,
-        content_hash: "hash".to_owned(),
-        steps: Vec::new(),
-        verify_checks: Vec::new(),
         size: MultiplanSize::M,
         estimated_minutes: Some(30),
         updated_at_ms: 0,
+        ..local_pr("multiplan", id, "repository", "hash")
     }
 }
 
 fn snapshot(prs: Vec<MultiplanPr>) -> MultiplanSnapshot {
-    MultiplanSnapshot {
-        multiplan: Multiplan {
+    let mut data = plan_snapshot(
+        Multiplan {
             id: "multiplan".to_owned(),
             title: "Multiplan".to_owned(),
             revision: 1,
@@ -814,27 +776,18 @@ fn snapshot(prs: Vec<MultiplanPr>) -> MultiplanSnapshot {
             created_at_ms: 0,
             updated_at_ms: 0,
         },
-        groups: vec![MultiplanGroup {
-            id: "group".to_owned(),
-            multiplan_id: "multiplan".to_owned(),
-            label: "Group".to_owned(),
-            order: 0,
-        }],
+        "group",
         prs,
-        dependencies: Vec::new(),
-        questions: Vec::new(),
-        decisions: Vec::new(),
-        approvals: Vec::new(),
-        read_marks: Vec::new(),
-        build_window: Some(MultiplanBuildWindow {
-            multiplan_id: "multiplan".to_owned(),
-            zone: "Europe/Berlin".to_owned(),
-            local_start: "23:00".to_owned(),
-            local_end: None,
-            days: vec![0],
-            enabled: true,
-        }),
-    }
+    );
+    data.build_window = Some(MultiplanBuildWindow {
+        multiplan_id: "multiplan".to_owned(),
+        zone: "Europe/Berlin".to_owned(),
+        local_start: "23:00".to_owned(),
+        local_end: None,
+        days: vec![0],
+        enabled: true,
+    });
+    data
 }
 
 fn edge(from: &str, to: &str, kind: MultiplanDependencyKind) -> MultiplanDependency {

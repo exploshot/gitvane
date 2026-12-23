@@ -146,28 +146,19 @@ fn alias_bomb_is_rejected_before_expansion() {
 #[test]
 fn unknown_keys_schema_mismatches_and_outside_paths_are_rejected() {
     let base = yaml(".");
-    assert_eq!(
-        parse_preview_yaml(
-            &format!("{base}unknown: true\n"),
-            &|_| Some(IMAGE.to_owned()),
-            &ResolutionContext::default()
+    for (name, text, expected) in [
+        ("unknown key", format!("{base}unknown: true\n"), PreviewRejection::InvalidConfiguration),
+        (
+            "unsupported version",
+            base.replace("schema_version: 1", "schema_version: 2"),
+            PreviewRejection::UnsupportedVersion,
         ),
-        Err(PreviewRejection::InvalidConfiguration)
-    );
-    assert_eq!(
-        parse_preview_yaml(
-            &base.replace("schema_version: 1", "schema_version: 2"),
-            &|_| Some(IMAGE.to_owned()),
-            &ResolutionContext::default()
-        ),
-        Err(PreviewRejection::UnsupportedVersion)
-    );
-    assert_eq!(
-        parse_preview_yaml(
-            &yaml("../outside"),
-            &|_| Some(IMAGE.to_owned()),
-            &ResolutionContext::default()
-        ),
-        Err(PreviewRejection::InvalidPath)
-    );
+        ("outside path", yaml("../outside"), PreviewRejection::InvalidPath),
+    ] {
+        assert_eq!(
+            parse_preview_yaml(&text, &|_| Some(IMAGE.to_owned()), &ResolutionContext::default()),
+            Err(expected),
+            "{name}"
+        );
+    }
 }

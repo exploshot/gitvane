@@ -1,9 +1,9 @@
+use crate::multiplan_fixture::{local_pr, snapshot};
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::multiplan::{
-    Multiplan, MultiplanAnswerRequest, MultiplanAskRequest, MultiplanCiStatus, MultiplanGroup,
-    MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanQuestionState,
-    MultiplanQuestionTransitionRequest, MultiplanRepository, MultiplanRepositoryState,
-    MultiplanSize, MultiplanSnapshot, MultiplanSuggestionResolution,
+    Multiplan, MultiplanAnswerRequest, MultiplanAskRequest, MultiplanPr, MultiplanPrSource,
+    MultiplanPrStatus, MultiplanQuestionState, MultiplanQuestionTransitionRequest,
+    MultiplanRepositoryState, MultiplanSnapshot, MultiplanSuggestionResolution,
     MultiplanSuggestionResolutionRequest,
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
@@ -28,36 +28,24 @@ fn hash(character: char) -> String {
 
 fn fixture(agent_questions_enabled: bool) -> MultiplanSnapshot {
     let pr = MultiplanPr {
-        id: PR_ID.to_owned(),
-        multiplan_id: MULTIPLAN_ID.to_owned(),
         key: "GV-1".to_owned(),
         source: MultiplanPrSource::Local { branch_ref: "refs/heads/a".to_owned() },
-        repository_id: REPOSITORY_ID.to_owned(),
-        repository: MultiplanRepository::unresolved(REPOSITORY_ID),
         repository_state: MultiplanRepositoryState::Unavailable {
             reason: RepositoryUnavailableReason::Missing,
         },
         group_id: "group-a".to_owned(),
         title: "First PR".to_owned(),
-        stack_id: None,
-        stack_position: None,
         status: MultiplanPrStatus::WaitsYou,
-        ci: MultiplanCiStatus::Unknown,
-        live_state: None,
-        content_hash: hash('a'),
-        steps: Vec::new(),
-        verify_checks: Vec::new(),
-        size: MultiplanSize::S,
-        estimated_minutes: None,
         updated_at_ms: 2,
+        ..local_pr(MULTIPLAN_ID, PR_ID, REPOSITORY_ID, &hash('a'))
     };
     let mut other = pr.clone();
     other.id = OTHER_PR_ID.to_owned();
     other.key = "GV-2".to_owned();
     other.source = MultiplanPrSource::Local { branch_ref: "refs/heads/b".to_owned() };
     other.status = MultiplanPrStatus::NotStarted;
-    let mut snapshot = MultiplanSnapshot {
-        multiplan: Multiplan {
+    let mut snapshot = snapshot(
+        Multiplan {
             id: MULTIPLAN_ID.to_owned(),
             title: "Release".to_owned(),
             revision: 1,
@@ -68,20 +56,9 @@ fn fixture(agent_questions_enabled: bool) -> MultiplanSnapshot {
             created_at_ms: 1,
             updated_at_ms: 2,
         },
-        groups: vec![MultiplanGroup {
-            id: "group-a".to_owned(),
-            multiplan_id: MULTIPLAN_ID.to_owned(),
-            label: "Group".to_owned(),
-            order: 0,
-        }],
-        prs: vec![pr, other],
-        dependencies: Vec::new(),
-        questions: Vec::new(),
-        decisions: Vec::new(),
-        approvals: Vec::new(),
-        read_marks: Vec::new(),
-        build_window: None,
-    };
+        "group-a",
+        vec![pr, other],
+    );
     refresh_multiplan_content_hashes(&mut snapshot).expect("fixture hashes");
     snapshot
 }

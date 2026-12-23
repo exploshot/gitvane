@@ -1,27 +1,14 @@
-use std::cell::RefCell;
-
-use shared_errors::{Error, Result, TeamDocumentRejection};
-use team_docs::{DeviceId, DeviceKey, KeyVault};
+use shared_errors::{Error, TeamDocumentRejection};
+use team_docs::{DeviceId, DeviceKey};
 use workspace_runtime::presence::{PresenceContext, PresenceHub, PresenceState};
 
 const DOCUMENT: &str = "doc-1";
 
-#[derive(Default)]
-struct MemoryVault(RefCell<Option<Vec<u8>>>);
-
-impl KeyVault for MemoryVault {
-    fn read(&self) -> Result<Option<Vec<u8>>> {
-        Ok(self.0.borrow().clone())
-    }
-
-    fn write(&self, secret: &[u8]) -> Result<()> {
-        *self.0.borrow_mut() = Some(secret.to_vec());
-        Ok(())
-    }
-}
-
 fn device() -> DeviceId {
-    DeviceKey::load_or_create_marked(&MemoryVault::default()).unwrap().0.device_id()
+    DeviceKey::load_or_create_marked(crate::memory_key_vault::memory_vault().as_ref())
+        .unwrap()
+        .0
+        .device_id()
 }
 
 fn state() -> PresenceState {

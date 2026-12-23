@@ -8,9 +8,8 @@ use shared_types::agent_runtime::{
     WorktreeDisposition,
 };
 use shared_types::multiplan::{
-    MultiplanAnalysis, MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrSource,
-    MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
-    MultiplanSnapshot,
+    MultiplanAnalysis, MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrStatus,
+    MultiplanSize, MultiplanSnapshot,
 };
 use store::{
     AgentRunRecord, ForeignOwner, LocalDirectoryPath, RecordId, RepositoryRecord,
@@ -47,25 +46,9 @@ const SECOND: u8 = 4;
 fn plan(programme: &str, repository: &RecordId, branch: &str) -> MultiplanPr {
     MultiplanPr {
         id: format!("{programme}-{branch}"),
-        multiplan_id: programme.to_owned(),
-        key: branch.to_owned(),
-        source: MultiplanPrSource::Local { branch_ref: format!("refs/heads/{branch}") },
-        repository: MultiplanRepository::unresolved(repository.as_str()),
-        repository_state: MultiplanRepositoryState::Available,
-        repository_id: repository.as_str().to_owned(),
-        group_id: GROUP.to_owned(),
-        title: branch.to_owned(),
-        stack_id: None,
-        stack_position: None,
         status: MultiplanPrStatus::InProgress,
         ci: MultiplanCiStatus::Green,
-        live_state: None,
-        content_hash: String::new(),
-        steps: Vec::new(),
-        verify_checks: Vec::new(),
-        size: MultiplanSize::S,
-        estimated_minutes: None,
-        updated_at_ms: 1,
+        ..crate::multiplan_fixture::local_pr(programme, branch, repository.as_str(), "")
     }
 }
 

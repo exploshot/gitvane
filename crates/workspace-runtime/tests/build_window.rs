@@ -1,3 +1,4 @@
+use crate::multiplan_fixture::{local_pr, snapshot};
 use crate::record_seed::SeedStore;
 
 use std::collections::VecDeque;
@@ -12,11 +13,7 @@ use shared_types::agent_runtime::AgentRunId;
 use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole,
 };
-use shared_types::multiplan::{
-    Multiplan, MultiplanBuildWindow, MultiplanCiStatus, MultiplanGroup, MultiplanPr,
-    MultiplanPrSource, MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState,
-    MultiplanSize, MultiplanSnapshot,
-};
+use shared_types::multiplan::{Multiplan, MultiplanBuildWindow};
 use workspace_runtime::build_window::{run_all_due_builds, window_open};
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_service::FlowService;
@@ -134,8 +131,8 @@ impl Fixture {
                 GrantSource::HostConfiguration,
             )
             .expect("grant");
-        let mut snapshot = MultiplanSnapshot {
-            multiplan: Multiplan {
+        let mut snapshot = snapshot(
+            Multiplan {
                 id: MULTIPLAN.to_owned(),
                 title: "Window".to_owned(),
                 revision: 1,
@@ -146,44 +143,13 @@ impl Fixture {
                 created_at_ms: 1,
                 updated_at_ms: 1,
             },
-            groups: vec![MultiplanGroup {
-                id: "group".to_owned(),
-                multiplan_id: MULTIPLAN.to_owned(),
-                label: "Group".to_owned(),
-                order: 0,
-            }],
-            prs: [FIRST, SECOND]
+            "group",
+            [FIRST, SECOND]
                 .into_iter()
-                .map(|id| MultiplanPr {
-                    id: id.to_owned(),
-                    multiplan_id: MULTIPLAN.to_owned(),
-                    key: id.to_owned(),
-                    source: MultiplanPrSource::Local { branch_ref: format!("refs/heads/{id}") },
-                    repository_id: REPOSITORY.to_owned(),
-                    repository: MultiplanRepository::unresolved(REPOSITORY),
-                    repository_state: MultiplanRepositoryState::Available,
-                    group_id: "group".to_owned(),
-                    title: id.to_owned(),
-                    stack_id: None,
-                    stack_position: None,
-                    status: MultiplanPrStatus::NotStarted,
-                    ci: MultiplanCiStatus::Unknown,
-                    live_state: None,
-                    content_hash: HASH.to_owned(),
-                    steps: Vec::new(),
-                    verify_checks: Vec::new(),
-                    size: MultiplanSize::S,
-                    estimated_minutes: None,
-                    updated_at_ms: 1,
-                })
+                .map(|id| local_pr(MULTIPLAN, id, REPOSITORY, HASH))
                 .collect(),
-            dependencies: Vec::new(),
-            questions: Vec::new(),
-            decisions: Vec::new(),
-            approvals: Vec::new(),
-            read_marks: Vec::new(),
-            build_window: window,
-        };
+        );
+        snapshot.build_window = window;
         store::refresh_multiplan_content_hashes(&mut snapshot).expect("hashes");
         let hashes = [FIRST, SECOND]
             .map(|id| snapshot.prs.iter().find(|pr| pr.id == id).expect("PR").content_hash.clone());

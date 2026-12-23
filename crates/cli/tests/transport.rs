@@ -237,9 +237,7 @@ fn push_set_upstream_publishes_a_new_branch_from_mismatched_or_missing_upstream(
         .repo
         .reference("refs/remotes/origin/main", fixture.head, true, "tracking fixture")
         .unwrap();
-    for (name, tracked) in
-        [("ci/3941", Some("origin/main")), ("ci/3942", None), ("refs/tags/v1", None)]
-    {
+    for (name, tracked) in [("ci/3941", Some("origin/main")), ("ci/3942", None)] {
         let mut branch = fixture.repo.branch(name, &commit, false).unwrap();
         if tracked.is_some() {
             branch.set_upstream(tracked).unwrap();
@@ -257,6 +255,16 @@ fn push_set_upstream_publishes_a_new_branch_from_mismatched_or_missing_upstream(
         let upstream = local.upstream().unwrap();
         assert_eq!(upstream.get().name().unwrap(), format!("refs/remotes/origin/{name}"));
     }
+    let name = "refs/tags/v1";
+    fixture.repo.branch(name, &commit, false).unwrap();
+    fixture.repo.set_head(&format!("refs/heads/{name}")).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["push", "--set-upstream"]);
+    assert_eq!(reply["code"], "branch_upstream_refused", "{exit}: {reply}");
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let published = bare.find_reference(&format!("refs/heads/{name}")).unwrap();
+    assert_eq!(published.target(), Some(fixture.head));
+    assert!(bare.find_reference(name).is_err());
+
     let name = "ci/3943";
     let mut branch = fixture.repo.branch(name, &commit, false).unwrap();
     branch.set_upstream(Some("origin/main")).unwrap();

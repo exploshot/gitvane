@@ -2,7 +2,7 @@ import { Directory, type Platform, dag } from '@dagger.io/dagger'
 import { GUEST_ARCHITECTURES, selectGuestArchitecture } from './guest_arch.js'
 import { NIX_CONFIG, NIX_IMAGE } from './sidecar_bundle.js'
 
-const NIX_PACKAGES = ['gitvane-daemon', 'gitvane-gpui', 'webview-wpe']
+const NIX_PACKAGES = ['gitvane-daemon', 'gitvane-gpui']
 const LISTING_LINE_CAP = 200
 const NIX_TESTS = 'nix/tests'
 const NIX_TEST_SOURCE = ['flake.nix', 'flake.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', '.cargo/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'vendor/**', 'nix/**', 'packaging/**']

@@ -150,7 +150,7 @@ actor FixtureConnection: CompanionConnection {
         return CompanionHistory(
             branch: "feat/graph-pages",
             commits: after == nil ? FixtureWorld.commits : FixtureWorld.earlierCommits,
-            next: after == nil ? next : nil)
+            next: after == nil ? next : nil, cut: false)
     }
 
     func changes(repository: String, commit: String, stash: Bool) async throws -> CompanionChanges {

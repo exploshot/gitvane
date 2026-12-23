@@ -5412,6 +5412,50 @@
           }
         }
       }
+    },
+    "readingLimit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many requests in a minute. Wait a minute and try again."
+          }
+        }
+      }
+    },
+    "readingOutdated" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This is no longer current. Pull to load it again."
+          }
+        }
+      }
+    },
+    "readingSlow" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer took too long to read this. Try again."
+          }
+        }
+      }
+    },
+    "historyCut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The list is cut here. Older commits are on the computer."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

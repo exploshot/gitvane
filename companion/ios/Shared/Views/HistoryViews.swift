@@ -13,9 +13,14 @@ struct HistoryView: View {
                     CommitLink(repository: repository.id, commit: commit, stash: false)
                 }
                 if let next = history.next {
+                    if let problem = reading.problem {
+                        Text(verbatim: problem).font(.footnote).foregroundStyle(Palette.warning)
+                    }
                     Button { Task { await more(after: next) } } label: { Text(.historyShowMore) }
                         .disabled(!host.isConnected || reading.isLoading)
                 }
+            } footer: {
+                if history.cut { Text(.historyCut) }
             }
             .surfaceRow()
         } read: {

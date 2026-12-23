@@ -29,7 +29,7 @@ final class Reading<Value: Sendable> {
         } catch is CancellationError {
         } catch {
             guard asked == question else { return }
-            problem = Refusal.text(of: error)
+            problem = Refusal.readingText(of: error)
         }
         if asked == question { isLoading = false }
     }

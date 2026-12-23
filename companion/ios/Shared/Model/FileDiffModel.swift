@@ -168,15 +168,16 @@ final class FileDiffModel {
         } catch {
             guard asked == index else { return }
             if case CompanionError.Refused(code: Refusal.stateChanged) = error { isOutdated = true }
-            problem = Self.text(of: error)
+            problem = text(of: error)
         }
         isLoading = false
     }
 
-    private static func text(of error: any Error) -> String {
+    private func text(of error: any Error) -> String {
         if case CompanionError.Refused(code: Refusal.malformedRequest) = error {
             return String(localized: .diffUpdateComputer)
         }
+        if case .changes = reference.source { return Refusal.readingText(of: error) }
         return Refusal.text(of: error)
     }
 }

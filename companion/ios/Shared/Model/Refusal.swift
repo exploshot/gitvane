@@ -7,6 +7,7 @@ enum Refusal {
     static let capabilityMissing = "companion_capability_missing"
     static let malformedRequest = "companion_malformed_request"
     static let stateChanged = "companion_state_changed"
+    static let readTimedOut = "companion_read_timed_out"
 
     static let texts: [String: LocalizedStringResource] = [
         "companion_not_paired": .refusedNotPaired,
@@ -56,6 +57,15 @@ enum Refusal {
             return String(localized: .failureOther(HostText.line(code, limit: 64)))
         }
         return String(localized: known)
+    }
+
+    static func readingText(of error: any Error) -> String {
+        switch error {
+        case CompanionError.Refused(code: actionLimit): String(localized: .readingLimit)
+        case CompanionError.Refused(code: stateChanged): String(localized: .readingOutdated)
+        case CompanionError.Refused(code: readTimedOut): String(localized: .readingSlow)
+        default: text(of: error)
+        }
     }
 
     static func text(of error: any Error) -> String {

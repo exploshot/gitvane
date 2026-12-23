@@ -17,10 +17,8 @@ use crate::theme::{self, ThemeStyle};
 
 fn detail_row(label: &str, value: Div) -> Div {
     let selector = consent_detail_selector(label);
-    div()
+    layout::row(layout::NORMAL)
         .debug_selector(move || selector)
-        .flex()
-        .gap_2()
         .items_start()
         .child(
             div()

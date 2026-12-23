@@ -255,7 +255,7 @@ impl RepositoryView {
             | AccountAction::CancelSignIn
             | AccountAction::OpenVerification
             | AccountAction::CopyCode
-            | AccountAction::CycleScope
+            | AccountAction::PickScope(_)
             | AccountAction::ConnectGitVane
             | AccountAction::CancelGitVane
             | AccountAction::DisconnectGitVane

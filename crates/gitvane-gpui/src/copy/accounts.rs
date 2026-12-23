@@ -123,6 +123,7 @@ pub const ACCOUNT_GITVANE_TITLE: &str = "GitVane account";
 pub const ACCOUNT_GITVANE_CONNECT: &str = "Connect GitVane account";
 pub const ACCOUNT_GITVANE_DISCONNECT: &str = "Disconnect";
 pub const ACCOUNT_GITVANE_DISCONNECTED: &str = "Not connected";
+pub const ACCOUNT_GITVANE_UNCONFIGURED: &str = "This build has no GitVane server";
 pub const ACCOUNT_GITVANE_PENDING: &str = "Waiting for your approval in the browser";
 pub const ACCOUNT_GITVANE_CONNECTED: &str = "Connected";
 pub const ACCOUNT_GITVANE_ENDPOINT_PENDING: &str =
@@ -141,8 +142,8 @@ pub fn gitvane_state_line(state: GitVaneConnectionState) -> &'static str {
         GitVaneConnectionState::Pending => ACCOUNT_GITVANE_PENDING,
         GitVaneConnectionState::Connected => ACCOUNT_GITVANE_CONNECTED,
         GitVaneConnectionState::Revoked => ACCOUNT_GITVANE_REVOKED,
+        GitVaneConnectionState::Unconfigured => ACCOUNT_GITVANE_UNCONFIGURED,
         GitVaneConnectionState::Disconnected
-        | GitVaneConnectionState::Unconfigured
         | GitVaneConnectionState::Denied
         | GitVaneConnectionState::Expired
         | GitVaneConnectionState::Cancelled => ACCOUNT_GITVANE_DISCONNECTED,

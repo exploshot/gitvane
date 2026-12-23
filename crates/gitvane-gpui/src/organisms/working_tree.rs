@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -92,12 +93,9 @@ fn header_row(
         .border_b_1()
         .border_color(rgb(palette.border))
         .child(pressable(
-            div()
-                .flex()
+            layout::inline(px(theme::SPACE_4_PX))
                 .flex_1()
                 .h_full()
-                .items_center()
-                .gap(px(theme::SPACE_4_PX))
                 .child(icon_sized(chevron, IconSize::Tiny, palette.text_muted))
                 .child(muted_text(SharedString::from(copy::group_count(group.label(), count)))),
             working_group_id(group.label()),
@@ -160,7 +158,7 @@ fn file_row(
         .size_full()
         .items_center()
         .pr(px(theme::WORKING_ROW_INSET_PX))
-        .child(div().flex_1().min_w_0().h_full().child(changed_file_row(
+        .child(layout::flexible().h_full().child(changed_file_row(
             working_row_id(index),
             row.entry.title.clone(),
             0,

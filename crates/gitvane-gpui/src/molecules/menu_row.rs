@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use std::rc::Rc;
 
@@ -13,12 +14,9 @@ pub type ContextRequest = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
 
 fn menu_body(label: impl IntoElement, shortcut: Option<SharedString>, destructive: bool) -> Div {
     let color = if destructive { theme::palette().danger } else { theme::palette().text };
-    div()
-        .flex()
+    layout::inline(layout::LOOSE)
         .flex_shrink_0()
-        .items_center()
         .justify_between()
-        .gap_3()
         .px_3()
         .py_1()
         .type_primary()
@@ -51,7 +49,7 @@ pub fn menu_row(
 }
 
 pub fn icon_label(glyph: Svg, label: impl Into<SharedString>) -> Div {
-    div().flex().items_center().gap_2().child(glyph).child(label.into())
+    layout::inline(layout::NORMAL).child(glyph).child(label.into())
 }
 
 pub fn icon_menu_row(

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
@@ -33,11 +34,8 @@ fn row(
     let enabled = on_click.is_some();
     let row = pressable(
         selected_wash(
-            div()
-                .flex()
-                .items_center()
+            layout::inline(px(theme::SPACE_12_PX))
                 .w_full()
-                .gap(px(theme::SPACE_12_PX))
                 .px(px(theme::SPACE_12_PX))
                 .py(px(theme::SPACE_8_PX))
                 .rounded(px(theme::RADIUS_MD_PX)),

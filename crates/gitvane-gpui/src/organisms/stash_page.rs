@@ -4,7 +4,7 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, SurfaceVariant, action_click, button, mono_text, muted_text, press,
+    ActionHandler, ButtonKind, SurfaceVariant, action_press, button, mono_text, muted_text,
     section_title, surface, text_action,
 };
 use crate::copy;
@@ -27,7 +27,7 @@ fn command_button(
     command: StashCommand,
     on_command: &ActionHandler<StashCommand>,
 ) -> Stateful<Div> {
-    button(kind, command.id(), command.label(), press(action_click(on_command, command)))
+    button(kind, command.id(), command.label(), action_press(on_command, command))
 }
 
 fn drop_confirmation(reference: &str, on_command: &ActionHandler<StashCommand>) -> Div {
@@ -60,10 +60,8 @@ fn header(view: &StashPage<'_>, on_command: &ActionHandler<StashCommand>) -> Div
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .child(
-            div()
-                .flex()
+            layout::row(layout::NORMAL)
                 .items_baseline()
-                .gap_2()
                 .child(muted_text(SharedString::from(view.reference.to_owned())))
                 .child(section_title(SharedString::from(view.message.to_owned())).truncate()),
         )
@@ -72,11 +70,8 @@ fn header(view: &StashPage<'_>, on_command: &ActionHandler<StashCommand>) -> Div
 }
 
 fn base_strip(view: &StashPage<'_>, on_command: &ActionHandler<StashCommand>) -> Div {
-    div()
+    layout::inline(layout::NORMAL)
         .debug_selector(|| STASH_BASE_STRIP_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .gap_2()
         .px(px(theme::SPACE_16_PX))
         .py_2()
         .border_b_1()
@@ -86,7 +81,7 @@ fn base_strip(view: &StashPage<'_>, on_command: &ActionHandler<StashCommand>) ->
         .child(text_action(
             StashCommand::ShowBase.id(),
             StashCommand::ShowBase.label(),
-            press(action_click(on_command, StashCommand::ShowBase)),
+            action_press(on_command, StashCommand::ShowBase),
         ))
 }
 

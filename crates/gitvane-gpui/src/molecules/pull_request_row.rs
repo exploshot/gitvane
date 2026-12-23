@@ -24,23 +24,18 @@ use crate::theme::{self, ThemeStyle};
 
 pub fn ci_status(key: &str, ci: &RowCi) -> Stateful<Div> {
     let color = ci.tone.color();
-    div()
+    layout::inline(layout::COMPACT)
         .id(pull_request_ci_id(key))
         .card_hint(ci.card.clone())
-        .flex()
         .flex_none()
-        .items_center()
-        .gap_1()
         .child(status_icon(ci.status, color))
         .child(meta_text(ci.pill.label.clone()).text_color(rgb(color)))
 }
 
 fn change_stats(additions: i64, deletions: i64) -> Div {
     let palette = theme::palette();
-    div()
-        .flex()
+    layout::row(layout::COMPACT)
         .flex_none()
-        .gap_1()
         .type_secondary()
         .child(div().text_color(rgb(palette.success)).child(copy::pr_additions(additions)))
         .child(div().text_color(rgb(palette.danger)).child(copy::pr_deletions(deletions)))
@@ -208,7 +203,7 @@ pub fn pull_request_row(
         .child(layout::flexible().truncate().child(title_text(&row.title, &options.title_marks)))
         .child(reviewer_stack(&row.key, row.detail.reviewers.as_deref()))
         .child(
-            div().flex().flex_none().items_center().gap_1().children(
+            layout::inline(layout::COMPACT).flex_none().children(
                 row.pills
                     .iter()
                     .filter(|pill| !row.detail.is_inline_pill(pill))
@@ -218,13 +213,10 @@ pub fn pull_request_row(
                     .map(|pill| badge(pill.label.clone(), pill.tone)),
             ),
         );
-    let body = div()
+    let body = layout::column(layout::COMPACT)
         .id(pull_request_row_id(&row.key))
         .debug_selector(move || selector)
-        .flex()
-        .flex_col()
         .justify_center()
-        .gap_1()
         .px_2()
         .h(px(options.density.row_height_px()))
         .overflow_hidden()
@@ -234,7 +226,7 @@ pub fn pull_request_row(
         .hover(|hover| hover.bg(rgb(palette.wash_hover)))
         .cursor_pointer()
         .on_click(on_click);
-    let meta_line = div().flex().overflow_hidden().items_center().gap_2();
+    let meta_line = layout::inline(layout::NORMAL).overflow_hidden();
     if compact {
         body.child(
             headline.child(
@@ -250,12 +242,9 @@ pub fn pull_request_row(
 }
 
 pub fn author_chip(key: &str, author: &str, picture: Option<AvatarSource>) -> Stateful<Div> {
-    div()
+    layout::inline(layout::COMPACT)
         .id(pull_request_author_id(key))
         .card_hint(TooltipCard::titled(author.to_owned()))
-        .flex()
-        .items_center()
-        .gap_1()
         .child(avatar(initials(author), theme::ISSUE_AVATAR_PX).image(picture))
         .child(meta_text(author.to_owned()))
 }

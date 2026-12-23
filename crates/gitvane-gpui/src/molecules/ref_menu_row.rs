@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
@@ -14,12 +15,9 @@ use gpui_base::v_flex;
 
 fn current_pill() -> Div {
     let color = theme::palette().success;
-    div()
-        .flex()
+    layout::inline(px(theme::CHIP_GAP_PX))
         .flex_none()
-        .items_center()
         .h(px(theme::REF_CHIP_HEIGHT_PX))
-        .gap(px(theme::CHIP_GAP_PX))
         .px(px(theme::CHIP_PADDING_X_PX))
         .rounded(px(theme::RADIUS_SM_PX))
         .border_1()
@@ -53,14 +51,11 @@ pub fn ref_menu_row(
         GraphRefAction::None => None,
     };
     let row_selector = graph_ref_row_selector(&entry.id);
-    let row = div()
+    let row = layout::inline(px(theme::SPACE_6_PX))
         .id(graph_ref_row_id(&entry.id))
         .debug_selector(move || row_selector)
-        .flex()
         .flex_none()
-        .items_center()
         .h(px(theme::GRAPH_MENU_ROW_HEIGHT_PX))
-        .gap(px(theme::SPACE_6_PX))
         .px(px(theme::SPACE_8_PX))
         .text_size(px(theme::TYPE_CAPTION_PX))
         .text_color(rgb(palette.text))

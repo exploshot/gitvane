@@ -6,7 +6,7 @@ use gpui::{App, Div, MouseButton, Pixels, Point, SharedString, Stateful, Svg, di
 
 use crate::atoms::{
     ActionHandler, ClickHandler, IconButtonKind, IconName, IconSize, ScrollRegion, SurfaceVariant,
-    action_click, control_chrome, count_badge, icon_button, icon_sized, press, press_if, pressable,
+    action_press_if, control_chrome, count_badge, icon_button, icon_sized, press, pressable,
     selected_row, surface,
 };
 use crate::copy;
@@ -57,13 +57,10 @@ fn node(spec: Node, on_click: Option<ClickHandler>) -> Stateful<Div> {
     let Node { id, label, count, selected, cursor, leading } = spec;
     let palette = theme::palette();
     let selector = id.to_string();
-    let frame = div()
+    let frame = layout::inline(layout::NORMAL)
         .relative()
-        .flex()
         .flex_1()
         .min_w_0()
-        .items_center()
-        .gap_2()
         .h(px(theme::ROW_H_PX))
         .px(px(theme::SPACE_8_PX))
         .radius_md()
@@ -173,7 +170,7 @@ fn saved_node(
             cursor,
             leading,
         },
-        press_if(row.applicable, action_click(on_action, SavedAction::Apply(kind, row.id.clone()))),
+        action_press_if(row.applicable, on_action, SavedAction::Apply(kind, row.id.clone())),
     )
     .on_mouse_down(MouseButton::Right, move |event, _, cx| open(event.position, cx));
     div().group(STASH_ROW_GROUP).relative().flex().child(body).child(stash_row_actions([more]))
@@ -210,7 +207,7 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
         IconName::Bookmark,
         copy::SAVED_SAVE_CURRENT,
         IconButtonKind::Compact,
-        press_if(saved.naming().is_none(), action_click(on_action, SavedAction::BeginNaming)),
+        action_press_if(saved.naming().is_none(), on_action, SavedAction::BeginNaming),
     );
     let add_view = saved.account_id().map(|_| {
         icon_button(
@@ -218,7 +215,7 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
             IconName::ListFilter,
             copy::SAVED_NEW_VIEW,
             IconButtonKind::Compact,
-            press_if(saved.editor().is_none(), action_click(on_action, SavedAction::NewView)),
+            action_press_if(saved.editor().is_none(), on_action, SavedAction::NewView),
         )
     });
     let filters = saved_section(

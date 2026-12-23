@@ -116,11 +116,9 @@ pub fn message_list(
     let clear = centre.clone();
     let refocus = panel_focus.clone();
     let palette = theme::palette();
-    div()
+    gpui_base::v_flex()
         .id(MESSAGE_LIST_ID)
         .debug_selector(|| MESSAGE_LIST_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .max_h(px(max_height_px))
         .p(px(theme::SPACE_8_PX))
         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))

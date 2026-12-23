@@ -101,7 +101,8 @@ impl SettingsView {
         match action {
             ModelFormAction::OpenAdd => form.open_add(openai_keys_enabled()),
             ModelFormAction::Edit(field, text) => form.set_text(field, text),
-            ModelFormAction::CycleLane => form.cycle_lane(),
+            ModelFormAction::SetLaneMenu(open) => form.set_lane_menu(open),
+            ModelFormAction::PickLane(lane) => form.pick_lane(lane),
             ModelFormAction::FewerRuns => form.fewer_runs(),
             ModelFormAction::MoreRuns => form.more_runs(),
             ModelFormAction::Submit => self.submit_model_form(cx),

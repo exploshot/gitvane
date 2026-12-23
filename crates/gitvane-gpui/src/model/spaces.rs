@@ -66,7 +66,7 @@ pub struct SpaceOverview {
     pub account: GitVaneConnectionState,
     pub device: Option<DeviceId>,
     pub spaces: Vec<SpaceRow>,
-    pub elsewhere: Vec<SpaceId>,
+    pub elsewhere: Option<Vec<SpaceId>>,
     pub failures: Vec<Error>,
 }
 

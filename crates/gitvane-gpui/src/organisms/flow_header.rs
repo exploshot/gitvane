@@ -4,8 +4,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
-    heading, icon_button, muted_text, press, press_if,
+    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_press, action_press_if,
+    badge, button, heading, icon_button, muted_text,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -35,7 +35,7 @@ fn more_menu(
             flow_action_id(&summary.id, label),
             label,
             false,
-            press_if(!model.pending(), action_click(on_action, action)),
+            action_press_if(!model.pending(), on_action, action),
         )
     }));
     let trigger = icon_button(
@@ -43,7 +43,7 @@ fn more_menu(
         IconName::Ellipsis,
         copy::FLOWS_MORE,
         IconButtonKind::Toggle { pressed: model.more_open() },
-        press(action_click(on_action, FlowAction::ToggleMore)),
+        action_press(on_action, FlowAction::ToggleMore),
     );
     let handler = Rc::clone(on_action);
     dropdown_host(
@@ -115,40 +115,35 @@ pub fn flow_header(
                     ButtonKind::Secondary,
                     FLOW_DISCARD_ID,
                     copy::FLOW_DISCARD,
-                    press_if(
+                    action_press_if(
                         edit_enabled && (model.dirty() || model.yaml_unapplied()),
-                        action_click(on_action, FlowAction::Discard),
+                        on_action,
+                        FlowAction::Discard,
                     ),
                 ))
                 .child(button(
                     ButtonKind::Secondary,
                     FLOW_VALIDATE_ID,
                     copy::FLOW_VALIDATE,
-                    press_if(edit_enabled, action_click(on_action, FlowAction::Validate)),
+                    action_press_if(edit_enabled, on_action, FlowAction::Validate),
                 ))
                 .child(button(
                     ButtonKind::Secondary,
                     FLOW_SAVE_DRAFT_ID,
                     copy::FLOW_SAVE_DRAFT,
-                    press_if(
-                        model.can_save_draft(),
-                        action_click(on_action, FlowAction::SaveDraft),
-                    ),
+                    action_press_if(model.can_save_draft(), on_action, FlowAction::SaveDraft),
                 ))
                 .child(button(
                     ButtonKind::Secondary,
                     FLOW_SAVE_VERSION_ID,
                     copy::FLOW_SAVE_VERSION,
-                    press_if(
-                        model.can_save_version(),
-                        action_click(on_action, FlowAction::SaveVersion),
-                    ),
+                    action_press_if(model.can_save_version(), on_action, FlowAction::SaveVersion),
                 ))
                 .child(button(
                     ButtonKind::Primary,
                     FLOW_RUN_ID,
                     copy::FLOW_RUN,
-                    press_if(run_enabled, action_click(on_action, FlowAction::OpenRun)),
+                    action_press_if(run_enabled, on_action, FlowAction::OpenRun),
                 ))
                 .child(more_menu(summary, model, on_action)),
         )

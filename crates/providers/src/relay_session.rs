@@ -152,6 +152,7 @@ enum Wire {
         provider: String,
         repo: i64,
     },
+    Spaces,
     Error {
         code: String,
     },
@@ -472,6 +473,7 @@ fn decode(text: &str) -> Result<Incoming> {
             .map_or(Incoming::Ignored, |hint| {
                 Incoming::Event(RelaySessionEvent::Watch(RelayWatchEvent::Hint(hint)))
             }),
+        Wire::Spaces => Incoming::Event(RelaySessionEvent::Watch(RelayWatchEvent::Spaces)),
         Wire::Error { code }
             if matches!(
                 RelaySpaceError::from_relay_code(&code),

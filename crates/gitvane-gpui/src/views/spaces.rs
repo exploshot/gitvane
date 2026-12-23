@@ -113,9 +113,13 @@ impl SpacesView {
             }
             view.model.loading = false;
             match outcome {
-                Ok(overview) => {
+                Ok(mut overview) => {
                     for error in &overview.failures {
                         view.report_error(copy::SPACE_LOAD_FAILED, error, cx);
+                    }
+                    if overview.elsewhere.is_none() {
+                        overview.elsewhere =
+                            view.model.overview.take().and_then(|shown| shown.elsewhere);
                     }
                     view.model.overview = Some(overview);
                 }

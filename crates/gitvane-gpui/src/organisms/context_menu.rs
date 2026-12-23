@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, ScrollRegion, SurfaceVariant, action_click, press, secondary_button,
+    ActionHandler, ScrollRegion, SurfaceVariant, action_click, action_press, secondary_button,
     section_title, surface, text_action,
 };
 use crate::copy;
@@ -159,7 +159,7 @@ fn picker_rows(picker: Picker, highlight: Option<usize>, on_action: &ContextHand
                     entry.id,
                     entry.label,
                     entry.danger,
-                    press(action_click(on_action, entry.action)),
+                    action_press(on_action, entry.action),
                 ),
                 highlight == Some(index),
             )
@@ -168,11 +168,8 @@ fn picker_rows(picker: Picker, highlight: Option<usize>, on_action: &ContextHand
 }
 
 fn prompt(field: AnyElement, on_action: &ContextHandler) -> Div {
-    div()
+    layout::column(layout::NORMAL)
         .debug_selector(|| CONTEXT_PROMPT_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
         .p_2()
         .child(field)
         .child(
@@ -185,7 +182,7 @@ fn prompt(field: AnyElement, on_action: &ContextHandler) -> Div {
                 .child(text_action(
                     CONTEXT_PROMPT_CANCEL_ID,
                     copy::CANCEL,
-                    press(action_click(on_action, ContextAction::Cancel)),
+                    action_press(on_action, ContextAction::Cancel),
                 )),
         )
 }

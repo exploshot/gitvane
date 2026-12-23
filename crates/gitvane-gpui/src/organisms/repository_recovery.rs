@@ -37,13 +37,10 @@ pub fn repository_recovery(
         Some(notice) => centred_notice_state(notice.line, notice.detail, selector),
         None => div().debug_selector(move || selector.to_owned()),
     };
-    div()
+    layout::column(layout::NORMAL)
         .flex_1()
-        .flex()
-        .flex_col()
         .items_center()
         .justify_center()
-        .gap_2()
         .p_4()
         .child(section_title(title))
         .children(location.map(meta_text))

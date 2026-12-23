@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -109,19 +110,16 @@ fn hunk_control(props: &ConstellationCard<'_>, text: String) -> Div {
 
 fn note_row(note: &CardNote) -> AnyElement {
     let palette = theme::palette();
-    div()
+    layout::inline(px(theme::SPACE_4_PX))
         .flex_none()
         .h(px(theme::ROW_H_DENSE_PX))
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_4_PX))
         .px(px(theme::SPACE_8_PX))
         .bg(palette.accent_bg.rgba())
         .type_secondary()
         .text_color(rgb(palette.text))
         .child(icon(IconName::MessageSquare, palette.text_muted))
         .child(div().flex_none().text_color(rgb(palette.text_muted)).child(note.author.clone()))
-        .child(div().flex_1().min_w_0().truncate().child(note.body.clone()))
+        .child(layout::flexible().truncate().child(note.body.clone()))
         .into_any_element()
 }
 
@@ -322,11 +320,9 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .id(constellation_title_id(props.index))
         .hint(full_title.clone())
         .child(full_title);
-    let heading = div()
-        .flex()
+    let heading = layout::row(px(theme::SPACE_4_PX))
         .flex_none()
         .items_start()
-        .gap(px(theme::SPACE_4_PX))
         .children(reviewed(props).then(|| icon(IconName::Check, palette.success)))
         .child(title.flex_1())
         .children(reviewed_control(props))
@@ -388,15 +384,13 @@ fn resize_handle(props: &ConstellationCard<'_>, edge: CardEdge) -> Stateful<Div>
 pub fn constellation_card(props: &ConstellationCard<'_>) -> Div {
     let palette = theme::palette();
     let selector = constellation_card_id(props.index);
-    div()
+    gpui_base::v_flex()
         .debug_selector(move || selector.clone())
         .absolute()
         .left(px(props.rect.x))
         .top(px(props.rect.y))
         .w(px(props.rect.width))
         .h(px(props.rect.height))
-        .flex()
-        .flex_col()
         .overflow_hidden()
         .rounded(px(theme::RADIUS_MD_PX))
         .border(px(theme::CANVAS_CARD_BORDER_PX))

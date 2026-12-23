@@ -23,11 +23,8 @@ fn diverged(row: &RefRowView) -> bool {
 
 fn counters(row: &RefRowView) -> Div {
     let palette = theme::palette();
-    div()
-        .flex()
+    layout::inline(px(theme::SPACE_6_PX))
         .flex_none()
-        .items_center()
-        .gap(px(theme::SPACE_6_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::TYPE_CAPTION_PX))
         .when(diverged(row), |element| {
@@ -62,12 +59,9 @@ pub fn ref_row(
     let highlighted = ref_row_highlighted(row, selected);
     let hover_fill: Rgba =
         if highlighted { palette.accent_bg.rgba() } else { rgb(palette.surface) };
-    let base = div()
+    let base = layout::inline(px(theme::SPACE_6_PX))
         .debug_selector(move || selector.clone())
         .relative()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_6_PX))
         .h(px(theme::ROW_H_PX))
         .mx(px(theme::REF_ROW_INSET_PX))
         .pl(px(leading))

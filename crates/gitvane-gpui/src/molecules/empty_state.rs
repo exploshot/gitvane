@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
@@ -12,12 +13,9 @@ pub fn empty_state(
     selector: impl Into<String>,
 ) -> Div {
     let selector = selector.into();
-    div()
+    layout::column(layout::COMPACT)
         .debug_selector(move || selector.clone())
         .py_4()
-        .flex()
-        .flex_col()
-        .gap_1()
         .child(div().child(line.into()))
         .children(detail.map(muted_text))
 }
@@ -36,13 +34,10 @@ pub fn centred_empty_state(
     detail: impl Into<SharedString>,
     selector: &'static str,
 ) -> Div {
-    div()
+    layout::column(layout::LOOSE)
         .debug_selector(move || selector.to_owned())
-        .flex()
-        .flex_col()
         .items_center()
         .justify_center()
-        .gap_3()
         .p_6()
         .child(icon_sized(name, IconSize::Card, theme::palette().text_muted))
         .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(SharedString::from(title)))
@@ -50,30 +45,25 @@ pub fn centred_empty_state(
 }
 
 pub fn searched_empty_state(line: &'static str, selector: &'static str) -> Div {
-    div()
+    layout::inline(layout::NORMAL)
         .debug_selector(move || selector.to_owned())
         .py_4()
-        .flex()
-        .items_center()
         .justify_center()
-        .gap_2()
         .child(icon(IconName::Search, theme::palette().text_muted))
         .child(div().child(SharedString::from(line)))
 }
 
 pub fn icon_empty_state(name: IconName, line: &'static str, selector: &'static str) -> Div {
     let palette = theme::palette();
-    div()
+    layout::row(px(theme::SPACE_12_PX))
         .debug_selector(move || selector.to_owned())
-        .flex()
         .items_start()
-        .gap(px(theme::SPACE_12_PX))
         .px(px(theme::SPACE_14_PX))
         .py(px(theme::SPACE_12_PX))
         .text_size(px(theme::TYPE_ROW_PRIMARY_PX))
         .text_color(rgb(palette.text_secondary))
         .child(icon_sized(name, IconSize::Row, palette.text_muted))
-        .child(div().flex_1().min_w_0().child(SharedString::from(line)))
+        .child(layout::flexible().child(SharedString::from(line)))
 }
 
 pub fn agent_no_repository(

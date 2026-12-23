@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -100,7 +101,7 @@ fn leaf_row(
             })
         }))
     });
-    container.child(div().flex_1().min_w_0().child(ref_row)).children(pull).children(stash_buttons)
+    container.child(layout::flexible().child(ref_row)).children(pull).children(stash_buttons)
 }
 
 fn heading_row(
@@ -374,10 +375,8 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
             .px(px(theme::SPACE_16_PX))
             .into_any_element()
     } else {
-        div()
+        gpui_base::v_flex()
             .relative()
-            .flex()
-            .flex_col()
             .flex_1()
             .min_h_0()
             .overflow_hidden()

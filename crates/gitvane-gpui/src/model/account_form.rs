@@ -71,6 +71,8 @@ pub const DEPLOYMENTS: [ProviderDeployment; 2] =
     [ProviderDeployment::Cloud, ProviderDeployment::SelfHosted];
 pub const TOKEN_KINDS: [ProviderTokenKind; 2] =
     [ProviderTokenKind::PersonalAccess, ProviderTokenKind::OAuth];
+pub const SCOPES: [ProviderScopeProfile; 2] =
+    [ProviderScopeProfile::Full, ProviderScopeProfile::ReadOnly];
 
 pub const fn sign_in_descriptor(kind: ProviderKind) -> Option<(&'static str, &'static str)> {
     match kind {
@@ -94,11 +96,19 @@ pub fn token_kind_text(kind: ProviderTokenKind) -> &'static str {
     }
 }
 
+pub fn scope_text(scope: ProviderScopeProfile) -> &'static str {
+    match scope {
+        ProviderScopeProfile::Full => copy::ACCOUNT_SCOPE_FULL,
+        ProviderScopeProfile::ReadOnly => copy::ACCOUNT_SCOPE_READ_ONLY,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountMenu {
     Kind,
     Deployment,
     TokenKind,
+    Scope,
 }
 
 pub struct TrackerRequest {
@@ -121,11 +131,11 @@ pub enum AccountAction {
     CancelSignIn,
     OpenVerification,
     CopyCode,
-    CycleScope,
     SetMenu(Option<AccountMenu>),
     PickKind(IntegrationKind),
     PickDeployment(ProviderDeployment),
     PickTokenKind(ProviderTokenKind),
+    PickScope(ProviderScopeProfile),
     Edit(AccountField, String),
     Submit,
     Close,
@@ -332,17 +342,12 @@ impl AccountForm {
     }
 
     pub fn scope_label(&self) -> &'static str {
-        match self.scope {
-            ProviderScopeProfile::Full => copy::ACCOUNT_SCOPE_FULL,
-            ProviderScopeProfile::ReadOnly => copy::ACCOUNT_SCOPE_READ_ONLY,
-        }
+        scope_text(self.scope)
     }
 
-    pub fn cycle_scope(&mut self) {
-        self.scope = match self.scope {
-            ProviderScopeProfile::Full => ProviderScopeProfile::ReadOnly,
-            ProviderScopeProfile::ReadOnly => ProviderScopeProfile::Full,
-        };
+    pub fn pick_scope(&mut self, scope: ProviderScopeProfile) {
+        self.scope = scope;
+        self.menu = None;
     }
 
     pub fn text(&self, field: AccountField) -> &str {

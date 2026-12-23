@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, div, px, rgb};
 
@@ -35,12 +36,10 @@ pub fn repository_loading_body(summary: Option<String>) -> Div {
             None => column.flex_1().min_w_0(),
         }
     };
-    let panes = div()
+    let panes = layout::row(px(theme::ISLAND_GAP_PX))
         .debug_selector(|| REPOSITORY_LOADING_SELECTOR.to_owned())
-        .flex()
         .flex_1()
         .min_h_0()
-        .gap(px(theme::ISLAND_GAP_PX))
         .child(pane(Some(theme::PANE_NAV_DEFAULT_PX), theme::REPOSITORY_SKELETON_SIDEBAR_ROWS))
         .child(pane(None, theme::REPOSITORY_SKELETON_GRAPH_ROWS))
         .child(pane(Some(theme::PANE_ASIDE_DEFAULT_PX), theme::PR_DETAIL_SKELETON_LINES));
@@ -53,13 +52,10 @@ pub fn repository_loading_body(summary: Option<String>) -> Div {
 }
 
 pub fn pull_request_loading_card() -> Div {
-    div()
+    layout::column(layout::LOOSE)
         .debug_selector(|| PR_LOADING_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .flex_1()
         .min_h_0()
-        .gap_3()
         .p_4()
         .radius_md()
         .border_1()

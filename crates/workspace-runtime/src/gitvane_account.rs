@@ -404,6 +404,7 @@ pub trait AccountWatch: Send {
 pub enum WatchHint {
     Repository(RepositoryHint),
     RefreshEverything,
+    Spaces,
 }
 
 pub struct WatchHints(broadcast::Receiver<WatchHint>, bool);
@@ -512,6 +513,9 @@ async fn watch_connected(
                     Some(AccountEvent::Watch(RelayWatchEvent::Lagged)) => {
                         spaces.refresh();
                         drop(events.send(WatchHint::RefreshEverything));
+                    }
+                    Some(AccountEvent::Watch(RelayWatchEvent::Spaces)) => {
+                        drop(events.send(WatchHint::Spaces));
                     }
                     Some(AccountEvent::SpaceLog(space)) => spaces.log_moved(space),
                 }

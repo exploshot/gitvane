@@ -1,5 +1,6 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, div, px, rgb};
+use gpui::{Div, px, rgb};
 
 use crate::atoms::{SurfaceVariant, heading, muted_text, section_title, surface};
 use crate::copy;
@@ -17,11 +18,8 @@ fn effect_card(card: &EffectCard) -> Div {
 }
 
 pub fn settings_live_effect(cards: &[EffectCard]) -> Div {
-    div()
+    layout::column(layout::LOOSE)
         .debug_selector(|| SETTINGS_LIVE_EFFECT_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_3()
         .w(px(theme::PANE_NAV_DEFAULT_PX))
         .flex_none()
         .p_4()

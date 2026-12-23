@@ -114,12 +114,7 @@ pub fn graph_insights(props: &GraphInsightsProps) -> Option<Div> {
                     .children(clear_button(props)),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(px(theme::GRAPH_INSIGHTS_BAR_GAP_PX))
-                    .children(bars),
+                layout::row(px(theme::GRAPH_INSIGHTS_BAR_GAP_PX)).flex_1().min_h_0().children(bars),
             ),
     )
 }

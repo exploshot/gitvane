@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gitvane_core::issue_references::ReferenceBinding;
@@ -41,11 +42,7 @@ fn note(text: &'static str, selector: &'static str) -> Div {
 }
 
 fn row(selector: &'static str) -> Div {
-    div()
-        .debug_selector(move || selector.to_owned())
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_8_PX))
+    layout::inline(px(theme::SPACE_8_PX)).debug_selector(move || selector.to_owned())
 }
 
 fn hash(props: &CommitHeaderProps, sha: &str, explanation: Option<&'static str>) -> Div {
@@ -75,10 +72,8 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
     let header = props.header;
     let palette = theme::palette();
     let parents = &header.parents;
-    div()
+    gpui_base::v_flex()
         .debug_selector(|| DETAIL_HEADER_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .flex_none()
         .px(px(theme::SPACE_16_PX))
         .pt(px(theme::SPACE_16_PX))
@@ -103,11 +98,8 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
             &header.committed,
         )))
         .child(
-            div()
+            layout::column(px(theme::SPACE_4_PX))
                 .mt(px(theme::SPACE_12_PX))
-                .flex()
-                .flex_col()
-                .gap(px(theme::SPACE_4_PX))
                 .font_family(theme::MONO_FONT_FAMILY)
                 .text_size(px(theme::TYPE_CAPTION_PX))
                 .child(

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{SharedString, Stateful, div, rgb};
 
@@ -12,13 +13,10 @@ pub fn branch_chip(name: impl Into<SharedString>) -> Stateful<gpui::Div> {
 pub fn identified_branch_chip(id: String, name: impl Into<SharedString>) -> Stateful<gpui::Div> {
     let name = name.into();
     let selector = id.clone();
-    div()
+    layout::inline(layout::COMPACT)
         .id(id)
         .debug_selector(move || selector)
-        .flex()
-        .items_center()
         .min_w_0()
-        .gap_1()
         .font_family(theme::MONO_FONT_FAMILY)
         .text_color(rgb(theme::palette().teal))
         .hint(name.clone())

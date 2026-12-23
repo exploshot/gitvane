@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, TooltipExt, action_click, meta_text, muted_text, press, press_if, pressable,
+    ActionHandler, TooltipExt, action_press, action_press_if, meta_text, muted_text, pressable,
     text_action,
 };
 use crate::copy;
@@ -83,12 +83,9 @@ fn slot_labels(
 }
 
 fn weekday_gutter(row_labels: impl Fn(usize) -> Option<&'static str>) -> Div {
-    div()
+    layout::column(px(theme::SPACE_HAIRLINE_PX))
         .w(px(theme::INSIGHTS_WEEKDAY_GUTTER_PX))
         .flex_none()
-        .flex()
-        .flex_col()
-        .gap(px(theme::SPACE_HAIRLINE_PX))
         .children(copy::INSIGHTS_WEEKDAYS.iter().enumerate().map(move |(row, _)| {
             div()
                 .h(px(theme::INSIGHTS_HEAT_ROW_PX))
@@ -113,32 +110,25 @@ pub fn heat_calendar(
     months: &[Option<&'static str>],
     on_action: &InsightsHandler,
 ) -> Div {
-    let grid = div()
+    let grid = layout::row(px(theme::SPACE_HAIRLINE_PX))
         .debug_selector(|| INSIGHTS_CALENDAR_GRID_SELECTOR.to_owned())
         .flex_1()
         .min_w_0()
-        .flex()
-        .gap(px(theme::SPACE_HAIRLINE_PX))
         .children(columns.iter().enumerate().map(|(index, column)| {
-            div()
+            layout::column(px(theme::SPACE_HAIRLINE_PX))
                 .debug_selector(move || insights_calendar_column_selector(index))
                 .flex_1()
                 .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(theme::SPACE_HAIRLINE_PX))
                 .children(column.iter().map(|cell| {
                     match cell {
                         Some(cell) => pressable(
                             heat_fill(cell.selected, cell.opacity, theme::palette().success)
                                 .debug_selector(|| INSIGHTS_CALENDAR_CELL_SELECTOR.to_owned()),
                             insights_day_id(cell.day),
-                            press_if(
+                            action_press_if(
                                 cell.commits > 0,
-                                action_click(
-                                    on_action,
-                                    InsightsAction::Pick(InsightsPick::Day(cell.day)),
-                                ),
+                                on_action,
+                                InsightsAction::Pick(InsightsPick::Day(cell.day)),
                             ),
                         )
                         .when_some(day_label(cell.day), |element, label| {
@@ -154,11 +144,8 @@ pub fn heat_calendar(
                     }
                 }))
         }));
-    div()
+    layout::column(layout::COMPACT)
         .w_full()
-        .flex()
-        .flex_col()
-        .gap_1()
         .child(slot_labels(
             months.len(),
             |index| months.get(index).copied().flatten().map(SharedString::from),
@@ -180,39 +167,32 @@ pub fn heat_calendar(
 pub fn punch_grid(cells: &[PunchCell], hours: usize, on_action: &InsightsHandler) -> Div {
     let grid = layout::flexible().flex().flex_col().gap(px(theme::SPACE_HAIRLINE_PX)).children(
         cells.chunks(hours).map(|row| {
-            div().w_full().flex().gap(px(theme::SPACE_HAIRLINE_PX)).children(row.iter().map(
-                |cell| {
-                    layout::flexible().child(
-                        pressable(
-                            heat_fill(cell.selected, cell.opacity, theme::palette().accent),
-                            insights_punch_id(cell.weekday, cell.hour),
-                            press_if(
-                                cell.commits > 0,
-                                action_click(
-                                    on_action,
-                                    InsightsAction::Pick(InsightsPick::Punch {
-                                        weekday: cell.weekday,
-                                        hour: cell.hour,
-                                    }),
-                                ),
-                            ),
-                        )
-                        .hint(copy::insights_slot_tooltip(
-                            copy::INSIGHTS_WEEKDAYS
-                                [usize::from(cell.weekday) % copy::INSIGHTS_WEEKDAYS.len()],
-                            cell.hour,
-                            &group_thousands(cell.commits),
-                        )),
+            layout::row(px(theme::SPACE_HAIRLINE_PX)).w_full().children(row.iter().map(|cell| {
+                layout::flexible().child(
+                    pressable(
+                        heat_fill(cell.selected, cell.opacity, theme::palette().accent),
+                        insights_punch_id(cell.weekday, cell.hour),
+                        action_press_if(
+                            cell.commits > 0,
+                            on_action,
+                            InsightsAction::Pick(InsightsPick::Punch {
+                                weekday: cell.weekday,
+                                hour: cell.hour,
+                            }),
+                        ),
                     )
-                },
-            ))
+                    .hint(copy::insights_slot_tooltip(
+                        copy::INSIGHTS_WEEKDAYS
+                            [usize::from(cell.weekday) % copy::INSIGHTS_WEEKDAYS.len()],
+                        cell.hour,
+                        &group_thousands(cell.commits),
+                    )),
+                )
+            }))
         }),
     );
-    div()
+    layout::column(layout::COMPACT)
         .w_full()
-        .flex()
-        .flex_col()
-        .gap_1()
         .child(
             div()
                 .flex()
@@ -237,7 +217,7 @@ fn axis_gutter(axis: &Axis) -> f32 {
 }
 
 fn y_axis(axis: &Axis) -> Div {
-    div().w(px(axis_gutter(axis))).flex_none().flex().flex_col().justify_between().pr_1().children(
+    gpui_base::v_flex().w(px(axis_gutter(axis))).flex_none().justify_between().pr_1().children(
         axis.ticks.iter().rev().map(|tick| {
             div()
                 .h(px(theme::INSIGHTS_AXIS_LABEL_HALF_PX * 2.0))
@@ -250,14 +230,12 @@ fn y_axis(axis: &Axis) -> Div {
 }
 
 fn gridlines(axis: &Axis) -> Div {
-    div()
+    gpui_base::v_flex()
         .absolute()
         .top(px(theme::INSIGHTS_AXIS_LABEL_HALF_PX))
         .bottom(px(theme::INSIGHTS_AXIS_LABEL_HALF_PX))
         .left_0()
         .right_0()
-        .flex()
-        .flex_col()
         .justify_between()
         .children(
             axis.ticks.iter().map(|_| div().w_full().h(px(1.0)).bg(rgb(theme::palette().border))),
@@ -298,13 +276,11 @@ fn bar_column(
     let filled: f32 = stack.iter().map(|(fraction, _)| fraction).sum();
     layout::flexible().flex().justify_center().child(
         pressable(
-            div()
+            gpui_base::v_flex()
                 .debug_selector(move || insights_bar_selector(selector, index))
                 .w_full()
                 .max_w(px(theme::INSIGHTS_BAR_MAX_WIDTH_PX))
                 .px(px(theme::INSIGHTS_BAR_INSET_PX))
-                .flex()
-                .flex_col()
                 .child(div().flex_basis(px(0.0)).flex_grow((1.0 - filled).max(0.0)))
                 .children(stack.into_iter().map(|(fraction, color)| {
                     div().w_full().flex_basis(px(0.0)).flex_grow(fraction).bg(rgb(color))
@@ -316,10 +292,7 @@ fn bar_column(
                     theme::palette().border
                 })),
             insights_period_id(bar.start_day),
-            press(action_click(
-                on_action,
-                InsightsAction::Pick(InsightsPick::Period(bar.start_day)),
-            )),
+            action_press(on_action, InsightsAction::Pick(InsightsPick::Period(bar.start_day))),
         )
         .hint(bar_tooltip(kind, bar)),
     )
@@ -333,12 +306,10 @@ pub fn bar_chart(
     on_action: &InsightsHandler,
 ) -> Div {
     let stride = bars.len().div_ceil(theme::INSIGHTS_BAR_X_LABELS).max(1);
-    let plot = div()
+    let plot = gpui_base::v_flex()
         .relative()
         .flex_1()
         .min_w_0()
-        .flex()
-        .flex_col()
         .py(px(theme::INSIGHTS_AXIS_LABEL_HALF_PX))
         .child(gridlines(axis))
         .child(
@@ -348,11 +319,8 @@ pub fn bar_chart(
                     .map(|(index, bar)| bar_column(kind, bar, index, selector, on_action)),
             ),
         );
-    div()
+    layout::column(layout::COMPACT)
         .w_full()
-        .flex()
-        .flex_col()
-        .gap_1()
         .child(
             div()
                 .flex()
@@ -400,7 +368,7 @@ fn commit_row(
                 group_thousands(line.deletions)
             ))),
         insights_commit_id(section, &line.oid),
-        press(action_click(on_action, InsightsAction::OpenCommit(line.oid.clone()))),
+        action_press(on_action, InsightsAction::OpenCommit(line.oid.clone())),
     )
 }
 
@@ -412,7 +380,9 @@ pub fn commit_lines(
 ) -> Div {
     layout::column(layout::COMPACT)
         .children(lines.iter().map(|line| commit_row(line, more_id, on_action)))
-        .children(more.map(|(label, action)| {
-            text_action(more_id, label, press(action_click(on_action, action)))
-        }))
+        .children(
+            more.map(|(label, action)| {
+                text_action(more_id, label, action_press(on_action, action))
+            }),
+        )
 }

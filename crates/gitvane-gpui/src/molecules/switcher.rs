@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::atoms::{
     ActionHandler, ClickHandler, FocusWire, IconName, IconSize, ScrollRegion, TooltipExt,
-    action_click, control_chrome, count_badge, focus_ring, icon_sized, muted_text, named, press,
+    action_press, control_chrome, count_badge, focus_ring, icon_sized, muted_text, named,
     pressable, section_title, toolbar_tab,
 };
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
@@ -105,7 +105,7 @@ pub fn choice_segments<T: Copy + PartialEq, A: Clone + 'static>(
                 label: label(choice).into(),
                 active: choice == current,
                 focus: None,
-                on_click: press(action_click(on_action, action(choice))),
+                on_click: action_press(on_action, action(choice)),
             })
             .collect(),
     )
@@ -164,11 +164,8 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
         choice;
     let selector = id.clone();
     pressable(
-        div()
+        layout::inline(layout::NORMAL)
             .debug_selector(move || selector.to_string())
-            .flex()
-            .items_center()
-            .gap_2()
             .px_3()
             .py_1()
             .type_primary()

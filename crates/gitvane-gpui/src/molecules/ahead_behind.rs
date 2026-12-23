@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
@@ -18,11 +19,8 @@ fn working_tree(changes: usize) -> Div {
 }
 
 pub fn ahead_behind(branch: &FooterBranch) -> Div {
-    let base = div()
+    let base = layout::inline(px(theme::SPACE_6_PX))
         .debug_selector(|| FOOTER_SYNC_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_6_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::TYPE_CAPTION_PX));
     if !branch.diverged() {

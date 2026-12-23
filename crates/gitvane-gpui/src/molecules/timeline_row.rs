@@ -2,9 +2,7 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{
-    ActionHandler, TooltipExt, action_click, meta_text, press, pressable, status_dot,
-};
+use crate::atoms::{ActionHandler, TooltipExt, action_press, meta_text, pressable, status_dot};
 use crate::element_ids::review_timeline_row_id;
 use crate::model::TimelineRow;
 use crate::theme::{self, ThemeStyle};
@@ -22,13 +20,11 @@ fn timeline_row(index: usize, row: &TimelineRow, last: bool) -> Div {
     layout::row(px(theme::SPACE_8_PX))
         .child(v_flex().flex_none().items_center().child(node).child(rail))
         .child(
-            div()
-                .flex()
+            layout::row(layout::NORMAL)
                 .flex_1()
                 .min_w_0()
                 .items_start()
                 .justify_between()
-                .gap_2()
                 .pb(px(theme::SPACE_8_PX))
                 .child(
                     v_flex()
@@ -64,7 +60,7 @@ pub fn pickable_timeline_rows<A: Clone + 'static>(
         let Some((id, action, selected)) = pick(index) else {
             return row.into_any_element();
         };
-        pressable(row, id, press(action_click(on_action, action)))
+        pressable(row, id, action_press(on_action, action))
             .when(selected, |row| row.bg(rgb(theme::palette().surface_raised)))
             .into_any_element()
     }))

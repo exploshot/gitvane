@@ -1,11 +1,12 @@
-use std::collections::{BTreeSet, VecDeque};
-use std::sync::{Arc, Mutex};
+use super::support::ScriptedTransport;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
+    auth::AuthScheme,
     identity::{
-        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
-        RepositoryIdentity, RepositoryLocator,
+        AccountScope, ProviderKind, RemoteRepositoryId, RepositoryIdentity, RepositoryLocator,
     },
     sync::{
         MAX_TITLE_BYTES, PullRequestLabel, PullRequestReviewer, PullRequestReviewerKind,
@@ -16,10 +17,7 @@ use providers::contract::{
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize};
-use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    origin::InstanceOrigin,
-};
+use providers::transport::{HttpResponse, HttpTransport, TransportResult};
 use reqwest::{
     Method, Request, StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -32,61 +30,13 @@ const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 
-struct ScriptedTransport {
-    replies: Mutex<VecDeque<TransportResult>>,
-    requests: Mutex<Vec<Request>>,
-}
-
-impl ScriptedTransport {
-    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
-    }
-
-    fn assert_exhausted(&self, expected_requests: usize) {
-        let requests = self.requests.lock().unwrap();
-        assert_eq!(requests.len(), expected_requests);
-        let population = requests.len();
-        assert!(population >= 1);
-        assert!(self.replies.lock().unwrap().is_empty());
-    }
-
-    fn assert_zero_requests(&self) {
-        let requests = self.requests.lock().unwrap();
-        let population = requests.len();
-        assert_eq!(population, 0);
-        assert_eq!(requests.len(), 0);
-    }
-}
-
-impl HttpTransport for ScriptedTransport {
-    fn send(&self, request: Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            self.requests.lock().unwrap().push(request);
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
-        })
-    }
-}
-
 fn test_cloud_scope(account_id: &str) -> AccountScope {
-    let api_origin = InstanceOrigin::parse("https://api.github.com").unwrap();
-    let web_origin = InstanceOrigin::parse("https://github.com").unwrap();
-    let instance =
-        ProviderInstance::new(ProviderKind::GitHub, Deployment::Cloud, api_origin, web_origin);
-    let account = AccountId::new(account_id).unwrap();
-    AccountScope::new(instance, account)
+    super::support::cloud_scope(ProviderKind::GitHub, account_id)
 }
 
 fn test_adapter(scope: AccountScope, transport: Arc<ScriptedTransport>) -> GithubAdapter {
-    let token = ApiToken::new(FIXTURE_TOKEN).unwrap();
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
-        AuthScheme::Bearer,
-        token,
-    )
-    .unwrap();
-    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap();
-    GithubAdapter::new(client).unwrap()
+    GithubAdapter::new(super::support::client(&scope, transport, AuthScheme::Bearer, FIXTURE_TOKEN))
+        .unwrap()
 }
 
 fn test_repository(scope: &AccountScope, repo_id: u64) -> RepositoryIdentity {
@@ -135,28 +85,15 @@ fn gitlab_ok_response(
 }
 
 fn test_gitlab_scope(account_id: &str) -> AccountScope {
-    let api_origin = InstanceOrigin::parse("https://gitlab.com/api/v4").unwrap();
-    let web_origin = InstanceOrigin::parse("https://gitlab.com").unwrap();
-    let instance =
-        ProviderInstance::new(ProviderKind::GitLab, Deployment::Cloud, api_origin, web_origin);
-    let account = AccountId::new(account_id).unwrap();
-    AccountScope::new(instance, account)
+    super::support::cloud_scope(ProviderKind::GitLab, account_id)
 }
 
 fn test_gitlab_adapter<T: HttpTransport + 'static>(
     scope: AccountScope,
     transport: Arc<T>,
 ) -> GitlabAdapter {
-    let token = ApiToken::new(FIXTURE_TOKEN).unwrap();
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
-        AuthScheme::Bearer,
-        token,
-    )
-    .unwrap();
-    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap();
-    GitlabAdapter::new(client).unwrap()
+    GitlabAdapter::new(super::support::client(&scope, transport, AuthScheme::Bearer, FIXTURE_TOKEN))
+        .unwrap()
 }
 
 fn make_gitlab_mr_node(

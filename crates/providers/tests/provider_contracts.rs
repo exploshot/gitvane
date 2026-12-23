@@ -1,12 +1,13 @@
+use super::support::{ScriptedTransport, instance, response};
+
 #[path = "fixtures/repository_issues_page.rs"]
 mod repository_issues_page;
 use repository_issues_page::{repository_issue_node, repository_issues_page};
 
-use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,7 +24,7 @@ use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{PageCursor, next_page};
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, MAX_RESPONSE_BYTES, ReqwestTransport, ResponseFuture,
-    SpendCaller, TransportConfig, TransportFault, TransportResult,
+    TransportConfig, TransportFault, TransportResult,
 };
 use providers::{
     forgejo::{self, ForgejoAdapter},
@@ -66,39 +67,6 @@ fn review_lock_dir() -> &'static Path {
     DIRECTORY.get_or_init(|| tempfile::tempdir().unwrap()).path()
 }
 
-struct ScriptedTransport {
-    replies: Mutex<VecDeque<TransportResult>>,
-    requests: Mutex<Vec<Request>>,
-}
-
-impl ScriptedTransport {
-    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
-    }
-    fn assert_exhausted(&self, expected_requests: usize) {
-        let requests = self.requests.lock().unwrap();
-        assert!(!requests.is_empty());
-        assert_eq!(requests.len(), expected_requests);
-        assert!(self.replies.lock().unwrap().is_empty());
-    }
-}
-
-impl HttpTransport for ScriptedTransport {
-    fn send(&self, request: Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            self.requests.lock().unwrap().push(request);
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
-        })
-    }
-}
-
-fn response(value: Value) -> TransportResult {
-    Ok(HttpResponse {
-        status: StatusCode::OK,
-        headers: HeaderMap::new(),
-        body: serde_json::to_vec(&value).unwrap(),
-    })
-}
 fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult {
     let mut headers = HeaderMap::new();
     for (name, value) in pairs {
@@ -109,46 +77,16 @@ fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult 
     }
     Ok(HttpResponse { status, headers, body: serde_json::to_vec(&json!({})).unwrap() })
 }
-fn instance(kind: ProviderKind, deployment: Deployment) -> ProviderInstance {
-    let (api, web) = match (kind, deployment) {
-        (ProviderKind::GitHub, Deployment::Cloud) => {
-            ("https://api.github.com", "https://github.com")
-        }
-        (ProviderKind::GitHub, Deployment::SelfHosted) => {
-            ("https://enterprise.test:8443/api/v3", "https://enterprise.test:8443")
-        }
-        (ProviderKind::GitLab, Deployment::Cloud) => {
-            ("https://gitlab.com/api/v4", "https://gitlab.com")
-        }
-        (ProviderKind::GitLab, Deployment::SelfHosted) => {
-            ("https://gitlab.test:8443/forge/api/v4", "https://gitlab.test:8443/forge")
-        }
-        (ProviderKind::Forgejo, Deployment::Cloud) => {
-            ("https://codeberg.org/api/v1", "https://codeberg.org")
-        }
-        (ProviderKind::Forgejo, Deployment::SelfHosted) => {
-            ("https://forgejo.test:8443/forge/api/v1", "https://forgejo.test:8443/forge")
-        }
-    };
-    ProviderInstance::new(
-        kind,
-        deployment,
-        InstanceOrigin::parse(api).unwrap(),
-        InstanceOrigin::parse(web).unwrap(),
-    )
-}
 fn account_scope(kind: ProviderKind, deployment: Deployment, account: &str) -> AccountScope {
     AccountScope::new(instance(kind, deployment), AccountId::new(account).unwrap())
 }
 fn client<T: HttpTransport + 'static>(scope: AccountScope, transport: Arc<T>) -> ApiClient {
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
+    super::support::client(
+        &scope,
+        transport,
         AuthScheme::default_for(scope.instance().kind()),
-        ApiToken::new(SECRET).unwrap(),
+        SECRET,
     )
-    .unwrap();
-    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
 }
 fn identity(scope: &AccountScope) -> RepositoryIdentity {
     RepositoryIdentity::new(
@@ -979,6 +917,22 @@ fn gitlab_renamed_inline_note() -> GitlabDraftNote {
     .unwrap()
 }
 
+async fn publish_inline_review(
+    scope: &AccountScope,
+    transport: &Arc<ScriptedTransport>,
+) -> shared_errors::Result<WriteOutcome<()>> {
+    GitlabAdapter::new(client(scope.clone(), transport.clone()))
+        .unwrap()
+        .publish_review_notes(
+            review_lock_dir(),
+            &identity(scope),
+            7,
+            HEAD,
+            vec![gitlab_renamed_inline_note()],
+        )
+        .await
+}
+
 #[tokio::test]
 async fn gitlab_inline_draft_note_keeps_the_diff_version_and_renamed_paths_through_a_204_publish() {
     let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
@@ -989,17 +943,7 @@ async fn gitlab_inline_draft_note_keeps_the_diff_version_and_renamed_paths_throu
         response(gitlab_branch(HEAD)),
         text_response(StatusCode::NO_CONTENT, ""),
     ]);
-    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter
-        .publish_review_notes(
-            review_lock_dir(),
-            &identity(&scope),
-            7,
-            HEAD,
-            vec![gitlab_renamed_inline_note()],
-        )
-        .await
-        .unwrap();
+    let outcome = publish_inline_review(&scope, &transport).await.unwrap();
     assert!(matches!(outcome, WriteOutcome::Confirmed(())));
     transport.assert_exhausted(5);
     let requests = transport.requests.lock().unwrap();
@@ -1232,17 +1176,7 @@ async fn gitlab_fork_review_head_comes_from_the_merge_request_not_the_unreadable
         response(gitlab_merge(scope.instance())),
         text_response(StatusCode::NO_CONTENT, ""),
     ]);
-    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter
-        .publish_review_notes(
-            review_lock_dir(),
-            &identity(&scope),
-            7,
-            HEAD,
-            vec![gitlab_renamed_inline_note()],
-        )
-        .await
-        .unwrap();
+    let outcome = publish_inline_review(&scope, &transport).await.unwrap();
     assert!(matches!(outcome, WriteOutcome::Confirmed(())));
     transport.assert_exhausted(4);
     let requests = transport.requests.lock().unwrap();
@@ -1261,51 +1195,12 @@ async fn gitlab_fork_review_refuses_a_merge_request_head_that_moved() {
         response(moved),
         text_response(StatusCode::NO_CONTENT, ""),
     ]);
-    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let refused = adapter
-        .publish_review_notes(
-            review_lock_dir(),
-            &identity(&scope),
-            7,
-            HEAD,
-            vec![gitlab_renamed_inline_note()],
-        )
-        .await;
+    let refused = publish_inline_review(&scope, &transport).await;
     assert!(matches!(refused, Err(Error::ReviewHeadChanged { .. })), "{refused:?}");
     transport.assert_exhausted(4);
     let requests = transport.requests.lock().unwrap();
     assert!(requests.iter().all(|request| !request.url().path().ends_with("bulk_publish")));
     assert!(requests.iter().all(|request| !request.url().path().contains("/repository/branches")));
-}
-
-#[tokio::test]
-async fn gitlab_failed_stage_deletes_its_created_draft_through_a_204_response() {
-    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
-    let transport = ScriptedTransport::new(vec![
-        response(json!([])),
-        response(json!({"id":5})),
-        response(same_project_gitlab_merge(scope.instance())),
-        response(gitlab_branch(BASE)),
-        text_response(StatusCode::NO_CONTENT, ""),
-    ]);
-    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let refused = adapter
-        .publish_review_notes(
-            review_lock_dir(),
-            &identity(&scope),
-            7,
-            HEAD,
-            vec![gitlab_renamed_inline_note()],
-        )
-        .await;
-    assert!(matches!(refused, Err(Error::ReviewHeadChanged { .. })), "{refused:?}");
-    transport.assert_exhausted(5);
-    let requests = transport.requests.lock().unwrap();
-    let deletions: Vec<&Request> =
-        requests.iter().filter(|request| request.method() == Method::DELETE).collect();
-    assert_eq!(deletions.len(), 1);
-    assert!(deletions[0].url().path().ends_with("/draft_notes/5"));
-    assert!(requests.iter().all(|request| !request.url().path().ends_with("bulk_publish")));
 }
 
 #[tokio::test]
@@ -1320,20 +1215,12 @@ async fn failed_review_cleanup_ignores_a_second_clients_pending_note() {
         response(gitlab_branch(BASE)),
         text_response(StatusCode::NO_CONTENT, ""),
     ]);
-    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let refused = adapter
-        .publish_review_notes(
-            review_lock_dir(),
-            &identity(&scope),
-            7,
-            HEAD,
-            vec![gitlab_renamed_inline_note()],
-        )
-        .await;
+    let refused = publish_inline_review(&scope, &transport).await;
     assert!(matches!(refused, Err(Error::ReviewHeadChanged { .. })), "{refused:?}");
     transport.assert_exhausted(5);
     let requests = transport.requests.lock().unwrap();
     assert!(!requests.is_empty());
+    assert!(requests.iter().all(|request| !request.url().path().ends_with("bulk_publish")));
     let deletions: Vec<&Request> =
         requests.iter().filter(|request| request.method() == Method::DELETE).collect();
     assert_eq!(deletions.len(), 1);

@@ -1,20 +1,18 @@
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use super::support::ScriptedTransport;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
+    auth::AuthScheme,
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
     inbox::InboxSignal,
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
-use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    origin::InstanceOrigin,
-};
+use providers::transport::{ApiClient, HttpResponse, TransportResult, origin::InstanceOrigin};
 use reqwest::{
-    Request, StatusCode,
+    StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use shared_errors::Error;
@@ -29,46 +27,6 @@ const TOTAL_HEADER: &str = "x-total";
 const OLDER_UPDATE: &str = "[{\"id\":11,\"updated_at\":\"2026-09-16T10:00:00.000Z\"}]";
 const NEWER_UPDATE: &str = "[{\"id\":11,\"updated_at\":\"2026-09-16T11:30:00.000Z\"}]";
 const OTHER_TOP: &str = "[{\"id\":12,\"updated_at\":\"2026-09-16T10:00:00.000Z\"}]";
-
-struct ScriptedTransport {
-    replies: Mutex<VecDeque<TransportResult>>,
-    requests: Mutex<Vec<Request>>,
-}
-
-impl ScriptedTransport {
-    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
-    }
-
-    fn path_and_query(&self, index: usize) -> String {
-        let requests = self.requests.lock().unwrap();
-        let url = requests[index].url();
-        format!("{}?{}", url.path(), url.query().unwrap_or_default())
-    }
-
-    fn header(&self, index: usize, name: &str) -> Option<String> {
-        self.requests.lock().unwrap()[index]
-            .headers()
-            .get(name)
-            .map(|value| value.to_str().unwrap().to_owned())
-    }
-
-    fn assert_exhausted(&self, expected_requests: usize) {
-        let population = self.requests.lock().unwrap().len();
-        assert!(population >= 1);
-        assert_eq!(population, expected_requests);
-        assert!(self.replies.lock().unwrap().is_empty());
-    }
-}
-
-impl HttpTransport for ScriptedTransport {
-    fn send(&self, request: Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            self.requests.lock().unwrap().push(request);
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
-        })
-    }
-}
 
 fn scope(kind: ProviderKind, api: &str, web: &str, account: &str) -> AccountScope {
     let instance = ProviderInstance::new(
@@ -89,14 +47,7 @@ fn gitlab_scope() -> AccountScope {
 }
 
 fn client(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
-        AuthScheme::Bearer,
-        ApiToken::new(FIXTURE_TOKEN).unwrap(),
-    )
-    .unwrap();
-    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
+    super::support::client(scope, transport, AuthScheme::Bearer, FIXTURE_TOKEN)
 }
 
 fn github(transport: Arc<ScriptedTransport>) -> GithubAdapter {

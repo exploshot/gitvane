@@ -356,7 +356,7 @@ const HUNK_CHOICES: [(&str, &str, HunkPick); 5] = [
 fn hunk_choice_buttons(
     index: usize,
     on_action: &ActionHandler<OperationAction>,
-) -> impl Iterator<Item = Div> + '_ {
+) -> impl Iterator<Item = Stateful<Div>> + '_ {
     HUNK_CHOICES.iter().map(move |&(slug, label, pick)| {
         text_action(
             conflict_hunk_id(index, slug),

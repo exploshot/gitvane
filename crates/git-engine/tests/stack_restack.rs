@@ -764,13 +764,21 @@ fn apply_with(
     cancellation: &dyn StackRestackCancellation,
     journal: &mut RecordingJournal,
 ) -> Result<StackOperation, Error> {
-    let preview = scenario.preview();
+    apply_preview(scenario, &scenario.preview(), cancellation, journal)
+}
+
+fn apply_preview(
+    scenario: &Scenario,
+    preview: &StackPreview,
+    cancellation: &dyn StackRestackCancellation,
+    journal: &mut RecordingJournal,
+) -> Result<StackOperation, Error> {
     let root = scenario.pause_root();
     apply_restack(
         scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
-        &preview,
+        preview,
         cancellation,
         journal,
     )
@@ -1836,18 +1844,9 @@ pub(super) fn apply_moves_every_linear_ref_and_refreshes_a_clean_checkout() {
     let scenario = linear_scenario("restack-linear-apply");
     let linked = link_worktree(&scenario, BRANCH_C);
     let preview = scenario.preview();
-    let root = scenario.pause_root();
     let mut journal = RecordingJournal::default();
 
-    let operation = apply_restack(
-        scenario.context(&root),
-        &scenario.operation_id(),
-        &scenario.validated,
-        &preview,
-        &(),
-        &mut journal,
-    )
-    .unwrap();
+    let operation = apply_preview(&scenario, &preview, &(), &mut journal).unwrap();
 
     assert_eq!(operation.state, StackOperationState::Completed);
     assert_eq!(journal.operation.as_ref(), Some(&operation));
@@ -1874,18 +1873,9 @@ fn apply_refuses_before_any_write_when_a_branch_moved_after_preview() {
     let scenario = linear_scenario("restack-cas");
     let preview = scenario.preview();
     let moved = branch_commit(scenario.repo(), BRANCH_B, scenario.original(BRANCH_B));
-    let root = scenario.pause_root();
     let mut journal = RecordingJournal::default();
 
-    let error = apply_restack(
-        scenario.context(&root),
-        &scenario.operation_id(),
-        &scenario.validated,
-        &preview,
-        &(),
-        &mut journal,
-    )
-    .unwrap_err();
+    let error = apply_preview(&scenario, &preview, &(), &mut journal).unwrap_err();
 
     external_tips::assert_refresh_required(error, BRANCH_B);
     assert!(journal.operation.is_none());
@@ -1901,18 +1891,9 @@ fn apply_refuses_a_dirty_checked_out_branch() {
     let linked = link_worktree(&scenario, BRANCH_A);
     std::fs::write(linked.workdir().unwrap().join(UNTRACKED_FILE), BRANCH_CONTENT).unwrap();
     let preview = scenario.preview();
-    let root = scenario.pause_root();
     let mut journal = RecordingJournal::default();
 
-    let error = apply_restack(
-        scenario.context(&root),
-        &scenario.operation_id(),
-        &scenario.validated,
-        &preview,
-        &(),
-        &mut journal,
-    )
-    .unwrap_err();
+    let error = apply_preview(&scenario, &preview, &(), &mut journal).unwrap_err();
 
     match stack_rejection(error) {
         StackRejection::CheckedOutBranchDirty { branch_name, .. } => {
@@ -2007,16 +1988,8 @@ fn continue_after_resolution_restacks_the_paused_subtree_and_completes() {
     let mut journal = RecordingJournal::default();
     let operation = apply_conflicted(&scenario, &mut journal);
     let pause_path = PathBuf::from(&paused(&operation)[0].worktree_path);
-    let root = scenario.pause_root();
 
-    let unfinished = continue_restack(
-        scenario.context(&root),
-        &scenario.validated,
-        &operation,
-        BRANCH_B,
-        &mut journal,
-    )
-    .unwrap_err();
+    let unfinished = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap_err();
     assert_eq!(
         stack_rejection(unfinished),
         StackRejection::RestackResolutionUnfinished {
@@ -2024,14 +1997,7 @@ fn continue_after_resolution_restacks_the_paused_subtree_and_completes() {
             conflicted_paths: vec![TRACKED_FILE.to_string()],
         }
     );
-    let not_paused = continue_restack(
-        scenario.context(&root),
-        &scenario.validated,
-        &operation,
-        BRANCH_C,
-        &mut journal,
-    )
-    .unwrap_err();
+    let not_paused = run_continue(&scenario, &operation, BRANCH_C, &mut journal).unwrap_err();
     assert_eq!(
         stack_rejection(not_paused),
         StackRejection::RestackNodeNotPaused { branch_name: BRANCH_C.to_string() }
@@ -2039,14 +2005,7 @@ fn continue_after_resolution_restacks_the_paused_subtree_and_completes() {
 
     assert_eq!(resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT), pause_path);
 
-    let completed = continue_restack(
-        scenario.context(&root),
-        &scenario.validated,
-        &operation,
-        BRANCH_B,
-        &mut journal,
-    )
-    .unwrap();
+    let completed = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
 
     assert_eq!(completed.state, StackOperationState::Completed);
     assert_eq!(journal.operation.as_ref(), Some(&completed));
@@ -2148,16 +2107,8 @@ fn skip_leaves_the_conflicted_subtree_in_place_and_completes() {
     let scenario = conflicted_tree_scenario("restack-skip");
     let mut journal = RecordingJournal::default();
     let operation = apply_conflicted(&scenario, &mut journal);
-    let root = scenario.pause_root();
 
-    let completed = skip_restack_node(
-        scenario.context(&root),
-        &scenario.validated,
-        &operation,
-        BRANCH_B,
-        &mut journal,
-    )
-    .unwrap();
+    let completed = run_skip(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
 
     assert_eq!(completed.state, StackOperationState::Completed);
     assert_eq!(journal.operation.as_ref(), Some(&completed));
@@ -2199,11 +2150,8 @@ fn abort_restores_every_ref_and_removes_backups_and_pause_worktrees() {
     let applied =
         operation.steps.iter().filter(|step| step.state == StackStepState::Applied).count();
     assert_eq!(applied, clean + carried);
-    let root = scenario.pause_root();
 
-    let aborted =
-        abort_restack(scenario.context(&root), &scenario.validated, &operation, &mut journal)
-            .unwrap();
+    let aborted = run_abort(&scenario, &operation, &mut journal).unwrap();
 
     assert_eq!(aborted.state, StackOperationState::Aborted);
     assert_eq!(journal.operation.as_ref(), Some(&aborted));
@@ -2212,14 +2160,7 @@ fn abort_restores_every_ref_and_removes_backups_and_pause_worktrees() {
     scenario.assert_refs_at_originals();
     assert_no_restack_residue(&scenario, &[]);
 
-    let finished = continue_restack(
-        scenario.context(&root),
-        &scenario.validated,
-        &aborted,
-        BRANCH_B,
-        &mut journal,
-    )
-    .unwrap_err();
+    let finished = run_continue(&scenario, &aborted, BRANCH_B, &mut journal).unwrap_err();
     assert_eq!(
         stack_rejection(finished),
         StackRejection::RestackOperationFinished { operation_id: OPERATION_ID.to_string() }
@@ -2347,18 +2288,9 @@ fn a_failed_journal_append_keeps_the_pause_and_refs_so_continue_can_retry() {
 fn a_journal_failure_after_refs_moved_records_the_operation_as_failed() {
     let scenario = linear_scenario("restack-step-fault");
     let preview = scenario.preview();
-    let root = scenario.pause_root();
     let mut journal = RecordingJournal { fault: Some(Fault::StepState), ..Default::default() };
 
-    let error = apply_restack(
-        scenario.context(&root),
-        &scenario.operation_id(),
-        &scenario.validated,
-        &preview,
-        &(),
-        &mut journal,
-    )
-    .unwrap_err();
+    let error = apply_preview(&scenario, &preview, &(), &mut journal).unwrap_err();
 
     assert_injected(error);
     assert!(matches!(journal.recorded().state, StackOperationState::Failed { .. }));
@@ -2660,16 +2592,7 @@ fn squash_and_revert_layers_restack_cleanly_when_only_a_nearby_edit_is_concurren
     assert_eq!(verdict(&preview, PR4_BRANCH), StackNodePreviewVerdict::Clean);
 
     let mut journal = RecordingJournal::default();
-    let root = scenario.pause_root();
-    let operation = apply_restack(
-        scenario.context(&root),
-        &scenario.operation_id(),
-        &scenario.validated,
-        &preview,
-        &(),
-        &mut journal,
-    )
-    .unwrap();
+    let operation = apply_preview(&scenario, &preview, &(), &mut journal).unwrap();
 
     assert_eq!(operation.state, StackOperationState::Completed);
     let repo = scenario.repo();
@@ -2881,17 +2804,8 @@ fn diamond_apply_moves_every_ref_including_the_rebuilt_join() {
     let scenario = diamond_join_scenario("restack-diamond-apply");
     let preview = scenario.preview();
     let mut journal = RecordingJournal::default();
-    let root = scenario.pause_root();
 
-    let operation = apply_restack(
-        scenario.context(&root),
-        &scenario.operation_id(),
-        &scenario.validated,
-        &preview,
-        &(),
-        &mut journal,
-    )
-    .unwrap();
+    let operation = apply_preview(&scenario, &preview, &(), &mut journal).unwrap();
 
     assert_eq!(operation.state, StackOperationState::Completed);
     for branch_name in TREE_BRANCHES {
@@ -2954,17 +2868,8 @@ fn a_join_merge_preceded_by_its_own_commit_is_rebuilt_in_place() {
         assert_eq!(verdict(&preview, branch_name), StackNodePreviewVerdict::Clean);
     }
     let mut journal = RecordingJournal::default();
-    let root = scenario.pause_root();
 
-    let operation = apply_restack(
-        scenario.context(&root),
-        &scenario.operation_id(),
-        &scenario.validated,
-        &preview,
-        &(),
-        &mut journal,
-    )
-    .unwrap();
+    let operation = apply_preview(&scenario, &preview, &(), &mut journal).unwrap();
 
     assert_eq!(operation.state, StackOperationState::Completed);
     let repo = scenario.repo();
@@ -4068,16 +3973,7 @@ fn changed_structural_input_rejects_the_old_preview() {
     let next = commit_file(scenario.repo(), scenario.trunk, "module.rs", &changed, TRUNK_MESSAGE);
     scenario.repo().reference(MAIN_REF, next, true, REF_LOG).unwrap();
     let mut journal = RecordingJournal::default();
-    let root = scenario.pause_root();
-    let error = apply_restack(
-        scenario.context(&root),
-        &scenario.operation_id(),
-        &scenario.validated,
-        &preview,
-        &(),
-        &mut journal,
-    )
-    .unwrap_err();
+    let error = apply_preview(&scenario, &preview, &(), &mut journal).unwrap_err();
     assert!(matches!(stack_rejection(error), StackRejection::RestackPreviewStale { .. }));
 }
 

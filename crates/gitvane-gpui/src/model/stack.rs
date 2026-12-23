@@ -648,6 +648,13 @@ fn outcome_label(outcome: &StackNodeOutcome) -> &'static str {
     }
 }
 
+fn outcome_state_label(outcome: Option<&StackNodeOutcome>) -> &'static str {
+    match outcome {
+        Some(outcome) => outcome_label(outcome),
+        None => copy::STACK_OUTCOME_UNKNOWN,
+    }
+}
+
 fn verdict_label(verdict: StackNodePreviewVerdict) -> &'static str {
     match verdict {
         StackNodePreviewVerdict::Unchanged => copy::STACK_VERDICT_UNCHANGED,
@@ -741,11 +748,7 @@ fn branch_chips(
     summary: Option<&StackBranchSummary>,
     outcome: Option<&StackNodeOutcome>,
 ) -> Vec<StackChip> {
-    let state = match outcome {
-        Some(outcome) => outcome_label(outcome),
-        None => copy::STACK_OUTCOME_UNKNOWN,
-    };
-    let mut chips = vec![chip(state, outcome_tone(outcome))];
+    let mut chips = vec![chip(outcome_state_label(outcome), outcome_tone(outcome))];
     match live_pull_request(summary) {
         Some(request) if node.provider_binding.is_some() => {
             let pill = state_pill(&request.state);
@@ -877,10 +880,7 @@ fn sync_summary(data: &StackPanelData) -> Option<StackChip> {
 }
 
 fn sync_chip(outcome: Option<&StackNodeOutcome>) -> StackChip {
-    match outcome {
-        Some(outcome) => chip(outcome_label(outcome), outcome_tone(Some(outcome))),
-        None => chip(copy::STACK_OUTCOME_UNKNOWN, BadgeTone::Neutral),
-    }
+    chip(outcome_state_label(outcome), outcome_tone(outcome))
 }
 
 fn layer_title(node: &StackNode, summary: Option<&StackBranchSummary>) -> String {
@@ -2455,9 +2455,7 @@ impl StackModel {
     }
 
     pub fn focus_branch(&mut self, index: usize) -> Result<(), StackRefusal> {
-        let name =
-            self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?.branch_name.clone();
-        self.reveal(name)
+        self.reveal(self.branch_name(index)?)
     }
 
     pub fn key_action(&self, key: SidebarKey) -> Option<StackAction> {
@@ -2928,8 +2926,7 @@ impl StackModel {
     }
 
     pub fn toggle_commits(&mut self, index: usize) -> Result<(), StackRefusal> {
-        let name =
-            self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?.branch_name.clone();
+        let name = self.branch_name(index)?;
         toggle_member(&mut self.expanded, name);
         Ok(())
     }
@@ -2974,8 +2971,7 @@ impl StackModel {
     }
 
     pub fn toggle_lane(&mut self, index: usize) -> Result<(), StackRefusal> {
-        let name =
-            self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?.branch_name.clone();
+        let name = self.branch_name(index)?;
         toggle_member(&mut self.collapsed, name.clone());
         let stack = self.selected()?;
         let focus_hidden = self

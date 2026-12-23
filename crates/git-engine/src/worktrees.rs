@@ -4394,7 +4394,12 @@ fn listed_staging_belongs_to_repository(
     require_proof: bool,
 ) -> Result<bool, Error> {
     let entry_metadata = std::fs::symlink_metadata(path).map_err(prune_error)?;
+    let mut just_created = false;
     if entry_metadata.is_dir() {
+        just_created = match present(std::fs::read_dir(path))? {
+            Some(mut entries) => entries.next().transpose().map_err(prune_error)?.is_none(),
+            None => true,
+        };
         let identity = path.join(REMOVAL_REPOSITORY_IDENTITY_FILE);
         if present(std::fs::symlink_metadata(&identity))?.is_some() {
             return staging_repository_identity_matches(&identity, common);
@@ -4443,7 +4448,7 @@ fn listed_staging_belongs_to_repository(
             }
         }
     }
-    if require_proof || !name.starts_with(REMOVAL_STAGING_PREFIX) {
+    if require_proof || just_created || !name.starts_with(REMOVAL_STAGING_PREFIX) {
         return Ok(false);
     }
     Ok(present(std::fs::symlink_metadata(path.join(REMOVAL_PROVENANCE_FILE)))?.is_none())

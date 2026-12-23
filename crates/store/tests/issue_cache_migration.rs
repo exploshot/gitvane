@@ -1,5 +1,5 @@
 use crate::engine_format;
-use crate::raw_records::{RAW_RECORDS, records_with_prefix};
+use crate::legacy_records::{RAW_RECORDS, records_with_prefix};
 use redb::Database;
 use store::engine::{DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, Engine, stored_engine_format};
 

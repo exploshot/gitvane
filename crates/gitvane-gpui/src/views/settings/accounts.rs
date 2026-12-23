@@ -467,24 +467,17 @@ impl SettingsView {
             return;
         };
         let opening = backend.sign_in_open(progress.status.attempt_id.clone());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = opening.await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                if let Err(error) = outcome {
-                    view.report_account(
-                        copy::ACCOUNT_SIGN_IN_GROUP,
-                        None,
-                        copy::ACCOUNT_SIGN_IN_OPEN_FAILED,
-                        error.to_string(),
-                        cx,
-                    );
-                }
-            });
-        })
-        .detach();
+        self.spawn_tracked(None, opening, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report_account(
+                    copy::ACCOUNT_SIGN_IN_GROUP,
+                    None,
+                    copy::ACCOUNT_SIGN_IN_OPEN_FAILED,
+                    error.to_string(),
+                    cx,
+                );
+            }
+        });
     }
 
     fn submit_account(&mut self, cx: &mut Context<Self>) {

@@ -10,11 +10,13 @@ struct UnsentKey: Hashable, Codable {
         case change(CompanionChange)
         case issueComment(tracker: String?, key: String)
         case issueMove(tracker: String?, key: String, id: String)
+        case commit
+        case work(CompanionRepositoryWork)
 
         var keepsText: Bool {
             switch self {
-            case .change, .issueMove: false
-            case .lines, .reply, .edit, .draft, .summary, .issueComment: true
+            case .change, .issueMove, .work: false
+            case .lines, .reply, .edit, .draft, .summary, .issueComment, .commit: true
             }
         }
 
@@ -29,6 +31,18 @@ struct UnsentKey: Hashable, Codable {
         repository = review.repository
         number = review.number
         self.target = target
+    }
+
+    init(repository: String, _ work: CompanionRepositoryWork) {
+        self.repository = repository
+        number = 0
+        target = if case .commit = work { .commit } else { .work(work) }
+    }
+
+    init(commitIn repository: String) {
+        self.repository = repository
+        number = 0
+        target = .commit
     }
 
     init(_ issue: IssueReference, _ change: CompanionIssueChange) {
@@ -135,7 +149,28 @@ extension CompanionPullRequest {
     }
 }
 
+extension CompanionWorkspace {
+    var staged: [CompanionWorkFile] { files.filter(\.staged) }
+
+    func allows(_ work: CompanionRepositoryWork) -> Bool {
+        switch work {
+        case .stage(_, let seen), .unstage(_, let seen), .stash(_, _, let seen):
+            mayChange && seen == filesSeen
+        case .commit(_, let seen): mayChange && seen == stagedSeen && branch != nil
+        case .applyStash, .popStash, .switchBranch: mayChange
+        case .fetch: maySync
+        case .pull: maySync && branch != nil && upstream != nil
+        case .push(let publish): maySync && branch != nil && publish == (upstream == nil)
+        }
+    }
+}
+
 extension CompanionAction {
+    var isRepositoryWork: Bool {
+        if case .repository = self { return true }
+        return false
+    }
+
     var isMerge: Bool {
         if case .pullRequest(_, _, _, let change) = self { return change.isMerge }
         return false

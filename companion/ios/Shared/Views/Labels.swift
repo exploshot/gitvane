@@ -251,6 +251,8 @@ extension CompanionCapability {
         case .managePullRequests: .rightManagePullRequests
         case .mergePullRequests: .rightMergePullRequests
         case .writeIssues: .rightWriteIssues
+        case .changeRepository: .rightChangeRepository
+        case .syncRepository: .rightSyncRepository
         }
     }
 }
@@ -271,6 +273,8 @@ extension CompanionActionRecord {
         case (.managePullRequests, _): .didChangePullRequest
         case (.mergePullRequests, _): .didMerge
         case (.writeIssues, _): .didChangeIssue
+        case (.changeRepository, _): .didChangeRepository
+        case (.syncRepository, _): .didSyncRepository
         }
     }
 }

@@ -63,6 +63,23 @@ struct FixtureWorld: Sendable {
     static let commitMessage =
         "Share graph pages instead of copying them\n\nThe reader keeps the page while it scrolls."
 
+    static let workspace = CompanionWorkspace(
+        head: "8c41f0be2277", branch: "feat/graph-pages", upstream: "origin/feat/graph-pages",
+        ahead: 2, behind: 1,
+        files: [
+            CompanionWorkFile(
+                key: "k1", path: "crates/git-engine/src/graph_pages.rs", staged: true, unstaged: false,
+                untracked: false, conflicted: false),
+            CompanionWorkFile(
+                key: "k2", path: "crates/git-engine/src/lib.rs", staged: false, unstaged: true,
+                untracked: false, conflicted: false),
+            CompanionWorkFile(
+                key: "k3", path: "docs/graph-pages.md", staged: false, unstaged: true,
+                untracked: true, conflicted: false),
+        ],
+        count: 3, filesSeen: "files", stagedSeen: "staged", blocker: nil, mayChange: true,
+        maySync: true)
+
     static let stashed = [
         commit("4", "On feat/graph-pages: half a benchmark", "", minutes: 300, names: ["feat/graph-pages"]),
     ]

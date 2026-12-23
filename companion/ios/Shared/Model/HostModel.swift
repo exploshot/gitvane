@@ -25,6 +25,12 @@ enum Reachability: Equatable {
     }
 }
 
+struct BlockedSwitch: Equatable {
+    let repository: String
+    let target: String
+    let canCarry: Bool
+}
+
 struct Notice: Equatable, Identifiable {
     let id = UUID()
     let text: String
@@ -51,6 +57,8 @@ final class HostModel {
     private(set) var pulls: [ReviewReference: CompanionPullRequest] = [:]
     private(set) var worktrees: [String: [CompanionWorktree]] = [:]
     private(set) var issues: [IssueReference: CompanionIssue] = [:]
+    private(set) var workspaces: [String: CompanionWorkspace] = [:]
+    var blockedSwitch: BlockedSwitch?
     private(set) var actions: [CompanionActionRecord] = []
     private(set) var toolCalls: [CompanionToolCall] = []
     private var toolCallRight: Right?
@@ -356,6 +364,18 @@ final class HostModel {
         }
     }
 
+    func refreshWorkspace(_ repository: String) async {
+        guard isConnected else { return }
+        await reading { workspaces[repository] = try await connection.workspace(repository: repository) }
+    }
+
+    func work(_ work: CompanionRepositoryWork, in repository: String) async -> Bool {
+        guard let workspace = workspaces[repository] else { return false }
+        let action = CompanionAction.repository(
+            repository: repository, head: workspace.head, branch: workspace.branch, work: work)
+        return await send(action, keeping: UnsentKey(repository: repository, work), reason: nil)
+    }
+
     func refreshSummary(_ review: ReviewReference, reports: Bool = true) async {
         guard isConnected else { return }
         await reading(reports: reports) {
@@ -456,6 +476,9 @@ final class HostModel {
                 .map { $0.allows(change) } ?? false
         case .decideToolCall(let call, let arguments, _):
             toolCalls.contains { $0.callId == call && $0.argumentSha256 == arguments }
+        case .repository(let repository, let head, let branch, let work):
+            workspaces[repository]
+                .map { $0.head == head && $0.branch == branch && $0.allows(work) } ?? false
         }
     }
 
@@ -549,6 +572,7 @@ final class HostModel {
         case done
         case failed(code: String)
         case unknown
+        case running
         case missing
     }
 
@@ -579,7 +603,9 @@ final class HostModel {
         case .failed:
             forget(attemptFor: key)
             return .none
-        case .unknown, .missing:
+        case .running where attempt.action.isRepositoryWork:
+            throw CompanionError.Refused(code: Refusal.repositoryBusy)
+        case .unknown, .missing, .running:
             throw unknownOutcome(of: attempt, for: key)
         }
     }
@@ -653,7 +679,11 @@ final class HostModel {
             case .failed(let code):
                 forget(attemptFor: key)
                 throw CompanionError.Refused(code: code)
-            case .unknown: throw unknownOutcome(of: attempt, for: key)
+            case .running where action.isRepositoryWork:
+                say(.stillWorking)
+                await readAgain(action)
+                return false
+            case .unknown, .running: throw unknownOutcome(of: attempt, for: key)
             case .missing: throw CompanionError.Unanswered
             }
             if let key { delivered(attempt, for: key) }
@@ -661,7 +691,11 @@ final class HostModel {
             await readAgain(action)
             return true
         } catch {
-            report(error)
+            if let blocked = BlockedSwitch(action, refusedBy: error) {
+                blockedSwitch = blocked
+            } else {
+                report(error)
+            }
             if case CompanionError.Refused(let code) = error, code != Refusal.actionLimit {
                 await readAgain(action)
             }
@@ -683,7 +717,7 @@ final class HostModel {
                 if read < Self.outcomeReads { try await Task.sleep(for: Self.outcomePause) }
             }
         }
-        return .unknown
+        return .running
     }
 
     private func confirmed(_ reason: LocalizedStringResource, byBiometry: Bool = false) async -> Bool {
@@ -728,7 +762,21 @@ final class HostModel {
         if case .issue(let repository, let tracker, let key, _) = action {
             await refreshIssue(IssueReference(repository: repository, tracker: tracker, key: key))
         }
+        if case .repository(let repository, _, _, _) = action {
+            await refreshRepository(repository)
+            await refreshWorkspace(repository)
+        }
         if let shown { notice = shown }
+    }
+}
+
+private extension BlockedSwitch {
+    init?(_ action: CompanionAction, refusedBy error: any Error) {
+        guard case .repository(let repository, _, _, .switchBranch(let target, nil)) = action,
+            case CompanionError.Refused(let code) = error,
+            [Refusal.switchBlocked, Refusal.switchBlockedCanCarry].contains(code)
+        else { return nil }
+        self.init(repository: repository, target: target, canCarry: code == Refusal.switchBlockedCanCarry)
     }
 }
 

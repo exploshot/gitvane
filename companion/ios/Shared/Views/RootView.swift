@@ -123,6 +123,8 @@ struct RootView: View {
             if let host = app.host { BranchesView(host: host, repository: repository) }
         case .stashes(let repository):
             if let host = app.host { StashesView(host: host, repository: repository) }
+        case .changes(let repository):
+            if let host = app.host { ChangesView(host: host, repository: repository) }
         case .commit(let commit):
             if let host = app.host { CommitView(host: host, reference: commit) }
         }

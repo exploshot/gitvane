@@ -114,6 +114,8 @@ struct BranchesView: View {
         }
         .navigationTitle(Text(.branchesTitle))
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(SwitchBlockedDialog(host: host, repository: repository.id))
+        .task(id: host.isConnected) { await host.refreshWorkspace(repository.id) }
     }
 
     @ViewBuilder
@@ -124,6 +126,7 @@ struct BranchesView: View {
                     NavigationLink(value: Destination.history(repository, reference: branch.reference)) {
                         BranchRow(branch: branch)
                     }
+                    .modifier(SwitchAction(host: host, repository: repository.id, branch: branch))
                 }
             } header: {
                 Text(title)
@@ -160,6 +163,9 @@ struct StashesView: View {
             Section {
                 ForEach(listed.stashes, id: \.id) { stash in
                     CommitLink(repository: repository.id, commit: stash, stash: true)
+                        .modifier(StashActions(host: host, repository: repository.id, stash: stash.id) {
+                            await reading.load { try await host.connection.stashes(repository: repository.id) }
+                        })
                 }
             } footer: {
                 if UInt64(listed.stashes.count) < listed.count {
@@ -177,6 +183,7 @@ struct StashesView: View {
         }
         .navigationTitle(Text(.stashesTitle))
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: host.isConnected) { await host.refreshWorkspace(repository.id) }
     }
 }
 

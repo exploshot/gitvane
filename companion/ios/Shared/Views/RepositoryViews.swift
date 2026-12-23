@@ -87,6 +87,7 @@ struct RepositoryView: View {
 
     var body: some View {
         List {
+            changesSection
             if let status = host.snapshot.statuses[repository.id] { statusSection(status) }
             if let worktrees = host.worktrees[repository.id] { worktreeSection(worktrees) }
             historySection
@@ -95,8 +96,23 @@ struct RepositoryView: View {
         }
         .page()
         .navigationTitle(Text(verbatim: HostText.line(repository.name)))
-        .refreshable { await host.refreshRepository(repository.id) }
-        .task(id: host.isConnected) { await host.refreshRepository(repository.id) }
+        .safeAreaInset(edge: .bottom) { SyncBar(host: host, repository: repository.id) }
+        .refreshable { await load() }
+        .task(id: host.isConnected) { await load() }
+    }
+
+    private func load() async {
+        await host.refreshRepository(repository.id)
+        await host.refreshWorkspace(repository.id)
+    }
+
+    private var changesSection: some View {
+        Section {
+            NavigationLink(value: Destination.changes(repository)) {
+                Label { Text(.changesTitle) } icon: { Image(systemName: "square.and.pencil") }
+            }
+        }
+        .surfaceRow()
     }
 
     private var historySection: some View {

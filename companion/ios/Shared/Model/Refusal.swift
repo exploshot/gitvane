@@ -8,6 +8,9 @@ enum Refusal {
     static let malformedRequest = "companion_malformed_request"
     static let stateChanged = "companion_state_changed"
     static let readTimedOut = "companion_read_timed_out"
+    static let repositoryBusy = "companion_repository_busy"
+    static let switchBlocked = "companion_switch_blocked"
+    static let switchBlockedCanCarry = "companion_switch_blocked_can_carry"
 
     static let texts: [String: LocalizedStringResource] = [
         "companion_not_paired": .refusedNotPaired,
@@ -51,6 +54,28 @@ enum Refusal {
         "companion_host_unavailable": .refusedHostUnavailable,
         "companion_host_refused": .refusedHostRefused,
         "agent_tooling_call_not_waiting": .refusedCallNotWaiting,
+        repositoryBusy: .refusedRepositoryBusy,
+        "companion_operation_in_progress": .refusedOperationInProgress,
+        "companion_detached_head": .refusedDetachedHead,
+        "companion_no_upstream": .refusedNoUpstream,
+        "companion_no_remote": .refusedNoRemote,
+        "companion_nothing_staged": .refusedNothingStaged,
+        "companion_nothing_to_stash": .refusedNothingToStash,
+        "companion_message_invalid": .refusedMessageInvalid,
+        "companion_conflicted_file": .refusedConflictedFile,
+        "companion_identity_missing": .refusedIdentityMissing,
+        "companion_hook_refused": .refusedHookRefused,
+        "companion_signing_failed": .refusedSigningFailed,
+        "companion_sign_in_needed": .refusedSignInNeeded,
+        "companion_push_refused": .refusedPushRejected,
+        "companion_pull_diverged": .refusedPullDiverged,
+        "companion_local_changes_in_the_way": .refusedLocalChanges,
+        "companion_pull_conflicts": .refusedPullConflicts,
+        "companion_stash_conflicts": .refusedStashConflicts,
+        switchBlocked: .refusedSwitchBlocked,
+        switchBlockedCanCarry: .refusedSwitchBlockedCanCarry,
+        "companion_branch_elsewhere": .refusedBranchElsewhere,
+        "companion_submodule_changed": .refusedSubmoduleChanged,
     ]
 
     static func text(for code: String) -> String {

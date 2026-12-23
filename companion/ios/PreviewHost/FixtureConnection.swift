@@ -216,6 +216,10 @@ actor FixtureConnection: CompanionConnection {
         networkChanges += 1
     }
 
+    func workspace(repository: String) async throws -> CompanionWorkspace {
+        FixtureWorld.workspace
+    }
+
     func act(sequence: UInt64, action: CompanionAction) async throws {
         acted.append((sequence, action))
         switch answers.isEmpty ? .accepted : answers.removeFirst() {
@@ -249,6 +253,9 @@ actor FixtureConnection: CompanionConnection {
         case .issue:
             number = 0
             capability = .writeIssues
+        case .repository(_, _, _, let work):
+            number = 0
+            capability = work.isSync ? .syncRepository : .changeRepository
         default: return
         }
         world.actions.insert(
@@ -280,5 +287,14 @@ actor FixtureConnection: CompanionConnection {
 
     private func forget(_ watch: UInt64) {
         watches[watch] = nil
+    }
+}
+
+private extension CompanionRepositoryWork {
+    var isSync: Bool {
+        switch self {
+        case .fetch, .pull, .push: true
+        case .stage, .unstage, .commit, .stash, .applyStash, .popStash, .switchBranch: false
+        }
     }
 }

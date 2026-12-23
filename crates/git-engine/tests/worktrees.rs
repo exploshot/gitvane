@@ -994,7 +994,8 @@ fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_in
     for (interrupted, branch_cleanup) in
         [(false, false), (true, false), (false, true), (true, true)]
     {
-        let fixture = build_fixture(&format!("staged-removal-{interrupted}-{branch_cleanup}"));
+        let fixture =
+            build_fixture(&format!("staged-removal-{interrupted}-{branch_cleanup}/repository"));
         let added = git_engine::add_worktree(
             repo_path(&fixture),
             FEATURE_WORKTREE_NAME,
@@ -1057,8 +1058,8 @@ fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_in
         )
         .expect("the removed path must be free again");
         let during = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must run");
-        assert!(during.recovered_staged_paths.is_empty());
-        assert!(during.unrecovered_staged_paths.is_empty());
+        assert_eq!(during.recovered_staged_paths, Vec::<String>::new());
+        assert_eq!(during.unrecovered_staged_paths, Vec::<String>::new());
         assert!(waiting.is_file());
 
         if interrupted {

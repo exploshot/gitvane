@@ -414,8 +414,7 @@ impl RepositoryView {
             self.warn(copy::TRANSPORT_OUTCOME_UNKNOWN, None, cx);
             return true;
         }
-        if outcome.is_ok()
-            && matches!(plan.kind, CommandKind::Fetch | CommandKind::Pull)
+        if outcome.as_ref().is_ok_and(|report| report.fetched)
             && let Some(remote) = plan.remote()
             && let RepositoryState::Ready(data) = &self.state
             && let Some(common) = &data.common_directory

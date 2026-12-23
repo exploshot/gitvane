@@ -319,15 +319,16 @@ pub struct CommandReport {
     pub tone: MessageSeverity,
     pub summary: String,
     pub details: Vec<String>,
+    pub fetched: bool,
 }
 
 impl CommandReport {
     fn info(summary: String) -> Self {
-        Self { tone: MessageSeverity::Info, summary, details: Vec::new() }
+        Self { tone: MessageSeverity::Info, summary, details: Vec::new(), fetched: false }
     }
 
     fn warning(summary: String) -> Self {
-        Self { tone: MessageSeverity::Warning, summary, details: Vec::new() }
+        Self { tone: MessageSeverity::Warning, summary, details: Vec::new(), fetched: false }
     }
 }
 
@@ -387,7 +388,9 @@ impl CommandPlan {
         require(outcome.updates.iter().all(|update| {
             !update.ref_name.is_empty() && valid_oid(&update.old_oid) && valid_oid(&update.new_oid)
         }))?;
-        Ok(CommandReport::info(copy::fetch_done(&outcome.remote_name, outcome.updates.len())))
+        let report =
+            CommandReport::info(copy::fetch_done(&outcome.remote_name, outcome.updates.len()));
+        Ok(CommandReport { fetched: true, ..report })
     }
 
     fn push_report(&self, outcome: PushOutcome) -> Result<CommandReport> {
@@ -402,6 +405,7 @@ impl CommandPlan {
             tone,
             summary: copy::push_done(&outcome.branch_name, &outcome.remote_name),
             details: warnings,
+            fetched: false,
         })
     }
 }
@@ -486,7 +490,8 @@ impl CommandPlan {
             }
             (PullStatus::Refused, None) => return Err(invalid_outcome()),
         };
-        Ok(CommandReport { details: pull_detail_lines(outcome), ..report })
+        let fetched = outcome.target_oid.is_some();
+        Ok(CommandReport { details: pull_detail_lines(outcome), fetched, ..report })
     }
 }
 

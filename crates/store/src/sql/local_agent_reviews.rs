@@ -138,9 +138,8 @@ pub async fn save_local_agent_review(
                 &repository_identity,
             ))?,
             move || {
-                durable.commit_optimistic(|snapshot| {
-                    let mut writes = WriteSet::new();
-                    stage_expired_removal(snapshot, &mut writes, created_at_ms)?;
+                durable.update(|snapshot, writes| {
+                    stage_expired_removal(snapshot, writes, created_at_ms)?;
                     if snapshot.version(&LOCAL_AGENT_REVIEW_REPORTS, &report_key(report.run_id))?
                         != RecordVersion::ABSENT
                     {
@@ -178,7 +177,7 @@ pub async fn save_local_agent_review(
                             &report.run_id.to_hex(),
                         )?;
                     }
-                    Ok((writes, ()))
+                    Ok(())
                 })
             },
         )
@@ -196,9 +195,8 @@ pub async fn list_local_agent_reviews(
         .write(
             payload_bytes_of(&(&local_pull_request_id, &now_ms, &repository_identity))?,
             move || {
-                durable.commit_optimistic(|snapshot| {
-                    let mut writes = WriteSet::new();
-                    stage_expired_removal(snapshot, &mut writes, now_ms)?;
+                durable.update(|snapshot, writes| {
+                    stage_expired_removal(snapshot, writes, now_ms)?;
                     let prefix = scope_prefix(&repository_identity, &local_pull_request_id);
                     let mut stored = Vec::new();
                     for (_, entry) in
@@ -215,7 +213,7 @@ pub async fn list_local_agent_reviews(
                     }
                     stored.sort_by_key(|item| std::cmp::Reverse(item.created_at_ms));
                     stored.truncate(MAX_REPORTS);
-                    Ok((writes, stored.into_iter().map(|item| item.report).collect()))
+                    Ok(stored.into_iter().map(|item| item.report).collect())
                 })
             },
         )

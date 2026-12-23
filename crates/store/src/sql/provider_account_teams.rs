@@ -96,10 +96,8 @@ pub(crate) fn replace_provider_account_teams(
     if refreshed_at == UNAVAILABLE_TEAM_REFRESH_TIMESTAMP {
         return Err(Error::Validation { reason: RESERVED_TEAM_REFRESH_TIMESTAMP.to_string() });
     }
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        stage_replace(snapshot, &mut writes, provider_account_id, teams, refreshed_at)?;
-        Ok((writes, ()))
+    engine.update(|snapshot, writes| {
+        stage_replace(snapshot, writes, provider_account_id, teams, refreshed_at)
     })
 }
 
@@ -129,8 +127,7 @@ pub fn clear_provider_account_teams_if_refresh_matches(
     provider_account_id: &RecordId,
     refreshed_at: i64,
 ) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    engine.update(|snapshot, writes| {
         if current_refresh(snapshot, provider_account_id)? == Some(refreshed_at) {
             writes.delete_prefix(&PROVIDER_ACCOUNT_TEAMS, &account_key(provider_account_id))?;
             writes.put(
@@ -139,7 +136,7 @@ pub fn clear_provider_account_teams_if_refresh_matches(
                 &UNAVAILABLE_TEAM_REFRESH_TIMESTAMP,
             )?;
         }
-        Ok((writes, ()))
+        Ok(())
     })
 }
 

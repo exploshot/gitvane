@@ -17,6 +17,10 @@ pub const AUTHORIZED_REPOSITORY_LIST_LIMIT: i64 = 4_096;
 
 const VALIDATION_OPERATION: &str = "authorized_repository_validation";
 
+fn invalid(detail: &str) -> Error {
+    store_failure(VALIDATION_OPERATION, SUBJECT, detail)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DurableGrantee {
     Gui,
@@ -76,7 +80,7 @@ fn write_grant(
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&(&grant, &grantee, &identity, &value))?, move || {
         let key = grantee_key(grantee.as_str(), &identity);
-        durable.commit_optimistic(|snapshot| {
+        durable.update(|snapshot, writes| {
             let existing = snapshot.version(&AUTHORIZED_REPOSITORIES, &key)?;
             if existing == RecordVersion::ABSENT
                 && durable_blob::count(
@@ -85,22 +89,16 @@ fn write_grant(
                     &grantee_prefix(grantee.as_str()),
                 )? >= AUTHORIZED_REPOSITORY_LIST_LIMIT.cast_unsigned()
             {
-                return Err(store_failure(
-                    VALIDATION_OPERATION,
-                    SUBJECT,
-                    "authorized repository grant limit reached",
-                ));
+                return Err(invalid("authorized repository grant limit reached"));
             }
-            let mut writes = WriteSet::new();
             durable_blob::put(
-                &mut writes,
+                writes,
                 &AUTHORIZED_REPOSITORIES,
                 &key,
                 &identity,
                 &value,
                 AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
-            )?;
-            Ok((writes, ()))
+            )
         })
     })
 }
@@ -116,11 +114,7 @@ pub fn rekey_authorized_repository(
     validate_identity(identity)?;
     validate_path(canonical_path)?;
     if recorded_identity == identity {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            SUBJECT,
-            "authorized repository rekey requires a new identity",
-        ));
+        return Err(invalid("authorized repository rekey requires a new identity"));
     }
     let recorded_identity = recorded_identity.to_owned();
     let identity = identity.to_owned();
@@ -133,26 +127,14 @@ pub fn rekey_authorized_repository(
             let new_key = grantee_key(grantee.as_str(), &identity);
             durable.commit_optimistic(|snapshot| {
                 let old = snapshot.get(&AUTHORIZED_REPOSITORIES, &old_key)?.ok_or_else(|| {
-                    store_failure(
-                        VALIDATION_OPERATION,
-                        SUBJECT,
-                        "recorded repository grant disappeared during restore",
-                    )
+                    invalid("recorded repository grant disappeared during restore")
                 })?;
                 let mut grant = decode_grant(&recorded_identity, &old.value.payload)?;
                 if grant.canonical_path != canonical_path {
-                    return Err(store_failure(
-                        VALIDATION_OPERATION,
-                        SUBJECT,
-                        "recorded repository grant path changed during restore",
-                    ));
+                    return Err(invalid("recorded repository grant path changed during restore"));
                 }
                 if snapshot.version(&AUTHORIZED_REPOSITORIES, &new_key)? != RecordVersion::ABSENT {
-                    return Err(store_failure(
-                        VALIDATION_OPERATION,
-                        SUBJECT,
-                        "new repository grant identity already exists",
-                    ));
+                    return Err(invalid("new repository grant identity already exists"));
                 }
                 grant.identity = identity.clone();
                 let value = encode_grant(&grant)?;
@@ -218,11 +200,7 @@ pub fn remove_authorized_repository(
 fn encode_grant(grant: &AuthorizedRepositoryGrant) -> Result<Vec<u8>> {
     let body = serde_json::to_vec(grant).map_err(store_err("encode", SUBJECT))?;
     if body.len() + 1 > AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            SUBJECT,
-            "authorized repository grant exceeds its size limit",
-        ));
+        return Err(invalid("authorized repository grant exceeds its size limit"));
     }
     let mut value = vec![AUTHORIZED_REPOSITORY_ENCODING_VERSION];
     value.extend(body);
@@ -234,25 +212,12 @@ pub(crate) fn decode_grant(identity: &str, value: &[u8]) -> Result<AuthorizedRep
     if value.len() > AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES
         || value.first() != Some(&AUTHORIZED_REPOSITORY_ENCODING_VERSION)
     {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            SUBJECT,
-            "authorized repository grant has an unsupported encoding or size",
-        ));
+        return Err(invalid("authorized repository grant has an unsupported encoding or size"));
     }
-    let grant: AuthorizedRepositoryGrant = serde_json::from_slice(&value[1..]).map_err(|_| {
-        store_failure(
-            VALIDATION_OPERATION,
-            SUBJECT,
-            "authorized repository grant record is corrupt",
-        )
-    })?;
+    let grant: AuthorizedRepositoryGrant = serde_json::from_slice(&value[1..])
+        .map_err(|_| invalid("authorized repository grant record is corrupt"))?;
     if grant.identity != identity {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            SUBJECT,
-            "authorized repository grant key does not match its identity",
-        ));
+        return Err(invalid("authorized repository grant key does not match its identity"));
     }
     validate_path(&grant.canonical_path)?;
     Ok(grant)
@@ -263,11 +228,7 @@ fn validate_identity(identity: &str) -> Result<()> {
         || identity.len() > AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES
         || identity.chars().any(char::is_control)
     {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            SUBJECT,
-            "authorized repository identity is invalid",
-        ));
+        return Err(invalid("authorized repository identity is invalid"));
     }
     Ok(())
 }
@@ -277,11 +238,7 @@ fn validate_path(path: &str) -> Result<()> {
         || path.len() > AUTHORIZED_REPOSITORY_MAX_PATH_BYTES
         || path.chars().any(char::is_control)
     {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            SUBJECT,
-            "authorized repository path is invalid",
-        ));
+        return Err(invalid("authorized repository path is invalid"));
     }
     Ok(())
 }

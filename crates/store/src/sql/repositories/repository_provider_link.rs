@@ -103,14 +103,14 @@ fn resolve(
     }
 }
 
-pub(crate) fn find_by_local_repository(
+pub fn find_by_local_repository(
     snapshot: &Snapshot,
     local_repository_id: &RecordId,
 ) -> Result<Option<RepositoryProviderLinkRecord>> {
     resolve(snapshot, &REPOSITORY_PROVIDER_LINKS_BY_LOCAL, local_repository_id)
 }
 
-pub(crate) fn find_by_provider_repository(
+pub fn find_by_provider_repository(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,
 ) -> Result<Option<RepositoryProviderLinkRecord>> {

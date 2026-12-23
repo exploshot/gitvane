@@ -269,7 +269,7 @@ pub(crate) fn filter_views_for_provider_repository(
         .collect()
 }
 
-pub(crate) fn open_numbers_for_provider_repository(
+pub fn open_numbers_for_provider_repository(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,
 ) -> Result<Vec<i32>> {
@@ -660,7 +660,7 @@ pub(crate) fn stage_reconcile_head(
     })
 }
 
-pub(crate) fn list_for_provider_repository(
+pub fn list_for_provider_repository(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,
 ) -> Result<Vec<PullRequestRecord>> {
@@ -679,7 +679,7 @@ pub(crate) fn list_for_provider_repository(
     entries.into_iter().rev().map(|entry| indexed(snapshot, &entry)?.into_record()).collect()
 }
 
-pub(crate) fn updated_since_for_provider_repository(
+pub fn updated_since_for_provider_repository(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,
     since: i64,
@@ -696,7 +696,7 @@ pub(crate) fn updated_since_for_provider_repository(
     Ok(updated)
 }
 
-pub(crate) fn identities_for_provider_repository(
+pub fn identities_for_provider_repository(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,
 ) -> Result<Vec<(RecordId, i32)>> {
@@ -707,11 +707,11 @@ pub(crate) fn identities_for_provider_repository(
         .collect()
 }
 
-pub(crate) fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<PullRequestRecord>> {
+pub fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<PullRequestRecord>> {
     find_stored(snapshot, id)?.map(StoredPullRequest::into_record).transpose()
 }
 
-pub(crate) fn find_by_provider_repository_and_remote_id(
+pub fn find_by_provider_repository_and_remote_id(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,
     remote_pull_request_id: &str,
@@ -722,7 +722,7 @@ pub(crate) fn find_by_provider_repository_and_remote_id(
     }
 }
 
-pub(crate) fn find_by_provider_repository_and_number(
+pub fn find_by_provider_repository_and_number(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,
     number: i32,

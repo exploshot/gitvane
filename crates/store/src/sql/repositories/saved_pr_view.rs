@@ -77,7 +77,7 @@ pub(crate) fn load(snapshot: &Snapshot, scope: Option<&RecordId>) -> Result<Save
     page(all_stored(snapshot)?.into_iter().filter(|view| visible_in(scope, view)).collect())
 }
 
-pub(crate) fn load_owned(snapshot: &Snapshot, account_id: &RecordId) -> Result<SavedPrViewLoad> {
+pub fn load_owned(snapshot: &Snapshot, account_id: &RecordId) -> Result<SavedPrViewLoad> {
     page(owned_stored(snapshot, account_id)?)
 }
 

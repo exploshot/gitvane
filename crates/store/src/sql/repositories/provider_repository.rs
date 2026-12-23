@@ -184,7 +184,7 @@ pub(crate) fn list_active(snapshot: &Snapshot) -> Result<Vec<ProviderRepositoryR
         .collect())
 }
 
-pub(crate) fn list_for_account(
+pub fn list_for_account(
     snapshot: &Snapshot,
     provider_account_id: &RecordId,
 ) -> Result<ProviderRepositoryListing> {
@@ -199,7 +199,7 @@ pub(crate) fn list_for_account(
     Ok(ProviderRepositoryListing { repositories, has_more })
 }
 
-pub(crate) fn find_by_account_and_full_path(
+pub fn find_by_account_and_full_path(
     snapshot: &Snapshot,
     provider_account_id: &RecordId,
     full_path: &str,
@@ -212,7 +212,7 @@ pub(crate) fn find_by_account_and_full_path(
     }
 }
 
-pub(crate) fn find_by_accounts_and_full_path(
+pub fn find_by_accounts_and_full_path(
     snapshot: &Snapshot,
     provider_account_ids: &[RecordId],
     full_path: &str,
@@ -224,20 +224,20 @@ pub(crate) fn find_by_accounts_and_full_path(
     Ok(found)
 }
 
-pub(crate) fn find_history(
+pub fn find_history(
     snapshot: &Snapshot,
     id: &RecordId,
 ) -> Result<Option<ProviderRepositoryHistoryRecord>> {
     Ok(snapshot.get(&PROVIDER_REPOSITORIES, &repository_key(id))?.map(|record| record.value))
 }
 
-pub(crate) fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<ProviderRepositoryRecord>> {
+pub fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<ProviderRepositoryRecord>> {
     Ok(find_history(snapshot, id)?
         .filter(|history| !history.superseded)
         .map(|history| history.repository))
 }
 
-pub(crate) fn find_by_account_and_remote_repository_id(
+pub fn find_by_account_and_remote_repository_id(
     snapshot: &Snapshot,
     provider_account_id: &RecordId,
     remote_repository_id: &str,

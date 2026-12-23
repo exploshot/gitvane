@@ -24,7 +24,7 @@ fn action_key(action: &CompanionActionRecord) -> RecordKey {
 
 pub fn pair_companion_device(store: &SqlStore, phone: &CompanionDevice) -> Result<CompanionDevice> {
     let key = device_key(&phone.id);
-    store.durable().commit_optimistic(|snapshot| {
+    store.durable().update(|snapshot, writes| {
         let version = snapshot.version(&COMPANION_DEVICES, &key)?;
         let mut paired = phone.clone();
         match snapshot.get(&COMPANION_DEVICES, &key)? {
@@ -36,22 +36,20 @@ pub fn pair_companion_device(store: &SqlStore, phone: &CompanionDevice) -> Resul
                 }
             }
         }
-        let mut writes = WriteSet::new();
         writes.put_if(&COMPANION_DEVICES, &key, version, &paired)?;
-        Ok((writes, paired))
+        Ok(paired)
     })
 }
 
 pub fn record_companion_activity(store: &SqlStore, device: &str, at_ms: i64) -> Result<()> {
     let key = device_key(device);
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    store.durable().update(|snapshot, writes| {
         if let Some(held) = snapshot.get(&COMPANION_DEVICES, &key)? {
             let mut active = held.value;
             active.last_active_ms = Some(at_ms);
             writes.put_if(&COMPANION_DEVICES, &key, held.version, &active)?;
         }
-        Ok((writes, ()))
+        Ok(())
     })
 }
 
@@ -70,7 +68,7 @@ pub fn set_companion_capability(
     allowed: bool,
 ) -> Result<CompanionDevice> {
     let key = device_key(device);
-    store.durable().commit_optimistic(|snapshot| {
+    store.durable().update(|snapshot, writes| {
         let held = snapshot
             .get(&COMPANION_DEVICES, &key)?
             .ok_or(Error::Companion { reason: CompanionRejection::NotPaired })?;
@@ -80,21 +78,19 @@ pub fn set_companion_capability(
         } else {
             paired.capabilities.remove(&capability);
         }
-        let mut writes = WriteSet::new();
         writes.put_if(&COMPANION_DEVICES, &key, held.version, &paired)?;
-        Ok((writes, paired))
+        Ok(paired)
     })
 }
 
 pub fn revoke_companion_device(store: &SqlStore, device: &str) -> Result<bool> {
     let key = device_key(device);
-    store.durable().commit_optimistic(|snapshot| {
+    store.durable().update(|snapshot, writes| {
         let held = snapshot.get(&COMPANION_DEVICES, &key)?;
-        let mut writes = WriteSet::new();
         if let Some(held) = &held {
             writes.delete_if(&COMPANION_DEVICES, &key, held.version)?;
         }
-        Ok((writes, held.is_some()))
+        Ok(held.is_some())
     })
 }
 

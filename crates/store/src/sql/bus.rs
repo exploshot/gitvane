@@ -823,8 +823,7 @@ fn clock_transaction<T>(
 }
 
 pub(crate) fn register_human(durable: &DurableEngine, human_id: &str, now_ms: i64) -> Result<()> {
-    durable.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    durable.update(|snapshot, writes| {
         match get_principal(snapshot, human_id)? {
             Some(record) => {
                 if record.value.kind != HUMAN_KIND || record.value.retired_at_ms.is_some() {
@@ -832,11 +831,10 @@ pub(crate) fn register_human(durable: &DurableEngine, human_id: &str, now_ms: i6
                 }
             }
             None => {
-                stage_new_principal(&mut writes, &new_principal(human_id, HUMAN_KIND, now_ms))?;
+                stage_new_principal(writes, &new_principal(human_id, HUMAN_KIND, now_ms))?;
             }
         }
-        stage_mailbox_if_absent(snapshot, &mut writes, human_id, now_ms)?;
-        Ok((writes, ()))
+        stage_mailbox_if_absent(snapshot, writes, human_id, now_ms)
     })
 }
 
@@ -846,8 +844,7 @@ pub(crate) fn open_note_thread(
     now_ms: i64,
 ) -> Result<()> {
     let key = principal_key(thread_id);
-    durable.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    durable.update(|snapshot, writes| {
         if snapshot.get(&BUS_THREADS, &key)?.is_none() {
             let thread = StoredBusThread {
                 id: thread_id.to_owned(),
@@ -859,7 +856,7 @@ pub(crate) fn open_note_thread(
             };
             writes.put_if(&BUS_THREADS, &key, RecordVersion::ABSENT, &thread)?;
         }
-        Ok((writes, ()))
+        Ok(())
     })
 }
 
@@ -879,18 +876,17 @@ pub(crate) fn review_bridge(
     let digest = format!("{:x}", Sha256::digest(review_ref.as_bytes()));
     let principal_id = format!("{REVIEW_PRINCIPAL_PREFIX}{digest}");
     let thread_id = format!("{REVIEW_THREAD_PREFIX}{digest}");
-    durable.commit_optimistic(|snapshot| {
+    durable.update(|snapshot, writes| {
         require_human(snapshot, human_id)?;
-        let mut writes = WriteSet::new();
         let principal = match get_principal(snapshot, &principal_id)? {
             Some(record) => record.value,
             None => {
                 let principal = new_principal(&principal_id, REVIEW_THREAD_KIND, now_ms);
-                stage_new_principal(&mut writes, &principal)?;
+                stage_new_principal(writes, &principal)?;
                 principal
             }
         };
-        stage_mailbox_if_absent(snapshot, &mut writes, &principal_id, now_ms)?;
+        stage_mailbox_if_absent(snapshot, writes, &principal_id, now_ms)?;
         let thread_record = snapshot.get(&BUS_THREADS, &principal_key(&thread_id))?;
         let thread = match thread_record {
             Some(record) => record.value,
@@ -935,7 +931,7 @@ pub(crate) fn review_bridge(
         if !principal_valid || !thread_valid {
             return Err(invalid_reference());
         }
-        Ok((writes, (principal_id.clone(), thread_id.clone())))
+        Ok((principal_id.clone(), thread_id.clone()))
     })
 }
 
@@ -1514,19 +1510,18 @@ pub(crate) fn bind_run_principal(
     fence: u64,
 ) -> Result<StoredBusRunPrincipal> {
     let fence = i64::try_from(fence).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
-    durable.commit_optimistic(|snapshot| {
+    durable.update(|snapshot, writes| {
         let run = get_run(snapshot, run_id)?
             .filter(|run| run.state == RUN_RUNNING && run.lease_fence == Some(fence))
             .ok_or_else(grant_denied)?;
         let owner_instance = run.owner_instance_id.clone().ok_or_else(grant_denied)?;
-        let mut writes = WriteSet::new();
         let created_at_ms = match get_principal(snapshot, run_id)? {
             None => {
                 let mut principal = new_principal(run_id, AGENT_RUN_KIND, run.created_at_ms);
                 principal.run_id = Some(run_id.to_owned());
                 principal.owner_instance = Some(owner_instance.clone());
                 principal.owner_fence = fence;
-                stage_new_principal(&mut writes, &principal)?;
+                stage_new_principal(writes, &principal)?;
                 principal.created_at_ms
             }
             Some(record) => {
@@ -1548,7 +1543,7 @@ pub(crate) fn bind_run_principal(
                 principal.created_at_ms
             }
         };
-        stage_mailbox_if_absent(snapshot, &mut writes, run_id, created_at_ms)?;
+        stage_mailbox_if_absent(snapshot, writes, run_id, created_at_ms)?;
         for record in run_principals(snapshot, run_id)? {
             let mut principal = record.value;
             if principal.kind == AGENT_SESSION_KIND
@@ -1566,7 +1561,7 @@ pub(crate) fn bind_run_principal(
                 )?;
             }
         }
-        Ok((writes, StoredBusRunPrincipal { principal_id: run_id.to_owned(), owner_instance }))
+        Ok(StoredBusRunPrincipal { principal_id: run_id.to_owned(), owner_instance })
     })
 }
 
@@ -2450,11 +2445,10 @@ pub(crate) fn set_bus_mailbox_mode(
     pending_cap: u32,
     changed_at_ms: i64,
 ) -> Result<()> {
-    durable.commit_optimistic(|snapshot| {
+    durable.update(|snapshot, writes| {
         require_human(snapshot, human_id)?;
         live_principal(snapshot, principal_id)?
             .ok_or(rejection(AgentBusRejection::UnknownPrincipal))?;
-        let mut writes = WriteSet::new();
         let (version, row) = match get_mailbox(snapshot, principal_id)? {
             Some(record) => {
                 let mut row = record.value;
@@ -2481,8 +2475,7 @@ pub(crate) fn set_bus_mailbox_mode(
             changed_at_ms,
             ..row
         };
-        writes.put_if(&BUS_MAILBOXES, &principal_key(principal_id), version, &row)?;
-        Ok((writes, ()))
+        writes.put_if(&BUS_MAILBOXES, &principal_key(principal_id), version, &row)
     })
 }
 
@@ -2494,7 +2487,7 @@ pub(crate) fn set_run_mailbox_mode(
     mode: &str,
     changed_at_ms: i64,
 ) -> Result<()> {
-    durable.commit_optimistic(|snapshot| {
+    durable.update(|snapshot, writes| {
         require_human(snapshot, human_id)?;
         require_run_mailbox(snapshot, run_id, principal_id)?;
         let record = get_mailbox(snapshot, principal_id)?.ok_or_else(grant_denied)?;
@@ -2503,9 +2496,7 @@ pub(crate) fn set_run_mailbox_mode(
         row.changed_at_ms = changed_at_ms;
         row.revision =
             row.revision.checked_add(ONE).ok_or_else(|| bus_storage_error(INVALID_TIMESTAMP))?;
-        let mut writes = WriteSet::new();
-        writes.put_if(&BUS_MAILBOXES, &principal_key(principal_id), record.version, &row)?;
-        Ok((writes, ()))
+        writes.put_if(&BUS_MAILBOXES, &principal_key(principal_id), record.version, &row)
     })
 }
 
@@ -2517,7 +2508,7 @@ pub(crate) fn grant_bus_thread(
     thread_id: &str,
     expires_at_ms: Option<i64>,
 ) -> Result<()> {
-    durable.commit_optimistic(|snapshot| {
+    durable.update(|snapshot, writes| {
         require_human(snapshot, human_id)?;
         if live_principal(snapshot, sender_id)?.is_none()
             || live_principal(snapshot, recipient_id)?.is_none()
@@ -2531,7 +2522,6 @@ pub(crate) fn grant_bus_thread(
         let key = grant_key(sender_id, recipient_id, THREAD_SCOPE, thread_id);
         let version =
             snapshot.get(&BUS_GRANTS, &key)?.map_or(RecordVersion::ABSENT, |record| record.version);
-        let mut writes = WriteSet::new();
         writes.put_if(
             &BUS_GRANTS,
             &key,
@@ -2543,8 +2533,7 @@ pub(crate) fn grant_bus_thread(
                 scope_id: thread_id.to_owned(),
                 expires_at_ms,
             },
-        )?;
-        Ok((writes, ()))
+        )
     })
 }
 

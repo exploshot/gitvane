@@ -102,7 +102,7 @@ pub(crate) fn require_stored(snapshot: &Snapshot, id: &RecordId) -> Result<Store
     })
 }
 
-pub(crate) fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<ReviewDraftRecord>> {
+pub fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<ReviewDraftRecord>> {
     Ok(find_stored(snapshot, id)?.map(|stored| stored.record))
 }
 
@@ -216,10 +216,7 @@ pub(crate) fn stage_begin_submission(
     Ok(started)
 }
 
-pub(crate) fn find_submission_started_at(
-    snapshot: &Snapshot,
-    id: &RecordId,
-) -> Result<Option<i64>> {
+pub fn find_submission_started_at(snapshot: &Snapshot, id: &RecordId) -> Result<Option<i64>> {
     Ok(require_stored(snapshot, id)?.submission_started_at)
 }
 
@@ -236,7 +233,7 @@ fn all_stored(snapshot: &Snapshot) -> Result<Vec<StoredReviewDraft>> {
     snapshot.scan_values(&REVIEW_DRAFTS, &RecordKey::new())
 }
 
-pub(crate) fn has_interrupted_submissions(snapshot: &Snapshot) -> Result<bool> {
+pub fn has_interrupted_submissions(snapshot: &Snapshot) -> Result<bool> {
     Ok(all_stored(snapshot)?.iter().any(|stored| stored.record.state == OutboxState::Sending))
 }
 
@@ -295,17 +292,14 @@ fn stored_for_pull_request(
         .collect()
 }
 
-pub(crate) fn list_for_pull_request(
+pub fn list_for_pull_request(
     snapshot: &Snapshot,
     pull_request_id: &RecordId,
 ) -> Result<Vec<ReviewDraftRecord>> {
     bounded_newest_first(stored_for_pull_request(snapshot, pull_request_id)?)
 }
 
-pub(crate) fn list_by_state(
-    snapshot: &Snapshot,
-    state: OutboxState,
-) -> Result<Vec<ReviewDraftRecord>> {
+pub fn list_by_state(snapshot: &Snapshot, state: OutboxState) -> Result<Vec<ReviewDraftRecord>> {
     bounded_newest_first(
         all_stored(snapshot)?.into_iter().filter(|stored| stored.record.state == state).collect(),
     )

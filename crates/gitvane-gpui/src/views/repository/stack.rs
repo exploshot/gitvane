@@ -507,7 +507,7 @@ impl RepositoryView {
                     view.reload(cx);
                 }
                 Err(error) => {
-                    view.report_operation_error(failure, &error, cx);
+                    view.report_operation_error(copy::stack_failure(failure, &error), &error, cx);
                     if reloads_on_failure {
                         view.stack.clear_preview();
                         view.reload(cx);

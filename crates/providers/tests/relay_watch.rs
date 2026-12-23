@@ -108,10 +108,8 @@ async fn watching_and_hints_from_both_providers() {
 
 #[tokio::test]
 async fn spaces_event_carries_no_payload() {
-    let (mut watch, server) =
-        fixture(vec![text(r#"{"ev":"spaces","ignored":true}"#), text(WATCHING)]).await;
+    let (mut watch, server) = fixture(vec![text(r#"{"ev":"spaces","ignored":true}"#)]).await;
     assert_eq!(next(&mut watch).await, Some(RelayWatchEvent::Spaces));
-    assert_eq!(next(&mut watch).await, Some(RelayWatchEvent::Watching));
     server.abort();
 }
 

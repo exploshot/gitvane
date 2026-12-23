@@ -109,6 +109,15 @@ fn csharp_and_typescript_color_types_functions_strings_and_comments() {
 }
 
 #[test]
+fn a_makefile_conditional_directive_is_a_keyword() {
+    let found = kinds("ifeq ($(TARGET),release)\nendif", "make");
+    assert!(
+        found.iter().any(|(kind, text)| *kind == SyntaxKind::Keyword && text == "ifeq"),
+        "{found:?}"
+    );
+}
+
+#[test]
 fn value_identifiers_and_embedded_code_keep_their_own_colors() {
     let cases = [
         (

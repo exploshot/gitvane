@@ -247,11 +247,19 @@ impl TeamDocumentRuntime {
         Ok(())
     }
 
+    async fn has_no_counterpart(&self) -> Result<bool> {
+        Ok(self.store.list_provider_accounts().await?.is_empty()
+            && store::list_spaces(&self.store)?.is_empty())
+    }
+
     async fn exchange(
         &self,
         programme: Option<String>,
         shown: Option<String>,
     ) -> Result<PresenceTick> {
+        if self.has_no_counterpart().await? {
+            return Ok(PresenceTick::default());
+        }
         let (room, asked) = (Arc::clone(&self.room), shown.clone());
         let followed =
             run_blocking(TEAM_DOCUMENT_OPERATION, move || room.follow(asked.as_deref())).await?;
@@ -402,6 +410,9 @@ impl TeamDocumentRuntime {
         repository: PathBuf,
         dashboard: Arc<DashboardSession>,
     ) -> Result<SyncTick> {
+        if self.has_no_counterpart().await? {
+            return Ok(SyncTick::default());
+        }
         let session = self.session().await?;
         let document = programme_document(&programme);
         let (store, scope) = (Arc::clone(&self.store), dashboard.repository_scope());

@@ -4,9 +4,10 @@ use shared_types::multiplan::{
     MultiplanAnalysis, MultiplanDependency, MultiplanDependencyKind, MultiplanPr, MultiplanStanding,
 };
 
+use super::constellation::FRAME_HEADER_PX;
 use super::edge_router::route_edges;
 use super::multiplan::{build_steps, cell_rect, on_critical_edge, repository_label};
-use super::node_canvas::{Anchor, Point2, Rect, Scene, SceneEdge, SceneFrame};
+use super::node_canvas::{Anchor, FIT_MIN_SCALE, Point2, Rect, Scene, SceneEdge, SceneFrame};
 use crate::copy;
 use crate::theme;
 
@@ -110,17 +111,20 @@ impl MultiplanScene {
         }
         let mut placed: Vec<(usize, Rect)> = Vec::with_capacity(visible.len());
         let mut band_base = 0;
+        let header = (FRAME_HEADER_PX + theme::SPACE_8_PX) / FIT_MIN_SCALE
+            - theme::MULTIPLAN_HULL_PADDING_PX;
+        let mut band_offset = header;
         for columns in bands.values() {
             let rows = columns.values().map(Vec::len).fold(0, usize::max);
             for (column, slots) in columns {
-                placed.extend(
-                    slots
-                        .iter()
-                        .enumerate()
-                        .map(|(row, slot)| (*slot, cell_rect((*column, band_base + row)))),
-                );
+                placed.extend(slots.iter().enumerate().map(|(row, slot)| {
+                    let mut rect = cell_rect((*column, band_base + row));
+                    rect.y += band_offset;
+                    (*slot, rect)
+                }));
             }
             band_base += rows + theme::MULTIPLAN_BAND_GAP_ROWS;
+            band_offset += header;
         }
         placed.sort_by_key(|(slot, _)| *slot);
         let base_rects: Vec<Rect> = placed.into_iter().map(|(_, rect)| rect).collect();
@@ -175,8 +179,10 @@ impl MultiplanScene {
         }
         let span = rects.iter().copied().reduce(|left, right| left.union(&right));
         let lane = |hull: Rect| {
-            span.map_or(hull, |span| Rect::new(span.x, hull.y, span.width, hull.height))
-                .inflated(theme::MULTIPLAN_HULL_PADDING_PX)
+            let rect = span
+                .map_or(hull, |span| Rect::new(span.x, hull.y, span.width, hull.height))
+                .inflated(theme::MULTIPLAN_HULL_PADDING_PX);
+            Rect::new(rect.x, rect.y - header, rect.width, rect.height + header)
         };
         let frames =
             hulls.into_iter().map(|(title, hull)| SceneFrame { rect: lane(hull), title }).collect();

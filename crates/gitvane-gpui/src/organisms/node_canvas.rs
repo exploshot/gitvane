@@ -461,7 +461,24 @@ pub fn canvas_layers(
         .collect();
     let inset = if focus.lanes { theme::SPACE_12_PX } else { 0.0 };
     let lanes = frames.iter().filter(|_| focus.lanes).map(|(_, rect)| lane(rect));
-    let titles = frames.iter().map(|(title, rect)| frame_title(title, rect, inset));
+    let titles: Vec<(&str, Rect)> = frames
+        .iter()
+        .map(|(title, rect)| {
+            let rect = if focus.lanes {
+                let x = rect.x.max(0.0);
+                Rect::new(
+                    x,
+                    rect.y,
+                    (rect.right().min(viewport.size.0) - x).max(0.0),
+                    FRAME_HEADER_PX,
+                )
+            } else {
+                *rect
+            };
+            (*title, rect)
+        })
+        .filter(|(_, rect)| rect.width > 0.0)
+        .collect();
     let mut segments = Vec::new();
     let mut arrows = Vec::new();
     let mut arrow_obstacles = Vec::new();
@@ -474,7 +491,7 @@ pub fn canvas_layers(
         .chain(labels.iter().flat_map(|rules| rules.obstacles.iter().copied()))
         .collect();
     if focus.lanes {
-        obstacles.extend(frames.iter().map(|(title, rect)| Rect {
+        obstacles.extend(titles.iter().map(|(title, rect)| Rect {
             width: label_width(title) + inset,
             height: FRAME_HEADER_PX,
             ..*rect
@@ -536,7 +553,7 @@ pub fn canvas_layers(
         .overflow_hidden()
         .children(lanes)
         .child(edge_layer(segments.into(), arrows.into()))
-        .children(titles)
+        .children(titles.iter().map(|(title, rect)| frame_title(title, rect, inset)))
         .children(labels)
         .children(cards)
         .children(pinned)

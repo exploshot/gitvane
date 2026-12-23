@@ -438,14 +438,20 @@ fn legend(path_line: Option<&str>) -> Div {
     let (dash, gap) = theme::MULTIPLAN_RELATES_DASH_PX;
     let dashed = layout::row(px(gap))
         .children((0..theme::MULTIPLAN_LEGEND_DASHES).map(|_| stroke(dash, palette.text_faint)));
-    let entry =
-        |swatch: Div, label: SharedString| inline_row().child(swatch).child(meta_text(label));
+    let entry = |swatch: Div, label: SharedString| {
+        inline_row()
+            .min_w_0()
+            .child(swatch.flex_none())
+            .child(meta_text(label).min_w_0().whitespace_normal())
+    };
     surface(SurfaceVariant::Island)
         .absolute()
         .left(px(theme::SPACE_16_PX))
+        .right(px(theme::SPACE_16_PX))
         .bottom(px(theme::SPACE_16_PX))
         .p_2()
         .flex_row()
+        .flex_wrap()
         .gap_3()
         .child(entry(
             stroke(theme::MULTIPLAN_LEGEND_SWATCH_PX, palette.text_faint),
@@ -594,7 +600,7 @@ fn lens_tabs(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> impl I
         .shown_repositories()
         .into_iter()
         .map(|label| (MultiplanLens::Repository(label.name.clone()), label.name, label.path, None));
-    div().flex().flex_none().h_auto().gap_2().scroll_x(MULTIPLAN_LENS_ROW_ID).children(
+    div().id(MULTIPLAN_LENS_ROW_ID).flex().flex_wrap().flex_none().h_auto().gap_2().children(
         fixed.into_iter().chain(repositories).map(|(lens, label, path, tone)| {
             let count = tone.zip(Some(graph.members(&lens).len())).filter(|(_, held)| *held > 0);
             button(

@@ -56,13 +56,19 @@ final class HostModel {
     @ObservationIgnored private var hasStopped = false
     private var link: Reachability
     private var phoneHasNetwork = true
+    private var isSettling = false
+    @ObservationIgnored private let lossGrace: Duration
+    @ObservationIgnored private var grace: Task<Void, Never>?
+    @ObservationIgnored private var networkShape: NetworkShape?
 
+    static let lossGrace = Duration.seconds(10)
     private static let parallelReads = 4
 
     init(
         _ computer: Computer, connection: any CompanionConnection, owner: any OwnerCheck,
-        sequences: SequenceBook, files: SnapshotFiles
+        sequences: SequenceBook, files: SnapshotFiles, lossGrace: Duration = HostModel.lossGrace
     ) {
+        self.lossGrace = lossGrace
         self.computer = computer
         self.connection = connection
         self.owner = owner
@@ -74,9 +80,14 @@ final class HostModel {
 
     var reachability: Reachability {
         switch link {
-        case .connecting, .silent, .unreachable: phoneHasNetwork ? link : .phoneOffline
+        case .connecting, .silent, .unreachable: phoneHasNetwork ? lostLink : .phoneOffline
         default: link
         }
+    }
+
+    private var lostLink: Reachability {
+        if isSettling { return .connecting }
+        return link == .connecting && grace != nil ? .unreachable : link
     }
 
     var isConnected: Bool { link == .connected }
@@ -93,10 +104,11 @@ final class HostModel {
     func start() {
         let connection = connection
         network.pathUpdateHandler = { [weak self] path in
-            let connected = path.status == .satisfied
-            Task { @MainActor in self?.phoneHasNetwork = connected }
+            let shape = NetworkShape(path)
+            MainActor.assumeIsolated { self?.observe(shape) }
         }
         network.start(queue: .main)
+        startGrace()
         connection.start()
         Task { [weak self] in
             while let state = await connection.nextState() {
@@ -110,8 +122,39 @@ final class HostModel {
         }
     }
 
+    func observe(_ shape: NetworkShape) {
+        guard shape != networkShape else { return }
+        let changed = networkShape != nil
+        networkShape = shape
+        phoneHasNetwork = shape.isUsable
+        guard changed else { return }
+        if !isConnected, shape.isUsable, grace != nil { startGrace() }
+        connection.networkChanged()
+    }
+
+    func resume() {
+        if !isConnected { startGrace() }
+        connection.resume()
+    }
+
+    private func startGrace() {
+        grace?.cancel()
+        isSettling = true
+        grace = Task { [weak self, lossGrace] in
+            do { try await Task.sleep(for: lossGrace) } catch { return }
+            self?.isSettling = false
+        }
+    }
+
+    private func endGrace() {
+        grace?.cancel()
+        grace = nil
+        isSettling = false
+    }
+
     func stop() {
         hasStopped = true
+        endGrace()
         network.cancel()
         connection.close()
     }
@@ -120,10 +163,15 @@ final class HostModel {
         link = Reachability(state)
         switch state {
         case .connected:
+            endGrace()
             onAnswer(true)
             Task { await refresh() }
-        case .notPaired: onAnswer(false)
-        default: break
+        case .notPaired:
+            endGrace()
+            onAnswer(false)
+        case .busy, .hostFailed: endGrace()
+        case .connecting, .silent, .unreachable:
+            if grace == nil { startGrace() }
         }
     }
 

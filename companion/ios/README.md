@@ -17,9 +17,11 @@ xcodebuild -project GitVaneCompanion.xcodeproj -scheme CompanionPreviewHost \
 xcrun simctl launch <udid> de.gitvane.companion.previewhost -screen run -link silent
 ```
 
-`-screen`: `overview toolcall approval stale run repositories repository reviews review computers computer scan
+`-screen`: `overview toolcall approval stale run repositories repository reviews review diff computers computer scan
 confirm compare refused welcome unread lock`. `-link`: `connected connecting silent unreachable busy failed
 revoked`. `-world quiet` shows an empty overview.
+`-settled YES` skips the 10 s of "Connecting" after a loss; `-fileRefusal <code>` refuses the diff;
+`-diffWraps NO` scrolls long lines sideways.
 `-decide YES` approves the first flow; `-refusal <code>` makes the computer refuse it.
 
 All texts are in `Shared/Texts/Localizable.xcstrings`. A missing key fails the build.

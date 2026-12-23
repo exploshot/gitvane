@@ -100,6 +100,8 @@ struct RootView: View {
             if let host = app.host { RepositoryView(host: host, repository: repository) }
         case .review(let review):
             if let host = app.host { ReviewView(host: host, reference: review) }
+        case .file(let file):
+            if let host = app.host { FileDiffView(host: host, reference: file) }
         }
     }
 

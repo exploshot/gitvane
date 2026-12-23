@@ -59,12 +59,16 @@ enum PreviewHost {
         let state = states[link] ?? .connected
         let isQuiet = settings.string(forKey: "world") == "quiet"
         let answers = settings.string(forKey: "refusal").map { [FixtureConnection.Answer.refused($0)] }
+        let fileRefusal = settings.string(forKey: "fileRefusal")
         let open: OpenConnection = { _, _ in
-            FixtureConnection(state: state, world: isQuiet ? .quiet : .busy, answers: answers ?? [])
+            FixtureConnection(
+                state: state, world: isQuiet ? .quiet : .busy, answers: answers ?? [],
+                fileRefusal: fileRefusal)
         }
         let app = AppModel(
             secrets: secrets, files: files,
-            owner: FixtureOwner(answer: screen == "lock" ? .declined : .confirmed), open: open)
+            owner: FixtureOwner(answer: screen == "lock" ? .declined : .confirmed), open: open,
+            lossGrace: settings.bool(forKey: "settled") ? .zero : HostModel.lossGrace)
         show(screen, in: app)
         if settings.bool(forKey: "decide") { decide(in: app) }
         return app
@@ -105,6 +109,13 @@ enum PreviewHost {
         case "review":
             app.tab = .reviews
             app.paths[.reviews] = [.review(ReviewReference(repository: "a", number: 412))]
+        case "diff":
+            app.tab = .reviews
+            let review = ReviewReference(repository: "a", number: 412)
+            let paths = FixtureWorld.filePaths
+            let file = ReviewFileReference(
+                review: review, head: "8c41f0be2277", paths: paths, path: paths[0])
+            app.paths[.reviews] = [.review(review), .file(file)]
         case "approval": app.paths[.overview] = [.approval(world.approvals[1])]
         case "stale":
             var older = world.approvals[0]

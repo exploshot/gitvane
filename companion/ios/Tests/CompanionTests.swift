@@ -76,6 +76,15 @@ struct CompanionTests {
         #expect(try SequenceBook(Keychain()).take() > kept)
     }
 
+    @Test func aQuietReloadOfAReviewReportsNothing() async throws {
+        let host = try await host(FixtureConnection())
+        let unknown = ReviewReference(repository: "a", number: 999)
+        await host.refreshSummary(unknown, reports: false)
+        #expect(host.notice == nil)
+        await host.refreshSummary(unknown)
+        #expect(host.notice?.isProblem == true)
+    }
+
     @Test func aRefusedActionIsNeverSentAgainByItself() async throws {
         let connection = FixtureConnection(answers: [
             .refused("companion_action_limit"), .refused("companion_state_changed"), .unanswered,

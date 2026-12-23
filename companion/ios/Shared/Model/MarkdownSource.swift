@@ -24,6 +24,8 @@ enum MarkdownMark {
     private static let linkBase: UInt32 = 0xe100
     private static let linkEnd: UInt32 = 0xf900
 
+    static let reserved: Range<UInt32> = 0xe000..<linkEnd
+
     static func heading(_ level: Int) -> Character? {
         Unicode.Scalar(headingBase + UInt32(level)).map(Character.init)
     }

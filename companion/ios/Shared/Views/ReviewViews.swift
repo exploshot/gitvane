@@ -121,7 +121,7 @@ struct ReviewView: View {
         var pause = Self.firstPause
         while host.isConnected, latest?.filesLoading == true {
             do { try await Task.sleep(for: pause) } catch { return }
-            await load()
+            await load(reports: false)
             pause = min(pause * 2, Self.longestPause)
         }
     }
@@ -130,8 +130,8 @@ struct ReviewView: View {
 
     private var isCurrent: Bool { shown?.head == latest?.head }
 
-    private func load() async {
-        await host.refreshSummary(reference)
+    private func load(reports: Bool = true) async {
+        await host.refreshSummary(reference, reports: reports)
         if shown == nil || isCurrent { shown = latest }
         hasRead = true
     }
@@ -272,7 +272,7 @@ private struct ReviewDecisionView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if draft.approve, draft.shownFiles < draft.fileCount {
+                if isShortened {
                     Section {
                         Label { Text(.filesShortened(draft.shownFiles, draft.fileCount)) } icon: {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warning)
@@ -320,10 +320,14 @@ private struct ReviewDecisionView: View {
                 .padding(Spacing.page)
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(isShortened ? [.large] : [.medium, .large])
         .interactiveDismissDisabled(host.isActing)
         .modifier(LockCover(asksOwner: host.isAskingOwner))
         .onAppear { isTyping = !draft.approve }
+    }
+
+    private var isShortened: Bool {
+        draft.approve && draft.shownFiles < draft.fileCount
     }
 
     private var isReady: Bool {
@@ -336,12 +340,13 @@ private struct ReviewDecisionView: View {
             approve: draft.approve, body: ActionText.trimmed(text))
         problem = nil
         isTyping = false
+        let earlier = host.notice
         Task {
             let reason: LocalizedStringResource =
                 draft.approve ? .ownerApproveReview : .ownerRequestChanges
             if await host.perform(.submitReviewDecision(decision), reason: reason) {
                 dismiss()
-            } else if let notice = host.notice, notice.isProblem {
+            } else if let notice = host.notice, notice != earlier, notice.isProblem {
                 problem = notice.text
                 host.notice = nil
             }

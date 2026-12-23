@@ -165,7 +165,8 @@ struct MarkdownTests {
         "[x](javascript:alert(1))", "[x](JavaScript:alert(1))", "[x](file:///etc/hosts)", "[x](data:text/html,a)",
         "[x](gitvane://pair?v=1)", "[x](mailto:a@example.org)", "[x](tel:123)", "[x](/relative)", "[x](#anchor)",
         "[x](&#106;avascript:alert(1))", "![x](file:///a.png)", "<img src=\"javascript:alert(1)\" alt=\"x\">",
-        "<a@example.org>",
+        "<a@example.org>", "[x](https://bank.example@evil.example/)", "[x](https://a:b@example.org)",
+        "<a href=\"https://@example.org\">x</a>",
     ])
     func otherSchemesAreRefused(source: String) {
         #expect(links(source).isEmpty)
@@ -181,6 +182,24 @@ struct MarkdownTests {
 
     @Test func invisibleCharactersNeverComeThrough() {
         #expect(text(MarkdownDocument.blocks("a\u{202e}b &#x202E;c\u{e000}d")) == "ab cd")
+    }
+
+    @Test(arguments: [
+        String(repeating: "- ", count: 13) + "deep",
+        (0..<13).map { String(repeating: "  ", count: $0) + "- level" }.joined(separator: "\n") + " deep",
+        String(repeating: "> ", count: 24) + "deep",
+        String(repeating: "<details><summary>s</summary>\n\n", count: 25) + "deep",
+        String(repeating: "<details><summary>s</summary>\n\n", count: 20) + "> > > > > deep",
+    ])
+    func deeplyNestedTextStaysAsPlainText(source: String) throws {
+        #expect(try text([only(source)]) == source)
+    }
+
+    @Test(arguments: [
+        "a &#xE010; b", "a &#57362; b", "&#xE011;a b", "a &#xE021;b", "<img alt='a &#xE012; b' src='https://example.org/p.png'>",
+    ])
+    func aWrittenMarkHidesNoText(source: String) throws {
+        #expect(try text([only(source)]) == source)
     }
 
     @Test(arguments: [

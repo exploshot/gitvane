@@ -207,7 +207,7 @@ private struct MarkdownDetails: View {
             .accessibilityValue(Text(isOpen ? .markdownExpanded : .markdownCollapsed))
             if isOpen {
                 MarkdownBlocks(blocks: blocks, level: level)
-                    .padding(.leading, Spacing.page)
+                    .padding(.leading, Spacing.medium)
             }
         }
     }

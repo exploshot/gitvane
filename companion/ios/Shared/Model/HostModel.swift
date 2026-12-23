@@ -278,16 +278,16 @@ final class HostModel {
         }
     }
 
-    func refreshSummary(_ review: ReviewReference) async {
+    func refreshSummary(_ review: ReviewReference, reports: Bool = true) async {
         guard isConnected else { return }
-        await reading {
+        await reading(reports: reports) {
             summaries[review] = try await connection.reviewSummary(
                 repository: review.repository, number: review.number)
         }
     }
 
-    private func reading(_ read: () async throws -> Void) async {
-        do { try await read() } catch { report(error) }
+    private func reading(reports: Bool = true, _ read: () async throws -> Void) async {
+        do { try await read() } catch { if reports { report(error) } }
     }
 
     private func readEach<Value: Sendable>(

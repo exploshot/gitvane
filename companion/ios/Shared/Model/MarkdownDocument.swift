@@ -31,7 +31,7 @@ enum MarkdownDocument {
 
     static func blocks(_ source: String) -> [MarkdownBlock] {
         let text = bounded(source)
-        guard !isTooDeep(text) else { return plain(text) }
+        guard !isTooDeep(text), !forgesMark(text) else { return plain(text) }
         let (marked, links) = MarkdownSource.markingHTML(text)
         do {
             let parsed = try AttributedString(
@@ -48,7 +48,8 @@ enum MarkdownDocument {
 
     static func link(_ url: URL?) -> URL? {
         guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-            url.host()?.isEmpty == false, url.absoluteString.utf8.count <= linkLimit
+            url.host()?.isEmpty == false,
+            url.user() == nil, url.password() == nil, url.absoluteString.utf8.count <= linkLimit
         else { return nil }
         return url
     }
@@ -76,6 +77,13 @@ enum MarkdownDocument {
         text.split(separator: "\n").contains { line in
             line.prefix { " \t>-*+.)0123456789".contains($0) }.count { ">-*+.)".contains($0) } > depthLimit
                 && !line.allSatisfy { " \t-*_".contains($0) }
+        }
+    }
+
+    private static func forgesMark(_ text: String) -> Bool {
+        text.matches(of: /&#(?:[xX]([0-9a-fA-F]{1,6})|([0-9]{1,7}));/).contains { match in
+            let value = match.output.1.flatMap { UInt32($0, radix: 16) } ?? match.output.2.flatMap { UInt32($0) }
+            return value.map { MarkdownMark.reserved.contains($0) } == true
         }
     }
 
@@ -125,7 +133,11 @@ private struct MarkdownTree {
         for run in parsed.runs {
             var node = root
             let path = run.presentationIntent?.components.reversed() ?? []
-            for component in path.prefix(MarkdownDocument.depthLimit) {
+            if path.count > MarkdownDocument.depthLimit {
+                isTooLarge = true
+                return []
+            }
+            for component in path {
                 if let last = node.children.last, last.identity == component.identity {
                     node = last
                 } else {
@@ -144,17 +156,21 @@ private struct MarkdownTree {
             let text = isBreak ? "\n" : String(parsed[run.range].characters)
             node.runs.append((text, inline, run.link ?? run.imageURL))
         }
-        return folded(root.children, isTop: true)
+        return folded(root.children, isTop: true, depth: 0)
     }
 
-    private mutating func folded(_ nodes: [Node], isTop: Bool) -> [MarkdownBlock] {
+    private mutating func folded(_ nodes: [Node], isTop: Bool, depth: Int) -> [MarkdownBlock] {
         var folds = [Fold()]
         for node in nodes {
-            for piece in pieces(node, isTop: isTop) {
+            for piece in pieces(node, isTop: isTop, depth: depth + folds.count - 1) {
                 switch piece {
                 case .block(let block): folds[folds.count - 1].blocks.append(block)
                 case .open(let isExpanded):
-                    if folds.count < MarkdownDocument.depthLimit { folds.append(Fold(isExpanded: isExpanded)) }
+                    if depth + folds.count < MarkdownDocument.depthLimit {
+                        folds.append(Fold(isExpanded: isExpanded))
+                    } else {
+                        isTooLarge = true
+                    }
                 case .close:
                     if folds.count > 1 {
                         let done = folds.removeLast()
@@ -176,7 +192,9 @@ private struct MarkdownTree {
         return folds[0].blocks
     }
 
-    private mutating func pieces(_ node: Node, isTop: Bool) -> [Piece] {
+    private mutating func pieces(_ node: Node, isTop: Bool, depth: Int) -> [Piece] {
+        if depth >= MarkdownDocument.depthLimit { isTooLarge = true }
+        if isTooLarge { return [] }
         switch node.kind {
         case .paragraph:
             return paragraph(node)
@@ -193,16 +211,16 @@ private struct MarkdownTree {
             var items: [MarkdownItem] = []
             for child in node.children {
                 guard case .listItem(let ordinal) = child.kind else { continue }
-                items.append(item(child, ordinal: isOrdered ? ordinal : nil))
+                items.append(item(child, ordinal: isOrdered ? ordinal : nil, depth: depth + 2))
             }
             return [.block(.list(items))]
         case .blockQuote:
-            return [.block(quote(folded(node.children, isTop: false), isTop: isTop))]
+            return [.block(quote(folded(node.children, isTop: false, depth: depth + 1), isTop: isTop))]
         case .table(let columns):
             return [.block(table(node, columns.map(\.alignment)))]
         default:
             return node.children.isEmpty
-                ? paragraph(node) : folded(node.children, isTop: false).map(Piece.block)
+                ? paragraph(node) : folded(node.children, isTop: false, depth: depth + 1).map(Piece.block)
         }
     }
 
@@ -304,8 +322,8 @@ private struct MarkdownTree {
         return result
     }
 
-    private mutating func item(_ node: Node, ordinal: Int?) -> MarkdownItem {
-        var blocks = folded(node.children, isTop: false)
+    private mutating func item(_ node: Node, ordinal: Int?, depth: Int) -> MarkdownItem {
+        var blocks = folded(node.children, isTop: false, depth: depth)
         var isDone: Bool?
         if case .paragraph(var text) = blocks.first,
             let task = String(text.characters.prefix(4)).wholeMatch(of: /\[([ xX])\]\s/) {

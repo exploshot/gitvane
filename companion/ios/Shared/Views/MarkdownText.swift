@@ -29,7 +29,7 @@ struct MarkdownText: View {
             Button { openURL(url) } label: { Text(.markdownOpen) }
             Button(role: .cancel) {} label: { Text(.cancel) }
         } message: { url in
-            Text(verbatim: url.absoluteString)
+            Text(verbatim: [url.host(), url.absoluteString].compactMap { $0 }.joined(separator: "\n\n"))
         }
         .task(id: source) {
             let text = source

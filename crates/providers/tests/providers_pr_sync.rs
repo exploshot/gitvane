@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use providers::contract::{
-    auth::AuthScheme,
+    auth::{ApiToken, AuthScheme, BoundCredential},
     identity::{
         AccountScope, ProviderKind, RemoteRepositoryId, RepositoryIdentity, RepositoryLocator,
     },
@@ -19,7 +19,7 @@ use providers::github::GithubAdapter;
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize};
 use providers::transport::{HttpResponse, HttpTransport, TransportResult};
 use reqwest::{
-    Method, Request, StatusCode,
+    Method, StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};

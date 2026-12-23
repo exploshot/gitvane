@@ -324,7 +324,11 @@ fn state_body(
     .child(agent_questions_toggle(panel, on_toggle_agent_questions))
 }
 
-pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_>) -> AnyElement {
+pub fn multiplan_detail(
+    tab: &MultiplanTab,
+    handlers: MultiplanDetailHandlers<'_>,
+    color: impl Fn(&str, &str) -> usize,
+) -> AnyElement {
     let Some(((approval, panel), [previous, next])) = tab
         .approval()
         .filter(|approval| approval.summary.is_some())
@@ -363,9 +367,13 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
     let body = div()
         .debug_selector(|| MULTIPLAN_PANEL_SELECTOR.to_owned())
         .children(panel.branch.clone().map(|branch| {
-            inline_row()
-                .child(meta_text(copy::MULTIPLAN_WANTS_MERGE))
-                .child(identified_branch_chip(MULTIPLAN_PANEL_BRANCH_SELECTOR.to_owned(), branch))
+            let index = match panel.repository_path.as_deref() {
+                Some(path) => color(path, &branch),
+                None => theme::branch_color_index(&branch, None),
+            };
+            inline_row().child(meta_text(copy::MULTIPLAN_WANTS_MERGE)).child(
+                identified_branch_chip(MULTIPLAN_PANEL_BRANCH_SELECTOR.to_owned(), (branch, index)),
+            )
         }))
         .children(panel.repository.as_ref().map(|notice| {
             inline_row().child(badge(notice.pill.label.clone(), notice.pill.tone)).child(

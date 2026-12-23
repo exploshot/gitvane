@@ -459,8 +459,12 @@ fn gitvane_status_text(status: &GitVaneAccountStatus) -> String {
 
 fn announce_enrollment(enrollment: &GitVaneEnrollment) -> Result<(), Failure> {
     let mut stderr = std::io::stderr();
-    let prompt =
-        format!("Open {} and enter code {}\n", enrollment.verification_url, enrollment.user_code);
+    let prompt = format!(
+        "Open {} and enter code {}\n{}\n",
+        enrollment.verification_url,
+        enrollment.user_code,
+        gitvane_core::gitvane_account::INVITE_ONLY
+    );
     stderr
         .write_all(prompt.as_bytes())
         .map_err(|error| Error::Ipc { detail: format!("{GITVANE_STDERR_OPERATION}: {error}") })?;

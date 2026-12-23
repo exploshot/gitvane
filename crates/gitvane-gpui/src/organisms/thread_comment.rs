@@ -13,7 +13,8 @@ use crate::model::{
     CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, ReviewThread,
     ReviewThreadComment, ReviewThreadState, ThreadDisplay, ThreadSlot, initials,
 };
-use crate::molecules::{ThreadAction, ThreadIntent, comment_body, icon_label};
+use crate::molecules::icon_label;
+use crate::organisms::{ThreadAction, ThreadIntent, comment_body};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::h_flex;
 use shared_types::provider::ProviderReaction;

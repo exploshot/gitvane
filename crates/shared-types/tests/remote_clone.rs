@@ -408,7 +408,7 @@ fn progress_order_refuses_foreign_sessions_gaps_regressions_and_capacity() -> Te
             detail: Some(ProtocolText::try_from("the host did not answer".to_owned())?),
         }),
     )?;
-    // see NGG-285 (B1): the terminal frame frees the live slot; only the
+    // The terminal frame frees the live slot; only the
     // bounded retired ring keeps job-one's id, not the active job map.
     order.accept(&finished, &session()?, &incarnation()?)?;
     let after_terminal =
@@ -422,7 +422,7 @@ fn progress_order_refuses_foreign_sessions_gaps_regressions_and_capacity() -> Te
         RemoteCloneRefusal::TerminalAlreadyDelivered
     );
 
-    // see NGG-285 (B3): job-one is terminal, so it must not occupy a
+    // job-one is terminal, so it must not occupy a
     // capacity slot; job-three fills the slot job-one vacated.
     let second = progress_frame("clone-fixture-job-two", 1, progress(CloneStage::Starting, 0))?;
     order.accept(&second, &session()?, &incarnation()?)?;

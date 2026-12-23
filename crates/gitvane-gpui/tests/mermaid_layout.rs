@@ -1,6 +1,6 @@
 use gitvane_gpui::model::{
-    DiagramLayout, Flowchart, MermaidError, PlacedNode, SequenceDiagram, Vertex, label_size,
-    parse_state_diagram,
+    DiagramLayout, DiagramShape, Flowchart, MermaidError, PlacedNode, SequenceDiagram, Vertex,
+    label_size, parse_state_diagram,
 };
 use gitvane_gpui::theme;
 
@@ -82,11 +82,11 @@ fn frame_holds(frame: &PlacedNode, node: &PlacedNode) -> bool {
 }
 
 #[test]
-fn git67_subgraphs_frame_exactly_their_members() {
-    let source = include_str!("git67_diagram.mmd");
+fn subgraphs_frame_exactly_their_members() {
+    let source = include_str!("subgraph_diagram.mmd");
     for direction in ["LR", "RL", "TD", "BT"] {
         let source = source.replacen("LR", direction, 1);
-        let layout = Flowchart::parse(&source).expect("GIT-67 source").layout();
+        let layout = Flowchart::parse(&source).expect("the source").layout();
         assert_nodes_are_sound(&layout.nodes, layout.size);
         let titles: Vec<&str> = layout.groups.iter().map(|group| group.label.as_str()).collect();
         assert_eq!(titles, ["envoy-gateway-system", "app namespace"]);
@@ -282,4 +282,212 @@ fn labelled_state_becomes_the_composite_it_names() {
     let layout = parse_state_diagram(source).expect("composite").layout();
     assert_eq!(layout.nodes.len(), 3);
     assert_eq!(layout.groups[0].label, "Long name");
+}
+
+#[test]
+fn back_edges_never_share_an_overlapping_collinear_segment() {
+    const EPS: f32 = 0.01;
+    for source in [
+        "A --> B --> C\n C --> A\n C --> B",
+        "A --> B --> C\n B --> A\n C --> A",
+        "A --> B --> C\n C -->|a return label that needs room| A\n C --> B",
+        "A --> B\n A --> C[Wider node in the same rank]\n B --> C\n C --> A",
+    ] {
+        for direction in ["LR", "TB", "RL", "BT"] {
+            let layout = Flowchart::parse(&format!("graph {direction}\n{source}"))
+                .expect("back edges")
+                .layout();
+            let routes: Vec<_> = layout.edges.split_inclusive(|edge| edge.arrow).collect();
+            assert_eq!(routes.len(), 4);
+            let horizontal = matches!(direction, "LR" | "RL");
+            let axes = |(x, y): Vertex| if horizontal { (x, y) } else { (y, x) };
+            let mut legs = Vec::new();
+            for (index, route) in routes.iter().enumerate() {
+                assert!(!route.is_empty());
+                for edge in *route {
+                    let (a, b) = (axes(edge.tail), axes(edge.tip));
+                    if (a.0 - b.0).abs() < EPS && (a.1 - b.1).abs() > EPS {
+                        legs.push((index, a.0, a.1.min(b.1), a.1.max(b.1)));
+                    }
+                    for point in [edge.tail, edge.tip] {
+                        let inset = theme::DIAGRAM_MARGIN_PX + theme::CANVAS_EDGE_WIDTH_PX / 2.0;
+                        assert!(point.0 >= inset - EPS && point.1 >= inset - EPS);
+                        assert!(point.0 <= layout.size.0 - inset + EPS);
+                        assert!(point.1 <= layout.size.1 - inset + EPS);
+                    }
+                    if let Some(label) = &edge.label {
+                        let (w, h) = label_size(label);
+                        let margin = theme::DIAGRAM_MARGIN_PX - EPS;
+                        assert!(inside(
+                            (
+                                edge.label_center.0 - w / 2.0 - margin,
+                                edge.label_center.1 - h / 2.0 - margin,
+                                w + margin * 2.0,
+                                h + margin * 2.0
+                            ),
+                            layout.size
+                        ));
+                    }
+                }
+            }
+            assert!(legs.len() >= layout.nodes.len());
+            for (index, a) in legs.iter().enumerate() {
+                for b in &legs[index + 1..] {
+                    if a.0 != b.0 && a.3.min(b.3) - a.2.max(b.2) > EPS {
+                        assert!(
+                            (a.1 - b.1).abs() >= theme::DIAGRAM_EDGE_LANE_PX - EPS,
+                            "{direction}: {a:?} too close to {b:?}"
+                        );
+                    }
+                }
+            }
+            assert_nodes_are_sound(&layout.nodes, layout.size);
+            for node in layout.nodes.iter().chain(&layout.groups) {
+                let (x, y, w, h) = node_rect(node);
+                let margin = theme::DIAGRAM_MARGIN_PX - EPS;
+                assert!(inside(
+                    (x - margin, y - margin, w + margin * 2.0, h + margin * 2.0),
+                    layout.size
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn many_edges_on_one_node_keep_a_minimum_port_distance() {
+    const FANOUT: usize = 20;
+    let mut source = String::from("graph LR\n");
+    for index in 0..FANOUT {
+        source.push_str(&format!(" Hub --> N{index}\n"));
+    }
+    let layout = Flowchart::parse(&source).expect("fan-out source").layout();
+    assert_eq!(layout.nodes.len(), FANOUT + 1);
+    let hub = layout.nodes.iter().find(|node| node.label == "Hub").expect("hub node");
+    let (left, top, width, height) = node_rect(hub);
+    let right = left + width;
+    let mut ports: Vec<f32> = layout
+        .edges
+        .iter()
+        .flat_map(|edge| [edge.tail, edge.tip])
+        .filter(|point| {
+            (point.0 - right).abs() < f32::EPSILON && point.1 >= top && point.1 <= top + height
+        })
+        .map(|point| point.1)
+        .collect();
+    ports.sort_by(f32::total_cmp);
+    ports.dedup_by(|a, b| (*a - *b).abs() < f32::EPSILON);
+    assert_eq!(ports.len(), FANOUT);
+    for pair in ports.windows(2) {
+        assert!(
+            pair[1] - pair[0] >= theme::DIAGRAM_MIN_PORT_GAP_PX - NODE_SHRINK_PX,
+            "ports at {} and {} are too close",
+            pair[0],
+            pair[1]
+        );
+    }
+}
+
+#[test]
+fn no_two_edges_share_the_same_end_point_on_a_node() {
+    let source = "flowchart LR
+  A[Browser] --> B[Gateway] -->|first request| C[Worker manager]
+  C -->|check package| D[Check] -->|start process| E[Worker with runtime]
+  E -->|ready: version and features| C
+  C <-->|long messages in several parts, up to 4 MiB| E
+  E -.->|nothing to do for a while| F[Stopped]
+  C -->|wake up| E
+  F --> E";
+    for source in [
+        source,
+        "flowchart LR\n A{Decision} --> B((Circle))\n A --> C(Rounded)\n B --> C\n C --> A",
+        "flowchart LR\n A{Decision} --> B((Circle))\n A --> C(Rounded)\n A --> D\n B --> C\n B --> D\n B --> A",
+    ] {
+        for direction in ["LR", "TB", "RL", "BT"] {
+            let layout = Flowchart::parse(&source.replacen("LR", direction, 1))
+                .expect("neutral diagram")
+                .layout();
+            let routes: Vec<_> = layout.edges.split_inclusive(|edge| edge.arrow).collect();
+            assert!(!layout.nodes.is_empty());
+            assert!(routes.len() >= layout.nodes.len());
+            let mut ports = std::collections::BTreeSet::new();
+            for route in routes {
+                let start = route.first().expect("route start").tail;
+                let end = route.last().expect("route end").tip;
+                for at in [start, end] {
+                    let node = layout
+                        .nodes
+                        .iter()
+                        .find(|node| {
+                            let (dx, dy) =
+                                ((at.0 - node.center.0).abs(), (at.1 - node.center.1).abs());
+                            let (hw, hh) = (node.size.0 / 2.0, node.size.1 / 2.0);
+                            let distance = if node.shape == DiagramShape::Decision {
+                                (dx / hw + dy / hh - 1.0).abs()
+                            } else {
+                                let radius = match node.shape {
+                                    DiagramShape::Circle | DiagramShape::Rounded => hw.min(hh),
+                                    _ => theme::RADIUS_MD_PX.min(hw).min(hh),
+                                };
+                                ((dx - hw + radius).max(0.0).hypot((dy - hh + radius).max(0.0))
+                                    - radius)
+                                    .abs()
+                            };
+                            distance < 0.01
+                        })
+                        .expect("port on a shape outline");
+                    assert!(
+                        ports.insert((at.0.to_bits(), at.1.to_bits())),
+                        "{}: {at:?}",
+                        node.label
+                    );
+                    if at == start && node.shape == DiagramShape::Decision {
+                        assert!(
+                            (at.0 - node.center.0).abs() < 0.01
+                                || (at.1 - node.center.1).abs() < 0.01,
+                            "small diamond fan-out uses tips"
+                        );
+                    }
+                }
+            }
+            assert_eq!(ports.len(), layout.edges.iter().filter(|edge| edge.arrow).count() * 2);
+        }
+    }
+}
+
+#[test]
+fn long_loop_labels_clear_nodes_and_back_labels_keep_the_first_gap() {
+    let mut checked = 0;
+    for direction in ["TB", "BT", "LR", "RL"] {
+        let source = format!("graph {direction}\n A -->|a long self loop label that needs room| A");
+        let layout = Flowchart::parse(&source).expect("self loop").layout();
+        assert_eq!(layout.nodes.len(), 1);
+        let labels: Vec<_> = layout.edges.iter().filter(|edge| edge.label.is_some()).collect();
+        assert_eq!(labels.len(), 1);
+        let edge = labels[0];
+        let text = edge.label.as_deref().expect("loop label");
+        let (w, h) = label_size(text);
+        assert!(
+            !overlaps(
+                label_rect((edge.label_center.0 - w / 2.0, edge.label_center.1 - h / 2.0), text),
+                node_rect(&layout.nodes[0])
+            ),
+            "{direction}"
+        );
+        let first_gap = |label: &str| {
+            let source = format!("graph {direction}\n A --> B --> C\n C -->{label} A");
+            let layout = Flowchart::parse(&source).expect("back edge").layout();
+            assert_eq!(layout.nodes.len(), 3);
+            let arrows: Vec<_> = layout.edges.iter().filter(|edge| edge.arrow).collect();
+            assert_eq!(arrows.len(), 3);
+            let back = arrows[2];
+            (back.tip.0 - back.tail.0).hypot(back.tip.1 - back.tail.1)
+        };
+        assert!(
+            (first_gap("|a return label that needs room|") - first_gap("")).abs() < 0.01,
+            "{direction}"
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 4);
 }

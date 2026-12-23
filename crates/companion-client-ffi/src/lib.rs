@@ -6,18 +6,26 @@ use companion_client::RunEvent as CoreRunEvent;
 use companion_client::{CompanionClient as CoreClient, ConnectionState as CoreConnectionState};
 use companion_client::{PairedComputer as CorePairedComputer, PairedHost};
 use shared_errors::{CompanionRejection, Error as CoreError, TransportCause};
+use shared_types::check_outcome::CheckOutcome as CoreCheckOutcome;
 use shared_types::companion::{
     CompanionAction as CoreAction, CompanionActionRecord as CoreActionRecord,
-    CompanionApproval as CoreApproval, CompanionCapability as CoreCapability,
-    CompanionDeviceInfo as CoreDeviceInfo, CompanionOutcome as CoreOutcome,
+    CompanionAnchor as CoreAnchor, CompanionApproval as CoreApproval,
+    CompanionCapability as CoreCapability, CompanionChange as CoreChange,
+    CompanionDeviceInfo as CoreDeviceInfo, CompanionDiffContent as CoreDiffContent,
+    CompanionDiffLine as CoreDiffLine, CompanionDiffLineKind as CoreDiffLineKind,
+    CompanionFileComment as CoreFileComment, CompanionFileDiff as CoreFileDiff,
+    CompanionMergeBlocker as CoreMergeBlocker, CompanionOutcome as CoreOutcome,
+    CompanionPullRequest as CorePullRequest, CompanionPullRequestWrite as CorePullRequestWrite,
     CompanionRepository as CoreRepository, CompanionReview as CoreReview,
-    CompanionReviewComment as CoreReviewComment,
-    CompanionReviewDecision as CoreReviewDecisionInput, CompanionReviewFile as CoreReviewFile,
-    CompanionReviewSummary as CoreReviewSummary, CompanionRun as CoreRun,
-    CompanionRunStep as CoreRunStep, CompanionStatus as CoreStatus,
-    CompanionToolCall as CoreToolCall, CompanionWorktree as CoreWorktree,
+    CompanionReviewComment as CoreReviewComment, CompanionReviewFile as CoreReviewFile,
+    CompanionReviewSummary as CoreReviewSummary, CompanionReviewWrite as CoreReviewWrite,
+    CompanionRun as CoreRun, CompanionRunStep as CoreRunStep, CompanionStatus as CoreStatus,
+    CompanionToolCall as CoreToolCall, CompanionVerdict as CoreVerdict,
+    CompanionWorktree as CoreWorktree, CompanionWrite as CoreWrite,
+    CompanionWriting as CoreWriting,
 };
 use shared_types::flow::FlowExecutionState as CoreFlowExecutionState;
+use shared_types::provider::ProviderMergeMethod as CoreMergeMethod;
 use shared_types::{
     AgentRunId, DiffFileStatus as CoreFileChange, PrQueryState as CoreReviewState,
     PrReviewDecision as CoreReviewDecision, RunKind as CoreRunKind, RunState as CoreRunState,
@@ -139,6 +147,9 @@ pub enum CompanionCapability {
     SubmitReviews,
     ReadToolOutput,
     DecideToolCalls,
+    WriteReviews,
+    ManagePullRequests,
+    MergePullRequests,
 }
 
 impl From<CoreCapability> for CompanionCapability {
@@ -150,6 +161,9 @@ impl From<CoreCapability> for CompanionCapability {
             CoreCapability::SubmitReviews => Self::SubmitReviews,
             CoreCapability::ReadToolOutput => Self::ReadToolOutput,
             CoreCapability::DecideToolCalls => Self::DecideToolCalls,
+            CoreCapability::WriteReviews => Self::WriteReviews,
+            CoreCapability::ManagePullRequests => Self::ManagePullRequests,
+            CoreCapability::MergePullRequests => Self::MergePullRequests,
         }
     }
 }
@@ -603,6 +617,7 @@ impl From<CoreFileChange> for FileChange {
 
 #[derive(uniffi::Record)]
 pub struct CompanionReviewFile {
+    pub key: String,
     pub path: String,
     pub kind: FileChange,
     pub additions: Option<u64>,
@@ -612,6 +627,7 @@ pub struct CompanionReviewFile {
 impl From<CoreReviewFile> for CompanionReviewFile {
     fn from(file: CoreReviewFile) -> Self {
         Self {
+            key: file.key,
             path: file.path,
             kind: file.kind.into(),
             additions: file.additions,
@@ -629,6 +645,11 @@ pub struct CompanionReviewComment {
     pub thread: Option<String>,
     pub resolved: Option<bool>,
     pub created_at: String,
+    pub id: Option<String>,
+    pub can_reply: bool,
+    pub can_resolve: bool,
+    pub can_edit: bool,
+    pub can_delete: bool,
 }
 
 impl From<CoreReviewComment> for CompanionReviewComment {
@@ -641,6 +662,11 @@ impl From<CoreReviewComment> for CompanionReviewComment {
             thread: comment.thread,
             resolved: comment.resolved,
             created_at: comment.created_at,
+            id: comment.id,
+            can_reply: comment.can_reply,
+            can_resolve: comment.can_resolve,
+            can_edit: comment.can_edit,
+            can_delete: comment.can_delete,
         }
     }
 }
@@ -653,6 +679,9 @@ pub struct CompanionReviewSummary {
     pub files: Vec<CompanionReviewFile>,
     pub comment_count: u64,
     pub comments: Vec<CompanionReviewComment>,
+    pub description: Option<String>,
+    pub files_loading: bool,
+    pub writing: Option<CompanionWriting>,
 }
 
 impl From<CoreReviewSummary> for CompanionReviewSummary {
@@ -664,27 +693,405 @@ impl From<CoreReviewSummary> for CompanionReviewSummary {
             files: summary.files.into_iter().map(CompanionReviewFile::from).collect(),
             comment_count: summary.comment_count as u64,
             comments: summary.comments.into_iter().map(CompanionReviewComment::from).collect(),
+            description: summary.description,
+            files_loading: summary.files_loading,
+            writing: summary.writing.map(CompanionWriting::from),
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum DiffContent {
+    Text,
+    Binary,
+    Unchanged,
+    Omitted,
+}
+
+impl From<CoreDiffContent> for DiffContent {
+    fn from(content: CoreDiffContent) -> Self {
+        match content {
+            CoreDiffContent::Text => Self::Text,
+            CoreDiffContent::Binary => Self::Binary,
+            CoreDiffContent::Unchanged => Self::Unchanged,
+            CoreDiffContent::Omitted => Self::Omitted,
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum DiffLineKind {
+    Hunk,
+    Context,
+    Addition,
+    Deletion,
+}
+
+impl From<CoreDiffLineKind> for DiffLineKind {
+    fn from(kind: CoreDiffLineKind) -> Self {
+        match kind {
+            CoreDiffLineKind::Hunk => Self::Hunk,
+            CoreDiffLineKind::Context => Self::Context,
+            CoreDiffLineKind::Addition => Self::Addition,
+            CoreDiffLineKind::Deletion => Self::Deletion,
         }
     }
 }
 
 #[derive(uniffi::Record)]
-pub struct CompanionReviewDecision {
-    pub repository: String,
-    pub number: u64,
-    pub head: String,
-    pub approve: bool,
-    pub body: String,
+pub struct CompanionDiffLine {
+    pub kind: DiffLineKind,
+    pub old_line: Option<u32>,
+    pub new_line: Option<u32>,
+    pub text: String,
+    pub cut: bool,
 }
 
-fn to_review_decision(decision: CompanionReviewDecision) -> CoreReviewDecisionInput {
-    CoreReviewDecisionInput {
-        repository: decision.repository,
-        number: decision.number,
-        head: decision.head,
-        approve: decision.approve,
-        body: decision.body,
+impl From<CoreDiffLine> for CompanionDiffLine {
+    fn from(line: CoreDiffLine) -> Self {
+        Self {
+            kind: line.kind.into(),
+            old_line: line.old,
+            new_line: line.new,
+            text: line.text,
+            cut: line.cut,
+        }
     }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionFileComment {
+    pub comment: CompanionReviewComment,
+    pub old_side: bool,
+}
+
+impl From<CoreFileComment> for CompanionFileComment {
+    fn from(shown: CoreFileComment) -> Self {
+        Self { comment: shown.comment.into(), old_side: shown.old_side }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionFileDiff {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub kind: FileChange,
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
+    pub content: DiffContent,
+    pub lines: Vec<CompanionDiffLine>,
+    pub next: Option<u64>,
+    pub comments: Vec<CompanionFileComment>,
+}
+
+impl From<CoreFileDiff> for CompanionFileDiff {
+    fn from(file: CoreFileDiff) -> Self {
+        Self {
+            path: file.path,
+            previous_path: file.previous_path,
+            kind: file.kind.into(),
+            additions: file.additions,
+            deletions: file.deletions,
+            content: file.content.into(),
+            lines: file.lines.into_iter().map(CompanionDiffLine::from).collect(),
+            next: file.next,
+            comments: file.comments.into_iter().map(CompanionFileComment::from).collect(),
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionAnchor {
+    pub path: String,
+    pub old_side: bool,
+    pub line: u32,
+    pub start: Option<u32>,
+}
+
+impl From<CoreAnchor> for CompanionAnchor {
+    fn from(anchor: CoreAnchor) -> Self {
+        Self {
+            path: anchor.path,
+            old_side: anchor.old_side,
+            line: anchor.line,
+            start: anchor.start,
+        }
+    }
+}
+
+fn to_core_anchor(anchor: CompanionAnchor) -> CoreAnchor {
+    CoreAnchor {
+        path: anchor.path,
+        old_side: anchor.old_side,
+        line: anchor.line,
+        start: anchor.start,
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionDraftComment {
+    pub id: String,
+    pub anchor: CompanionAnchor,
+    pub body: String,
+    pub editable: bool,
+    pub outdated: bool,
+    pub cut: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionDraft {
+    pub revision: String,
+    pub head: String,
+    pub locked: bool,
+    pub comment_count: u64,
+    pub comments: Vec<CompanionDraftComment>,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionWriting {
+    pub comment_now: bool,
+    pub draft: Option<CompanionDraft>,
+}
+
+impl From<CoreWriting> for CompanionWriting {
+    fn from(writing: CoreWriting) -> Self {
+        let draft = writing.draft.map(|draft| CompanionDraft {
+            revision: draft.revision,
+            head: draft.head,
+            locked: draft.locked,
+            comment_count: draft.comment_count as u64,
+            comments: draft
+                .comments
+                .into_iter()
+                .map(|comment| CompanionDraftComment {
+                    id: comment.id,
+                    anchor: comment.anchor.into(),
+                    body: comment.body,
+                    editable: comment.editable,
+                    outdated: comment.outdated,
+                    cut: comment.cut,
+                })
+                .collect(),
+        });
+        Self { comment_now: writing.comment_now, draft }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionVerdict {
+    Comment,
+    Approve,
+    RequestChanges,
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionWrite {
+    Reply { thread: String, body: String },
+    Resolve { thread: String, resolved: bool },
+    Edit { comment: String, body: String },
+    Delete { comment: String },
+    Comment { anchor: CompanionAnchor, body: String },
+    AddDraft { anchor: CompanionAnchor, body: String },
+    EditDraft { comment: String, body: String, revision: String },
+    RemoveDraft { comment: String, revision: String },
+    Submit { verdict: CompanionVerdict, body: String, revision: Option<String>, merge_shown: bool },
+}
+
+fn to_core_write(write: CompanionWrite) -> CoreWrite {
+    match write {
+        CompanionWrite::Reply { thread, body } => CoreWrite::Reply { thread, body },
+        CompanionWrite::Resolve { thread, resolved } => CoreWrite::Resolve { thread, resolved },
+        CompanionWrite::Edit { comment, body } => CoreWrite::Edit { comment, body },
+        CompanionWrite::Delete { comment } => CoreWrite::Delete { comment },
+        CompanionWrite::Comment { anchor, body } => {
+            CoreWrite::Comment { anchor: to_core_anchor(anchor), body }
+        }
+        CompanionWrite::AddDraft { anchor, body } => {
+            CoreWrite::AddDraft { anchor: to_core_anchor(anchor), body }
+        }
+        CompanionWrite::EditDraft { comment, body, revision } => {
+            CoreWrite::EditDraft { comment, body, revision }
+        }
+        CompanionWrite::RemoveDraft { comment, revision } => {
+            CoreWrite::RemoveDraft { comment, revision }
+        }
+        CompanionWrite::Submit { verdict, body, revision, merge_shown } => {
+            let verdict = match verdict {
+                CompanionVerdict::Comment => CoreVerdict::Comment,
+                CompanionVerdict::Approve => CoreVerdict::Approve,
+                CompanionVerdict::RequestChanges => CoreVerdict::RequestChanges,
+            };
+            CoreWrite::Submit { verdict, body, revision, merge_shown }
+        }
+    }
+}
+
+#[derive(uniffi::Enum, Clone, Copy)]
+pub enum MergeMethod {
+    Merge,
+    Squash,
+    Rebase,
+}
+
+impl From<CoreMergeMethod> for MergeMethod {
+    fn from(method: CoreMergeMethod) -> Self {
+        match method {
+            CoreMergeMethod::Merge => Self::Merge,
+            CoreMergeMethod::Squash => Self::Squash,
+            CoreMergeMethod::Rebase => Self::Rebase,
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionChange {
+    RerunFailed,
+    SetDraft { draft: bool },
+    AddReviewer { login: String },
+    RemoveReviewer { login: String },
+    AddLabel { label: String },
+    RemoveLabel { label: String },
+    Merge { method: MergeMethod, target_branch: String },
+}
+
+fn to_core_change(change: CompanionChange) -> CoreChange {
+    match change {
+        CompanionChange::RerunFailed => CoreChange::RerunFailed,
+        CompanionChange::SetDraft { draft } => CoreChange::SetDraft { draft },
+        CompanionChange::AddReviewer { login } => CoreChange::AddReviewer { login },
+        CompanionChange::RemoveReviewer { login } => CoreChange::RemoveReviewer { login },
+        CompanionChange::AddLabel { label } => CoreChange::AddLabel { label },
+        CompanionChange::RemoveLabel { label } => CoreChange::RemoveLabel { label },
+        CompanionChange::Merge { method, target_branch } => {
+            let method = match method {
+                MergeMethod::Merge => CoreMergeMethod::Merge,
+                MergeMethod::Squash => CoreMergeMethod::Squash,
+                MergeMethod::Rebase => CoreMergeMethod::Rebase,
+            };
+            CoreChange::Merge { method, target_branch }
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum CheckState {
+    Passed,
+    Failed,
+    Cancelled,
+    Neutral,
+    Running,
+    Pending,
+    Unknown,
+}
+
+impl From<CoreCheckOutcome> for CheckState {
+    fn from(outcome: CoreCheckOutcome) -> Self {
+        match outcome {
+            CoreCheckOutcome::Passed => Self::Passed,
+            CoreCheckOutcome::Failed => Self::Failed,
+            CoreCheckOutcome::Cancelled => Self::Cancelled,
+            CoreCheckOutcome::Neutral => Self::Neutral,
+            CoreCheckOutcome::Running => Self::Running,
+            CoreCheckOutcome::Pending => Self::Pending,
+            CoreCheckOutcome::Unknown => Self::Unknown,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionCheck {
+    pub name: String,
+    pub state: CheckState,
+    pub seconds: Option<u64>,
+    pub log: Option<String>,
+}
+
+#[derive(uniffi::Enum)]
+pub enum MergeBlocker {
+    NotOpen,
+    Draft,
+    HeadChanged,
+    FilesNotLoaded,
+    ChecksNotGreen,
+    Provider,
+}
+
+impl From<CoreMergeBlocker> for MergeBlocker {
+    fn from(blocker: CoreMergeBlocker) -> Self {
+        match blocker {
+            CoreMergeBlocker::NotOpen => Self::NotOpen,
+            CoreMergeBlocker::Draft => Self::Draft,
+            CoreMergeBlocker::HeadChanged => Self::HeadChanged,
+            CoreMergeBlocker::FilesNotLoaded => Self::FilesNotLoaded,
+            CoreMergeBlocker::ChecksNotGreen => Self::ChecksNotGreen,
+            CoreMergeBlocker::Provider => Self::Provider,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionPullRequest {
+    pub head: String,
+    pub state: ReviewState,
+    pub draft: bool,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub auto_merge: bool,
+    pub may_manage: bool,
+    pub may_merge: bool,
+    pub can_rerun: bool,
+    pub checks_green: bool,
+    pub check_count: u64,
+    pub checks: Vec<CompanionCheck>,
+    pub reviewers: Vec<String>,
+    pub labels: Vec<String>,
+    pub merge_methods: Vec<MergeMethod>,
+    pub merge_blocker: Option<MergeBlocker>,
+}
+
+impl From<CorePullRequest> for CompanionPullRequest {
+    fn from(pull_request: CorePullRequest) -> Self {
+        Self {
+            head: pull_request.head,
+            state: pull_request.state.into(),
+            draft: pull_request.draft,
+            source_branch: pull_request.source_branch,
+            target_branch: pull_request.target_branch,
+            auto_merge: pull_request.auto_merge,
+            may_manage: pull_request.may_manage,
+            may_merge: pull_request.may_merge,
+            can_rerun: pull_request.can_rerun,
+            checks_green: pull_request.checks_green,
+            check_count: pull_request.check_count as u64,
+            checks: pull_request
+                .checks
+                .into_iter()
+                .map(|check| CompanionCheck {
+                    name: check.name,
+                    state: check.state.into(),
+                    seconds: check.seconds,
+                    log: check.log,
+                })
+                .collect(),
+            reviewers: pull_request.reviewers,
+            labels: pull_request.labels,
+            merge_methods: pull_request.merge_methods.into_iter().map(MergeMethod::from).collect(),
+            merge_blocker: pull_request.merge_blocker.map(MergeBlocker::from),
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionJobLog {
+    pub lines: Vec<String>,
+    pub missing_before: bool,
+    pub missing_after: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct ReviewerCandidate {
+    pub login: String,
+    pub name: Option<String>,
 }
 
 #[derive(uniffi::Enum)]
@@ -692,8 +1099,9 @@ pub enum CompanionAction {
     Decide { execution: String, revision: u64, approve: bool },
     CancelRun { run_id: String, revision: u64 },
     TriggerAgentStep { run_id: String, revision: u64, text: String },
-    SubmitReviewDecision(CompanionReviewDecision),
     DecideToolCall { call_id: String, argument_sha256: String, approve: bool },
+    Review { repository: String, number: u64, head: String, write: CompanionWrite },
+    PullRequest { repository: String, number: u64, head: String, change: CompanionChange },
 }
 
 fn to_run_id(run_id: String) -> Result<AgentRunId, CompanionError> {
@@ -715,11 +1123,16 @@ fn to_core_action(action: CompanionAction) -> Result<CoreAction, CompanionError>
         CompanionAction::TriggerAgentStep { run_id, revision, text } => {
             CoreAction::TriggerAgentStep { run_id: to_run_id(run_id)?, revision, text }
         }
-        CompanionAction::SubmitReviewDecision(decision) => {
-            CoreAction::SubmitReviewDecision(to_review_decision(decision))
-        }
         CompanionAction::DecideToolCall { call_id, argument_sha256, approve } => {
             CoreAction::DecideToolCall { call_id, argument_sha256, approve }
+        }
+        CompanionAction::Review { repository, number, head, write } => {
+            let write = to_core_write(write);
+            CoreAction::Review(CoreReviewWrite { repository, number, head, write })
+        }
+        CompanionAction::PullRequest { repository, number, head, change } => {
+            let change = to_core_change(change);
+            CoreAction::PullRequest(CorePullRequestWrite { repository, number, head, change })
         }
     })
 }
@@ -772,6 +1185,10 @@ impl CompanionClient {
 
     pub async fn next_state(&self) -> Option<ConnectionState> {
         self.core.next_state().await.map(ConnectionState::from)
+    }
+
+    pub fn network_changed(&self) {
+        self.core.network_changed();
     }
 
     pub fn suspend(&self) {
@@ -840,6 +1257,58 @@ impl CompanionClient {
             .await
             .map(CompanionReviewSummary::from)
             .map_err(map_error)
+    }
+
+    pub async fn review_file(
+        &self,
+        repository: String,
+        number: u64,
+        head: String,
+        file: String,
+        from: u64,
+    ) -> Result<CompanionFileDiff, CompanionError> {
+        self.core
+            .review_file(repository, number, head, file, from)
+            .await
+            .map(CompanionFileDiff::from)
+            .map_err(map_error)
+    }
+
+    pub async fn pull_request(
+        &self,
+        repository: String,
+        number: u64,
+    ) -> Result<CompanionPullRequest, CompanionError> {
+        self.core
+            .pull_request(repository, number)
+            .await
+            .map(CompanionPullRequest::from)
+            .map_err(map_error)
+    }
+
+    pub async fn job_log(
+        &self,
+        repository: String,
+        check: String,
+    ) -> Result<CompanionJobLog, CompanionError> {
+        let log = self.core.job_log(repository, check).await.map_err(map_error)?;
+        Ok(CompanionJobLog {
+            lines: log.lines,
+            missing_before: log.missing_before,
+            missing_after: log.missing_after,
+        })
+    }
+
+    pub async fn reviewer_candidates(
+        &self,
+        repository: String,
+        query: String,
+    ) -> Result<Vec<ReviewerCandidate>, CompanionError> {
+        let found = self.core.reviewer_candidates(repository, query).await.map_err(map_error)?;
+        Ok(found
+            .into_iter()
+            .map(|candidate| ReviewerCandidate { login: candidate.login, name: candidate.name })
+            .collect())
     }
 
     pub async fn actions(&self) -> Result<Vec<CompanionActionRecord>, CompanionError> {

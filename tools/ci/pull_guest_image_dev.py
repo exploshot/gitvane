@@ -22,6 +22,7 @@ def pull(pins_path, root=DIST):
         raise ValueError('incomplete guest image digest pins')
     origin, reference_repository = dev_registry()
     repository = reference_repository.partition('/')[2]
+    source = source.replace('=sha256:', f'={reference_repository}@sha256:')
     root.mkdir(parents=True, exist_ok=True)
     for architecture in guest_image_pins.ARCHITECTURES:
         pins = install_guest_image.read_pins(source, architecture, 'dev')

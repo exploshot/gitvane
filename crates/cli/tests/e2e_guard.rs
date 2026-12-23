@@ -5,7 +5,7 @@ use std::process::{Command, Output};
 
 use git2::Repository;
 
-const GITHUB_ORIGIN: &str = "https://github.com/exploshot/next-git-gui.git";
+const GITHUB_ORIGIN: &str = "https://github.com/exploshot/gitvane.git";
 const SCRATCH_ORIGIN: &str = "https://forge.example.invalid/root/gv-e2e-critic.git";
 const CHANGED_SCRATCH_ORIGIN: &str = "https://forge.example.invalid/root/gv-e2e-changed.git";
 const FOREIGN_ORIGIN: &str = "https://forge.example.invalid/root/unrelated.git";

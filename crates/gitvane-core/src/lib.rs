@@ -73,6 +73,7 @@ pub mod repository_pull_requests;
 pub mod resource_staging;
 pub mod review_analysis;
 pub mod review_analysis_start;
+pub mod review_checkout;
 pub mod review_drafts;
 pub mod review_hotspots;
 pub mod review_marks;

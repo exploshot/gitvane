@@ -100,14 +100,8 @@ pub struct Palette {
     pub diff_addition_text: u32,
     pub diff_deletion_text: u32,
     pub diff_hunk_text: u32,
-    pub ref_teal: Tint,
-    pub ref_teal_edge: Tint,
     pub ref_blue: Tint,
     pub ref_blue_edge: Tint,
-    pub ref_pink: Tint,
-    pub ref_pink_edge: Tint,
-    pub ref_accent: Tint,
-    pub ref_accent_edge: Tint,
     pub passed_bg: Tint,
     pub running_bg: Tint,
     pub failed_bg: Tint,
@@ -141,8 +135,6 @@ struct AccentTone {
 }
 
 const ISLAND_BACKGROUND_PERCENT: u32 = 94;
-const REF_ACCENT_PERCENT: u32 = 16;
-const REF_ACCENT_EDGE_PERCENT: u32 = 35;
 const PILL_TINT_PERCENT: u32 = 12;
 const FOUND_ROW_TINT_PERCENT: u32 = 18;
 const ROW_DIVIDER_PERCENT: u32 = 45;
@@ -208,14 +200,8 @@ const DARK: Palette = Palette {
     diff_addition_text: 0x93d7a0,
     diff_deletion_text: 0xf0a7a2,
     diff_hunk_text: 0x5b8bd6,
-    ref_teal: tint(0x2dd4bf, 16),
-    ref_teal_edge: tint(0x2dd4bf, 40),
     ref_blue: tint(DARK_BLUE, 14),
     ref_blue_edge: tint(DARK_BLUE, 35),
-    ref_pink: tint(0xf472b6, 14),
-    ref_pink_edge: tint(0xf472b6, 35),
-    ref_accent: tint(DARK_VIOLET.color, REF_ACCENT_PERCENT),
-    ref_accent_edge: tint(DARK_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
     passed_bg: tint(DARK_GREEN, PILL_TINT_PERCENT),
     running_bg: tint(DARK_WARNING_TEXT, PILL_TINT_PERCENT),
     failed_bg: tint(DARK_RED, PILL_TINT_PERCENT),
@@ -283,14 +269,8 @@ const LIGHT: Palette = Palette {
     diff_addition_text: 0x28763a,
     diff_deletion_text: 0xa93630,
     diff_hunk_text: 0x316db8,
-    ref_teal: tint(0x087f73, 12),
-    ref_teal_edge: tint(0x087f73, 30),
     ref_blue: tint(LIGHT_BLUE, 10),
     ref_blue_edge: tint(LIGHT_BLUE, 30),
-    ref_pink: tint(0xc13e83, 10),
-    ref_pink_edge: tint(0xc13e83, 30),
-    ref_accent: tint(LIGHT_VIOLET.color, REF_ACCENT_PERCENT),
-    ref_accent_edge: tint(LIGHT_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
     passed_bg: tint(LIGHT_GREEN, PILL_TINT_PERCENT),
     running_bg: tint(LIGHT_AMBER, PILL_TINT_PERCENT),
     failed_bg: tint(LIGHT_RED, LIGHT_FAILED_TINT_PERCENT),
@@ -362,8 +342,6 @@ fn with_accent(base: Palette, accent: AppearanceAccent) -> Palette {
         accent: tone.color,
         accent_bg: tone.background,
         range_bg: tint(tone.color, RANGE_TINT_PERCENT),
-        ref_accent: tint(tone.color, REF_ACCENT_PERCENT),
-        ref_accent_edge: tint(tone.color, REF_ACCENT_EDGE_PERCENT),
         ..base
     }
 }
@@ -613,6 +591,7 @@ pub const BUTTON_H_PX: f32 = 30.0;
 pub const BUTTON_TEXT_PX: f32 = 12.5;
 pub const TYPE_TITLE_PX: f32 = 14.0;
 pub const TYPE_CAPTION_PX: f32 = 11.0;
+pub const MARKDOWN_HEADING_PX: f32 = 15.0;
 pub const TYPE_ROW_PRIMARY_PX: f32 = 13.0;
 pub const TYPE_ROW_SECONDARY_PX: f32 = 12.0;
 pub const TYPE_BODY_LINE: f32 = 1.55;
@@ -873,6 +852,8 @@ pub const JOBS_PANEL_WIDTH_PX: f32 = 392.0;
 pub const SHORTCUTS_MODAL_WIDTH_PX: f32 = 420.0;
 pub const OVERLAY_MAX_HEIGHT_FRACTION: f32 = 0.9;
 pub const CONFIRM_MODAL_WIDTH_PX: f32 = 420.0;
+pub const GITVANE_SIGNIN_MODAL_WIDTH_PX: f32 = 420.0;
+pub const GITVANE_SIGNIN_MODAL_HEIGHT_PX: f32 = 360.0;
 pub const AGENT_TASK_MODAL_WIDTH_PX: f32 = 560.0;
 pub const AGENT_ACCESS_MODAL_WIDTH_PX: f32 = 560.0;
 pub const AGENT_ACCESS_MODAL_HEIGHT_PX: f32 = 420.0;
@@ -894,7 +875,6 @@ pub const SIDEBAR_HEADER_HEIGHT_PX: f32 = 36.0;
 pub const CHIP_GAP_PX: f32 = 5.0;
 pub const SIDEBAR_BOTTOM_PADDING_PX: f32 = 24.0;
 pub const HEAD_CHIP_HEIGHT_PX: f32 = 28.0;
-pub const HEAD_CHIP_TEAL_PERCENT: u32 = 4;
 pub const COUNT_BADGE_TONE_BG_PERCENT: u32 = 16;
 pub const TREE_HEADER_HEIGHT_PX: f32 = 48.0;
 pub const TREE_TITLE_TEXT_PX: f32 = 16.0;
@@ -935,6 +915,34 @@ pub const GRAPH_LANE_COLORS: [u32; 12] = [
     0x60a5fa, 0xf472b6, 0x34d399, 0xfbbf24, 0xa78bfa, 0xf87171, 0x22d3ee, 0xfb923c, 0x818cf8,
     0xa3e635, 0xe879f9, 0x2dd4bf,
 ];
+pub const GRAPH_LABEL_TEXT: u32 = 0x0b0d12;
+const BRANCH_HASH_OFFSET: u64 = 0xcbf29ce484222325;
+const BRANCH_HASH_PRIME: u64 = 0x100000001b3;
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+pub const REMOTE_BRANCH_PREFIX: &str = "refs/remotes/";
+
+pub fn branch_name(name: &str) -> &str {
+    let local = name.strip_prefix(LOCAL_BRANCH_PREFIX);
+    let remote = name.strip_prefix(REMOTE_BRANCH_PREFIX).and_then(|remote| remote.split_once('/'));
+    local.or(remote.map(|(_, branch)| branch)).map_or(name, |branch| branch)
+}
+
+pub const TRUNK_COLOR: usize = 0;
+
+pub fn branch_color_index(name: &str, default_branch: Option<&str>) -> usize {
+    let name = branch_name(name);
+    if default_branch.map_or_else(
+        || git_engine::DEFAULT_BRANCH_NAMES.contains(&name),
+        |default| branch_name(default) == name,
+    ) {
+        return TRUNK_COLOR;
+    }
+    let hash = name.bytes().fold(BRANCH_HASH_OFFSET, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(BRANCH_HASH_PRIME)
+    });
+    1 + (hash % (GRAPH_LANE_COLORS.len() - 1) as u64) as usize
+}
+
 pub const GRAPH_COLUMN_COUNT: usize = 6;
 pub const GRAPH_MESSAGE_DEFAULT_PX: f32 = 360.0;
 pub const GRAPH_COLUMN_DEFAULT_PX: [f32; GRAPH_COLUMN_COUNT] =
@@ -957,6 +965,7 @@ pub const REF_CHIP_LIMIT: usize = 1;
 pub const REF_CHIP_HEIGHT_PX: f32 = 19.0;
 pub const REF_LABEL_MAX_CHARS: usize = 18;
 pub const REF_LABEL_MIN_PREFIX_CHARS: usize = 3;
+pub const PR_BRANCH_WIDTH_PX: f32 = 144.0;
 pub const WORKTREE_PATH_MAX_CHARS: usize = 48;
 pub const GRAPH_MENU_ROW_HEIGHT_PX: f32 = 40.0;
 pub const BRANCH_CARD_WIDTH_PX: f32 = 300.0;
@@ -1036,7 +1045,6 @@ pub const LIST_OVERDRAW_PX: f32 = 300.0;
 pub const CONFLICT_HUNKS_MAX_HEIGHT_PX: f32 = 120.0;
 pub const ISSUE_ID_WIDTH_PX: f32 = 84.0;
 pub const ISSUE_STATE_WIDTH_PX: f32 = 96.0;
-pub const IMAGE_PREVIEW_PRIORITY: usize = 2;
 pub const ISSUE_ASSIGNEE_WIDTH_PX: f32 = 56.0;
 pub const ISSUE_SOURCE_WIDTH_PX: f32 = 96.0;
 pub const ISSUE_UPDATED_WIDTH_PX: f32 = 72.0;
@@ -1225,7 +1233,7 @@ pub const CANVAS_SKELETON_CARDS: [(f32, f32); 4] =
 pub const CANVAS_SKELETON_TRUNKS: [(f32, f32, f32); 2] =
     [(28.0, 72.0, 156.0), (84.0, 168.0, 156.0)];
 pub const CANVAS_PROGRESS_HEIGHT_PX: f32 = 3.0;
-pub const CANVAS_ZOOM_LABEL_WIDTH_PX: f32 = 40.0;
+pub const CANVAS_ZOOM_LABEL_WIDTH_PX: f32 = 48.0;
 pub const CANVAS_MINIMAP_NODE_OPACITY: f32 = 0.7;
 pub const CANVAS_MINIMAP_LANE_OPACITY: f32 = 0.25;
 pub const CANVAS_LABEL_CHAR_PX: f32 = 5.6;
@@ -1274,6 +1282,7 @@ pub const DIAGRAM_NODE_HEIGHT_PX: f32 = 32.0;
 pub const DIAGRAM_NODE_GAP_PX: f32 = 28.0;
 pub const DIAGRAM_RANK_GAP_PX: f32 = 20.0;
 pub const DIAGRAM_EDGE_LANE_PX: f32 = 8.0;
+pub const DIAGRAM_MIN_PORT_GAP_PX: f32 = 10.0;
 pub const DIAGRAM_LABEL_PAD_PX: f32 = 6.0;
 pub const DIAGRAM_LABEL_HEIGHT_PX: f32 = 20.0;
 pub const DIAGRAM_ORDER_SWEEPS: usize = 4;
@@ -1281,8 +1290,6 @@ pub const DIAGRAM_PLACE_PASSES: usize = 2;
 pub const DIAGRAM_RANK_STEP: usize = 2;
 pub const MODAL_SHELL_PRIORITY: usize = 1;
 pub const DIAGRAM_EXPAND_ICON_INSET_PX: f32 = 4.0;
-pub const DIAGRAM_VIEWER_INSET_PX: f32 = 32.0;
-pub const DIAGRAM_VIEWER_PRIORITY: usize = 2;
 pub const DIAGRAM_MARGIN_PX: f32 = 12.0;
 pub const DIAGRAM_MAX_SOURCE_BYTES: usize = 16_384;
 pub const DIAGRAM_MAX_LABEL_CHARS: usize = 480;
@@ -1400,3 +1407,10 @@ pub const DEPENDENCY_EXPLORE_USAGES_SHOWN: usize = 25;
 pub const DEPENDENCY_BUMP_DIFF_LINES_MAX: usize = 12;
 
 pub const ISSUE_PROPERTY_LABEL_FRACTION: f32 = 0.42;
+
+pub const CANVAS_GRID_MAX_STEPS: usize = 512;
+
+pub const REWRITE_WARNING_HEIGHT_PX: f32 = 96.0;
+pub const REWRITE_WARNING_LINE_HEIGHT_PX: f32 = 20.0;
+pub const REBASE_FOOTER_HEIGHT_PX: f32 = 28.0;
+pub const REBASE_MODAL_HEIGHT_PX: f32 = 640.0;

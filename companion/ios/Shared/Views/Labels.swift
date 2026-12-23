@@ -156,6 +156,63 @@ extension ReviewDecision {
     }
 }
 
+extension CheckState {
+    var label: LocalizedStringResource {
+        switch self {
+        case .passed: .checkPassed
+        case .failed: .checkFailed
+        case .cancelled: .checkCancelled
+        case .neutral: .checkSkipped
+        case .running: .checkRunning
+        case .pending: .checkPending
+        case .unknown: .checkUnknown
+        }
+    }
+
+    var tone: Color {
+        switch self {
+        case .passed: Palette.success
+        case .failed: Palette.danger
+        case .cancelled, .neutral: Palette.muted
+        case .running: Palette.accent
+        case .pending, .unknown: Palette.warning
+        }
+    }
+}
+
+extension MergeMethod {
+    var label: LocalizedStringResource {
+        switch self {
+        case .merge: .mergeCommit
+        case .squash: .mergeSquash
+        case .rebase: .mergeRebase
+        }
+    }
+
+    func meaning(of commit: String, from source: String, into target: String)
+        -> LocalizedStringResource
+    {
+        switch self {
+        case .merge: .mergeCommitMeaning(commit, source, target)
+        case .squash: .mergeSquashMeaning(commit, source, target)
+        case .rebase: .mergeRebaseMeaning(commit, source, target)
+        }
+    }
+}
+
+extension MergeBlocker {
+    var label: LocalizedStringResource {
+        switch self {
+        case .notOpen: .mergeBlockedNotOpen
+        case .draft: .mergeBlockedDraft
+        case .headChanged: .mergeBlockedHeadChanged
+        case .filesNotLoaded: .mergeBlockedFiles
+        case .checksNotGreen: .refusedChecksNotGreen
+        case .provider: .mergeBlockedProvider
+        }
+    }
+}
+
 extension FileChange {
     var label: LocalizedStringResource {
         switch self {
@@ -188,8 +245,11 @@ extension CompanionCapability {
         case .cancelRuns: .rightCancelRuns
         case .steerRuns: .rightSteerRuns
         case .submitReviews: .rightSubmitReviews
+        case .writeReviews: .rightWriteReviews
         case .readToolOutput: .rightReadToolOutput
         case .decideToolCalls: .rightDecideToolCalls
+        case .managePullRequests: .rightManagePullRequests
+        case .mergePullRequests: .rightMergePullRequests
         }
     }
 }
@@ -203,9 +263,12 @@ extension CompanionActionRecord {
         case (.steerRuns, _): .didInstruct
         case (.submitReviews, false): .didRequestChanges
         case (.submitReviews, _): .didApproveReview
+        case (.writeReviews, _): .didWriteReview
         case (.readToolOutput, _): .rightReadToolOutput
         case (.decideToolCalls, false): .didDeny
         case (.decideToolCalls, _): .didAllowOnce
+        case (.managePullRequests, _): .didChangePullRequest
+        case (.mergePullRequests, _): .didMerge
         }
     }
 }
@@ -231,7 +294,6 @@ extension CompanionOutcome {
 extension Reachability {
     var label: LocalizedStringResource {
         switch self {
-        case .libraryMissing: .linkNotConnected
         case .phoneOffline: .linkPhoneOfflineTitle
         case .connecting: .linkConnecting
         case .connected: .linkConnected
@@ -245,7 +307,6 @@ extension Reachability {
 
     var explanation: LocalizedStringResource? {
         switch self {
-        case .libraryMissing: .linkLibraryMissing
         case .phoneOffline: .linkPhoneOffline
         case .connecting, .connected: nil
         case .silent: .linkSilent
@@ -258,7 +319,6 @@ extension Reachability {
 
     var symbol: String {
         switch self {
-        case .libraryMissing: "app.dashed"
         case .phoneOffline: "wifi.slash"
         case .connecting: "arrow.triangle.2.circlepath"
         case .connected: "checkmark.circle.fill"

@@ -211,19 +211,19 @@ fn github_pull(instance: &ProviderInstance) -> Value {
 
 #[tokio::test]
 async fn github_created_pull_response_confirms_a_real_shaped_201() {
-    const REPOSITORY_ID: u64 = 1_356_496_887;
+    const REPOSITORY_ID: u64 = 1_001;
     const PULL_NUMBER: u64 = 16;
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let repository = RepositoryIdentity::new(
         scope.clone(),
         RemoteRepositoryId::from_number(REPOSITORY_ID),
-        RepositoryLocator::parse("exploshot/next-git-gui").unwrap(),
+        RepositoryLocator::parse("example-owner/example-repo").unwrap(),
     );
     let mut repository_response = github_repository(scope.instance());
     repository_response["id"] = json!(REPOSITORY_ID);
-    repository_response["full_name"] = json!("exploshot/next-git-gui");
+    repository_response["full_name"] = json!("example-owner/example-repo");
     repository_response["html_url"] =
-        json!(format!("{}/exploshot/next-git-gui", scope.instance().web_origin().canonical()));
+        json!(format!("{}/example-owner/example-repo", scope.instance().web_origin().canonical()));
     let recorded = include_bytes!("fixtures/github/created_pulls/pull-16.json");
     assert!(recorded.len() < MAX_RESPONSE_BYTES);
     let transport = ScriptedTransport::new(vec![
@@ -238,9 +238,9 @@ async fn github_created_pull_response_confirms_a_real_shaped_201() {
     let outcome = adapter
         .create_change_request(
             &repository,
-            "p4/ngg-1422-startup-resilience",
-            "phase4",
-            "p4/ngg-1422-startup-resilience",
+            "topic/startup",
+            "release-base",
+            "topic/startup",
             "",
             false,
         )
@@ -250,9 +250,9 @@ async fn github_created_pull_response_confirms_a_real_shaped_201() {
         panic!("the recorded creation response must confirm the write");
     };
     assert_eq!(request.number, PULL_NUMBER);
-    assert_eq!(request.source.ref_name, "p4/ngg-1422-startup-resilience");
-    assert_eq!(request.target.ref_name, "phase4");
-    assert_eq!(request.head_oid, "a19f7b3d6a09d84368855879b660eece2ceca819");
+    assert_eq!(request.source.ref_name, "topic/startup");
+    assert_eq!(request.target.ref_name, "release-base");
+    assert_eq!(request.head_oid, "12e3b1f5b44f2b8745f978d25447a8a288839686");
     assert_eq!(request.state, ChangeRequestState::Open);
     assert_eq!(request.source.repository_id.as_ref(), Some(repository.remote_id()));
     assert_eq!(request.target.repository_id.as_ref(), Some(repository.remote_id()));
@@ -1548,7 +1548,7 @@ async fn gitlab_job_log_success_reads_trace_and_keeps_sgr_colour() {
     transport.assert_exhausted(1);
 }
 
-// NGG-57: GitLab repeats path identity and the unidiff default in Link headers.
+// GitLab repeats path identity and the unidiff default in Link headers.
 #[tokio::test]
 async fn gitlab_renamed_project_is_found_by_id_after_a_permanent_redirect_that_is_not_followed() {
     let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
@@ -2137,4 +2137,101 @@ fn job_log_preserves_colon_rgb() {
     assert_eq!(log.lines.len(), 1);
     assert_eq!(log.lines[0].text, raw);
     assert!(!log.ansi_stripped);
+}
+
+const MERGED_RESULT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+async fn gitlab_head_pipeline(
+    project: u64,
+    ran: &str,
+    parents: Option<Value>,
+) -> Option<HeadPipeline> {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");
+    let mut merge = same_project_gitlab_merge(scope.instance());
+    merge["head_pipeline"] =
+        json!({"id":5,"project_id":project,"sha":MERGED_RESULT,"ref":ran,"status":"success"});
+    let mut replies = vec![response(merge)];
+    replies.extend(parents.map(|parents| response(json!({"parent_ids":parents}))));
+    let expected = replies.len();
+    let transport = ScriptedTransport::new(replies);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let found = adapter.head_pipeline(&identity(&scope), 7, HEAD).await.unwrap();
+    transport.assert_exhausted(expected);
+    found
+}
+
+#[tokio::test]
+async fn a_gitlab_head_counts_a_merged_result_pipeline_and_no_child_or_fork_pipeline() {
+    for ran in ["refs/merge-requests/7/merge", "refs/merge-requests/7/train"] {
+        let found = gitlab_head_pipeline(42, ran, Some(json!([BASE, HEAD]))).await;
+        assert!(found.is_some_and(|pipeline| pipeline.passed && pipeline.sha == MERGED_RESULT));
+    }
+    for ran in ["topic", "refs/merge-requests/8/merge", "refs/merge-requests/7/head"] {
+        assert!(gitlab_head_pipeline(42, ran, Some(json!([HEAD]))).await.is_none(), "{ran}");
+    }
+    assert!(gitlab_head_pipeline(99, "refs/merge-requests/7/merge", None).await.is_none());
+}
+
+#[tokio::test]
+async fn a_gitlab_merge_counts_as_scheduled_unless_the_provider_says_it_is_not() {
+    let cases = [(Some(true), true), (Some(false), false), (None, true)];
+    assert_eq!(cases.len(), 3);
+    for (answer, scheduled) in cases {
+        let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");
+        let mut merge = same_project_gitlab_merge(scope.instance());
+        merge["labels"] = json!([]);
+        merge["reviewers"] = json!([]);
+        if let Some(answer) = answer {
+            merge["merge_when_pipeline_succeeds"] = json!(answer);
+        }
+        let project = response(json!({"squash_option":"never"}));
+        let transport = ScriptedTransport::new(vec![project, response(merge)]);
+        let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        let standing = adapter.change_standing(&identity(&scope), 7).await.unwrap();
+        assert_eq!(standing.auto_merge, scheduled, "{answer:?}");
+        transport.assert_exhausted(2);
+    }
+}
+
+#[test]
+fn a_gitlab_job_being_cancelled_runs_and_an_unknown_state_is_not_a_result() {
+    let job = |status: &str| json!({"id":1,"name":"tests","status":status,"commit":{"id":HEAD}});
+    let cancelling = gitlab::parse_job(&job("canceling"), HEAD).unwrap();
+    assert_eq!(cancelling.status, CheckStatus::Running);
+    let unknown = gitlab::parse_job(&job("waiting_for_callback"), HEAD).unwrap();
+    assert_eq!((unknown.status, unknown.conclusion), (CheckStatus::Completed, None));
+}
+
+async fn forgejo_scheduled(events: &[&str], cut_off: bool) -> bool {
+    const TIMELINE_PAGES: usize = 20;
+    let scope = account_scope(ProviderKind::Forgejo, Deployment::SelfHosted, "5");
+    let mut pull = github_pull(scope.instance());
+    pull["labels"] = json!([]);
+    pull["requested_reviewers"] = json!([]);
+    pull["html_url"] =
+        json!(format!("{}/group/project/pulls/7", scope.instance().web_origin().canonical()));
+    let repository = || response(github_repository(scope.instance()));
+    let mut replies = vec![repository(), response(pull), repository()];
+    let rows: Vec<Value> = events.iter().map(|kind| json!({"type":kind})).collect();
+    for _ in 0..if cut_off { TIMELINE_PAGES } else { 1 } {
+        let mut reply = response(json!(rows)).unwrap();
+        if cut_off {
+            reply.headers.insert("x-total-count", HeaderValue::from(rows.len()));
+        }
+        replies.push(Ok(reply));
+    }
+    let expected = replies.len();
+    let transport = ScriptedTransport::new(replies);
+    let adapter = ForgejoAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let standing = adapter.change_standing(&identity(&scope), 7).await.unwrap();
+    transport.assert_exhausted(expected);
+    standing.auto_merge
+}
+
+#[tokio::test]
+async fn a_forgejo_timeline_tells_whether_a_merge_is_scheduled() {
+    assert!(forgejo_scheduled(&["pull_scheduled_merge"], false).await);
+    let cancelled = ["pull_scheduled_merge", "pull_cancel_scheduled_merge"];
+    assert!(!forgejo_scheduled(&cancelled, false).await);
+    assert!(forgejo_scheduled(&["pull_cancel_scheduled_merge"], true).await);
 }

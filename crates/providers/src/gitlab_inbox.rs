@@ -30,7 +30,7 @@ const SCOPE_ALL: &str = "all";
 const REVIEWER_ID_KEY: &str = "reviewer_id";
 const NON_ARCHIVED_KEY: &str = "non_archived";
 const NON_ARCHIVED_ONLY: &str = "true";
-// see NGG-321/NGG-336: newest-created first, so the page cap drops the oldest.
+// newest-created first, so the page cap drops the oldest.
 pub(crate) const ORDER_BY_KEY: &str = "order_by";
 const ORDER_BY_CREATED_AT: &str = "created_at";
 pub(crate) const ORDER_BY_UPDATED_AT: &str = "updated_at";

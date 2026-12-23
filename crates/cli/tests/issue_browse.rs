@@ -36,7 +36,7 @@ use shared_types::provider::{
 use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
-const PROVIDER_TOKEN_ENV: &str = "GV_NGG_1621_PROVIDER_TOKEN";
+const PROVIDER_TOKEN_ENV: &str = "GV_TEST_PROVIDER_TOKEN";
 const PROVIDER_TOKEN: &str = "fixture-provider-token";
 const SERVER_TIMEOUT: Duration = Duration::from_secs(20);
 const SERVER_POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -385,7 +385,7 @@ async fn tracker_browse_preserves_repository_binding_and_reports_opener_failure(
         &RepositoryTrackerBinding {
             repository_path: fixture.path.to_str().unwrap().to_owned(),
             connection_id: "tracker".to_owned(),
-            prefixes: vec!["NGG".to_owned()],
+            prefixes: vec!["PROJ".to_owned()],
         },
     )
     .unwrap();
@@ -400,10 +400,10 @@ async fn tracker_browse_preserves_repository_binding_and_reports_opener_failure(
         &service,
         fixture.path.to_str().unwrap().to_owned(),
         "tracker".to_owned(),
-        "NGG-7".to_owned(),
+        "PROJ-7".to_owned(),
         admitted,
         |url| {
-            assert_eq!(url, "https://tracker.example/issue/NGG-7");
+            assert_eq!(url, "https://tracker.example/issue/PROJ-7");
             Ok(())
         },
     )
@@ -416,7 +416,7 @@ async fn tracker_browse_preserves_repository_binding_and_reports_opener_failure(
         &service,
         other.path.to_str().unwrap().to_owned(),
         "tracker".to_owned(),
-        "NGG-7".to_owned(),
+        "PROJ-7".to_owned(),
         admitted,
         |_| {
             opened.store(true, Ordering::SeqCst);
@@ -449,7 +449,7 @@ async fn tracker_browse_preserves_repository_binding_and_reports_opener_failure(
         &service,
         fixture.path.to_str().unwrap().to_owned(),
         "tracker".to_owned(),
-        "NGG-7".to_owned(),
+        "PROJ-7".to_owned(),
         admitted,
         |_| Err(Error::Ipc { detail: "browser unavailable".to_owned() }),
     )

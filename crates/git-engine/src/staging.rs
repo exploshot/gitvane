@@ -699,6 +699,14 @@ fn unsupported_partial() -> Error {
     Error::Staging { operation: "unsupported_partial", detail: UNSUPPORTED_PARTIAL.to_string() }
 }
 
+fn side_is_lfs_pointer(repo: &Repository, file: &DiffFile<'_>) -> Result<bool, Error> {
+    if !file.exists() || !file.is_valid_id() {
+        return Ok(false);
+    }
+    let odb = repo.odb().map_err(|error| git_err("lfs_partial_odb", error))?;
+    Ok(crate::lfs_pointer::committed_pointer(&odb, file.id())?.is_some())
+}
+
 fn apply_selection(
     repo_path: &str,
     selection: &HunkSelection,
@@ -722,6 +730,8 @@ fn apply_selection(
         || !matches!(delta.old_file().mode(), FileMode::Blob | FileMode::BlobExecutable)
         || delta.old_file().is_binary()
         || delta.new_file().is_binary()
+        || side_is_lfs_pointer(&repo, &delta.old_file())?
+        || side_is_lfs_pointer(&repo, &delta.new_file())?
     {
         return Err(unsupported_partial());
     }
@@ -767,7 +777,7 @@ fn apply_whole_hunk(
     } else {
         hunk_range(&hunk)
     };
-    // NGG-15 / NGG-52: native deltas own headers; partial renames are refused.
+    // Native deltas own headers; partial renames are refused.
     let selected_diff = live_diff(repo, staged, reverse)?;
     let selected_index =
         selected_delta_index(&selected_diff, Some(path))?.ok_or_else(unsupported_partial)?;

@@ -228,7 +228,7 @@ impl SubmissionConnection for Connection {
     }
 }
 
-// see NGG-336: the one path that loads an account's persisted validators.
+// The one path that loads an account's persisted validators.
 async fn seed_validators(sql: &store::SqlStore, connection: &Connection) -> Result<(), Error> {
     connection
         .validators_seeded
@@ -754,7 +754,7 @@ impl ProviderService {
         Ok(connection)
     }
 
-    // NGG-345: no verify_connection call; safe on a mismatch-check path.
+    // No verify_connection call; safe on a mismatch-check path.
     pub async fn connected_account_identity_from_connection(
         &self,
         id: &str,
@@ -1016,7 +1016,6 @@ impl ProviderService {
             .ok_or_else(|| connection_unavailable_error(&state, connection_id))
     }
 
-    // see NGG-329
     pub async fn reconnect_required(&self) -> Result<Vec<ReconnectAccount>, Error> {
         let (connected, unavailable, credential_pending) = {
             let state = self.state.lock().await;
@@ -1048,7 +1047,6 @@ impl ProviderService {
         Ok(accounts)
     }
 
-    // see NGG-329
     async fn registered_account_id(
         &self,
         profile: &ProviderProfile,
@@ -1298,6 +1296,68 @@ pub async fn merge_options_on_provider(
             admin_direct: false,
         }),
     }
+}
+
+pub async fn change_standing_on_provider(
+    state: &ProviderService,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<domain::ChangeStanding, Error> {
+    let (_, current) = core::resolve_current_provider_repository(state, &repository).await?;
+    let connection = state.connection(&current.connection_id).await?;
+    let identity = core::repository_identity(connection.adapter.scope(), &current)?;
+    let mut standing = connection.adapter.change_standing(&identity, number).await?;
+    if !connection.can_review() || !current.can_write {
+        standing.merge_methods = standing.merge_methods.map(|_| Vec::new());
+    }
+    Ok(standing)
+}
+
+pub struct PipelineChecks {
+    pub passed: bool,
+    pub rerunnable: bool,
+    pub jobs: Vec<ProviderCheck>,
+    pub count: usize,
+}
+
+pub async fn pipeline_checks_on_provider(
+    state: &ProviderService,
+    repository: ProviderRepository,
+    number: u64,
+    expected_head: &str,
+) -> Result<Option<PipelineChecks>, Error> {
+    let (_, current) = core::resolve_current_provider_repository(state, &repository).await?;
+    let connection = state.connection(&current.connection_id).await?;
+    let identity = core::repository_identity(connection.adapter.scope(), &current)?;
+    let adapter = &connection.adapter;
+    let Some(found) = adapter.head_pipeline(&identity, number, expected_head).await? else {
+        return Ok(None);
+    };
+    let mut checks =
+        PipelineChecks { passed: false, rerunnable: false, jobs: Vec::new(), count: 0 };
+    if let Some(pipeline) = found {
+        let page = core::collect_reference_check_pages(
+            |cursor| adapter.pipeline_jobs(&identity, &pipeline, cursor),
+            core::ReferenceCheckSelection::All,
+        )
+        .await?;
+        checks.passed = pipeline.passed;
+        checks.rerunnable = pipeline.sha == expected_head;
+        checks.count = page.items.len() + usize::from(page.next_cursor.is_some());
+        checks.jobs = page.items;
+    }
+    Ok(Some(checks))
+}
+
+pub async fn unpassed_head_runs_on_provider(
+    state: &ProviderService,
+    repository: ProviderRepository,
+    expected_head: &str,
+) -> Result<Vec<ProviderCheck>, Error> {
+    let (_, current) = core::resolve_current_provider_repository(state, &repository).await?;
+    let connection = state.connection(&current.connection_id).await?;
+    let identity = core::repository_identity(connection.adapter.scope(), &current)?;
+    connection.adapter.unpassed_head_runs(&identity, expected_head).await
 }
 
 pub async fn reviewer_candidates_on_provider(

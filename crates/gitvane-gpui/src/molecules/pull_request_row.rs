@@ -9,7 +9,7 @@ use gpui::{
 
 use crate::atoms::{
     AvatarSource, BadgeTone, IconButtonKind, IconName, SharedClickHandler, TooltipExt, avatar,
-    badge, icon_button, meta_text, press, pull_request_state_icon, status_icon,
+    badge, icon_button, meta_text, press, pull_request_state_icon, ref_chip, status_icon,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -17,7 +17,7 @@ use crate::element_ids::{
     pull_request_stack_toggle_id,
 };
 use crate::model::{
-    PrDensity, PullRequestRowView, RowCi, StackKey, StackLeads, TooltipCard, initials,
+    PrDensity, PullRequestRowView, RefRowKind, RowCi, StackKey, StackLeads, TooltipCard, initials,
 };
 use crate::molecules::{label_badges, reviewer_stack};
 use crate::theme::{self, ThemeStyle};
@@ -84,6 +84,7 @@ fn stack_toggle(key: &str, disclosure: StackDisclosure) -> Div {
 }
 
 pub struct PullRequestRowOptions {
+    pub branch_color: Option<usize>,
     pub shows_repository: bool,
     pub density: PrDensity,
     pub shows_updated: bool,
@@ -96,6 +97,7 @@ pub struct PullRequestRowOptions {
 impl PullRequestRowOptions {
     pub fn dashboard(density: PrDensity) -> Self {
         Self {
+            branch_color: None,
             shows_repository: true,
             density,
             shows_updated: true,
@@ -188,6 +190,10 @@ pub fn pull_request_row(
         (false, false) => transparent_black(),
     };
     let compact = options.density == PrDensity::Compact;
+    let chip = row.head.as_ref().and_then(|head| head.branch.as_deref()).map(|branch| {
+        let color = options.branch_color.or_else(|| Some(theme::branch_color_index(branch, None)));
+        ref_chip(branch.to_owned(), color, RefRowKind::LocalBranch)
+    });
     let headline = layout::inline(layout::NORMAL)
         .children(options.stack.take().map(|disclosure| stack_toggle(&row.key, disclosure)))
         .children(
@@ -201,6 +207,14 @@ pub fn pull_request_row(
                 .child(copy::pr_number(row.number)),
         )
         .child(layout::flexible().truncate().child(title_text(&row.title, &options.title_marks)))
+        .child(
+            div()
+                .flex_none()
+                .w(px(theme::PR_BRANCH_WIDTH_PX))
+                .h(px(theme::REF_CHIP_HEIGHT_PX))
+                .overflow_hidden()
+                .children(chip),
+        )
         .child(reviewer_stack(&row.key, row.detail.reviewers.as_deref()))
         .child(
             layout::inline(layout::COMPACT).flex_none().children(

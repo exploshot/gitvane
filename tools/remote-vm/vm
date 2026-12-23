@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vm — headless QEMU remote-host fixture for NGG-267 live SSH acceptance.
+"""vm — headless QEMU remote-host fixture for live SSH acceptance.
 
     vm up                     boot a disposable VM with a fixture git repo
     vm down                   stop the VM and remove its overlay
@@ -108,7 +108,6 @@ def log(message):
     print(f'vm: {message}', file=sys.stderr, flush=True)
 
 
-# see NGG-267
 PROFILE_LINUX_X86_64 = 'linux/x86_64'
 PROFILE_DARWIN_ARM64 = 'darwin/arm64'
 

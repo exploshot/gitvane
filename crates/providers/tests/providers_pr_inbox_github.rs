@@ -311,7 +311,7 @@ async fn the_inbox_probe_asks_for_the_check_counts_its_page_is_compared_by() {
 }
 
 #[tokio::test]
-async fn ngg_4163_inbox_rows_carry_the_pull_request_description() {
+async fn inbox_rows_carry_the_pull_request_description() {
     const DESCRIPTION: &str = "Fixes the flaky sync";
     let scope = cloud_scope();
     let mut node = Node::open(7101, 3, 42, "octocat/hello-world").json();

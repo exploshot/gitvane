@@ -114,6 +114,7 @@ fn lane_segment(lane: usize, anchor: usize, from: RailLevel, to: RailLevel) -> R
         to_lane: lane,
         from,
         to,
+        child_lane: lane,
         color_lane: lane,
         child_row: anchor,
         parent_row: anchor,
@@ -184,8 +185,13 @@ pub struct ViewReconcile {
     pub filter_dropped: bool,
 }
 
+type BranchColor = (bool, Rc<str>, usize);
+
 #[derive(Debug, Default)]
 pub struct GraphModel {
+    colors: VecDeque<Option<BranchColor>>,
+    pending_colors: HashMap<String, BranchColor>,
+    labels: HashMap<String, BranchColor>,
     staged: Option<Staged>,
     match_count: RefCell<Option<MatchCount>>,
     row_cache: RefCell<HashMap<String, Rc<CommitRowView>>>,
@@ -255,6 +261,59 @@ fn classify(error: &Error, restarts: &mut u32, before: bool) -> PageEffect {
 }
 
 impl GraphModel {
+    fn recolor(&mut self) {
+        let mut labels = HashMap::new();
+        for (sha, refs) in &self.refs {
+            let owner = refs
+                .iter()
+                .filter(|entry| {
+                    !self.hidden_refs.contains(&entry.id)
+                        && self.solo_ref.as_ref().is_none_or(|solo| solo == &entry.id)
+                })
+                .filter_map(|entry| {
+                    let index = entry.color?;
+                    Some((index != theme::TRUNK_COLOR, theme::branch_name(&entry.id).into(), index))
+                })
+                .min();
+            if let Some(owner) = owner {
+                labels.insert(sha.clone(), owner);
+            }
+        }
+        if self.labels == labels {
+            return;
+        }
+        self.labels = labels;
+        self.color_loaded(true);
+    }
+
+    fn color_loaded(&mut self, reset: bool) {
+        if reset {
+            self.colors.clear();
+            self.pending_colors.clear();
+        }
+        self.colors.resize(self.rows.nodes().len(), None);
+        let pending = std::mem::take(&mut self.pending_colors);
+        let mut seeds: Vec<_> = self.labels.iter().chain(pending.iter()).collect();
+        seeds.sort_unstable_by(|left, right| left.1.cmp(right.1));
+        for (seed, owner) in seeds {
+            let mut sha = seed.as_str();
+            while self.labels.get(sha).is_none_or(|label| label == owner) {
+                let Some(row) = self.rows.index_of(sha) else {
+                    self.pending_colors.entry(sha.to_owned()).or_insert_with(|| owner.clone());
+                    break;
+                };
+                if self.colors[row].as_ref().is_some_and(|painted| painted <= owner) {
+                    break;
+                }
+                self.colors[row] = Some(owner.clone());
+                let Some(parent) = self.rows.nodes()[row].parents.first() else {
+                    break;
+                };
+                sha = parent;
+            }
+        }
+    }
+
     pub fn lane_count(&self) -> usize {
         self.rows.lane_count()
     }
@@ -321,15 +380,17 @@ impl GraphModel {
         &mut self,
         branches: &[BranchRef],
         uncounted: &HashSet<String>,
+        trunk: Option<&str>,
     ) -> ViewReconcile {
         self.drop_row_views();
         self.refs.clear();
         let trackers = tracker_index(branches, uncounted);
         for branch in branches {
-            self.refs
-                .entry(branch.target_sha.clone())
-                .or_default()
-                .push(GraphRefView::of(branch, &trackers));
+            let view = GraphRefView::of(branch, &trackers, trunk);
+            self.refs.entry(branch.target_sha.clone()).or_default().push(view);
+        }
+        for refs in self.refs.values_mut() {
+            refs.sort_by_key(|view| (!view.current(), view.color != Some(theme::TRUNK_COLOR)));
         }
         self.match_count.take();
         self.reconcile(branches)
@@ -392,6 +453,7 @@ impl GraphModel {
             self.hidden_refs.dedup();
             self.solo_ref = filter.solo_ref;
         }
+        self.recolor();
         before != self.seed_filter()
     }
 
@@ -406,10 +468,12 @@ impl GraphModel {
             }
         }
         self.solo_ref = None;
+        self.recolor();
     }
 
     pub fn toggle_solo(&mut self, name: &str) {
         self.solo_ref = (self.solo_ref.as_deref() != Some(name)).then(|| name.to_owned());
+        self.recolor();
     }
 
     fn reconcile_filter(&mut self, branches: &[BranchRef]) -> bool {
@@ -419,6 +483,7 @@ impl GraphModel {
         if self.solo_ref.as_deref().is_some_and(|solo| !exists(solo)) {
             self.solo_ref = None;
         }
+        self.recolor();
         before != self.seed_filter()
     }
 
@@ -501,6 +566,7 @@ impl GraphModel {
         rows.append(page, Self::node_limit())?;
         self.window_cache.get_mut().take();
         self.rows = rows;
+        self.color_loaded(true);
         self.dates = dates.into();
         self.match_count.take();
         self.previewing = true;
@@ -604,7 +670,12 @@ impl GraphModel {
                     self.backward_shrink = (self.backward_shrink + 1).min(BACKWARD_SHRINK_LIMIT);
                     return Ok(PageEffect::Prepended);
                 }
+                let count = page.nodes.len();
                 self.rows.prepend(page, Self::node_limit())?;
+                for _ in 0..count {
+                    self.colors.push_front(None);
+                }
+                self.color_loaded(false);
                 for date in dates.into_iter().rev() {
                     self.dates.push_front(date);
                 }
@@ -639,11 +710,13 @@ impl GraphModel {
                 let mut rows = GraphRows::starting_at(self.fresh_origin);
                 rows.append(page, Self::node_limit())?;
                 self.rows = rows;
+                self.color_loaded(true);
                 self.dates = dates.into();
                 self.match_count.take();
                 return Ok(());
             }
             self.rows.append(page, Self::node_limit())?;
+            self.color_loaded(false);
             self.dates.extend(dates);
             return Ok(());
         };
@@ -654,6 +727,7 @@ impl GraphModel {
                 std::mem::replace(&mut self.rows, staged.rows),
                 std::mem::replace(&mut self.dates, staged.dates),
             ));
+            self.color_loaded(true);
             self.match_count.take();
         } else {
             self.staged = Some(staged);
@@ -842,6 +916,10 @@ impl GraphModel {
         })
     }
 
+    pub fn refs(&self) -> impl Iterator<Item = &GraphRefView> {
+        self.refs.values().flatten()
+    }
+
     pub fn refs_for(&self, sha: &str) -> Vec<GraphRefView> {
         self.refs.get(sha).into_iter().flatten().cloned().collect()
     }
@@ -881,7 +959,20 @@ impl GraphModel {
     pub fn rows(&self, window: Range<usize>) -> Vec<GraphRow> {
         let slots = self.slots();
         let wip_rows: Rc<[usize]> = slots.iter().map(|slot| slot.ordinal).collect();
-        let rail_at = |rail, display| DisplayRail::new(rail, display, Rc::clone(&wip_rows));
+        let color_at =
+            |row| self.colors.get(row).and_then(|owner| owner.as_ref()).map(|owner| owner.2);
+        let rail_at = |mut rail: RowRail, display, node: Option<usize>| {
+            for segment in &mut rail.segments {
+                if let Some(color) = color_at(segment.child_row) {
+                    segment.color_lane = color;
+                }
+            }
+            let mut color = rail.node_lane;
+            if let Some(branch) = node.and_then(color_at) {
+                color = branch;
+            }
+            DisplayRail::new(rail, display, Rc::clone(&wip_rows)).with_node_color(color)
+        };
         let total = self.len() + slots.len();
         let end = window.end.min(total);
         let placed: Vec<Placed> =
@@ -912,7 +1003,8 @@ impl GraphModel {
                             RailLevel::Center,
                         ));
                     }
-                    Some(GraphRow::Commit(view, rail_at(rail, window.start + offset)))
+                    let rail = rail_at(rail, window.start + offset, Some(view.index));
+                    Some(GraphRow::Commit(view, rail))
                 }
                 Placed::Wip(position) => {
                     let slot = slots[position];
@@ -925,7 +1017,7 @@ impl GraphModel {
                         };
                         return Some(GraphRow::Wip {
                             worktree,
-                            rail: rail_at(rail, window.start + offset),
+                            rail: rail_at(rail, window.start + offset, None),
                             anchor: None,
                         });
                     };
@@ -943,7 +1035,7 @@ impl GraphModel {
                     let rail = RowRail { style: RailStyle::Pending, node_lane: lane, segments };
                     Some(GraphRow::Wip {
                         worktree,
-                        rail: rail_at(rail, window.start + offset),
+                        rail: rail_at(rail, window.start + offset, Some(anchor)),
                         anchor: Some(anchor),
                     })
                 }

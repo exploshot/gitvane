@@ -888,7 +888,7 @@ impl ManagementModel {
         self.consequence = Some(TrackedConsequence {
             worktree_path: worktree_path.clone(),
             generation,
-            view: ConsequenceView::of(&ConsequenceRead::Pending),
+            view: ConsequenceView::of(&ConsequenceRead::Pending { checks_remote: false }),
         });
         Some(ConsequenceRequest { operation, worktree_path, generation })
     }

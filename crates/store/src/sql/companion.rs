@@ -144,6 +144,26 @@ pub fn finish_companion_action(store: &SqlStore, action: &CompanionActionRecord)
     })
 }
 
+pub fn settle_companion_action(
+    store: &SqlStore,
+    settled: &CompanionActionRecord,
+) -> Result<CompanionActionRecord> {
+    let key = action_key(settled);
+    store.durable().commit_optimistic(|snapshot| {
+        let held =
+            snapshot.get(&COMPANION_ACTIONS, &key)?.ok_or_else(|| Error::RecordNotFound {
+                table: COMPANION_ACTIONS.name(),
+                detail: format!("companion action {} not found", settled.sequence),
+            })?;
+        let mut writes = WriteSet::new();
+        if held.value.outcome != CompanionOutcome::Started {
+            return Ok((writes, held.value));
+        }
+        writes.put_if(&COMPANION_ACTIONS, &key, held.version, settled)?;
+        Ok((writes, settled.clone()))
+    })
+}
+
 pub fn list_companion_actions(
     store: &SqlStore,
     device: Option<&str>,

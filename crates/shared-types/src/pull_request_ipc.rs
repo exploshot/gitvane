@@ -26,7 +26,7 @@ pub enum PrSyncStatus {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum PrStaleReason {
     RefreshInProgress,
-    // see NGG-322: a Partial row past the stall bound, resumable
+    // a Partial row past the stall bound, resumable
     RefreshStalled,
     Expired,
     Authentication,
@@ -182,7 +182,7 @@ pub struct PrPageResponse {
     pub limit: u32,
     pub returned: usize,
     pub has_more: bool,
-    // see NGG-320: store cache window exceeded PULL_REQUEST_LIST_LIMIT
+    // Store cache window exceeded PULL_REQUEST_LIST_LIMIT
     pub truncated: bool,
     pub freshness: PrCacheFreshness,
     pub provider_account_id: String,

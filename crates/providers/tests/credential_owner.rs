@@ -1,4 +1,4 @@
-// see NGG-226: credential owner and deterministic reference tests.
+// Credential owner and deterministic reference tests.
 use providers::contract::{
     credential_owner::{
         API_KEYCHAIN_SERVICE, CREDENTIAL_OWNER_DOMAIN_TAG, CREDENTIAL_OWNER_HASH_HEX_LEN,
@@ -30,7 +30,7 @@ fn fixed_literal_service_and_independent_fingerprint_vector() {
     let scope = make_test_scope("https://api.github.com", "https://github.com", "octocat");
     let owner = CredentialOwner::for_api(&scope);
 
-    // see NGG-226: verify exact known existing service tuple.
+    // Verify exact known existing service tuple.
     let expected_service = "com.gitvane.provider.api-token.v1:github|https://api.github.com:443";
     let expected_account = "octocat";
     assert_eq!(owner.service(), expected_service);
@@ -38,7 +38,7 @@ fn fixed_literal_service_and_independent_fingerprint_vector() {
     assert_eq!(owner.tuple(), (expected_service, expected_account));
     assert_eq!(owner.kind(), CredentialOwnerKind::ApiToken);
 
-    // see NGG-226: verify protocol domain constants and length budgets.
+    // Verify protocol domain constants and length budgets.
     assert_eq!(API_KEYCHAIN_SERVICE, "com.gitvane.provider.api-token.v1");
     assert_eq!(OAUTH_KEYCHAIN_SERVICE, "com.gitvane.provider.oauth-credential.v1");
     assert_eq!(CREDENTIAL_OWNER_DOMAIN_TAG, b"com.gitvane.provider.credential-owner.v1");
@@ -47,7 +47,7 @@ fn fixed_literal_service_and_independent_fingerprint_vector() {
     assert_eq!(CREDENTIAL_OWNER_HASH_HEX_LEN, 64);
     assert_eq!(CREDENTIAL_OWNER_REFERENCE_LEN, 82);
 
-    // see NGG-226: independent manual SHA256 computation of tuple vector.
+    // Independent manual SHA256 computation of tuple vector.
     let mut manual = Sha256::new();
     manual.update(b"com.gitvane.provider.credential-owner.v1");
     manual.update((expected_service.len() as u64).to_be_bytes());
@@ -77,7 +77,7 @@ fn web_origin_variation_preserves_owner_while_auth_checks_full_scope() {
     let scope_b =
         make_test_scope("https://api.github.com", "https://ghe-web.internal.corp", "octocat");
 
-    // see NGG-226: web_origin variation preserves identical owner.
+    // web_origin variation preserves identical owner.
     // Full AccountScope checks remain separate.
     assert!(scope_a.isolates(&scope_b));
     assert_ne!(scope_a.instance().web_origin(), scope_b.instance().web_origin());

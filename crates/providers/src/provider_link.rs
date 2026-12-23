@@ -43,7 +43,7 @@ impl RemoteRepositoryIdentity {
     }
 }
 
-// see NGG-347: compares the full owner+name path, not just the host, so a
+// Compares the full owner+name path, not just the host, so a
 // self-managed base path never collapses two distinct repositories.
 pub fn parse_remote_repository_identity(url: &str) -> Result<RemoteRepositoryIdentity> {
     let identity = RemoteIdentity::parse(url)?;
@@ -73,7 +73,7 @@ pub fn parse_remote_repository_identity(url: &str) -> Result<RemoteRepositoryIde
         host: shared_types::canonical_forge_host(identity.host()).to_string(),
         port: identity.port(),
         scheme: identity.scheme(),
-        // see NGG-347: multi-segment owners fold into one joined string, so a
+        // multi-segment owners fold into one joined string, so a
         // self-managed base path can still collide two distinct repositories.
         owner: segments.join("/"),
         name: name.to_string(),

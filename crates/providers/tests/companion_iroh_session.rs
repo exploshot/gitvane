@@ -16,6 +16,8 @@ use tokio::sync::mpsc;
 
 const CLOSE_WAIT: Duration = Duration::from_secs(10);
 const SECRET: &str = "secret";
+const OVERSIZED: &str = "oversized";
+const OVERSIZED_BYTES: usize = 600 * 1024;
 
 struct MemoryVault(Mutex<Option<Vec<u8>>>);
 
@@ -55,6 +57,12 @@ impl CompanionService for Phones {
         Box::pin(async move {
             if matches!(&request, CompanionRequest::Pair { secret, .. } if secret == SECRET) {
                 self.paired.lock().unwrap().insert(device.to_hex());
+            }
+            if matches!(&request, CompanionRequest::Status { repository } if repository == OVERSIZED)
+            {
+                let text = "x".repeat(OVERSIZED_BYTES);
+                replies.send(CompanionReply::Output { text }).await.unwrap();
+                return Ok(());
             }
             replies.send(CompanionReply::Accepted).await.unwrap();
             if request == CompanionRequest::Approvals {
@@ -109,6 +117,19 @@ async fn refused(connection: &Connection) {
 
 fn pair(secret: &str) -> CompanionRequest {
     CompanionRequest::Pair { secret: secret.to_owned(), name: "Phone".to_owned() }
+}
+
+#[tokio::test]
+async fn a_reply_over_the_limit_is_answered_as_refused() {
+    let (phones, address) = serve(false).await;
+    let endpoint = phone().await;
+    let id = DeviceId::from_bytes(*endpoint.id().as_bytes());
+    phones.paired.lock().unwrap().insert(id.to_hex());
+    let connection = endpoint.connect(address, COMPANION_ALPN).await.unwrap();
+
+    let request = CompanionRequest::Status { repository: OVERSIZED.to_owned() };
+    let mut answer = ask(&connection, &request).await;
+    assert!(matches!(reply(&mut answer).await, CompanionReply::Refused { .. }));
 }
 
 #[tokio::test]

@@ -26,9 +26,10 @@ use crate::model::{
 };
 use crate::molecules::{
     DraftEditor, DropdownAlign, IssueOpen, SwitcherChoice, assignee_stack, choice_row,
-    control_button, conversation_comment_row, draft_editor, dropdown_host, empty_state,
-    issue_key_links, outbox_conflict_row, pull_request_action_bar, pull_request_summary,
+    control_button, draft_editor, dropdown_host, empty_state, issue_key_links, outbox_conflict_row,
+    pull_request_action_bar, pull_request_summary,
 };
+use crate::organisms::conversation_comment_row;
 use crate::organisms::{
     RepositoryPullRequestsHandler, ReviewSubmitDialog, ci_insights_panel, discard_confirmation,
     pr_preview_panel, preview_comparison_panel, review_submit_panel, scrim_modal,

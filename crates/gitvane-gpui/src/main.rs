@@ -205,7 +205,6 @@ fn main() {
     let gate = Rc::new(QuitGate::default());
     let lifecycle_gate = Rc::clone(&gate);
     application().with_assets(IconAssets).run(move |cx: &mut App| {
-        // see NGG-2056
         let fallback_remote = Arc::clone(&remote);
         let fallback_gate = Rc::clone(&gate);
         let fallback_settler = settler.clone();

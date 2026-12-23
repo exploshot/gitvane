@@ -11,7 +11,7 @@ use store::{
     open_peer_sql_store, put_provider_profile, read_team_log,
 };
 
-const CHILD_ROOT: &str = "NGG472_SQL_DURABLE_CHILD_ROOT";
+const CHILD_ROOT: &str = "GITVANE_TEST_SQL_DURABLE_CHILD_ROOT";
 const TEAM_DOCUMENT: &str = "stack-edges";
 const HEAD_RACE_ROUNDS: usize = 8;
 

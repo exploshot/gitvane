@@ -218,9 +218,18 @@ async fn write_reply(
     device: &DeviceId,
     reply: &CompanionReply,
 ) -> Result<()> {
-    let frame = companion_frame(reply, MAX_COMPANION_REPLY_BYTES)
-        .ok_or_else(|| Error::Ipc { detail: REPLY_TOO_LARGE.to_owned() })?;
+    let frame = match companion_frame(reply, MAX_COMPANION_REPLY_BYTES) {
+        Some(frame) => frame,
+        None => refusal_for_oversized_reply(device)?,
+    };
     send.write_all(&frame).await.map_err(|_| transport(device, TransportCause::Protocol))
+}
+
+fn refusal_for_oversized_reply(device: &DeviceId) -> Result<Vec<u8>> {
+    let too_large = Error::Ipc { detail: REPLY_TOO_LARGE.to_owned() };
+    tracing::warn!(device = %device.fingerprint(), %too_large, "companion reply refused");
+    let refused = CompanionReply::Refused { code: too_large.code().to_owned() };
+    companion_frame(&refused, MAX_COMPANION_REPLY_BYTES).ok_or(too_large)
 }
 
 fn rejected(reason: CompanionRejection) -> Error {

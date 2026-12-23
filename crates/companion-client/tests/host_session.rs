@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use companion_client::{
     CompanionClient, ConnectionState, DeviceId, DeviceKey, KeyVault, PairedHost, PairingLink,
@@ -20,6 +21,13 @@ use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteRe
 
 const LAN_ADDRESS: ([u8; 4], u16) = ([192, 168, 1, 4], 4433);
 const PHONE: &str = "Phone";
+const NOTICED_WITHIN: Duration = Duration::from_secs(10);
+const RECONNECTED_WITHIN: Duration = Duration::from_secs(10);
+const WAIT_SKIPPED_WITHIN: Duration = Duration::from_secs(3);
+const SLOW_FOR: Duration = Duration::from_millis(2200);
+const QUIET: Duration = Duration::from_secs(3);
+const FROZEN_AFTER: Duration = Duration::from_millis(200);
+const CHANGES: usize = 20;
 
 struct MemoryVault(Mutex<Option<Vec<u8>>>);
 
@@ -281,6 +289,78 @@ async fn a_computer_that_stops_answering_is_noticed_and_reached_again() {
     client.close();
     assert_eq!(client.next_state().await, None);
     assert_eq!(client.next_address().await, None);
+}
+
+#[tokio::test]
+async fn a_changed_network_is_checked_at_once_and_reached_again() {
+    let computer = Computer::start().await;
+    let key = device_key();
+    let stored = computer.remember(&key);
+    let client = CompanionClient::new(key.secret_bytes(), stored).unwrap();
+    client.start();
+    reach(&client, ConnectionState::Connected).await;
+
+    for _ in 0..CHANGES {
+        client.network_changed();
+    }
+    assert!(tokio::time::timeout(QUIET, client.next_state()).await.is_err());
+    assert_eq!(client.repositories().await.unwrap().len(), 1);
+
+    let thaw = computer.freeze();
+    tokio::time::sleep(FROZEN_AFTER).await;
+    client.network_changed();
+    let next = tokio::time::timeout(NOTICED_WITHIN, client.next_state()).await.unwrap();
+    assert_eq!(next, Some(ConnectionState::Connecting));
+    drop(thaw);
+    client.network_changed();
+    tokio::time::timeout(RECONNECTED_WITHIN, reach(&client, ConnectionState::Connected))
+        .await
+        .unwrap();
+    assert_eq!(client.repositories().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_changed_network_ends_the_wait_between_attempts() {
+    let computer = Computer::start().await;
+    let key = device_key();
+    let stored = computer.remember(&key);
+    let client = CompanionClient::new(key.secret_bytes(), stored).unwrap();
+    client.start();
+    reach(&client, ConnectionState::Connected).await;
+
+    let thaw = computer.freeze();
+    let mut failures = 0;
+    while failures < 3 {
+        match client.next_state().await.unwrap() {
+            ConnectionState::Silent | ConnectionState::Unreachable => failures += 1,
+            _ => continue,
+        }
+    }
+    drop(thaw);
+    client.network_changed();
+    tokio::time::timeout(WAIT_SKIPPED_WITHIN, reach(&client, ConnectionState::Connected))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_slow_computer_with_an_open_request_keeps_its_connection() {
+    let computer = Computer::start().await;
+    let key = device_key();
+    let stored = computer.remember(&key);
+    let client = CompanionClient::new(key.secret_bytes(), stored).unwrap();
+    client.start();
+    reach(&client, ConnectionState::Connected).await;
+
+    let thaw = computer.freeze();
+    tokio::time::sleep(FROZEN_AFTER).await;
+    let (answered, ()) = tokio::join!(client.repositories(), async {
+        client.network_changed();
+        tokio::time::sleep(SLOW_FOR).await;
+        drop(thaw);
+    });
+    assert_eq!(answered.unwrap().len(), 1);
+    assert!(tokio::time::timeout(QUIET, client.next_state()).await.is_err());
 }
 
 #[tokio::test]

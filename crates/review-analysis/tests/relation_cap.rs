@@ -41,7 +41,7 @@ fn oversized_test_subject_prefix_index_is_truncated_before_allocation() {
         })
         .collect::<Vec<_>>();
 
-    let graph = graph::build(&files, &ReviewOrderRuleTable::default())
+    let graph = graph::build(&files.iter().collect::<Vec<_>>(), &ReviewOrderRuleTable::default())
         .expect("build graph with bounded test subject index");
 
     assert!(graph.relations_truncated);

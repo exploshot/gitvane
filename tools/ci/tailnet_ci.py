@@ -7,6 +7,7 @@ import signal
 import subprocess
 import tarfile
 import time
+import urllib.parse
 import urllib.request
 
 
@@ -21,6 +22,7 @@ CONNECT_SECONDS = 15
 DOWNLOAD_ATTEMPTS = 3
 DOWNLOAD_RETRY_DELAY_SECONDS = 2
 LOGOUT_TIMEOUT_WARNING = '::warning::Tailscale logout timed out; stopping the daemon so the ephemeral node expires'
+PRIVATE_ADDRESS_VARIABLES = ('DAGGER_BROKER_URL', 'GUEST_IMAGE_DEV_REGISTRY')
 HOSTNAME = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$')
 
 
@@ -73,7 +75,15 @@ def wait_for_daemon(cli, daemon, control):
     raise TimeoutError('Tailscale daemon did not become ready')
 
 
+def mask_private_hosts():
+    for name in PRIVATE_ADDRESS_VARIABLES:
+        host = urllib.parse.urlsplit(os.environ.get(name, '')).hostname
+        if host:
+            print(f'::add-mask::{host}', flush=True)
+
+
 def start(hostname):
+    mask_private_hosts()
     if not HOSTNAME.fullmatch(hostname):
         raise ValueError('invalid tailnet hostname')
     secret = os.environ['TS_OAUTH_SECRET']

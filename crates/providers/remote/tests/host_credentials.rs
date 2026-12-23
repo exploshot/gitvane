@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
-const TEST_AGENT_VARIABLE: &str = "NGG_1351_TEST_AGENT_SOCKET";
+const TEST_AGENT_VARIABLE: &str = "GITVANE_TEST_AGENT_SOCKET";
 const EXPOSED_SOCKET_TEST: &str =
     "host_agent_rejects_exposed_socket_on_configuration_and_revalidation";
 const PRIVATE_SOCKET_MODE: u32 = 0o600;

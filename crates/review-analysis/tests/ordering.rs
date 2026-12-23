@@ -1257,3 +1257,81 @@ fn cache_validation_keys_on_the_rule_digest_not_the_rule_version() {
         other => panic!("a stale rule digest was accepted: {other:?}"),
     }
 }
+
+#[test]
+fn syntax_byte_budget_is_path_ordered_and_includes_required_base_parses() {
+    const BUDGET_FILE_COUNT: usize = 65;
+    const CONSUMER: &str = "src/zz_consumer.rs";
+    let file_limit = git_engine::structural_parse::MAX_STRUCTURAL_BLOB_BYTES;
+    assert_eq!(review_analysis::MAX_REVIEW_SYNTAX_BYTES, file_limit * (BUDGET_FILE_COUNT - 1));
+    for remove_blank in [false, true] {
+        let mut base = Vec::new();
+        let mut head = Vec::new();
+        for index in 0..BUDGET_FILE_COUNT {
+            let path = format!("src/entry_{index:02}.rs");
+            let first = format!("pub fn next_{index:02}() {{ entry_{index:02}(); }}\n");
+            let blank = remove_blank && index == 0;
+            let gap = "\n".repeat(8);
+            let padding = " ".repeat(
+                file_limit - first.len() - gap.len() - "/*\n*/\n".len() - usize::from(blank),
+            );
+            let current = format!("{first}{gap}/*{padding}\n*/\n");
+            let previous = format!(
+                "{}{}{gap}/*{padding}\n*/\n",
+                if blank { "\n" } else { "" },
+                first.replace("next_", "prev_")
+            );
+            assert_eq!(previous.len(), file_limit);
+            assert_eq!(current.len(), file_limit - usize::from(blank));
+            base.push((path.clone(), previous));
+            head.push((path, current));
+        }
+        base.push((CONSUMER.to_owned(), "pub fn caller() {}\n".to_owned()));
+        head.push((
+            CONSUMER.to_owned(),
+            "pub fn caller() { entry_00(); entry_63(); entry_64(); }\n".to_owned(),
+        ));
+        let fixture = dynamic_fixture(&base, &head);
+        let analysis = analyze(&fixture);
+        assert_eq!(analysis.files.len(), fixture.inventory.files.len());
+        assert!(file_of(&analysis, "src/entry_64.rs").explanation.contains("plain word scan"));
+        assert!(analysis.summary.contains("connections come from a plain word scan"));
+        assert!(analysis.files.len() > BUDGET_FILE_COUNT);
+        let consumer = file_node(&analysis, CONSUMER);
+        let actual = analysis
+            .relations
+            .iter()
+            .filter(|relation| {
+                relation.kind == ReviewRelationKind::SymbolDefUse && relation.to_node_id == consumer
+            })
+            .map(|relation| relation.from_node_id.clone())
+            .collect::<BTreeSet<_>>();
+        assert!(actual.is_empty());
+        let mut reversed = fixture.inventory.clone();
+        reversed.files.reverse();
+        let reordered = Fixture { directory: fixture.directory, inventory: reversed };
+        assert_eq!(analysis, analyze(&reordered));
+    }
+}
+
+#[test]
+fn limited_v1_v2_files_have_no_parsed_definitions() {
+    let generated = format!(
+        "{}export function fetchOrders() {{}}\n",
+        "const value = source_value;\n".repeat(10_000)
+    );
+    let fixture = dynamic_fixture(
+        &[("README.md".to_owned(), "base\n".to_owned())],
+        &[
+            ("api/v1/client.ts".to_owned(), generated.clone()),
+            ("api/v2/client.ts".to_owned(), generated),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), fixture.inventory.files.len());
+    assert!(analysis.files.len() > 1);
+    assert!(analysis.files.iter().all(|file| file.explanation.contains("plain word scan")));
+    assert!(analysis.summary.contains("api/v1/client.ts and 1 more file"));
+    let linked = analysis.relations.iter().any(|r| r.kind == ReviewRelationKind::SymbolDefUse);
+    assert!(!linked);
+}

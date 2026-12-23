@@ -102,7 +102,6 @@ fn file_clone_refuses_nonempty_destination_without_removing_it() {
     let replies = replies(&output);
     let final_reply = replies.last().unwrap();
     assert_eq!(final_reply["status"], "failure");
-    // see NGG-1974
     assert_eq!(final_reply["code"], "remote_clone_invalid_destination");
     assert_eq!(final_reply["class"], "refused");
     assert_eq!(std::fs::read(existing).unwrap(), b"keep");

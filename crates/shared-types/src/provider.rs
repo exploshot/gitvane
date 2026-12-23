@@ -173,7 +173,7 @@ impl ProviderCapability {
             Self::ServerVersionReport => "server version report",
             Self::JobLogs => "job logs",
             Self::TeamMembership => "viewer team membership",
-            // see NGG-377: GitHub native Stacks REST API (public preview).
+            // GitHub native Stacks REST API (public preview).
             Self::NativeStacks => "native stacked pull request API",
             Self::ReviewCommentReply => "review comment reply",
             Self::ReviewThreadResolve => "review thread resolution",
@@ -968,7 +968,7 @@ pub enum ProviderMergeMode {
 
 pub const REVIEWER_CANDIDATE_LIMIT: u32 = 20;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderReviewerCandidate {
     pub login: String,

@@ -83,7 +83,6 @@ pub enum DashboardPullRequestNotice {
     Reconnect,
     NeverSynced,
     Incomplete(DashboardInboxFailure),
-    // see NGG-4175
     RateLimited { reset_at: Option<i64> },
     Truncated,
     TeamUnavailable,

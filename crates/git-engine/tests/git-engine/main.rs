@@ -82,6 +82,8 @@ mod diff_cancellation;
 mod diff_context;
 #[path = "../diff_lazy_files.rs"]
 mod diff_lazy_files;
+#[path = "../diff_lfs.rs"]
+mod diff_lfs;
 #[path = "../diff_parser.rs"]
 mod diff_parser;
 #[path = "../diff_renames.rs"]
@@ -268,6 +270,8 @@ mod submodules;
 mod subtrees;
 #[path = "../suggestion_apply.rs"]
 mod suggestion_apply;
+#[path = "../syntax_facts.rs"]
+mod syntax_facts;
 #[path = "../tags.rs"]
 mod tags;
 #[path = "../team_document_transport.rs"]

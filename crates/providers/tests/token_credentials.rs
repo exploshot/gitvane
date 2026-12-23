@@ -7,7 +7,7 @@ use shared_errors::Error;
 
 const SECRET: &str = "credential-canary-never-print-505";
 const REMOTE: &str = "https://git.example.test/repo.git";
-const TOKEN_ENV: &str = "GITVANE_TEST_TOKEN_NGG_505";
+const TOKEN_ENV: &str = "GITVANE_TEST_CREDENTIAL_TOKEN";
 
 fn identity(url: &str) -> RemoteIdentity {
     RemoteIdentity::parse(url).unwrap()

@@ -18,7 +18,7 @@ pub const MAX_WORKER_OUTPUT_CHUNK_BYTES: usize = 16 * 1024;
 pub const MAX_WORKER_SIGNAL: u8 = 64;
 pub const MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION: usize = 4;
 // serde_json escapes control characters as `\uXXXX`; chunk text is lossless
-// output, so budget six bytes per byte; see NGG-243.
+// output, so budget six bytes per byte.
 pub const WORKER_OUTPUT_JSON_ESCAPE_FACTOR: usize = 6;
 const WORKER_OUTPUT_FRAME_IDENTIFIER_COUNT: usize = 3;
 const WORKER_OUTPUT_FRAME_JSON_SCAFFOLD_BYTES: usize = 512;
@@ -42,7 +42,7 @@ pub const WORKER_LEASE_ALREADY_REGISTERED: &str = "worker lease is already regis
 pub const WORKER_OUTPUT_CAPACITY: &str = "worker output stream capacity exhausted";
 
 // RequestId is never zero on the wire, so zero marks a registered lease
-// that has not yet produced a frame; see NGG-243.
+// that has not yet produced a frame.
 const REGISTERED_SEQUENCE: u64 = 0;
 const MIN_WORKER_SIGNAL: u8 = 1;
 const PROFILE_ID_SEPARATOR: u8 = b'-';
@@ -312,7 +312,7 @@ impl From<WorkerSignal> for u8 {
 }
 
 // Finished is emitted only after the child's process group has drained and
-// its lease entry is gone, so a re-list is immediately current; see NGG-243.
+// its lease entry is gone, so a re-list is immediately current.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum WorkerOutcome {
@@ -457,7 +457,7 @@ struct RegisteredOutput {
 }
 
 // The daemon replies Launched before the lease's first frame; the drive loop
-// registers that reply before reading the next message; see NGG-243.
+// registers that reply before reading the next message.
 #[derive(Debug)]
 pub struct WorkerOutputOrder {
     session_id: RemoteSessionId,

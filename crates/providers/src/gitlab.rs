@@ -51,6 +51,7 @@ pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
     Capability::NativeStacks,
 ];
 
+const MERGE_PIPELINE_REFS: [&str; 2] = ["merge", "train"];
 const GITLAB_DRAFT_PREFIX: &str = "Draft: ";
 const MINIMUM_VERSION_SEPARATOR: &str = ".";
 
@@ -81,7 +82,6 @@ const GITLAB_LINE_TYPE_NEW: &str = "new";
 const GITLAB_OLD_LINE_KEY: &str = "old_line";
 const GITLAB_NEW_LINE_KEY: &str = "new_line";
 
-// see NGG-321, NGG-613
 const GITLAB_ORDER_BY_KEY: &str = "order_by";
 const GITLAB_ORDER_BY_CREATED_AT: &str = "created_at";
 const GITLAB_SORT_KEY: &str = "sort";
@@ -100,7 +100,6 @@ const TOKEN_SELF_PATH: [&str; 2] = ["personal_access_tokens", "self"];
 const TOKEN_SCOPES_FIELD: &str = "scopes";
 const TOKEN_INTROSPECTION_ABSENT_STATUS: u16 = PROVIDER_NOT_FOUND_STATUS;
 
-// see NGG-1643
 const MAX_GITLAB_REVIEW_NOTE_PAGES: usize = 100;
 const GITLAB_DIFF_REFS_PENDING: &str = "GitLab has not refreshed the merge request diff for the pushed head yet; retry the submission shortly";
 const GITLAB_DRAFT_NOTES_PENDING: &str = "the merge request has unpublished GitLab draft notes from this account; delete them on GitLab without publishing them, then submit again";
@@ -445,7 +444,7 @@ impl GitlabAdapter {
     pub fn capabilities(&self) -> CapabilitySet {
         gitlab_capabilities()
     }
-    // see NGG-359: GitLab reviewers carry no team-request shape.
+    // GitLab reviewers carry no team-request shape.
     pub async fn viewer_teams(&self) -> Result<shared_types::ViewerTeamsOutcome> {
         Ok(shared_types::ViewerTeamsOutcome::Unavailable(
             shared_types::PrTeamMembershipUnavailableReason::UnsupportedProvider,
@@ -838,7 +837,7 @@ impl GitlabAdapter {
         })
     }
 
-    // see NGG-1643: the source branch tip is authoritative; sha and diff_refs
+    // The source branch tip is authoritative; sha and diff_refs
     // refresh asynchronously after a push and only gate the diff positions.
     // A fork source may be unreadable, so a fork reads the MR's own sha.
     pub async fn verified_review_head(
@@ -985,7 +984,6 @@ impl GitlabAdapter {
         Ok(())
     }
 
-    // see NGG-1643
     pub async fn publish_review_notes(
         &self,
         app_data_dir: &Path,
@@ -1333,6 +1331,80 @@ impl GitlabAdapter {
         })
     }
 
+    pub async fn change_standing(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeStanding> {
+        let mut path = self.repository_path(repository)?;
+        let project = self.client.get(&borrow_path(&path)).await?;
+        let merge_methods = match project.get("squash_option").and_then(Value::as_str) {
+            Some("never") => vec![ProviderMergeMethod::Merge],
+            Some("always") => vec![ProviderMergeMethod::Squash],
+            Some("default_on" | "default_off") => {
+                vec![ProviderMergeMethod::Merge, ProviderMergeMethod::Squash]
+            }
+            Some(_) | None => Vec::new(),
+        };
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let current = self.client.get(&borrow_path(&path)).await?;
+        let change = parse_change_request(&current, self.scope().instance(), repository)?;
+        if change.number != number {
+            return Err(wire::rejected("merge request number"));
+        }
+        let reviewers = wire::list(&current, "reviewers")?
+            .iter()
+            .map(|reviewer| wire::text(reviewer, "username"))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(ChangeStanding {
+            change,
+            labels: label_names(&current)?,
+            reviewers,
+            merge_methods: Some(merge_methods),
+            auto_merge: wire::optional_flag(&current, "merge_when_pipeline_succeeds")?
+                != Some(false),
+        })
+    }
+
+    pub async fn head_pipeline(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+    ) -> Result<Option<HeadPipeline>> {
+        let project = self.repository_path(repository)?;
+        let mut path = project.clone();
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let current = self.client.get(&borrow_path(&path)).await?;
+        if wire::commit_oid_field(&current, "sha")? != expected_head {
+            return Err(wire::review_head_changed());
+        }
+        let Some(pipeline) = wire::optional_object(&current, "head_pipeline")? else {
+            return Ok(None);
+        };
+        let owner = RemoteRepositoryId::from_number(wire::count(pipeline, "project_id")?);
+        if &owner != repository.remote_id() {
+            return Ok(None);
+        }
+        let sha = wire::commit_oid_field(pipeline, "sha")?;
+        if sha != expected_head {
+            let mut path = project;
+            path.extend(["repository".into(), "commits".into(), sha.clone()]);
+            let commit = self.client.get(&borrow_path(&path)).await?;
+            let merges_head = wire::list(&commit, "parent_ids")?
+                .iter()
+                .any(|parent| parent.as_str() == Some(expected_head));
+            if !merges_head || !ran_for_merge(pipeline, number)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(HeadPipeline {
+            id: positive_id(wire::count(pipeline, "id")?, "head pipeline id")?,
+            sha,
+            passed: wire::text(pipeline, "status")? == "success",
+        }))
+    }
+
     pub async fn job_log(
         &self,
         repository: &RepositoryIdentity,
@@ -1382,7 +1454,7 @@ impl GitlabAdapter {
             |value| parse_approval_confirmation(value, self.scope().account()),
         )
     }
-    // see NGG-377: PUT target_branch; re-read the MR and compare, no retry.
+    // PUT target_branch; re-read the MR and compare, no retry.
     pub async fn retarget_target_branch(
         &self,
         repository: &RepositoryIdentity,
@@ -1449,7 +1521,7 @@ impl GitlabAdapter {
         ).await?;
         map_write(outcome, |value| parse_change_request(value, self.scope().instance(), repository))
     }
-    // see NGG-378: PUT description; re-read the MR and compare, no retry.
+    // PUT description; re-read the MR and compare, no retry.
     pub async fn update_description(
         &self,
         repository: &RepositoryIdentity,
@@ -1481,7 +1553,6 @@ impl GitlabAdapter {
         .await
     }
 
-    // see NGG-2915
     pub async fn pull_request_action(
         &self,
         repository: &RepositoryIdentity,
@@ -2188,18 +2259,23 @@ fn parse_approval_confirmation(value: &Value, account: &AccountId) -> Result<()>
     }
     Ok(())
 }
+fn ran_for_merge(pipeline: &Value, number: u64) -> Result<bool> {
+    let merged = MERGE_PIPELINE_REFS.map(|kind| format!("refs/merge-requests/{number}/{kind}"));
+    Ok(wire::optional_text(pipeline, "ref")?.is_some_and(|ran| merged.contains(&ran)))
+}
+
 fn check_state(value: &Value) -> Result<(CheckStatus, Option<CheckConclusion>)> {
     Ok(match wire::text(value, "status")?.as_str() {
         "created" | "pending" | "preparing" | "waiting_for_resource" | "scheduled" => {
             (CheckStatus::Queued, None)
         }
-        "running" => (CheckStatus::Running, None),
+        "running" | "canceling" => (CheckStatus::Running, None),
         "manual" => (CheckStatus::Manual, Some(CheckConclusion::ActionRequired)),
         "success" => (CheckStatus::Completed, Some(CheckConclusion::Success)),
         "failed" => (CheckStatus::Completed, Some(CheckConclusion::Failure)),
         "canceled" => (CheckStatus::Completed, Some(CheckConclusion::Cancelled)),
         "skipped" => (CheckStatus::Completed, Some(CheckConclusion::Skipped)),
-        _ => return Err(wire::rejected("pipeline status")),
+        _ => (CheckStatus::Completed, None),
     })
 }
 fn pipeline_name(id: impl std::fmt::Display) -> String {

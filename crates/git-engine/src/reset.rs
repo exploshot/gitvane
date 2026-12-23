@@ -237,6 +237,7 @@ pub fn reset_hard_consequence(
     let diff = workdir_diff(&repo, target_oid)?;
     let (discarded_paths, paths_truncated) = bounded_diff_paths(&diff)?;
     Ok(OperationConsequence {
+        remote_rewrite: None,
         operation: DestructiveOperation::ResetHard {
             branch_name: branch_name.to_string(),
             target_oid: target.id().to_string(),

@@ -1,6 +1,3 @@
-use std::collections::HashSet;
-
-use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::{
     BranchRef, RebaseAvailability, RefKind,
@@ -10,6 +7,7 @@ use shared_types::{
 };
 
 use crate::{
+    branch_containment::unpublished_commits,
     branches::list_branch_refs,
     rebase::{build_rebase_plan, rebase_availability},
     repository::{git_err, open_repository},
@@ -77,30 +75,4 @@ fn find_upstream<'a>(branches: &'a [BranchRef], upstream_name: &str) -> Option<&
         !matches!(candidate.kind, RefKind::Tag)
             && (candidate.name == upstream_name || candidate.full_name == upstream_name)
     })
-}
-
-fn unpublished_commits(
-    repo_path: &str,
-    branches: &[BranchRef],
-    head_sha: &str,
-) -> Result<HashSet<Oid>, Error> {
-    let repository = open_repository(repo_path)?;
-    let mut walk = repository.revwalk().map_err(|err| git_err(HISTORY_REORDER_STEP, err))?;
-    walk.push(validated_oid(head_sha)?).map_err(|err| git_err(HISTORY_REORDER_STEP, err))?;
-    for remote in
-        branches.iter().filter(|candidate| matches!(candidate.kind, RefKind::RemoteBranch))
-    {
-        hide_tip(&repository, &mut walk, &remote.target_sha)?;
-    }
-    walk.map(|oid| oid.map_err(|err| git_err(HISTORY_REORDER_STEP, err))).collect()
-}
-
-fn hide_tip(
-    repository: &Repository,
-    walk: &mut git2::Revwalk<'_>,
-    target_sha: &str,
-) -> Result<(), Error> {
-    let tip = validated_oid(target_sha)?;
-    repository.find_commit(tip).map_err(|err| git_err(HISTORY_REORDER_STEP, err))?;
-    walk.hide(tip).map_err(|err| git_err(HISTORY_REORDER_STEP, err))
 }

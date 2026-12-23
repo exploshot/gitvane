@@ -30,8 +30,9 @@ use crate::model::{
 use crate::molecules::{
     IssueMenu, IssueRowStyle, OverflowItem, OverflowMenu, StatusOptions, action_row, card_sections,
     centred_empty_state, choice_segments, empty_state, filter_tabs, hovercard_host, issue_headings,
-    issue_hovercard, issue_row, keyed_hover, overflow_menu, panel_frame, plain_comment_body,
+    issue_hovercard, issue_row, keyed_hover, overflow_menu, panel_frame,
 };
+use crate::organisms::plain_comment_body;
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::{h_flex, v_flex};

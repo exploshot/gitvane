@@ -119,7 +119,7 @@ const DIAMOND_STACK_ID: &str = "diamond-join-fixture";
 const JOIN_FILE: &str = "join-target.txt";
 const JOIN_MESSAGE: &str = "stack/d join";
 const LEADING_MESSAGE: &str = "stack/d lead";
-// NGG-372: squash/revert fixtures with separated and conflicting edits.
+// squash/revert fixtures with separated and conflicting edits.
 const PR2_BRANCH: &str = "pr2";
 const PR3_BRANCH: &str = "pr3";
 const PR4_BRANCH: &str = "pr4";
@@ -695,7 +695,7 @@ fn parent_of(repo: &Repository, oid: Oid) -> Oid {
     commit.parent_id(0).unwrap()
 }
 
-// Preview proposes oids without persisting objects (NGG-372); this replays
+// Preview proposes oids without persisting objects; this replays
 // the same cherry-pick as an oracle, persisted, to compare against and
 // inspect instead of resolving `proposed_oid` via `find_commit`.
 fn expected_rewrite(repo: &Repository, onto: Oid, original_tip: Oid) -> Oid {
@@ -1160,7 +1160,7 @@ fn restack_backups(repo: &Repository) -> Vec<String> {
         .collect()
 }
 
-// see NGG-425: the expected set is derived from the nodes the stack holds and
+// The expected set is derived from the nodes the stack holds and
 // the operations the test ran, so an empty restore namespace fails every site
 // that ran one to completion.
 fn assert_restore_point_shape(scenario: &Scenario, recorded: &[String], restore_scopes: &[&str]) {
@@ -1335,10 +1335,10 @@ fn synthetic_anchor_fixture(
     )
 }
 
-// NGG-452: the upstream squash lands on a trunk commit that already edited line
+// The upstream squash lands on a trunk commit that already edited line
 // one, so the anchor tree differs from the fork tree. pr3 repeats that same edit,
 // which a plain cherry-pick cannot reconcile with trunk's later refinement.
-// NGG-372 M3: detect the real PR1+PR2 squash and derive PR3's reparented edge.
+// Detect the real PR1+PR2 squash and derive PR3's reparented edge.
 fn anchor_fixture(name: &str, layers: AnchorLayers<'_>) -> Scenario {
     anchor_fixture_in(BareRemoteFixture::new(name), layers)
 }
@@ -1543,8 +1543,8 @@ fn partially_merged_anchor_fixture(
     }
 }
 
-// NGG-404: rebase both layers onto an independent landing commit.
-// NGG-460: the untouched landing base exercises NotMerged.
+// Rebase both layers onto an independent landing commit.
+// The untouched landing base exercises NotMerged.
 fn detection_synthetic_anchor_would_see(scenario: &Scenario) -> (Oid, Oid, StackMergeDetection) {
     let repo = scenario.repo();
     let fork = fork_of(scenario, PR3_BRANCH);
@@ -2167,7 +2167,7 @@ fn abort_restores_every_ref_and_removes_backups_and_pause_worktrees() {
     );
 }
 
-// see NGG-500: abort journals Aborted before cleanup, so a cleanup that cannot
+// Abort journals Aborted before cleanup, so a cleanup that cannot
 // lock every ref leaves residue that a retry of the recorded operation clears.
 #[test]
 fn abort_journals_before_cleanup_and_a_retry_clears_refs_it_could_not_lock() {
@@ -2250,10 +2250,10 @@ fn abort_journals_before_cleanup_and_a_retry_clears_refs_it_could_not_lock() {
     );
 }
 
-// see NGG-500: a crash before the abort journal write leaves the operation
+// A crash before the abort journal write leaves the operation
 // paused with its backups, so the retry rolls back from the recorded state.
-// see NGG-500: an abort already journaled only clears what cleanup left.
-// see NGG-500: an older abort deleted backups before journaling; with every
+// An abort already journaled only clears what cleanup left.
+// An older abort deleted backups before journaling; with every
 // branch already restored the retry must still reach Aborted.
 #[test]
 fn a_failed_journal_append_keeps_the_pause_and_refs_so_continue_can_retry() {
@@ -2498,16 +2498,16 @@ fn continue_re_pauses_on_a_later_commit_of_a_multi_commit_branch() {
     assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
-// see NGG-500: a crash after the re-pick but before the pause site refs move
+// A crash after the re-pick but before the pause site refs move
 // recovers into the new pause instead of committing against the old pick.
-// see NGG-500: a pause site write torn between base and pick must not replay
+// A pause site write torn between base and pick must not replay
 // the second commit twice.
 #[test]
 fn a_torn_pause_site_write_recovers_without_replaying_a_commit_twice() {
     picked_repause_recovers("restack-repause-torn-site", |sites| (sites.new_base, sites.old_pick));
 }
 
-// see NGG-500: a crash after CHERRY_PICK_HEAD but before the index write must
+// A crash after CHERRY_PICK_HEAD but before the index write must
 // re-pick rather than commit the parent tree and drop the change.
 #[test]
 fn a_repause_interrupted_near_cherry_pick_head_re_picks_the_conflict() {
@@ -2520,7 +2520,7 @@ fn a_repause_interrupted_near_cherry_pick_head_re_picks_the_conflict() {
     }
 }
 
-// see NGG-500: the armed intent lets a retry finish the interrupted re-pause,
+// The armed intent lets a retry finish the interrupted re-pause,
 // so it pauses on the next commit instead of refusing on the moved HEAD.
 #[test]
 fn a_failed_repause_retries_into_the_new_pause_without_committing_the_parent_tree() {
@@ -2564,7 +2564,7 @@ fn a_failed_repause_retries_into_the_new_pause_without_committing_the_parent_tre
     assert_multi_commit_completed(&scenario, &completed);
 }
 
-// NGG-372: keep one unchanged line between the trunk edit and the revert.
+// Keep one unchanged line between the trunk edit and the revert.
 #[test]
 fn squash_and_revert_layers_restack_cleanly_when_only_a_nearby_edit_is_concurrent() {
     let scenario = synthetic_anchor_fixture(
@@ -2600,11 +2600,11 @@ fn squash_and_revert_layers_restack_cleanly_when_only_a_nearby_edit_is_concurren
     assert_eq!(refs_after, expected_refs);
 }
 
-// see NGG-403: the journal carries the tier each node resolved at, so a resumed
+// The journal carries the tier each node resolved at, so a resumed
 // operation can tell a synthetic-anchor replay from a plain cherry-pick.
-// NGG-452: no fixture reached a successful tier-2 resolution, so the mapping from
+// No fixture reached a successful tier-2 resolution, so the mapping from
 // Replay's synthetic-anchor tier into the journal was only covered indirectly.
-// NGG-452: the durable tier only earns its keep if a resumed operation still tells a
+// The durable tier only earns its keep if a resumed operation still tells a
 // synthetic-anchor replay from a plain cherry-pick on a node it never revisited.
 #[test]
 fn squash_and_revert_layers_pause_at_tier_three_when_the_concurrent_edit_truly_conflicts() {
@@ -2628,25 +2628,25 @@ fn squash_and_revert_layers_pause_at_tier_three_when_the_concurrent_edit_truly_c
     assert_eq!(tip(scenario.repo(), PR4_BRANCH), scenario.original(PR4_BRANCH));
 }
 
-// see NGG-409: a tier two anchor that runs past its walk bound must decline by
+// A tier two anchor that runs past its walk bound must decline by
 // name instead of disappearing into an unexplained tier three pause.
-// NGG-401: the graph merge base collapses to `root` once pr1+pr2 are squashed onto
+// The graph merge base collapses to `root` once pr1+pr2 are squashed onto
 // trunk, while the content-equivalent point is the squash commit itself. The preview
 // must carry that collapse as a typed diagnostic rather than silently replaying against
 // the stale ancestor.
-// NGG-401: an ordinary linear stack with no rewritten parent must never report a
+// An ordinary linear stack with no rewritten parent must never report a
 // collapsed merge base for any of its nodes.
-// NGG-449: the collapse diagnostic is only computable while the restack replays, so
+// The collapse diagnostic is only computable while the restack replays, so
 // the operation journal has to carry it across a continue on the node that paused.
-// NGG-449: skipping the paused node must not erase the diagnostic that explains why
+// Skipping the paused node must not erase the diagnostic that explains why
 // its merge base was unusable in the first place.
-// NGG-449: aborting appends no step, so a per-step journal could not carry the
+// Aborting appends no step, so a per-step journal could not carry the
 // diagnostic; the operation-level record must still describe the collapse.
-// NGG-449: the other direction. pr4 never reached the anchor machinery, and a linear
+// The other direction. pr4 never reached the anchor machinery, and a linear
 // stack never collapses at all, so neither may acquire a diagnostic on a resume.
-// NGG-449: a stack whose parent was never rewritten journals no collapse at all.
-// NGG-372 M2: preserve clean replay across a trunk line insertion.
-// NGG-372 B1: retain the picked revert's trailing whitespace byte-for-byte.
+// A stack whose parent was never rewritten journals no collapse at all.
+// Preserve clean replay across a trunk line insertion.
+// Retain the picked revert's trailing whitespace byte-for-byte.
 #[test]
 fn a_partially_rebased_upstream_declines_the_anchor_that_would_discard_the_replayed_commit() {
     let scenario = partially_merged_anchor_fixture(
@@ -2702,7 +2702,7 @@ fn a_partially_rebased_upstream_declines_the_anchor_that_would_discard_the_repla
     scenario.assert_refs_at_originals();
 }
 
-// NGG-427: the decline is correct (NGG-405) but was invisible: both pauses carry
+// The decline is correct but was invisible: both pauses carry
 // reason=Conflict over the same paths, so only the journalled anchor verdict can
 // tell an upstream rewrite from a tier-1 content conflict.
 #[test]
@@ -3003,11 +3003,11 @@ fn append_packed_refs(scenario: &Scenario, names: &[&[u8]], oid: &str) {
         .unwrap();
 }
 
-// see NGG-430: a non-UTF-8 name, inside the restore namespace or anywhere
+// A non-UTF-8 name, inside the restore namespace or anywhere
 // else in packed-refs, must not fail the whole listing.
-// see NGG-430: a half-applied restore whose worktree still holds the
+// A half-applied restore whose worktree still holds the
 // restacked tree lists as checkout stale, so the refresh stays reachable.
-// see NGG-430: a linked worktree whose directory was deleted without a prune
+// A linked worktree whose directory was deleted without a prune
 // holds no tree, so it neither breaks the listing nor reads as stale.
 #[test]
 fn restack_moves_a_branch_with_a_deleted_unpruned_checkout() {
@@ -3025,7 +3025,7 @@ fn restack_moves_a_branch_with_a_deleted_unpruned_checkout() {
     worktree.prune(Some(&mut git2::WorktreePruneOptions::new())).unwrap();
 }
 
-// see NGG-501: a locked worktree whose directory is gone still binds its
+// A locked worktree whose directory is gone still binds its
 // branch, so the restack refuses before it journals or moves a ref.
 #[test]
 fn restack_refuses_a_branch_held_by_a_locked_worktree_with_a_deleted_directory() {
@@ -3053,11 +3053,11 @@ fn restack_refuses_a_branch_held_by_a_locked_worktree_with_a_deleted_directory()
     worktree.prune(Some(&mut options)).unwrap();
 }
 
-// see NGG-501: listing and restoring must agree on a locked worktree whose
+// Listing and restoring must agree on a locked worktree whose
 // directory is gone; both refuse the same typed missing-checkout rejection.
-// see NGG-430: a restore that moved every branch back still leaves a stale
+// A restore that moved every branch back still leaves a stale
 // checkout to refresh, so the listing must not call it already applied.
-// see NGG-430: the caller's own checkout cannot be refreshed, so the listing
+// The caller's own checkout cannot be refreshed, so the listing
 // names it apart and the panel shows a hint instead of the refresh action.
 #[test]
 fn restore_returns_every_node_to_its_pre_restack_tip_and_replays_as_a_no_op() {
@@ -3154,7 +3154,7 @@ fn restore_refuses_an_operation_that_never_completed() {
     assert_no_restack_residue(&scenario, &[]);
 }
 
-// see NGG-418: finish() writes the restore point and deletes backups before
+// finish() writes the restore point and deletes backups before
 // the terminal transition; when that transition itself fails, conclude()
 // routes into fail(), leaving a Failed operation with a consumable point.
 #[test]
@@ -3220,11 +3220,11 @@ fn restore_finishes_a_partially_written_restore_instead_of_refusing_it() {
     assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
-// see NGG-426: a half-applied restore is a stale worktree, not uncommitted
+// A half-applied restore is a stale worktree, not uncommitted
 // work, and the refusal must say so or the retry never resolves.
-// see NGG-426: a node whose ref this restore does not move must not be able to
+// A node whose ref this restore does not move must not be able to
 // refuse it, however dirty its worktree is.
-// see NGG-426: the stuck retry resolves through an explicit refresh, never by
+// The stuck retry resolves through an explicit refresh, never by
 // the restore silently discarding the worktree itself.
 #[test]
 fn refresh_rejects_replaced_checkout_or_admin_directory() {
@@ -3283,7 +3283,7 @@ fn run_refresh_directory_swap(swap_admin: bool) {
     unlink_worktree(&scenario);
 }
 
-// see NGG-426: refreshing discards a working tree, so the user's own checkout
+// Refreshing discards a working tree, so the user's own checkout
 // is never a target of the stack panel affordance.
 #[test]
 fn refresh_refuses_recreated_untracked_content_at_a_removed_restore_path() {
@@ -3428,11 +3428,11 @@ fn restore_refuses_a_dirty_checkout_and_refreshes_a_clean_one() {
     assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
-// see NGG-417: repeated restacks each write their own operation-scoped restore
+// Repeated restacks each write their own operation-scoped restore
 // point and nothing deletes the old ones; retention must bound the count.
-// see NGG-425: two operations over one stack each keep their own restore scope,
+// Two operations over one stack each keep their own restore scope,
 // and the standard residue guard must accept that steady state.
-// see NGG-417: stack_operation rows are never FK'd to stack, so deleting a
+// stack_operation rows are never FK'd to stack, so deleting a
 // stack needs an explicit, separate git-ref cleanup step; it must not touch
 // another operation's restore scope.
 #[test]
@@ -3481,7 +3481,7 @@ fn deleting_a_stack_removes_every_restore_ref_in_its_scope_and_spares_foreign_sc
     assert!(!after.contains(operation.id.as_str()));
 }
 
-// see NGG-412: a restack preview must carry both topologies so the frontend
+// A restack preview must carry both topologies so the frontend
 // can draw a before/after mini-DAG without re-deriving stack shape itself.
 fn carry_site_tip(scenario: &Scenario) -> Option<Oid> {
     site_tip(scenario, STACK_RESTACK_CARRY_REF_PREFIX)

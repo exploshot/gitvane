@@ -220,8 +220,7 @@ impl Engine {
         let peers = path.map(PeerDirectory::beside);
         let counter = initialise(&database, format)?;
         let metrics = Arc::new(EngineMetrics::new());
-        let enrollment =
-            peers.as_ref().map(|peers| peers.enroll(&metrics.snapshot())).transpose()?;
+        let enrollment = peers.as_ref().map(|peers| peers.enroll(&metrics.snapshot()));
         let database = Arc::new(database);
         let (published_sender, published) = watch::channel(counter);
         let published_sender = Arc::new(PublishedCounter::new(published_sender));

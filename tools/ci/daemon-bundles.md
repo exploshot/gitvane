@@ -3,15 +3,15 @@
 Run `make build-daemon DAEMON_TARGET=aarch64-unknown-linux-musl` or
 `make build-daemon DAEMON_TARGET=x86_64-unknown-linux-musl` on a configured Dagger
 engine. The source tree must be clean, because the bundle records its commit. The
-target is required. Builds take the shared gate lock and use separate
+target can be selected explicitly. Builds take the shared gate lock and use separate
 per-host, per-target, per-profile caches. The daemon release profile uses thin LTO.
 The builder runs on the engine's native platform. For a different target it uses
 Zig to cross-compile Rust and C dependencies, including vendored OpenSSL and zlib.
 Only bundle validation and the runtime `--probe` execute on the target platform.
 
-`make build-daemon` runs this target for the host's own daemon target:
-`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` or `aarch64-apple-darwin`
-(macOS arm64). An explicit `DAEMON_TARGET` overrides it. NGG-2209.
+`make build-daemon` defaults by host architecture to
+`x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`, including on a Mac.
+Select `DAEMON_TARGET=aarch64-apple-darwin` explicitly for macOS.
 
 For macOS, run `make build-daemon DAEMON_TARGET=aarch64-apple-darwin` with
 `MACOS_SDK` set to a complete macOS SDK directory, or with `xcrun` available.

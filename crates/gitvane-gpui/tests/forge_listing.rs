@@ -96,8 +96,15 @@ fn forge_listing_shows_loading_failure_retry_and_then_empty_results() {
     assert!(window.debug_bounds(FORGE_LOADING_SELECTOR).is_some());
     assert!(window.debug_bounds(FORGE_FAILED_SELECTOR).is_none());
     host.update(window, |host, cx| {
-        host.browser
-            .apply(retry, ForgeRepositoryPage { items: Vec::new(), page: 1, has_more: false });
+        host.browser.apply(
+            retry,
+            ForgeRepositoryPage {
+                items: Vec::new(),
+                page: 1,
+                has_more: false,
+                unavailable_local_repositories: Vec::new(),
+            },
+        );
         cx.notify();
     });
     support::redraw(window);
@@ -112,7 +119,12 @@ fn a_failed_second_page_keeps_the_loaded_rows_and_a_new_query_drops_them() {
     let (generation, _) = browser.begin_query(false).unwrap().unwrap();
     browser.apply(
         generation,
-        ForgeRepositoryPage { items: vec![repository("first")], page: 1, has_more: true },
+        ForgeRepositoryPage {
+            items: vec![repository("first")],
+            page: 1,
+            has_more: true,
+            unavailable_local_repositories: Vec::new(),
+        },
     );
     browser.toggle(0);
     assert_eq!(browser.selected_count(), 1);
@@ -137,7 +149,15 @@ fn a_failed_second_page_keeps_the_loaded_rows_and_a_new_query_drops_them() {
     assert!(window.debug_bounds(FORGE_LOADING_SELECTOR).is_none());
     host.update(window, |host, cx| {
         let items = vec![repository("first"), repository("second")];
-        host.browser.apply(generation, ForgeRepositoryPage { items, page: 2, has_more: false });
+        host.browser.apply(
+            generation,
+            ForgeRepositoryPage {
+                items,
+                page: 2,
+                has_more: false,
+                unavailable_local_repositories: Vec::new(),
+            },
+        );
         let listed: Vec<_> = host.browser.rows().iter().map(|row| row.name.as_str()).collect();
         assert_eq!(listed, ["first", "second"]);
         host.browser.begin_query(false).unwrap().unwrap();

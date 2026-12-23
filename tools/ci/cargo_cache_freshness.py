@@ -19,7 +19,7 @@ LOCK = '.gitvane-cargo-content.lock'
 EXCLUDED_DIRECTORIES = frozenset({
     '.git', '.direnv', '__pycache__', 'dist', 'node_modules', 'target',
 })
-COMPILE_COMMANDS = frozenset({'bench', 'build', 'check', 'clippy', 'run', 'test', 'zigbuild'})
+COMPILE_COMMANDS = frozenset({'bench', 'build', 'check', 'clippy', 'run', 'rustc', 'test', 'zigbuild'})
 SHA256_LENGTH = hashlib.sha256().digest_size * 2
 SHA256_DIGITS = frozenset('0123456789abcdef')
 MAX_TIMESTAMP_NS = (1 << 63) - 1

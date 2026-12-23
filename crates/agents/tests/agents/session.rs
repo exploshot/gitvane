@@ -4840,7 +4840,7 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
 }
 
 #[tokio::test]
-#[ignore = "NGG-70 live acceptance requires a real VM and rebuilt guest image"]
+#[ignore = "live acceptance requires a real VM and rebuilt guest image"]
 async fn live_guest_delivers_inbox_doorbell_during_running_task() {
     const READY_FILE: &str = "doorbell-ready";
     const RELEASE_FILE: &str = "doorbell-release";
@@ -4905,7 +4905,7 @@ async fn live_guest_delivers_inbox_doorbell_during_running_task() {
 }
 
 #[tokio::test]
-#[ignore = "NGG-70 live acceptance requires a real VM and rebuilt guest image"]
+#[ignore = "live acceptance requires a real VM and rebuilt guest image"]
 async fn live_guest_agent_reads_file_written_by_setup_overlay() {
     const STAGE_NAME: &str = ".gitvane-setup-overlay";
     const OUTPUT_FILE: &str = "installed.txt";
@@ -5015,13 +5015,13 @@ async fn assert_live_guest_agent_cannot_change_staged_conflict_bundle(environmen
 }
 
 #[tokio::test]
-#[ignore = "NGG-2106 live acceptance requires a rebuilt guest image"]
+#[ignore = "live acceptance requires a rebuilt guest image"]
 async fn live_guest_agent_with_environment_overlay_cannot_change_staged_conflict_bundle() {
     assert_live_guest_agent_cannot_change_staged_conflict_bundle(true).await;
 }
 
 #[tokio::test]
-#[ignore = "NGG-2106 live acceptance requires a rebuilt guest image"]
+#[ignore = "live acceptance requires a rebuilt guest image"]
 async fn live_guest_agent_with_git_overlay_cannot_change_staged_conflict_bundle() {
     assert_live_guest_agent_cannot_change_staged_conflict_bundle(false).await;
 }

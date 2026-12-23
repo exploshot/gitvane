@@ -16,6 +16,8 @@ mod branch_integration_contract;
 mod branch_integration_settings;
 #[path = "../code_retrieval.rs"]
 mod code_retrieval;
+#[path = "../companion.rs"]
+mod companion;
 #[path = "../conflict_agent.rs"]
 mod conflict_agent;
 #[path = "../daemon_artifact.rs"]
@@ -44,8 +46,6 @@ mod local_review;
 mod microvm;
 #[path = "../microvm_bounded_sha256.rs"]
 mod microvm_bounded_sha256;
-#[path = "../ngg_109_contract.rs"]
-mod ngg_109_contract;
 #[path = "../phase_two_contract.rs"]
 mod phase_two_contract;
 #[path = "../pr_query.rs"]
@@ -109,6 +109,8 @@ mod stack_contract;
 mod stack_resolution_tier_contract;
 #[path = "../stack_submission_contract.rs"]
 mod stack_submission_contract;
+#[path = "../tag_push_contract.rs"]
+mod tag_push_contract;
 #[path = "../team_membership.rs"]
 mod team_membership;
 #[path = "../user_guest_layer.rs"]

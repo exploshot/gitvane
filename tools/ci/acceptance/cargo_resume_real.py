@@ -1,4 +1,4 @@
-"""NGG-4143 real-cargo evidence: a run continues where a hard-killed run stopped.
+"""Real-cargo evidence: a run continues where a hard-killed run stopped.
 
 Usage: cargo_resume_real.py [--baseline DIR]   (DIR holds the pre-change tools/ci for the control)
 
@@ -147,7 +147,7 @@ def abort(tools, root, env, arguments=TEST_ARGS, raw=False):
 
 
 def scenario(tools, label, edit_a=False, raw=False):
-    with tempfile.TemporaryDirectory(prefix='ngg-4143-real-') as name:
+    with tempfile.TemporaryDirectory(prefix='cargo-resume-') as name:
         root = Path(name)
         write_workspace(root)
         env = environment(root)

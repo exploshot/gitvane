@@ -50,6 +50,7 @@ fn file(path: &str, hunks: Vec<DiffHunk>) -> DiffFile {
         new_blob: None,
         encoding: None,
         hunks,
+        content_unchanged: false,
     }
 }
 
@@ -208,7 +209,12 @@ fn a_hunk_inside_a_template_literal_is_colored_from_the_full_file() {
     ];
     let mut changed = file("src/a.ts", vec![hunk(false, lines)]);
     let blob = |oid: &str| {
-        Some(DiffBlob { working: None, oid: Some(oid.to_owned()), bytes: SOURCE.len() as u64 })
+        Some(DiffBlob {
+            working: None,
+            oid: Some(oid.to_owned()),
+            bytes: SOURCE.len() as u64,
+            lfs: None,
+        })
     };
     changed.old_blob = blob("old");
     changed.new_blob = blob("new");

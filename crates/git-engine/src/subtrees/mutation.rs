@@ -33,7 +33,7 @@ const PULL_OPERATION: &str = "pull_subtree";
 const PUSH_OPERATION: &str = "push_subtree";
 const SOURCE_OPERATION: &str = "subtree_source_url";
 const HEAD_REF: &str = "HEAD";
-// see NGG-193: a private scratch ref namespace; each fetch mints its own
+// A private scratch ref namespace; each fetch mints its own
 // unique name below so concurrent fetches on one repo never collide.
 const SUBTREE_FETCH_REF_PREFIX: &str = "refs/gitvane/subtree-fetch/";
 static SUBTREE_FETCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -58,7 +58,7 @@ const COMMIT_REFLOG_MESSAGE: &str = "subtree: commit fetched content";
 const DIR_TRAILER_PREFIX: &str = "git-subtree-dir:";
 const SPLIT_TRAILER_PREFIX: &str = "git-subtree-split:";
 const MAINLINE_TRAILER_PREFIX: &str = "git-subtree-mainline:";
-// see NGG-193: GitVane extension trailer, not part of upstream git-subtree.
+// GitVane extension trailer, not part of upstream git-subtree.
 const REMOTE_TRAILER_PREFIX: &str = "git-subtree-remote:";
 const PATH_SEPARATOR: char = '/';
 const PATHSPEC_NEGATION: char = '!';
@@ -114,7 +114,7 @@ pub fn add_subtree_with_remote(
         url.trailer_hint.as_deref(),
     );
     let parents: Vec<&Commit<'_>> = if squash { vec![&head] } else { vec![&head, &fetched] };
-    // see NGG-193: checkout before commit; HEAD must stay at the
+    // Checkout before commit; HEAD must stay at the
     // pre-mutation tree while checking out, or libgit2 treats the
     // untouched worktree as conflicting with the new baseline.
     checkpoint()?;
@@ -211,7 +211,7 @@ pub fn pull_subtree_with_remote(
         url.trailer_hint.as_deref(),
     );
     let parents: Vec<&Commit<'_>> = if squash { vec![&head] } else { vec![&head, &fetched] };
-    // see NGG-193: checkout before commit, same reasoning as add_subtree.
+    // Checkout before commit, same reasoning as add_subtree.
     checkpoint()?;
     require_clean_at_prefix(PULL_OPERATION, prefix, &repo)?;
     let recover = |err| {

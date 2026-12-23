@@ -255,7 +255,7 @@ pub fn stack(
     }
 }
 
-// see NGG-593: a restack journalled before migration 38 has no restore-edge
+// A restack journalled before migration 38 has no restore-edge
 // table to snapshot into, so its stack must carry no edges.
 pub fn stack_import_record() -> StackImportRecord {
     StackImportRecord {

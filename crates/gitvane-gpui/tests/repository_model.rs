@@ -79,6 +79,7 @@ fn subtree(prefix: &str) -> SubtreeEntry {
 
 fn data() -> RepositoryData {
     RepositoryData {
+        trunk: Listing::Listed("main".to_owned()),
         branches: vec![
             branch("zeta", RefKind::LocalBranch, None, false, 0),
             branch("main", RefKind::LocalBranch, None, true, 2),

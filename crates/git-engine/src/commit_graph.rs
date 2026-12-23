@@ -890,7 +890,7 @@ fn collect_reference_seed(
         operation: RESOLVE_REFERENCE_TIP_OPERATION,
         detail: format!("{name}: {}", err.message()),
     })?;
-    // NGG-21: snapshot headers; materialization validates commit payloads.
+    // Snapshot headers; materialization validates commit payloads.
     let oid = match kind {
         ObjectType::Commit => target,
         ObjectType::Tag => {

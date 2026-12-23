@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result};
+use shared_types::provider::ProviderMergeMethod;
 use shared_types::text_safety::is_bidi_control;
 
 use crate::{
@@ -26,7 +27,7 @@ pub struct BranchAnchor {
 }
 
 impl BranchAnchor {
-    // see NGG-4244: a deleted or AGit head is only a pull request ref.
+    // A deleted or AGit head is only a pull request ref.
     pub fn branch_name(&self) -> Option<&str> {
         (!is_pull_ref(&self.ref_name)).then_some(self.ref_name.as_str())
     }
@@ -69,6 +70,22 @@ impl ChangeRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeStanding {
+    pub change: ChangeRequest,
+    pub labels: Vec<String>,
+    pub reviewers: Vec<String>,
+    pub merge_methods: Option<Vec<ProviderMergeMethod>>,
+    pub auto_merge: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadPipeline {
+    pub id: u64,
+    pub sha: String,
+    pub passed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeStackMembership {
     pub id: u64,
     pub number: u64,
@@ -78,7 +95,7 @@ pub struct NativeStackMembership {
     pub position: Option<u64>,
 }
 
-// see NGG-377: GitHub native Stacks preview; a Stack's embedded PR summary.
+// GitHub native Stacks preview; a Stack's embedded PR summary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackPullRequestState {
     Open,

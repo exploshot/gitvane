@@ -17,7 +17,6 @@ use crate::transport::bounded::read_capped;
 
 pub const FEEDBACK_ORIGIN: &str = "https://aethercrystal.youtrack.cloud";
 pub const FEEDBACK_FORM_UUID: &str = "fdd71457-992d-4f27-9644-85d2f2dd0766";
-// see NGG-286
 pub const FEEDBACK_ANONYMOUS_EMAIL: &str = "feedback@gitvane.dev";
 pub const FEEDBACK_MAX_EMAIL_BYTES: usize = 254;
 pub const FEEDBACK_MAX_SUMMARY_BYTES: usize = 255;
@@ -198,7 +197,6 @@ fn decode_attachment(attachment: &FeedbackAttachment) -> Result<Vec<u8>> {
     let bytes = STANDARD
         .decode(&attachment.data_base64)
         .map_err(|_| Error::FeedbackAttachmentInvalid { reason: "base64 data" })?;
-    // see NGG-1970
     if (bytes.is_empty() && attachment.kind != FeedbackAttachmentKind::Logs)
         || bytes.len() > FEEDBACK_MAX_FILE_BYTES
     {

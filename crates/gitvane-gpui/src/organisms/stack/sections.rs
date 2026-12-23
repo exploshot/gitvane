@@ -1,5 +1,4 @@
 use crate::molecules::content_layout as layout;
-use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
@@ -8,7 +7,8 @@ use super::common::pull_request_trigger;
 use super::{StackCards, StackHandler};
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, IconSize, action_click, action_press, badge, button,
-    icon_sized, lane_canvas, muted_text, press, pressable, section_title, soft_badge, text_action,
+    icon_sized, lane_canvas, lane_tail, meta_text, muted_text, press, pressable, section_title,
+    soft_badge, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,25 +19,22 @@ use crate::element_ids::{
     stack_commit_id,
 };
 use crate::model::{
-    DisplayRail, StackAction, StackBranchRow, StackCandidateRow, StackOverviewGroup,
-    StackPreviewGraph, StackSections,
+    StackAction, StackBranchRow, StackCandidateRow, StackOverviewGroup, StackPreviewGraph,
+    StackSections, StackTrunkRow,
 };
 use crate::molecules::{identified_branch_chip, section_caption, stack_grid};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
-fn candidate_chain(index: usize, branches: &[String]) -> Div {
-    layout::inline(layout::COMPACT).flex_wrap().children(branches.iter().enumerate().flat_map(
+fn candidate_chain(index: usize, branches: &[(String, usize)]) -> Div {
+    let color = theme::palette().text_muted;
+    layout::inline(layout::COMPACT).flex_wrap().children(branches.iter().enumerate().map(
         |(position, branch)| {
-            let separator = (position > 0).then(|| {
-                icon_sized(IconName::ChevronRight, IconSize::Tiny, theme::palette().text_muted)
-                    .into_any_element()
-            });
-            separator.into_iter().chain(std::iter::once(
-                identified_branch_chip(stack_candidate_chip_id(index, position), branch.clone())
-                    .flex_none()
-                    .into_any_element(),
-            ))
+            let separator =
+                (position > 0).then(|| icon_sized(IconName::ChevronRight, IconSize::Tiny, color));
+            layout::inline(layout::COMPACT).flex_none().children(separator).child(
+                identified_branch_chip(stack_candidate_chip_id(index, position), branch.clone()),
+            )
         },
     ))
 }
@@ -127,88 +124,114 @@ pub fn candidate_section(
     )
 }
 
-pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Option<Div> {
+pub fn branch_section(
+    rows: &[StackBranchRow],
+    trunk: Option<&StackTrunkRow>,
+    on_action: &StackHandler,
+) -> Option<Div> {
     if rows.is_empty() {
         return None;
     }
-    Some(layout::column(layout::COMPACT).child(section_title(copy::STACK_BUILT_ON)).children(
-        rows.iter().enumerate().map(|(index, row)| {
+    Some(
+        layout::column(layout::COMPACT).child(section_title(copy::STACK_BUILT_ON)).child(
             v_flex()
-                .child(pressable(
-                    gpui_base::h_flex()
-                        .when(row.focused, |element| element.bg(theme::palette().accent_bg.rgba()))
-                        .child(lane_canvas(
-                            DisplayRail::new(row.rail.clone(), index, Rc::default()),
-                            theme::GRAPH_RAIL_WIDTH_PX,
-                            index,
-                            None,
+                .children(rows.iter().enumerate().map(|(index, row)| {
+                    v_flex()
+                        .relative()
+                        .pb(layout::COMPACT)
+                        .child(lane_tail(row.rail.clone()))
+                        .child(pressable(
+                            gpui_base::h_flex()
+                                .when(row.focused, |element| {
+                                    element.bg(theme::palette().accent_bg.rgba())
+                                })
+                                .child(lane_canvas(
+                                    row.rail.clone(),
+                                    theme::GRAPH_RAIL_WIDTH_PX,
+                                    index,
+                                    None,
+                                ))
+                                .child(
+                                    layout::inline(layout::LOOSE)
+                                        .debug_selector({
+                                            let id = stack_branch_id(index);
+                                            move || id
+                                        })
+                                        .flex_1()
+                                        .min_w_0()
+                                        .type_primary()
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .max_w(px(theme::STACK_TREE_NAME_MAX_PX))
+                                                .truncate()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .child(row.label.clone()),
+                                        )
+                                        .child(
+                                            layout::flexible()
+                                                .truncate()
+                                                .children(row.detail.clone().map(muted_text)),
+                                        )
+                                        .children(row.actions.iter().map(|(action, label)| {
+                                            let id = stack_branch_action_id(index, label);
+                                            let click = action_click(on_action, *action);
+                                            text_action(
+                                                id,
+                                                *label,
+                                                press(move |event, window, cx| {
+                                                    cx.stop_propagation();
+                                                    click(event, window, cx)
+                                                }),
+                                            )
+                                        })),
+                                ),
+                            stack_branch_row_id(index),
+                            action_press(on_action, row.select),
                         ))
                         .child(
-                            layout::inline(layout::LOOSE)
+                            layout::inline(layout::COMPACT)
+                                .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
+                                .children(row.chips.iter().enumerate().map(|(position, chip)| {
+                                    let id = stack_chip_id(index, position);
+                                    div()
+                                        .debug_selector(move || id)
+                                        .child(badge(chip.label.clone(), chip.tone))
+                                })),
+                        )
+                        .children(row.commits.iter().enumerate().map(|(position, commit)| {
+                            layout::inline(layout::NORMAL)
+                                .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
+                                .child(muted_text(commit.short_oid.clone()))
+                                .child(layout::flexible().truncate().child(commit.subject.clone()))
+                                .child(text_action(
+                                    stack_commit_action_id(index, position),
+                                    copy::STACK_ACTION_HISTORY,
+                                    action_press(on_action, commit.action),
+                                ))
                                 .debug_selector({
-                                    let id = stack_branch_id(index);
+                                    let id = stack_commit_id(index, position);
                                     move || id
                                 })
-                                .flex_1()
-                                .min_w_0()
-                                .type_primary()
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .max_w(px(theme::STACK_TREE_NAME_MAX_PX))
-                                        .truncate()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(row.label.clone()),
-                                )
-                                .child(
-                                    layout::flexible()
-                                        .truncate()
-                                        .children(row.detail.clone().map(muted_text)),
-                                )
-                                .children(row.actions.iter().map(|(action, label)| {
-                                    let id = stack_branch_action_id(index, label);
-                                    let click = action_click(on_action, *action);
-                                    text_action(
-                                        id,
-                                        *label,
-                                        press(move |event, window, cx| {
-                                            cx.stop_propagation();
-                                            click(event, window, cx)
-                                        }),
-                                    )
-                                })),
-                        ),
-                    stack_branch_row_id(index),
-                    action_press(on_action, row.select),
-                ))
-                .child(layout::inline(layout::COMPACT).pl(px(theme::GRAPH_RAIL_WIDTH_PX)).children(
-                    row.chips.iter().enumerate().map(|(position, chip)| {
-                        let id = stack_chip_id(index, position);
-                        div().debug_selector(move || id).child(badge(chip.label.clone(), chip.tone))
-                    }),
-                ))
-                .children(row.commits.iter().enumerate().map(|(position, commit)| {
-                    layout::inline(layout::NORMAL)
-                        .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
-                        .child(muted_text(commit.short_oid.clone()))
-                        .child(layout::flexible().truncate().child(commit.subject.clone()))
-                        .child(text_action(
-                            stack_commit_action_id(index, position),
-                            copy::STACK_ACTION_HISTORY,
-                            action_press(on_action, commit.action),
+                        }))
+                        .children(row.more_commits.then(|| {
+                            div()
+                                .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
+                                .child(muted_text(copy::STACK_MORE_COMMITS))
+                        }))
+                }))
+                .children(trunk.map(|trunk| {
+                    gpui_base::h_flex()
+                        .child(lane_canvas(
+                            trunk.rail.clone(),
+                            theme::GRAPH_RAIL_WIDTH_PX,
+                            rows.len(),
+                            None,
                         ))
-                        .debug_selector({
-                            let id = stack_commit_id(index, position);
-                            move || id
-                        })
-                }))
-                .children(row.more_commits.then(|| {
-                    div()
-                        .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
-                        .child(muted_text(copy::STACK_MORE_COMMITS))
-                }))
-        }),
-    ))
+                        .child(meta_text(trunk.branch.clone()))
+                })),
+        ),
+    )
 }
 
 pub fn overview_section(groups: &[StackOverviewGroup]) -> Option<Div> {

@@ -51,6 +51,11 @@ fn companion_right(capability: CompanionCapability) -> &'static str {
         CompanionCapability::ReadToolOutput => {
             "can read tool results of agent runs, file contents included"
         }
+        CompanionCapability::WriteReviews => "can write, answer and submit review comments",
+        CompanionCapability::ManagePullRequests => {
+            "can rerun checks and change reviewers, labels and draft state"
+        }
+        CompanionCapability::MergePullRequests => "can merge pull requests",
         CompanionCapability::DecideToolCalls => {
             "can allow or deny single tool calls of agent runs and read their arguments"
         }
@@ -74,6 +79,12 @@ pub fn companion_action(capability: CompanionCapability, allowed: bool) -> &'sta
         (CompanionCapability::SteerRuns, true) => "Stop instructing agents",
         (CompanionCapability::SubmitReviews, false) => "Allow review decisions",
         (CompanionCapability::SubmitReviews, true) => "Stop review decisions",
+        (CompanionCapability::WriteReviews, false) => "Allow review comments",
+        (CompanionCapability::WriteReviews, true) => "Stop review comments",
+        (CompanionCapability::ManagePullRequests, false) => "Allow pull request changes",
+        (CompanionCapability::ManagePullRequests, true) => "Stop pull request changes",
+        (CompanionCapability::MergePullRequests, false) => "Allow merging",
+        (CompanionCapability::MergePullRequests, true) => "Stop merging",
         (CompanionCapability::ReadToolOutput, false) => "Allow tool results",
         (CompanionCapability::ReadToolOutput, true) => "Stop tool results",
         (CompanionCapability::DecideToolCalls, false) => "Allow deciding tool calls",
@@ -92,6 +103,9 @@ pub fn companion_action_title(
         (CompanionCapability::SteerRuns, _) => "Phone action: instruct agent",
         (CompanionCapability::SubmitReviews, Some(false)) => "Phone action: request changes",
         (CompanionCapability::SubmitReviews, _) => "Phone action: approve pull request",
+        (CompanionCapability::WriteReviews, _) => "Phone action: write review comment",
+        (CompanionCapability::ManagePullRequests, _) => "Phone action: change pull request",
+        (CompanionCapability::MergePullRequests, _) => "Phone action: merge pull request",
         (CompanionCapability::ReadToolOutput, _) => "Phone action: read tool results",
         (CompanionCapability::DecideToolCalls, Some(false)) => "Phone action: deny tool call",
         (CompanionCapability::DecideToolCalls, _) => "Phone action: allow tool call once",

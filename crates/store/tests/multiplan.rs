@@ -47,7 +47,7 @@ pub(crate) fn fixture() -> MultiplanSnapshot {
     let first = MultiplanPr {
         id: FIRST_PR_ID.to_owned(),
         multiplan_id: MULTIPLAN_ID.to_owned(),
-        key: "NGG-1".to_owned(),
+        key: "PROJ-1".to_owned(),
         source: MultiplanPrSource::Provider {
             identity: ProviderPrIdentity {
                 provider_account_id: "account-1".to_owned(),

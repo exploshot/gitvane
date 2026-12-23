@@ -302,7 +302,7 @@ fn merge_local_updates(
     {
         return Err(Error::TeamDocumentRef {
             ref_name: own.ref_name.clone(),
-            reason: own.reason,
+            reason: own.reason.clone(),
             cause: own.cause.clone(),
         });
     }

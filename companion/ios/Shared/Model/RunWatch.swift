@@ -59,7 +59,8 @@ final class RunWatch {
     }
 
     func follow(_ host: HostModel) async {
-        guard let connection = host.connection, host.isConnected, !hasEnded else { return }
+        guard host.isConnected, !hasEnded else { return }
+        let connection = host.connection
         steps = []
         log.startOver()
         do {

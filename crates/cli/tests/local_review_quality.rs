@@ -1078,7 +1078,7 @@ fn dependency_fixture() -> (common::Fixture, std::path::PathBuf, String, String)
 }
 
 #[test]
-fn ngg_4159_dependency_tree_why_locate_usages_and_bump_answer_with_checked_facts() {
+fn dependency_tree_why_locate_usages_and_bump_answer_with_checked_facts() {
     let (fixture, data, base, _) = dependency_fixture();
     common::commit_file(&fixture, "src/lib.rs", "use unicode_width::UnicodeWidthStr;\n");
     let ask = |args: &[&str], operation: &str| {

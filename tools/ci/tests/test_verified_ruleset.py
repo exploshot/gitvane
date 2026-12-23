@@ -1,27 +1,23 @@
+import importlib.util
 import json
 from pathlib import Path
-import re
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[3]
 RULESET = ROOT / '.github/rulesets/verified-protected-branches.json'
-WORKFLOW = ROOT / '.github/workflows/verify.yml'
-GITHUB_ACTIONS_INTEGRATION_ID = 15368
+SPEC = importlib.util.spec_from_file_location('approved_commit', ROOT / 'tools/ci/approved_commit.py')
+approved_commit = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(approved_commit)
 
 
 class VerifiedRulesetTests(unittest.TestCase):
-    def test_required_check_is_bound_to_github_actions_verify_job(self):
-        ruleset = json.loads(RULESET.read_text())
-        required_rules = [
-            rule for rule in ruleset['rules']
-            if rule['type'] == 'required_status_checks'
-        ]
-        self.assertEqual(len(required_rules), 1)
-        checks = required_rules[0]['parameters']['required_status_checks']
-        self.assertEqual(len(checks), 1)
-        self.assertEqual(checks[0]['integration_id'], GITHUB_ACTIONS_INTEGRATION_ID)
-        workflow = WORKFLOW.read_text()
-        jobs = re.findall(r'^  verify:\n    name: (.+)$', workflow, re.MULTILINE)
-        self.assertEqual(len(jobs), 1)
-        self.assertEqual(checks[0]['context'], jobs[0])
+    def test_main_requires_the_record_only_our_workflow_can_make(self):
+        rules = {rule['type']: rule.get('parameters') for rule in json.loads(RULESET.read_text())['rules']}
+        self.assertEqual(rules, {
+            'required_deployments': {'required_deployment_environments': [approved_commit.VERIFIED_ENVIRONMENT]},
+            'non_fast_forward': None, 'deletion': None})
+
+
+if __name__ == '__main__':
+    unittest.main()

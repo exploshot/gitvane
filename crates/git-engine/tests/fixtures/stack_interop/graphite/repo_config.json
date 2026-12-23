@@ -1,0 +1,10 @@
+{
+  "trunk": "main",
+  "trunks": [
+    {
+      "name": "main"
+    }
+  ],
+  "lastFetchedPRInfoMs": 1767225600000,
+  "lastFetchedFeatureFlagsInMs": 1767225600005
+}

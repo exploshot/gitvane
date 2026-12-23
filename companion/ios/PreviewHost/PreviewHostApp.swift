@@ -35,6 +35,7 @@ struct FixtureOwner: OwnerCheck {
     var answer = OwnerAnswer.confirmed
 
     func confirm(_ reason: String) async -> OwnerAnswer { answer }
+    func confirmByBiometry(_ reason: String) async -> OwnerAnswer { answer }
 }
 
 @MainActor
@@ -53,23 +54,54 @@ enum PreviewHost {
         let files = SnapshotFiles(folder: .temporaryDirectory.appending(path: "preview-\(link)"))
         do {
             if screen != "welcome" { try secrets.store([computer], in: .computers) }
-            if link != "connected", link != "missing" { try files.write(lastKnown, of: computer) }
+            if link != "connected" { try files.write(lastKnown, of: computer) }
         } catch { fatalError("\(error)") }
         secrets.refuseReads(screen == "unread")
-        let open: OpenConnection? = states[link].map { state in
-            let isQuiet = settings.string(forKey: "world") == "quiet"
-            let answers = settings.string(forKey: "refusal").map { [FixtureConnection.Answer.refused($0)] }
-            return { _, _ in
-                FixtureConnection(state: state, world: isQuiet ? .quiet : .busy, answers: answers ?? [])
-            }
+        let state = states[link] ?? .connected
+        let isQuiet = settings.string(forKey: "world") == "quiet"
+        let answers = settings.string(forKey: "refusal").map { [FixtureConnection.Answer.refused($0)] }
+            ?? settings.string(forKey: "answers").flatMap { Self.scripted[$0] }
+        var world = isQuiet ? FixtureWorld.quiet : .busy
+        world.draft = drafts[settings.string(forKey: "draft") ?? ""] ?? []
+        if screen == "failing" { world.pull = FixtureWorld.failingPull }
+        if let pull = pulls[settings.string(forKey: "pull") ?? ""] { world.pull = pull }
+        let made = world
+        let fileRefusal = settings.string(forKey: "fileRefusal")
+        let open: OpenConnection = { _, _ in
+            FixtureConnection(
+                state: state, world: made, answers: answers ?? [],
+                fileRefusal: fileRefusal)
         }
         let app = AppModel(
             secrets: secrets, files: files,
-            owner: FixtureOwner(answer: screen == "lock" ? .declined : .confirmed), open: open)
+            owner: FixtureOwner(answer: screen == "lock" ? .declined : .confirmed), open: open,
+            lossGrace: settings.bool(forKey: "settled") ? .zero : HostModel.lossGrace)
         show(screen, in: app)
         if settings.bool(forKey: "decide") { decide(in: app) }
         return app
     }
+
+    private static let scripted: [String: [FixtureConnection.Answer]] = [
+        "lost": [.answerAndReadLost], "open": [.staysOpen],
+    ]
+
+    private static let drafts: [String: [CompanionDraftComment]] = [
+        "pending": [pending("Please name this constant.", outdated: false, cut: false)],
+        "outdated": [pending("Does this still hold after the push?", outdated: true, cut: false)],
+        "cut": [pending(String(repeating: "A very long finding. ", count: 12), outdated: false, cut: true)],
+    ]
+
+    private static func pending(_ body: String, outdated: Bool, cut: Bool) -> CompanionDraftComment {
+        CompanionDraftComment(
+            id: "d1",
+            anchor: CompanionAnchor(
+                path: FixtureWorld.filePaths[0], oldSide: false, line: 88, start: nil),
+            body: body, editable: !cut, outdated: outdated, cut: cut)
+    }
+
+    private static let pulls: [String: CompanionPullRequest] = [
+        "scheduled": FixtureWorld.scheduledPull, "unallowed": FixtureWorld.unallowedPull,
+    ]
 
     private static let states: [String: ConnectionState] = [
         "connected": .connected, "connecting": .connecting, "silent": .silent,
@@ -106,6 +138,23 @@ enum PreviewHost {
         case "review":
             app.tab = .reviews
             app.paths[.reviews] = [.review(ReviewReference(repository: "a", number: 412))]
+        case "checks", "failing":
+            app.tab = .reviews
+            let review = ReviewReference(repository: "a", number: 412)
+            app.paths[.reviews] = [.review(review), .pullRequest(review)]
+        case "log":
+            app.tab = .reviews
+            let review = ReviewReference(repository: "a", number: 412)
+            app.paths[.reviews] = [
+                .review(review), .pullRequest(review),
+                .jobLog(repository: "a", check: FixtureWorld.openPull.checks[1]),
+            ]
+        case "diff":
+            app.tab = .reviews
+            let review = ReviewReference(repository: "a", number: 412)
+            let file = ReviewFileReference(
+                review: review, head: "8c41f0be2277", files: FixtureWorld.listedFiles, index: 0)
+            app.paths[.reviews] = [.review(review), .file(file)]
         case "approval": app.paths[.overview] = [.approval(world.approvals[1])]
         case "stale":
             var older = world.approvals[0]

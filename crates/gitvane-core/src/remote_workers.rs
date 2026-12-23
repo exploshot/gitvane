@@ -34,7 +34,6 @@ pub struct RemoteWorkerSubscription {
     pub unacknowledged_limit: u64,
 }
 
-// see NGG-243
 #[derive(Default)]
 pub struct OutputOwner {
     subscription: Option<u64>,

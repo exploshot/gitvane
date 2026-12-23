@@ -9,8 +9,8 @@ use crate::sql_support::{
 const NEWER_REFRESH_OFFSET: i64 = 2;
 const OLDER_REFRESH_OFFSET: i64 = 1;
 const DUPLICATE_STACK_UPDATE_OFFSET: i64 = 1;
-const STACK_ID: &str = "stack-ngg-1160";
-const REPOSITORY_IDENTITY: &str = "repository-ngg-1160";
+const STACK_ID: &str = "stack-proj-1160";
+const REPOSITORY_IDENTITY: &str = "repository-proj-1160";
 
 fn viewer_teams(values: &[(&str, &str)]) -> ViewerTeams {
     let teams = ViewerTeams::new(

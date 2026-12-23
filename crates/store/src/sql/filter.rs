@@ -72,7 +72,7 @@ impl std::fmt::Display for UnsupportedPredicate {
     }
 }
 
-// see NGG-324: a rejected row stays owned and orderable, so the reason is typed
+// A rejected row stays owned and orderable, so the reason is typed
 // rather than a formatted string the caller has to parse.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavedPrViewDefect {

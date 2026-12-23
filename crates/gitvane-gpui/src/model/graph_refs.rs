@@ -86,13 +86,14 @@ pub struct GraphRefView {
     pub name: String,
     pub kind: RefRowKind,
     pub tone: RefTone,
+    pub color: Option<usize>,
     pub worktree: Option<String>,
     pub action: GraphRefAction,
     pub tracking: RefTracking,
 }
 
 impl GraphRefView {
-    pub fn of(branch: &BranchRef, trackers: &TrackerIndex) -> Self {
+    pub fn of(branch: &BranchRef, trackers: &TrackerIndex, default_branch: Option<&str>) -> Self {
         let kind = match branch.kind {
             RefKind::LocalBranch => RefRowKind::LocalBranch,
             RefKind::RemoteBranch => RefRowKind::RemoteBranch,
@@ -106,6 +107,8 @@ impl GraphRefView {
         let tracking = RefTracking::of(branch, trackers);
         Self {
             id: branch.full_name.clone(),
+            color: (kind != RefRowKind::Tag)
+                .then(|| theme::branch_color_index(&branch.full_name, default_branch)),
             name: branch.name.clone(),
             kind,
             tone,

@@ -125,6 +125,7 @@ pub struct MultiplanPanelView {
     pub state: MultiplanDetailState,
     pub heading: String,
     pub branch: Option<String>,
+    pub repository_path: Option<String>,
     pub read: PillView,
     pub repository: Option<MultiplanRepositoryNotice>,
     pub steps: Vec<MultiplanCheckView>,
@@ -320,6 +321,7 @@ impl MultiplanTab {
             } else {
                 copy::multiplan_dotted(&pr.key, &pr.title)
             },
+            repository_path: pr.repository.local_path.clone(),
             branch: match &pr.source {
                 MultiplanPrSource::Local { branch_ref } => branch_ref
                     .strip_prefix(copy::GIT_LOCAL_BRANCH_PREFIX)

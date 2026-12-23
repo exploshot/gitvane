@@ -1180,7 +1180,6 @@ replay:
 			DWORD location_length;
 			char *location8;
 
-			/* NGG-143, NGG-144, NGG-145 */
 			if (t->owner->connect_opts.follow_redirects == GIT_REMOTE_REDIRECT_NONE) {
 				git_error_set(GIT_ERROR_HTTP, "redirects are disabled");
 				return -1;

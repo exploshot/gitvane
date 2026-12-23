@@ -103,18 +103,48 @@ struct SnapshotFiles {
     }
 
     func write(_ snapshot: HostSnapshot, of computer: Computer) throws {
+        try save(snapshot, to: file(computer))
+    }
+
+    private func unsentFile(_ computer: Computer) -> URL {
+        folder.appending(path: computer.id).appendingPathExtension("unsent.json")
+    }
+
+    private func save(_ value: some Encodable, to file: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var excluded = folder
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try excluded.setResourceValues(values)
-        try JSONEncoder().encode(snapshot)
-            .write(to: file(computer), options: [.atomic, .completeFileProtection])
+        try JSONEncoder().encode(value).write(to: file, options: [.atomic, .completeFileProtection])
+    }
+
+    func readUnsent(_ computer: Computer) throws -> [UnsentKey: Unsent] {
+        let file = unsentFile(computer)
+        guard FileManager.default.fileExists(atPath: file.path()) else { return [:] }
+        let stored = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
+        let current = try JSONSerialization.data(withJSONObject: Self.withMergeShown(stored))
+        let saved = try JSONDecoder().decode([SavedText].self, from: current)
+        return Dictionary(saved.map { ($0.key, $0.value) }) { $1 }
+    }
+
+    private static func withMergeShown(_ value: Any) -> Any {
+        if let list = value as? [Any] { return list.map(withMergeShown) }
+        guard var object = (value as? [String: Any])?.mapValues(withMergeShown) else { return value }
+        if var submit = object["submit"] as? [String: Any], submit["mergeShown"] == nil {
+            submit["mergeShown"] = false
+            object["submit"] = submit
+        }
+        return object
+    }
+
+    func writeUnsent(_ unsent: [UnsentKey: Unsent], of computer: Computer) throws {
+        try save(unsent.map { SavedText(key: $0.key, value: $0.value) }, to: unsentFile(computer))
     }
 
     func remove(_ computer: Computer) throws {
-        let file = file(computer)
-        if FileManager.default.fileExists(atPath: file.path()) {
+        for file in [file(computer), unsentFile(computer)]
+        where FileManager.default.fileExists(atPath: file.path()) {
             try FileManager.default.removeItem(at: file)
         }
     }

@@ -15,7 +15,7 @@ const IPV6_LITERAL_CLOSE: char = ']';
 const MALFORMED_PROVIDER_HOST: &str =
     "provider host must be a dns name or ipv6 literal with no scheme, port or path";
 
-// see NGG-344: one normalization shared by the write and the lookup side, so a
+// One normalization shared by the write and the lookup side, so a
 // stored host never drifts out of SQLite BINARY equality with a remote host.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProviderHost(String);
@@ -42,7 +42,7 @@ impl ProviderHost {
     }
 }
 
-// see NGG-344: url::Url::host_str yields the bracketed form for an address
+// url::Url::host_str yields the bracketed form for an address
 // literal, so the bracketed form is what both sides of the equality hold.
 fn is_ipv6_literal(value: &str) -> bool {
     value

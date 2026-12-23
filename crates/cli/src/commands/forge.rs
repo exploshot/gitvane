@@ -18,6 +18,7 @@ const CLONED_MARKER: &str = "cloned at";
 const PUBLIC_LABEL: &str = "public";
 const PRIVATE_LABEL: &str = "private";
 const INTERNAL_LABEL: &str = "internal";
+const LOCAL_REPOSITORY_NOTICE: &str = "note: could not read local repository";
 const MORE_PAGES_NOTICE: &str = "more repositories: pass --page";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -60,6 +61,13 @@ async fn repos(args: ReposArgs) -> Result<Output, Failure> {
 
 fn repositories_text(page: &ForgeRepositoryPage) -> String {
     let mut lines: Vec<String> = page.items.iter().map(repository_line).collect();
+    for failure in &page.unavailable_local_repositories {
+        lines.push(format!(
+            "{LOCAL_REPOSITORY_NOTICE} {:?}: {}",
+            crate::views::sanitize(&failure.path),
+            crate::views::sanitize(&failure.reason)
+        ));
+    }
     if page.has_more {
         lines.push(MORE_PAGES_NOTICE.to_owned());
     }

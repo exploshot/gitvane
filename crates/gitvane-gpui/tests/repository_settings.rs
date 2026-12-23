@@ -137,24 +137,25 @@ fn foreign_malformed_and_unsafe_links_do_not_resolve_to_connected_entities() {
 fn tracker_links_require_the_connected_origin_and_a_complete_issue_key() {
     let jira = tracked(TrackerSource::Jira);
     assert_eq!(
-        jira.markdown_link_target("https://tracker.example/jira/browse/NGG-4288"),
-        Some(CardTarget::Reference("NGG-4288".into()))
+        jira.markdown_link_target("https://tracker.example/jira/browse/PROJ-4288"),
+        Some(CardTarget::Reference("PROJ-4288".into()))
     );
     for url in [
-        "https://tracker.example.evil/jira/browse/NGG-4288",
-        "https://tracker.example/jira/browse/NGG-4288/extra",
+        "https://tracker.example.evil/jira/browse/PROJ-4288",
+        "https://tracker.example/jira/browse/PROJ-4288/extra",
     ] {
         assert_eq!(jira.markdown_link_target(url), None, "{url}");
     }
     let youtrack = tracked(TrackerSource::YouTrack);
-    for suffix in ["NGG-4288", "ngg-4288", "NGG-4288/Markdown-links", "ngg-4288/Markdown-links"] {
+    for suffix in ["PROJ-4288", "proj-4288", "PROJ-4288/Markdown-links", "proj-4288/Markdown-links"]
+    {
         let url = format!("https://tracker.example/jira/issue/{suffix}");
         assert_eq!(
             youtrack.markdown_link_target(&url),
-            Some(CardTarget::Reference("NGG-4288".into()))
+            Some(CardTarget::Reference("PROJ-4288".into()))
         );
     }
-    for suffix in ["NGG-4288/../other", "NGG-4288/.", "NGG-4288/title/extra"] {
+    for suffix in ["PROJ-4288/../other", "PROJ-4288/.", "PROJ-4288/title/extra"] {
         let url = format!("https://tracker.example/jira/issue/{suffix}");
         assert_eq!(youtrack.markdown_link_target(&url), None, "{url}");
     }

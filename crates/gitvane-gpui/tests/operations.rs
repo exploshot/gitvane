@@ -45,6 +45,7 @@ fn branch(name: &str, is_head: bool, oid: &str) -> BranchRef {
 
 fn data() -> RepositoryData {
     RepositoryData {
+        trunk: Listing::Listed("main".to_owned()),
         branches: vec![branch("main", true, HEAD_OID), branch("feature", false, FEATURE_OID)],
         tags: Listing::Listed(Vec::new()),
         remotes: Vec::new(),

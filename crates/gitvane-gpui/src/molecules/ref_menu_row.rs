@@ -4,7 +4,7 @@ use gpui::{Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ButtonKind, ClickHandler, IconName, IconSize, TooltipExt, button, icon_sized, press_if,
-    ref_glyph, tone_colors,
+    ref_glyph,
 };
 use crate::copy;
 use crate::element_ids::{graph_ref_action_id, graph_ref_row_id, graph_ref_row_selector};
@@ -39,7 +39,13 @@ pub fn ref_menu_row(
     on_act: ClickHandler,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    let text = tone_colors(entry.tone).text;
+    let text = match entry.tone {
+        crate::model::RefTone::Head => palette.teal,
+        crate::model::RefTone::Tracked => palette.blue,
+        crate::model::RefTone::Untracked => palette.pink,
+        crate::model::RefTone::Remote => palette.accent,
+        crate::model::RefTone::Tag => palette.text_secondary,
+    };
     let detail = match &entry.worktree {
         Some(path) => copy::graph_ref_worktree(path),
         None => entry.kind_label().to_owned(),

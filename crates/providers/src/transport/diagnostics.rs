@@ -303,7 +303,7 @@ pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<Connec
     }
 }
 
-// see NGG-336: a GitHub secondary limit may carry only its message body.
+// a GitHub secondary limit may carry only its message body.
 pub fn classify_response(
     status: StatusCode,
     headers: &HeaderMap,

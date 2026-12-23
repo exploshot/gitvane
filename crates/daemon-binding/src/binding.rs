@@ -423,7 +423,6 @@ struct Session {
     cleanup_failed: Arc<AtomicBool>,
 }
 
-// see NGG-243
 struct WorkerEntry {
     grant: RemoteGrantId,
     abort: Arc<LaunchAbort>,
@@ -2092,7 +2091,6 @@ impl DaemonReadBinding {
         }
     }
 
-    // see NGG-243
     fn launch(
         &self,
         authority: LaunchAuthority,
@@ -2628,7 +2626,6 @@ fn advisory_release_failure(error: &WorkerError) -> bool {
         if *operation == shared_errors::AGENT_LEASE_ADVISORY_OPERATION)
 }
 
-// see NGG-243
 fn slot_release(session: Arc<Session>, key: RequestId, grant: RemoteGrantId) -> TerminalReceipt {
     TerminalReceipt::new(move |written| {
         match cleanup_lock(&session.workers) {
@@ -2696,7 +2693,6 @@ fn cancel_workers(
     Ok(teardown)
 }
 
-// see NGG-243
 fn worker_owner(session: &Session, grant: &RemoteGrantId) -> String {
     format!(
         "{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}{}{OWNER_SEPARATOR}{}",

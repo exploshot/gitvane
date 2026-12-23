@@ -3236,7 +3236,9 @@ dependencies = [
  "test-support",
  "tracing",
  "tree-sitter",
+ "tree-sitter-go",
  "tree-sitter-json",
+ "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
  "unicode-width 0.2.2",
@@ -8528,7 +8530,6 @@ dependencies = [
  "sha2 0.10.9",
  "shared-errors",
  "shared-types",
- "syn 2.0.119",
  "tempfile",
  "test-support",
 ]

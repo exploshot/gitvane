@@ -21,7 +21,7 @@ fn changelog_range_reads_annotated_tags_and_excludes_the_base() {
     let base = repo.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[]).unwrap();
     let base_object = repo.find_object(base, None).unwrap();
     repo.tag("v1", &base_object, &signature, "base release", false).unwrap();
-    let first = commit(&repo, base, "feat(core): add release view\n\nRefs NGG-1702");
+    let first = commit(&repo, base, "feat(core): add release view\n\nRefs PROJ-1702");
     let second = commit(&repo, first, "fix(ui): improve layout");
     let final_object = repo.find_object(second, None).unwrap();
     repo.tag_lightweight("v2", &final_object, false).unwrap();

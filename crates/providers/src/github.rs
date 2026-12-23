@@ -82,6 +82,9 @@ const RERUNNABLE_CONCLUSIONS: [(&str, &str); 4] = [
     ("timed_out", GITHUB_RERUN_SEGMENT),
     ("startup_failure", GITHUB_RERUN_SEGMENT),
 ];
+const COMPLETED_RUN_STATUS: &str = "completed";
+const RUNNING_RUN_STATUS: &str = "in_progress";
+const PASSING_CONCLUSIONS: [&str; 3] = ["success", "neutral", "skipped"];
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
 const FIRST_RUN_ATTEMPT: u32 = 1;
 const MAX_RUN_JOB_PAGES: usize = 5;
@@ -113,7 +116,59 @@ pub(crate) type InboxPageKey = (PrInboxBucket, PrInboxStateScope, Option<String>
 
 struct HeadRun {
     id: u64,
+    completed: bool,
     conclusion: Option<String>,
+    raw: Value,
+}
+
+impl HeadRun {
+    fn passed(&self) -> bool {
+        self.completed
+            && self
+                .conclusion
+                .as_deref()
+                .is_some_and(|conclusion| PASSING_CONCLUSIONS.contains(&conclusion))
+    }
+
+    fn check(&self, head_oid: &str) -> Result<CheckRun> {
+        let status = match wire::text(&self.raw, "status")?.as_str() {
+            COMPLETED_RUN_STATUS => CheckStatus::Completed,
+            RUNNING_RUN_STATUS => CheckStatus::Running,
+            _ => CheckStatus::Queued,
+        };
+        let conclusion = match self.conclusion.as_deref() {
+            Some("success") => Some(CheckConclusion::Success),
+            Some("failure" | "startup_failure") => Some(CheckConclusion::Failure),
+            Some("cancelled") => Some(CheckConclusion::Cancelled),
+            Some("skipped") => Some(CheckConclusion::Skipped),
+            Some("timed_out") => Some(CheckConclusion::TimedOut),
+            Some("action_required") => Some(CheckConclusion::ActionRequired),
+            Some("neutral") => Some(CheckConclusion::Neutral),
+            Some("stale") => Some(CheckConclusion::Stale),
+            Some(_) | None => None,
+        };
+        let completed_at = match status {
+            CheckStatus::Completed => Timestamp::optional_from_field(&self.raw, "updated_at")?,
+            CheckStatus::Queued | CheckStatus::Running | CheckStatus::Manual => None,
+        };
+        let name = wire::ci_name(&self.raw, "name")?;
+        Ok(CheckRun {
+            id: self.id.to_string(),
+            name: name.clone(),
+            workflow: Some(name),
+            job_id: None,
+            status,
+            conclusion,
+            head_oid: head_oid.to_owned(),
+            web_url: wire::optional_https_url(&self.raw, "html_url")?,
+            started_at: Timestamp::optional_from_field(&self.raw, "run_started_at")?,
+            completed_at,
+            run_id: Some(self.id.to_string()),
+            run_number: None,
+            attempt: None,
+            failure_excerpt: None,
+        })
+    }
 }
 
 struct WorkflowRun {
@@ -289,7 +344,7 @@ impl GithubAdapter {
             && crate::transport::is_cloud_github_api(self.scope().instance().origin())
         {
             supported.push(Capability::ChangeRequestSync);
-            // see NGG-377: Stacks is a cloud preview; probe_native_stacks confirms it per repo.
+            // Stacks is a cloud preview; probe_native_stacks confirms it per repo.
             supported.push(Capability::NativeStacks);
         }
         supported.extend(GITHUB_REVIEW_COMMENT_CAPABILITIES);
@@ -335,7 +390,7 @@ impl GithubAdapter {
         verify_account_value(&value, self.scope())
     }
 
-    // see NGG-359: refusals are typed outcomes, transport failures are errors.
+    // Refusals are typed outcomes, transport failures are errors.
     pub async fn viewer_teams(&self) -> Result<ViewerTeamsOutcome> {
         let mut teams = Vec::new();
         let mut cursor = PageCursor::First;
@@ -679,6 +734,21 @@ impl GithubAdapter {
         number: u64,
     ) -> Result<ChangeRequest> {
         Ok(self.pull_request_value(repository, number).await?.1)
+    }
+
+    pub async fn change_standing(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeStanding> {
+        let (value, change) = self.pull_request_value(repository, number).await?;
+        Ok(ChangeStanding {
+            change,
+            labels: named(&value, "labels", "name")?,
+            reviewers: named(&value, "requested_reviewers", "login")?,
+            merge_methods: None,
+            auto_merge: wire::optional_object(&value, "auto_merge")?.is_some(),
+        })
     }
 
     pub(crate) async fn pull_request_value(
@@ -1192,7 +1262,7 @@ impl GithubAdapter {
         map_write(outcome, parse_review)
     }
 
-    // see NGG-377: PATCH base; re-read the PR and compare rather than retry.
+    // PATCH base; re-read the PR and compare rather than retry.
     pub async fn retarget_base(
         &self,
         repository: &RepositoryIdentity,
@@ -1340,6 +1410,17 @@ impl GithubAdapter {
         Err(wire::rejected("workflow runs page limit"))
     }
 
+    pub async fn unpassed_head_runs(
+        &self,
+        repository: &RepositoryIdentity,
+        expected_head: &str,
+    ) -> Result<Vec<CheckRun>> {
+        let mut runs_path = self.repository_path(repository).await?;
+        runs_path.extend(["actions".into(), "runs".into()]);
+        let newest = self.newest_head_runs(&runs_path, expected_head).await?;
+        newest.values().filter(|run| !run.passed()).map(|run| run.check(expected_head)).collect()
+    }
+
     async fn rerun_failed_workflow_runs(
         &self,
         repository_path: Vec<String>,
@@ -1393,7 +1474,7 @@ impl GithubAdapter {
         })
     }
 
-    // see NGG-378: PATCH body; re-read the PR and compare rather than retry.
+    // PATCH body; re-read the PR and compare rather than retry.
     pub async fn update_description(
         &self,
         repository: &RepositoryIdentity,
@@ -1434,7 +1515,7 @@ impl GithubAdapter {
         .await
     }
 
-    // see NGG-377: capability probe (404/422 on GET /stacks means unavailable).
+    // Capability probe (404/422 on GET /stacks means unavailable).
     pub async fn list_stacks(
         &self,
         repository: &RepositoryIdentity,
@@ -1514,7 +1595,7 @@ impl GithubAdapter {
         }
     }
 
-    // see NGG-377: GitHub Stacks has no cross-fork support; reject up front.
+    // GitHub Stacks has no cross-fork support; reject up front.
     pub async fn create_stack(
         &self,
         repository: &RepositoryIdentity,
@@ -1725,6 +1806,13 @@ fn parse_merge_receipt(value: &Value) -> Result<()> {
     Ok(())
 }
 
+fn named(value: &Value, field: &str, key: &str) -> Result<Vec<String>> {
+    if value.get(field).is_some_and(Value::is_null) {
+        return Ok(Vec::new());
+    }
+    wire::list(value, field)?.iter().map(|item| wire::text(item, key)).collect()
+}
+
 fn parse_reviewers_removed(value: &Value, removed: &[String]) -> Result<()> {
     for user in wire::list(value, "requested_reviewers")? {
         let login = wire::text(user, "login")?;
@@ -1748,7 +1836,12 @@ fn parse_head_run(run: &Value, expected_head: &str) -> Result<HeadRun> {
     }
     match wire::count(run, "id")? {
         0 => Err(wire::rejected("workflow run id")),
-        id => Ok(HeadRun { id, conclusion: wire::optional_text(run, "conclusion")? }),
+        id => Ok(HeadRun {
+            id,
+            completed: wire::optional_text(run, "status")?.as_deref() == Some(COMPLETED_RUN_STATUS),
+            conclusion: wire::optional_text(run, "conclusion")?,
+            raw: run.clone(),
+        }),
     }
 }
 
@@ -1762,7 +1855,7 @@ fn post_send<T>(result: Result<T>) -> Result<T> {
 
 const RETARGET_READBACK_MISMATCH: &str =
     "the provider confirmed the base retarget but the read-back base does not match";
-// see NGG-377 review: a force-push between the head check and the write
+// A force-push between the head check and the write
 // must never be silently confirmed as a successful retarget.
 const RETARGET_HEAD_MOVED: &str =
     "the head moved during retarget: the read-back head no longer matches expected_head";
@@ -1772,7 +1865,7 @@ const NATIVE_STACK_READBACK_MISMATCH: &str =
     "the provider confirmed the native stack write but the read-back does not match";
 const NATIVE_STACK_PAGE_LIMIT_EXCEEDED: &str =
     "the provider native stack list exceeded the observation page limit";
-// see NGG-377: shared by GitLab's PUT-based retarget (crate::github::settle_retarget).
+// Shared by GitLab's PUT-based retarget (crate::github::settle_retarget).
 pub(crate) async fn settle_retarget(
     outcome: WriteOutcome<serde_json::Value>,
     verified: impl std::future::Future<Output = Result<ChangeRequest>>,
@@ -2068,7 +2161,7 @@ fn parse_native_stack_membership(value: &Value) -> Result<NativeStackMembership>
     })
 }
 
-// see NGG-377: GitHub Stacks preview object; pull_requests[] is embedded.
+// GitHub Stacks preview object; pull_requests[] is embedded.
 pub fn parse_provider_stack(value: &Value) -> Result<ProviderStack> {
     let base = wire::object(value, "base")?;
     let items = wire::list(value, "pull_requests")?;

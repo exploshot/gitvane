@@ -19,8 +19,8 @@ const MANIFEST_FILENAME: &str = "manifest.json";
 const REJECTED_TARGET_SEPARATOR: &str = ", ";
 
 /// Every daemon target this workspace's manifest schema can express.
-/// Only a subset may have a bundle directory on disk for a given build
-/// (see NGG-269): a missing target directory is normal, not an error.
+/// Only a subset may have a bundle directory on disk for a given build;
+/// a missing target directory is normal, not an error.
 pub const DAEMON_ARTIFACT_TARGETS: [DaemonArtifactTarget; 3] = [
     DaemonArtifactTarget::X86_64UnknownLinuxMusl,
     DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
@@ -154,8 +154,8 @@ impl DaemonArtifactCatalog {
 }
 
 /// Returns the verified targets under `base_dir`; a missing directory is
-/// skipped (see NGG-269) and a failing one is logged and reported as
-/// rejected, never trusted (see NGG-2210).
+/// skipped and a failing one is logged and reported as
+/// rejected, never trusted.
 pub fn load_daemon_artifact_catalog(
     base_dir: &Path,
     source: ResourceDirectorySource,

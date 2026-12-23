@@ -1,4 +1,3 @@
-// see NGG-2355
 use shared_errors::{Error, Result};
 
 use crate::SqlStore;

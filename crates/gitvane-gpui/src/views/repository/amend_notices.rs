@@ -4,17 +4,20 @@ use super::coupling::COUPLING_MESSAGE_GROUP;
 use super::{REPOSITORY_UNAVAILABLE_GROUP, RepositoryView};
 use crate::copy;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
-use crate::model::{AmendState, Notice};
+use crate::model::{AmendState, ConsequenceRead, Notice};
 
 const AMEND_NOTICE_GROUP: &str = "composer-amend";
 pub(super) const MESSAGE_INSIGHTS_NOTICE_GROUP: &str = "composer-message-insights";
 
 pub(super) struct NoticedComposer {
     amend: AmendState,
+    head: Option<String>,
+    pub remote_rewrite: Option<ConsequenceRead>,
 }
 
 impl NoticedComposer {
-    pub(super) const QUIET: Self = Self { amend: AmendState::Off };
+    pub(super) const QUIET: Self =
+        Self { amend: AmendState::Off, head: None, remote_rewrite: None };
 }
 
 impl RepositoryView {
@@ -70,10 +73,35 @@ impl RepositoryView {
 
     pub(super) fn refresh_amend_notices(&mut self, cx: &mut Context<Self>) {
         let state = self.composer.amend_state(self.shown().head_sha());
-        if state == self.noticed.amend {
+        let head = self.shown().head_sha().map(str::to_owned);
+        if state == self.noticed.amend && head == self.noticed.head {
             return;
         }
         self.noticed.amend = state;
+        self.noticed.head = head.clone();
+        self.noticed.remote_rewrite = None;
+        if state == AmendState::Current
+            && let Some(head) = head
+        {
+            self.noticed.remote_rewrite = Some(ConsequenceRead::Pending { checks_remote: true });
+            let reading = self.runtime.preview_destructive(
+                self.path.clone(),
+                shared_types::DestructiveOperation::RewriteRange {
+                    upstream_oid: None,
+                    head_oid: head.clone(),
+                },
+            );
+            self.spawn_tracked(copy::JOB_CHECKING_REMOTE, reading, cx, move |view, outcome, cx| {
+                if view.noticed.head.as_ref() != Some(&head)
+                    || view.noticed.amend != AmendState::Current
+                {
+                    return;
+                }
+                view.noticed.remote_rewrite =
+                    Some(view.read_destructive_consequence(outcome, true, cx));
+                cx.notify();
+            });
+        }
         let notices = match state {
             AmendState::Off => Vec::new(),
             AmendState::Current => {

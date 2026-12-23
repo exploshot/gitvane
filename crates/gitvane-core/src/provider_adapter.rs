@@ -699,6 +699,61 @@ impl Adapter {
         }
     }
 
+    pub async fn change_standing(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<domain::ChangeStanding, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.change_standing(repository, number).await,
+            Self::GitLab(adapter) => adapter.change_standing(repository, number).await,
+            Self::Forgejo(adapter) => adapter.change_standing(repository, number).await,
+        }
+    }
+
+    pub async fn head_pipeline(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+    ) -> Result<Option<Option<domain::HeadPipeline>>, Error> {
+        match self {
+            Self::GitLab(adapter) => {
+                adapter.head_pipeline(repository, number, expected_head).await.map(Some)
+            }
+            Self::GitHub(_) | Self::Forgejo(_) => Ok(None),
+        }
+    }
+
+    pub async fn unpassed_head_runs(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        expected_head: &str,
+    ) -> Result<Vec<ProviderCheck>, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                let runs = adapter.unpassed_head_runs(repository, expected_head).await?;
+                Ok(runs.into_iter().map(check_dto).collect())
+            }
+            Self::GitLab(_) | Self::Forgejo(_) => Ok(Vec::new()),
+        }
+    }
+
+    pub async fn pipeline_jobs(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        pipeline: &domain::HeadPipeline,
+        cursor: PageCursor,
+    ) -> Result<ProviderCheckPage, Error> {
+        match self {
+            Self::GitLab(adapter) => {
+                let page = adapter.jobs(repository, pipeline.id, &pipeline.sha, cursor).await?;
+                Ok(check_page(page, Vec::new()))
+            }
+            Self::GitHub(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
+        }
+    }
+
     pub async fn checks_if_changed(
         &self,
         repository: &identity::RepositoryIdentity,
@@ -2108,7 +2163,7 @@ fn receipt<T>(
     }
 }
 
-// see NGG-339: a saved reviewer filter needs the login, and an absent one stays
+// A saved reviewer filter needs the login, and an absent one stays
 // absent rather than becoming a placeholder that could never match.
 pub fn connected_login(account: &ProviderAccount) -> Option<String> {
     let login = account.login.trim();
@@ -2118,13 +2173,13 @@ pub fn connected_login(account: &ProviderAccount) -> Option<String> {
     Some(login.to_string())
 }
 
-// see NGG-344: the account row is keyed by the git remote host, never the
+// The account row is keyed by the git remote host, never the
 // API origin host, so a clone of github.com resolves to its account.
 pub fn account_git_host(scope: &identity::AccountScope) -> Result<store::ProviderHost, Error> {
     store::ProviderHost::parse(scope.instance().web_origin().host())
 }
 
-// NGG-345: the identity a connected account's own credential is bound to.
+// The identity a connected account's own credential is bound to.
 pub fn scope_identity(scope: &identity::AccountScope) -> Result<ConnectedAccountIdentity, Error> {
     let deployment = match scope.instance().deployment() {
         identity::Deployment::Cloud => store::StoredDeployment::Cloud,
@@ -2260,7 +2315,7 @@ impl<'a> AdapterPageSource<'a> {
         Ok(())
     }
 
-    // see NGG-4244: a review moves the update time, so an unread decision
+    // A review moves the update time, so an unread decision
     // keeps an earlier one and is read again.
     async fn fill_review_decisions(
         &self,

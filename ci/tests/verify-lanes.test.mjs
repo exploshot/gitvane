@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEFAULT_VERIFY_MINUTES, MAX_VERIFY_MINUTES, STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, VERIFY_TIMEOUT_MS, limitConcurrency, verifyLanes, verifyTimeoutMs } from '../src/verify-lanes.ts'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes, touchesHookSources } from '../src/verify-lane-names.ts'
+import { DEFAULT_VERIFY_MINUTES, MAX_OUTSIDE_VERIFY_MINUTES, MAX_VERIFY_MINUTES, STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, VERIFY_TIMEOUT_MS, limitConcurrency, outsideTimeoutMs, verifyLanes, verifyTimeoutMs } from '../src/verify-lanes.ts'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
 const OPTIONS = { failureDrainMs: 20, timeoutMs: DEADLINE_MS, maxConcurrent: 2 }
@@ -33,9 +33,9 @@ test('a failed lane rejects within a bounded margin despite a hung sibling', { t
   const started = performance.now()
   await assert.rejects(verifyLanes([
     { name: 'hung', run: stuck },
-    { name: 'youtrackTests', run: async () => { throw new Error('invalid source') } },
+    { name: 'ciTests', run: async () => { throw new Error('invalid source') } },
   ], OPTIONS), error => {
-    assert.match(error.message, /\[youtrackTests\] FAILED\nError: invalid source/)
+    assert.match(error.message, /\[ciTests\] FAILED\nError: invalid source/)
     assert.match(error.message, /\[hung\] INCOMPLETE/)
     return true
   })
@@ -43,7 +43,7 @@ test('a failed lane rejects within a bounded margin despite a hung sibling', { t
 })
 
 test('concurrent failures retain every name and command stdout/stderr', async () => {
-  const names = ['rust', 'youtrackTests']
+  const names = ['rust', 'ciTests']
   await assert.rejects(verifyLanes(names.map(name => ({
     name,
     run: async () => { throw Object.assign(new Error(name), { stdout: `test ${name}`, stderr: `failure ${name}` }) },
@@ -180,19 +180,20 @@ test('the verification budget defaults to 30 minutes and rejects minutes outside
   }
 })
 
+test('only the outside checks may take up to 90 minutes', () => {
+  assert.equal(MAX_OUTSIDE_VERIFY_MINUTES, 90)
+  assert.equal(outsideTimeoutMs(MAX_OUTSIDE_VERIFY_MINUTES), 90 * 60 * 1000)
+  for (const minutes of [0, -2, 1.5, Number.NaN, MAX_OUTSIDE_VERIFY_MINUTES + 1]) {
+    assert.throws(() => outsideTimeoutMs(minutes), /positive safe integer/)
+  }
+})
+
 test('lane filter selects a subset in inventory order and rejects unknown or repeated names', () => {
   assert.deepEqual(selectLanes(VERIFY_LANE_NAMES, ''), VERIFY_LANE_NAMES)
   assert.deepEqual(selectLanes(VERIFY_LANE_NAMES, 'muslClippy,rust'), ['rust', 'muslClippy'])
   assert.throws(() => selectLanes(VERIFY_LANE_NAMES, 'nope'))
   assert.throws(() => selectLanes(VERIFY_LANE_NAMES, 'rust,rust'))
   assert.throws(() => selectLanes(FAST_VERIFY_LANE_NAMES, 'muslClippy'))
-})
-
-test('verify-fast adds the hook lane only when hook sources are touched', () => {
-  assert.ok(touchesHookSources('crates/a/src/lib.rs\n.claude/hooks/git/pre-push\n'))
-  assert.ok(touchesHookSources('tools/shims/cargo'))
-  assert.ok(!touchesHookSources('crates/a/src/lib.rs\nci/src/index.ts\n.claude/hooksx\n'))
-  assert.ok(!touchesHookSources(''))
 })
 
 test('limitConcurrency never exceeds its limit and releases the slot of a failed run', async () => {

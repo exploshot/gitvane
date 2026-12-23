@@ -1,7 +1,5 @@
 use crate::record_seed::SeedStore;
 
-// see NGG-226
-
 use shared_errors::Error;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 use store::{

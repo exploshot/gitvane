@@ -17,7 +17,7 @@ pub struct ChildIoWait {
 }
 
 impl ChildIoWait {
-    // see NGG-4328: register before reaping; never reopen a reaped PID.
+    // Register before reaping; never reopen a reaped PID.
     pub fn new(child: &Child) -> io::Result<Self> {
         Ok(Self { exit: exit_descriptor(child.id())?, track_exit: true })
     }

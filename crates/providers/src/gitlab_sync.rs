@@ -912,7 +912,6 @@ pub(crate) fn parse_actor_display(
     }
 }
 
-// see NGG-339, NGG-387
 pub(crate) fn parse_reviewers(
     value: &Value,
     key: &str,

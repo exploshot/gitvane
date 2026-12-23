@@ -1,8 +1,9 @@
 # Desktop bundles (GPUI)
 
-`make gpui-bundle GPUI_BUNDLE_TARGET=linux|macos` (clean tree) exports to
+`make gpui-bundle GPUI_BUNDLE_TARGET=linux` or
+`make gpui-bundle GPUI_BUNDLE_TARGET=macos` (clean tree) exports to
 `dist/gpui-bundle-<target>`; `.github/workflows/desktop-bundles.yml` runs both
-on `arc-next-git-gui` and at most drafts a release (tag ref, `publish` input).
+on the configured self-hosted runner and can draft a release (tag ref, `publish` input).
 
 - linux: `Ci.gpuiLinuxDeb` packs `gitvane-gpui`, desktop entry, icons and the
   AppArmor profile into a `.deb`, installs it in a clean `ubuntu:24.04`, checks

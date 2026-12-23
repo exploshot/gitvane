@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{App, ClipboardItem, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
 
-use super::RepositoryView;
+use super::{RepositorySubview, RepositoryView};
 use crate::atoms::{flow_leading_px, reveal_row, reveal_row_after};
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -130,7 +130,11 @@ impl RepositoryView {
     }
 
     pub(super) fn redraw_diff(&mut self, cx: &mut Context<Self>) {
-        self.history_scopes.diff.update(cx, |_, diff| diff.notify());
+        if self.subview == RepositorySubview::History && self.shown_stash.is_none() {
+            self.history_scopes.diff.update(cx, |_, diff| diff.notify());
+        } else {
+            cx.notify();
+        }
     }
 
     pub(super) fn hover_action(

@@ -229,8 +229,7 @@ impl RepositoryView {
         });
         Some(dependency_card_host(
             &self.dependency_card,
-            key,
-            card,
+            (key, card),
             |view: &mut Self| &mut view.dependency_card,
             Self::dismiss_dependency_card,
             on_details,

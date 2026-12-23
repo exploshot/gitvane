@@ -197,30 +197,18 @@ fn minimap_layer(
     }
     let frame = minimap_frame(canvas_size);
     let map = Minimap::new(content, (frame.width, frame.height))?;
-    let marked: Vec<&Rect> = if scene.frames.is_empty() {
-        scene.nodes.iter().collect()
-    } else {
-        scene.frames.iter().map(|frame| &frame.rect).collect()
+    let clamped = |world: &Rect| {
+        let screen = map.rect(world);
+        Rect::new(
+            screen.x,
+            screen.y,
+            screen.width.max(MINIMAP_MIN_MARK_PX),
+            screen.height.max(MINIMAP_MIN_MARK_PX),
+        )
     };
-    let nodes: Vec<Rect> = marked
-        .into_iter()
-        .map(|rect| {
-            let mark = map.rect(rect);
-            Rect::new(
-                mark.x,
-                mark.y,
-                mark.width.max(MINIMAP_MIN_MARK_PX),
-                mark.height.max(MINIMAP_MIN_MARK_PX),
-            )
-        })
-        .collect();
-    let framed = map.rect(&visible);
-    let view = Rect::new(
-        framed.x,
-        framed.y,
-        framed.width.max(MINIMAP_MIN_MARK_PX),
-        framed.height.max(MINIMAP_MIN_MARK_PX),
-    );
+    let lanes: Vec<Rect> = scene.frames.iter().map(|lane| map.rect(&lane.rect)).collect();
+    let nodes: Vec<Rect> = scene.nodes.iter().map(clamped).collect();
+    let view = clamped(&visible);
     let palette = theme::palette();
     let handler = on_action.clone();
     let cell = bounds.clone();
@@ -228,6 +216,11 @@ fn minimap_layer(
         |area, _, _| area,
         move |_, area, window, _| {
             window.paint_quad(fill(area, Hsla::from(rgb(palette.surface_raised))));
+            let lane_color =
+                Hsla::from(rgb(palette.border)).opacity(theme::CANVAS_MINIMAP_LANE_OPACITY);
+            for lane in &lanes {
+                window.paint_quad(fill(placed(area, lane), lane_color));
+            }
             let node_color =
                 Hsla::from(rgb(palette.text_faint)).opacity(theme::CANVAS_MINIMAP_NODE_OPACITY);
             for node in &nodes {

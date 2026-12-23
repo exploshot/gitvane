@@ -412,6 +412,7 @@ pub const MULTIPLAN_STACK_OPEN_ID: &str = "multiplan-stack-open";
 pub const MULTIPLAN_STACK_CANCEL_ID: &str = "multiplan-stack-cancel";
 pub const MULTIPLAN_WINDOW_APPLY_ID: &str = "multiplan-window-apply";
 pub const MULTIPLAN_GRAPH_SELECTOR: &str = "multiplan-graph";
+pub const MULTIPLAN_SIDE_SCROLL_ID: &str = "multiplan-side-scroll";
 pub const MULTIPLAN_QUEUE_SELECTOR: &str = "multiplan-queue";
 pub const MULTIPLAN_QUEUE_SEARCH_ID: &str = "multiplan-queue-search";
 pub const MULTIPLAN_QUEUE_LIST_ID: &str = "multiplan-queue-list";

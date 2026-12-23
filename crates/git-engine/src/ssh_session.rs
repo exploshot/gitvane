@@ -12,7 +12,7 @@ use shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT;
 use super::TransportCheckpointPhase;
 use super::remote_urls::{NO_SUCH_REMOTE, REPOSITORY_ENVIRONMENT};
 use super::ssh_identity::{
-    command_timeout, prepare, repository_directory, ssh_config, ssh_url_options,
+    SshConfig, command_timeout, prepare, repository_directory, ssh_config, ssh_url_options,
 };
 use crate::GitEnvironmentPolicy;
 use crate::credentials::{
@@ -350,18 +350,29 @@ fn unattended_ssh_command(
         quoted.push("'");
         quoted
     };
+    let options = unattended_ssh_config(&line, url, directory, environment)?
+        .unattended_options(url, directory)?;
+    line.push(UNATTENDED_SSH_OPTIONS);
+    line.push(options);
+    unattended_ssh_config(&line, url, directory, environment)?.require_unattended(url)?;
+    Ok(SshCommand { line, shell: true })
+}
+
+fn unattended_ssh_config(
+    line: &std::ffi::OsStr,
+    url: &str,
+    directory: &std::path::Path,
+    environment: GitEnvironmentPolicy,
+) -> Result<SshConfig, Error> {
     let mut query = Command::new(SHELL);
-    let mut query_line = line.clone();
+    let mut query_line = line.to_os_string();
     query_line.push(SHELL_ARGUMENTS);
     query.arg(SHELL_COMMAND_FLAG).arg(query_line).arg(SSH);
     for key in REPOSITORY_ENVIRONMENT.into_iter().chain(inherited_config_variables(environment)) {
         query.env_remove(key);
     }
     query.current_dir(directory).envs(UNATTENDED_ENVIRONMENT);
-    let options = ssh_config(&mut query, url)?.unattended_options(url, directory)?;
-    line.push(UNATTENDED_SSH_OPTIONS);
-    line.push(options);
-    Ok(SshCommand { line, shell: true })
+    ssh_config(&mut query, url)
 }
 
 fn server_command(

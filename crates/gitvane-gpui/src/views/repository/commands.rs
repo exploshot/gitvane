@@ -51,7 +51,9 @@ impl RepositoryView {
             }
             if let RepositoryState::Ready(data) = &mut view.state {
                 let status = Listing::from_read(outcome);
-                let changed = status.listed() != data.fetch_status.listed();
+                let changed = status.listed() != data.fetch_status.listed()
+                    || status.failure().map(ToString::to_string)
+                        != data.fetch_status.failure().map(ToString::to_string);
                 data.fetch_status = status;
                 if changed {
                     cx.notify();

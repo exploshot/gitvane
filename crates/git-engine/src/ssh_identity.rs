@@ -41,6 +41,8 @@ const TRANSPORT_PROGRAM_MISSING: &str = "SSH transport program was not found";
 const SSH_OUTPUT_LIMIT: &str = "SSH command output exceeded the limit";
 const SSH_COMMAND_TIMEOUT: &str = "SSH transport command timed out";
 const SSH_ACCEPTED_KEYS: [&str; 2] = ["pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes"];
+const SSH_BATCH_MODE_KEY: &str = "batchmode ";
+const SSH_BATCH_MODE_ENABLED: &str = "yes";
 const SSH_SECURITY_KEY_PREFIX: &str = "sk-";
 const SSH_SECURITY_PROVIDER_KEY: &str = "securitykeyprovider ";
 const SSH_DISABLE_SECURITY_PROVIDER: &str = " -o SecurityKeyProvider=none";
@@ -155,6 +157,27 @@ impl SshConfig {
             .collect()
     }
 
+    fn accepted_algorithms(&self) -> Result<(&str, &str), Error> {
+        self.0
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .find(|(key, _)| SSH_ACCEPTED_KEYS.contains(key))
+            .ok_or_else(config_unavailable)
+    }
+
+    pub(super) fn require_unattended(&self, url: &str) -> Result<(), Error> {
+        let (_, algorithms) = self.accepted_algorithms()?;
+        if self.value(SSH_BATCH_MODE_KEY)? != SSH_BATCH_MODE_ENABLED
+            || algorithms.split(',').any(|algorithm| algorithm.starts_with(SSH_SECURITY_KEY_PREFIX))
+        {
+            return Err(Error::MissingCredential {
+                host: RemoteIdentity::parse(url)?.host().to_owned(),
+                username: ssh_url_options(url).0.map(str::to_owned),
+            });
+        }
+        Ok(())
+    }
+
     pub(super) fn unattended_options(&self, url: &str, directory: &Path) -> Result<String, Error> {
         let identity = RemoteIdentity::parse(url)?;
         let missing = || Error::MissingCredential {
@@ -187,12 +210,7 @@ impl SshConfig {
                 }
             }
         }
-        let (key, algorithms) = self
-            .0
-            .lines()
-            .filter_map(|line| line.split_once(' '))
-            .find(|(key, _)| SSH_ACCEPTED_KEYS.contains(key))
-            .ok_or_else(config_unavailable)?;
+        let (key, algorithms) = self.accepted_algorithms()?;
         let algorithms = algorithms
             .split(',')
             .filter(|algorithm| !algorithm.starts_with(SSH_SECURITY_KEY_PREFIX))
@@ -374,8 +392,10 @@ pub(super) fn ssh_url_options(url: &str) -> (Option<&str>, Option<&str>) {
 }
 
 fn query(command: &mut Command) -> Result<Vec<u8>, Error> {
+    unsafe {
+        command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(std::io::Error::from));
+    }
     let mut child = command
-        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

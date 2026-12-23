@@ -19,7 +19,7 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     DiffStatus, FooterBranch, HeadChip, LocalReviewAction, LocalReviewField, MergeChoice,
     RepositoryPullRequestsBody, SplitSide,
-    times::{MILLIS_PER_SECOND, fetched_label},
+    times::{MILLIS_PER_SECOND, absolute_label},
 };
 use crate::molecules::RowContext;
 use crate::organisms::{LocalReviewWorkspace, ReviewGutters, local_review_workspace};
@@ -50,11 +50,14 @@ impl RepositoryView {
         };
         branch.fetch_hint = match data.fetch_status.failure() {
             Some(error) => error.to_string(),
-            None => fetched_label(
-                status
-                    .and_then(|status| status.fetched_at)
-                    .and_then(|at| at.checked_mul(MILLIS_PER_SECOND)),
-            ),
+            None => match status
+                .and_then(|status| status.fetched_at)
+                .and_then(|at| at.checked_mul(MILLIS_PER_SECOND))
+                .and_then(absolute_label)
+            {
+                Some(label) => label,
+                None => copy::FETCHED_UNAVAILABLE.to_owned(),
+            },
         };
         let state = data
             .common_directory

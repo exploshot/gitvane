@@ -1620,24 +1620,26 @@ fn an_ssh_clone_uses_the_ssh_program_and_keeps_the_typed_url_as_origin() {
     assert_eq!(origin, typed);
 }
 
+struct Unattended;
+
+impl CredentialSource for Unattended {
+    fn unattended(&self) -> bool {
+        true
+    }
+    fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
+        panic!("unattended SSH requested a credential")
+    }
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport, Error> {
+        Ok(SshTransport::UserConfig)
+    }
+}
+
 #[test]
 fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command() {
     if isolated_ssh_test(
         "ssh_transport::unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command",
     ) {
         return;
-    }
-    struct Unattended;
-    impl CredentialSource for Unattended {
-        fn unattended(&self) -> bool {
-            true
-        }
-        fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
-            panic!("unattended SSH requested a credential")
-        }
-        fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport, Error> {
-            Ok(SshTransport::UserConfig)
-        }
     }
     let (temp, _environment) = isolated_environment();
     let repo = repository(temp.path());
@@ -1727,4 +1729,46 @@ fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command()
     let arguments = std::fs::read_to_string(&log).unwrap();
     assert!(arguments.contains("-G\n"));
     assert!(!arguments.contains("git-upload-pack"));
+}
+
+#[test]
+fn unattended_ssh_refuses_overridden_security_key_filter() {
+    if isolated_ssh_test("ssh_transport::unattended_ssh_refuses_overridden_security_key_filter") {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let log = temp.path().join("ssh-arguments");
+    let fetched = temp.path().join("fetch-ran");
+    let command = script(
+        &temp.path().join("configured ssh"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ncase \" $* \" in *' -G '*) printf '%s\\n' 'hostname example.test' 'user git' 'port 22' 'identityagent none' 'batchmode yes' 'pubkeyacceptedkeytypes ssh-ed25519,sk-ssh-ed25519@openssh.com,ssh-rsa'; exit 0 ;; esac\ntouch '{}'\nexit 1\n",
+            log.display(),
+            fetched.display(),
+        ),
+    );
+    std::fs::write(
+        temp.path().join("global.gitconfig"),
+        format!(
+            "[core]\n sshCommand = \"'{}' -o PubkeyAcceptedKeyTypes=+ssh-rsa\"\n",
+            command.display(),
+        ),
+    )
+    .unwrap();
+
+    let result = fetch_remote(
+        repo.workdir().unwrap().to_str().unwrap(),
+        &request(),
+        &Unattended,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+
+    assert!(matches!(result, Err(Error::MissingCredential { .. })), "{result:?}");
+    let arguments = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(arguments.lines().filter(|line| *line == "-G").count(), 2);
+    assert_eq!(arguments.matches("PubkeyAcceptedKeyTypes=+ssh-rsa\n").count(), 2);
+    assert!(arguments.contains("pubkeyacceptedkeytypes=ssh-ed25519,ssh-rsa\n"));
+    assert!(arguments.contains("BatchMode=yes\n"));
+    assert!(!fetched.try_exists().unwrap());
 }

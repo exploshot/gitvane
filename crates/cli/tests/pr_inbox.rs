@@ -1,7 +1,6 @@
 use crate::common::{GITHUB_HOST, GITHUB_ORIGIN};
 use crate::common::{close_gui_owner, json_command};
 use gitvane_cli::commands::pr::{InboxBucketArg, InboxCommand, PrCommand, PrStateArg, ViewCommand};
-use serde_json::Value;
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::pull_request_inbox::PrInboxFilter;
 use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxListRequest, PrInboxStateScope};

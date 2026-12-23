@@ -1,7 +1,7 @@
 use super::common;
 use super::common::json_data as invoke;
 use super::common::{assert_failure, assert_success};
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use shared_types::NewDroppedEntityChange;
 use std::path::Path;

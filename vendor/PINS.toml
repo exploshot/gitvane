@@ -142,9 +142,9 @@ local_patch = "X11 and Wayland windows implement supports_view_capture and rende
 "src/linux/wayland/window.rs" = "f68dc3480a1b226dcd4e8fb5b6ea18f2033cefad6a366d92134230f359582629"
 "src/linux/x11/window.rs" = "d1de1bb3293de53fcd92c1db41ed5c7f332b81d68df98e97a241fc001cef7b32"
 "src/linux/wayland/client.rs" = "f9a93c3067291d760bcdd1f99dca0ef812fdce0a49455156edae2bc9f0f78261"
-"src/linux/wayland/clipboard.rs" = "2292e9b311ccb35fe4ad8c7a53b730e6dfd6ee0afa2f244c8f907fa5a22c556a"
+"src/linux/wayland/clipboard.rs" = "2ba60619a596db4654f2bb70a8c8d6a72171a2105a0bf89350e426014194f706"
 "src/linux/x11/client.rs" = "bcd078aabc999402d9bded6153ffddb627d4a016e66d7a9e5497617478dac1c4"
-"src/linux/x11/clipboard.rs" = "630bdc6546fb63bd8b55158aaa838665e3093f6ef199b7cc31de99242e1880fd"
+"src/linux/x11/clipboard.rs" = "afbe98db835b6d114077be6d9a8e0ce09847bffa255d8128c114d9489eb98c1f"
 
 [[crate]]
 name = "gpui-pre-macos"

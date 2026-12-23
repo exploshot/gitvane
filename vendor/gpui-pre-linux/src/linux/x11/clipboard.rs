@@ -76,8 +76,6 @@ x11rb::atom_manager! {
         // See: https://tronche.com/gui/x/icccm/sec-2.html#s-2.6.2
         TEXT,
         TEXT_MIME_UNKNOWN: b"text/plain",
-        // Clipboard-manager hint consumed by KDE Klipper and compatible
-        // managers to skip history and overlay display for a secret value.
         X_KDE_PASSWORD_HINT: b"x-kde-passwordManagerHint",
 
         // HTML: b"text/html",

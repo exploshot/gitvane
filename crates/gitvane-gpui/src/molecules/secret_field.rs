@@ -18,7 +18,7 @@ struct ConcealedClipboardGuard {
 
 impl Global for ConcealedClipboardGuard {}
 
-fn clear_clipboard_if_hash_matches(cx: &mut App, hash: u64) {
+fn clear_clipboard_if_hash_matches(cx: &mut App, hash: u64) -> bool {
     let still_holds = cx
         .read_from_clipboard()
         .and_then(|item| item.text())
@@ -26,6 +26,7 @@ fn clear_clipboard_if_hash_matches(cx: &mut App, hash: u64) {
     if still_holds {
         cx.write_to_clipboard(ClipboardItem { entries: Vec::new() });
     }
+    still_holds
 }
 
 fn copy_concealed(value: &SharedString, cx: &mut App) {
@@ -45,8 +46,12 @@ fn copy_concealed(value: &SharedString, cx: &mut App) {
         .detach();
     }
     cx.spawn(async move |cx: &mut AsyncApp| {
-        cx.background_executor().timer(theme::SECRET_FIELD_CLIPBOARD_CLEAR_DELAY).await;
-        cx.update(|cx| clear_clipboard_if_hash_matches(cx, hash));
+        loop {
+            cx.background_executor().timer(theme::SECRET_FIELD_CLIPBOARD_CLEAR_DELAY).await;
+            if !cx.update(|cx| clear_clipboard_if_hash_matches(cx, hash)) {
+                break;
+            }
+        }
     })
     .detach();
 }

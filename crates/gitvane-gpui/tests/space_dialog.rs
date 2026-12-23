@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_gpui::element_ids::{
-    SPACE_DIALOG_CANCEL_ID, SPACE_DIALOG_CONFIRM_ID, SPACE_DIALOG_OWN_CODE_ID,
-    SPACE_DIALOG_SELECTOR, SPACE_DIALOG_SUBMIT_ID, SPACE_FINGERPRINT_SELECTOR,
+    SPACE_DIALOG_CANCEL_ID, SPACE_DIALOG_CODE_ID, SPACE_DIALOG_CONFIRM_ID, SPACE_DIALOG_SELECTOR,
+    SPACE_DIALOG_SUBMIT_ID, SPACE_FINGERPRINT_SELECTOR,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageCentre;
@@ -131,11 +131,11 @@ fn the_own_code_stays_hidden_until_revealed() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let mut mounted = mount_with_own_code(&mut cx, &tokio);
-    assert!(mounted.present(&format!("{SPACE_DIALOG_OWN_CODE_ID}-mask")));
-    assert!(!mounted.present(&format!("{SPACE_DIALOG_OWN_CODE_ID}-value")));
-    mounted.click(&format!("{SPACE_DIALOG_OWN_CODE_ID}-reveal"));
-    assert!(mounted.present(&format!("{SPACE_DIALOG_OWN_CODE_ID}-value")));
-    assert!(!mounted.present(&format!("{SPACE_DIALOG_OWN_CODE_ID}-mask")));
+    assert!(mounted.present(&format!("{SPACE_DIALOG_CODE_ID}-mask")));
+    assert!(!mounted.present(&format!("{SPACE_DIALOG_CODE_ID}-value")));
+    mounted.click(&format!("{SPACE_DIALOG_CODE_ID}-reveal"));
+    assert!(mounted.present(&format!("{SPACE_DIALOG_CODE_ID}-value")));
+    assert!(!mounted.present(&format!("{SPACE_DIALOG_CODE_ID}-mask")));
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn copying_the_hidden_code_marks_the_clipboard_and_clears_it_after_the_delay() {
     let mut cx = TestAppContext::single();
     let mut mounted = mount_with_own_code(&mut cx, &tokio);
     let code = mounted.dialog(|dialog| dialog.shown_code().expect("code").to_string());
-    mounted.click(&format!("{SPACE_DIALOG_OWN_CODE_ID}-copy"));
+    mounted.click(&format!("{SPACE_DIALOG_CODE_ID}-copy"));
     assert_eq!(mounted.clipboard_text(), code);
     mounted.cx.advance_clock(SECRET_FIELD_CLIPBOARD_CLEAR_DELAY);
     mounted.cx.run_until_parked();
@@ -156,7 +156,7 @@ fn a_later_copy_is_not_cleared_early_by_an_earlier_copys_timer() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let mut mounted = mount_with_own_code(&mut cx, &tokio);
-    mounted.click(&format!("{SPACE_DIALOG_OWN_CODE_ID}-copy"));
+    mounted.click(&format!("{SPACE_DIALOG_CODE_ID}-copy"));
     let other = "unrelated clipboard contents".to_owned();
     mounted.cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(other.clone())));
     mounted.cx.advance_clock(SECRET_FIELD_CLIPBOARD_CLEAR_DELAY);

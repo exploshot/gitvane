@@ -104,6 +104,7 @@ fn paint_segment(
 
 fn paint_node(
     (lane, style): (usize, RailStyle),
+    color: u32,
     opacity: f32,
     area: Bounds<Pixels>,
     window: &mut Window,
@@ -111,7 +112,7 @@ fn paint_node(
     let radius = theme::RADIUS_SM_PX;
     let height = f32::from(area.size.height);
     let center = translated(area, (lane_x(lane), height * HALF));
-    let color = tinted(lane, opacity);
+    let color = Hsla::from(rgb(color)).opacity(opacity);
     match node_shape(lane) {
         NodeShape::Diamond => window.paint_path(diamond(center, (radius, radius)), color),
         NodeShape::Circle => {
@@ -148,7 +149,7 @@ pub fn lane_canvas(
                 RailStyle::Pending => dimming.worktree_node(),
                 RailStyle::Committed => dimming.node(),
             };
-            paint_node((rail.node_lane, rail.style), node, area, window);
+            paint_node((rail.node_lane, rail.style), rail.node_color(), node, area, window);
         },
     )
     .flex_none()

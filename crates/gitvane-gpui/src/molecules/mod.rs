@@ -133,7 +133,7 @@ pub use ahead_behind::ahead_behind;
 pub use appearance_preview::appearance_preview;
 pub use blame_gutter::{BlameCell, blame_cell};
 pub use blame_hovercard::blame_hovercard;
-pub use branch_chip::{branch_chip, identified_branch_chip};
+pub use branch_chip::identified_branch_chip;
 pub use branch_hovercard::branch_hovercard;
 pub use centre_bar::{CentreTabView, centre_bar, centre_tab, tab_track};
 pub use changed_file_row::{RowReveal, changed_file_row, file_row_fill, file_stat_cells};

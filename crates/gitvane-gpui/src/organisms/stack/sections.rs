@@ -1,5 +1,4 @@
 use crate::molecules::content_layout as layout;
-use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
@@ -19,25 +18,22 @@ use crate::element_ids::{
     stack_commit_id,
 };
 use crate::model::{
-    DisplayRail, StackAction, StackBranchRow, StackCandidateRow, StackOverviewGroup,
-    StackPreviewGraph, StackSections,
+    StackAction, StackBranchRow, StackCandidateRow, StackOverviewGroup, StackPreviewGraph,
+    StackSections,
 };
 use crate::molecules::{identified_branch_chip, section_caption, stack_grid};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
-fn candidate_chain(index: usize, branches: &[String]) -> Div {
-    layout::inline(layout::COMPACT).flex_wrap().children(branches.iter().enumerate().flat_map(
+fn candidate_chain(index: usize, branches: &[(String, usize)]) -> Div {
+    let color = theme::palette().text_muted;
+    layout::inline(layout::COMPACT).flex_wrap().children(branches.iter().enumerate().map(
         |(position, branch)| {
-            let separator = (position > 0).then(|| {
-                icon_sized(IconName::ChevronRight, IconSize::Tiny, theme::palette().text_muted)
-                    .into_any_element()
-            });
-            separator.into_iter().chain(std::iter::once(
-                identified_branch_chip(stack_candidate_chip_id(index, position), branch.clone())
-                    .flex_none()
-                    .into_any_element(),
-            ))
+            let separator =
+                (position > 0).then(|| icon_sized(IconName::ChevronRight, IconSize::Tiny, color));
+            layout::inline(layout::COMPACT).flex_none().children(separator).child(
+                identified_branch_chip(stack_candidate_chip_id(index, position), branch.clone()),
+            )
         },
     ))
 }
@@ -138,7 +134,7 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                     gpui_base::h_flex()
                         .when(row.focused, |element| element.bg(theme::palette().accent_bg.rgba()))
                         .child(lane_canvas(
-                            DisplayRail::new(row.rail.clone(), index, Rc::default()),
+                            row.rail.clone(),
                             theme::GRAPH_RAIL_WIDTH_PX,
                             index,
                             None,

@@ -56,6 +56,7 @@ fn note(id: &str, label: String) -> RefRowView {
     RefRowView {
         id: id.to_owned(),
         kind: RefRowKind::HostNote,
+        color: None,
         label,
         current: false,
         ahead: 0,

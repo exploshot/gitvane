@@ -33,7 +33,7 @@ fn only_addresses_of_use_are_sent_and_the_most_useful_come_first() {
         "[::ffff:127.0.0.1]:1",
         "203.0.113.7:1",
         "[fd00::7]:1",
-        "192.0.2.117:1",
+        "192.168.1.117:1",
         "100.101.102.103:1",
         "[fd7a:115c:a1e0::5]:1",
         "100.128.0.1:1",
@@ -41,7 +41,7 @@ fn only_addresses_of_use_are_sent_and_the_most_useful_come_first() {
     let ordered = addresses(&[
         "100.101.102.103:1",
         "[fd7a:115c:a1e0::5]:1",
-        "192.0.2.117:1",
+        "192.168.1.117:1",
         "[fd00::7]:1",
         "203.0.113.7:1",
         "100.128.0.1:1",
@@ -50,7 +50,7 @@ fn only_addresses_of_use_are_sent_and_the_most_useful_come_first() {
     let code = addresses(&[
         "100.101.102.103:1",
         "[fd7a:115c:a1e0::5]:1",
-        "192.0.2.117:1",
+        "192.168.1.117:1",
         "203.0.113.7:1",
     ]);
     assert_eq!(pairing_addresses(found), code);

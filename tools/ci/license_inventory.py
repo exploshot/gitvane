@@ -29,7 +29,12 @@ def inventory(lockfile: Path, metadata_file: Path) -> str:
              f"Cargo packages: {len(cargo)}", "", "Cargo:"]
     lines.extend(f"{package} | {license_value}" for package, license_value in sorted(cargo.items()))
     lines.extend(["", "libgit2, bundled by libgit2-sys, is GPL-2.0 with a linking exception.",
-                  "Its full terms and bundled third-party notices are in LIBGIT2_COPYING.",
+                  "Its full terms and bundled third-party notices are in LIBGIT2_COPYING",
+                  "(vendor/libgit2-sys/libgit2/COPYING in the source tree).",
+                  "",
+                  "Lucide icons, bundled by gpui-kit-assets, are ISC licensed, those derived from",
+                  "Feather MIT licensed. Both texts are in LICENSE-LUCIDE",
+                  "(vendor/gpui-kit-assets/LICENSE-LUCIDE in the source tree).",
                   ""])
     return "\n".join(lines)
 

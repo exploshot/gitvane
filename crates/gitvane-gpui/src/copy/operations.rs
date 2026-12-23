@@ -272,3 +272,10 @@ pub fn recovery_next(index: u32) -> String {
 pub fn integration_more(remaining: u32) -> String {
     format!("{} ({remaining} more)", INTEGRATION_MORE_COMMITS)
 }
+
+pub const REMOTE_CHECK_PENDING: &str = "Checking whether these commits are already on a remote…";
+pub const REMOTE_CHECK_UNKNOWN: &str =
+    "Could not tell whether these commits are already on a remote. You can still go on.";
+
+pub const REBASE_EDITED_ESCAPE_HINT: &str =
+    "Plan has edits. Use Cancel to discard them; Escape keeps the editor open.";

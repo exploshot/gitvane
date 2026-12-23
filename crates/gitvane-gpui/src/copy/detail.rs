@@ -100,3 +100,7 @@ pub fn stat_additions(count: u32) -> String {
 pub fn stat_deletions(count: u32) -> String {
     format!("−{count}")
 }
+
+pub fn stat_lfs(bytes: u64) -> String {
+    format!("LFS {}", super::diff::image_bytes(bytes))
+}

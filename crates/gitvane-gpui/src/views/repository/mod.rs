@@ -459,7 +459,7 @@ pub struct RepositoryView {
     drafts: Rc<RefCell<CommitDrafts>>,
     discard_focus: FocusHandle,
     composer_focus: Option<ComposerField>,
-    rebase_focus: FocusHandle,
+    rebase_modal: modal_focus::ModalFocus,
     identity: Option<CommitIdentity>,
     remote_host: Option<String>,
     host: RemoteHostState,
@@ -693,7 +693,7 @@ impl RepositoryView {
             drafts,
             discard_focus: cx.focus_handle(),
             composer_focus: None,
-            rebase_focus: cx.focus_handle(),
+            rebase_modal: modal_focus::ModalFocus::new(cx),
             identity: None,
             remote_host: header.location,
             host: RemoteHostState::NoSession,
@@ -4928,6 +4928,11 @@ impl RepositoryView {
         let committing = self.shown().committing();
         let refusal = self.composer.checked(staged, self.identity.as_ref(), head).err();
         let commit_blocked = self.shown().mutating() || refusal.is_some();
+        let remote_warning = self
+            .noticed
+            .remote_rewrite
+            .as_ref()
+            .and_then(|read| crate::model::ConsequenceView::of(read).lines.into_iter().next());
         let docked = commit_composer(
             summary,
             description,
@@ -4938,6 +4943,7 @@ impl RepositoryView {
                 skip_hooks: self.composer.skip_hooks(),
                 remaining: self.composer.summary_remaining(),
                 amend: self.composer.amend(),
+                remote_warning,
                 amend_state: self.composer.amend_state(head),
                 staged,
                 committing,
@@ -6652,6 +6658,7 @@ impl Render for RepositoryView {
         self.conflicts_leave.take_focus(window, cx);
         self.submodule_modal.take_focus(window, cx);
         self.revision_browser.take_focus(window, cx);
+        self.rebase_modal.take_focus(window, cx);
         let surface_open = self.surface_open();
         if surface_open && !self.surface_was_open {
             window.focus(&self.root_focus, cx);

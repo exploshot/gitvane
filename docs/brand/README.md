@@ -2,8 +2,7 @@
 
 The selected direction is one open circular Git node, a continuous descending teal
 stroke, a rounded V base, and an ascending violet stroke that ends in an arrow.
-The reference was the right-hand B concept selected on 2026-09-12. The artwork here
-is newly authored vector geometry, not a crop or trace of the raster concept board.
+The artwork here is authored vector geometry.
 There is no second node, third arm, internal spur, gradient, shadow or raster layer.
 
 `assets/gitvane-mark.svg` is the editable 256 × 256 master. Filled paths keep stroke
@@ -22,12 +21,10 @@ not been replaced. Root review and integration are separate from these assets.
 | Light monochrome and dark-background wordmark | `#FFFFFF` |
 | App-icon tile | `#111821` |
 
-Wordmarks use the repository's existing IBM Plex Sans Bold (700), from
-`src/assets/fonts/ibm-plex-sans-latin-700-normal.woff2`. The accompanying license is
-`src/assets/fonts/ibm-plex-sans-OFL.txt`. The exported SVGs contain outlined letter
-paths and need no font installation, network request or embedded font. Regenerate
-wordmark text or spacing in `render.cjs`; individual letter paths remain editable
-in a vector editor. No external fonts were downloaded.
+Wordmarks use IBM Plex Sans Bold (700, SIL Open Font License). The exported SVGs
+contain outlined letter paths and need no font installation, network request or
+embedded font. `render.cjs` expects the font file, which is not in this repository;
+individual letter paths remain editable in a vector editor.
 
 ## Variants
 

@@ -4,6 +4,7 @@ use std::path::Path;
 
 const SOURCE: &str = "a.txt";
 const COMPANION: &str = "b.txt";
+const LOST_HEAD: &str = "963d03215f04e2168ce482f0beecbc2f8cad17c0";
 const LARGE_COMMIT_FILES: usize = git_engine::COUPLING_FILE_CAP + 1;
 
 fn coupling(
@@ -109,6 +110,24 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
         panic!("expected cached coupling report");
     };
     assert_eq!(window_commits, 6);
+}
+
+#[test]
+fn a_cached_head_that_no_longer_exists_starts_a_new_sample() {
+    let (folder, repo) = git_fixtures::repository();
+    commit(&repo, folder.path(), &[SOURCE, COMPANION], 1);
+    commit(&repo, folder.path(), &[SOURCE], 2);
+    let cache = store::open_in_memory().expect("cache");
+    let path = folder.path().to_str().expect("path");
+    let expected = coupling(path, &[SOURCE.to_owned()], Some(&cache));
+    let identity = git_engine::repository_identity(path).expect("identity");
+    let identity = identity.to_str().expect("identity path");
+    let mut snapshot =
+        store::get_coupling_snapshot(&cache, identity).expect("snapshot").expect("cached");
+    snapshot.head = LOST_HEAD.to_owned();
+    let _written = store::put_coupling_snapshot(&cache, identity, &snapshot).expect("written");
+
+    assert_eq!(coupling(path, &[SOURCE.to_owned()], Some(&cache)), expected);
 }
 
 #[test]

@@ -164,7 +164,7 @@ fn collinear(a: Point2, b: Point2, c: Point2) -> bool {
     (a.0 == b.0 && b.0 == c.0) || (a.1 == b.1 && b.1 == c.1)
 }
 
-fn simplified(points: Vec<Point2>) -> Vec<Point2> {
+pub(super) fn simplified(points: Vec<Point2>) -> Vec<Point2> {
     let mut kept: Vec<Point2> = Vec::with_capacity(points.len());
     for point in points {
         if kept.last() == Some(&point) {

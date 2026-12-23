@@ -12,7 +12,7 @@ use shared_types::provider::ProviderThreadAnchor;
 use shared_types::{
     DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffHunk, DiffLine,
     DiffLineOrigin, DiffSide, DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
-    UassetSummaryRead,
+    LfsBlobStatus, UassetSummaryRead,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -202,7 +202,8 @@ pub enum DiffRow {
     Hunk { file: usize, hunk: usize, header: SharedString },
     Unified(DiffLineView),
     Split { old: Option<DiffLineView>, new: Option<DiffLineView> },
-    Binary,
+    Binary(&'static str),
+    ContentUnchanged,
     ImageSlice { slice: usize, before: Option<PictureId>, after: Option<PictureId> },
     UassetSlice { slice: usize, before: Option<String>, after: Option<String> },
     Thread { slice: usize, block: Arc<ThreadBlock> },
@@ -226,6 +227,8 @@ pub enum ImageNotice {
     Unsupported { bytes: u64 },
     Unreadable { bytes: u64 },
     Unavailable,
+    LfsNotDownloaded { bytes: u64 },
+    LfsDamaged { bytes: u64 },
 }
 
 impl ImageNotice {
@@ -233,15 +236,19 @@ impl ImageNotice {
         match self {
             Self::TooLarge { .. } => copy::IMAGE_TOO_LARGE,
             Self::Unsupported { .. } => copy::IMAGE_UNSUPPORTED,
+            Self::LfsNotDownloaded { .. } => copy::IMAGE_LFS_NOT_DOWNLOADED,
+            Self::LfsDamaged { .. } => copy::IMAGE_LFS_DAMAGED,
             Self::Loading | Self::Unreadable { .. } | Self::Unavailable => copy::IMAGE_ABSENT,
         }
     }
 
     pub fn bytes(self) -> Option<u64> {
         match self {
-            Self::TooLarge { bytes } | Self::Unsupported { bytes } | Self::Unreadable { bytes } => {
-                Some(bytes)
-            }
+            Self::TooLarge { bytes }
+            | Self::Unsupported { bytes }
+            | Self::Unreadable { bytes }
+            | Self::LfsNotDownloaded { bytes }
+            | Self::LfsDamaged { bytes } => Some(bytes),
             Self::Loading | Self::Unavailable => None,
         }
     }
@@ -390,6 +397,10 @@ pub fn image_preview(read: ImageBlobRead, drawing: bool, renderer: SvgRenderer) 
         ImageBlobRead::TooLarge { size } => notice(ImageNotice::TooLarge { bytes: size }),
         ImageBlobRead::Unsupported { size } => notice(ImageNotice::Unsupported { bytes: size }),
         ImageBlobRead::Unavailable => notice(ImageNotice::Unavailable),
+        ImageBlobRead::LfsNotDownloaded { size } => {
+            notice(ImageNotice::LfsNotDownloaded { bytes: size })
+        }
+        ImageBlobRead::LfsDamaged { size } => notice(ImageNotice::LfsDamaged { bytes: size }),
     }
 }
 
@@ -401,6 +412,8 @@ pub fn uasset_notice_line(notice: &UassetSummaryRead) -> &'static str {
         UassetSummaryRead::Cooked => copy::UASSET_COOKED,
         UassetSummaryRead::Malformed => copy::UASSET_MALFORMED,
         UassetSummaryRead::TooLarge { .. } => copy::UASSET_TOO_LARGE,
+        UassetSummaryRead::LfsNotDownloaded { .. } => copy::IMAGE_LFS_NOT_DOWNLOADED,
+        UassetSummaryRead::LfsDamaged { .. } => copy::IMAGE_LFS_DAMAGED,
         UassetSummaryRead::Ready { .. } | UassetSummaryRead::Unavailable => copy::UASSET_ABSENT,
     }
 }
@@ -518,9 +531,26 @@ fn file_entry(file: &DiffFile) -> FileEntry {
     }
 }
 
+fn lfs_status(file: &DiffFile) -> Option<LfsBlobStatus> {
+    let old = file.old_blob.as_ref().and_then(|blob| blob.lfs);
+    let Some(new) = &file.new_blob else { return old };
+    new.lfs.or_else(|| old.map(|_| LfsBlobStatus::Found { size: new.bytes }))
+}
+
+fn binary_notice(file: &DiffFile) -> &'static str {
+    match lfs_status(file) {
+        Some(LfsBlobStatus::NotDownloaded { .. }) => copy::IMAGE_LFS_NOT_DOWNLOADED,
+        Some(LfsBlobStatus::Damaged { .. }) => copy::IMAGE_LFS_DAMAGED,
+        Some(LfsBlobStatus::Found { .. }) | None => copy::DIFF_BINARY,
+    }
+}
+
 fn file_stats(file: &DiffFile) -> FileStats {
     if file.binary {
-        return FileStats::Binary;
+        return match lfs_status(file) {
+            Some(status) => FileStats::Lfs(status),
+            None => FileStats::Binary,
+        };
     }
     let count = |origin: DiffLineOrigin| {
         let lines = file.hunks.iter().flat_map(|hunk| &hunk.lines);
@@ -547,13 +577,13 @@ pub fn is_uasset_path(path: &str) -> bool {
 
 fn previewable_matching(file: &DiffFile, is_match: fn(&str) -> bool) -> bool {
     let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
-    (file.binary || (moved && file.hunks.is_empty()))
+    (file.binary || lfs_status(file).is_some() || (moved && file.hunks.is_empty()))
         && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_match(path))
 }
 
 fn previewable(file: &DiffFile) -> bool {
     let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
-    let opaque = file.binary || (moved && file.hunks.is_empty());
+    let opaque = file.binary || lfs_status(file).is_some() || (moved && file.hunks.is_empty());
     named(file, git_engine::is_drawing_path) || (opaque && named(file, git_engine::is_image_path))
 }
 
@@ -798,21 +828,25 @@ pub fn flatten(
             status: StatusCode::from(entry.status).label(),
             encoding: entry.encoding.map(encoding_label),
         }));
-        let [before, after] = picture_ids(entry);
-        if before.is_some() || after.is_some() {
-            rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {
-                slice,
-                before: before.clone(),
-                after: after.clone(),
-            }));
-        } else if uasset_blobs(entry).next().is_some() {
-            rows.extend((0..theme::DIFF_UASSET_BLOCK_ROWS).map(|slice| DiffRow::UassetSlice {
-                slice,
-                before: entry.old_blob.as_ref().and_then(uasset_key).cloned(),
-                after: entry.new_blob.as_ref().and_then(uasset_key).cloned(),
-            }));
-        } else if entry.binary {
-            rows.push(DiffRow::Binary);
+        if entry.content_unchanged {
+            rows.push(DiffRow::ContentUnchanged);
+        } else {
+            let [before, after] = picture_ids(entry);
+            if before.is_some() || after.is_some() {
+                rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {
+                    slice,
+                    before: before.clone(),
+                    after: after.clone(),
+                }));
+            } else if uasset_blobs(entry).next().is_some() {
+                rows.extend((0..theme::DIFF_UASSET_BLOCK_ROWS).map(|slice| DiffRow::UassetSlice {
+                    slice,
+                    before: entry.old_blob.as_ref().and_then(uasset_key).cloned(),
+                    after: entry.new_blob.as_ref().and_then(uasset_key).cloned(),
+                }));
+            } else if entry.binary {
+                rows.push(DiffRow::Binary(binary_notice(entry)));
+            }
         }
         let gaps = contexts.get(file).and_then(Option::as_ref);
         let push_gap_at = |rows: &mut Vec<DiffRow>, index: usize| {
@@ -1685,6 +1719,10 @@ impl DiffModel {
 
     pub fn file_titles(&self) -> impl Iterator<Item = &SharedString> {
         self.entries.iter().map(|entry| &entry.title)
+    }
+
+    pub fn stored_with_lfs(&self, file: usize) -> bool {
+        self.files.get(file).is_some_and(|file| lfs_status(file).is_some())
     }
 
     pub fn file_entries(&self) -> &[FileEntry] {

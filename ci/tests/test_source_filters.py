@@ -10,10 +10,8 @@ from tools.ci import declared_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 CI_SOURCE = ROOT / 'ci/src/index.ts'
-CLAUDE_WORKTREES = '.claude/worktrees'
-REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
-                  '.claude/hooks/session-start.sh'}
-NAMED_NOT_READ = ('.codex/hooks/**', 'tools/shims/**', 'tools/shims/git', 'tools/youtrack/**', 'tools/youtrack/yt', '.cargo/**', 'crates/providers/graphql/octokit/**')
+LOCAL_ONLY = ('.claude/', '.codex/', 'CLAUDE.md', 'AGENTS.override.md', '.envrc.local', 'tools/shims/', 'tools/youtrack/')
+NAMED_NOT_READ = ('.cargo/**', 'crates/providers/graphql/octokit/**')
 
 
 class SourceFilters(unittest.TestCase):
@@ -50,33 +48,18 @@ class MountedSourceFilters(unittest.TestCase):
         self.root = Path(os.environ['NGG_SOURCE_FILTER_PROBE'])
         self.original = self.files('original')
         self.assertGreater(len(self.original), 0)
-        self.nested = {path for path in self.original if path.startswith(CLAUDE_WORKTREES + '/')}
-        self.assertGreater(len(self.nested), 0)
-        self.assertIn(CLAUDE_WORKTREES + '/agent-probe/.git', self.nested)
+        self.local = {path for path in self.original if path.startswith(LOCAL_ONLY)}
+        self.assertGreater(len(self.local), 0)
 
     def files(self, name):
         directory = self.root / name
         self.assertTrue(directory.is_dir(), name)
         return {path.relative_to(directory).as_posix() for path in directory.rglob('*') if path.is_file()}
 
-    def test_actual_dagger_source_excludes_only_nested_checkout(self):
-        mounted = self.files('source')
-        expected = self.original - self.nested
+    def test_actual_dagger_source_excludes_only_local_tooling(self):
+        expected = self.original - self.local
         self.assertGreater(len(expected), 0)
-        self.assertEqual(mounted, expected)
-        self.assertEqual(mounted & self.nested, set())
-
-    def test_youtrack_mount_covers_hooks_without_unrelated_claude_files(self):
-        claude_files = {path for path in self.original if path.startswith('.claude/')}
-        self.assertTrue(REQUIRED_HOOKS <= claude_files)
-        self.assertGreater(len(claude_files), len(REQUIRED_HOOKS))
-        self.assertIn('.claude/briefs/control.md', claude_files)
-        youtrack_files = {path for path in self.original if path.startswith('tools/youtrack/')}
-        self.assertGreater(len(youtrack_files), 0)
-        self.assertIn('tools/youtrack/yt', youtrack_files)
-        mounted = self.files('youtrack')
-        self.assertEqual(mounted & claude_files, REQUIRED_HOOKS)
-        self.assertEqual(mounted, REQUIRED_HOOKS | youtrack_files)
+        self.assertEqual(self.files('source'), expected)
 
 
 if __name__ == '__main__':

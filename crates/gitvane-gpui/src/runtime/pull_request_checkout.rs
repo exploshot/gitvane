@@ -1,7 +1,9 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use providers::git_config_credentials::GitConfigCredentials;
+use gitvane_core::review_checkout::{
+    self, fetch_pull_request, plan_pull_request_fetch, resolve_revision,
+};
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
@@ -11,14 +13,12 @@ use shared_types::{
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::pull_request_checkout::{
-    PullRequestCheckoutHost, PullRequestCheckoutInput, PullRequestCheckoutPlan,
-    plan_pull_request_checkout, run_pull_request_checkout,
+    PullRequestCheckoutHost, run_pull_request_checkout,
 };
 use workspace_runtime::reads::ReadOperation;
-use workspace_runtime::transport::TransportOperation;
 
 use crate::copy;
-use crate::model::{PullRequestCheckoutTarget, default_remote_name};
+use crate::model::PullRequestCheckoutTarget;
 
 struct SessionCheckoutHost {
     session: Arc<DashboardSession>,
@@ -29,24 +29,11 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
     type Failure = Error;
 
     async fn fetch(&self, request: FetchRequest) -> Result<FetchOutcome> {
-        let settlement = self
-            .session
-            .transport(
-                self.path.clone(),
-                TransportOperation::Fetch { request },
-                Arc::new(GitConfigCredentials),
-                Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
-                None,
-            )
-            .await;
-        settlement.result?.into_fetch_remote()
+        fetch_pull_request(&self.session, self.path.clone(), request).await
     }
 
     async fn resolve(&self, revision: String) -> Result<String> {
-        self.session
-            .read(self.path.clone(), ReadOperation::ResolveRevision { revision })
-            .await?
-            .into_resolve_revision()
+        resolve_revision(&self.session, self.path.clone(), revision).await
     }
 
     async fn local_branch_tip(&self, branch_name: String) -> Result<Option<String>> {
@@ -85,32 +72,21 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
     }
 }
 
-async fn plan_checkout(
-    session: &DashboardSession,
-    path: &Path,
-    target: PullRequestCheckoutTarget,
-) -> Result<PullRequestCheckoutPlan> {
-    let provider = provider_kind(session, &target.connection_id).await?;
-    let remotes =
-        session.read(path.to_path_buf(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
-    let remote_name = default_remote_name(&remotes, None)
-        .ok_or_else(|| Error::Validation { reason: copy::PR_CHECKOUT_NO_REMOTE.to_owned() })?
-        .to_owned();
-    plan_pull_request_checkout(PullRequestCheckoutInput {
-        provider,
-        remote_name,
-        number: target.number,
-        head_branch: target.head_branch,
-        expected_head: target.expected_head,
-    })
-}
-
 pub(super) async fn check_out_pull_request(
     session: Arc<DashboardSession>,
     path: PathBuf,
     target: PullRequestCheckoutTarget,
 ) -> Result<()> {
-    let plan = plan_checkout(&session, &path, target).await?;
+    let provider = provider_kind(&session, &target.connection_id).await?;
+    let plan = plan_pull_request_fetch(
+        &session,
+        &path,
+        provider,
+        target.number,
+        target.head_branch,
+        target.expected_head,
+    )
+    .await?;
     run_pull_request_checkout(&SessionCheckoutHost { session, path }, &plan).await
 }
 
@@ -119,15 +95,15 @@ pub(super) async fn ensure_pull_request_head(
     path: PathBuf,
     target: PullRequestCheckoutTarget,
 ) -> Result<()> {
-    let host = SessionCheckoutHost { session, path };
-    match host.resolve(target.expected_head.clone()).await {
-        Ok(_) => return Ok(()),
-        Err(Error::RevisionNotFound { .. }) => {}
-        Err(error) => return Err(error),
-    }
-    let plan = plan_checkout(&host.session, &host.path, target).await?;
-    host.fetch(plan.fetch).await?;
-    host.resolve(plan.expected_head).await.map(drop)
+    let provider = provider_kind(&session, &target.connection_id);
+    review_checkout::ensure_pull_request_head(
+        &session,
+        path,
+        target.number,
+        target.expected_head,
+        provider,
+    )
+    .await
 }
 
 pub(super) async fn provider_kind(

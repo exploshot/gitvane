@@ -3,8 +3,8 @@ use crate::common;
 use std::path::Path;
 
 use common::bare_remote::{
-    BareRemoteFixture, DIRTY_CONTENT, FETCH_REFSPEC, INITIAL_CONTENT, MAIN_BRANCH, ORIGIN,
-    REMOTE_CONTENT, TRACKED_FILE, TRACKING_REF,
+    BareRemoteFixture, DIRTY_CONTENT, FETCH_REFSPEC, INITIAL_CONTENT, LOCAL_CONTENT, LOCAL_MESSAGE,
+    MAIN_BRANCH, ORIGIN, REMOTE_CONTENT, TRACKED_FILE, TRACKING_REF,
 };
 use git_engine::{
     checkout_branch, create_branch, delete_branch, inspect_context_target, unmerged_branches,
@@ -121,6 +121,29 @@ fn context_target_reports_merge_reachability_and_refuses_a_stale_branch_tip() {
         inspect_context_target(repo_path(&fixture), &initial.to_string(), None).unwrap();
     assert!(root_range.interactive_rebase_range);
     assert!(!root_range.replay_blocked);
+}
+
+#[test]
+fn context_target_reports_whether_a_commit_reached_a_remote() {
+    let fixture = BareRemoteFixture::new("context-target-remote");
+    let initial = fixture.local.head().unwrap().target().unwrap();
+    let pushed =
+        inspect_context_target(repo_path(&fixture), &initial.to_string(), Some(MAIN_BRANCH))
+            .unwrap();
+    assert_eq!(pushed.on_remote, Some(true));
+
+    let workdir = fixture.local.workdir().unwrap().to_path_buf();
+    common::write_file(&workdir, TRACKED_FILE, LOCAL_CONTENT);
+    test_support::stage(&fixture.local, TRACKED_FILE);
+    let first_local = common::commit_all(&fixture.local, LOCAL_MESSAGE, Some(initial));
+    common::write_file(&workdir, OTHER_FILE, LOCAL_CONTENT);
+    test_support::stage(&fixture.local, OTHER_FILE);
+    let second_local = common::commit_all(&fixture.local, LOCAL_MESSAGE, Some(first_local));
+
+    let unpushed =
+        inspect_context_target(repo_path(&fixture), &second_local.to_string(), Some(MAIN_BRANCH))
+            .unwrap();
+    assert_eq!(unpushed.on_remote, Some(false));
 }
 
 fn remote_topic(fixture: &BareRemoteFixture) -> Oid {

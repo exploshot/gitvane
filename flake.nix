@@ -24,7 +24,6 @@
             inherit system;
             config.allowUnfreePredicate = claudeCodeAllowUnfreePredicate;
           };
-          unstableSupportsSystem = !(pkgs.stdenv.isDarwin && pkgs.stdenv.isx86_64);
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
           daggerVersion = "0.21.12";
           daggerSources = {
@@ -141,17 +140,17 @@
               pkgs.python3
               pkgs.oras
               pkgs.cosign
-            ] ++ linuxGpuiDeps ++ darwinDeps
-            ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
+            ] ++ linuxGpuiDeps ++ darwinDeps;
 
             shellHook = ''
               export PATH="${pkgs.git}/bin:$PATH:$HOME/.local/bin"
               export NGG_GIT_REAL_BIN="${pkgs.git}/bin/git"
-              if [ ! -f "$PWD/flake.nix" ] || [ -d "$PWD/.claude/hooks" ] || [ -n "''${NGG_HOST_GUARDS:-}" ]; then
-                export PATH="$PWD/tools/youtrack:$PWD/tools/shims:$PATH"
-                NGG_GIT_EXEC_PATH="$(python3 "$PWD/tools/shims/git-exec-setup" "$NGG_GIT_REAL_BIN")" || exit 1
-                export GIT_EXEC_PATH="$NGG_GIT_EXEC_PATH"
+              root="$(git rev-parse --show-toplevel 2>/dev/null)"
+              if [ -n "$root" ] && cmp -s "$root/flake.nix" ${./flake.nix} \
+                && [ -f "$root/.envrc.local" ] && [ -z "$(git -C "$root" ls-files -- ':(icase).envrc.local')" ]; then
+                . "$root/.envrc.local"
               fi
+              unset root
             '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
               export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath linuxGpuiDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"

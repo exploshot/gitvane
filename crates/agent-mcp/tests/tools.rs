@@ -141,6 +141,7 @@ fn diff(path: &str, content: &str) -> ReadResult {
                 raw_content: content.as_bytes().to_vec(),
             }],
         }],
+        content_unchanged: false,
     })
 }
 

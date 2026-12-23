@@ -42,9 +42,43 @@
 				C00000000000000000000016 /* Shared */,
 				C00000000000000000000017 /* PreviewHost */,
 				C00000000000000000000018 /* Tests */,
+				C00000000000000000000072 /* Library */,
 				C00000000000000000000020 /* Products */,
 			);
 			sourceTree = "<group>";
+		};
+		C00000000000000000000071 /* companion_client.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = companion_client.swift; path = "../../dist/companion-ios/companion_client.swift"; sourceTree = "<group>"; };
+		C00000000000000000000072 /* Library */ = {
+			isa = PBXGroup;
+			children = (
+				C00000000000000000000071,
+			);
+			name = Library;
+			sourceTree = "<group>";
+		};
+		C00000000000000000000074 = {isa = PBXBuildFile; fileRef = C00000000000000000000071; };
+		C00000000000000000000075 /* Check companion library */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			name = "Check companion library";
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "test -f \"$SRCROOT/../../dist/companion-ios/companion_client.swift\" || { echo \"error: companion library missing, run 'make companion-ios-lib' in the repository root\"; exit 1; }\n";
+		};
+		C00000000000000000000077 = {isa = PBXBuildFile; fileRef = C00000000000000000000071; };
+		C00000000000000000000078 /* Check companion library */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			name = "Check companion library";
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "test -f \"$SRCROOT/../../dist/companion-ios/companion_client.swift\" || { echo \"error: companion library missing, run 'make companion-ios-lib' in the repository root\"; exit 1; }\n";
 		};
 		C00000000000000000000020 /* Products */ = {
 			isa = PBXGroup;
@@ -60,6 +94,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = C0000000000000000000003D;
 			buildPhases = (
+				C00000000000000000000075 /* Check companion library */,
 				C00000000000000000000029 /* Sources */,
 				C0000000000000000000002A /* Frameworks */,
 				C0000000000000000000002B /* Resources */,
@@ -81,6 +116,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = C0000000000000000000003E;
 			buildPhases = (
+				C00000000000000000000078 /* Check companion library */,
 				C0000000000000000000002C /* Sources */,
 				C0000000000000000000002D /* Frameworks */,
 				C0000000000000000000002E /* Resources */,
@@ -154,6 +190,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C00000000000000000000074,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -175,6 +212,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C00000000000000000000077,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -221,6 +259,11 @@
 		C00000000000000000000046 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(SRCROOT)/../../dist/companion-ios/GitVaneCompanionClient.xcframework/ios-arm64";
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../../dist/companion-ios/GitVaneCompanionClient.xcframework/ios-arm64-simulator";
+				"SWIFT_INCLUDE_PATHS[sdk=iphoneos*]" = "$(SRCROOT)/../../dist/companion-ios/GitVaneCompanionClient.xcframework/ios-arm64/Headers";
+				"SWIFT_INCLUDE_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../../dist/companion-ios/GitVaneCompanionClient.xcframework/ios-arm64-simulator/Headers";
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
@@ -248,6 +291,11 @@
 		C00000000000000000000047 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(SRCROOT)/../../dist/companion-ios/GitVaneCompanionClient.xcframework/ios-arm64";
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../../dist/companion-ios/GitVaneCompanionClient.xcframework/ios-arm64-simulator";
+				"SWIFT_INCLUDE_PATHS[sdk=iphoneos*]" = "$(SRCROOT)/../../dist/companion-ios/GitVaneCompanionClient.xcframework/ios-arm64/Headers";
+				"SWIFT_INCLUDE_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../../dist/companion-ios/GitVaneCompanionClient.xcframework/ios-arm64-simulator/Headers";
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
@@ -272,6 +320,7 @@
 		C00000000000000000000048 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				OTHER_LDFLAGS = "-lcompanion_client -lresolv -framework SystemConfiguration";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_KEY_CFBundleDisplayName = GitVane;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
@@ -289,6 +338,7 @@
 		C00000000000000000000049 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				OTHER_LDFLAGS = "-lcompanion_client -lresolv -framework SystemConfiguration";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_KEY_CFBundleDisplayName = GitVane;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
@@ -306,6 +356,7 @@
 		C0000000000000000000004A /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				OTHER_LDFLAGS = "-lcompanion_client -lresolv -framework SystemConfiguration";
 				INFOPLIST_KEY_CFBundleDisplayName = "Preview data";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSCameraUsageDescription = "GitVane scans the pairing code on your computer.";
@@ -322,6 +373,7 @@
 		C0000000000000000000004B /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				OTHER_LDFLAGS = "-lcompanion_client -lresolv -framework SystemConfiguration";
 				INFOPLIST_KEY_CFBundleDisplayName = "Preview data";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSCameraUsageDescription = "GitVane scans the pairing code on your computer.";

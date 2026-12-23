@@ -1,7 +1,7 @@
 use std::{
-    fs::{self, DirBuilder},
+    fs::{self, DirBuilder, File},
     io,
-    os::{fd::OwnedFd, unix::fs::DirBuilderExt},
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -15,7 +15,7 @@ use shared_errors::Error;
 use super::metrics::{MetricsSnapshot, PeerMetrics};
 use crate::{
     error::{store_err, store_failure},
-    sidecar_lock::open_private_file,
+    sidecar_lock::{file_still_at_path, open_private_file_or_gone},
 };
 
 const PEER_DIRECTORY_EXTENSION: &str = "peers";
@@ -24,6 +24,8 @@ const PEER_STAGING_EXTENSION: &str = "tmp";
 const PEER_LOCK_EXTENSION: &str = "lock";
 const PEER_DIRECTORY_MODE: u32 = 0o700;
 const PEER_SUBJECT: &str = "engine_peer_metrics";
+const MAX_SELF_LOCK_ATTEMPTS: u32 = 16;
+const SELF_LOCK_CONTENDED: &str = "peer lock path kept changing under this process";
 
 static PUBLISHING: Mutex<()> = Mutex::new(());
 
@@ -32,9 +34,19 @@ pub struct PeerDirectory(PathBuf);
 
 #[derive(Debug)]
 pub(super) struct PeerEnrollment {
-    pub(super) directory: PeerDirectory,
+    directory: PeerDirectory,
     pub(super) announced: Result<(), Error>,
-    _lock: OwnedFd,
+    lock: Option<File>,
+}
+
+impl PeerEnrollment {
+    pub(super) fn publish(&self, snapshot: &MetricsSnapshot) -> Result<(), Error> {
+        if self.lock.is_some() { self.directory.publish(snapshot) } else { Ok(()) }
+    }
+
+    pub(super) fn retire(&self) -> Result<(), Error> {
+        if self.lock.is_some() { self.directory.retire() } else { Ok(()) }
+    }
 }
 
 impl PeerDirectory {
@@ -42,17 +54,32 @@ impl PeerDirectory {
         Self(engine_path.with_extension(PEER_DIRECTORY_EXTENSION))
     }
 
-    pub(super) fn enroll(&self, initial: &MetricsSnapshot) -> Result<PeerEnrollment, Error> {
-        self.create_directory()?;
-        let lock = open_private_file(
-            &self.file(PEER_LOCK_EXTENSION),
-            OFlags::empty(),
-            "lock",
-            PEER_SUBJECT,
-        )?;
-        flock(&lock, FlockOperation::LockShared).map_err(store_err("lock", PEER_SUBJECT))?;
-        let announced = self.publish(initial).and_then(|()| self.sweep().map(drop));
-        Ok(PeerEnrollment { directory: self.clone(), announced, _lock: lock })
+    pub(super) fn enroll(&self, initial: &MetricsSnapshot) -> PeerEnrollment {
+        match self.create_directory().and_then(|()| self.lock_self()) {
+            Ok(lock) => {
+                let announced = self.publish(initial).and_then(|()| self.sweep().map(drop));
+                PeerEnrollment { directory: self.clone(), announced, lock: Some(lock) }
+            }
+            Err(error) => {
+                PeerEnrollment { directory: self.clone(), announced: Err(error), lock: None }
+            }
+        }
+    }
+
+    fn lock_self(&self) -> Result<File, Error> {
+        let path = self.file(PEER_LOCK_EXTENSION);
+        for _ in 0..MAX_SELF_LOCK_ATTEMPTS {
+            let Some(file) =
+                open_private_file_or_gone(&path, OFlags::empty(), "lock", PEER_SUBJECT)?
+            else {
+                continue;
+            };
+            flock(&file, FlockOperation::LockShared).map_err(store_err("lock", PEER_SUBJECT))?;
+            if file_still_at_path(&file, &path, "lock", PEER_SUBJECT)? {
+                return Ok(file);
+            }
+        }
+        Err(store_failure("lock", PEER_SUBJECT, SELF_LOCK_CONTENDED))
     }
 
     fn create_directory(&self) -> Result<(), Error> {
@@ -118,14 +145,18 @@ fn remove_peer_files(peer_file: &Path) -> Result<(), Error> {
 }
 
 fn is_live(peer_file: &Path) -> Result<bool, Error> {
-    let lock = open_private_file(
-        &peer_file.with_extension(PEER_LOCK_EXTENSION),
-        OFlags::empty(),
-        "lock",
-        PEER_SUBJECT,
-    )?;
+    let lock_path = peer_file.with_extension(PEER_LOCK_EXTENSION);
+    let Some(lock) = open_private_file_or_gone(&lock_path, OFlags::empty(), "lock", PEER_SUBJECT)?
+    else {
+        return Ok(false);
+    };
     match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => remove_peer_files(peer_file).map(|()| false),
+        Ok(()) => {
+            if file_still_at_path(&lock, &lock_path, "lock", PEER_SUBJECT)? {
+                remove_peer_files(peer_file)?;
+            }
+            Ok(false)
+        }
         Err(Errno::WOULDBLOCK) => Ok(true),
         Err(error) => Err(store_err("lock", PEER_SUBJECT)(error)),
     }

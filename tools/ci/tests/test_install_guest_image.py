@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 import shutil
 import tempfile
 import unittest
@@ -94,6 +95,17 @@ class GuestImageInstallValidationTests(unittest.TestCase):
         self.assertGreater(len(installer.ARTIFACTS), 1)
         self.assertEqual(set(self.oci_manifests), set(installer.ARTIFACTS))
         self.validate()
+
+    def test_certificate_identity_accepts_exactly_the_old_and_new_repository(self):
+        suffix = '/.github/workflows/guest-image.yml@refs/heads/main'
+        for name in ('next-git-gui', 'gitvane'):
+            identity = f'https://github.com/exploshot/{name}{suffix}'
+            self.assertIsNotNone(re.search(installer.CERTIFICATE_IDENTITY, identity), identity)
+        for identity in (f'https://github.com/exploshot/gitvane-fork{suffix}',
+                         f'https://github.com/other/gitvane{suffix}',
+                         f'https://evil.invalid/https://github.com/exploshot/gitvane{suffix}',
+                         f'https://github.com/exploshot/gitvane{suffix}-x'):
+            self.assertIsNone(re.search(installer.CERTIFICATE_IDENTITY, identity), identity)
 
     def test_refuses_layer_digest_mismatch(self):
         (self.directory / 'layers' / 'codex' / 'size-report.json').write_bytes(b'altered')

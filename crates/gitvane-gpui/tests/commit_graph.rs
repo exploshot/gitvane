@@ -18,7 +18,7 @@ use shared_types::{
 };
 use workspace_runtime::code_index::{CodeSearchHit, CodeSearchReport};
 use workspace_runtime::dashboard_session::DashboardSession;
-use workspace_runtime::graph_rows::{GraphRows, RailSegment, RailStyle, RowRail};
+use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle, RowRail};
 
 use crate::git_fixture::git;
 
@@ -449,15 +449,29 @@ fn ref_actions_follow_kind_head_and_worktree_occupancy() {
         actions,
         vec![
             ("heads/main".to_owned(), GraphRefAction::None),
+            ("remotes/origin/main".to_owned(), GraphRefAction::None),
             ("heads/dev".to_owned(), GraphRefAction::Switch),
             ("heads/wt".to_owned(), GraphRefAction::OpenWorktree),
-            ("remotes/origin/main".to_owned(), GraphRefAction::None),
             ("tags/v1".to_owned(), GraphRefAction::None),
         ]
     );
     let occupied: Vec<&str> =
         row.refs.iter().filter_map(|entry| entry.worktree.as_deref()).collect();
     assert_eq!(occupied, vec!["/repo", "/trees/wt"]);
+}
+
+#[test]
+fn labels_of_one_commit_start_with_the_current_and_the_default_branch() {
+    for (current, expected) in [
+        (None, ["heads/main", "heads/alpha", "heads/feature"]),
+        (Some("heads/feature"), ["heads/feature", "heads/main", "heads/alpha"]),
+    ] {
+        let refs = ["heads/alpha", "heads/feature", "heads/main"]
+            .map(|name| ref_of(name, RefKind::LocalBranch, current == Some(name), false, 3));
+        let names: Vec<String> =
+            model_with_refs(&refs).refs_for(&sha(3)).into_iter().map(|entry| entry.name).collect();
+        assert_eq!(names, expected);
+    }
 }
 
 fn open_page(count: usize) -> GraphRows {
@@ -707,6 +721,14 @@ fn branch_colors_reach_unlabelled_shared_history_with_visible_owners() {
         for (row, index) in rows.iter().zip(expected) {
             let GraphRow::Commit(_, rail) = row else { panic!("unexpected worktree row") };
             assert_eq!(rail.node_color(), theme::GRAPH_LANE_COLORS[index]);
+            for segment in rail
+                .segments
+                .iter()
+                .filter(|edge| edge.from == RailLevel::Center && edge.to == RailLevel::Bottom)
+            {
+                let start = rail.points(segment, theme::COMMIT_ROW_HEIGHT_PX)[0].0;
+                assert_eq!(start, lane_x(segment.from_lane));
+            }
         }
     }
 }

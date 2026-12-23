@@ -913,7 +913,7 @@ def main(argv, env=os.environ):
     child_env.pop("DAGGER_LEASE_PROFILE", None)
     child_env.pop(RUNNER_VAR, None)  # never inherit a stale engine from the caller
     for v in IDENT_VARS:
-        if v != SLOT_VAR:  # an inherited slot survives unless the lease supplies one (next-git-gui)
+        if v != SLOT_VAR:  # an inherited slot survives unless the lease supplies one (gitvane)
             child_env.pop(v, None)
     proc = group = wd = None
     relay = None

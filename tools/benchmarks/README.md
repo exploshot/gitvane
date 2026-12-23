@@ -21,7 +21,7 @@ contract tests run under `measurement::` in `agents_integration`.
 Run the KVM-free tests with `"$MICROVM_TEST_BIN" measurement::` after selecting
 the exported binary. The live
 runner executes the ignored native tests listed in `LIVE_TESTS` from the
-`agents_integration` binary. On x86_64 Linux, the orchestrator exports it with
+`agents_integration` binary. On x86_64 Linux, export it with
 `make microvm-measurement-testbin` to `dist/microvm/agents_integration`. On
 Apple Silicon, `make microvm-measurement-macos-testbin` exports
 `dist/microvm/agents_integration-macos-arm64`; sign it with
@@ -176,18 +176,3 @@ The event fires once every local recent has left Loading. Its clock starts in `m
 so `elapsed_ms` excludes exec and dyld time, while `wall_ms` includes them plus up to
 20 ms of polling. The fixture must hold `release`-profile recents: with none, the event
 never fires.
-
-Result, 2026-11-07:
-
-- Binary: CI Dagger cross-build of `5e67e8efa`, aarch64-apple-darwin, release profile with `runtime-shaders`.
-- Host: Apple M1 Max, 32 GiB.
-- Fixture: a copy of a real state store holding 5 local `release` recents, the largest a 12,431-commit checkout of this repository.
-- 12 process-cold runs; the OS page cache was not purged.
-
-| Metric | Median | p95 | Min | Max |
-|---|---|---|---|---|
-| `elapsed_ms` | 348.5 | 357.7 | 339.0 | 357.7 |
-| `wall_ms` | 400.5 | 417.0 | 384.0 | 417.0 |
-
-The first launch after a new binary paid the `runtime-shaders` compile and measured 659.6 ms
-(`elapsed_ms`); it is not in the table.

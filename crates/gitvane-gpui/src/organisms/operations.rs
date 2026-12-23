@@ -837,7 +837,9 @@ pub fn rebase_panel(
                 .child(section_title(copy::REBASE_TITLE))
                 .children((!replacing).then(|| muted_text(SharedString::from(draft.summary())))),
         )
-        .children(replacing.then(|| replacement_bar(on_action)))
+        .child(
+            div().h(px(theme::BUTTON_H_PX)).children(replacing.then(|| replacement_bar(on_action))),
+        )
         .child(
             div()
                 .flex()
@@ -907,6 +909,9 @@ pub fn rebase_panel(
                 },
             )
         }))
+        .children(
+            crate::model::ConsequenceView::of(&draft.consequence).lines.into_iter().map(muted_text),
+        )
         .child(rebase_preview(draft))
         .child(
             layout::row(layout::LOOSE)

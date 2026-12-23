@@ -42,12 +42,16 @@ pub const PANE_LAYOUT_LOAD_FAILED: &str = "Could not restore the saved diff pane
 pub const PANE_LAYOUT_SAVE_FAILED: &str = "Could not save the diff pane layout";
 pub const DIFF_RESTORE: &str = "Restore graph";
 pub const DIFF_BINARY: &str = "Binary file not shown";
+pub const DIFF_CONTENT_UNCHANGED: &str = "Content unchanged";
 pub const DIFF_AGENT_MARKER: &str = "\u{25cf}";
 pub const DIFF_AGENT_MARKER_LABEL: &str = "Agent suggestion on this line";
 pub const IMAGE_BEFORE: &str = "Before";
 pub const IMAGE_AFTER: &str = "After";
 pub const IMAGE_TOO_LARGE: &str = "Image too large to preview";
 pub const IMAGE_UNSUPPORTED: &str = "Preview not supported";
+pub const IMAGE_LFS_NOT_DOWNLOADED: &str =
+    "This file is stored with Git LFS and has not been downloaded yet";
+pub const IMAGE_LFS_DAMAGED: &str = "This Git LFS object is damaged";
 pub const JOB_LOADING_UASSET: &str = "Loading Unreal asset";
 pub const UASSET_LOAD_FAILED: &str = "Could not load the Unreal asset";
 pub const UASSET_ABSENT: &str = "No preview";
@@ -112,6 +116,13 @@ pub fn image_dimensions(width: u32, height: u32) -> String {
 
 pub fn image_bytes(bytes: u64) -> String {
     format!("{} B", group_digits(bytes))
+}
+
+pub const LFS_HEADER_NOT_DOWNLOADED: &str = ", not downloaded";
+pub const LFS_HEADER_DAMAGED: &str = ", damaged";
+
+pub fn stat_lfs_header(bytes: u64, state: &str) -> String {
+    format!("Stored with Git LFS, {}{state}", image_bytes(bytes))
 }
 
 pub fn image_undrawn(count: usize) -> String {

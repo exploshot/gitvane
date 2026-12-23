@@ -114,6 +114,7 @@ fn lane_segment(lane: usize, anchor: usize, from: RailLevel, to: RailLevel) -> R
         to_lane: lane,
         from,
         to,
+        child_lane: lane,
         color_lane: lane,
         child_row: anchor,
         parent_row: anchor,
@@ -271,7 +272,7 @@ impl GraphModel {
                 })
                 .filter_map(|entry| {
                     let index = entry.color?;
-                    Some((index != 0, theme::branch_name(&entry.id).into(), index))
+                    Some((index != theme::TRUNK_COLOR, theme::branch_name(&entry.id).into(), index))
                 })
                 .min();
             if let Some(owner) = owner {
@@ -387,6 +388,9 @@ impl GraphModel {
         for branch in branches {
             let view = GraphRefView::of(branch, &trackers, trunk);
             self.refs.entry(branch.target_sha.clone()).or_default().push(view);
+        }
+        for refs in self.refs.values_mut() {
+            refs.sort_by_key(|view| (!view.current(), view.color != Some(theme::TRUNK_COLOR)));
         }
         self.match_count.take();
         self.reconcile(branches)

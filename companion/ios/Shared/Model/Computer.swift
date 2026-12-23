@@ -46,6 +46,15 @@ struct Right: Equatable {
     }
 }
 
+extension CompanionCapability: CaseIterable {
+    public static var allCases: [Self] {
+        [
+            .decideApprovals, .cancelRuns, .steerRuns, .writeReviews, .submitReviews, .readToolOutput,
+            .decideToolCalls,
+        ]
+    }
+}
+
 extension CompanionActionRecord {
     var at: Date { Date(milliseconds: atMs) }
 }

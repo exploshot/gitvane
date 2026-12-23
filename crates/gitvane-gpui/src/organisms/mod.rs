@@ -202,8 +202,8 @@ pub use node_canvas::{
     framed_canvas, node_canvas, pan_zoom_action, visible_cards, wire_layer,
 };
 pub use operations::{
-    ConflictScrolls, conflicts_panel, integration_dialog, integration_undo, operations_toolbar,
-    paused_rebases, rebase_panel, recovered_sessions, sequence_abort,
+    ConflictScrolls, conflicts_leave_modal, conflicts_panel, integration_dialog, integration_undo,
+    operations_toolbar, paused_rebases, rebase_panel, recovered_sessions, sequence_abort,
 };
 pub use presence_overlay::presence_overlay;
 pub use preview_comparison_panel::preview_comparison_panel;

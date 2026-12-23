@@ -6,8 +6,8 @@ use crate::model::{BranchReviewAction, BranchReviewWrite};
 use crate::organisms::{BranchReviewHandler, branch_review_panel};
 
 impl RepositoryView {
-    pub(super) fn open_branch_review(&mut self) {
-        if !self.close_panels() {
+    pub(super) fn open_branch_review(&mut self, cx: &mut Context<Self>) {
+        if !self.close_panels(cx) {
             return;
         }
         let head = match &self.state {

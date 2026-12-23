@@ -4,19 +4,17 @@ pub(crate) use index_paths::{
     ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths, first_conflict_side_entry,
 };
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
-use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use git2::{DiffOptions, Index, IndexConflict, IndexEntry, ObjectType, Patch, Repository};
+use git2::{DiffOptions, Index, IndexConflict, IndexEntry, ObjectType, Oid, Patch, Repository};
 use rustix::fs::{
-    AtFlags, FileType, Mode, OFlags, RawMode, mkdirat, open, openat, renameat, statat, symlinkat,
-    unlinkat,
+    AtFlags, FileType, Mode, OFlags, RawMode, mkdirat, open, openat, readlinkat, renameat, statat,
+    symlinkat, unlinkat,
 };
 use rustix::io::dup;
 use shared_errors::{ConflictAgentRefusal, Error};
@@ -65,9 +63,9 @@ pub const MAX_CONFLICT_RESOLUTIONS: usize = 256;
 pub const MAX_MERGED_CONFLICT_CONTENT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_MERGED_CONFLICT_BATCH_BYTES: usize = 64 * 1024 * 1024;
 const CONFLICT_WORKDIR_TOO_LARGE: &str = "conflict worktree file exceeds the size limit";
-const CONFLICT_CHANGED_ON_DISK: &str =
-    "the conflicted file changed on disk since it was opened; reopen it before resolving";
+const CONFLICT_CHANGED_ON_DISK: &str = "the conflicted file changed on disk since it was listed; list the conflicts again before resolving";
 const CONFLICT_NOT_EDITABLE: &str = "conflict has no plain-text markers to compose both sides from";
+const CONFLICT_MARKERS_LEFT: &str = "the merged text still contains conflict markers";
 const CONFLICT_NOT_UTF8: &str = "conflict content is binary or not valid UTF-8";
 
 pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error> {
@@ -119,7 +117,7 @@ pub fn resolve_merge_conflicts(
     repo_path: &str,
     resolutions: &[ConflictResolution],
 ) -> Result<(), Error> {
-    resolve_merge_conflicts_with_root(repo_path, resolutions, None, &HashMap::new())
+    resolve_merge_conflicts_with_root(repo_path, resolutions, None)
 }
 
 pub fn resolve_merge_conflicts_pinned(
@@ -127,26 +125,17 @@ pub fn resolve_merge_conflicts_pinned(
     worktree_pin: &std::fs::File,
     resolutions: &[ConflictResolution],
 ) -> Result<(), Error> {
-    resolve_merge_conflicts_with_root(repo_path, resolutions, Some(worktree_pin), &HashMap::new())
-}
-
-pub fn resolve_merge_conflicts_verified(
-    repo_path: &str,
-    resolutions: &[ConflictResolution],
-    content_fingerprints: &HashMap<String, u64>,
-) -> Result<(), Error> {
-    resolve_merge_conflicts_with_root(repo_path, resolutions, None, content_fingerprints)
+    resolve_merge_conflicts_with_root(repo_path, resolutions, Some(worktree_pin))
 }
 
 fn resolve_merge_conflicts_with_root(
     repo_path: &str,
     resolutions: &[ConflictResolution],
     worktree_pin: Option<&std::fs::File>,
-    content_fingerprints: &HashMap<String, u64>,
 ) -> Result<(), Error> {
     validate_conflict_resolutions(resolutions)?;
     with_admitted_worktree(Path::new(repo_path), "resolve_merge_conflicts", || {
-        resolve_merge_conflicts_bound(repo_path, resolutions, worktree_pin, content_fingerprints)
+        resolve_merge_conflicts_bound(repo_path, resolutions, worktree_pin)
     })
 }
 
@@ -154,7 +143,6 @@ fn resolve_merge_conflicts_bound(
     repo_path: &str,
     resolutions: &[ConflictResolution],
     worktree_pin: Option<&std::fs::File>,
-    content_fingerprints: &HashMap<String, u64>,
 ) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     if let Some(pin) = worktree_pin {
@@ -203,12 +191,7 @@ fn resolve_merge_conflicts_bound(
             .get(&resolution.path)
             .ok_or_else(|| conflict_error(&resolution.path, "no conflict at path"))?;
         validate_conflict_paths(conflict, &resolution.path)?;
-        verify_unchanged_conflict(
-            &repo,
-            &resolution.path,
-            worktree_pin,
-            content_fingerprints.get(&resolution.path).copied(),
-        )?;
+        verify_unchanged_conflict(&repo, resolution, worktree_pin)?;
         prepared.push(prepare_resolution(&repo, conflict, resolution)?);
     }
 
@@ -271,39 +254,39 @@ fn resolve_merge_conflicts_bound(
     guard.verify()
 }
 
-pub fn conflict_content_fingerprint(content: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    content.hash(&mut hasher);
-    hasher.finish()
-}
-
 fn verify_unchanged_conflict(
     repo: &Repository,
-    path: &str,
+    resolution: &ConflictResolution,
     worktree_pin: Option<&std::fs::File>,
-    expected: Option<u64>,
 ) -> Result<(), Error> {
-    let Some(expected) = expected else {
-        return Ok(());
-    };
-    let current = workdir_conflict_content_fingerprint(repo, path, worktree_pin)?;
-    if current != Some(expected) {
+    let path = &resolution.path;
+    let content = conflict_workdir_content(repo, path, worktree_pin)?;
+    if workdir_content_oid(repo, path, content.as_ref())? != resolution.workdir_oid {
         return Err(conflict_error(path, CONFLICT_CHANGED_ON_DISK));
     }
     Ok(())
 }
 
-fn workdir_conflict_content_fingerprint(
+fn workdir_content_oid(
     repo: &Repository,
     path: &str,
-    worktree_pin: Option<&std::fs::File>,
-) -> Result<Option<u64>, Error> {
-    let Some(file) = conflict_workdir_file(repo, path, worktree_pin)? else {
+    content: Option<&WorkdirContent>,
+) -> Result<Option<String>, Error> {
+    let Some(WorkdirContent::File(bytes) | WorkdirContent::Symlink(bytes)) = content else {
         return Ok(None);
     };
-    let content = read_bounded_workdir_file(path, file)?;
-    let (editor, _, _) = parse_conflict_hunks(&content, path)?;
-    Ok(Some(conflict_content_fingerprint(&editor.content)))
+    Oid::hash_object_ext(ObjectType::Blob, bytes, repo.object_format())
+        .map(|oid| Some(oid.to_string()))
+        .map_err(|err| conflict_err(path, "hash_conflict", err.message()))
+}
+
+pub fn has_conflict_markers(content: &[u8]) -> bool {
+    content.split(|byte| *byte == b'\n').any(|line| {
+        [CONFLICT_START, CONFLICT_ANCESTOR, CONFLICT_END].into_iter().any(|marker| {
+            line.strip_prefix(marker)
+                .is_some_and(|rest| rest.first().is_none_or(u8::is_ascii_whitespace))
+        })
+    })
 }
 
 pub fn compose_conflict_both(conflict: &MergeConflict, ours_first: bool) -> Result<Vec<u8>, Error> {
@@ -404,7 +387,12 @@ fn conflict_file(
 ) -> Result<MergeConflict, Error> {
     let path = conflict_path(&conflict)?;
     validate_conflict_paths(&conflict, &path)?;
-    let editor = workdir_conflict_hunks(repo, &path)?;
+    let content = conflict_workdir_content(repo, &path, None)?;
+    let workdir_oid = workdir_content_oid(repo, &path, content.as_ref())?;
+    let editor = match &content {
+        Some(WorkdirContent::File(bytes)) => Some(parse_conflict_hunks(bytes, &path)?),
+        Some(WorkdirContent::Symlink(_)) | None => None,
+    };
     let mut hunks = editor.as_ref().map_or_else(Vec::new, |(_, hunks, _)| hunks.clone());
     let hunk_bytes = hunks
         .iter()
@@ -473,7 +461,7 @@ fn conflict_file(
         None => None,
     };
 
-    Ok(MergeConflict { path, ancestor, ours, theirs, hunks, editor })
+    Ok(MergeConflict { path, workdir_oid, ancestor, ours, theirs, hunks, editor })
 }
 
 fn line_offsets(content: &[u8]) -> Vec<usize> {
@@ -647,6 +635,9 @@ fn prepare_resolution(
     let selected = selected_entry(conflict, &resolution.choice, &resolution.path)?;
     let content = match (&resolution.choice, selected) {
         (ConflictResolutionChoice::Merged { content }, Some(entry)) => {
+            if has_conflict_markers(content) {
+                return Err(conflict_error(&resolution.path, CONFLICT_MARKERS_LEFT));
+            }
             Some((owned_index_entry(entry), content.clone()))
         }
         (ConflictResolutionChoice::Merged { .. }, None) => {
@@ -765,17 +756,9 @@ fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec
         .map_err(|err| conflict_err(path, "find_blob", err.message()))
 }
 
-type WorkdirConflictHunks = (ConflictEditor, Vec<ConflictHunk>, Vec<u8>);
-
-fn workdir_conflict_hunks(
-    repo: &Repository,
-    path: &str,
-) -> Result<Option<WorkdirConflictHunks>, Error> {
-    let Some(file) = conflict_workdir_file(repo, path, None)? else {
-        return Ok(None);
-    };
-    let content = read_bounded_workdir_file(path, file)?;
-    parse_conflict_hunks(&content, path).map(Some)
+enum WorkdirContent {
+    File(Vec<u8>),
+    Symlink(Vec<u8>),
 }
 
 fn read_bounded_workdir_file(path: &str, file: std::fs::File) -> Result<Vec<u8>, Error> {
@@ -794,11 +777,11 @@ fn read_bounded_workdir_file(path: &str, file: std::fs::File) -> Result<Vec<u8>,
     Ok(content)
 }
 
-fn conflict_workdir_file(
+fn conflict_workdir_content(
     repo: &Repository,
     path: &str,
     worktree_pin: Option<&std::fs::File>,
-) -> Result<Option<std::fs::File>, Error> {
+) -> Result<Option<WorkdirContent>, Error> {
     let Some((parent, name)) = conflict_parent(repo, path, worktree_pin)? else {
         return Ok(None);
     };
@@ -809,7 +792,9 @@ fn conflict_workdir_file(
     };
     let kind = FileType::from_raw_mode(info.st_mode);
     if kind == FileType::Symlink {
-        return Ok(None);
+        let target = readlinkat(&parent, &name, Vec::new())
+            .map_err(|err| conflict_io_err(path, "read_conflict_symlink", err.into()))?;
+        return Ok(Some(WorkdirContent::Symlink(target.into_bytes())));
     }
     if kind != FileType::RegularFile {
         return Err(Error::Validation {
@@ -829,7 +814,7 @@ fn conflict_workdir_file(
             reason: format!("path '{path}' is not a regular conflict file"),
         });
     }
-    Ok(Some(file))
+    read_bounded_workdir_file(path, file).map(|bytes| Some(WorkdirContent::File(bytes)))
 }
 
 fn stage_conflict_path(

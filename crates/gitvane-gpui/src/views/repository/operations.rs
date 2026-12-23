@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, Context, Div, Entity, InteractiveElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, SharedString, WeakEntity,
+    MouseButton, MouseDownEvent, Point, SharedString, WeakEntity,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -11,7 +11,6 @@ use shared_types::{
     CommitMoveDirection, IntegrationLeftover,
 };
 
-use super::modal_focus::ModalFocus;
 use super::{RepositoryState, RepositoryView};
 use crate::atoms::{ActionHandler, TextInput, text_input};
 use crate::copy;
@@ -95,10 +94,10 @@ impl RepositoryView {
                 self.start_operation(OperationAction::Abort, cx)
             }
             OperationAction::CancelAbort => self.operations.confirming_abort = false,
-            OperationAction::Conflicts => self.open_conflicts(ConflictScope::Repository, cx),
+            OperationAction::Conflicts => self.replace_conflicts(ConflictScope::Repository, cx),
             OperationAction::Resume(index) => {
                 if let Some(session) = self.operations.sessions.get(index).cloned() {
-                    self.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
+                    self.replace_conflicts(ConflictScope::Session(Box::new(session)), cx);
                 }
             }
             OperationAction::RecoverContinue(index) => {
@@ -176,9 +175,12 @@ impl RepositoryView {
                 }
             }
             OperationAction::CloseIntegration => self.operations.dialog = None,
-            OperationAction::SelectConflict(index) => self.with_conflicts(|c| {
-                c.select(index);
-            }),
+            OperationAction::SelectConflict(index) => {
+                self.with_conflicts(|c| {
+                    c.select(index);
+                });
+                self.reveal_conflict_hunk();
+            }
             OperationAction::ChooseSide(side) => self.with_conflicts(|c| {
                 c.choose(side);
             }),
@@ -222,7 +224,7 @@ impl RepositoryView {
                 self.run_plan_at(self.conflict_target(), plan, cx);
             }
             OperationAction::CloseConflicts => {
-                if self.guard_conflicts_choices() {
+                if self.guard_conflicts_choices(cx) {
                     self.operations.conflicts = None;
                 }
             }
@@ -432,6 +434,7 @@ impl RepositoryView {
             .map(ConflictFile::hunk_cursor);
         if let Some(cursor) = cursor {
             self.conflict_scrolls.hunks.scroll_to_item(cursor);
+            self.conflict_scrolls.lines.set_offset(Point::default());
         }
     }
 
@@ -448,7 +451,7 @@ impl RepositoryView {
             OperationAction::Integrate => match context.integration_refs() {
                 Ok(refs) => {
                     let (source, target) = (refs.source.to_owned(), refs.target.to_owned());
-                    if self.close_panels() {
+                    if self.close_panels(cx) {
                         self.spawn_preview(source, target, false, cx);
                     }
                 }
@@ -464,7 +467,7 @@ impl RepositoryView {
             }
             OperationAction::Rebase => match context.rebase_bounds() {
                 Ok((upstream, head)) => {
-                    let ready = self.operations.rebase.is_some() || self.close_panels();
+                    let ready = self.operations.rebase.is_some() || self.close_panels(cx);
                     if ready {
                         self.spawn_rebase_build(upstream, head, cx)
                     }
@@ -631,6 +634,7 @@ impl RepositoryView {
                             view.report_operation_error(failure, &error, cx);
                             if !matches!(view.state, RepositoryState::Unavailable(_)) {
                                 view.reload(cx);
+                                view.reread_conflicts(cx);
                             }
                         }
                     }
@@ -800,7 +804,20 @@ impl RepositoryView {
         });
     }
 
-    pub(super) fn open_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
+    pub(super) fn replace_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
+        if self.guard_conflicts_choices(cx) {
+            self.open_conflicts(scope, cx);
+        }
+    }
+
+    fn reread_conflicts(&mut self, cx: &mut Context<Self>) {
+        let open = self.operations.conflicts.as_ref().map(ConflictsModel::scope).cloned();
+        if let Some(scope) = open {
+            self.open_conflicts(scope, cx);
+        }
+    }
+
+    fn open_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
         let loading = match &scope {
             ConflictScope::Repository => self.runtime.merge_conflicts(self.path.clone()),
             ConflictScope::Worktree(path) => self.runtime.merge_conflicts(path.clone()),
@@ -813,7 +830,11 @@ impl RepositoryView {
             match outcome {
                 Ok(conflicts) => {
                     view.operations.dialog = None;
-                    view.operations.conflicts = Some(ConflictsModel::new(scope, &conflicts));
+                    let mut loaded = ConflictsModel::new(scope, &conflicts);
+                    if let Some(previous) = &view.operations.conflicts {
+                        loaded.carry_choices(previous);
+                    }
+                    view.operations.conflicts = Some(loaded);
                     view.operations.conflicts_leave_confirm = false;
                     view.dismiss_commit_card(cx);
                     view.settle_hover(None, cx);
@@ -994,7 +1015,6 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return Vec::new();
         };
-        let operation = data.operation();
         let handler = self.operation_handler(cx);
         let mut panels = Vec::new();
         if let Some(dialog) = &self.operations.dialog {
@@ -1006,7 +1026,7 @@ impl RepositoryView {
                 &handler,
                 self.conflict_result_field(cx),
                 &self.conflict_scrolls,
-                operation,
+                conflicts.sides_swapped(data.operation()),
             )
             .track_focus(&self.conflicts_focus)
             .on_mouse_down(

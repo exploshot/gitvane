@@ -34,7 +34,7 @@ impl RepositoryView {
                     self.management.set_remotes(data.remotes.clone());
                 }
                 self.show_subview(RepositorySubview::History, cx);
-                if self.close_panels() {
+                if self.close_panels(cx) {
                     self.management.open(tab);
                     if tab == ManagementTab::Worktrees {
                         self.worktrees_modal.open();

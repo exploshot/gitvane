@@ -22,6 +22,7 @@ pub const REFUSAL_NO_CHOICE: &str = "Choose how to integrate first";
 pub const REFUSAL_SESSION_UNAVAILABLE: &str = "The integration worktree is unavailable";
 pub const REFUSAL_NO_MERGE_SESSION: &str = "The merge session could not be found";
 pub const REFUSAL_UNRESOLVED: &str = "Resolve every conflicted file first";
+pub const REFUSAL_MARKERS_LEFT: &str = "The edited result still contains conflict markers";
 pub const REFUSAL_INVALID_REBASE_DATE: &str = "A commit in the rebase plan has an invalid date";
 pub const REFUSAL_EMPTY_REBASE: &str = "There are no commits to rebase";
 pub const REFUSAL_FIRST_STEP_FOLDS: &str = "The first step cannot be squash or fixup";
@@ -125,8 +126,6 @@ pub const CONFLICT_CHOICES_KEPT_UNAVAILABLE: &str =
 pub const CONFLICT_BLANK_LINE: &str = "(blank line)";
 pub const CONFLICT_REBASE_SIDES_SWAPPED: &str =
     "During this rebase, ours and theirs are swapped: theirs is your original work.";
-pub const CONFLICT_CHERRY_PICK_SIDES_SWAPPED: &str =
-    "During this cherry-pick, ours and theirs are swapped: theirs is your original work.";
 
 pub const MARK_DONE: &str = "\u{2713}";
 pub const REBASE_DROPPED_NOTE: &str = "removed";

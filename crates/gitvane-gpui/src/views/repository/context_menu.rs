@@ -700,7 +700,7 @@ impl RepositoryView {
             ContextEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ContextEffect::OpenFile(index) => self.select_file(index, cx),
             ContextEffect::Rebase { upstream, head } => {
-                let ready = self.operations.rebase.is_some() || self.close_panels();
+                let ready = self.operations.rebase.is_some() || self.close_panels(cx);
                 if ready {
                     self.spawn_rebase_build(upstream, head, cx)
                 }

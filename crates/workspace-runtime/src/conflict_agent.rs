@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
@@ -147,10 +147,23 @@ impl VerifiedPausedConflict<'_> {
         accepted: bool,
         resolve: impl FnOnce(&str, &File, &[ConflictResolution]) -> Result<()>,
     ) -> Result<()> {
-        if self.bundle()? != *bundle {
+        let mut workdir_oids = HashMap::new();
+        let current = self.bundle_with(|path| {
+            let conflicts = git_engine::get_merge_conflicts(path)?;
+            workdir_oids.extend(
+                conflicts
+                    .iter()
+                    .map(|conflict| (conflict.path.clone(), conflict.workdir_oid.clone())),
+            );
+            Ok(conflicts)
+        })?;
+        if current != *bundle {
             return Err(refused(ConflictAgentRefusal::NodeMismatch));
         }
-        let resolutions = accept_conflict_agent_proposal(bundle, proposal, accepted)?;
+        let mut resolutions = accept_conflict_agent_proposal(bundle, proposal, accepted)?;
+        for resolution in &mut resolutions {
+            resolution.workdir_oid = workdir_oids.remove(&resolution.path).flatten();
+        }
         self.validate_alias()?;
         let path = self
             .worktree_path

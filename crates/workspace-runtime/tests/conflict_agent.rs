@@ -98,6 +98,7 @@ fn repoint_during_accept_cannot_resolve_a_foreign_repository() {
     let proposal = ConflictAgentProposal {
         node: bundle.node().clone(),
         resolutions: vec![ConflictResolution {
+            workdir_oid: None,
             path: CONFLICT_FILE.to_owned(),
             choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
         }],
@@ -129,6 +130,7 @@ fn accepted_conflict_writes_the_pinned_worktree() {
     let proposal = ConflictAgentProposal {
         node: bundle.node().clone(),
         resolutions: vec![ConflictResolution {
+            workdir_oid: None,
             path: CONFLICT_FILE.to_owned(),
             choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
         }],
@@ -151,6 +153,7 @@ fn swapping_paused_directory_after_alias_validation_refuses_foreign_resolution()
     let proposal = ConflictAgentProposal {
         node: bundle.node().clone(),
         resolutions: vec![ConflictResolution {
+            workdir_oid: None,
             path: CONFLICT_FILE.to_owned(),
             choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
         }],
@@ -209,6 +212,7 @@ fn proposal(path: &str) -> ConflictAgentProposal {
     ConflictAgentProposal {
         node: node(),
         resolutions: vec![ConflictResolution {
+            workdir_oid: None,
             path: path.to_string(),
             choice: ConflictResolutionChoice::Merged { content: b"resolved".to_vec() },
         }],

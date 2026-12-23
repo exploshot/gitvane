@@ -11,7 +11,8 @@ use std::rc::Rc;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, ScrollRegion, TextInput,
     action_click, badge, button, edit_action, icon_button, muted_text, press, press_if, pressable,
-    scrollbar_frame, secondary_button, section_title, text_action, text_input,
+    scrollbar_frame, scrolled_rows, secondary_button, section_title, text_action, text_input,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -212,7 +213,7 @@ fn case_copy(case: ConflictCase) -> (&'static str, &'static str, BadgeTone) {
     }
 }
 
-fn case_notice(file: &ConflictFile, operation: Option<OperationKind>) -> Div {
+fn case_notice(file: &ConflictFile, sides_swapped: bool) -> Div {
     let (label, detail, tone) = case_copy(file.case);
     div()
         .debug_selector(|| CONFLICT_CASE_SELECTOR.to_owned())
@@ -222,15 +223,7 @@ fn case_notice(file: &ConflictFile, operation: Option<OperationKind>) -> Div {
         .child(badge(label, tone))
         .child(muted_text(detail))
         .children(file.ancestor_present.then(|| muted_text(copy::CONFLICT_ANCESTOR_PRESENT)))
-        .children(sides_swapped_notice(operation).map(muted_text))
-}
-
-fn sides_swapped_notice(operation: Option<OperationKind>) -> Option<&'static str> {
-    match operation {
-        Some(OperationKind::Rebase) => Some(copy::CONFLICT_REBASE_SIDES_SWAPPED),
-        Some(OperationKind::CherryPick) => Some(copy::CONFLICT_CHERRY_PICK_SIDES_SWAPPED),
-        _ => None,
-    }
+        .children(sides_swapped.then(|| muted_text(copy::CONFLICT_REBASE_SIDES_SWAPPED)))
 }
 
 fn hunk_navigation(file: &ConflictFile, on_action: &ActionHandler<OperationAction>) -> Div {
@@ -290,36 +283,33 @@ fn line_label(text: &str) -> String {
     }
 }
 
-fn line_toggles(
+fn line_toggle(
+    editor: &ResultEditor,
     hunk: usize,
+    index: usize,
     side: ConflictSide,
-    slug: &'static str,
-    lines: &[String],
-    selection: Option<&LineSelection>,
     on_action: &ActionHandler<OperationAction>,
-) -> Div {
-    let shown = lines.len().min(theme::CONFLICT_LINE_PICKER_MAX_LINES);
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .children(lines.iter().take(shown).enumerate().map(|(index, text)| {
-            let kind = if line_picked(selection, side, index) {
-                ButtonKind::Pressed
-            } else {
-                ButtonKind::Ghost
-            };
-            button(
-                kind,
-                conflict_hunk_line_id(hunk, slug, index),
-                SharedString::from(line_label(text)),
-                press(action_click(on_action, OperationAction::ToggleHunkLine(hunk, side, index))),
-            )
-        }))
-        .children(
-            (lines.len() > shown).then(|| {
-                muted_text(SharedString::from(copy::conflict_truncated(lines.len() - shown)))
-            }),
+) -> Option<Stateful<Div>> {
+    let (ours, theirs) = editor.lines(hunk)?;
+    let (slug, lines) = match side {
+        ConflictSide::Ours => (CONFLICT_PANE_OURS_SLUG, ours),
+        ConflictSide::Theirs => (CONFLICT_PANE_THEIRS_SLUG, theirs),
+    };
+    let kind = if line_picked(editor.line_selection(hunk), side, index) {
+        ButtonKind::Pressed
+    } else {
+        ButtonKind::Ghost
+    };
+    Some(
+        button(
+            kind,
+            conflict_hunk_line_id(hunk, slug, index),
+            SharedString::from(line_label(lines.get(index)?)),
+            press(action_click(on_action, OperationAction::ToggleHunkLine(hunk, side, index))),
         )
+        .max_w_full()
+        .truncate(),
+    )
 }
 
 fn hunk_line_picker(
@@ -329,33 +319,23 @@ fn hunk_line_picker(
     on_action: &ActionHandler<OperationAction>,
 ) -> Option<Stateful<Div>> {
     let (ours, theirs) = editor.lines(hunk)?;
-    let selection = editor.line_selection(hunk);
-    let content = layout::row(layout::COMPACT)
-        .id(CONFLICT_LINE_PICKER_ID)
-        .child(line_toggles(
-            hunk,
-            ConflictSide::Ours,
-            CONFLICT_PANE_OURS_SLUG,
-            ours,
-            selection,
-            on_action,
-        ))
-        .child(line_toggles(
-            hunk,
-            ConflictSide::Theirs,
-            CONFLICT_PANE_THEIRS_SLUG,
-            theirs,
-            selection,
-            on_action,
-        ));
-    Some(
-        scrollbar_frame(
-            (ElementId::from(CONFLICT_LINE_PICKER_ID), SCROLL_FRAME_SUFFIX),
-            scroll,
-            content,
-        )
-        .max_h(px(theme::CONFLICT_LINE_PICKER_MAX_HEIGHT_PX)),
-    )
+    let total = ours.len().max(theirs.len());
+    let window = scrolled_rows(scroll, total, theme::BUTTON_H_PX);
+    let rows = window
+        .clone()
+        .map(|index| {
+            layout::row(layout::COMPACT)
+                .h(px(theme::BUTTON_H_PX))
+                .children([ConflictSide::Ours, ConflictSide::Theirs].map(|side| {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .children(line_toggle(editor, hunk, index, side, on_action))
+                }))
+                .into_any_element()
+        })
+        .collect();
+    Some(virtual_list(CONFLICT_LINE_PICKER_ID, scroll, total, window, theme::BUTTON_H_PX, rows))
 }
 
 const HUNK_CHOICES: [(&str, &str, HunkPick); 5] = [
@@ -386,26 +366,19 @@ fn hunk_choice_buttons(
 fn hunk_rows<'a>(
     editor: &'a ResultEditor,
     cursor: usize,
-    scrolls: &'a ConflictScrolls,
     on_action: &'a ActionHandler<OperationAction>,
 ) -> impl Iterator<Item = Div> + 'a {
     (0..editor.hunks()).filter_map(move |index| {
         let state = editor.hunk_state(index)?;
-        let row = layout::inline(layout::LOOSE)
-            .when_some(file_row_fill(index == cursor), |row, fill| row.bg(fill.rgba()))
-            .child(muted_text(SharedString::from(copy::conflict_hunk_label(
-                index,
-                hunk_state_label(state),
-            ))))
-            .children(hunk_choice_buttons(index, on_action));
-        Some(if index == cursor {
-            match hunk_line_picker(editor, index, &scrolls.lines, on_action) {
-                Some(picker) => row.child(picker),
-                None => row,
-            }
-        } else {
-            row
-        })
+        Some(
+            layout::inline(layout::LOOSE)
+                .when_some(file_row_fill(index == cursor), |row, fill| row.bg(fill.rgba()))
+                .child(muted_text(SharedString::from(copy::conflict_hunk_label(
+                    index,
+                    hunk_state_label(state),
+                ))))
+                .children(hunk_choice_buttons(index, on_action)),
+        )
     })
 }
 
@@ -584,7 +557,7 @@ pub fn conflicts_panel(
     on_action: &ActionHandler<OperationAction>,
     result_field: Option<TextInput>,
     scrolls: &ConflictScrolls,
-    operation: Option<OperationKind>,
+    sides_swapped: bool,
 ) -> Div {
     let header = layout::inline(layout::LOOSE).child(section_title(copy::CONFLICTS_TITLE)).child(
         muted_text(SharedString::from(copy::conflict_progress(
@@ -706,7 +679,7 @@ pub fn conflicts_panel(
         );
     panel_frame(CONFLICTS_PANEL_SELECTOR)
         .child(header)
-        .child(case_notice(selected, operation))
+        .child(case_notice(selected, sides_swapped))
         .child(
             layout::row(layout::NORMAL)
                 .flex_1()
@@ -728,12 +701,16 @@ pub fn conflicts_panel(
                 div().id(CONFLICT_HUNK_LIST_ID).flex().flex_col().children(hunk_rows(
                     editor,
                     selected.hunk_cursor(),
-                    scrolls,
                     on_action,
                 )),
             )
             .max_h(px(theme::CONFLICT_HUNKS_MAX_HEIGHT_PX))
             .flex_none()
+        }))
+        .children(selected.editor.as_ref().map(|editor| {
+            v_flex().h(px(theme::CONFLICT_LINE_PICKER_HEIGHT_PX)).flex_none().children(
+                hunk_line_picker(editor, selected.hunk_cursor(), &scrolls.lines, on_action),
+            )
         }))
 }
 

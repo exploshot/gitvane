@@ -1519,38 +1519,22 @@ impl RepositoryView {
         self.insights_subscription = None;
     }
 
-    pub(super) fn guard_conflicts_choices(&mut self) -> bool {
+    pub fn guard_conflicts_choices(&mut self, cx: &mut Context<Self>) -> bool {
         let dirty = self.operations.conflicts.as_ref().is_some_and(ConflictsModel::has_choices);
         if dirty {
             self.operations.conflicts_leave_confirm = true;
             self.conflicts_leave.open();
+            cx.notify();
         }
         !dirty
     }
 
-    fn close_panels(&mut self) -> bool {
-        if !self.guard_conflicts_choices() {
-            return false;
+    fn close_panels(&mut self, cx: &mut Context<Self>) -> bool {
+        let leaving = self.guard_conflicts_choices(cx);
+        if leaving {
+            self.close_panels_keeping_conflicts();
         }
-        self.card.dismiss();
-        self.branch_card.dismiss();
-        self.dismiss_dependency_card();
-        self.dismiss_blame_card();
-        self.stack_pr_card.dismiss();
-        self.dismiss_issue_card();
-        self.toolbar_menu = None;
-        self.views_menu_open = false;
-        RepositorySurfaces {
-            commands: &mut self.commands,
-            operations: &mut self.operations,
-            management: &mut self.management,
-            history_purge: &mut self.history_purge,
-        }
-        .close();
-        self.settings.close();
-        self.release.close();
-        self.branch_review.close();
-        true
+        leaving
     }
 
     fn close_panels_keeping_conflicts(&mut self) {
@@ -2191,7 +2175,7 @@ impl RepositoryView {
     }
 
     fn focus_find(&mut self, cx: &mut Context<Self>) {
-        if !self.close_panels() {
+        if !self.close_panels(cx) {
             return;
         }
         self.show_subview(RepositorySubview::History, cx);
@@ -4020,7 +4004,7 @@ impl RepositoryView {
             self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx);
             return;
         };
-        if !self.close_panels() {
+        if !self.close_panels(cx) {
             return;
         }
         self.switcher_menu = None;
@@ -4040,7 +4024,7 @@ impl RepositoryView {
     }
 
     fn focus_commit(&mut self, cx: &mut Context<Self>) {
-        if !self.close_panels() {
+        if !self.close_panels(cx) {
             return;
         }
         self.switcher_menu = None;
@@ -4656,11 +4640,11 @@ impl RepositoryView {
             RepositorySurface::Stack => self.show_subview(RepositorySubview::Stacks, cx),
             RepositorySurface::HistoryPurge => self.purge_action(PurgeAction::Open, cx),
             RepositorySurface::BranchReview => {
-                self.open_branch_review();
+                self.open_branch_review(cx);
                 cx.notify();
             }
             RepositorySurface::Releases => {
-                if self.close_panels() {
+                if self.close_panels(cx) {
                     self.release.open();
                 }
                 cx.notify();
@@ -5721,12 +5705,12 @@ impl RepositoryView {
         }
         if subview == self.subview {
             if self.overlay_open() || self.management.branch_form_open() {
-                self.close_panels();
+                self.close_panels(cx);
                 cx.notify();
             }
             return;
         }
-        if !self.close_panels() {
+        if !self.close_panels(cx) {
             return;
         }
         self.close_subviews();

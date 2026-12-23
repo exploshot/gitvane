@@ -84,6 +84,7 @@ fn accepting_theirs_clears_a_three_stage_conflict_through_the_pinned_index() {
     drop(repo);
 
     let resolutions = [ConflictResolution {
+        workdir_oid: conflicts[0].workdir_oid.clone(),
         path: CONFLICT_FILE.to_owned(),
         choice: ConflictResolutionChoice::Theirs,
     }];

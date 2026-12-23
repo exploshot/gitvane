@@ -282,12 +282,12 @@ async fn retained_rebase_sequencer_resolves_merged_buffer_and_continues() {
         sequencer.clone(),
         MutationOperation::ResolveConflicts {
             resolutions: vec![shared_types::ConflictResolution {
+                workdir_oid: conflicts[0].workdir_oid.clone(),
                 path: REBASE_CONFLICT_FILE.into(),
                 choice: shared_types::ConflictResolutionChoice::Merged {
                     content: REBASE_RESOLVED_CONTENT.as_bytes().to_vec(),
                 },
             }],
-            content_fingerprints: std::collections::HashMap::new(),
         },
         None,
     )

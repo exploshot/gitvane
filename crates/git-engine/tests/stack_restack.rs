@@ -815,6 +815,7 @@ fn gui_resolves_a_restack_conflict_in_a_worktree_under_the_git_directory() {
     let git_config = scenario.repo().path().join("config");
     let config_before = fs::read(&git_config).unwrap();
     let traversal = [shared_types::ConflictResolution {
+        workdir_oid: None,
         path: "../config".to_string(),
         choice: shared_types::ConflictResolutionChoice::Merged {
             content: RESOLVED_CONTENT.as_bytes().to_vec(),
@@ -829,6 +830,7 @@ fn gui_resolves_a_restack_conflict_in_a_worktree_under_the_git_directory() {
         git_config.canonicalize().unwrap()
     );
     let metadata_traversal = [shared_types::ConflictResolution {
+        workdir_oid: None,
         path: RESTACK_GIT_CONFIG_TRAVERSAL.to_string(),
         choice: shared_types::ConflictResolutionChoice::Merged {
             content: RESOLVED_CONTENT.as_bytes().to_vec(),
@@ -847,6 +849,7 @@ fn gui_resolves_a_restack_conflict_in_a_worktree_under_the_git_directory() {
     let resolutions = conflicts
         .into_iter()
         .map(|conflict| shared_types::ConflictResolution {
+            workdir_oid: conflict.workdir_oid,
             path: conflict.path,
             choice: shared_types::ConflictResolutionChoice::Merged {
                 content: RESOLVED_CONTENT.as_bytes().to_vec(),

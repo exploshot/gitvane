@@ -62,7 +62,7 @@ impl RepositoryView {
                 return;
             }
         };
-        if !self.close_panels() {
+        if !self.close_panels(cx) {
             return;
         }
         match literal {

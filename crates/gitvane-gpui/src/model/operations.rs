@@ -24,6 +24,7 @@ pub enum OperationRefusal {
     NoMergeSession,
     RecoveryUnavailable,
     Unresolved,
+    MarkersLeft,
     EmptyRebase,
     EmptyRebaseBounds,
     StaleRebaseBounds,
@@ -50,6 +51,7 @@ impl OperationRefusal {
             Self::NoMergeSession => copy::REFUSAL_NO_MERGE_SESSION,
             Self::RecoveryUnavailable => copy::REFUSAL_RECOVERY_UNAVAILABLE,
             Self::Unresolved => copy::REFUSAL_UNRESOLVED,
+            Self::MarkersLeft => copy::REFUSAL_MARKERS_LEFT,
             Self::EmptyRebase => copy::REFUSAL_EMPTY_REBASE,
             Self::EmptyRebaseBounds => copy::REFUSAL_EMPTY_BOUNDS,
             Self::StaleRebaseBounds => copy::REFUSAL_STALE_BOUNDS,
@@ -643,8 +645,7 @@ pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, Operatio
     let resolutions = conflicts.resolutions()?;
     let operations = match conflicts.scope() {
         ConflictScope::Repository | ConflictScope::Worktree(_) => {
-            let content_fingerprints = conflicts.content_fingerprints();
-            vec![MutationOperation::ResolveConflicts { resolutions, content_fingerprints }]
+            vec![MutationOperation::ResolveConflicts { resolutions }]
         }
         ConflictScope::Session(session) => {
             if session.unavailable_reason.is_some() {
@@ -792,13 +793,8 @@ impl OperationsModel {
     }
 
     pub fn close_all(&mut self) {
-        self.dialog = None;
         self.conflicts = None;
-        self.conflicts_leave_confirm = false;
-        self.abort_confirmation = None;
-        self.confirming_abort = false;
-        self.undo = None;
-        self.discard_rebase();
+        self.close_all_keeping_conflicts();
     }
 
     pub fn close_all_keeping_conflicts(&mut self) {

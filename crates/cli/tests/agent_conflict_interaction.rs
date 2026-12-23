@@ -238,6 +238,7 @@ async fn recorded_proposal(
     let proposal = ConflictAgentProposal {
         node: bundle.node().clone(),
         resolutions: vec![ConflictResolution {
+            workdir_oid: None,
             path: resolution_path.to_owned(),
             choice: ConflictResolutionChoice::Merged {
                 content: RESOLVED_CONTENT.as_bytes().to_vec(),

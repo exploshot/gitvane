@@ -1223,13 +1223,6 @@ pub struct RepositorySurfaces<'a> {
 }
 
 impl RepositorySurfaces<'_> {
-    pub fn close(self) {
-        self.commands.close();
-        self.operations.close_all();
-        self.management.close();
-        self.history_purge.close();
-    }
-
     pub fn close_keeping_conflicts(self) {
         self.commands.close();
         self.operations.close_all_keeping_conflicts();

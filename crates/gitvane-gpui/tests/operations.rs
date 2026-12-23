@@ -107,6 +107,7 @@ fn blob(text: &str) -> ConflictBlob {
 
 fn conflict(path: &str, ours: Option<ConflictBlob>, theirs: Option<ConflictBlob>) -> MergeConflict {
     MergeConflict {
+        workdir_oid: None,
         path: path.to_owned(),
         ancestor: None,
         ours,
@@ -146,6 +147,7 @@ fn conflict_hunk() -> ConflictHunk {
 
 fn editable_conflict() -> MergeConflict {
     MergeConflict {
+        workdir_oid: None,
         path: "e.rs".to_owned(),
         ancestor: Some(blob("a\nbase\nz\n")),
         ours: Some(blob("a\nours\nz\n")),

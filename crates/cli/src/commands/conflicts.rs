@@ -10,7 +10,6 @@ use shared_types::{
     ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
 };
 use std::borrow::Cow;
-use std::collections::HashMap;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
@@ -43,6 +42,8 @@ struct CliConflictResult<'a> {
 #[serde(rename_all = "camelCase")]
 struct CliMergeConflict<'a> {
     path: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workdir_oid: Option<&'a str>,
     ancestor: Option<CliConflictBlob<'a>>,
     ours: Option<CliConflictBlob<'a>>,
     theirs: Option<CliConflictBlob<'a>>,
@@ -156,6 +157,7 @@ impl<'a> From<&'a MergeConflict> for CliMergeConflict<'a> {
     fn from(conflict: &'a MergeConflict) -> Self {
         Self {
             path: &conflict.path,
+            workdir_oid: conflict.workdir_oid.as_deref(),
             ancestor: conflict.ancestor.as_ref().map(CliConflictBlob::from),
             ours: conflict.ours.as_ref().map(CliConflictBlob::from),
             theirs: conflict.theirs.as_ref().map(CliConflictBlob::from),
@@ -231,17 +233,12 @@ async fn resolve(target: &Target, args: ResolveArgs) -> Result<Output, Failure> 
         (false, false, false, true) => both_choice(conflict, false)?,
         _ => return Err(Error::Validation { reason: CHOICE_REQUIRED.to_owned() }.into()),
     };
-    let content_fingerprints = match conflict.editor.as_ref() {
-        Some(editor) => HashMap::from([(
-            path.clone(),
-            git_engine::conflict_content_fingerprint(&editor.content),
-        )]),
-        None => HashMap::new(),
-    };
-    let resolutions = vec![ConflictResolution { path: path.clone(), choice }];
-    let result = target
-        .mutate(MutationOperation::ResolveConflicts { resolutions, content_fingerprints })
-        .await?;
+    let resolutions = vec![ConflictResolution {
+        path: path.clone(),
+        workdir_oid: conflict.workdir_oid.clone(),
+        choice,
+    }];
+    let result = target.mutate(MutationOperation::ResolveConflicts { resolutions }).await?;
     expect_mutation!(&result, ResolveConflicts(()), RESOLVE_COMMAND);
     let text = views::conflicts_resolve(&path);
     Output::new(RESOLVE_COMMAND, &result, text)

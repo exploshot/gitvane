@@ -1383,10 +1383,8 @@ impl AgentsView {
                     self.canvas.reveal(index);
                 }
             }
-            CanvasAction::Delete => {
-                if !read_only && self.model.focused().is_none() {
-                    edit = self.model.delete_selected();
-                }
+            CanvasAction::Delete if !read_only && self.model.focused().is_none() => {
+                edit = self.model.delete_selected();
             }
             _ => {}
         }

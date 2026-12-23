@@ -2100,7 +2100,13 @@ struct ReleasedPipe<'fifo>(&'fifo Path);
 
 impl Drop for ReleasedPipe<'_> {
     fn drop(&mut self) {
-        answer_hanging_read(self.0);
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(self.0);
+        let _removed = std::fs::remove_file(self.0);
+        drop(held);
     }
 }
 

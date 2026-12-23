@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use git2::{Branch, BranchType, Direction, ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{BranchRef, RefKind};
@@ -232,7 +234,12 @@ fn divergence(repo: &Repository, local: Oid, upstream: Oid) -> Result<(u32, u32)
     Ok((counted(ahead)?, counted(behind)?))
 }
 
-pub fn count_branch_divergence(repo_path: &str, branches: &mut [BranchRef]) -> Result<(), Error> {
+pub fn count_branch_divergence(
+    repo_path: &str,
+    branches: &mut [BranchRef],
+    keep_counting: &dyn Fn() -> bool,
+) -> Result<BTreeSet<String>, Error> {
+    let mut uncounted = BTreeSet::new();
     let repo = open_repository(repo_path)?;
     let tracking = TrackingIndex::load(&repo)?;
     for branch in branches.iter_mut().filter(|held| matches!(held.kind, RefKind::LocalBranch)) {
@@ -240,11 +247,15 @@ pub fn count_branch_divergence(repo_path: &str, branches: &mut [BranchRef]) -> R
         else {
             continue;
         };
+        if !keep_counting() {
+            uncounted.insert(branch.full_name.clone());
+            continue;
+        }
         let local = crate::validation::parse_repository_oid(&repo, &branch.target_sha)
             .map_err(|err| git_err(DIVERGENCE_OPERATION, err))?;
         (branch.ahead, branch.behind) = divergence(&repo, local, upstream)?;
     }
-    Ok(())
+    Ok(uncounted)
 }
 
 pub fn reference_commit(repo_path: &str, full_name: &str) -> Result<Option<String>, Error> {

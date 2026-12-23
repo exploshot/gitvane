@@ -75,7 +75,7 @@ mod refresh;
 mod repository;
 mod writing;
 
-use repository::{FileRead, within_read_limit};
+use repository::RepositoryRead;
 use writing::comment_rights;
 
 const COMPANION_OPERATION: &str = "companion";
@@ -212,7 +212,7 @@ pub struct CompanionHost {
     acted: broadcast::Sender<CompanionActionRecord>,
     owners: RunOwners,
     refreshes: Arc<refresh::Refreshes>,
-    history: repository::HistoryReads,
+    history: Arc<repository::HistoryReads>,
     phones_changed: Notify,
     phone_revoked: AtomicBool,
     registration_failure: watch::Sender<Option<Arc<Error>>>,
@@ -332,7 +332,7 @@ impl CompanionHost {
             acted,
             owners,
             refreshes: Arc::default(),
-            history: repository::HistoryReads::default(),
+            history: Arc::default(),
             phones_changed: Notify::new(),
             phone_revoked: AtomicBool::new(false),
             registration_failure: watch::Sender::new(None),
@@ -1255,20 +1255,22 @@ impl CompanionHost {
                 self.issue(&device, &repository, tracker, &key).await?
             }
             CompanionRequest::History { repository, reference, after } => {
-                within_read_limit(self.history(&device, &repository, reference, after)).await?
+                let read = RepositoryRead::History { reference, after };
+                self.repository_read(&device, &repository, read).await?
             }
             CompanionRequest::Changes { repository, commit, stash } => {
-                within_read_limit(self.changes(&device, &repository, &commit, stash)).await?
+                let read = RepositoryRead::Changes { commit, stash };
+                self.repository_read(&device, &repository, read).await?
             }
             CompanionRequest::ChangeFile { repository, commit, stash, file, from } => {
-                let asked = FileRead { commit: &commit, stash, key: &file, from };
-                within_read_limit(self.change_file(&device, &repository, asked)).await?
+                let read = RepositoryRead::ChangeFile { commit, stash, key: file, from };
+                self.repository_read(&device, &repository, read).await?
             }
             CompanionRequest::Refs { repository } => {
-                within_read_limit(self.refs(&device, &repository)).await?
+                self.repository_read(&device, &repository, RepositoryRead::Refs).await?
             }
             CompanionRequest::Stashes { repository } => {
-                within_read_limit(self.stashes(&device, &repository)).await?
+                self.repository_read(&device, &repository, RepositoryRead::Stashes).await?
             }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,

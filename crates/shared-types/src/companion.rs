@@ -731,8 +731,8 @@ pub struct CompanionBranch {
     pub name: String,
     pub remote: bool,
     pub current: bool,
-    pub ahead: u32,
-    pub behind: u32,
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
     pub upstream: Option<String>,
     pub worktree: Option<String>,
 }

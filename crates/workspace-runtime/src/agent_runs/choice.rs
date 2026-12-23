@@ -116,7 +116,9 @@ pub fn resolve_repository_choice(store: &SqlStore, common: &Path) -> Result<Isol
             RepositoryAgentChoice::InMicroVm => Ok(IsolationClass::MicroVm),
         };
     }
-    if store.repository_has_microvm_agent_run(&repository_id)? {
+    if !store::has_repository_agent_choice_record(store, &repository_id)?
+        && store.repository_has_microvm_agent_run(&repository_id)?
+    {
         store::set_repository_agent_choice(
             store,
             &repository_id,

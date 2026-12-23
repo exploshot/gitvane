@@ -43,7 +43,8 @@ mod host_relay;
 pub use host_relay::{HostRelayListener, run_host_relay_helper};
 mod host_runner;
 pub use host_runner::{
-    HostContainedWorkerBackend, HostIdentityLookup, HostRunner, PersistedHostProcessIdentity,
+    HostContainedWorkerBackend, HostIdentityLookup, HostIdentityRecorder, HostRunner,
+    PersistedHostProcessIdentity,
 };
 pub use process::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerCompletion,

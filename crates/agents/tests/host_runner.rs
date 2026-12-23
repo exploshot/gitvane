@@ -63,7 +63,11 @@ async fn run_script(body: &str) -> (Vec<RunnerOutputFrame>, agents::RunnerStopRe
     let script = write_script(&directory, "run.sh", body);
     let mut context = host_context(&directory, &script);
     context.launch.limits.max_runtime = Duration::from_secs(30);
-    let runner = HostRunner::new(Arc::new(|| Ok(TEST_OUTPUT_BYTES)), Arc::new(|_run_id| Ok(None)));
+    let runner = HostRunner::new(
+        Arc::new(|| Ok(TEST_OUTPUT_BYTES)),
+        Arc::new(|_run_id| Ok(None)),
+        Arc::new(|_run_id, _identity| Ok(())),
+    );
     let handle = runner.start(context).await.expect("host run");
     let mut output = handle.take_output().await.expect("output");
     let mut frames = Vec::new();
@@ -91,7 +95,11 @@ async fn host_run_stop_kills_a_grandchild_that_ignores_sigterm() {
     );
     let mut context = host_context(&directory, &script);
     context.launch.profile.arguments = vec![pidfile.to_string_lossy().into_owned()];
-    let runner = HostRunner::new(Arc::new(|| Ok(TEST_OUTPUT_BYTES)), Arc::new(|_run_id| Ok(None)));
+    let runner = HostRunner::new(
+        Arc::new(|| Ok(TEST_OUTPUT_BYTES)),
+        Arc::new(|_run_id| Ok(None)),
+        Arc::new(|_run_id, _identity| Ok(())),
+    );
     let handle = runner.start(context).await.expect("host run starts");
     let mut output = handle.take_output().await.expect("output stream");
     let ready = tokio::time::timeout(Duration::from_secs(3), output.recv())
@@ -130,7 +138,11 @@ async fn host_run_refuses_a_disallowed_environment_name() {
     context.launch.profile.environment_names = vec![REFUSED_ENVIRONMENT_NAME.to_owned()];
     context.launch.environment =
         vec![(OsString::from(REFUSED_ENVIRONMENT_NAME), OsString::from("/unavailable/agent.sock"))];
-    let runner = HostRunner::new(Arc::new(|| Ok(TEST_OUTPUT_BYTES)), Arc::new(|_run_id| Ok(None)));
+    let runner = HostRunner::new(
+        Arc::new(|| Ok(TEST_OUTPUT_BYTES)),
+        Arc::new(|_run_id| Ok(None)),
+        Arc::new(|_run_id, _identity| Ok(())),
+    );
     match runner.start(context).await {
         Ok(_) => panic!("a credential-shaped name must be refused"),
         Err(error) => assert!(matches!(
@@ -319,7 +331,11 @@ async fn host_key_run_hides_its_value_and_keeps_the_address_until_the_group_ende
             HostKeyRunCredential::new(Box::new(lease), config.clone()).expect("key credential"),
         ),
     });
-    let runner = HostRunner::new(Arc::new(|| Ok(TEST_OUTPUT_BYTES)), Arc::new(|_run_id| Ok(None)));
+    let runner = HostRunner::new(
+        Arc::new(|| Ok(TEST_OUTPUT_BYTES)),
+        Arc::new(|_run_id| Ok(None)),
+        Arc::new(|_run_id, _identity| Ok(())),
+    );
     let handle = runner.start(context).await.expect("key run starts");
     let mut output = handle.take_output().await.expect("output stream");
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
@@ -394,6 +410,7 @@ async fn a_restart_counts_a_run_as_stopped_only_when_its_whole_group_is_gone() {
                     identity_json: Some(identity_json.clone()),
                 }))
             }),
+            Arc::new(|_run_id, _identity| Ok(())),
         );
         async move {
             runner
@@ -423,6 +440,41 @@ async fn a_restart_counts_a_run_as_stopped_only_when_its_whole_group_is_gone() {
     assert!(recover(std::process::id(), 1).await, "a reused number is not the run");
 }
 
+#[tokio::test]
+async fn a_program_works_only_after_its_identity_is_stored() {
+    let (_scratch, directory) = canonical_tempdir();
+    let worked = directory.join("worked");
+    let script = write_script(&directory, "run.sh", "#!/bin/sh\necho done > worked\n");
+    let worked_before_storing = Arc::new(AtomicBool::new(true));
+    let observed = Arc::clone(&worked_before_storing);
+    let program_file = worked.clone();
+    let runner = HostRunner::new(
+        Arc::new(|| Ok(TEST_OUTPUT_BYTES)),
+        Arc::new(|_run_id| Ok(None)),
+        Arc::new(move |_run_id, identity: PersistedHostProcessIdentity| {
+            assert!(identity.identity_json.is_some());
+            std::thread::sleep(Duration::from_millis(500));
+            observed.store(program_file.exists(), Ordering::SeqCst);
+            Ok(())
+        }),
+    );
+    let handle = runner.start(host_context(&directory, &script)).await.expect("host run");
+    let mut output = handle.take_output().await.expect("output");
+    while output.recv().await.expect("ordered output").is_some() {}
+    assert!(worked.exists(), "the program worked after the release");
+    assert!(!worked_before_storing.load(Ordering::SeqCst), "the program worked too early");
+    assert!(runner.stop(&handle).await.expect("stop proof").confirmed());
+    let never_stored = runner
+        .recover_lost(
+            AgentRunId::generate().expect("run id"),
+            RunAttempt::new(1),
+            RepositoryLeaseFence::new(1).expect("fence"),
+        )
+        .await
+        .expect("recovery check");
+    assert!(never_stored.is_some(), "a run without an identity never worked");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn host_run_outlives_its_starting_thread_and_ends_with_the_program() {
@@ -437,8 +489,11 @@ fn host_run_outlives_its_starting_thread_and_ends_with_the_program() {
         context.launch.limits.max_runtime = Duration::from_secs(60);
         let runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
-        let runner =
-            HostRunner::new(Arc::new(|| Ok(TEST_OUTPUT_BYTES)), Arc::new(|_run_id| Ok(None)));
+        let runner = HostRunner::new(
+            Arc::new(|| Ok(TEST_OUTPUT_BYTES)),
+            Arc::new(|_run_id| Ok(None)),
+            Arc::new(|_run_id, _identity| Ok(())),
+        );
         let _handle = std::thread::scope(|scope| {
             scope.spawn(|| runtime.block_on(runner.start(context))).join().expect("start thread")
         })

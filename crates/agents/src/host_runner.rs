@@ -41,6 +41,10 @@ const HOST_READ_CHUNK_BYTES: usize = 8 * 1024;
 const HOST_EVENT_QUEUE_CAPACITY: usize = 64;
 const HOST_OUTPUT_DRAIN_GRACE: Duration = Duration::from_secs(5);
 const HOST_GROUP_RECOVERY_GRACE: Duration = Duration::from_secs(5);
+const RUN_GATE_SHELL: &str = "/bin/sh";
+const RUN_GATE_NAME: &str = "gitvane-run";
+const RUN_GATE_SCRIPT: &str = "IFS= read -r gate && exec \"$@\"";
+const RUN_GATE_RELEASE: &[u8] = b"\n";
 const HOST_ENVIRONMENT_ALLOW: &[&str] = &[
     "HOME",
     "USER",
@@ -103,15 +107,27 @@ fn spawn_guarded(
     let refused = |_: Error| failed(Stage::Preflight, session);
     let io = spawn_host_run(program, arguments, directory, environment, input).map_err(refused)?;
     let guard = ProcessGroupGuard::new(&io.child).map_err(refused)?;
-    let identity_json = crate::process::child_identity_json(&io.child)
-        .map_err(|_| failed(Stage::Preflight, session))?;
-    Ok(GuardedHostProcess { guard, io, identity_json })
+    Ok(GuardedHostProcess { guard, io })
+}
+
+fn spawn_gated(
+    program: &Path,
+    arguments: &[&str],
+    directory: &Path,
+    environment: Vec<(OsString, OsString)>,
+    input: &[u8],
+    session: &SessionId,
+) -> Result<GuardedHostProcess> {
+    let program = program.to_str().ok_or_else(environment_refused)?;
+    let mut gated = vec!["-c", RUN_GATE_SCRIPT, RUN_GATE_NAME, program];
+    gated.extend(arguments);
+    let input = [RUN_GATE_RELEASE, input].concat();
+    spawn_guarded(Path::new(RUN_GATE_SHELL), &gated, directory, environment, input, session)
 }
 
 struct GuardedHostProcess {
     guard: ProcessGroupGuard,
     io: HostProcessIo,
-    identity_json: String,
 }
 
 async fn run_refused(refusal: Option<&mut watch::Receiver<Option<Error>>>) {
@@ -289,7 +305,6 @@ struct HostSession {
     stop_signal: Arc<Notify>,
     supervisor: tokio::sync::Mutex<SupervisorState>,
     events: StdMutex<Option<mpsc::Receiver<Event>>>,
-    identity_json: String,
     host_relay: StdMutex<Option<crate::host_relay::HostRelayListener>>,
 }
 
@@ -310,7 +325,7 @@ impl HostSession {
         host_key: Option<HostKeyRunCredential>,
         conflict_bundle: Option<tempfile::TempDir>,
     ) -> Arc<Self> {
-        let GuardedHostProcess { guard, io, identity_json } = spawned;
+        let GuardedHostProcess { guard, io } = spawned;
         let HostProcessIo { child, input, stdout, stderr } = io;
         let redactor = run_value_redactor(host_key.as_ref());
         let mut refusal = host_key.as_ref().map(HostKeyRunCredential::refusal);
@@ -428,7 +443,6 @@ impl HostSession {
             stop_signal,
             supervisor: tokio::sync::Mutex::new(SupervisorState::Running(handle)),
             events: StdMutex::new(Some(events_rx)),
-            identity_json,
             host_relay: StdMutex::new(host_relay),
         })
     }
@@ -484,9 +498,6 @@ impl RunBackendHandle for Arc<HostSession> {
         let session = Arc::clone(self);
         Box::pin(async move { session.finish().await })
     }
-    fn process_identity_json(&self) -> Option<String> {
-        Some(self.identity_json.clone())
-    }
     fn open_host_mcp_channel(
         &self,
         _run_id: AgentRunId,
@@ -517,18 +528,28 @@ pub struct PersistedHostProcessIdentity {
 pub type HostIdentityLookup =
     Arc<dyn Fn(AgentRunId) -> Result<Option<PersistedHostProcessIdentity>> + Send + Sync>;
 
+pub type HostIdentityRecorder =
+    Arc<dyn Fn(AgentRunId, PersistedHostProcessIdentity) -> Result<()> + Send + Sync>;
+
 pub struct HostRunner {
     tracked: Arc<StdMutex<HashMap<AgentRunId, TrackedHostRun>>>,
     output_limit: Arc<dyn Fn() -> Result<u64> + Send + Sync>,
     identity_lookup: HostIdentityLookup,
+    identity_recorder: HostIdentityRecorder,
 }
 
 impl HostRunner {
     pub fn new(
         output_limit: Arc<dyn Fn() -> Result<u64> + Send + Sync>,
         identity_lookup: HostIdentityLookup,
+        identity_recorder: HostIdentityRecorder,
     ) -> Self {
-        Self { tracked: Arc::new(StdMutex::new(HashMap::new())), output_limit, identity_lookup }
+        Self {
+            tracked: Arc::new(StdMutex::new(HashMap::new())),
+            output_limit,
+            identity_lookup,
+            identity_recorder,
+        }
     }
 }
 
@@ -539,6 +560,7 @@ impl AgentRunner for HostRunner {
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let tracked = Arc::clone(&self.tracked);
         let output_limit = Arc::clone(&self.output_limit);
+        let identity_recorder = Arc::clone(&self.identity_recorder);
         Box::pin(async move {
             context.input.validate()?;
             let output_bytes = output_limit()?;
@@ -633,14 +655,25 @@ impl AgentRunner for HostRunner {
             let mut tracked = tracked.lock().map_err(|_| runner_lost(run_id))?;
             let mut spawned = None;
             let published = launch_fence.publish(&mut || {
-                spawned = Some(spawn_guarded(
+                let gated = spawn_gated(
                     executable_path.as_path(),
                     &arguments,
                     &directory,
                     environment.clone(),
-                    input.clone(),
+                    &input,
                     &session_id,
-                )?);
+                )?;
+                let identity_json = crate::process::child_identity_json(&gated.io.child)
+                    .map_err(|_| failed(Stage::Preflight, &session_id))?;
+                identity_recorder(
+                    run_id,
+                    PersistedHostProcessIdentity {
+                        attempt,
+                        fence: fence.get(),
+                        identity_json: Some(identity_json),
+                    },
+                )?;
+                spawned = Some(gated);
                 Ok(())
             });
             if published.is_err()
@@ -713,9 +746,13 @@ async fn recover_lost_across_restart(
     fence: RepositoryLeaseFence,
     identity_lookup: HostIdentityLookup,
 ) -> Result<Option<RunnerStopProof>> {
+    let never_released = || Some(RunnerStopProof::recovery_stopped(run_id, attempt, fence));
     let Some(persisted) = identity_lookup(run_id)? else {
-        return Ok(None);
+        return Ok(never_released());
     };
+    if persisted.attempt < attempt {
+        return Ok(never_released());
+    }
     if persisted.attempt != attempt || fence.get() != persisted.fence {
         return Ok(None);
     }

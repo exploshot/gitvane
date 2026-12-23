@@ -110,7 +110,7 @@ mod review_marks;
 mod stack_resolution;
 pub use agent_run_choice::{
     confirm_fork_run, get_repository_agent_choice, has_confirmed_fork_run,
-    set_repository_agent_choice,
+    has_repository_agent_choice_record, set_repository_agent_choice,
 };
 pub use agent_run_process_identity::{
     AgentRunProcessIdentity, get_agent_run_process_identity, put_agent_run_process_identity,

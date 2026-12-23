@@ -30,6 +30,13 @@ pub fn get_repository_agent_choice(
     Ok(Some(record.value.choice))
 }
 
+pub fn has_repository_agent_choice_record(
+    store: &SqlStore,
+    repository_directory: &str,
+) -> Result<bool> {
+    Ok(store.durable().get(&AGENT_RUN_CHOICES, &choice_key(repository_directory))?.is_some())
+}
+
 pub fn set_repository_agent_choice(
     store: &SqlStore,
     repository_directory: &str,

@@ -342,9 +342,6 @@ pub trait RunBackendHandle: Send + Sync {
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>>;
     fn cancel(&self);
     fn stop(&self) -> AgentRunFuture<TeardownReport>;
-    fn process_identity_json(&self) -> Option<String> {
-        None
-    }
     fn open_host_mcp_channel(
         &self,
         run_id: AgentRunId,
@@ -377,10 +374,6 @@ impl RunHandle {
 
     pub fn cancel(&self) {
         self.runner.cancel();
-    }
-
-    pub fn process_identity_json(&self) -> Option<String> {
-        self.runner.process_identity_json()
     }
 
     pub fn open_host_mcp_channel(

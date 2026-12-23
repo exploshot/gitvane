@@ -36,14 +36,30 @@ fn host_identity_lookup(store: &Arc<SqlStore>) -> agents::HostIdentityLookup {
     })
 }
 
+fn host_identity_recorder(store: &Arc<SqlStore>) -> agents::HostIdentityRecorder {
+    let store = Arc::clone(store);
+    Arc::new(move |run_id, identity| {
+        store::put_agent_run_process_identity(
+            store.as_ref(),
+            run_id,
+            identity.attempt,
+            identity.fence,
+            identity.identity_json,
+        )
+    })
+}
+
 impl IsolationBackend {
     pub(crate) fn new(
         store: &Arc<SqlStore>,
         runner: Arc<dyn AgentRunner>,
         runner_configured: bool,
     ) -> Self {
-        let host_runner =
-            Arc::new(HostRunner::new(Arc::new(host_output_limit), host_identity_lookup(store)));
+        let host_runner = Arc::new(HostRunner::new(
+            Arc::new(host_output_limit),
+            host_identity_lookup(store),
+            host_identity_recorder(store),
+        ));
         let host_runner_dyn: Arc<dyn AgentRunner> = host_runner.clone();
         let host_lifecycle = Arc::new(RunLifecycle::new(Arc::clone(store), host_runner_dyn));
         Self {

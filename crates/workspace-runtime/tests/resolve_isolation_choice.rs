@@ -159,6 +159,32 @@ async fn an_earlier_micro_vm_run_counts_as_in_a_micro_vm_and_is_saved() {
 }
 
 #[tokio::test]
+async fn a_new_clone_at_a_path_set_to_not_allowed_needs_a_choice() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(scratch.path()).expect("store");
+    let repo = repository(scratch.path());
+    let identity = RepositoryIdentity::from_directory(&repo).expect("identity");
+    let directory = canonical(&repo);
+    store
+        .insert_agent_run(minimal_run(&directory, 1, IsolationClass::MicroVm))
+        .await
+        .expect("insert earlier microVM run");
+    set_repository_agent_choice(
+        &store,
+        &directory,
+        &identity,
+        RepositoryAgentChoice::NotAllowed,
+        1,
+    )
+    .expect("not allowed");
+    std::fs::rename(&repo, scratch.path().join("deleted")).expect("repository gone");
+    assert_eq!(repository(scratch.path()), repo);
+
+    let error = resolve_repository_choice(&store, &repo).expect_err("choice required");
+    assert!(matches!(error, Error::AgentRun { reason: AgentRunError::ChoiceRequired { .. } }));
+}
+
+#[tokio::test]
 async fn an_earlier_host_run_does_not_default_to_micro_vm() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = open_app_sql_store(scratch.path()).expect("store");

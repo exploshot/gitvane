@@ -33,6 +33,7 @@ Choose this only for code and tasks you trust.
 - Each run gets its own worktree. This avoids mix-ups with your checkout. **It does not protect you:** the agent can still reach everything you can reach.
 - The agent program gets a short list of environment variables, such as `HOME`, `USER`, `SHELL`, the language settings and the certificate paths. Other variables of your session, for example tokens, are not passed on. Files with credentials in your home directory stay readable for the agent.
 - When a run ends or you stop it, GitVane ends the program and the processes that belong to it. A program that the agent has detached from them can keep running.
+- **After a crash of GitVane on macOS,** the agent keeps running until GitVane starts again. With an API key account, another user of this computer can take the address the agent uses in that time and receive the prompts and the value of this run, but not the key. On Linux the agent ends together with GitVane.
 
 ## Commits that were not made here
 

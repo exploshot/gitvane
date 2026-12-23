@@ -1433,26 +1433,6 @@ impl RunServices {
             now_ms()?.max(prepared.run.updated_at_ms),
         ))
         .await?;
-        if prepared.run.required_isolation == IsolationClass::Host
-            && let Err(error) = store::put_agent_run_process_identity(
-                self.store.as_ref(),
-                run_id,
-                prepared.run.attempt,
-                grant.permit.grant().record().fence().get(),
-                handle.process_identity_json(),
-            )
-        {
-            lifecycle
-                .cancel_owned_after_admission_loss(
-                    run_id,
-                    record.run.revision,
-                    grant.permit.as_ref(),
-                    &handle,
-                    now_ms()?.max(record.run.updated_at_ms),
-                )
-                .await?;
-            return Err(error);
-        }
         Ok((record, handle, host_mcp, Arc::clone(&grant.permit)))
     }
 }

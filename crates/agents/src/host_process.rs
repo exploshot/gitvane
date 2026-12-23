@@ -180,7 +180,7 @@ fn fault(operation: &'static str, detail: impl std::fmt::Display) -> Error {
 
 fn signal_group(group: Pid, signal: Signal) -> Result<()> {
     match kill_process_group(group, signal) {
-        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+        Ok(()) | Err(rustix::io::Errno::SRCH | rustix::io::Errno::PERM) => Ok(()),
         Err(error) => Err(fault(HOST_PROCESS_GROUP_STOP_OPERATION, error)),
     }
 }
@@ -188,6 +188,7 @@ fn signal_group(group: Pid, signal: Signal) -> Result<()> {
 pub fn group_is_empty(group: Pid) -> Result<bool> {
     match test_kill_process_group(group) {
         Err(rustix::io::Errno::SRCH) => Ok(true),
+        Err(rustix::io::Errno::PERM) => Ok(false),
         Ok(()) => group_has_no_live_members(group),
         Err(error) => Err(fault(HOST_PROCESS_GROUP_STOP_OPERATION, error)),
     }

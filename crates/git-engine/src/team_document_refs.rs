@@ -66,7 +66,7 @@ pub fn validated_team_document_identifier(identifier: &str) -> Result<(), Error>
     if valid {
         Ok(())
     } else {
-        Err(Error::TeamDocument { reason: TeamDocumentRejection::InvalidIdentifier })
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::invalid_identifier(identifier) })
     }
 }
 

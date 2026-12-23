@@ -1,6 +1,4 @@
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum TeamDocumentRejection {
     #[error("team document could not be encoded")]
     Encode,
@@ -8,8 +6,8 @@ pub enum TeamDocumentRejection {
     Decode,
     #[error("team document mutation was rejected")]
     Mutation,
-    #[error("team document identifier is not allowed")]
-    InvalidIdentifier,
+    #[error("team document identifier {:?} is not allowed", display_identifier(identifier))]
+    InvalidIdentifier { identifier: String },
     #[error("team document update depends on a version this replica no longer holds")]
     OutdatedUpdate,
     #[error("team document peer is not trusted")]
@@ -125,4 +123,19 @@ pub enum TeamDocumentRejection {
     GenerationLamportsExhausted,
     #[error("a team document name with this prefix is reserved for synced reviews and plans")]
     ReservedIdentifier,
+}
+
+impl TeamDocumentRejection {
+    pub fn invalid_identifier(identifier: &str) -> Self {
+        Self::InvalidIdentifier { identifier: display_identifier(identifier) }
+    }
+}
+
+fn display_identifier(identifier: &str) -> String {
+    const MAX_IDENTIFIER_CHARS: usize = 200;
+    identifier
+        .chars()
+        .take(MAX_IDENTIFIER_CHARS)
+        .filter(|c| !crate::stderr_tail::is_invisible(*c))
+        .collect()
 }

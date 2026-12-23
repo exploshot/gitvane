@@ -105,7 +105,7 @@ pub(crate) fn signing_header(domain: &[u8], document: &str, attribution: &Attrib
 
 pub(crate) fn validate_document_name(document: &str) -> Result<()> {
     if document.is_empty() || document.len() > MAX_DOCUMENT_BYTES {
-        return Err(rejected(TeamDocumentRejection::InvalidIdentifier));
+        return Err(rejected(TeamDocumentRejection::invalid_identifier(document)));
     }
     Ok(())
 }

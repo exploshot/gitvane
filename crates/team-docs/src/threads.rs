@@ -264,7 +264,7 @@ impl ThreadDocument {
     pub fn open_local(&self, local_id: &str, record: ThreadRecord) -> Result<()> {
         Self::require_identifier(local_id)?;
         if record.origin.is_some() {
-            return Err(rejected(TeamDocumentRejection::InvalidIdentifier));
+            return Err(rejected(TeamDocumentRejection::invalid_identifier(local_id)));
         }
         Self::require_local_bounds(&record)?;
         self.doc
@@ -358,7 +358,7 @@ impl ThreadDocument {
 
     fn require_identifier(identifier: &str) -> Result<()> {
         if identifier.is_empty() {
-            return Err(rejected(TeamDocumentRejection::InvalidIdentifier));
+            return Err(rejected(TeamDocumentRejection::invalid_identifier(identifier)));
         }
         Ok(())
     }

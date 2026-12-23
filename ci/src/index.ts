@@ -262,7 +262,6 @@ const LANE_TEST_TARGET_PATTERN = /^[A-Za-z0-9_]+$/
 const NIX_LANE_PACKAGE = 'webview-wpe'
 const NIX_LANE_TEST_TARGET = 'headless_smoke'
 const NIX_LANE_LIB_TARGET = 'lib'
-const NIX_LANE_ARCH = 'x86_64-linux'
 const FAST_GATE_BUDGET_MINUTES = 15
 const FAST_GATE_BUDGET_MS = FAST_GATE_BUDGET_MINUTES * 60_000
 
@@ -1560,7 +1559,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         tasks.push({ name: 'packageTests', run: () => runPackageTests(() => this.laneGateRun(built, cargoLaneGates, sizePackageTestJobs(capacity), timeoutMs)) })
       }
       if (nixLaneRequested) {
-        tasks.push({ name: NIX_LANE_PACKAGE, run: () => nixPackage(source, NIX_LANE_PACKAGE, NIX_LANE_ARCH) })
+        tasks.push({ name: NIX_LANE_PACKAGE, run: () => nixPackage(source, NIX_LANE_PACKAGE, '') })
       }
       return verifyLanes(tasks, { maxConcurrent: tasks.length, reportAll: true, timeoutMs })
     }

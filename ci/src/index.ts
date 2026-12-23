@@ -235,6 +235,7 @@ const DAEMON_RELEASE_GUEST_PINS_SOURCE = 'crates/workspace-runtime/src/guest_ima
 const DEV_GUEST_IMAGE_PINS_VARIABLE = 'GITVANE_DEV_GUEST_IMAGE_PINS'
 const DEV_STRIPPED_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_DEBUG', '0'], ['CARGO_PROFILE_DEV_STRIP', 'symbols']]
 const DEV_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_OPT_LEVEL', '2'], ...DEV_STRIPPED_OVERRIDES]
+const CLI_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_DEBUG_ASSERTIONS', 'false'], ...DEV_PROFILE_OVERRIDES]
 const GUEST_PINS_RELEASE_LTO_VARIABLE = 'CARGO_PROFILE_RELEASE_LTO'
 const GUEST_PINS_RELEASE_LTO = 'off'
 const GUEST_PINS_RELEASE_OPT_LEVEL_VARIABLE = 'CARGO_PROFILE_RELEASE_OPT_LEVEL'
@@ -1719,7 +1720,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .with(withBuildCommit(buildCommit))
       .with(withAccountRelayUrl(accountRelayUrl))
-      .with(withProfileOverrides(DEV_STRIPPED_OVERRIDES))
+      .with(withProfileOverrides(CLI_PROFILE_OVERRIDES))
       .withExec(['cargo', 'zigbuild', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--features', CLI_MACOS_CROSS_FEATURE, '--target', CLI_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${STRUCTURAL_HELPER} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
@@ -1773,7 +1774,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const builder = container
         .with(withBuildCommit(buildCommit))
         .with(withAccountRelayUrl(accountRelayUrl))
-        .with(withProfileOverrides(DEV_STRIPPED_OVERRIDES))
+        .with(withProfileOverrides(devGuestPins === undefined ? CLI_PROFILE_OVERRIDES : DEV_STRIPPED_OVERRIDES))
         .with(withDevGuestPins(devGuestPins))
         .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '-p', CLI_PACKAGE, '-p', 'git-engine', '--bins', '--target', target, ...(cross ? ['--features', CLI_MUSL_CROSS_FEATURE] : [])])
         .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
@@ -1792,7 +1793,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested gv target must match the engine native Rust host' >&2; exit 1; }`])
       .with(withBuildCommit(buildCommit))
       .with(withAccountRelayUrl(accountRelayUrl))
-      .with(withProfileOverrides(DEV_STRIPPED_OVERRIDES))
+      .with(withProfileOverrides(devGuestPins === undefined ? CLI_PROFILE_OVERRIDES : DEV_STRIPPED_OVERRIDES))
       .with(withDevGuestPins(devGuestPins))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--target', target])
       .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])

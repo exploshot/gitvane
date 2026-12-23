@@ -30,7 +30,7 @@ export async function nixPackage(source: Directory, packageName: string, request
   const prepared = WPEWEBKIT_DEPENDANTS.includes(packageName)
     ? nix
       .withDirectory('/wpewebkit', dag.directory().withDirectory('/', source, { include: WPEWEBKIT_SOURCE }))
-      .withExec(['nix', 'build', '--no-link', `path:/wpewebkit#packages.${arch}.${WPEWEBKIT_PACKAGE}`])
+      .withExec(['nix', 'build', '--print-build-logs', '--no-link', `path:/wpewebkit#packages.${arch}.${WPEWEBKIT_PACKAGE}`])
     : nix
   return prepared
     .withMountedDirectory('/src', source)

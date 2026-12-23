@@ -4,6 +4,8 @@ mod sys;
 use std::cell::RefCell;
 use std::ffi::{CStr, CString};
 use std::fmt;
+use std::marker::PhantomData;
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::raw::c_char;
 use std::ptr;
 use std::sync::OnceLock;
@@ -29,7 +31,7 @@ pub enum Error {
     Timeout(&'static str),
     WrongThread(&'static str),
     Os(&'static str, std::io::Error),
-    Native(&'static str, String),
+    Native(&'static str, Option<String>),
 }
 
 impl fmt::Display for Error {
@@ -43,7 +45,8 @@ impl fmt::Display for Error {
                 write!(formatter, "{what} was called from a thread that does not own WebKit")
             }
             Error::Os(what, source) => write!(formatter, "{what} failed: {source}"),
-            Error::Native(what, message) => write!(formatter, "{what} failed: {message}"),
+            Error::Native(what, Some(message)) => write!(formatter, "{what} failed: {message}"),
+            Error::Native(what, None) => write!(formatter, "{what} failed without a message"),
         }
     }
 }
@@ -74,17 +77,9 @@ impl Drop for Display {
 }
 
 pub struct DmaBufPlane {
-    pub fd: i32,
+    pub fd: OwnedFd,
     pub offset: u32,
     pub stride: u32,
-}
-
-impl Drop for DmaBufPlane {
-    fn drop(&mut self) {
-        if self.fd >= 0 {
-            unsafe { libc::close(self.fd) };
-        }
-    }
 }
 
 pub struct DmaBufFrame {
@@ -137,12 +132,12 @@ unsafe fn build_frame(buffer: *mut sys::WPEBuffer) -> Result<Frame, Error> {
     Ok(Frame { width, height, pixels, dmabuf })
 }
 
-unsafe fn gerror_message(error: *const sys::GError) -> String {
+unsafe fn gerror_message(error: *const sys::GError) -> Option<String> {
     let message = unsafe { (*error).message };
     if message.is_null() {
-        return String::from("(no message)");
+        return None;
     }
-    unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned()
+    Some(unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned())
 }
 
 unsafe fn buffer_stride(
@@ -215,10 +210,9 @@ unsafe fn dma_buf_frame(buffer: *mut sys::WPEBuffer) -> Result<Option<DmaBufFram
         if source_fd < 0 {
             return Err(Error::Rejected("wpe_buffer_dma_buf_get_fd"));
         }
-        let fd = unsafe { libc::dup(source_fd) };
-        if fd < 0 {
-            return Err(Error::Os("dup", std::io::Error::last_os_error()));
-        }
+        let fd = unsafe { BorrowedFd::borrow_raw(source_fd) }
+            .try_clone_to_owned()
+            .map_err(|source| Error::Os("dup", source))?;
         let offset = unsafe { sys::wpe_buffer_dma_buf_get_offset(buffer, plane) };
         let stride = unsafe { sys::wpe_buffer_dma_buf_get_stride(buffer, plane) };
         planes.push(DmaBufPlane { fd, offset, stride });
@@ -226,15 +220,16 @@ unsafe fn dma_buf_frame(buffer: *mut sys::WPEBuffer) -> Result<Option<DmaBufFram
     Ok(Some(DmaBufFrame { format, modifier, planes }))
 }
 
-pub struct View {
+pub struct View<'display> {
     web_view: *mut sys::WebKitWebView,
     view: *mut sys::WPEView,
     handler_id: sys::GUlong,
     state: Box<RenderedState>,
+    display: PhantomData<&'display Display>,
 }
 
-impl View {
-    pub fn new(display: &Display) -> Result<Self, Error> {
+impl<'display> View<'display> {
+    pub fn new(display: &'display Display) -> Result<Self, Error> {
         check_thread("View::new")?;
         let web_view = unsafe {
             sys::g_object_new(
@@ -273,7 +268,7 @@ impl View {
             unsafe { sys::g_object_unref(web_view as sys::GPointer) };
             return Err(Error::NullPointer("g_signal_connect_data"));
         }
-        Ok(Self { web_view, view, handler_id, state })
+        Ok(Self { web_view, view, handler_id, state, display: PhantomData })
     }
 
     pub fn resize(&self, width: i32, height: i32) -> Result<(), Error> {
@@ -441,7 +436,7 @@ impl View {
     }
 }
 
-impl Drop for View {
+impl Drop for View<'_> {
     fn drop(&mut self) {
         unsafe {
             sys::g_signal_handler_disconnect(self.view as sys::GPointer, self.handler_id);

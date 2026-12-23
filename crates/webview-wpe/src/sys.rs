@@ -56,8 +56,7 @@ pub struct GClosure {
     _private: [u8; 0],
 }
 
-// Source/WebKit/WPEPlatform/wpe/WPEError.h and glib's gerror.h: GError is
-// a public, ABI-stable struct (domain, code, message), not opaque.
+// glib/gerror.h: a public, ABI-stable struct.
 #[repr(C)]
 pub struct GError {
     pub domain: GQuark,
@@ -109,7 +108,7 @@ unsafe extern "C" {
     pub fn g_error_free(error: *mut GError);
     pub fn g_type_check_instance_is_a(instance: GPointer, iface_type: GType) -> GBoolean;
 
-    // wpe-platform-headless-2.0: Source/WebKit/WPEPlatform/wpe/headless/WPEDisplayHeadless.h
+    // wpe-platform-headless-2.0: wpe/headless/WPEDisplayHeadless.h
     pub fn wpe_display_headless_new() -> *mut WPEDisplay;
 
     // wpe-platform-2.0: Source/WebKit/WPEPlatform/wpe/WPEView.h

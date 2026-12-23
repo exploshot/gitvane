@@ -29,4 +29,8 @@ craneLib.buildPackage {
     export LIBGL_DRIVERS_PATH="${pkgs.mesa}/lib/dri"
     export GBM_BACKENDS_PATH="${pkgs.mesa}/lib/gbm"
   '';
+  postCheck = ''
+    cargo fmt --check -- --config-path ${../rustfmt.toml}
+    cargo clippy --release --locked --all-targets -- -D warnings
+  '';
 }

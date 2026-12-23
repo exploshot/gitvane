@@ -561,7 +561,10 @@ pub async fn stored_files_at_head(
         .await
 }
 
-pub(crate) fn files_complete(manifest: Option<&PullRequestSnapshotManifest>, head_oid: &str) -> bool {
+pub(crate) fn files_complete(
+    manifest: Option<&PullRequestSnapshotManifest>,
+    head_oid: &str,
+) -> bool {
     manifest.is_some_and(|manifest| {
         manifest.head_oid == head_oid
             && manifest.resources.iter().any(|state| {

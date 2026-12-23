@@ -385,8 +385,13 @@ impl RepositoryView {
             )
             .into_any_element(),
         });
-        let summary_row = div().p_3().child(muted_text(summary));
-        let notice_row = notice.map(|text| div().p_3().child(muted_text(text)));
+        let text_row = |text: Option<String>| {
+            div()
+                .flex_none()
+                .min_h(px(theme::REJECTED_PUSH_TEXT_MIN_HEIGHT_PX))
+                .p_3()
+                .children(text.map(muted_text))
+        };
         let list_section = if self.rejected_push.confirming {
             let confirm = cx.entity();
             let cancel = cx.entity();
@@ -412,8 +417,8 @@ impl RepositoryView {
         };
         let body = crate::atoms::scroll_column("rejected-push-body")
             .child(policy)
-            .child(summary_row)
-            .children(notice_row)
+            .child(text_row(Some(summary)))
+            .child(text_row(notice))
             .child(list_section);
         Some(modal_shell(
             &ModalShell {

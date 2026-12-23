@@ -277,6 +277,7 @@ impl View {
     }
 
     pub fn resize(&self, width: i32, height: i32) -> Result<(), Error> {
+        check_thread("resize")?;
         let toplevel = unsafe { sys::wpe_view_get_toplevel(self.view) };
         if toplevel.is_null() {
             return Err(Error::NullPointer("wpe_view_get_toplevel"));
@@ -289,6 +290,7 @@ impl View {
     }
 
     pub fn load_uri(&self, uri: &str) -> Result<(), Error> {
+        check_thread("load_uri")?;
         let uri = CString::new(uri).map_err(|_| Error::InvalidArgument("uri"))?;
         self.state.outcome.borrow_mut().take();
         unsafe { sys::webkit_web_view_load_uri(self.web_view, uri.as_ptr()) };
@@ -296,6 +298,7 @@ impl View {
     }
 
     pub fn load_html(&self, html: &str, base_uri: Option<&str>) -> Result<(), Error> {
+        check_thread("load_html")?;
         let html = CString::new(html).map_err(|_| Error::InvalidArgument("html"))?;
         let base = base_uri
             .map(CString::new)
@@ -315,6 +318,7 @@ impl View {
         delta_y: f64,
         time_ms: u32,
     ) -> Result<(), Error> {
+        check_thread("pointer_move")?;
         let event = unsafe {
             sys::wpe_event_pointer_move_new(
                 sys::WPEEventType::PointerMove,
@@ -340,6 +344,7 @@ impl View {
         press_count: u32,
         time_ms: u32,
     ) -> Result<(), Error> {
+        check_thread("pointer_button")?;
         let event_type =
             if pressed { sys::WPEEventType::PointerDown } else { sys::WPEEventType::PointerUp };
         let event = unsafe {
@@ -366,6 +371,7 @@ impl View {
         y: f64,
         time_ms: u32,
     ) -> Result<(), Error> {
+        check_thread("scroll")?;
         let event = unsafe {
             sys::wpe_event_scroll_new(
                 self.view,
@@ -384,6 +390,7 @@ impl View {
     }
 
     pub fn key(&self, keycode: u32, keyval: u32, pressed: bool, time_ms: u32) -> Result<(), Error> {
+        check_thread("key")?;
         let event_type = if pressed {
             sys::WPEEventType::KeyboardKeyDown
         } else {

@@ -711,6 +711,61 @@ impl Adapter {
         }
     }
 
+    pub async fn change_standing(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<domain::ChangeStanding, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.change_standing(repository, number).await,
+            Self::GitLab(adapter) => adapter.change_standing(repository, number).await,
+            Self::Forgejo(adapter) => adapter.change_standing(repository, number).await,
+        }
+    }
+
+    pub async fn head_pipeline(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+    ) -> Result<Option<Option<domain::HeadPipeline>>, Error> {
+        match self {
+            Self::GitLab(adapter) => {
+                adapter.head_pipeline(repository, number, expected_head).await.map(Some)
+            }
+            Self::GitHub(_) | Self::Forgejo(_) => Ok(None),
+        }
+    }
+
+    pub async fn unpassed_head_runs(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        expected_head: &str,
+    ) -> Result<Vec<ProviderCheck>, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                let runs = adapter.unpassed_head_runs(repository, expected_head).await?;
+                Ok(runs.into_iter().map(check_dto).collect())
+            }
+            Self::GitLab(_) | Self::Forgejo(_) => Ok(Vec::new()),
+        }
+    }
+
+    pub async fn pipeline_jobs(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        pipeline: &domain::HeadPipeline,
+        cursor: PageCursor,
+    ) -> Result<ProviderCheckPage, Error> {
+        match self {
+            Self::GitLab(adapter) => {
+                let page = adapter.jobs(repository, pipeline.id, &pipeline.sha, cursor).await?;
+                Ok(check_page(page, Vec::new()))
+            }
+            Self::GitHub(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
+        }
+    }
+
     pub async fn checks_if_changed(
         &self,
         repository: &identity::RepositoryIdentity,

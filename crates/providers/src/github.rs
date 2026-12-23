@@ -82,6 +82,9 @@ const RERUNNABLE_CONCLUSIONS: [(&str, &str); 4] = [
     ("timed_out", GITHUB_RERUN_SEGMENT),
     ("startup_failure", GITHUB_RERUN_SEGMENT),
 ];
+const COMPLETED_RUN_STATUS: &str = "completed";
+const RUNNING_RUN_STATUS: &str = "in_progress";
+const PASSING_CONCLUSIONS: [&str; 3] = ["success", "neutral", "skipped"];
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
 const FIRST_RUN_ATTEMPT: u32 = 1;
 const MAX_RUN_JOB_PAGES: usize = 5;
@@ -113,7 +116,59 @@ pub(crate) type InboxPageKey = (PrInboxBucket, PrInboxStateScope, Option<String>
 
 struct HeadRun {
     id: u64,
+    completed: bool,
     conclusion: Option<String>,
+    raw: Value,
+}
+
+impl HeadRun {
+    fn passed(&self) -> bool {
+        self.completed
+            && self
+                .conclusion
+                .as_deref()
+                .is_some_and(|conclusion| PASSING_CONCLUSIONS.contains(&conclusion))
+    }
+
+    fn check(&self, head_oid: &str) -> Result<CheckRun> {
+        let status = match wire::text(&self.raw, "status")?.as_str() {
+            COMPLETED_RUN_STATUS => CheckStatus::Completed,
+            RUNNING_RUN_STATUS => CheckStatus::Running,
+            _ => CheckStatus::Queued,
+        };
+        let conclusion = match self.conclusion.as_deref() {
+            Some("success") => Some(CheckConclusion::Success),
+            Some("failure" | "startup_failure") => Some(CheckConclusion::Failure),
+            Some("cancelled") => Some(CheckConclusion::Cancelled),
+            Some("skipped") => Some(CheckConclusion::Skipped),
+            Some("timed_out") => Some(CheckConclusion::TimedOut),
+            Some("action_required") => Some(CheckConclusion::ActionRequired),
+            Some("neutral") => Some(CheckConclusion::Neutral),
+            Some("stale") => Some(CheckConclusion::Stale),
+            Some(_) | None => None,
+        };
+        let completed_at = match status {
+            CheckStatus::Completed => Timestamp::optional_from_field(&self.raw, "updated_at")?,
+            CheckStatus::Queued | CheckStatus::Running | CheckStatus::Manual => None,
+        };
+        let name = wire::ci_name(&self.raw, "name")?;
+        Ok(CheckRun {
+            id: self.id.to_string(),
+            name: name.clone(),
+            workflow: Some(name),
+            job_id: None,
+            status,
+            conclusion,
+            head_oid: head_oid.to_owned(),
+            web_url: wire::optional_https_url(&self.raw, "html_url")?,
+            started_at: Timestamp::optional_from_field(&self.raw, "run_started_at")?,
+            completed_at,
+            run_id: Some(self.id.to_string()),
+            run_number: None,
+            attempt: None,
+            failure_excerpt: None,
+        })
+    }
 }
 
 struct WorkflowRun {
@@ -690,6 +745,21 @@ impl GithubAdapter {
         number: u64,
     ) -> Result<ChangeRequest> {
         Ok(self.pull_request_value(repository, number).await?.1)
+    }
+
+    pub async fn change_standing(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeStanding> {
+        let (value, change) = self.pull_request_value(repository, number).await?;
+        Ok(ChangeStanding {
+            change,
+            labels: named(&value, "labels", "name")?,
+            reviewers: named(&value, "requested_reviewers", "login")?,
+            merge_methods: None,
+            auto_merge: wire::optional_object(&value, "auto_merge")?.is_some(),
+        })
     }
 
     pub(crate) async fn pull_request_value(
@@ -1351,6 +1421,17 @@ impl GithubAdapter {
         Err(wire::rejected("workflow runs page limit"))
     }
 
+    pub async fn unpassed_head_runs(
+        &self,
+        repository: &RepositoryIdentity,
+        expected_head: &str,
+    ) -> Result<Vec<CheckRun>> {
+        let mut runs_path = self.repository_path(repository).await?;
+        runs_path.extend(["actions".into(), "runs".into()]);
+        let newest = self.newest_head_runs(&runs_path, expected_head).await?;
+        newest.values().filter(|run| !run.passed()).map(|run| run.check(expected_head)).collect()
+    }
+
     async fn rerun_failed_workflow_runs(
         &self,
         repository_path: Vec<String>,
@@ -1736,6 +1817,13 @@ fn parse_merge_receipt(value: &Value) -> Result<()> {
     Ok(())
 }
 
+fn named(value: &Value, field: &str, key: &str) -> Result<Vec<String>> {
+    if value.get(field).is_some_and(Value::is_null) {
+        return Ok(Vec::new());
+    }
+    wire::list(value, field)?.iter().map(|item| wire::text(item, key)).collect()
+}
+
 fn parse_reviewers_removed(value: &Value, removed: &[String]) -> Result<()> {
     for user in wire::list(value, "requested_reviewers")? {
         let login = wire::text(user, "login")?;
@@ -1759,7 +1847,12 @@ fn parse_head_run(run: &Value, expected_head: &str) -> Result<HeadRun> {
     }
     match wire::count(run, "id")? {
         0 => Err(wire::rejected("workflow run id")),
-        id => Ok(HeadRun { id, conclusion: wire::optional_text(run, "conclusion")? }),
+        id => Ok(HeadRun {
+            id,
+            completed: wire::optional_text(run, "status")?.as_deref() == Some(COMPLETED_RUN_STATUS),
+            conclusion: wire::optional_text(run, "conclusion")?,
+            raw: run.clone(),
+        }),
     }
 }
 

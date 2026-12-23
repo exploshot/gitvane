@@ -15,6 +15,8 @@ enum Destination: Hashable {
     case repository(CompanionRepository)
     case review(ReviewReference)
     case file(ReviewFileReference)
+    case pullRequest(ReviewReference)
+    case jobLog(repository: String, check: CompanionCheck)
     case computer(Computer.ID)
 }
 

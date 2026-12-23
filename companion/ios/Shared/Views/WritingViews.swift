@@ -101,7 +101,7 @@ struct WriteSheet: View {
 
     private var title: LocalizedStringResource {
         switch target.id.target {
-        case .lines, .summary: .commentOnLines
+        case .lines, .summary, .change: .commentOnLines
         case .reply: .commentReply
         case .edit, .draft: .commentEdit
         }
@@ -110,7 +110,7 @@ struct WriteSheet: View {
     private var footnote: LocalizedStringResource {
         switch target.id.target {
         case .lines, .draft: .commentPending
-        case .reply, .edit, .summary: .commentPublic
+        case .reply, .edit, .summary, .change: .commentPublic
         }
     }
 
@@ -137,7 +137,7 @@ struct WriteSheet: View {
                 button(.commentSave, role: .primary) {
                     .editDraft(comment: comment, body: $0, revision: target.revision)
                 }
-            case .summary:
+            case .summary, .change:
                 EmptyView()
             }
         }
@@ -204,12 +204,33 @@ extension CompanionVerdict {
     }
 }
 
+private enum MergeSchedule {
+    case loading, scheduled, off, unknown
+
+    init(_ autoMerge: Bool?) {
+        switch autoMerge {
+        case true?: self = .scheduled
+        case false?: self = .off
+        case nil: self = .unknown
+        }
+    }
+
+    var notice: LocalizedStringResource? {
+        switch self {
+        case .scheduled: .reviewApproveMerges
+        case .unknown: .reviewApproveMayMerge
+        case .loading, .off: nil
+        }
+    }
+}
+
 struct SubmitSheet: View {
     let host: HostModel
     let reference: ReviewReference
     let start: SubmitStart
     @State private var verdict = CompanionVerdict.comment
     @State private var text = ""
+    @State private var schedule = MergeSchedule.loading
     @FocusState private var isTyping: Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -237,6 +258,8 @@ struct SubmitSheet: View {
                 } footer: {
                     if !ActionText.fits(text) {
                         Text(.textTooLong).foregroundStyle(Palette.danger)
+                    } else if verdict == .approve, let notice = schedule.notice {
+                        Text(notice).foregroundStyle(Palette.warning)
                     } else {
                         Text(.reviewDecisionPublic)
                     }
@@ -274,6 +297,7 @@ struct SubmitSheet: View {
             text = host.unsent[key]?.text ?? ""
         }
         .task {
+            await readSchedule()
             if await host.settleEarlier(key) { text = host.unsent[key]?.text ?? "" }
         }
         .onChange(of: text) { _, text in host.keep(text, for: key) }
@@ -305,20 +329,28 @@ struct SubmitSheet: View {
         }
         return switch verdict {
         case .comment, .requestChanges: pendingCount > 0 ? ActionText.fits(text) : ActionText.isSendable(text)
-        case .approve: ActionText.fits(text)
+        case .approve: schedule != .loading && ActionText.fits(text)
         }
+    }
+
+    private func readSchedule() async {
+        schedule = .loading
+        schedule = MergeSchedule(await host.refreshPull(reference, reports: false)?.autoMerge)
     }
 
     private func submit() {
         let write = CompanionWrite.submit(
             verdict: verdict, body: ActionText.trimmed(text),
-            revision: pendingCount > 0 ? summary?.writing?.draft?.revision : nil)
+            revision: pendingCount > 0 ? summary?.writing?.draft?.revision : nil,
+            mergeShown: verdict == .approve && schedule.notice != nil)
         isTyping = false
         Task {
             if await host.write(
                 write, on: reference, head: start.head, keeping: key, reason: verdict.reason)
             {
                 dismiss()
+            } else if verdict == .approve {
+                await readSchedule()
             }
         }
     }

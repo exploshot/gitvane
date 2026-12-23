@@ -272,7 +272,7 @@ impl GraphModel {
                 })
                 .filter_map(|entry| {
                     let index = entry.color?;
-                    Some((index != 0, theme::branch_name(&entry.id).into(), index))
+                    Some((index != theme::TRUNK_COLOR, theme::branch_name(&entry.id).into(), index))
                 })
                 .min();
             if let Some(owner) = owner {

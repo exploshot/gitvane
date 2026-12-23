@@ -166,8 +166,9 @@ fn rewrite_counts_multiple_remotes_and_ignores_missing_reference() {
             .unwrap();
     }
     fixture.repo.remote("missing", "https://example.test/repo").unwrap();
-    let dangling = Oid::from_str(&"f".repeat(40)).unwrap();
-    fixture.repo.reference("refs/remotes/missing/feature", dangling, true, "fixture").unwrap();
+    let dangling = fixture.repo.commondir().join("refs/remotes/missing");
+    std::fs::create_dir_all(&dangling).unwrap();
+    std::fs::write(dangling.join("feature"), format!("{}\n", "f".repeat(40))).unwrap();
     std::fs::write(fixture.repo.commondir().join("FETCH_HEAD"), "fixture").unwrap();
     let preview =
         preview_destructive_operation(fixture.repo_path(), &rewrite_range(&fixture), &|| Ok(()))

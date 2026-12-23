@@ -1,8 +1,8 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, CommitCause,
-    CompanionRejection, Error, FlowRejection, HistoryIndexRetry, MultiplanRejection, RateLimitKind,
-    RebaseCause, RelayRefusal, RelaySpaceError, RelayWatchError, RemoteCloneRefusal,
-    SettingsEditRejection, TeamDocumentRejection, TransportCause,
+    CompanionRejection, DiscardRejection, Error, FlowRejection, HistoryIndexRetry,
+    MultiplanRejection, RateLimitKind, RebaseCause, RelayRefusal, RelaySpaceError, RelayWatchError,
+    RemoteCloneRefusal, SettingsEditRejection, TeamDocumentRejection, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -216,6 +216,8 @@ define_error_codes! {
     Error::RelaySpace { reason: RelaySpaceError::Busy } => "relay_space_busy", Busy,
     Error::RelaySpace { .. } => "relay_space", Refused,
     Error::PasswordManager { .. } => "password_manager", Refused,
+    Error::Discard { reason: DiscardRejection::EntryNotFound { .. } } => "discard_not_found", NotFound,
+    Error::Discard { .. } => "discard", Refused,
     Error::Multiplan { reason: MultiplanRejection::NotFound } => "multiplan_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::DuplicatePr { .. } } => "multiplan_duplicate_pr", Conflict,
     Error::Multiplan { reason: MultiplanRejection::DuplicateGroup { .. } } => "multiplan_duplicate_group", Conflict,

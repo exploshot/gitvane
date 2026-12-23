@@ -1,6 +1,3 @@
-// see NGG-4365: typed refusals for the recoverable-discard ledger, kept
-// separate from BranchRemovalRejection/MergeRecoveryRejection since the
-// failure modes (stale ledger entries, divergent worktrees) differ.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DiscardRejection {
     #[error("discard entry '{id}' was not found")]

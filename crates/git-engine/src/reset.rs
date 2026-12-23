@@ -294,9 +294,7 @@ fn capture_reset_hard_discard(
 
     if staged_truncated || unstaged_truncated {
         return Err(Error::Discard {
-            reason: Box::new(DiscardRejection::TooManyChangedPaths {
-                limit: MAX_CONSEQUENCE_ENTRIES,
-            }),
+            reason: DiscardRejection::TooManyChangedPaths { limit: MAX_CONSEQUENCE_ENTRIES },
         });
     }
 

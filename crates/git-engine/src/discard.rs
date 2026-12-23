@@ -86,7 +86,7 @@ fn io_error(error: std::io::Error) -> Error {
 }
 
 fn rejected(reason: DiscardRejection) -> Error {
-    Error::Discard { reason: Box::new(reason) }
+    Error::Discard { reason }
 }
 
 fn parse_oid(value: &str) -> Result<Oid, Error> {

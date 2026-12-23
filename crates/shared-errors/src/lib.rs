@@ -804,7 +804,7 @@ pub enum Error {
     MergeRecovery { reason: MergeRecoveryRejection },
 
     #[error("discard refused: {reason}")]
-    Discard { reason: Box<DiscardRejection> },
+    Discard { reason: DiscardRejection },
 
     #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
     StackRestackConflict { operation_id: String, branches: Vec<String> },

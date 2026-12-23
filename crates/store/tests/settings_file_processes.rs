@@ -14,8 +14,8 @@ use store::{
     put_app_settings, update_app_settings,
 };
 
-const CHILD_ROOT: &str = "NGG2419_CHILD_ROOT";
-const CHILD_VALUE: &str = "NGG2419_CHILD_VALUE";
+const CHILD_ROOT: &str = "GITVANE_TEST_CHILD_ROOT";
+const CHILD_VALUE: &str = "GITVANE_TEST_CHILD_VALUE";
 const READY_LINE: &str = "ready";
 const DONE_LINE: &str = "done";
 const REPORT_PREFIX: &str = "report:";

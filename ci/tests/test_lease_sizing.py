@@ -305,7 +305,7 @@ class LeaseSizingTests(unittest.TestCase):
         self.assertIn('--engine-memory-bytes=8947848533', actual)
         self.assertIn('--engine-leased=true', actual)
         for environment in ({'DAGGER_ENGINE_SLOTS': '3'}, {'_EXPERIMENTAL_DAGGER_RUNNER_HOST': 'unix:///run/engine.sock'},
-                            {'_EXPERIMENTAL_DAGGER_RUNNER_HOST': 'tcp://engine-broker:1234', 'DAGGER_ENGINE_SLOTS': '2'}):
+                            {'_EXPERIMENTAL_DAGGER_RUNNER_HOST': 'tcp://engine.example.test:1234', 'DAGGER_ENGINE_SLOTS': '2'}):
             result = gate.module_command_slots(command, environment)
             self.assertFalse([value for value in result if value.startswith(('--engine-memory-bytes', '--engine-leased'))])
         with self.assertRaises(ValueError):

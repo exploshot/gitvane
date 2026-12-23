@@ -434,7 +434,7 @@ async fn github_start_without_compare(
     }
     let provider_kind = adapter.scope().instance().kind();
     let mut file_count = wire::count(&value, "changed_files")?;
-    // see NGG-4244: Forgejo leaves the count at 0 without a head repository.
+    // Forgejo leaves the count at 0 without a head repository.
     if provider_kind == ProviderKind::Forgejo && file_count == 0 {
         path.push("files".into());
         file_count = adapter

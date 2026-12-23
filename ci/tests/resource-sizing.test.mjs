@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { sizeGate, sizeReleaseBuild, sizeRustTestThreads } from '../src/resource-sizing.ts'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, VERIFY_LANE_NAMES, selectLanes } from '../src/verify-lane-names.ts'
 
 const GIB = 1024 ** 3
+const EIGHT_LANES = ['rust', 'muslDaemonTests', 'muslClippy', 'gitCredentialAttributes', 'plainOne', 'plainTwo', 'ciTests', 'licenseAudit']
 test('one and four broker slots divide gate and release budgets and reject invalid capacity', () => {
   const capacity = { lease_slots: 1, cpu_count: 12, memory_bytes: 32 * GIB }
   assert.equal(sizeGate(capacity).cargoJobs, 10)
-  // CPU is no longer divided by the slots (CL-844 P0.1): memory (2 GiB per rustc job, 1 GiB per process) is the per-lease budget.
+  // CPU is no longer divided by the slots: memory (2 GiB per rustc job, 1 GiB per process) is the per-lease budget.
   assert.equal(sizeGate({ ...capacity, lease_slots: 4 }).cargoJobs, 3)
   assert.throws(() => sizeGate({ cpu_count: capacity.cpu_count, memory_bytes: capacity.memory_bytes }))
   assert.throws(() => sizeGate({ ...capacity, lease_slots: 4 }, 7), /budget/)
@@ -19,6 +21,17 @@ test('one and four broker slots divide gate and release budgets and reject inval
   for (const lease_slots of [0, -1, 1.5, Number.NaN, Infinity, null]) {
     assert.throws(() => sizeGate({ ...capacity, lease_slots }))
     assert.throws(() => sizeReleaseBuild({ ...capacity, lease_slots }))
+  }
+})
+
+test('every group of the pull request checks fits a hosted runner', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/pr-checks.yml', import.meta.url), 'utf8')
+  const groups = [...workflow.matchAll(/^ +lanes: (\S+)$/gm)].map(match => match[1])
+  assert.ok(groups.length >= 3)
+  for (const group of groups) {
+    const lanes = selectLanes(VERIFY_LANE_NAMES, group)
+    assert.ok(lanes.length > 0)
+    assert.equal(sizeGate({ lease_slots: 1, cpu_count: 4, memory_bytes: 15 * GIB }, 2, 0, lanes, CARGO_LANE_NAMES, new Map([['rust', 1]])).cargoJobs, 2, group)
   }
 })
 
@@ -70,49 +83,49 @@ test('engine sizing maximises concurrent cargo jobs within fixed shared headroom
   ]
   let checked = 0
   for (const { capacity, lanes, expected } of cases) {
-    assert.deepEqual(sizeGate(capacity, 0, 0, VERIFY_LANE_NAMES.slice(0, lanes), CARGO_LANE_NAMES), expected)
+    assert.deepEqual(sizeGate(capacity, 0, 0, EIGHT_LANES.slice(0, lanes), CARGO_LANE_NAMES), expected)
     checked += 1
   }
   assert.ok(checked > 0)
   assert.equal(checked, cases.length)
 })
 
-test('production eight lanes count the shared Rust target once', () => {
-  assert.equal(VERIFY_LANE_NAMES.length, 8)
-  assert.deepEqual(sizeGate({ lease_slots: 1, cpu_count: 32, memory_bytes: 128 * GIB }, 0, 0, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
+test('eight lanes count the shared Rust target once', () => {
+  assert.equal(EIGHT_LANES.length, 8)
+  assert.deepEqual(sizeGate({ lease_slots: 1, cpu_count: 32, memory_bytes: 128 * GIB }, 0, 0, EIGHT_LANES, CARGO_LANE_NAMES),
     { cargoJobs: 10, laneConcurrency: 6, cargoConcurrency: 3 })
 })
 
 test('warm gate capacity fits four 2 GiB Rust jobs in one lane', () => {
   const capacity = { lease_slots: 1, cpu_count: 10, memory_bytes: 12528381952 }
-  assert.deepEqual(sizeGate(capacity, 0, 0, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
+  assert.deepEqual(sizeGate(capacity, 0, 0, EIGHT_LANES, CARGO_LANE_NAMES),
     { cargoJobs: 4, laneConcurrency: 1, cargoConcurrency: 1 })
-  assert.throws(() => sizeGate(capacity, 8, 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
-  assert.deepEqual(sizeGate(capacity, 4, 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
+  assert.throws(() => sizeGate(capacity, 8, 1, EIGHT_LANES, CARGO_LANE_NAMES), /budget/)
+  assert.deepEqual(sizeGate(capacity, 4, 1, EIGHT_LANES, CARGO_LANE_NAMES),
     { cargoJobs: 4, laneConcurrency: 1, cargoConcurrency: 1 })
-  assert.throws(() => sizeGate(capacity, 5, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
+  assert.throws(() => sizeGate(capacity, 5, 2, EIGHT_LANES, CARGO_LANE_NAMES), /budget/)
   assert.deepEqual(sizeGate(capacity, 0, 0, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
     { cargoJobs: 4, laneConcurrency: 1, cargoConcurrency: 1 })
 })
 
 test('two-lane override fits the measured eight-GiB machine and clamps for verify-fast', () => {
   const capacity = { lease_slots: 1, cpu_count: 8, memory_bytes: 8 * GIB }
-  assert.deepEqual(sizeGate(capacity, 0, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: 2, cargoConcurrency: 2 })
-  assert.deepEqual(sizeGate(capacity, 0, 2, VERIFY_LANE_NAMES.slice(0, 1), CARGO_LANE_NAMES), { cargoJobs: 3, laneConcurrency: 1, cargoConcurrency: 1 })
+  assert.deepEqual(sizeGate(capacity, 0, 2, EIGHT_LANES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: 2, cargoConcurrency: 2 })
+  assert.deepEqual(sizeGate(capacity, 0, 2, EIGHT_LANES.slice(0, 1), CARGO_LANE_NAMES), { cargoJobs: 3, laneConcurrency: 1, cargoConcurrency: 1 })
   assert.deepEqual(sizeGate(capacity, 0, 2, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: 2, cargoConcurrency: 1 })
   assert.deepEqual(sizeGate(capacity, 0, 1, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 3, laneConcurrency: 1, cargoConcurrency: 1 })
 })
 
 test('positive overrides are bounded by available CPU memory and lane count', () => {
   const capacity = { lease_slots: 1, cpu_count: 16, memory_bytes: 32 * GIB }
-  assert.deepEqual(sizeGate(capacity, 1, 0, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: VERIFY_LANE_NAMES.length, cargoConcurrency: 4 })
-  assert.deepEqual(sizeGate(capacity, 0, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 7, laneConcurrency: 2, cargoConcurrency: 2 })
-  assert.deepEqual(sizeGate(capacity, 1, 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: 1, cargoConcurrency: 1 })
-  assert.throws(() => sizeGate(capacity, 8, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
-  assert.throws(() => sizeGate({ lease_slots: 1, cpu_count: 16, memory_bytes: 16 * GIB }, 0, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
-  assert.throws(() => sizeGate({ lease_slots: 1, cpu_count: 16, memory_bytes: 24 * GIB }, 0, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
-  assert.deepEqual(sizeGate({ lease_slots: 1, cpu_count: 16, memory_bytes: 40 * GIB }, 0, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
-    { cargoJobs: 1, laneConcurrency: VERIFY_LANE_NAMES.length, cargoConcurrency: 4 })
+  assert.deepEqual(sizeGate(capacity, 1, 0, EIGHT_LANES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: EIGHT_LANES.length, cargoConcurrency: 4 })
+  assert.deepEqual(sizeGate(capacity, 0, 2, EIGHT_LANES, CARGO_LANE_NAMES), { cargoJobs: 7, laneConcurrency: 2, cargoConcurrency: 2 })
+  assert.deepEqual(sizeGate(capacity, 1, 1, EIGHT_LANES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: 1, cargoConcurrency: 1 })
+  assert.throws(() => sizeGate(capacity, 8, 2, EIGHT_LANES, CARGO_LANE_NAMES), /budget/)
+  assert.throws(() => sizeGate({ lease_slots: 1, cpu_count: 16, memory_bytes: 16 * GIB }, 0, EIGHT_LANES.length + 1, EIGHT_LANES, CARGO_LANE_NAMES), /budget/)
+  assert.throws(() => sizeGate({ lease_slots: 1, cpu_count: 16, memory_bytes: 24 * GIB }, 0, EIGHT_LANES.length + 1, EIGHT_LANES, CARGO_LANE_NAMES), /budget/)
+  assert.deepEqual(sizeGate({ lease_slots: 1, cpu_count: 16, memory_bytes: 40 * GIB }, 0, EIGHT_LANES.length + 1, EIGHT_LANES, CARGO_LANE_NAMES),
+    { cargoJobs: 1, laneConcurrency: EIGHT_LANES.length, cargoConcurrency: 4 })
 })
 
 test('invalid probes and negative overrides fail closed', () => {
@@ -125,7 +138,7 @@ test('invalid probes and negative overrides fail closed', () => {
     [capacity, 0, -1, ['rust'], CARGO_LANE_NAMES],
     [capacity, 1.5, 0, ['rust'], CARGO_LANE_NAMES],
     [capacity, 0, 0, [], CARGO_LANE_NAMES],
-    [capacity, 0, 0, ['youtrackTests'], CARGO_LANE_NAMES],
+    [capacity, 0, 0, ['ciTests'], CARGO_LANE_NAMES],
     [capacity, 0, 0, ['rust', 'rust'], CARGO_LANE_NAMES],
   ]
   let rejected = 0

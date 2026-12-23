@@ -1,5 +1,3 @@
-// see NGG-369
-
 use store::engine::Engine;
 use store::{
     RecordId, STACK_OPERATION_RETENTION_LIMIT, StackGroup, StackOperationRecord,
@@ -39,7 +37,7 @@ fn operation_with_id(id: RecordId, state: StackOperationStateRecord) -> StackOpe
     }
 }
 
-// see NGG-403: a resolution tier is provenance, so the journal must return the
+// A resolution tier is provenance, so the journal must return the
 // tier it was given and leave an unrecorded one absent.
 #[test]
 fn a_journalled_resolution_tier_survives_the_reload_that_resumes_the_operation() {

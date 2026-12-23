@@ -1,4 +1,3 @@
-// see NGG-226
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 
@@ -31,7 +30,7 @@ impl CredentialOwnerKind {
     }
 }
 
-// see NGG-226: pure owner metadata for OS keychain derivation.
+// Pure owner metadata for OS keychain derivation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CredentialOwner {
     kind: CredentialOwnerKind,
@@ -70,7 +69,7 @@ impl CredentialOwner {
         (&self.service, &self.account)
     }
 
-    // see NGG-226: deterministic fingerprint of owner service/account tuple.
+    // Deterministic fingerprint of owner service/account tuple.
     pub fn fingerprint(&self) -> Result<String> {
         let service_bytes = self.service.as_bytes();
         let service_len = u64::try_from(service_bytes.len())
@@ -94,7 +93,7 @@ impl CredentialOwner {
         Ok(hex)
     }
 
-    // see NGG-226: public pure owner reference with keychain handle prefix.
+    // Public pure owner reference with keychain handle prefix.
     pub fn reference(&self) -> Result<String> {
         let hex = self.fingerprint()?;
         let reference = format!("{CREDENTIAL_OWNER_REFERENCE_PREFIX}{hex}");

@@ -350,7 +350,7 @@ async fn linked_repository_fixture()
     (directory, store, repository_id, git_dir)
 }
 
-// see NGG-4270: a failed linked SSH fetch falls back to managed preparation.
+// A failed linked SSH fetch falls back to managed preparation.
 #[tokio::test]
 async fn required_review_link_reports_missing_session_grant() {
     let (_directory, store, repository_id, git_dir) = linked_repository_fixture().await;

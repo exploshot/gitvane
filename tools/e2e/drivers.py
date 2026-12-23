@@ -79,7 +79,7 @@ class DockerDriver:
         self.command([
             'docker', 'run', '--rm', '--detach', '--name', name, '--publish', '127.0.0.1::22',
             '--mount', f'type=bind,src={Path(public_key_path).resolve()},dst=/run/gitvane/authorized_key,readonly',
-            '--label', 'dev.gitvane.e2e=NGG-282', self.image,
+            '--label', 'dev.gitvane.e2e=drivers', self.image,
         ])
 
     def ssh_port(self, name):

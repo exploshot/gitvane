@@ -1,6 +1,6 @@
 # E2E tools
 
-## Deterministic E2E repositories (NGG-281)
+## Deterministic E2E repositories
 
 Run `make build-e2e-fixtures` on an engine matching the E2E runner architecture.
 Set `GITVANE_FIXTURE_BIN=dist/e2e/e2e_fixtures` to the exported executable.
@@ -31,9 +31,9 @@ is removed.
 
 Run `tools/e2e/run-fixtures` inside the E2E container or VM with the fixture
 binary built for that environment. `fast` and `scale` do not launch the desktop
-app or execute UI assertions; those drivers are separate NGG-280 subtasks.
+app or execute UI assertions; those drivers are separate.
 
-## Headless E2E drivers (NGG-282)
+## Headless E2E drivers
 
 `make test-e2e-driver-fast` builds the Ubuntu 24.04 SSH container on the selected Dagger engine, injects a fresh SSH key, verifies pinned-host-key login and `git --version`, then stops the server. The build layer is cached; the first image build is separate from the runtime boot target.
 
@@ -41,7 +41,7 @@ app or execute UI assertions; those drivers are separate NGG-280 subtasks.
 
 On a Linux host with a local Incus socket, run `python3 tools/e2e/drivers.py incus --public-key /path/to/key.pub` for the same VM lifecycle without Dagger. To run the Docker CLI driver locally, build `docker build -t gitvane-e2e-ssh:ubuntu24.04 tools/e2e` and then run `python3 tools/e2e/drivers.py docker --public-key /path/to/key.pub`. Keep the matching private key at `/path/to/key`; the Docker probe pins the container host key and verifies an authenticated SSH login and `git --version`.
 
-NGG-281 owns repository generation under `tools/e2e/run-fixtures`. These lifecycle probes do not generate or mutate Git repositories. The NGG-280 suites can run the NGG-281 fixture tool after each driver starts its guest.
+`tools/e2e/run-fixtures` generates repositories. These lifecycle probes do not generate or mutate Git repositories. Run the fixture tool after a driver starts its guest.
 
 `make test-e2e-auto-fast-fixtures` runs the eight-commit and 10,000-commit
 generators over a pinned SSH connection inside the Docker fixture. Build the
@@ -94,13 +94,13 @@ Run forge E2E commands through `make run-forge-e2e`, which invokes
 development checkout, and the built `gv` binary before the command:
 
 ```sh
-make run-forge-e2e FORGE_E2E_ARGS='--scratch-root /tmp/gv-run --repo /tmp/gv-run/clone --development-checkout /path/to/next-git-gui --gv /path/to/gv -- status --json'
+make run-forge-e2e FORGE_E2E_ARGS='--scratch-root /tmp/gv-run --repo /tmp/gv-run/clone --development-checkout /path/to/gitvane --gv /path/to/gv -- status --json'
 ```
 
 Change the clone's origin through the same entry point:
 
 ```sh
-make run-forge-e2e FORGE_E2E_ARGS='--scratch-root /tmp/gv-run --repo /tmp/gv-run/clone --development-checkout /path/to/next-git-gui --git-remote-set-url https://forge.example.invalid/root/gv-e2e-next.git'
+make run-forge-e2e FORGE_E2E_ARGS='--scratch-root /tmp/gv-run --repo /tmp/gv-run/clone --development-checkout /path/to/gitvane --git-remote-set-url https://forge.example.invalid/root/gv-e2e-next.git'
 ```
 
 The guard requires the selected checkout to be a clone inside the temporary

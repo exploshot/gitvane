@@ -413,14 +413,6 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual(artifact.read_text(), 'version A')
         self.assertEqual(self.clean_count(), 3)
 
-    # NGG-265
-
-    # NGG-265
-
-    # NGG-265
-
-    # NGG-265
-
     def kill_hanging_test(self):
         process = subprocess.Popen(
             [sys.executable, str(SCRIPT), 'test', '--workspace'], cwd=self.root,
@@ -456,8 +448,6 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertFalse(journal.exists())
 
-    # NGG-2239
-
     def test_unknown_journal_version_is_refused_before_cargo(self):
         self.run_cargo()
         self.source.write_text('version B')
@@ -479,13 +469,6 @@ class CargoSnapshotTests(unittest.TestCase):
                 self.assertFalse(calls.exists())
                 refused += 1
         self.assertEqual(refused, len(UNKNOWN_JOURNAL_VERSIONS))
-
-    # NGG-265
-
-
-    # NGG-265
-
-    # NGG-265
 
     def test_failed_config_change_then_revert_retains_dirty_and_cleans_workspace(self):
         configuration = self.root / '.cargo'
@@ -514,7 +497,6 @@ class CargoSnapshotTests(unittest.TestCase):
         self.source.write_text('version A')
         os.utime(self.source, (1, 1))
 
-        # NGG-265
         calls = self.run_cargo()
         self.assertEqual(self.clean_count(), 3)
         clean_calls = [call for call in calls if call[0] == 'clean']
@@ -536,8 +518,6 @@ class CargoSnapshotTests(unittest.TestCase):
         self.run_cargo()
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertFalse(journal.exists(), 'Journal retired after config B covered')
-
-    # NGG-265
 
     def test_malformed_and_truncated_journal_refuses_to_run(self):
         target = self.root / 'target'
@@ -577,8 +557,6 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(protected.read_text(), '{}')
         self.assertFalse((self.root / 'calls.jsonl').exists())
-
-    # NGG-265
 
 
 class SourceRootsCoverWorkspaceMembers(unittest.TestCase):

@@ -79,7 +79,6 @@ struct InvalidationChannel {
     discontinuity: Cancellation,
 }
 
-// see NGG-3772
 const MAX_REVOKED_GRANTS: usize = 1024;
 
 #[derive(Default)]
@@ -742,7 +741,7 @@ pub(crate) fn client_clone_progress_channel()
 }
 
 // Senders await capacity, so a slow socket backpressures into the owned
-// process's own bounded, truncating output queue; see NGG-243.
+// process's own bounded, truncating output queue.
 #[derive(Clone)]
 pub struct WorkerFrameSink {
     sender: mpsc::Sender<WorkerDelivery>,
@@ -774,7 +773,7 @@ impl WorkerDelivery {
 type ReceiptAction = Box<dyn FnOnce(bool) + Send>;
 
 // Runs synchronously once the terminal frame was written, before the server
-// reads another request, or with `false` when it is dropped; see NGG-243.
+// reads another request, or with `false` when it is dropped.
 pub struct TerminalReceipt(Option<ReceiptAction>);
 
 impl TerminalReceipt {

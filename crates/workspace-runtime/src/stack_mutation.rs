@@ -10,7 +10,7 @@ use std::sync::Arc;
 const PUBLICATION_REENTERED: &str = "stack mutation publication entered twice";
 const PUBLICATION_WITHOUT_RESULT: &str = "stack mutation publication returned no result";
 
-// see NGG-374, NGG-475: store-journalled stack mutations run under the same
+// store-journalled stack mutations run under the same
 // scheduler admission and lease gate for the GUI and gv.
 pub async fn execute_guarded_stack_mutation<T, F>(
     scheduler: &GitScheduler,

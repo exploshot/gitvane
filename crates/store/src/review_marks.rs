@@ -1,4 +1,3 @@
-// see NGG-2350
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};

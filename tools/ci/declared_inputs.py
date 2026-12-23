@@ -1,7 +1,7 @@
 import ast
 from pathlib import Path
 
-IMPORT_DIRECTORIES = ('', 'tools/ci', 'tools/e2e', 'tools/shims', 'tools/youtrack', '.claude/hooks', 'ci/src', 'ci/tests', 'tools/ci/tests')
+IMPORT_DIRECTORIES = ('', 'tools/ci', 'tools/e2e', 'ci/src', 'ci/tests', 'tools/ci/tests')
 MAX_LITERAL = 200
 
 

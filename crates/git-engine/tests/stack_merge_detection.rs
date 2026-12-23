@@ -103,7 +103,7 @@ fn merge_commit_detection() -> StackMergeDetection {
     StackMergeDetection::Merged { merge_kind: StackMergeKind::MergeCommit, matched: Vec::new() }
 }
 
-// see NGG-428: the reparent gate must read the refs, so a caller's Merged
+// The reparent gate must read the refs, so a caller's Merged
 // claim over an unmerged repository refuses instead of rewriting the edge.
 #[test]
 fn verified_reparent_detection_reads_the_refs_and_refuses_a_forged_claim() {
@@ -163,7 +163,7 @@ fn verified_reparent_detection_reads_the_refs_and_refuses_a_forged_claim() {
     assert_eq!(merged, merge_commit_detection());
 }
 
-// see NGG-428: deleting the parent branch once its merge landed is the default
+// Deleting the parent branch once its merge landed is the default
 // on GitHub and GitLab, so the gate reparents on the recorded tip it can still
 // see rather than refusing on the missing ref.
 #[test]
@@ -191,7 +191,7 @@ fn a_parent_branch_deleted_after_its_merge_reparents_on_its_recorded_tip() {
     assert_eq!(reparented.child_branch, CHILD_BRANCH);
 }
 
-// see NGG-428: a gone parent whose work never reached the upstream branch is
+// A gone parent whose work never reached the upstream branch is
 // the real refusal, and it is not the same answer as an unreadable tip.
 #[test]
 fn true_merge_commit_is_detected_by_ancestry() {

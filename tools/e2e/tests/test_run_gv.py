@@ -7,11 +7,11 @@ from pathlib import Path
 
 
 RUN_FORGE = Path(__file__).resolve().parents[1] / 'run-forge'
-GITHUB_ORIGIN = 'https://github.com/exploshot/next-git-gui.git'
+GITHUB_ORIGIN = 'https://github.com/exploshot/gitvane.git'
 SCRATCH_ORIGIN = 'https://forge.example.invalid/root/gv-e2e-critic.git'
 CHANGED_SCRATCH_ORIGIN = 'https://forge.example.invalid/root/gv-e2e-changed.git'
 FOREIGN_ORIGIN = 'https://forge.example.invalid/root/foreign.git'
-SSH_GITHUB_ORIGIN = 'git@github.com:exploshot/next-git-gui.git'
+SSH_GITHUB_ORIGIN = 'git@github.com:exploshot/gitvane.git'
 REFUSAL_EXIT = 2
 
 
@@ -46,6 +46,13 @@ class GuardTests(unittest.TestCase):
              *args], env=self.environment, capture_output=True, text=True,
             check=False,
         )
+
+    def test_both_development_origin_forms_are_accepted(self):
+        for origin in (GITHUB_ORIGIN, SSH_GITHUB_ORIGIN):
+            with self.subTest(origin=origin):
+                self.git('-C', str(self.development), 'remote', 'set-url', 'origin', origin)
+                result = self.run_guard('--gv', '/usr/bin/true', '--', 'status')
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_fetch_instead_of_rewrite_is_refused(self):
         self.git('config', '--file', str(self.global_config),

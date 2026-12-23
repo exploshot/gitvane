@@ -324,7 +324,7 @@ fn every_rejected_branch_pattern_is_refused_and_valid_patterns_are_accepted() {
     }
     assert_eq!(refused, rejected.len());
 
-    let accepted = ["main", "feature/*", "release/1.*", "*", "wip/ngg-133-*"];
+    let accepted = ["main", "feature/*", "release/1.*", "*", "wip/proj-133-*"];
     assert!(
         accepted.len() >= BRANCH_PATTERN_ACCEPTANCE_FLOOR,
         "{} accepted patterns; the floor is {BRANCH_PATTERN_ACCEPTANCE_FLOOR}",
@@ -348,7 +348,7 @@ fn branch_pattern_matching_is_anchored_at_both_ends() {
         ("release/1.*", "release/1.2.3", true),
         ("release/1.*", "release/2.0", false),
         ("*", "anything", true),
-        ("wip/*-133", "wip/ngg-133", true),
+        ("wip/*-133", "wip/proj-133", true),
     ];
     assert!(
         cases.len() >= MATCH_CASE_FLOOR,

@@ -215,6 +215,7 @@ impl PullRequestPanel {
         messages: Entity<MessageCentre>,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.observe_global::<super::repository::OpenRepositories>(|_, cx| cx.notify()).detach();
         let panel = Self {
             runtime: Arc::clone(&runtime),
             messages: messages.clone(),
@@ -1288,6 +1289,7 @@ impl PullRequestPanel {
                         on_copy_hash: on_tab(MultiplanTab::mark_hash_copied),
                     },
                 },
+                |path, branch| RepositoryView::branch_color(path, branch, cx),
             )
         });
         let on_bar: RepositoryPullRequestsHandler = forward(cx.entity(), |this, action, cx| {

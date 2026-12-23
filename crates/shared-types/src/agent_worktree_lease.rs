@@ -8,7 +8,7 @@ pub enum AgentLeaseStatus {
     Draining,
 }
 
-/// A live, in-process agent worktree lease read for the desktop UI (NGG-243).
+/// A live, in-process agent worktree lease read for the desktop UI.
 /// `remaining_ms` counts down from this response, never an absolute instant,
 /// so the webview never has to reconcile its clock against the backend's.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

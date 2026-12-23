@@ -147,7 +147,7 @@ impl ValidatorSlot {
     }
 }
 
-// see NGG-336: pending until the caller commits it after a complete sweep.
+// Pending until the caller commits it after a complete sweep.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValidatorCapture {
     Stored(Box<ConditionalValidatorRecord>),
@@ -209,7 +209,7 @@ impl<T> ConditionalFetch<T> {
     }
 }
 
-// see NGG-336: commit `pending` only after the triggered sweep completes.
+// Commit `pending` only after the triggered sweep completes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InboxSignalPoll {
     pub signal: InboxSignal,

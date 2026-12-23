@@ -260,6 +260,15 @@ impl SqlStore {
         key: PullRequestSnapshotKey,
         admits: impl Fn(Option<&PullRequestSnapshotManifest>) -> bool + Send + 'static,
     ) -> Result<Vec<T>> {
+        let admitted = self.read_admitted_pull_request_snapshot_bodies(key, admits).await?;
+        Ok(admitted.into_iter().flatten().collect())
+    }
+
+    pub async fn read_admitted_pull_request_snapshot_bodies<T: SnapshotBody + Send + 'static>(
+        &self,
+        key: PullRequestSnapshotKey,
+        admits: impl Fn(Option<&PullRequestSnapshotManifest>) -> bool + Send + 'static,
+    ) -> Result<Option<Vec<T>>> {
         require_repository(&key.provider_repository_id)?;
         let durable = self.durable_handle();
         self.read(move || {
@@ -267,13 +276,37 @@ impl SqlStore {
             let prefix = manifest_key(&key);
             let manifest = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &prefix)?;
             if !admits(manifest.as_ref().map(|record| &record.value)) {
-                return Ok(Vec::new());
+                return Ok(None);
             }
             snapshot
                 .scan_prefix(&T::KEYSPACE, &prefix)?
                 .into_iter()
                 .map(|(_, record)| decode_body(&record.value))
-                .collect()
+                .collect::<Result<Vec<_>>>()
+                .map(Some)
+        })
+        .await
+    }
+
+    pub async fn read_admitted_pull_request_snapshot_body<T: SnapshotBody + Send + 'static>(
+        &self,
+        key: PullRequestSnapshotKey,
+        stable_id: String,
+        admits: impl Fn(Option<&PullRequestSnapshotManifest>) -> bool + Send + 'static,
+    ) -> Result<Option<Option<T>>> {
+        require_repository(&key.provider_repository_id)?;
+        let durable = self.durable_handle();
+        self.read(move || {
+            let snapshot = durable.snapshot()?;
+            let manifest = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &manifest_key(&key))?;
+            if !admits(manifest.as_ref().map(|record| &record.value)) {
+                return Ok(None);
+            }
+            snapshot
+                .get(&T::KEYSPACE, &body_key(&key, &stable_id))?
+                .map(|record| decode_body(&record.value))
+                .transpose()
+                .map(Some)
         })
         .await
     }

@@ -27,12 +27,9 @@ const ERR_IDENTITY_UNSUPPORTED_PLATFORM: &str =
 const ERR_IO_FAILURE_PREFIX: &str = "repository watcher io failure";
 const ERR_TERMINAL_EMIT_COMBINED_SUFFIX: &str = "; also failed to emit terminal watch event: ";
 const ERR_REF_CHANGES_LOCK_POISONED: &str = "repository watcher ref-change lock poisoned";
-// see NGG-242/NGG-268
 const LOCAL_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(100);
 const REMOTE_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(25);
-// see NGG-242/NGG-268
 const LOCAL_SETTLE_INTERVAL: Duration = Duration::from_millis(40);
-// see NGG-4222
 const LOCAL_MIN_EMIT_GAP: Duration = Duration::from_millis(250);
 const REMOTE_SETTLE_INTERVAL: Duration = Duration::from_millis(5);
 const REPOSITORY_AVAILABILITY_CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -52,7 +49,6 @@ impl WatchProfile {
     }
 }
 
-// see NGG-242
 #[derive(Clone, Copy)]
 pub(crate) struct CoalescePolicy {
     pub(crate) settle: Duration,
@@ -73,7 +69,6 @@ impl CoalescePolicy {
     };
 }
 
-// see NGG-242
 pub fn next_wait_or_flush(
     elapsed_since_first: Duration,
     settle: Duration,
@@ -84,7 +79,6 @@ pub fn next_wait_or_flush(
     }
     Some(settle.min(max_window - elapsed_since_first))
 }
-// see NGG-4222
 pub fn emit_gap_remaining(
     since_last_emit: Option<Duration>,
     min_gap: Duration,
@@ -135,7 +129,6 @@ struct Subscription {
     exited: Arc<AtomicBool>,
 }
 
-// see NGG-302
 struct RecoveryCoverage {
     parent: PathBuf,
     root: PathBuf,
@@ -281,10 +274,8 @@ fn build_recovery_coverage(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(io_error(error)),
     }
-    // see NGG-302
     let (expected_creation, recovery_ancestor_paths, recovery) = match recovery_ancestors {
         Some((recovery_parent, recovery_root)) => {
-            // see NGG-302
             content_roots.extend(recovery_watch_roots);
             content_roots.push(recovery_root.clone());
             let parent_identity = dir_state(&recovery_parent)?;
@@ -449,7 +440,6 @@ impl RepositoryWatchService {
         };
         let paths = git_engine::repository_watch_paths(repo_path)?;
         let watched_paths: HashSet<PathBuf> = paths.iter().cloned().collect();
-        // see NGG-302
         let remote = matches!(self.profile, WatchProfile::Remote);
         let recovery_ancestors = if remote {
             let recovery_root = git_engine::repository_recovery_ref_watch_root(repo_path)?;
@@ -887,7 +877,6 @@ pub fn topology_invalidated(
     if crate::status_cache::is_read_only_access(&event.kind) {
         return Ok(false);
     }
-    // see NGG-302
     if matches!(
         event.kind,
         EventKind::Any | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
@@ -909,7 +898,6 @@ pub fn topology_invalidated(
     if !event.paths.is_empty() && relevant.is_empty() {
         return Ok(false);
     }
-    // see NGG-302
     if matches!(event.kind, EventKind::Create(CreateKind::Folder))
         && !relevant.is_empty()
         && relevant.iter().all(|path| expected_creation.contains(path))
@@ -1026,7 +1014,6 @@ fn ignored_git_metadata(relative: &std::path::Path) -> bool {
         || metadata.starts_with("logs")
 }
 
-// see NGG-302
 struct RecoveryWorker {
     policy: CoalescePolicy,
     watcher: RecommendedWatcher,
@@ -1204,7 +1191,6 @@ fn run_events(
                     return Ok(());
                 }
                 register_new_directories(&mut worker, &emit, &mut event, &stop)?;
-                // see NGG-302
                 reconcile_or_terminal(&mut worker, &topology_changed, &emit, &mut event, &stop)?;
                 if stop.load(Ordering::Acquire) {
                     return Ok(());

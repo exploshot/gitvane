@@ -1,12 +1,12 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Div, Hsla, MouseButton, MouseDownEvent, SharedString, Stateful, Window, div,
-    px, rgb, transparent_black,
+    App, ClickEvent, Div, Hsla, MouseButton, MouseDownEvent, Role, SharedString, Stateful, Window,
+    div, px, rgb, transparent_black,
 };
 
 use crate::atoms::{
-    BadgeTone, IconName, TooltipExt, badge, health_dot, icon, icon_badge, press, pressable,
+    BadgeTone, IconName, TooltipExt, badge, health_dot, icon, icon_badge, named, press, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -109,25 +109,30 @@ pub fn workspace_tab(
     let show_label = props.width_px >= theme::TAB_LABEL_COLLAPSE_WIDTH_PX;
     let show_pills = props.width_px >= theme::TAB_PILLS_COLLAPSE_WIDTH_PX;
     let color = if props.current { palette.text } else { palette.text_secondary };
-    let member = pressable(
-        layout::flexible()
-            .flex()
-            .items_center()
-            .when(!show_label, |member| member.justify_center())
-            .gap(px(theme::SPACE_6_PX))
-            .h_full()
-            .px_2()
-            .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
-            .text_color(rgb(color))
-            .child(icon(props.icon, color))
-            .when(show_label, |member| {
-                member
-                    .min_w(px(theme::TAB_LABEL_MIN_WIDTH_PX))
-                    .child(div().min_w_0().truncate().child(props.label))
-            }),
-        id,
-        press(on_select),
+    let member = named(
+        pressable(
+            layout::flexible()
+                .flex()
+                .items_center()
+                .when(!show_label, |member| member.justify_center())
+                .gap(px(theme::SPACE_6_PX))
+                .h_full()
+                .px_2()
+                .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+                .text_color(rgb(color))
+                .child(icon(props.icon, color))
+                .when(show_label, |member| {
+                    member
+                        .min_w(px(theme::TAB_LABEL_MIN_WIDTH_PX))
+                        .child(div().min_w_0().truncate().child(props.label))
+                }),
+            id,
+            press(on_select),
+        ),
+        Role::Tab,
+        tab_hint.clone(),
     )
+    .aria_selected(props.current)
     .when(unavailable, |member| member.opacity(theme::DISABLED_OPACITY))
     .debug_selector(move || selector.clone())
     .hint(tab_hint);
@@ -165,23 +170,27 @@ pub fn workspace_tab(
             tab.children(agents).child(status_pills(repository.index, repository.status))
         })
         .child(
-            pressable(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(theme::CONTROL_H_SM_PX))
-                    .mr_1()
-                    .rounded(px(theme::RADIUS_MD_PX))
-                    .opacity(if props.current {
-                        theme::REVEAL_VISIBLE_OPACITY
-                    } else {
-                        theme::REVEAL_HIDDEN_OPACITY
-                    })
-                    .child(icon(IconName::X, color)),
-                close_id,
-                press(on_close),
+            named(
+                pressable(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(theme::CONTROL_H_SM_PX))
+                        .mr_1()
+                        .rounded(px(theme::RADIUS_MD_PX))
+                        .opacity(if props.current {
+                            theme::REVEAL_VISIBLE_OPACITY
+                        } else {
+                            theme::REVEAL_HIDDEN_OPACITY
+                        })
+                        .child(icon(IconName::X, color)),
+                    close_id,
+                    press(on_close),
+                ),
+                Role::Button,
+                close_label.clone(),
             )
             .group_hover(GROUP, |hover| hover.opacity(theme::REVEAL_VISIBLE_OPACITY))
             .hint(close_label)

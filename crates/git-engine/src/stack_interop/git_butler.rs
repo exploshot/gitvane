@@ -117,7 +117,6 @@ mod foreign_schema {
 
 use foreign_schema::{__diesel_schema_migrations, vb_stack_heads, vb_stacks, vb_state};
 
-// see NGG-1951
 const USER_VERSION_QUERY: &str = "PRAGMA user_version";
 const TARGET_MISSING_REASON: &str = "GitButler metadata records no single default target branch";
 const REMOTE_REF_INVALID_REASON: &str = "GitButler default target remote reference is invalid";

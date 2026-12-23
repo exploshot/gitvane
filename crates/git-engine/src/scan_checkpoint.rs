@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use shared_errors::Error;
 
-// see NGG-193: bounds discover() to the shared scan budget.
+// Bounds discover() to the shared scan budget.
 pub(crate) const SCAN_TIME_BUDGET: Duration = Duration::from_secs(10);
 
 struct ScanCheckpoint<'a> {

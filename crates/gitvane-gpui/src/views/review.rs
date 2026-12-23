@@ -62,9 +62,8 @@ use crate::model::{
     ReviewThread, ReviewThreadsStatus,
 };
 use crate::molecules::{
-    CardReview, DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen,
-    ThreadAction, ThreadIntent, TicketLinks, draft_editor, hovercard_host, keyed_hover,
-    preview_runtime_hovercard,
+    DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen, TicketLinks,
+    draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{
     BlameTools, CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction,
@@ -76,6 +75,7 @@ use crate::organisms::{
     pull_request_detail_loading, revert_hunk_action, review_preview_dock, review_submit_dialog,
     review_workspace, scrim_modal, stack_modal, step_hunk,
 };
+use crate::organisms::{CardReview, ThreadAction, ThreadIntent};
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
 use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture};

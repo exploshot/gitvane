@@ -617,7 +617,7 @@ impl PullRequestReviewer {
     }
 }
 
-// see NGG-339: a login is provider-supplied text that a saved filter compares
+// A login is provider-supplied text that a saved filter compares
 // against pull_request_reviewer.reviewer_login, so both sides share one guard.
 pub(crate) fn validate_login(login: &str) -> Result<()> {
     validate_text_field(login, MAX_TEXT_FIELD_BYTES)?;
@@ -627,7 +627,7 @@ pub(crate) fn validate_login(login: &str) -> Result<()> {
     Ok(())
 }
 
-// see NGG-362: ASCII-only folding matches SQLite lower() in migration 16.
+// ASCII-only folding matches SQLite lower() in migration 16.
 pub(crate) fn fold_login(login: &str) -> String {
     login.to_ascii_lowercase()
 }

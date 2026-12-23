@@ -289,7 +289,7 @@ impl GithubAdapter {
             && crate::transport::is_cloud_github_api(self.scope().instance().origin())
         {
             supported.push(Capability::ChangeRequestSync);
-            // see NGG-377: Stacks is a cloud preview; probe_native_stacks confirms it per repo.
+            // Stacks is a cloud preview; probe_native_stacks confirms it per repo.
             supported.push(Capability::NativeStacks);
         }
         supported.extend(GITHUB_REVIEW_COMMENT_CAPABILITIES);
@@ -335,7 +335,7 @@ impl GithubAdapter {
         verify_account_value(&value, self.scope())
     }
 
-    // see NGG-359: refusals are typed outcomes, transport failures are errors.
+    // Refusals are typed outcomes, transport failures are errors.
     pub async fn viewer_teams(&self) -> Result<ViewerTeamsOutcome> {
         let mut teams = Vec::new();
         let mut cursor = PageCursor::First;
@@ -1192,7 +1192,7 @@ impl GithubAdapter {
         map_write(outcome, parse_review)
     }
 
-    // see NGG-377: PATCH base; re-read the PR and compare rather than retry.
+    // PATCH base; re-read the PR and compare rather than retry.
     pub async fn retarget_base(
         &self,
         repository: &RepositoryIdentity,
@@ -1393,7 +1393,7 @@ impl GithubAdapter {
         })
     }
 
-    // see NGG-378: PATCH body; re-read the PR and compare rather than retry.
+    // PATCH body; re-read the PR and compare rather than retry.
     pub async fn update_description(
         &self,
         repository: &RepositoryIdentity,
@@ -1434,7 +1434,7 @@ impl GithubAdapter {
         .await
     }
 
-    // see NGG-377: capability probe (404/422 on GET /stacks means unavailable).
+    // Capability probe (404/422 on GET /stacks means unavailable).
     pub async fn list_stacks(
         &self,
         repository: &RepositoryIdentity,
@@ -1514,7 +1514,7 @@ impl GithubAdapter {
         }
     }
 
-    // see NGG-377: GitHub Stacks has no cross-fork support; reject up front.
+    // GitHub Stacks has no cross-fork support; reject up front.
     pub async fn create_stack(
         &self,
         repository: &RepositoryIdentity,
@@ -1762,7 +1762,7 @@ fn post_send<T>(result: Result<T>) -> Result<T> {
 
 const RETARGET_READBACK_MISMATCH: &str =
     "the provider confirmed the base retarget but the read-back base does not match";
-// see NGG-377 review: a force-push between the head check and the write
+// A force-push between the head check and the write
 // must never be silently confirmed as a successful retarget.
 const RETARGET_HEAD_MOVED: &str =
     "the head moved during retarget: the read-back head no longer matches expected_head";
@@ -1772,7 +1772,7 @@ const NATIVE_STACK_READBACK_MISMATCH: &str =
     "the provider confirmed the native stack write but the read-back does not match";
 const NATIVE_STACK_PAGE_LIMIT_EXCEEDED: &str =
     "the provider native stack list exceeded the observation page limit";
-// see NGG-377: shared by GitLab's PUT-based retarget (crate::github::settle_retarget).
+// Shared by GitLab's PUT-based retarget (crate::github::settle_retarget).
 pub(crate) async fn settle_retarget(
     outcome: WriteOutcome<serde_json::Value>,
     verified: impl std::future::Future<Output = Result<ChangeRequest>>,
@@ -2068,7 +2068,7 @@ fn parse_native_stack_membership(value: &Value) -> Result<NativeStackMembership>
     })
 }
 
-// see NGG-377: GitHub Stacks preview object; pull_requests[] is embedded.
+// GitHub Stacks preview object; pull_requests[] is embedded.
 pub fn parse_provider_stack(value: &Value) -> Result<ProviderStack> {
     let base = wire::object(value, "base")?;
     let items = wire::list(value, "pull_requests")?;

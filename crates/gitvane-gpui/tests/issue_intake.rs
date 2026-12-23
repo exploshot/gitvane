@@ -21,7 +21,7 @@ fn issue(
         connection_id: CONNECTION.to_owned(),
         issue_id: id.to_owned(),
         summary: summary.to_owned(),
-        project: TrackerProject { key: "NGG".to_owned(), name: "NGG".to_owned(), icon: None },
+        project: TrackerProject { key: "PROJ".to_owned(), name: "PROJ".to_owned(), icon: None },
         issue_type: None,
         state: Some(TrackerField { name: "Open".to_owned(), color: None }),
         state_category: category,
@@ -56,9 +56,9 @@ fn connection() -> TrackerConnection {
 fn listing(linked: bool) -> IssueListing {
     IssueListing {
         issues: vec![
-            issue("NGG-2", "Beta", TrackerStateCategory::Open, Some(40)),
-            issue("NGG-1", "Alpha", TrackerStateCategory::Open, Some(30)),
-            issue("NGG-3", "Gamma", TrackerStateCategory::InProgress, Some(20)),
+            issue("PROJ-2", "Beta", TrackerStateCategory::Open, Some(40)),
+            issue("PROJ-1", "Alpha", TrackerStateCategory::Open, Some(30)),
+            issue("PROJ-3", "Gamma", TrackerStateCategory::InProgress, Some(20)),
         ],
         connections: vec![connection()],
         linked,
@@ -100,17 +100,17 @@ fn only_the_latest_load_is_applied() {
 #[test]
 fn the_same_issue_key_on_two_connections_resolves_to_its_own_row() {
     let mut incoming = listing(true);
-    let mut twin = issue("NGG-1", "Alpha twin", TrackerStateCategory::Open, Some(30));
+    let mut twin = issue("PROJ-1", "Alpha twin", TrackerStateCategory::Open, Some(30));
     twin.connection_id = "jira".to_owned();
     incoming.issues.push(twin);
     let mut model = IssuesModel::default();
     let generation = model.begin_refresh();
     assert!(model.apply(generation, incoming, false));
-    let first = model.index_of(&hover_key(CONNECTION, "NGG-1"));
-    let second = model.index_of(&hover_key("jira", "NGG-1"));
+    let first = model.index_of(&hover_key(CONNECTION, "PROJ-1"));
+    let second = model.index_of(&hover_key("jira", "PROJ-1"));
     assert!(first.is_some() && second.is_some());
     assert_ne!(first, second);
-    assert!(model.index_of("NGG-1").is_none());
+    assert!(model.index_of("PROJ-1").is_none());
 }
 
 fn provider_batch(
@@ -211,8 +211,8 @@ fn jira_builder_escapes_selected_values_and_composes_them_with_project_and_sprin
     tickets[0].labels = vec![r#"a" OR project = "b"#.to_owned()];
     let views = [Snapshot { issues: tickets, ..Snapshot::default() }];
     let mut filters = Filters::default();
-    assert!(filters.set_project("NGG"));
-    assert!(!filters.set_project("NGG OR project=ALL"));
+    assert!(filters.set_project("PROJ"));
+    assert!(!filters.set_project("PROJ OR project=ALL"));
     let label =
         Facet::Label.choices(&views).into_iter().find(|item| item.label.starts_with('a')).unwrap();
     let sprint = Facet::Sprint
@@ -224,7 +224,7 @@ fn jira_builder_escapes_selected_values_and_composes_them_with_project_and_sprin
     filters.selected.insert(Facet::Label, label);
     assert_eq!(
         filters.query(),
-        r#"project = "NGG" AND labels = "a\" OR project = \"b" AND sprint in openSprints()"#
+        r#"project = "PROJ" AND labels = "a\" OR project = \"b" AND sprint in openSprints()"#
     );
 }
 
@@ -295,7 +295,7 @@ fn cached_mixed_list_survives_offline_and_accepts_repeated_live_cursor() {
     let (generation, _) = model.begin_provider().expect("forge");
     let (repo, page) = provider_batch(&[5], Some("next")).expect("page");
     model.seed_provider(generation, repo, page, ProviderKind::GitHub);
-    assert_eq!(rows(&model), ["NGG-2", "NGG-1", "#5"]);
+    assert_eq!(rows(&model), ["PROJ-2", "PROJ-1", "#5"]);
     assert!(model.cached_tracker && model.cached_provider);
     assert!(model.next_provider_page().is_none());
     assert!(model.apply_failed(tracker, false));
@@ -303,10 +303,10 @@ fn cached_mixed_list_survives_offline_and_accepts_repeated_live_cursor() {
     assert!(!model.cached_provider);
     assert_eq!(model.next_provider_page().expect("continuation").1.as_deref(), Some("next"));
     model.set_source(Some(IssueOrigin::Jira));
-    assert_eq!(rows(&model), ["NGG-2", "NGG-1"]);
+    assert_eq!(rows(&model), ["PROJ-2", "PROJ-1"]);
     assert!(!model.seed_tracker(tracker, listing(true)));
     model.set_source(None);
-    assert_eq!(rows(&model), ["NGG-2", "NGG-1", "#6"]);
+    assert_eq!(rows(&model), ["PROJ-2", "PROJ-1", "#6"]);
 }
 
 #[test]

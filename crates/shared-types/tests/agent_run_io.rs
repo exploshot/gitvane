@@ -27,7 +27,7 @@ fn request() -> AgentRunRequest {
         AgentRunId::try_from(RUN_ID.to_owned()).unwrap(),
         "/repo".to_owned(),
         RunKind::Reviewer,
-        "NGG-1471".to_owned(),
+        "PROJ-1471".to_owned(),
         IsolationClass::MicroVm,
         input(),
     )

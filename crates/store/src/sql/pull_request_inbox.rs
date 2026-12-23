@@ -1,4 +1,3 @@
-// see NGG-329
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use shared_errors::{Error, Result};

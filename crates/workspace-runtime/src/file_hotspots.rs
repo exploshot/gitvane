@@ -125,6 +125,7 @@ pub fn from_indexed_commits(
                 DiffFileStats::Ready { path, additions, deletions, .. } => {
                     (path, u64::from(additions), u64::from(deletions))
                 }
+                DiffFileStats::Lfs { path, .. } => (path, 0, 0),
                 DiffFileStats::Unavailable { .. } => {
                     return Ok(FileHotspots::Unavailable {
                         reason: "file statistics are unavailable".to_owned(),

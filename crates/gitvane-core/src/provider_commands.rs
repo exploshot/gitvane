@@ -520,7 +520,7 @@ fn require_cached_identity(
     }
 }
 
-// see NGG-1642, NGG-4270: a path miss is a rename only when the provider
+// A path miss is a rename only when the provider
 // confirms it and the stored id still names a repository at another path.
 pub async fn resolve_repository_by_path_or_remote_id<F, Fut>(
     kind: identity::ProviderKind,

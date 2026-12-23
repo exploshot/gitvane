@@ -2,8 +2,11 @@ import Foundation
 
 enum Refusal {
     static let actionLimit = "companion_action_limit"
+    static let actionReplayed = "companion_action_replayed"
+    static let outcomeUnknown = "companion_outcome_unknown"
     static let capabilityMissing = "companion_capability_missing"
     static let malformedRequest = "companion_malformed_request"
+    static let stateChanged = "companion_state_changed"
 
     static let texts: [String: LocalizedStringResource] = [
         "companion_not_paired": .refusedNotPaired,
@@ -14,15 +17,29 @@ enum Refusal {
         "companion_repository_unknown": .refusedRepositoryUnknown,
         "companion_review_unknown": .refusedReviewUnknown,
         "companion_approval_settled": .refusedApprovalSettled,
-        "companion_state_changed": .refusedStateChanged,
-        "companion_action_replayed": .refusedActionReplayed,
+        stateChanged: .refusedStateChanged,
+        "companion_files_loading": .filesLoading,
+        actionReplayed: .refusedActionReplayed,
         actionLimit: .refusedActionLimit,
         "companion_run_not_listening": .refusedRunNotListening,
         "companion_review_action_unavailable": .refusedReviewActionUnavailable,
         "companion_review_started": .refusedReviewStarted,
         "companion_review_unconfirmed": .refusedReviewUnconfirmed,
+        "companion_comment_not_yours": .refusedCommentNotYours,
+        "companion_commits_missing": .refusedCommitsMissing,
+        "companion_draft_locked": .refusedDraftLocked,
+        "companion_draft_outdated": .refusedDraftOutdated,
+        "companion_draft_unshown": .refusedDraftUnshown,
+        outcomeUnknown: .refusedOutcomeUnknown,
         "companion_no_address": .refusedNoAddress,
         "companion_code_unavailable": .refusedCodeUnavailable,
+        "companion_not_connected": .failureNotConnected,
+        "companion_action_unconfirmed": .failureUnanswered,
+        "companion_link_invalid": .pairingNotACode,
+        "companion_link_unsupported": .pairingOtherVersion,
+        "companion_busy": .linkBusy,
+        "companion_host_unavailable": .refusedHostUnavailable,
+        "companion_host_refused": .refusedHostRefused,
         "agent_tooling_call_not_waiting": .refusedCallNotWaiting,
     ]
 

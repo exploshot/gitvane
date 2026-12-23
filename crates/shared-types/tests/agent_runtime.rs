@@ -80,7 +80,7 @@ fn run_request_validates_before_and_during_deserialization() {
         run_id(),
         "/repo".to_owned(),
         RunKind::LocalTask,
-        "NGG-1426".to_owned(),
+        "PROJ-1426".to_owned(),
         IsolationClass::MicroVm,
         AgentRunInput::new(BoundedText::new("Review the changes".to_owned()).unwrap(), vec![])
             .unwrap(),

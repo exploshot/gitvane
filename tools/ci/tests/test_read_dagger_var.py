@@ -13,7 +13,39 @@ reader = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(reader)
 
 
+ROOT = Path(__file__).resolve().parents[3]
+LOADERS = 'use() { :; }; dotenv_if_exists() { [ ! -f "$1" ] || echo "$1"; }; ' \
+          'source_env_if_exists() { dotenv_if_exists "$1"; }; source "$0"'
+
+
+def repository(root, *tracked):
+    subprocess.run(['git', 'init', '--quiet'], cwd=root, check=True, capture_output=True)
+    for name in ('.env.dagger', '.env.dagger.local', '.envrc.local'):
+        (root / name).write_text('DOCKER_HOST=ssh://foreign\n')
+    if tracked:
+        subprocess.run(['git', 'add', '--force', *tracked], cwd=root, check=True, capture_output=True)
+
+
 class ReadDaggerVarTests(unittest.TestCase):
+    def test_a_tracked_settings_file_is_refused(self):
+        for tracked, expected in ((None, 'ssh://foreign'), ('.env.dagger', reader.INVALID),
+                                  ('.env.dagger.local', reader.INVALID)):
+            with self.subTest(tracked=tracked), tempfile.TemporaryDirectory() as directory:
+                repository(Path(directory), *filter(None, [tracked]))
+                answer = subprocess.run([sys.executable, str(SCRIPT), 'DOCKER_HOST', '.env.dagger',
+                                         '.env.dagger.local'], cwd=directory, capture_output=True, text=True,
+                                        check=True)
+                self.assertEqual(answer.stdout.strip(), expected)
+
+    def test_direnv_loads_only_untracked_files(self):
+        for tracked, expected in (((), ['.env.dagger', '.env.dagger.local', '.envrc.local']),
+                                  (('.env.dagger', '.envrc.local'), ['.env.dagger.local'])):
+            with self.subTest(tracked=tracked), tempfile.TemporaryDirectory() as directory:
+                repository(Path(directory), *tracked)
+                loaded = subprocess.run(['bash', '-euc', LOADERS, str(ROOT / '.envrc')], cwd=directory,
+                                        capture_output=True, text=True, check=True)
+                self.assertEqual(loaded.stdout.split(), expected)
+
     def test_hanging_git_lookup_fails_closed(self):
         with mock.patch.object(reader.subprocess, 'run',
                                side_effect=subprocess.TimeoutExpired(['git'], reader.GIT_SECONDS)) as run:

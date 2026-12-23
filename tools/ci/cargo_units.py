@@ -1,6 +1,6 @@
 """Per-unit completion markers that let a Cargo run continue where an aborted one stopped.
 
-NGG-4143. cargo_snapshot cleans every package that was dirty when a run was aborted. A package
+cargo_snapshot cleans every package that was dirty when a run was aborted. A package
 whose units all finished before the abort does not need that clean. A marker is written for a
 unit only after cargo reported it finished in its JSON message stream. It is keyed on the unit,
 its package digest, the keys of all its dependencies, the scope, the command, the toolchain,

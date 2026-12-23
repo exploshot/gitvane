@@ -2338,7 +2338,6 @@ fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {
     Ok(daemon_runtime::private_runtime_directory(path).map_err(RuntimeFault::into_error)?)
 }
 
-// see NGG-2188
 const HOST_CONNECT_ATTEMPTS: u32 = 4;
 const HOST_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
 

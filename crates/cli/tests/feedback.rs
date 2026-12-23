@@ -126,12 +126,12 @@ fn submit(receipt: Option<Value>) -> (Value, Vec<Received>) {
 #[test]
 fn feedback_is_sent_once_and_a_lost_receipt_is_delivery_uncertain() {
     let cases =
-        [(Some(json!({"idReadable": "NGG-1"})), true), (Some(json!({})), false), (None, false)];
+        [(Some(json!({"idReadable": "PROJ-1"})), true), (Some(json!({})), false), (None, false)];
     for (receipt, delivered) in cases {
         let (reply, received) = submit(receipt);
         if delivered {
             assert_eq!(reply["status"], "success", "{reply}");
-            assert_eq!(reply["result"]["issueId"], "NGG-1", "{reply}");
+            assert_eq!(reply["result"]["issueId"], "PROJ-1", "{reply}");
         } else {
             assert_failure(&reply, "feedback_delivery_uncertain", "transport");
         }

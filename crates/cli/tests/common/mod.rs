@@ -291,7 +291,6 @@ where
     let diff = arguments
         .first()
         .is_some_and(|argument| matches!(argument.to_str(), Some("diff" | "show" | "stash")));
-    // see NGG-1925
     assert_json_stderr(&output.stderr, diff);
     (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
 }

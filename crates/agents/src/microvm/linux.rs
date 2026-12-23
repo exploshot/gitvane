@@ -440,7 +440,6 @@ fn check_host_child(
 ) -> Result<()> {
     let denied = || refused(MicroVmStage::Preflight, reason);
     let unused = std::ptr::null_mut::<libc::c_void>();
-    // see NGG-2650
     let pid = libc::pid_t::try_from(unsafe {
         libc::syscall(
             libc::SYS_clone,

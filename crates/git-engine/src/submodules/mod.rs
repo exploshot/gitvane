@@ -236,7 +236,7 @@ where
     Ok(SubmoduleInspection { entry, checkout })
 }
 
-// see NGG-193: local metadata only; child clone/checkout is a later slice.
+// Local metadata only; child clone/checkout is a later slice.
 pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let repository = open_repository(repo_path)?;
     let workdir = canonical_workdir(&repository)?;
@@ -274,7 +274,7 @@ fn configured_entry<'a>(discovery: &'a Discovery<'_>, path: &str) -> Result<&'a 
         .ok_or_else(|| Error::Validation { reason: NOT_CONFIGURED_REASON.to_string() })
 }
 
-// see NGG-193: refuse a side effect libgit2 would drive from a rejected url.
+// Refuse a side effect libgit2 would drive from a rejected url.
 fn require_usable_url(
     operation: &'static str,
     path: &str,
@@ -302,7 +302,7 @@ fn configured_name(
     Ok(configured.name.clone())
 }
 
-// see NGG-193: local .git/config sync only; remote fetch stays out of scope.
+// local .git/config sync only; remote fetch stays out of scope.
 pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
     let repository = open_repository(repo_path)?;
     let workdir = canonical_workdir(&repository)?;
@@ -313,7 +313,7 @@ pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
     let mut submodule = repository
         .find_submodule(&name)
         .map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))?;
-    // see NGG-193: git2's sync() only overwrites an existing config entry.
+    // git2's sync() only overwrites an existing config entry.
     submodule.init(false).map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))?;
     submodule.sync().map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))
 }
@@ -852,7 +852,7 @@ fn missing_gitmodules_section(path: &str) -> Error {
     }
 }
 
-// see NGG-193: read-only header-match check, run before any deletion so a
+// read-only header-match check, run before any deletion so a
 // refusal leaves the child worktree and index untouched (B4).
 fn require_gitmodules_section_present(
     workdir: &Path,
@@ -908,7 +908,7 @@ fn gitmodules_section_exists(contents: &[u8], name: &str) -> bool {
     false
 }
 
-// see NGG-193: a name may itself contain '.' or '/'; peel the trailing
+// A name may itself contain '.' or '/'; peel the trailing
 // key component instead of assuming the section has exactly two parts.
 fn submodule_config_section_matches(entry_name: &str, name: &str) -> bool {
     let Some(remainder) = entry_name.strip_prefix(SUBMODULE_CONFIG_PREFIX) else {
@@ -978,7 +978,7 @@ fn header_tail_is_comment_or_empty(rest: &[u8]) -> bool {
     rest.is_empty() || matches!(rest.first(), Some(b';') | Some(b'#'))
 }
 
-// see NGG-193: matches `[submodule "name"]` and dotted `[submodule.name]`
+// Matches `[submodule "name"]` and dotted `[submodule.name]`
 // forms, arbitrary inner whitespace, and a trailing comment.
 fn gitmodules_header_matches(trimmed: &[u8], name: &str) -> bool {
     let Some(rest) = trimmed.strip_prefix(b"[") else {
@@ -1031,7 +1031,7 @@ fn trim_ascii_whitespace(input: &[u8]) -> &[u8] {
     &input[start..end]
 }
 
-// see NGG-193: splits on '\n', keeping a preceding '\r' inside the
+// Splits on '\n', keeping a preceding '\r' inside the
 // terminator so CRLF and a missing final newline both round-trip exactly.
 fn split_gitmodules_line(input: &[u8]) -> (&[u8], &[u8], &[u8]) {
     match input.iter().position(|byte| *byte == b'\n') {
@@ -1044,7 +1044,7 @@ fn split_gitmodules_line(input: &[u8]) -> (&[u8], &[u8], &[u8]) {
     }
 }
 
-// see NGG-193: remove only header and key=value body lines; preserve
+// Remove only header and key=value body lines; preserve
 // blank lines, comments, line endings and missing final newline.
 // libgit2's Config writer normalises these bytes.
 fn prepare_gitmodules_rewrite(
@@ -1096,7 +1096,7 @@ fn write_gitmodules_rewrite(path: &Path, rewritten: &[u8]) -> Result<(), Error> 
     })
 }
 
-// see NGG-193: manual deinit sequence; vendored git2 has no deinit binding.
+// Manual deinit sequence; vendored git2 has no deinit binding.
 pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let repository = open_repository(repo_path)?;
     let workdir = canonical_workdir(&repository)?;
@@ -1204,7 +1204,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     Ok(())
 }
 
-// see NGG-193: init_submodule writes submodule.<name>.* into .git/config.
+// init_submodule writes submodule.<name>.* into .git/config.
 fn remove_submodule_config_entries(repository: &Repository, name: &str) -> Result<(), Error> {
     let mut config = repository
         .config()
@@ -1849,7 +1849,7 @@ fn index_pin_matches(pin: &SubmoduleIndexPin, checked_out: Option<&str>) -> Opti
     }
 }
 
-// see NGG-193: git allows `/` in a name (nested `.git/modules/` dirs);
+// Git allows `/` in a name (nested `.git/modules/` dirs);
 // mirrors check_submodule_name in git's submodule-config.c.
 fn submodule_name_is_safe(name: &str) -> bool {
     if name.is_empty() || name.starts_with(PATH_SEPARATOR) {

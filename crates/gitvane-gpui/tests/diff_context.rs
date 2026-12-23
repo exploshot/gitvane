@@ -54,6 +54,7 @@ fn changed_file() -> DiffFile {
             new_lines: HUNK_LINES,
             lines,
         }],
+        content_unchanged: false,
     }
 }
 

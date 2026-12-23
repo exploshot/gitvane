@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, ElementId, SharedString, Window, div, px, relative, rgb};
+use gpui::{App, Div, ElementId, ObjectFit, SharedString, Window, div, px, relative, rgb};
 
 use crate::atoms::{
     SliderRange, meta_text, muted_text, skeleton_block, slider_state, slider_value, value_slider,
@@ -10,7 +10,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::IMAGE_SWIPE_SELECTOR;
 use crate::model::{DiffLayout, ImageNotice, ImagePreview, ReadyImage, image_change_line};
-use crate::molecules::{FullSizeView, Picture};
+use crate::molecules::Picture;
+use crate::organisms::FullSizeView;
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -20,13 +21,7 @@ pub struct ImageCompare {
     after: Option<ImagePreview>,
     layout: DiffLayout,
     key: SharedString,
-    place: Place,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Place {
-    DiffSlice(usize),
-    FullSize,
+    slice: usize,
 }
 
 const EXPAND_SLICE: usize = 0;
@@ -38,22 +33,59 @@ pub fn image_compare(
     key: impl Into<SharedString>,
     slice: usize,
 ) -> ImageCompare {
-    ImageCompare {
-        before: before.cloned(),
-        after: after.cloned(),
-        layout,
-        key: key.into(),
-        place: Place::DiffSlice(slice),
-    }
+    ImageCompare { before: before.cloned(), after: after.cloned(), layout, key: key.into(), slice }
 }
 
 pub fn image_sheet(preview: &ImagePreview) -> Div {
-    v_flex()
+    let inline = v_flex()
         .flex_1()
         .min_h_0()
         .p(px(theme::SPACE_8_PX))
         .child(face(Some(preview)))
-        .children(info_line(Some(preview)))
+        .children(info_line(Some(preview)));
+    let ImagePreview::Ready(image) = preview else { return inline };
+    let images = vec![Some(image.clone())];
+    let size = image_extent(&images);
+    v_flex().flex_1().min_h_0().child(FullSizeView {
+        id: ElementId::NamedInteger("image-sheet".into(), image.image.id()),
+        inline: inline.into_any_element(),
+        size,
+        title: copy::FULL_SIZE_IMAGE.into(),
+        source: None,
+        content: Rc::new(move |scale| image_canvas(&images, scale).into_any_element()),
+        opens_on_click: true,
+        open_on_mount: false,
+        inset_px: theme::DIAGRAM_EXPAND_ICON_INSET_PX,
+        on_close: None,
+    })
+}
+
+fn image_extent(images: &[Option<ReadyImage>]) -> (f32, f32) {
+    let extent = images.iter().flatten().fold((0.0_f32, 0.0_f32), |(width, height), image| {
+        (width.max(image.dimensions.width as f32), height.max(image.dimensions.height as f32))
+    });
+    (extent.0 * images.len() as f32, extent.1)
+}
+
+fn image_canvas(images: &[Option<ReadyImage>], scale: f32) -> Div {
+    let extent = image_extent(images);
+    gpui_base::h_flex().items_start().children(images.iter().map(|image| {
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_none()
+            .w(px(extent.0 / images.len() as f32 * scale))
+            .h(px(extent.1 * scale))
+            .children(image.as_ref().map(|image| {
+                div()
+                    .relative()
+                    .flex_none()
+                    .w(px(image.dimensions.width as f32 * scale))
+                    .h(px(image.dimensions.height as f32 * scale))
+                    .child(Picture { fit: ObjectFit::Contain, ..picture(image) })
+            }))
+    }))
 }
 
 fn info_line(preview: Option<&ImagePreview>) -> Option<Div> {
@@ -80,7 +112,11 @@ fn face(preview: Option<&ImagePreview>) -> Div {
 }
 
 fn picture(ready: &ReadyImage) -> Picture {
-    Picture { image: ready.image.clone(), raster_bytes: ready.raster_bytes() }
+    Picture {
+        image: ready.image.clone(),
+        raster_bytes: ready.raster_bytes(),
+        fit: ObjectFit::ScaleDown,
+    }
 }
 
 fn side(label: &'static str, preview: Option<&ImagePreview>) -> Div {
@@ -169,12 +205,7 @@ impl RenderOnce for ImageCompare {
         };
         let block = layout::column(layout::COMPACT)
             .w_full()
-            .map(|block| match self.place {
-                Place::DiffSlice(_) => {
-                    block.h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::ROW_H_DENSE_PX))
-                }
-                Place::FullSize => block.h_full(),
-            })
+            .h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::ROW_H_DENSE_PX))
             .overflow_hidden()
             .p(px(theme::SPACE_8_PX))
             .bg(rgb(theme::palette().surface))
@@ -183,17 +214,30 @@ impl RenderOnce for ImageCompare {
         let shown = [&self.before, &self.after]
             .into_iter()
             .any(|side| matches!(side, Some(ImagePreview::Ready(_))));
-        if !shown || self.place != Place::DiffSlice(EXPAND_SLICE) {
+        if !shown || self.slice != EXPAND_SLICE {
             return block.into_any_element();
         }
         let key: SharedString = format!("{}-full", self.key).into();
-        let full = Self { key: key.clone(), place: Place::FullSize, ..self };
+        let images: Vec<Option<ReadyImage>> = [self.before, self.after]
+            .into_iter()
+            .flatten()
+            .map(|preview| match preview {
+                ImagePreview::Ready(image) => Some(image),
+                ImagePreview::Notice(_) => None,
+            })
+            .collect();
+        let size = image_extent(&images);
         FullSizeView {
             id: ElementId::Name(key),
             inline: block.into_any_element(),
-            content: Rc::new(move || full.clone().into_any_element()),
+            content: Rc::new(move |scale| image_canvas(&images, scale).into_any_element()),
+            size,
+            title: copy::FULL_SIZE_IMAGE.into(),
+            source: None,
             opens_on_click: false,
+            open_on_mount: false,
             inset_px: 0.0,
+            on_close: None,
         }
         .into_any_element()
     }

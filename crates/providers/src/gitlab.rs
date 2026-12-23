@@ -81,7 +81,6 @@ const GITLAB_LINE_TYPE_NEW: &str = "new";
 const GITLAB_OLD_LINE_KEY: &str = "old_line";
 const GITLAB_NEW_LINE_KEY: &str = "new_line";
 
-// see NGG-321, NGG-613
 const GITLAB_ORDER_BY_KEY: &str = "order_by";
 const GITLAB_ORDER_BY_CREATED_AT: &str = "created_at";
 const GITLAB_SORT_KEY: &str = "sort";
@@ -100,7 +99,6 @@ const TOKEN_SELF_PATH: [&str; 2] = ["personal_access_tokens", "self"];
 const TOKEN_SCOPES_FIELD: &str = "scopes";
 const TOKEN_INTROSPECTION_ABSENT_STATUS: u16 = PROVIDER_NOT_FOUND_STATUS;
 
-// see NGG-1643
 const MAX_GITLAB_REVIEW_NOTE_PAGES: usize = 100;
 const GITLAB_DIFF_REFS_PENDING: &str = "GitLab has not refreshed the merge request diff for the pushed head yet; retry the submission shortly";
 const GITLAB_DRAFT_NOTES_PENDING: &str = "the merge request has unpublished GitLab draft notes from this account; delete them on GitLab without publishing them, then submit again";
@@ -445,7 +443,7 @@ impl GitlabAdapter {
     pub fn capabilities(&self) -> CapabilitySet {
         gitlab_capabilities()
     }
-    // see NGG-359: GitLab reviewers carry no team-request shape.
+    // GitLab reviewers carry no team-request shape.
     pub async fn viewer_teams(&self) -> Result<shared_types::ViewerTeamsOutcome> {
         Ok(shared_types::ViewerTeamsOutcome::Unavailable(
             shared_types::PrTeamMembershipUnavailableReason::UnsupportedProvider,
@@ -838,7 +836,7 @@ impl GitlabAdapter {
         })
     }
 
-    // see NGG-1643: the source branch tip is authoritative; sha and diff_refs
+    // The source branch tip is authoritative; sha and diff_refs
     // refresh asynchronously after a push and only gate the diff positions.
     // A fork source may be unreadable, so a fork reads the MR's own sha.
     pub async fn verified_review_head(
@@ -985,7 +983,6 @@ impl GitlabAdapter {
         Ok(())
     }
 
-    // see NGG-1643
     pub async fn publish_review_notes(
         &self,
         app_data_dir: &Path,
@@ -1382,7 +1379,7 @@ impl GitlabAdapter {
             |value| parse_approval_confirmation(value, self.scope().account()),
         )
     }
-    // see NGG-377: PUT target_branch; re-read the MR and compare, no retry.
+    // PUT target_branch; re-read the MR and compare, no retry.
     pub async fn retarget_target_branch(
         &self,
         repository: &RepositoryIdentity,
@@ -1449,7 +1446,7 @@ impl GitlabAdapter {
         ).await?;
         map_write(outcome, |value| parse_change_request(value, self.scope().instance(), repository))
     }
-    // see NGG-378: PUT description; re-read the MR and compare, no retry.
+    // PUT description; re-read the MR and compare, no retry.
     pub async fn update_description(
         &self,
         repository: &RepositoryIdentity,
@@ -1481,7 +1478,6 @@ impl GitlabAdapter {
         .await
     }
 
-    // see NGG-2915
     pub async fn pull_request_action(
         &self,
         repository: &RepositoryIdentity,

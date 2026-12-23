@@ -1,9 +1,10 @@
+use gpui::prelude::*;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext, AsyncApp, Context, Div, Entity, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, SharedString, WeakEntity,
+    App, AppContext, AsyncApp, Context, Div, Entity, InteractiveElement, KeyDownEvent,
+    SharedString, WeakEntity,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -12,7 +13,7 @@ use shared_types::{
 };
 
 use super::{RepositoryState, RepositoryView};
-use crate::atoms::{ActionHandler, TextInput, text_input};
+use crate::atoms::{ActionHandler, ScrollRegion, TextInput, text_input};
 use crate::copy;
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_UP};
 use crate::jobs::{JobAction, JobOutcome, is_endpoint_unsupported, track};
@@ -782,20 +783,40 @@ impl RepositoryView {
         head: String,
         cx: &mut Context<Self>,
     ) {
-        let loading = self.runtime.rebase_plan(self.path.clone(), upstream, head);
+        let planning = self.runtime.rebase_plan(self.path.clone(), upstream.clone(), head.clone());
+        let previewing = self.runtime.preview_destructive(
+            self.path.clone(),
+            shared_types::DestructiveOperation::RewriteRange {
+                upstream_oid: Some(upstream),
+                head_oid: head,
+            },
+        );
+        let loading = async move {
+            let plan = planning.await?;
+            Ok((plan, previewing.await))
+        };
         let epoch = self.operations.build_epoch;
         self.spawn_tracked(copy::JOB_BUILDING_REBASE, loading, cx, move |view, outcome, cx| {
             if view.operations.build_epoch != epoch {
                 return;
             }
             match outcome {
-                Ok(plan) => match RebaseDraft::new(plan) {
-                    Ok(draft) if view.operations.rebase.is_some() => {
-                        view.operations.replacement = Some(draft)
+                Ok((plan, preview)) => {
+                    let consequence = view.read_destructive_consequence(preview, true, cx);
+                    match RebaseDraft::new(plan).map(|mut draft| {
+                        draft.consequence = consequence;
+                        draft
+                    }) {
+                        Ok(draft) if view.operations.rebase.is_some() => {
+                            view.operations.replacement = Some(draft)
+                        }
+                        Ok(draft) => {
+                            view.operations.rebase = Some(draft);
+                            view.rebase_modal.open();
+                        }
+                        Err(refusal) => view.refuse_operation(refusal, cx),
                     }
-                    Ok(draft) => view.operations.rebase = Some(draft),
-                    Err(refusal) => view.refuse_operation(refusal, cx),
-                },
+                }
                 Err(Error::RebaseRangeEmpty) => view.announce(copy::REBASE_NOTHING_TO_REBASE, cx),
                 Err(error) => view.report_operation_error(copy::REBASE_BUILD_FAILED, &error, cx),
             }
@@ -961,24 +982,43 @@ impl RepositoryView {
             ));
         }
         if let Some(draft) = &self.operations.rebase {
-            let panel =
-                rebase_panel(
-                    draft,
-                    self.operations.replacement.is_some(),
-                    &handler,
-                    &self.rebase_typed_handler(cx),
-                )
-                .track_focus(&self.rebase_focus)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                        window.focus(&this.rebase_focus, cx)
-                    }),
-                )
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    this.type_rebase_message(event, cx)
-                }));
-            panels.push(panel);
+            let dirty = draft.dirty();
+            let body = rebase_panel(
+                draft,
+                self.operations.replacement.is_some(),
+                &handler,
+                &self.rebase_typed_handler(cx),
+            )
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .scroll_y(crate::element_ids::REBASE_PANEL_SELECTOR);
+            let escape = handler.clone();
+            let modal = crate::organisms::modal_shell(
+                &crate::organisms::ModalShell {
+                    selector: crate::element_ids::REBASE_MODAL_SELECTOR,
+                    width_px: theme::FORM_DIALOG_WIDTH_PX,
+                    height_px: theme::REBASE_MODAL_HEIGHT_PX,
+                    focus: &self.rebase_modal.focus,
+                },
+                crate::organisms::ModalSections {
+                    header: gpui::div(),
+                    toolbar: gpui::div(),
+                    body: gpui::div().flex().flex_col().flex_1().min_h_0().child(body),
+                    footer: crate::organisms::modal_footer()
+                        .h(gpui::px(theme::REBASE_FOOTER_HEIGHT_PX))
+                        .flex_shrink_0()
+                        .children(dirty.then_some(copy::REBASE_EDITED_ESCAPE_HINT)),
+                },
+                move |_: &KeyDownEvent, _, cx| {
+                    if !dirty {
+                        escape(OperationAction::CancelRebase, cx)
+                    }
+                },
+            );
+            panels.push(gpui::div().child(modal).on_key_down(cx.listener(
+                |this, event: &KeyDownEvent, _, cx| this.type_rebase_message(event, cx),
+            )));
         }
         if let Some(offer) = &self.operations.undo {
             panels.push(integration_undo(offer, &handler));

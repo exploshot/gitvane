@@ -1,5 +1,3 @@
-// see NGG-593
-
 use store::engine::Engine;
 use store::{
     StackGroup, StackOperationStateRecord, StackRecord, StackRestackCompletion,

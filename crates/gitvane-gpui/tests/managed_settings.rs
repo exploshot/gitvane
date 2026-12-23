@@ -343,6 +343,7 @@ fn engine_rows_disable_push_on_a_detached_head() {
         sanitized_url: "https://example.test/repo.git".to_owned(),
     }];
     let detached = RepositoryData {
+        trunk: Listing::Listed("main".to_owned()),
         branches: Vec::new(),
         tags: Listing::Listed(Vec::new()),
         remotes,

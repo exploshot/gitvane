@@ -1,4 +1,4 @@
-# QA bridge (NGG-3646)
+# QA bridge
 
 Development-only. Build with `--features qa-bridge` in a debug profile; release builds fail to compile and the release lanes enable only `runtime-shaders`.
 

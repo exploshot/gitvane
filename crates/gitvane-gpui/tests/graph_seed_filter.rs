@@ -38,7 +38,7 @@ fn filter(hidden: &[&str], solo: Option<&str>) -> Option<GraphSeedFilter> {
 fn toggling_hides_and_solos_refs_and_reconciling_drops_vanished_ones() {
     let existing = branches();
     let mut model = GraphModel::default();
-    model.set_refs(&existing, &HashSet::new());
+    model.set_refs(&existing, &HashSet::new(), None);
     assert_eq!(model.seed_filter(), None);
 
     model.toggle_hidden(REFS[2]);
@@ -62,9 +62,9 @@ fn toggling_hides_and_solos_refs_and_reconciling_drops_vanished_ones() {
 
     assert!(!model.set_seed_filter(filter(&[REFS[3], REFS[1], REFS[1], REFS[2]], None)));
     assert!(model.set_seed_filter(filter(&[GONE_REF, REFS[2]], Some(GONE_REF))));
-    assert!(model.set_refs(&existing, &HashSet::new()).filter_dropped);
+    assert!(model.set_refs(&existing, &HashSet::new(), None).filter_dropped);
     assert_eq!(model.seed_filter(), filter(&[REFS[2]], None));
-    assert!(!model.set_refs(&existing, &HashSet::new()).filter_dropped);
+    assert!(!model.set_refs(&existing, &HashSet::new(), None).filter_dropped);
 
     model.toggle_hidden(REFS[2]);
     assert_eq!(model.seed_filter(), None);

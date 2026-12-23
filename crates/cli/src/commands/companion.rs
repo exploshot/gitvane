@@ -63,6 +63,7 @@ pub enum Capability {
     Reviews,
     ToolOutput,
     ToolCalls,
+    ReviewComments,
 }
 
 impl From<Capability> for CompanionCapability {
@@ -74,6 +75,7 @@ impl From<Capability> for CompanionCapability {
             Capability::Reviews => Self::SubmitReviews,
             Capability::ToolOutput => Self::ReadToolOutput,
             Capability::ToolCalls => Self::DecideToolCalls,
+            Capability::ReviewComments => Self::WriteReviews,
         }
     }
 }
@@ -175,6 +177,7 @@ fn capability_name(capability: CompanionCapability) -> &'static str {
         CompanionCapability::SubmitReviews => "reviews",
         CompanionCapability::ReadToolOutput => "tool-output",
         CompanionCapability::DecideToolCalls => "tool-calls",
+        CompanionCapability::WriteReviews => "review-comments",
     }
 }
 

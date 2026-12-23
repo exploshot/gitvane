@@ -172,7 +172,7 @@ pub(crate) use flow_side_panel::flow_decision_button;
 pub use flow_side_panel::flow_side_panel;
 pub use flow_workspace::flow_workspace;
 pub use forge_repositories::{ForgeHandler, ForgeRowMode, forge_repositories};
-pub use gitvane_account::gitvane_account_row;
+pub use gitvane_account::{GitVaneSignInModal, gitvane_account_row, gitvane_sign_in_modal};
 pub use graph_insights::{BinPick, GraphInsightsProps, InsightsClear, graph_insights};
 pub use history_purge::{PurgeHandler, history_purge_panel};
 pub use icon_rail::icon_rail;
@@ -286,3 +286,24 @@ pub use working_tree::{
     WorkingTree, working_tree,
 };
 pub use worktrees_modal::{WorktreesHandler, WorktreesModal, worktrees_modal};
+
+mod comment_body;
+mod constellation_card;
+mod conversation_comment_row;
+mod diagram_block;
+mod full_size_view;
+mod image_compare;
+mod inline_thread;
+mod thread_comment;
+mod uasset_compare;
+pub use comment_body::{comment_body, plain_comment_body};
+pub use constellation_card::{
+    CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, constellation_card,
+};
+pub use conversation_comment_row::conversation_comment_row;
+pub use diagram_block::diagram_block;
+pub use full_size_view::FullSizeView;
+pub use image_compare::{image_compare, image_sheet};
+pub use inline_thread::{ThreadAction, ThreadIntent, inline_thread};
+pub use thread_comment::{ThreadFace, thread_header};
+pub use uasset_compare::uasset_compare;

@@ -1426,7 +1426,6 @@ pub enum Error {
         context: Box<SwitchMutationContext>,
     },
 
-    // see NGG-193
     #[error(
         "subtree {operation} at '{prefix}' failed ({original}); rollback also failed: {rollback_detail}"
     )]

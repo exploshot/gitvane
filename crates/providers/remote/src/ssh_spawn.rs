@@ -2,7 +2,6 @@ use std::io::{self, ErrorKind};
 use std::thread;
 use std::time::Duration;
 
-// see NGG-890/NGG-861/NGG-455
 pub(crate) const SPAWN_ATTEMPTS: usize = 4;
 const SPAWN_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 

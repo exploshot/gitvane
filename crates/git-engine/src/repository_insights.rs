@@ -55,8 +55,10 @@ pub fn coupling_commits(
         .transpose()?;
     let incremental = match previous {
         Some(previous) if previous == head_oid => true,
-        Some(previous) => match repo.graph_descendant_of(head_oid, previous) {
-            Ok(reachable) => reachable,
+        Some(previous) => match repo.find_commit(previous) {
+            Ok(_) => repo
+                .graph_descendant_of(head_oid, previous)
+                .map_err(|error| git_err(WALK_OPERATION, error))?,
             Err(error) if error.code() == ErrorCode::NotFound => false,
             Err(error) => return Err(git_err(WALK_OPERATION, error)),
         },

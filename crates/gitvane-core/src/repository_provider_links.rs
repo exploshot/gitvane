@@ -858,7 +858,7 @@ fn now_unix_seconds() -> shared_errors::Result<i64> {
         .map_err(|_| Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() })
 }
 
-// see NGG-344: the provider repository must already be cached; a git remote
+// The provider repository must already be cached; a git remote
 // alone cannot produce the provider's numeric remote_repository_id.
 pub async fn persist_forward_link(
     store: &store::SqlStore,
@@ -1036,7 +1036,7 @@ async fn resolve_forward_link_with_target(
     identities: Vec<RemoteRepositoryIdentitySnapshot>,
     failures: Vec<UnrecognizedRemote>,
 ) -> Result<ForwardRepositoryLinkOutcome, Error> {
-    // see NGG-344: one unreadable remote reports alongside the resolution
+    // One unreadable remote reports alongside the resolution
     // instead of refusing an otherwise unambiguous link.
     if identities.is_empty() {
         let resolution = if failures.is_empty() {
@@ -1139,7 +1139,7 @@ async fn resolve_forward_link_with_target(
         cached_matches = vec![preferred];
     }
 
-    // see NGG-344: the cache check is mandatory on every path, single
+    // The cache check is mandatory on every path, single
     // candidate included, so an unverified folding never resolves silently.
     let resolution = if cached_matches.len() == 1 {
         let (provider_repository, linked) = cached_matches.remove(0);
@@ -1159,7 +1159,7 @@ async fn resolve_forward_link_with_target(
             candidates: candidates.into_iter().map(|(_, linked)| linked).collect(),
         }
     } else {
-        // see NGG-344: a cache narrowing that found several accounts offers
+        // A cache narrowing that found several accounts offers
         // those, never the wider unverified candidate list it replaced.
         ForwardRepositoryLinkResolution::Ambiguous {
             candidates: cached_matches.into_iter().map(|(_, linked)| linked).collect(),

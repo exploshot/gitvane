@@ -199,7 +199,6 @@ fn apply_without_conflict(
             if !checkout_conflicts.is_empty() || !reinstate_index {
                 return Err(conflict_refusal(operation, checkout_conflicts));
             }
-            // see NGG-638
             let paths = reinstate_index_conflict_paths(operation, repository, stash_oid)?;
             if paths.is_empty() {
                 return Err(Error::Git {
@@ -218,7 +217,7 @@ fn apply_without_conflict(
     Ok(())
 }
 
-// see NGG-607: stock git refuses before mutating when the merge would
+// Stock git refuses before mutating when the merge would
 // rewrite a path whose worktree differs from the index.
 fn refuse_overwritten_local_changes(
     operation: &'static str,
@@ -295,7 +294,6 @@ fn paths_rewritten_by_stash(
     Ok(rewritten)
 }
 
-// see NGG-638
 fn reinstate_index_conflict_paths(
     operation: &'static str,
     repository: &Repository,

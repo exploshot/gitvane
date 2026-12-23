@@ -68,7 +68,7 @@ pub struct PullRequestInboxItem {
     pub is_draft: bool,
 }
 
-// see NGG-329: bound to exact account scope and bucket, like NGG-226 sync.
+// Bound to exact account scope and bucket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestInboxToken {
     scope: AccountScope,
@@ -248,7 +248,6 @@ impl PullRequestInboxPage {
     }
 }
 
-// see NGG-336
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InboxSignal {
     Changed { poll_interval: Option<Duration> },

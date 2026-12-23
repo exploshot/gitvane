@@ -223,7 +223,6 @@ impl WorktreeShare {
         self.staged_files.iter().any(|staged| staged.name == name)
     }
 
-    // see NGG-68
     pub fn mount_identity(&self) -> Result<MountIdentity> {
         let nonce =
             self.mount_nonce.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;

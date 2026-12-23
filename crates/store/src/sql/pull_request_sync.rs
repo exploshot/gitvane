@@ -1,4 +1,3 @@
-// see NGG-226
 use std::collections::HashSet;
 
 use shared_errors::{Error, Result};

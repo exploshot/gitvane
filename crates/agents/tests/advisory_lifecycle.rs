@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 const ADVISORY_FILE: &str = "gitvane-lease.json";
 const PUBLICATION_LOCK_FILE: &str = "gitvane-lease.lock";
 const OWNER_LOCK_FILE: &str = "gitvane-lease.owner.lock";
-const OWNER: &str = "AgentQ";
+const OWNER: &str = "worker-one";
 const TASK: &str = "run-284";
 const TTL: Duration = Duration::from_secs(2);
 const HEARTBEAT: Duration = Duration::from_millis(50);

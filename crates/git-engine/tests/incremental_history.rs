@@ -121,6 +121,16 @@ fn one_new_commit_indexes_one_oid() {
 }
 
 #[test]
+fn a_removed_tip_that_was_pruned_is_not_preserved() {
+    let (directory, _repository, _base, _head) = fixture();
+    let current = snapshot(&directory);
+    let mut previous = tips(&current);
+    previous.push("9".repeat(40));
+
+    assert!(!preserved_tip_history(&current, &previous, &[]).expect("pruned tip"));
+}
+
+#[test]
 fn rebasing_k_commits_indexes_only_the_new_side() {
     const REBASED: usize = 3;
     let (directory, repo, root, main) = fixture();

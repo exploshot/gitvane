@@ -1186,6 +1186,7 @@ impl RepositoryView {
         let handler = self.pull_requests_handler(cx);
         repository_pull_requests_panel(
             &RepositoryPullRequestsView {
+                repository: self.repository_data(),
                 body: model.body(),
                 syncing: model.syncing(),
                 selected: model.selected_row().map(|row| row.key.as_str()),

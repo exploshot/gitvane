@@ -457,6 +457,7 @@ pub fn dirty_counts(modified: u32, staged: u32, untracked: u32) -> String {
 }
 
 pub const JOB_PREVIEWING_REMOVAL: &str = "Calculating what the removal affects";
+pub const JOB_CHECKING_REMOTE: &str = "Checking whether this rewrites published commits";
 pub const REMOVAL_PREVIEW_FAILED: &str = "The consequences could not be calculated";
 pub const CONSEQUENCE_DISCARDED_COMMITS: &str = "Commits discarded";
 pub const CONSEQUENCE_DELETED_REFS: &str = "Refs deleted";
@@ -465,7 +466,6 @@ pub const CONSEQUENCE_CHANGED_PATHS: &str = "Paths this operation will change";
 pub const CONSEQUENCE_REMOVED_WORKTREES: &str = "Worktrees removed";
 pub const CONSEQUENCE_TRUNCATED: &str =
     "The engine capped this list. More is affected than is shown here.";
-pub const CONSEQUENCE_UNKNOWN: &str = "The impact of this operation is unknown.";
 pub const CONSEQUENCE_BLOCKERS_HEADING: &str = "This operation cannot proceed:";
 pub const BLOCKER_WORKTREE_IS_CURRENT: &str = "This is the current worktree and cannot be removed.";
 pub const BLOCKER_WORKTREE_LOCKED: &str = "The worktree is locked. Unlock it before removing it.";

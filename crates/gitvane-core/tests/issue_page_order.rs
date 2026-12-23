@@ -10,7 +10,7 @@ fn key(connection_id: &str) -> IssueListKey {
         "/repo".to_owned(),
         connection_id.to_owned(),
         format!("https://{connection_id}.example/"),
-        "NGG".to_owned(),
+        "PROJ".to_owned(),
         TrackerIssueQuery::Assigned,
         0,
     )

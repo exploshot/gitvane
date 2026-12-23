@@ -45,7 +45,6 @@ pub(crate) use crate::sql::repositories::review_draft::stage_transition_state as
 pub use crate::sql::repositories::review_draft::{
     find as find_review_draft,
     find_submission_started_at as find_review_draft_submission_started_at,
-    // NGG-2256
     has_interrupted_submissions as has_interrupted_review_draft_submissions,
     list_by_state as list_review_drafts_by_state,
     list_for_pull_request as list_review_drafts_for_pull_request,
@@ -308,7 +307,7 @@ fn write_repository_provider_link(
             repository.last_opened_at = existing.last_opened_at;
             repository.pinned_rank = existing.pinned_rank;
         }
-        // see NGG-344: ownership is decided before any row is written,
+        // Ownership is decided before any row is written,
         // so a refused link leaves no repository behind.
         let existing_link =
             repository_provider_link::find_by_local_repository(snapshot, &repository.id)?;
@@ -539,21 +538,22 @@ pub(crate) fn save_review_draft(
     draft: &ReviewDraftRecord,
     comments: &[DraftCommentRecord],
     expected_revision: Option<&str>,
-) -> Result<usize> {
+) -> Result<(usize, String)> {
     draft.validated()?;
     for comment in comments {
         comment.validated_for(draft)?;
     }
     engine.update(|snapshot, writes| {
-        review_draft::stage_save_metadata(snapshot, writes, draft)?;
+        let saved = review_draft::stage_save_metadata(snapshot, writes, draft)?;
         review_draft::require_revision(snapshot, draft, expected_revision)?;
-        draft_comment::stage_replace_for_draft(
+        let held = draft_comment::stage_replace_for_draft(
             snapshot,
             writes,
             &draft.id,
             &draft.head_oid,
             comments,
-        )
+        )?;
+        Ok((held.len(), review_draft::review_draft_revision(&saved, &held)?))
     })
 }
 
@@ -575,8 +575,13 @@ pub(crate) fn begin_review_draft_submission(
     expected_pull_request_id: &RecordId,
     updated_at: i64,
     server_started_at: Option<i64>,
+    expected_revision: Option<&str>,
 ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
     engine.update(|snapshot, writes| {
+        if let Some(expected) = expected_revision {
+            let held = review_draft::require_stored(snapshot, id)?.record;
+            review_draft::require_revision(snapshot, &held, Some(expected))?;
+        }
         let started = review_draft::stage_begin_submission(
             snapshot,
             writes,
@@ -594,7 +599,7 @@ pub(crate) fn begin_review_draft_submission(
     })
 }
 
-// NGG-343: a stuck Submitting draft is swept to Unconfirmed and left to
+// A stuck Submitting draft is swept to Unconfirmed and left to
 // the same deliberate confirm/reopen exits a provider uncertainty uses.
 pub fn recover_interrupted_review_draft_submissions(
     engine: &DurableEngine,
@@ -627,7 +632,7 @@ pub(crate) fn discard_review_draft(
     })
 }
 
-// NGG-343: the only deliberate, user-driven exits from Unconfirmed.
+// The only deliberate, user-driven exits from Unconfirmed.
 pub(crate) fn confirm_review_draft_submission(
     engine: &DurableEngine,
     id: &RecordId,

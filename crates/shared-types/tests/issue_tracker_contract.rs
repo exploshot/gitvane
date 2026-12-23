@@ -14,7 +14,7 @@ fn nonsecret_connection_and_repository_bindings_round_trip_and_reject_tokens() {
 
     let binding = json!({
         "repositoryPath": "/repositories/project", "connectionId": "tracker-1",
-        "prefixes": ["NGG", "PROJECT_KEY"]
+        "prefixes": ["PROJ", "PROJECT_KEY"]
     });
     let decoded: RepositoryTrackerBinding = serde_json::from_value(binding.clone()).unwrap();
     assert_eq!(decoded.prefixes.len(), 2);

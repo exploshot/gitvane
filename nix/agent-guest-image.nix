@@ -54,7 +54,7 @@ let
       ];
     };
   });
-  # see NGG-4350: Google's terms forbid shipping agy, the host supplies it
+  # Google's terms forbid shipping agy, the host supplies it
   antigravity = pkgs.writeScriptBin "agy" ''
     #!${busybox}/bin/sh
     set -e

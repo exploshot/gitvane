@@ -349,7 +349,7 @@ fn collect_worktree_records(repo: &Repository, sort_linked: bool) -> Result<Vec<
 
     if repo.is_worktree() {
         let main = main_repository(repo)?;
-        // NGG-590: a bare main repository has no workdir of its own to record.
+        // A bare main repository has no workdir of its own to record.
         if main.workdir().is_some() {
             push_repository_worktree_record(&mut worktrees, &main, false)?;
         }
@@ -731,7 +731,7 @@ pub(crate) fn prune_agent_worktree_registration(
     worktree.prune(Some(&mut options)).map_err(|error| git_err(PRUNE_OPERATION, error))
 }
 
-// NGG-590: a bare positional start point matches `git worktree add`'s own
+// A bare positional start point matches `git worktree add`'s own
 pub fn add_worktree_at_revision_with_placement(
     repo_path: &str,
     name: &str,
@@ -759,7 +759,7 @@ pub fn add_worktree_at_revision_with_placement(
             Err(err) => return Err(git_err(ADD_OPERATION, err)),
         }
     }
-    // NGG-590: git resolves the start point as a revision before it ever
+    // Git resolves the start point as a revision before it ever
     match crate::revision::resolve_revision(repo_path, start_point) {
         Ok(resolved) => {
             let commit_oid = validated_oid(&resolved)?;
@@ -778,7 +778,7 @@ pub fn add_worktree_at_revision_with_placement(
             )
         }
         Err(resolution_err) => {
-            // NGG-590: mirrors unique_tracking_name — no local branch, no
+            // Mirrors unique_tracking_name — no local branch, no
             if start_is_branch_name
                 && let Some(tracking) = unique_tracking_branch(&repo, start_point)?
             {
@@ -812,7 +812,7 @@ fn unique_tracking_branch<'repo>(
         let Some(remote_qualified) = reference_name.strip_prefix(REMOTE_BRANCH_REF_PREFIX) else {
             continue;
         };
-        // NGG-590: NotFound/Ambiguous are legitimate skips; anything else
+        // NotFound/Ambiguous are legitimate skips; anything else
         let remote_buf = match repo.branch_remote_name(&reference_name) {
             Ok(remote_buf) => remote_buf,
             Err(err) if err.code() == ErrorCode::NotFound || err.code() == ErrorCode::Ambiguous => {
@@ -846,7 +846,7 @@ fn select_tracking_branch<'repo>(
     if matches.is_empty() {
         return Ok(None);
     }
-    // NGG-590: git's unique_tracking_name only gives up on an ambiguous short
+    // git's unique_tracking_name only gives up on an ambiguous short
     let Some(default_remote) = checkout_default_remote(repo)? else {
         return Ok(None);
     };
@@ -932,7 +932,7 @@ fn add_worktree_detached_at_revision(
     policy: DetachedAddPolicy,
 ) -> Result<WorktreeState, Error> {
     let DetachedAddPolicy { placement, environment, post_checkout, verify_run } = policy;
-    // NGG-590: validate before creating anything, so a refused add leaves no
+    // Validate before creating anything, so a refused add leaves no
     validate_worktree_name(name)?;
     resolve_add_worktree_path(repo, worktree_path, placement)?;
     ensure_worktree_name_available(repo, name)?;
@@ -2878,6 +2878,7 @@ pub fn preview_worktree_removal_with_branch(
     let worktree_path = state.worktree.path;
 
     Ok(OperationConsequence {
+        remote_rewrite: None,
         operation: DestructiveOperation::RemoveWorktreeWithBranch {
             worktree_path: worktree_path.clone(),
             branch_name: request.branch_name.clone(),
@@ -4757,12 +4758,12 @@ fn create_branch_at_start(
         Err(error) if error.code() == ErrorCode::NotFound => true,
         Err(error) => return Err(git_err(ADD_OPERATION, error)),
     };
-    // NGG-590: creates the branch directly, unlike checkout::create_branch, so
+    // Creates the branch directly, unlike checkout::create_branch, so
     create_branch_at_revision(repo_path, repo, branch_name, start_point, force, environment)?;
     Ok(created)
 }
 
-// NGG-590: `worktree add` always targets a brand-new path, so any worktree
+// `worktree add` always targets a brand-new path, so any worktree
 fn require_worktree_branch_available(repo: &Repository, branch_name: &str) -> Result<(), Error> {
     for worktree in worktree_records(repo)? {
         if worktree.branch_name.as_deref() == Some(branch_name) {
@@ -4839,7 +4840,7 @@ fn worktree_state_with(
         }
         _ => false,
     };
-    // NGG-293: a pruned/moved worktree directory yields a typed empty
+    // A pruned/moved worktree directory yields a typed empty
     if record.prunable
         || record.unavailable_reason.is_some()
         || directory_missing(worktree_path, STATE_OPERATION)?
@@ -4924,7 +4925,6 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
             (false, true)
         }
     };
-    // see NGG-501
     let missing = directory_missing(worktree.path(), STATE_OPERATION)?;
     let ((branch_name, head_oid), head_unavailable) = match admin_head_details(repo, worktree) {
         Ok(details) => (details, false),
@@ -5060,7 +5060,7 @@ fn file_access_denied(path: &Path) -> Result<bool, Error> {
     }
 }
 
-// NGG-398: a prunable worktree cannot be opened, so its branch comes from the
+// A prunable worktree cannot be opened, so its branch comes from the
 fn admin_head_details(
     repo: &Repository,
     worktree: &GitWorktree,
@@ -5153,7 +5153,7 @@ fn resolve_worktree_path(
                 .iter()
                 .any(|worktree| (worktree.prunable || worktree.locked) && worktree.path == path)
         };
-        // NGG-293: a deleted registered worktree resolves by its record path.
+        // A deleted registered worktree resolves by its record path.
         let Some(canonical_input) = canonicalize_or_missing(input_path, operation)? else {
             if is_kept_record(input) {
                 return Ok(input_path.to_path_buf());
@@ -5449,7 +5449,7 @@ fn canonicalize_path(path: &Path, operation: &'static str) -> Result<PathBuf, Er
     path.canonicalize().map_err(|err| worktree_err(operation, &err.to_string()))
 }
 
-// NGG-293: a worktree directory that no longer exists cannot canonicalize;
+// A worktree directory that no longer exists cannot canonicalize;
 fn canonicalize_or_missing(path: &Path, operation: &'static str) -> Result<Option<PathBuf>, Error> {
     match path.canonicalize() {
         Ok(canonical) => Ok(Some(canonical)),

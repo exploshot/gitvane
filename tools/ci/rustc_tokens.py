@@ -10,7 +10,7 @@ COUNT_VARIABLE = 'NGG_RUSTC_TOKENS'
 PACKAGE_VARIABLE = 'CARGO_PKG_NAME'
 CRATE_NAME_ARGUMENT = '--crate-name'
 CARGO_PROBE_CRATE = '___'
-# A gpui rustc peaks at 3.9 GiB, two jobs of the 2 GiB rule, NGG-4143.
+# A gpui rustc peaks at 3.9 GiB, two jobs of the 2 GiB rule
 HEAVY_PACKAGE_TOKENS = {'gitvane-gpui': 2}
 HEAVY_LOCK = 'heavy'
 TURNSTILE_LOCK = 'turnstile'

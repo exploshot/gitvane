@@ -65,7 +65,9 @@ pub use input_field::{
 };
 pub use label::{caps_title, heading, meta_text, mono_text, muted_text, section_title};
 pub use lane_canvas::{
-    EdgeTone, Stroke, canvas_background, diamond_layer, edge_layer, edge_layer_scaled, lane_canvas, lane_tail,};
+    EdgeTone, Stroke, canvas_background, diamond_layer, edge_layer, edge_layer_scaled, lane_canvas,
+    lane_tail,
+};
 pub use log_row::log_row;
 pub use markdown_text::{OpenMarkdownLink, markdown_text, written_markdown};
 pub use pressable::{

@@ -8,7 +8,7 @@ use common::bare_remote::{
 };
 use common::write_file;
 use git_engine::history_purge::{finalize_history_purge, purge_history};
-use git2::{Repository, WorktreeAddOptions};
+use git2::{FileMode, Repository, WorktreeAddOptions};
 use shared_errors::{DiscardRejection, Error};
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
 use shared_types::{DiscardRestoreStatus, ResetMode, ResetRequest};
@@ -17,25 +17,51 @@ const STAGED_FILE: &str = "staged-addition.txt";
 const STAGED_CONTENT: &str = "new staged content\n";
 const CHANGED_AFTER_DISCARD: &str = "changed again after the discard\n";
 const RETENTION_SECONDS: i64 = 14 * 24 * 60 * 60;
+const DISCARD_REF_PREFIX: &str = "refs/ngg/discard/";
 
 fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64
 }
 
-fn craft_aged_discard_entry(repo: &Repository, id: &str, age_seconds: i64) {
-    let when = git2::Time::new(unix_now() - age_seconds, 0);
-    let signature = git2::Signature::new("gitvane", "gitvane@localhost", &when).unwrap();
-    let tree = repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
-    let base = repo.commit(None, &signature, &signature, "base", &tree, &[]).unwrap();
-    let base_commit = repo.find_commit(base).unwrap();
-    let index = repo.commit(None, &signature, &signature, "index", &tree, &[&base_commit]).unwrap();
-    let index_commit = repo.find_commit(index).unwrap();
-    let worktree = repo.path().to_str().unwrap();
-    let message = format!("discard-format: 1\noperation: paths\nworktree: {worktree}\n");
-    let commit_oid = repo
-        .commit(None, &signature, &signature, &message, &tree, &[&base_commit, &index_commit])
-        .unwrap();
-    repo.reference(&format!("refs/ngg/discard/{id}"), commit_oid, false, "discard entry").unwrap();
+fn empty_tree(repo: &Repository) -> git2::Oid {
+    repo.treebuilder(None).unwrap().write().unwrap()
+}
+
+// see NGG-4365: publishes a discard entry with full control over its
+// before/after trees and worktree identity, matching the real wire shape
+// (a parentless commit, a JSON message, a content-addressed ref) so a
+// crafted entry can be fed straight through `restore_discard`.
+fn craft_discard_entry(
+    repo: &Repository,
+    before: git2::Oid,
+    after: git2::Oid,
+    worktree: &str,
+    created_at: i64,
+) -> String {
+    let mut builder = repo.treebuilder(None).unwrap();
+    builder.insert("before", before, i32::from(FileMode::Tree)).unwrap();
+    builder.insert("after", after, i32::from(FileMode::Tree)).unwrap();
+    let tree_oid = builder.write().unwrap();
+    let tree = repo.find_tree(tree_oid).unwrap();
+    let signature = git2::Signature::now("gitvane", "gitvane@localhost").unwrap();
+    let message = format!(
+        "{{\"version\":1,\"operation\":\"paths\",\"createdAt\":{created_at},\"worktree\":{worktree:?},\"unsavedPaths\":[]}}"
+    );
+    let commit_oid = repo.commit(None, &signature, &signature, &message, &tree, &[]).unwrap();
+    repo.reference(
+        &format!("{DISCARD_REF_PREFIX}{commit_oid}"),
+        commit_oid,
+        false,
+        "discard entry",
+    )
+    .unwrap();
+    commit_oid.to_string()
+}
+
+fn craft_aged_discard_entry(repo: &Repository, age_seconds: i64) -> String {
+    let worktree = repo.path().to_str().unwrap().to_string();
+    let empty = empty_tree(repo);
+    craft_discard_entry(repo, empty, empty, &worktree, unix_now() - age_seconds)
 }
 
 #[test]
@@ -205,7 +231,7 @@ fn reset_hard_discard_can_be_restored_from_the_ledger() {
     let listing = git_engine::list_discards(&repo_path).unwrap();
     assert_eq!(listing.entries.len(), 1, "reset --hard must leave exactly one ledger entry");
     assert_eq!(
-        reset_outcome.discard_id.as_deref(),
+        reset_outcome.discard.discard_id.as_deref(),
         Some(listing.entries[0].id.as_str()),
         "a hard reset must return the id of the discard it just saved"
     );
@@ -294,9 +320,8 @@ fn a_discard_past_the_retention_window_is_evicted_by_the_next_save() {
     let fixture = BareRemoteFixture::new("discard-retention-eviction");
     let workdir = fixture.local.workdir().unwrap().to_path_buf();
     let repo_path = workdir.to_str().unwrap().to_string();
-    const OLD_ID: &str = "999999999";
-    craft_aged_discard_entry(&fixture.local, OLD_ID, RETENTION_SECONDS + 1);
-    assert!(fixture.local.find_reference(&format!("refs/ngg/discard/{OLD_ID}")).is_ok());
+    let old_id = craft_aged_discard_entry(&fixture.local, RETENTION_SECONDS + 1);
+    assert!(fixture.local.find_reference(&format!("{DISCARD_REF_PREFIX}{old_id}")).is_ok());
 
     write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
     git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()]).unwrap();
@@ -307,9 +332,9 @@ fn a_discard_past_the_retention_window_is_evicted_by_the_next_save() {
         1,
         "the aged entry must be evicted by the save that follows it"
     );
-    assert_ne!(listing.entries[0].id, OLD_ID);
+    assert_ne!(listing.entries[0].id, old_id);
     assert!(
-        fixture.local.find_reference(&format!("refs/ngg/discard/{OLD_ID}")).is_err(),
+        fixture.local.find_reference(&format!("{DISCARD_REF_PREFIX}{old_id}")).is_err(),
         "the evicted entry's ref must be gone"
     );
 }
@@ -385,4 +410,292 @@ fn finalize_history_purge_removes_every_saved_discard() {
 
     let after = git_engine::list_discards(&repo_path).unwrap();
     assert!(after.entries.is_empty(), "finalize must remove every saved discard");
+}
+
+#[test]
+fn discard_hunk_restores_one_hunk_while_a_sibling_hunk_in_the_same_file_stays() {
+    let scratch = common::init_repo("discard-hunk-sibling");
+    let repo = &scratch.repo;
+    let workdir = scratch.path.clone();
+    const FILE: &str = "two-hunks.txt";
+    const BASE: &str =
+        "alpha\nctx1\nctx2\nctx3\nctx4\nctx5\nctx6\nctx7\nctx8\nctx9\nctx10\nfoxtrot\n";
+    const EDITED: &str =
+        "ALPHA\nctx1\nctx2\nctx3\nctx4\nctx5\nctx6\nctx7\nctx8\nctx9\nctx10\nFOXTROT\n";
+    test_support::write_and_stage(repo, FILE, BASE);
+    test_support::commit_all(repo, "seed", None);
+    write_file(&workdir, FILE, EDITED);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    let diff =
+        git_engine::get_diff_file(&repo_path, &shared_types::DiffTarget::WorkdirToIndex, FILE)
+            .unwrap();
+    assert_eq!(diff.hunks.len(), 2, "the fixture must produce exactly two separate hunks");
+    let first_hunk_selection = diff.hunks[0].selection.clone().unwrap();
+
+    let outcome = git_engine::discard_hunk(&repo_path, &first_hunk_selection).unwrap();
+    assert!(outcome.discard_id.is_some());
+    let content = std::fs::read_to_string(workdir.join(FILE)).unwrap();
+    assert!(content.starts_with("alpha\n"), "the discarded hunk must be reverted");
+    assert!(content.contains("FOXTROT"), "the sibling hunk must survive the discard");
+
+    let listing = git_engine::list_discards(&repo_path).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    let restored = git_engine::restore_discard(&repo_path, &listing.entries[0].id).unwrap();
+    assert_eq!(restored.status, DiscardRestoreStatus::Applied);
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(FILE)).unwrap(),
+        EDITED,
+        "restoring must bring back the discarded hunk exactly"
+    );
+}
+
+#[test]
+fn reset_hard_discard_restores_staged_and_unstaged_changes_to_one_file() {
+    let fixture = BareRemoteFixture::new("discard-reset-hard-mixed");
+    let repo = &fixture.local;
+    let head = repo.head().unwrap().target().unwrap();
+    let workdir = repo.workdir().unwrap().to_path_buf();
+    const STAGED_MIDDLE: &str = "staged change\n";
+    write_file(&workdir, TRACKED_FILE, STAGED_MIDDLE);
+    test_support::stage(repo, TRACKED_FILE);
+    write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    git_engine::reset_branch(
+        &repo_path,
+        &ResetRequest {
+            branch_name: MAIN_BRANCH.to_string(),
+            target_oid: head.to_string(),
+            target_expression: None,
+            mode: ResetMode::Hard,
+            expected_oid: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), INITIAL_CONTENT);
+
+    let listing = git_engine::list_discards(&repo_path).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    let outcome = git_engine::restore_discard(&repo_path, &listing.entries[0].id).unwrap();
+    assert_eq!(outcome.status, DiscardRestoreStatus::Applied);
+    assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), DIRTY_CONTENT);
+    assert!(outcome.unstaged_paths.is_empty());
+
+    let reopened = Repository::open(&repo_path).unwrap();
+    let index = reopened.index().unwrap();
+    let entry = index.get_path(Path::new(TRACKED_FILE), 0).unwrap();
+    let blob = reopened.find_blob(entry.id).unwrap();
+    assert_eq!(
+        blob.content(),
+        STAGED_MIDDLE.as_bytes(),
+        "the staged content must come back exactly, distinct from the workdir content"
+    );
+}
+
+#[test]
+fn reset_hard_discard_saves_an_untracked_file_that_collides_with_the_target() {
+    let fixture = BareRemoteFixture::new("discard-reset-hard-untracked-collision");
+    let repo = &fixture.local;
+    let head = repo.head().unwrap().peel_to_commit().unwrap();
+    let workdir = repo.workdir().unwrap().to_path_buf();
+    const COLLIDE_FILE: &str = "collide.txt";
+    const TRACKED_CONTENT: &str = "tracked content\n";
+    const SCRATCH_CONTENT: &str = "untracked scratch content\n";
+    let target = test_support::commit_child_tree(
+        repo,
+        None,
+        head.id(),
+        &[(COLLIDE_FILE, TRACKED_CONTENT)],
+        "adds collide file",
+        &test_support::test_signature(),
+    );
+    write_file(&workdir, COLLIDE_FILE, SCRATCH_CONTENT);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    git_engine::reset_branch(
+        &repo_path,
+        &ResetRequest {
+            branch_name: MAIN_BRANCH.to_string(),
+            target_oid: target.to_string(),
+            target_expression: None,
+            mode: ResetMode::Hard,
+            expected_oid: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(workdir.join(COLLIDE_FILE)).unwrap(), TRACKED_CONTENT);
+
+    let listing = git_engine::list_discards(&repo_path).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert!(listing.entries[0].paths.iter().any(|path| path == COLLIDE_FILE));
+
+    let outcome = git_engine::restore_discard(&repo_path, &listing.entries[0].id).unwrap();
+    assert_eq!(outcome.status, DiscardRestoreStatus::Applied);
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(COLLIDE_FILE)).unwrap(),
+        SCRATCH_CONTENT,
+        "the untracked file reset --hard overwrote must come back exactly"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn restore_paths_round_trips_a_non_utf8_file_name() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let scratch = common::init_repo("discard-non-utf8-name");
+    let repo = &scratch.repo;
+    let workdir = scratch.path.clone();
+    let raw_name: &[u8] = b"na\xffme.txt";
+    let encoded_name = format!(
+        "git-raw-path:{}",
+        raw_name.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+    );
+    const INITIAL: &[u8] = b"initial\n";
+    const EDITED: &[u8] = b"edited\n";
+    let target = workdir.join(std::ffi::OsStr::from_bytes(raw_name));
+    std::fs::write(&target, INITIAL).unwrap();
+    {
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new(std::ffi::OsStr::from_bytes(raw_name))).unwrap();
+        index.write().unwrap();
+    }
+    test_support::commit_all(repo, "seed", None);
+    std::fs::write(&target, EDITED).unwrap();
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    git_engine::restore_paths(&repo_path, &[encoded_name.clone()]).unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), INITIAL);
+
+    let listing = git_engine::list_discards(&repo_path).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.entries[0].paths, vec![encoded_name.clone()]);
+
+    let outcome = git_engine::restore_discard(&repo_path, &listing.entries[0].id).unwrap();
+    assert_eq!(outcome.status, DiscardRestoreStatus::Applied);
+    assert_eq!(std::fs::read(&target).unwrap(), EDITED);
+}
+
+#[test]
+fn restore_discard_refuses_a_crafted_entry_naming_a_dot_git_path() {
+    let scratch = common::init_repo("discard-crafted-dot-git");
+    let repo = &scratch.repo;
+    let workdir = scratch.path.clone();
+    test_support::write_and_stage(repo, TRACKED_FILE, INITIAL_CONTENT);
+    test_support::commit_all(repo, "seed", None);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    let head_blob = repo.blob(b"owned\n").unwrap();
+    let mut git_dir_builder = repo.treebuilder(None).unwrap();
+    git_dir_builder.insert("HEAD", head_blob, i32::from(FileMode::Blob)).unwrap();
+    let git_dir_tree = git_dir_builder.write().unwrap();
+    let mut root_builder = repo.treebuilder(None).unwrap();
+    root_builder.insert(".git", git_dir_tree, i32::from(FileMode::Tree)).unwrap();
+    let malicious_tree = root_builder.write().unwrap();
+    let empty = empty_tree(repo);
+
+    let worktree = repo.path().to_str().unwrap().to_string();
+    let id = craft_discard_entry(repo, malicious_tree, empty, &worktree, unix_now());
+
+    let head_before = std::fs::read(workdir.join(".git").join("HEAD")).unwrap();
+    let error = git_engine::restore_discard(&repo_path, &id).unwrap_err();
+    assert!(matches!(error, Error::Validation { .. }));
+    assert_eq!(
+        std::fs::read(workdir.join(".git").join("HEAD")).unwrap(),
+        head_before,
+        "a crafted entry must never be allowed to touch the real .git directory"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn restore_discard_refuses_a_crafted_entry_through_a_symlinked_parent() {
+    let scratch = common::init_repo("discard-crafted-symlink-escape");
+    let repo = &scratch.repo;
+    let workdir = scratch.path.clone();
+    test_support::write_and_stage(repo, TRACKED_FILE, INITIAL_CONTENT);
+    test_support::commit_all(repo, "seed", None);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), workdir.join("escape")).unwrap();
+
+    let stolen_blob = repo.blob(b"stolen\n").unwrap();
+    let mut escape_builder = repo.treebuilder(None).unwrap();
+    escape_builder.insert("stolen.txt", stolen_blob, i32::from(FileMode::Blob)).unwrap();
+    let escape_tree = escape_builder.write().unwrap();
+    let mut root_builder = repo.treebuilder(None).unwrap();
+    root_builder.insert("escape", escape_tree, i32::from(FileMode::Tree)).unwrap();
+    let malicious_tree = root_builder.write().unwrap();
+    let empty = empty_tree(repo);
+
+    let worktree = repo.path().to_str().unwrap().to_string();
+    let id = craft_discard_entry(repo, malicious_tree, empty, &worktree, unix_now());
+
+    let error = git_engine::restore_discard(&repo_path, &id).unwrap_err();
+    assert!(matches!(error, Error::Validation { .. }));
+    assert!(
+        !outside.path().join("stolen.txt").exists(),
+        "a crafted entry must never be allowed to write through a symlinked parent"
+    );
+}
+
+#[test]
+fn restore_paths_discards_one_file_while_another_has_an_open_conflict() {
+    let scratch = common::init_repo("discard-alongside-conflict");
+    let repo = &scratch.repo;
+    let workdir = scratch.path.clone();
+    const CONFLICT_FILE: &str = "conflict.txt";
+    const OTHER_FILE: &str = "other.txt";
+    const OTHER_BASE: &str = "base other\n";
+    test_support::write_and_stage(repo, CONFLICT_FILE, "base\n");
+    test_support::write_and_stage(repo, OTHER_FILE, OTHER_BASE);
+    test_support::commit_all(repo, "base", None);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    let ancestor_blob = repo.blob(b"base\n").unwrap();
+    let ours_blob = repo.blob(b"mainline\n").unwrap();
+    let theirs_blob = repo.blob(b"feature\n").unwrap();
+    {
+        let mut index = repo.index().unwrap();
+        index.remove_path(Path::new(CONFLICT_FILE)).unwrap();
+        for (stage, blob) in [(1u16, ancestor_blob), (2u16, ours_blob), (3u16, theirs_blob)] {
+            let entry = git2::IndexEntry {
+                ctime: git2::IndexTime::new(0, 0),
+                mtime: git2::IndexTime::new(0, 0),
+                dev: 0,
+                ino: 0,
+                mode: 0o100644,
+                uid: 0,
+                gid: 0,
+                file_size: 0,
+                id: blob,
+                flags: stage << 12,
+                flags_extended: 0,
+                path: CONFLICT_FILE.as_bytes().to_vec(),
+            };
+            index.add(&entry).unwrap();
+        }
+        index.write().unwrap();
+    }
+    write_file(
+        &workdir,
+        CONFLICT_FILE,
+        "<<<<<<< ours\nmainline\n=======\nfeature\n>>>>>>> theirs\n",
+    );
+    write_file(&workdir, OTHER_FILE, "dirty unrelated change\n");
+
+    let outcome = git_engine::restore_paths(&repo_path, &[OTHER_FILE.to_string()]).unwrap();
+    assert_eq!(std::fs::read_to_string(workdir.join(OTHER_FILE)).unwrap(), OTHER_BASE);
+    assert!(outcome.discard.discard_id.is_some());
+
+    let reopened = Repository::open(&repo_path).unwrap();
+    let index = reopened.index().unwrap();
+    assert!(index.has_conflicts(), "the unrelated conflict must still be open after the discard");
+    let conflict_stage_count =
+        index.iter().filter(|entry| entry.path == CONFLICT_FILE.as_bytes()).count();
+    assert_eq!(conflict_stage_count, 3, "all three conflict stages for the other file must remain");
 }

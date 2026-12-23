@@ -78,7 +78,6 @@ mod project_config;
 mod pull;
 mod push_target;
 mod rebase;
-mod ref_ledger;
 mod ref_prefixes;
 mod remote_guard;
 mod remotes;

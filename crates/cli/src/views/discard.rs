@@ -36,7 +36,7 @@ fn row(entry: &DiscardSummary) -> [String; 5] {
 }
 
 pub fn restored(outcome: &DiscardRestoreOutcome) -> String {
-    match outcome.status {
+    let mut text = match outcome.status {
         DiscardRestoreStatus::Applied => format!(
             "{RESTORED_PREFIX}{}: {} file(s) restored\n",
             sanitize(&outcome.id),
@@ -48,7 +48,15 @@ pub fn restored(outcome: &DiscardRestoreOutcome) -> String {
             outcome.restored_paths.len(),
             outcome.conflicted_paths.len()
         ),
+    };
+    if !outcome.unstaged_paths.is_empty() {
+        text.push_str(&format!(
+            "{} file(s) came back unstaged because the index changed since the discard: {}\n",
+            outcome.unstaged_paths.len(),
+            outcome.unstaged_paths.iter().map(|path| sanitize(path)).collect::<Vec<_>>().join(", ")
+        ));
     }
+    text
 }
 
 pub fn deleted(id: &str) -> String {

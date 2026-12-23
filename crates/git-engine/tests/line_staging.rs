@@ -13,6 +13,10 @@ const SECOND_CHANGED: &[u8] = b"first\nold-a\nmiddle\nnew-b\nlast\n";
 
 type Operation = fn(&str, &HunkSelection) -> Result<(), Error>;
 
+fn discard_hunk_unit(path: &str, selection: &HunkSelection) -> Result<(), Error> {
+    git_engine::discard_hunk(path, selection).map(|_| ())
+}
+
 struct Fixture {
     directory: tempfile::TempDir,
     repo: Repository,
@@ -199,7 +203,7 @@ fn stale_line_selection_refuses_stage_and_discard_without_writes() {
     let fixture = Fixture::new(OLD, NEW);
     let selection = fixture.select(false, &[b"old-a\n", b"new-a\n"]);
     fixture.write(b"concurrently changed\n");
-    for operation in [git_engine::stage_hunk as Operation, git_engine::discard_hunk] {
+    for operation in [git_engine::stage_hunk as Operation, discard_hunk_unit] {
         assert!(matches!(fixture.assert_refused(&selection, operation), Error::StaleHunkSelection));
     }
 }

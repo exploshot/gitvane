@@ -388,11 +388,12 @@ pub fn finalize_history_purge(
     let repo = opened(path)?;
     let manifest = read_manifest(&repo, id)?;
     let purged_blobs = purged_path_blobs(&repo, &manifest)?;
-    // see NGG-4365: a saved discard can hold any past snapshot of a file,
-    // so it must be gone before the reachability check below can see it,
-    // not only after finalize as a whole succeeds.
-    crate::discard::delete_all_discards(&repo, environment)?;
     ensure_no_remaining_purge_references(&repo, &manifest, &purged_blobs)?;
+    // see NGG-4365: a saved discard can hold a blob the purge just made
+    // unreachable from everywhere else; it is only removed once the check
+    // above has already passed, never before, so a refused purge leaves
+    // every discard entry intact.
+    crate::discard::delete_all_discards(&repo, environment)?;
     let marker = finalizing_path(&repo, id)?;
     let resuming = match fs::File::open(&marker) {
         Ok(file) => {
@@ -558,6 +559,9 @@ fn ensure_no_remaining_purge_references(
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
+        if name.starts_with(crate::discard::DISCARD_REF_PREFIX) {
+            continue;
+        }
         if pending_backups.get(name).is_some_and(|old_oid| {
             reference.target().is_some_and(|oid| oid.to_string() == old_oid.as_str())
         }) {

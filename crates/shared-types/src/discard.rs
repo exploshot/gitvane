@@ -40,6 +40,8 @@ pub struct DiscardRestoreOutcome {
     pub status: DiscardRestoreStatus,
     pub restored_paths: Vec<String>,
     pub conflicted_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unstaged_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -49,4 +51,6 @@ pub struct DiscardCaptureOutcome {
     pub discard_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unsaved_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup_warning: Option<String>,
 }

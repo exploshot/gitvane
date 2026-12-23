@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Output, Stdio};
 
 use git2::{Commit, Diff, DiffOptions, ErrorCode, Oid, Repository, Revwalk, Sort, Tree};
-use shared_errors::{BranchIntegrationRejection, DiscardRejection, Error};
+use shared_errors::{BranchIntegrationRejection, Error};
 use shared_types::{
     CommitNode, CommitOutcome, DestructiveOperation, DiscardCaptureOutcome, DiscardOperation,
     OperationConsequence, ResetMode, ResetOutcome, ResetRequest,
@@ -14,16 +15,14 @@ use crate::{
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
-    discard::{
-        DiskContent, PathContent, abandon_on_failure, capture_discard, disk_content, index_content,
-    },
+    discard::{DISCARD_MAX_PATHS, capture_around},
     git_environment::{
         GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
     },
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
-    validation::{local_branch_name_is_valid, validated_oid},
+    validation::{is_absent, local_branch_name_is_valid, validated_oid},
     worktrees::list_worktrees,
 };
 
@@ -53,6 +52,7 @@ const HEAD_REF: &str = "HEAD";
 const MISSING_RESET_REFLOG_ENTRY: &str = "missing reset reflog entry";
 const MAX_ERROR_CHARS: usize = 4096;
 const RESET_REQUIRES_WORKDIR: &str = "reset --hard requires a working directory";
+const DIRECTORY_PATH_ESCAPE: &str = "directory entry resolved outside the working directory";
 
 pub fn reset_branch(
     repo_path: &str,
@@ -95,24 +95,29 @@ pub fn reset_branch(
         }
         None => &request.target_oid,
     };
-    let capture = if request.mode != ResetMode::Hard {
+    if request.mode != ResetMode::Hard {
         require_dropped_commits_unpushed(&repo, request, target.id())?;
-        DiscardCaptureOutcome::default()
-    } else {
-        let target_tree = target.tree().map_err(|err| git_err(RESET, err))?;
-        capture_reset_hard_discard(&repo, &target_tree, environment)?
-    };
-    match reset_and_land(&repo, request, environment, expected, target.id(), expression) {
-        Ok(commit) => Ok(ResetOutcome {
-            commit,
-            discard_id: capture.discard_id,
-            unsaved_paths: capture.unsaved_paths,
-        }),
-        Err(error) => match &capture.discard_id {
-            Some(id) => Err(abandon_on_failure(&repo, id, environment, error)),
-            None => Err(error),
-        },
+        let commit =
+            reset_and_land(&repo, request, environment, expected, target.id(), expression)?;
+        return Ok(ResetOutcome { commit, discard: DiscardCaptureOutcome::default() });
     }
+    let head_tree = repo
+        .head()
+        .and_then(|head| head.peel_to_commit())
+        .and_then(|commit| commit.tree())
+        .map_err(|err| git_err(RESET, err))?;
+    let target_tree = target.tree().map_err(|err| git_err(RESET, err))?;
+    let affected = reset_hard_affected_paths(&repo, &head_tree, &target_tree)?;
+    let (commit, discard) = capture_around(
+        repo_path,
+        &repo,
+        DiscardOperation::ResetHard,
+        affected.workdir,
+        affected.staged,
+        environment,
+        || reset_and_land(&repo, request, environment, expected, target.id(), expression),
+    )?;
+    Ok(ResetOutcome { commit, discard })
 }
 
 fn reset_and_land(
@@ -282,84 +287,114 @@ pub fn reset_hard_consequence(
     })
 }
 
-// see NGG-4365: snapshots what `git reset --hard` is about to discard,
-// before the subprocess mutates anything. Refuses instead of saving a
-// partial snapshot when `bounded_diff_paths` truncates past its limit.
-fn capture_reset_hard_discard(
-    repo: &Repository,
-    target_tree: &Tree<'_>,
-    environment: GitEnvironmentPolicy,
-) -> Result<DiscardCaptureOutcome, Error> {
-    let head_tree = repo
-        .head()
-        .map_err(|err| git_err(RESET, err))?
-        .peel_to_commit()
-        .map_err(|err| git_err(RESET, err))?
-        .tree()
-        .map_err(|err| git_err(RESET, err))?;
-    let index = repo.index().map_err(|err| git_err(RESET, err))?;
+pub(crate) struct AffectedPaths {
+    pub workdir: Vec<Vec<u8>>,
+    pub staged: Vec<Vec<u8>>,
+}
 
+const EMPTY_AFFECTED: AffectedPaths = AffectedPaths { workdir: Vec::new(), staged: Vec::new() };
+
+// see NGG-4365: the full set of paths `git reset --hard` is about to
+// overwrite or remove, so the caller can snapshot it both before and after
+// the subprocess runs. Covers tracked changes (staged and unstaged) plus
+// any untracked path the target tree collides with, since a hard reset
+// clobbers those too. More than DISCARD_MAX_PATHS paths means nothing is
+// captured; the reset still runs, just without a safety net.
+fn reset_hard_affected_paths(
+    repo: &Repository,
+    head_tree: &Tree<'_>,
+    target_tree: &Tree<'_>,
+) -> Result<AffectedPaths, Error> {
+    let index = repo.index().map_err(|err| git_err(RESET, err))?;
     let staged_diff = repo
-        .diff_tree_to_index(Some(&head_tree), Some(&index), None)
+        .diff_tree_to_index(Some(head_tree), Some(&index), None)
         .map_err(|err| git_err(RESET, err))?;
     let (staged_paths, staged_truncated) = bounded_diff_paths(&staged_diff)?;
 
     let mut workdir_options = DiffOptions::new();
     let workdir_diff = repo
-        .diff_tree_to_workdir(Some(&head_tree), Some(&mut workdir_options))
+        .diff_tree_to_workdir(Some(head_tree), Some(&mut workdir_options))
         .map_err(|err| git_err(RESET, err))?;
     let (unstaged_paths, unstaged_truncated) = bounded_diff_paths(&workdir_diff)?;
 
-    if staged_truncated || unstaged_truncated {
-        return Err(Error::Discard {
-            reason: DiscardRejection::TooManyChangedPaths { limit: MAX_CONSEQUENCE_ENTRIES },
-        });
-    }
+    let change_diff = repo
+        .diff_tree_to_tree(Some(head_tree), Some(target_tree), None)
+        .map_err(|err| git_err(RESET, err))?;
+    let (changed_paths, changed_truncated) = bounded_diff_paths(&change_diff)?;
 
-    let mut unsaved = Vec::new();
-    let mut staged = Vec::new();
-    for path in staged_paths {
-        match index.get_path(Path::new(&path), 0) {
-            Some(entry) => match index_content(repo, &entry)? {
-                DiskContent::Missing => {}
-                DiskContent::Oversized => unsaved.push(path),
-                DiskContent::Present(oid, mode) => {
-                    staged
-                        .push(PathContent { path: path.into_bytes(), content: Some((oid, mode)) });
-                }
-            },
-            None => staged.push(PathContent { path: path.into_bytes(), content: None }),
-        }
+    if staged_truncated || unstaged_truncated || changed_truncated {
+        return Ok(EMPTY_AFFECTED);
     }
 
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: RESET_REQUIRES_WORKDIR.to_owned() })?;
-    let mut workdir_changes = Vec::new();
-    for path in unstaged_paths {
-        let absolute = workdir.join(&path);
-        match disk_content(repo, &absolute)? {
-            DiskContent::Missing => {
-                workdir_changes.push(PathContent { path: path.into_bytes(), content: None });
+    let mut workdir_set: BTreeSet<Vec<u8>> =
+        unstaged_paths.iter().map(|path| path.clone().into_bytes()).collect();
+    let tracked: BTreeSet<&String> = staged_paths.iter().chain(unstaged_paths.iter()).collect();
+    for path in &changed_paths {
+        if tracked.contains(path) {
+            continue;
+        }
+        let absolute = workdir.join(path);
+        match std::fs::symlink_metadata(&absolute) {
+            Ok(metadata) if metadata.is_dir() => {
+                if !collect_directory_paths(&workdir, &absolute, &mut workdir_set)? {
+                    return Ok(EMPTY_AFFECTED);
+                }
+                workdir_set.insert(path.clone().into_bytes());
             }
-            DiskContent::Oversized => unsaved.push(path),
-            DiskContent::Present(oid, mode) => {
-                workdir_changes
-                    .push(PathContent { path: path.into_bytes(), content: Some((oid, mode)) });
+            Ok(_) => {
+                workdir_set.insert(path.clone().into_bytes());
             }
+            Err(error) if is_absent(&error) => {}
+            Err(error) => return Err(Error::Git { operation: RESET, detail: error.to_string() }),
         }
     }
 
-    capture_discard(
-        repo,
-        DiscardOperation::ResetHard,
-        target_tree.id(),
-        staged,
-        workdir_changes,
-        Vec::new(),
-        unsaved,
-        environment,
-    )
+    if workdir_set.len() + staged_paths.len() > DISCARD_MAX_PATHS {
+        return Ok(EMPTY_AFFECTED);
+    }
+    Ok(AffectedPaths {
+        workdir: workdir_set.into_iter().collect(),
+        staged: staged_paths.into_iter().map(String::into_bytes).collect(),
+    })
+}
+
+// an untracked directory sitting where the reset target has a tracked file:
+// every file under it is about to be removed by the checkout, so each one
+// is captured individually. Stops and reports "too many" once the overall
+// path budget would be exceeded.
+fn collect_directory_paths(
+    workdir: &Path,
+    directory: &Path,
+    out: &mut BTreeSet<Vec<u8>>,
+) -> Result<bool, Error> {
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let entries = std::fs::read_dir(&current)
+            .map_err(|error| Error::Git { operation: RESET, detail: error.to_string() })?;
+        for entry in entries {
+            let entry = entry
+                .map_err(|error| Error::Git { operation: RESET, detail: error.to_string() })?;
+            let path = entry.path();
+            let file_type = entry
+                .file_type()
+                .map_err(|error| Error::Git { operation: RESET, detail: error.to_string() })?;
+            if file_type.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            if out.len() >= DISCARD_MAX_PATHS {
+                return Ok(false);
+            }
+            let relative = path
+                .strip_prefix(workdir)
+                .map_err(|_| Error::Validation { reason: DIRECTORY_PATH_ESCAPE.to_owned() })?;
+            out.insert(relative.as_os_str().as_bytes().to_vec());
+        }
+    }
+    Ok(true)
 }
 
 pub(crate) fn bounded_diff_paths(diff: &Diff<'_>) -> Result<(Vec<String>, bool), Error> {

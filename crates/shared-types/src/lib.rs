@@ -1128,10 +1128,8 @@ pub struct CommitOutcome {
 pub struct ResetOutcome {
     #[serde(flatten)]
     pub commit: CommitOutcome,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub discard_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unsaved_paths: Vec<String>,
+    #[serde(flatten)]
+    pub discard: DiscardCaptureOutcome,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

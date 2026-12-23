@@ -1077,14 +1077,14 @@ impl CompanionHost {
                     CompanionRepositoryWork::Stash { .. } => "stash",
                     CompanionRepositoryWork::ApplyStash { .. } => "apply stash",
                     CompanionRepositoryWork::PopStash { .. } => "pop stash",
-                    CompanionRepositoryWork::Switch { .. } => "switch branch",
+                    CompanionRepositoryWork::SwitchBranch { .. } => "switch branch",
                     CompanionRepositoryWork::Fetch => "fetch",
                     CompanionRepositoryWork::Pull => "pull",
                     CompanionRepositoryWork::Push { .. } => "push",
                 };
                 let repository = self.repository_name(&write.repository)?;
                 let subject = match &write.work {
-                    CompanionRepositoryWork::Switch { target, .. } => Some(target),
+                    CompanionRepositoryWork::SwitchBranch { target, .. } => Some(target),
                     _ => write.branch.as_ref(),
                 };
                 let subject = subject.map_or("", String::as_str);
@@ -1297,7 +1297,9 @@ impl CompanionHost {
             CompanionRequest::Stashes { repository } => {
                 self.repository_read(&device, &repository, RepositoryRead::Stashes).await?
             }
-            CompanionRequest::Workspace { repository } => self.workspace(&repository).await?,
+            CompanionRequest::Workspace { repository } => {
+                self.workspace(&device, &repository).await?
+            }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,
             CompanionRequest::Device { knows } => self.device(&device, &knows).await?,

@@ -428,7 +428,7 @@ pub enum CompanionRepositoryWork {
     Stash { message: Option<String>, untracked: bool, seen: String },
     ApplyStash { stash: String },
     PopStash { stash: String },
-    Switch { target: String, choice: Option<CompanionSwitchChoice> },
+    SwitchBranch { target: String, choice: Option<CompanionSwitchChoice> },
     Fetch,
     Pull,
     Push { publish: bool },
@@ -454,6 +454,8 @@ pub struct CompanionWorkspace {
     pub files_seen: String,
     pub staged_seen: String,
     pub blocker: Option<CompanionWorkBlocker>,
+    pub may_change: bool,
+    pub may_sync: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

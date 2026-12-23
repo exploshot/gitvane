@@ -1545,7 +1545,7 @@ pub enum CompanionRepositoryWork {
     Stash { message: Option<String>, untracked: bool, seen: String },
     ApplyStash { stash: String },
     PopStash { stash: String },
-    Switch { target: String, choice: Option<CompanionSwitchChoice> },
+    SwitchBranch { target: String, choice: Option<CompanionSwitchChoice> },
     Fetch,
     Pull,
     Push { publish: bool },
@@ -1571,12 +1571,12 @@ fn to_core_work(work: CompanionRepositoryWork) -> CoreRepositoryWork {
         }
         CompanionRepositoryWork::ApplyStash { stash } => CoreRepositoryWork::ApplyStash { stash },
         CompanionRepositoryWork::PopStash { stash } => CoreRepositoryWork::PopStash { stash },
-        CompanionRepositoryWork::Switch { target, choice } => {
+        CompanionRepositoryWork::SwitchBranch { target, choice } => {
             let choice = choice.map(|choice| match choice {
                 CompanionSwitchChoice::TakeAlong => CoreSwitchChoice::TakeAlong,
                 CompanionSwitchChoice::Stash => CoreSwitchChoice::Stash,
             });
-            CoreRepositoryWork::Switch { target, choice }
+            CoreRepositoryWork::SwitchBranch { target, choice }
         }
         CompanionRepositoryWork::Fetch => CoreRepositoryWork::Fetch,
         CompanionRepositoryWork::Pull => CoreRepositoryWork::Pull,
@@ -1596,6 +1596,8 @@ pub struct CompanionWorkspace {
     pub files_seen: String,
     pub staged_seen: String,
     pub blocker: Option<CompanionWorkBlocker>,
+    pub may_change: bool,
+    pub may_sync: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -1626,6 +1628,8 @@ impl From<CoreWorkspace> for CompanionWorkspace {
             count: workspace.count,
             files_seen: workspace.files_seen,
             staged_seen: workspace.staged_seen,
+            may_change: workspace.may_change,
+            may_sync: workspace.may_sync,
             blocker: workspace.blocker.map(|blocker| match blocker {
                 CoreWorkBlocker::OperationInProgress => CompanionWorkBlocker::OperationInProgress,
                 CoreWorkBlocker::DetachedHead => CompanionWorkBlocker::DetachedHead,

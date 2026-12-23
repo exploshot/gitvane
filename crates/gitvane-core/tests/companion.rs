@@ -2291,8 +2291,10 @@ async fn a_switch_over_local_changes_waits_for_the_choice_of_the_phone() {
     worked.repository.branch(SIDE, &start, false).unwrap();
     let first = worked.commit("two\n");
     worked.write("local\n");
-    let switch =
-        |choice| CompanionRepositoryWork::Switch { target: format!("refs/heads/{SIDE}"), choice };
+    let switch = |choice| CompanionRepositoryWork::SwitchBranch {
+        target: format!("refs/heads/{SIDE}"),
+        choice,
+    };
 
     let blocked = worked.run(1, first, switch(None)).await;
     assert!(matches!(

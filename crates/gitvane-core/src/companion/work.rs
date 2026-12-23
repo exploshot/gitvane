@@ -8,8 +8,9 @@ use shared_errors::{
     CommitCause, CompanionRejection, Error, Result, StashMutationRefusal, SwitchMutationRefusal,
 };
 use shared_types::companion::{
-    CompanionReply, CompanionRepositoryWork, CompanionRepositoryWrite, CompanionSwitchChoice,
-    CompanionWorkBlocker, CompanionWorkFile, CompanionWorkspace, MAX_COMPANION_TEXT_CHARACTERS,
+    CompanionCapability, CompanionReply, CompanionRepositoryWork, CompanionRepositoryWrite,
+    CompanionSwitchChoice, CompanionWorkBlocker, CompanionWorkFile, CompanionWorkspace,
+    MAX_COMPANION_TEXT_CHARACTERS,
 };
 use shared_types::{
     BranchRef, CommitRequest, FetchRequest, PullRefusalReason, PullRequest, PullStatus,
@@ -17,7 +18,7 @@ use shared_types::{
     StashPopRequest, StashSaveRequest, StatusEntry, SwitchChangesChoice, SwitchWithChangesRequest,
     WorkingTreeStatus,
 };
-use team_docs::encode_hex;
+use team_docs::{DeviceId, encode_hex};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::JobLane;
@@ -100,7 +101,9 @@ impl RepositoryJob {
             }
             CompanionRepositoryWork::ApplyStash { stash } => self.apply_stash(stash, false).await,
             CompanionRepositoryWork::PopStash { stash } => self.apply_stash(stash, true).await,
-            CompanionRepositoryWork::Switch { target, choice } => self.switch(target, choice).await,
+            CompanionRepositoryWork::SwitchBranch { target, choice } => {
+                self.switch(target, choice).await
+            }
             CompanionRepositoryWork::Fetch => self.fetch().await,
             CompanionRepositoryWork::Pull => self.pull().await,
             CompanionRepositoryWork::Push { publish } => self.push(publish).await,
@@ -500,7 +503,12 @@ fn work_file(entry: &StatusEntry) -> CompanionWorkFile {
 }
 
 impl CompanionHost {
-    pub(super) async fn workspace(&self, repository: &str) -> Result<CompanionReply> {
+    pub(super) async fn workspace(
+        &self,
+        device: &DeviceId,
+        repository: &str,
+    ) -> Result<CompanionReply> {
+        let rights = self.require(device)?.capabilities;
         let path = self.repository(repository)?.path;
         let local = path
             .to_str()
@@ -552,6 +560,8 @@ impl CompanionHost {
                 files_seen: list_id(&status),
                 staged_seen,
                 blocker,
+                may_change: rights.contains(&CompanionCapability::ChangeRepository),
+                may_sync: rights.contains(&CompanionCapability::SyncRepository),
             },
         })
     }

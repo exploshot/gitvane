@@ -274,6 +274,13 @@ fn connection_unavailable_error(state: &ProviderConnections, connection_id: &str
     }
 }
 
+fn check_connection_capacity(state: &ProviderConnections, id: &str) -> Result<(), Error> {
+    if state.connections.len() >= MAX_CONNECTIONS && !state.connections.contains_key(id) {
+        return Err(invalid("Provider account limit reached"));
+    }
+    Ok(())
+}
+
 fn is_waiting_reason(reason: CredentialStoreUnavailableReason) -> bool {
     matches!(
         reason,
@@ -1085,11 +1092,7 @@ impl ProviderService {
         {
             let _mutation = self.mutation_lock.lock().await;
             let mut state = self.state.lock().await;
-            if state.connections.len() >= MAX_CONNECTIONS
-                && !state.connections.contains_key(&account.connection_id)
-            {
-                return Err(invalid("Provider account limit reached"));
-            }
+            check_connection_capacity(&state, &account.connection_id)?;
             let retired_previous = retire_previous_session(&state, &account.connection_id).await?;
             let persist = Arc::clone(&connection);
             let database = Arc::clone(&self.database);
@@ -1163,11 +1166,7 @@ impl ProviderService {
         let publication = {
             let _mutation = self.mutation_lock.lock().await;
             let mut state = self.state.lock().await;
-            if state.connections.len() >= MAX_CONNECTIONS
-                && !state.connections.contains_key(&account.connection_id)
-            {
-                return Err(invalid("Provider account limit reached"));
-            }
+            check_connection_capacity(&state, &account.connection_id)?;
             let publication = crate::provider_accounts::begin_oauth_publication(
                 &self.database,
                 &profile,

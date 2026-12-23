@@ -239,30 +239,18 @@ fn accounts_times_cap_run_and_next_queues() {
 }
 
 #[test]
-fn key_first_accounts_come_before_subscriptions_and_never_fall_back_at_their_limit() {
+fn key_first_accounts_come_before_subscriptions() {
     let (registry, mut accounts) = definitions();
     accounts[0].preference = AccountPreference::KeyFirst;
     let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
     let pool = AccountPool::new(&registry, accounts, clock).expect("pool");
     let (first, second) = (account_id(FIRST_ACCOUNT), account_id(SECOND_ACCOUNT));
 
-    let leases: Vec<AccountLease> = RUN_IDS
+    let chosen: Vec<_> = RUN_IDS
         .into_iter()
-        .map(|id| lease(pool.acquire(&package(id, None, true)).expect("admit")))
+        .map(|id| lease(pool.acquire(&package(id, None, true)).expect("admit")).account_id)
         .collect();
-    let chosen: Vec<_> = leases.iter().map(|entry| entry.account_id.clone()).collect();
-    assert_eq!(chosen, [first.clone(), first.clone(), second.clone(), second.clone()]);
-
-    let limited_run = package(RUN_IDS[0], None, false);
-    let limited = pool.limited(&leases[0], &limited_run, &stated_limit()).expect("limited");
-    assert_eq!(limited, PoolAdmission::Queued);
-
-    let waiting_run = package(QUEUED_ID, None, false);
-    let refused = pool.acquire(&waiting_run);
-    assert!(
-        matches!(refused, Err(Error::AgentRun { reason: AgentRunError::PoolCooling })),
-        "{refused:?}"
-    );
+    assert_eq!(chosen, [first.clone(), first, second.clone(), second]);
 }
 
 #[test]

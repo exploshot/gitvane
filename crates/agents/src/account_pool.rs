@@ -754,16 +754,7 @@ impl PoolState {
             }
             index
         } else {
-            let key_first_eligible: Vec<usize> = eligible
-                .iter()
-                .copied()
-                .filter(|index| {
-                    self.accounts[*index].account.preference == AccountPreference::KeyFirst
-                })
-                .collect();
-            let candidates =
-                if key_first_eligible.is_empty() { &eligible } else { &key_first_eligible };
-            let available = candidates
+            let available = eligible
                 .iter()
                 .copied()
                 .filter(|index| {
@@ -786,7 +777,7 @@ impl PoolState {
             match available {
                 Some(index) => index,
                 None if !package.wait_for_cooling
-                    && candidates.iter().all(|index| self.accounts[*index].cooling.is_some()) =>
+                    && eligible.iter().all(|index| self.accounts[*index].cooling.is_some()) =>
                 {
                     return Err(Error::AgentRun { reason: AgentRunError::PoolCooling });
                 }

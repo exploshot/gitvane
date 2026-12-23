@@ -18,8 +18,8 @@ use workspace_runtime::clone_operation::{CloneJobRegistry, CloneProgressPublishe
 
 const FIXTURE_URL: &str = "https://fixture.example.test/srv/repo.git";
 const WAIT_DEADLINE: Duration = Duration::from_secs(10);
-const JOB_A: &str = "clone-job-aaaaa";
-const JOB_B: &str = "clone-job-bbbbb";
+const JOB_A: &str = "clone-job-aaaaaa";
+const JOB_B: &str = "clone-job-bbbbbb";
 // Below the production retry budget in clone_operation.rs, so
 // the mitigation must still deliver the terminal update within it.
 const FLAKY_PUBLISH_FAILURES: u32 = 2;

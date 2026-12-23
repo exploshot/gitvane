@@ -19,13 +19,13 @@ def commit(message, login='guest', parents=1):
 
 
 class ApprovedCommitTests(unittest.TestCase):
-    def admit(self, commits, head=APPROVED):
+    def admit(self, commits, head=APPROVED, behind=0):
         def call(path, payload=None):
             if payload is not None:
                 return self.comments.append((path, payload['body']))
             if path == 'pulls/7':
                 return {'head': {'sha': head}}
-            return {'commits': commits, 'total_commits': len(commits)}
+            return {'commits': commits, 'total_commits': len(commits), 'behind_by': behind}
 
         self.comments = []
         with mock.patch.object(approved_commit, 'call', side_effect=call), mock.patch.dict(os.environ, ENVIRONMENT):
@@ -37,6 +37,8 @@ class ApprovedCommitTests(unittest.TestCase):
         self.assertEqual(self.comments, [])
         with self.assertRaisesRegex(ValueError, 'another commit'):
             self.admit([signed], head='c' * 40)
+        with self.assertRaisesRegex(ValueError, 'main has commits'):
+            self.admit([signed], behind=1)
         for message in ('fix', 'fix\n\nSigned-off-by: Eve <eve@example.test>', 'fix Signed-off-by: Ada <ada@example.test>'):
             with self.assertRaises(ValueError):
                 self.admit([signed, commit(message, login='owner')])

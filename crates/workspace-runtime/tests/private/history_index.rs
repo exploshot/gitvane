@@ -167,10 +167,11 @@ async fn revoked_worker_is_owned_until_join_and_cannot_publish_held_population()
     service.start_admitted_history(repo, None, admitted.clone(), false).unwrap();
     started.await.unwrap();
     assert_eq!(deliveries.load(Ordering::SeqCst), 1);
-    let key = {
+    let (key, cancel) = {
         let entries = service.entries.lock().unwrap();
         assert_eq!(entries.len(), 1);
-        entries.values().next().unwrap().store_key.clone()
+        let entry = entries.values().next().unwrap();
+        (entry.store_key.clone(), entry.cancel.clone())
     };
     assert_eq!(store::get_commit_index_status(&db, &key).unwrap().unwrap().indexed_count, 0);
     assert!(scope.remove_repository_grant(identity.as_str()).unwrap());
@@ -179,6 +180,9 @@ async fn revoked_worker_is_owned_until_join_and_cannot_publish_held_population()
     let joined = tokio::task::spawn_blocking(move || finishing.shutdown());
     drop(service);
     assert!(weak.upgrade().is_some());
+    while !cancel.load(Ordering::SeqCst) {
+        tokio::task::yield_now().await;
+    }
     release.send(()).unwrap();
     joined.await.unwrap().unwrap();
     assert!(weak.upgrade().is_none());

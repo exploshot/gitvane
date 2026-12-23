@@ -35,6 +35,8 @@ def new_commits(commit):
     commits = []
     for page in range(1, MAX_PAGES + 1):
         answer = call(f'compare/{base}...{commit}?per_page={PAGE_SIZE}&page={page}')
+        if answer['behind_by']:
+            raise ValueError('main has commits this one lacks; it cannot land as it is, bring it up to date and read it again')
         commits.extend(answer['commits'])
         if len(commits) >= answer['total_commits']:
             return commits

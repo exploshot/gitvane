@@ -73,13 +73,7 @@ pub fn checkout_commit(
     safe_checkout(&repo, commit.as_object(), commit_oid, environment)?;
     repo.set_head_detached(oid).map_err(|err| git_err(CHECKOUT, err))?;
     run_post_checkout_hook(&repo, old_oid, oid, environment)?;
-    Ok(CheckoutOutcome {
-        head_oid: Some(oid.to_string()),
-        branch_name: None,
-        refusal_reason: None,
-        switch_return: None,
-        post_checkout_warning: None,
-    })
+    Ok(CheckoutOutcome { head_oid: Some(oid.to_string()), branch_name: None, refusal_reason: None })
 }
 
 pub fn checkout_branch(
@@ -99,8 +93,6 @@ pub fn checkout_branch(
             head_oid: Some(commit.id().to_string()),
             branch_name: Some(branch_name),
             refusal_reason: None,
-            switch_return: None,
-            post_checkout_warning: None,
         });
     }
     let Some((branch, remote)) = resolve_branch(&repo, &request.target)? else {
@@ -115,8 +107,6 @@ pub fn checkout_branch(
             head_oid: Some(oid),
             branch_name: None,
             refusal_reason: None,
-            switch_return: None,
-            post_checkout_warning: None,
         });
     };
     let commit = branch.get().peel_to_commit().map_err(|err| git_err(CHECKOUT, err))?;
@@ -163,8 +153,6 @@ pub fn checkout_branch(
         head_oid: Some(commit.id().to_string()),
         branch_name: Some(branch_name),
         refusal_reason: None,
-        switch_return: None,
-        post_checkout_warning: None,
     })
 }
 
@@ -742,16 +730,14 @@ pub(crate) fn resolve_branch<'repo>(
     Ok(Some((branch, Some((local.to_string(), remote_name.to_string())))))
 }
 
-// see NGG-4366: shared by checkout_branch's hard refusal and the switch
-// feature's early, pre-stash advisory check.
+// see NGG-4366
 pub(crate) fn other_worktree_for_branch(
     repo: &Repository,
     repo_path: &str,
     branch_name: &str,
 ) -> Result<Option<String>, Error> {
-    let Some(current) = repo.workdir() else {
-        return Ok(None);
-    };
+    let current =
+        repo.workdir().ok_or_else(|| Error::Validation { reason: WORKTREE_REQUIRED.into() })?;
     let current = current.canonicalize().map_err(|err| Error::Repo {
         operation: CHECKOUT,
         path: Some(current.to_path_buf()),
@@ -776,9 +762,6 @@ fn require_available_worktree_branch(
     repo_path: &str,
     branch_name: &str,
 ) -> Result<(), Error> {
-    if repo.workdir().is_none() {
-        return Err(Error::Validation { reason: WORKTREE_REQUIRED.into() });
-    }
     match other_worktree_for_branch(repo, repo_path, branch_name)? {
         Some(path) => Err(Error::Git {
             operation: CHECKOUT_REFUSED,

@@ -9,13 +9,9 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{StashEntry, StashListing};
 
-use crate::ref_transaction::transaction;
 use crate::repository::{git_err, open_repository};
 
 const STASH_LIST_OPERATION: &str = "list_stashes";
-const STASH_LOCATE_OPERATION: &str = "locate_stash";
-const STASH_OID_NOT_FOUND: &str = "no stash entry matches the saved oid";
-const STASH_MESSAGE_MISSING: &str = "stash reflog entry has no message";
 const STASH_UNTRACKED_PARENT_INDEX: usize = 2;
 const STASH_REF: &str = "refs/stash";
 const WIP_ON_PREFIX: &str = "WIP on ";
@@ -135,56 +131,6 @@ pub fn list_stashes(repo_path: &str) -> Result<StashListing, Error> {
     }
 
     Ok(StashListing { entries })
-}
-
-// see NGG-4366: stash identity is the oid a save returned, found under the
-// same ref lock `LockedStash` uses, never by re-reading stash@{0}.
-pub(crate) fn locate_stash_by_oid(
-    repo_path: &str,
-    environment: GitEnvironmentPolicy,
-    oid: Oid,
-) -> Result<StashEntry, Error> {
-    let repository = open_repository(repo_path)?;
-    let mut lock = transaction(&repository, environment, STASH_LOCATE_OPERATION)?;
-    lock.lock_ref(STASH_REF)?;
-    let target = oid.to_string();
-    let mut found: Option<(usize, String)> = None;
-    {
-        let reflog =
-            repository.reflog(STASH_REF).map_err(|err| git_err(STASH_LOCATE_OPERATION, err))?;
-        for index in 0..reflog.len() {
-            let Some(entry) = reflog.get(index) else { continue };
-            if entry.id_new().to_string() != target {
-                continue;
-            }
-            let message = entry
-                .message()
-                .map_err(|err| git_err(STASH_LOCATE_OPERATION, err))?
-                .ok_or_else(|| Error::Git {
-                    operation: STASH_LOCATE_OPERATION,
-                    detail: STASH_MESSAGE_MISSING.to_owned(),
-                })?
-                .to_owned();
-            found = Some((index, message));
-            break;
-        }
-    }
-    drop(lock);
-    let (index, message) = found.ok_or_else(|| Error::Git {
-        operation: STASH_LOCATE_OPERATION,
-        detail: format!("{STASH_OID_NOT_FOUND}: {target}"),
-    })?;
-    let created_ats = stash_created_ats(&repository)?;
-    let (parent_oid, untracked_parent_oid) = stash_parent_oids(&repository, oid)?;
-    Ok(StashEntry {
-        index,
-        oid: target,
-        parent_oid,
-        untracked_parent_oid,
-        branch_name: branch_name_from_message(&message),
-        message,
-        created_at: created_ats.get(index).copied(),
-    })
 }
 
 fn stash_parent_oids(repository: &Repository, oid: Oid) -> Result<(String, Option<String>), Error> {

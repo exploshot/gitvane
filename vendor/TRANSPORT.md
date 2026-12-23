@@ -45,6 +45,9 @@ server authenticate the connection itself and keep it; this build has neither.
 A request
 whose body has started is never repeated. WinHTTP is unchanged.
 
+An OpenSSL stream keeps the error text of its socket, so a stalled or closed
+connection is reported as such instead of `SSL error: syscall failure`.
+
 ## HTTP TLS trust
 
 Native HTTP reads `http.sslCAInfo` and `http.sslCAPath` for the full request URL

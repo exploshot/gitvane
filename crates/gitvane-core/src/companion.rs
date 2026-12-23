@@ -75,6 +75,7 @@ mod refresh;
 mod repository;
 mod writing;
 
+use repository::{FileRead, within_read_limit};
 use writing::comment_rights;
 
 const COMPANION_OPERATION: &str = "companion";
@@ -1254,16 +1255,21 @@ impl CompanionHost {
                 self.issue(&device, &repository, tracker, &key).await?
             }
             CompanionRequest::History { repository, reference, after } => {
-                self.history(&repository, reference, after).await?
+                within_read_limit(self.history(&device, &repository, reference, after)).await?
             }
             CompanionRequest::Changes { repository, commit, stash } => {
-                self.changes(&repository, &commit, stash).await?
+                within_read_limit(self.changes(&device, &repository, &commit, stash)).await?
             }
             CompanionRequest::ChangeFile { repository, commit, stash, file, from } => {
-                self.change_file(&repository, &commit, stash, &file, from).await?
+                let asked = FileRead { commit: &commit, stash, key: &file, from };
+                within_read_limit(self.change_file(&device, &repository, asked)).await?
             }
-            CompanionRequest::Refs { repository } => self.refs(&repository).await?,
-            CompanionRequest::Stashes { repository } => self.stashes(&repository).await?,
+            CompanionRequest::Refs { repository } => {
+                within_read_limit(self.refs(&device, &repository)).await?
+            }
+            CompanionRequest::Stashes { repository } => {
+                within_read_limit(self.stashes(&device, &repository)).await?
+            }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,
             CompanionRequest::Device { knows } => self.device(&device, &knows).await?,

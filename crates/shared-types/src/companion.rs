@@ -711,6 +711,8 @@ pub struct CompanionHistory {
     pub branch: Option<String>,
     pub commits: Vec<CompanionCommit>,
     pub next: Option<CompanionHistoryCursor>,
+    #[serde(default)]
+    pub cut: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

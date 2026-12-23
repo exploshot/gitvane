@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use git_engine::{GitEnvironmentPolicy, GraphPageLimits, GraphPageStore};
 use shared_errors::{CompanionRejection, Error, Result};
@@ -10,10 +11,11 @@ use shared_types::companion::{
     CompanionStashes,
 };
 use shared_types::{
-    CommitNode, DiffFile, DiffFileStats, DiffFileSummary, DiffTarget, GraphCursor, GraphPage,
-    GraphPageRef, GraphPageRequest, GraphSeedFilter, RefKind, StashEntry,
+    BranchRef, CommitNode, DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffTarget,
+    GraphCursor, GraphPage, GraphPageRef, GraphPageRequest, GraphSeedFilter, RefKind, StashEntry,
 };
-use tokio::sync::{Mutex as AsyncMutex, MutexGuard, OnceCell};
+use team_docs::DeviceId;
+use tokio::sync::{Mutex as AsyncMutex, OnceCell, OwnedMutexGuard};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::commit_diff::{commit_diff_target, stash_diff_targets};
 use workspace_runtime::reads::{ReadOperation, ReadResult, execute_read};
@@ -25,6 +27,8 @@ use super::{
 };
 
 const HISTORY_PAGE: u32 = 50;
+const READ_LIMIT: Duration = Duration::from_secs(25);
+const MAX_DIFF_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 const READS_PER_MINUTE: usize = 120;
 const MAX_SCANNED_REFERENCES: usize = 10_000;
 const MAX_REFERENCE_BYTES: usize = 1024;
@@ -33,14 +37,44 @@ const MAX_LISTED_BRANCHES: usize = 200;
 const MAX_LISTED_TAGS: usize = 200;
 const MAX_LISTED_STASHES: usize = 100;
 const MAX_LIST_BYTES: usize = 128 * 1024;
+const MAX_BRANCH_BYTES: usize = 2 * MAX_LIST_BYTES;
 const COMMIT_ID_LENGTHS: [usize; 2] = [40, 64];
 const REFERENCE_PREFIXES: [&str; 3] = ["refs/heads/", "refs/remotes/", "refs/tags/"];
 
+type Turn = OwnedMutexGuard<()>;
+
 #[derive(Default)]
 pub(super) struct HistoryReads {
-    turn: AsyncMutex<()>,
-    recent: Refreshes,
+    turns: AsyncMutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
+    recent: AsyncMutex<BTreeMap<String, Refreshes>>,
+    listed: AsyncMutex<Option<Listed>>,
     pages: OnceCell<Arc<Mutex<GraphPageStore>>>,
+}
+
+impl HistoryReads {
+    async fn admit(&self, device: &DeviceId) -> bool {
+        let mut recent = self.recent.lock().await;
+        recent.entry(device.to_hex()).or_default().admit_within(READS_PER_MINUTE).await
+    }
+
+    async fn turn(&self, repository: &str) -> Turn {
+        let turn = Arc::clone(self.turns.lock().await.entry(repository.to_owned()).or_default());
+        turn.lock_owned().await
+    }
+}
+
+struct Listed {
+    repository: String,
+    commit: String,
+    stash: bool,
+    files: Arc<Vec<Changed>>,
+}
+
+pub(super) struct FileRead<'asked> {
+    pub(super) commit: &'asked str,
+    pub(super) stash: bool,
+    pub(super) key: &'asked str,
+    pub(super) from: u64,
 }
 
 struct Changed {
@@ -52,6 +86,27 @@ impl Changed {
     fn key(&self) -> Option<&str> {
         self.summary.new_path.as_deref().or(self.summary.old_path.as_deref())
     }
+}
+
+pub(super) async fn within_read_limit(
+    work: impl Future<Output = Result<CompanionReply>>,
+) -> Result<CompanionReply> {
+    tokio::time::timeout(READ_LIMIT, work).await.map_err(|_| rejected(CompanionRejection::ReadTimedOut))?
+}
+
+async fn probe<T: Send + 'static>(
+    repository: &OpenRepository,
+    turn: Turn,
+    read: impl FnOnce(&str) -> Result<T> + Send + 'static,
+) -> Result<(T, Turn)> {
+    let path = repository.path.clone();
+    run_blocking(COMPANION_OPERATION, move || {
+        if !path.is_dir() {
+            return Err(rejected(CompanionRejection::RepositoryUnknown));
+        }
+        Ok((read(&path.to_string_lossy())?, turn))
+    })
+    .await
 }
 
 fn graph_pages() -> Result<Arc<Mutex<GraphPageStore>>> {
@@ -111,20 +166,21 @@ struct Counts {
     additions: Option<u64>,
     deletions: Option<u64>,
     binary: bool,
+    bytes: u64,
 }
 
-fn counts(stats: &[DiffFileStats], summary: &DiffFileSummary) -> Counts {
-    let held = |path: &str| {
-        summary.new_path.as_deref() == Some(path) || summary.old_path.as_deref() == Some(path)
-    };
+fn counts(stats: &[DiffFileStats], key: &str) -> Counts {
     for stats in stats {
         match stats {
-            DiffFileStats::Ready { path, additions, deletions, binary, .. } if held(path) => {
+            DiffFileStats::Ready { path, additions, deletions, binary, old_bytes, new_bytes }
+                if path == key =>
+            {
                 let counted = |lines: &u32| (!*binary).then(|| u64::from(*lines));
                 return Counts {
                     additions: counted(additions),
                     deletions: counted(deletions),
                     binary: *binary,
+                    bytes: old_bytes.saturating_add(*new_bytes),
                 };
             }
             DiffFileStats::Ready { .. }
@@ -136,12 +192,26 @@ fn counts(stats: &[DiffFileStats], summary: &DiffFileSummary) -> Counts {
     Counts::default()
 }
 
-fn content(file: &DiffFile) -> CompanionDiffContent {
+fn unread(counts: &Counts) -> Option<CompanionDiffContent> {
+    if counts.binary {
+        Some(CompanionDiffContent::Binary)
+    } else if counts.bytes > MAX_DIFF_SOURCE_BYTES {
+        Some(CompanionDiffContent::Omitted)
+    } else {
+        None
+    }
+}
+
+fn content(file: &DiffFile, counts: &Counts) -> CompanionDiffContent {
     if file.binary {
         CompanionDiffContent::Binary
     } else if !file.hunks.is_empty() {
         CompanionDiffContent::Text
-    } else if file.content_unchanged {
+    } else if file.content_unchanged
+        || (matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied)
+            && counts.additions == Some(0)
+            && counts.deletions == Some(0))
+    {
         CompanionDiffContent::Unchanged
     } else {
         CompanionDiffContent::Omitted
@@ -149,19 +219,14 @@ fn content(file: &DiffFile) -> CompanionDiffContent {
 }
 
 impl CompanionHost {
-    fn present_repository(&self, id: &str) -> Result<OpenRepository> {
+    async fn opened(&self, device: &DeviceId, id: &str) -> Result<(OpenRepository, Turn)> {
         let repository = self.repository(id)?;
-        if repository.path.is_dir() {
-            return Ok(repository);
-        }
-        Err(rejected(CompanionRejection::RepositoryUnknown))
-    }
-
-    async fn read_turn(&self) -> Result<MutexGuard<'_, ()>> {
-        if !self.history.recent.admit_within(READS_PER_MINUTE).await {
+        if !self.history.admit(device).await {
             return Err(rejected(CompanionRejection::ActionLimit));
         }
-        Ok(self.history.turn.lock().await)
+        let turn = self.history.turn(&repository.id).await;
+        let ((), turn) = probe(&repository, turn, |_| Ok(())).await?;
+        Ok((repository, turn))
     }
 
     async fn read_repository(
@@ -211,15 +276,22 @@ impl CompanionHost {
 
     pub(super) async fn history(
         &self,
+        device: &DeviceId,
         repository: &str,
         reference: Option<String>,
         after: Option<CompanionHistoryCursor>,
     ) -> Result<CompanionReply> {
-        let repository = self.present_repository(repository)?;
-        let _turn = self.read_turn().await?;
-        let path = repository.path.to_string_lossy().into_owned();
-        let snapshot = run_blocking(COMPANION_OPERATION, move || {
-            git_engine::capture_commit_graph_refs_bounded(&path, MAX_SCANNED_REFERENCES)
+        let (repository, turn) = self.opened(device, repository).await?;
+        let asked =
+            reference.clone().filter(|name| after.is_none() && name.len() <= MAX_REFERENCE_BYTES);
+        let ((named, snapshot), _turn) = probe(&repository, turn, move |path| {
+            let named = match asked.filter(|name| short_name(name).is_some()) {
+                Some(name) => git_engine::reference_commit(path, &name)?,
+                None => None,
+            };
+            let snapshot =
+                git_engine::capture_commit_graph_refs_bounded(path, MAX_SCANNED_REFERENCES)?;
+            Ok((named, snapshot))
         })
         .await?;
         let references = snapshot.graph_refs();
@@ -227,20 +299,14 @@ impl CompanionHost {
         let branch = shown.and_then(short_name).map(text);
         let tip = match (&after, &reference) {
             (Some(after), _) => Some(commit_id(&after.tip)?.to_owned()),
-            (None, Some(reference)) => Some(
-                references
-                    .iter()
-                    .find(|held| held.full_name == *reference)
-                    .map(|held| held.target_sha.clone())
-                    .ok_or_else(gone)?,
-            ),
+            (None, Some(_)) => Some(named.ok_or_else(gone)?),
             (None, None) => self
                 .read_repository(&repository, ReadOperation::ResolveHeadCommit {})
                 .await?
                 .into_resolve_head_commit()?,
         };
         let Some(tip) = tip else {
-            let history = CompanionHistory { branch, commits: Vec::new(), next: None };
+            let history = CompanionHistory { branch, commits: Vec::new(), next: None, cut: false };
             return Ok(CompanionReply::History { history });
         };
         let pages = self.history.pages.get_or_try_init(|| async { graph_pages() }).await?.clone();
@@ -267,7 +333,9 @@ impl CompanionHost {
             snapshot: cursor.snapshot_id,
             position: cursor.position,
         });
-        Ok(CompanionReply::History { history: CompanionHistory { branch, commits, next } })
+        let cut = next.is_none() && page.truncation.is_some();
+        let history = CompanionHistory { branch, commits, next, cut };
+        Ok(CompanionReply::History { history })
     }
 
     async fn listed_stashes(&self, repository: &OpenRepository) -> Result<Vec<StashEntry>> {
@@ -336,15 +404,54 @@ impl CompanionHost {
         self.read_repository(repository, operation).await?.into_diff_stats()
     }
 
+    async fn list_changes(
+        &self,
+        repository: &OpenRepository,
+        id: &str,
+        stash: bool,
+    ) -> Result<(CompanionCommit, String, Arc<Vec<Changed>>)> {
+        let (commit, message, files) = self.changed(repository, id, stash).await?;
+        let files = Arc::new(files);
+        *self.history.listed.lock().await = Some(Listed {
+            repository: repository.id.clone(),
+            commit: id.to_owned(),
+            stash,
+            files: Arc::clone(&files),
+        });
+        Ok((commit, message, files))
+    }
+
+    async fn listed_changes(
+        &self,
+        repository: &OpenRepository,
+        id: &str,
+        stash: bool,
+    ) -> Result<Arc<Vec<Changed>>> {
+        let held = self
+            .history
+            .listed
+            .lock()
+            .await
+            .as_ref()
+            .filter(|held| {
+                held.repository == repository.id && held.commit == id && held.stash == stash
+            })
+            .map(|held| Arc::clone(&held.files));
+        match held {
+            Some(files) => Ok(files),
+            None => Ok(self.list_changes(repository, id, stash).await?.2),
+        }
+    }
+
     pub(super) async fn changes(
         &self,
+        device: &DeviceId,
         repository: &str,
         id: &str,
         stash: bool,
     ) -> Result<CompanionReply> {
-        let repository = self.present_repository(repository)?;
-        let _turn = self.read_turn().await?;
-        let (commit, message, changed) = self.changed(&repository, id, stash).await?;
+        let (repository, _turn) = self.opened(device, repository).await?;
+        let (commit, message, changed) = self.list_changes(&repository, id, stash).await?;
         let mut files = Vec::new();
         let mut counted: Option<(DiffTarget, Vec<DiffFileStats>)> = None;
         for file in changed.iter().take(MAX_REVIEW_FILES) {
@@ -353,7 +460,7 @@ impl CompanionHost {
                 _ => self.stats(&repository, &file.target, Vec::new()).await?,
             };
             if let Some(key) = file.key() {
-                let Counts { additions, deletions, .. } = counts(&stats, &file.summary);
+                let Counts { additions, deletions, .. } = counts(&stats, key);
                 files.push(CompanionReviewFile {
                     key: key.to_owned(),
                     path: shown_path(key),
@@ -375,45 +482,65 @@ impl CompanionHost {
 
     pub(super) async fn change_file(
         &self,
+        device: &DeviceId,
         repository: &str,
-        id: &str,
-        stash: bool,
-        key: &str,
-        from: u64,
+        asked: FileRead<'_>,
     ) -> Result<CompanionReply> {
-        let repository = self.present_repository(repository)?;
-        let _turn = self.read_turn().await?;
-        let (_, _, changed) = self.changed(&repository, id, stash).await?;
+        let FileRead { commit, stash, key, from } = asked;
+        let (repository, _turn) = self.opened(device, repository).await?;
+        let changed = self.listed_changes(&repository, commit, stash).await?;
         let held = changed.iter().find(|file| file.key() == Some(key)).ok_or_else(gone)?;
-        let operation =
-            ReadOperation::DiffFile { target: held.target.clone(), path: key.to_owned() };
-        let file = self.read_repository(&repository, operation).await?.into_diff_file()?;
         let stats = self.stats(&repository, &held.target, vec![key.to_owned()]).await?;
-        let Counts { additions, deletions, binary } = counts(&stats, &held.summary);
-        let content = if binary { CompanionDiffContent::Binary } else { content(&file) };
+        let counts = counts(&stats, key);
+        let (content, hunks) = match unread(&counts) {
+            Some(content) => (content, Vec::new()),
+            None => {
+                let operation =
+                    ReadOperation::DiffFile { target: held.target.clone(), path: key.to_owned() };
+                let file = self.read_repository(&repository, operation).await?.into_diff_file()?;
+                (content(&file, &counts), file.hunks)
+            }
+        };
         let diff = CompanionFileDiff {
             path: shown_path(key),
-            previous_path: file
+            previous_path: held
+                .summary
                 .old_path
                 .as_deref()
                 .filter(|previous| *previous != key)
                 .map(shown_path),
-            kind: file.status,
-            additions,
-            deletions,
+            kind: held.summary.status,
+            additions: counts.additions,
+            deletions: counts.deletions,
             content,
             lines: Vec::new(),
             next: Some(u64::MAX),
             comments: Vec::new(),
         };
-        Ok(CompanionReply::ReviewFile { file: paged_diff(diff, file.hunks, from)? })
+        Ok(CompanionReply::ReviewFile { file: paged_diff(diff, hunks, from)? })
     }
 
-    pub(super) async fn refs(&self, repository: &str) -> Result<CompanionReply> {
-        let repository = self.present_repository(repository)?;
-        let _turn = self.read_turn().await?;
-        let branches =
-            self.read_repository(&repository, ReadOperation::Branches {}).await?.into_branches()?;
+    pub(super) async fn refs(&self, device: &DeviceId, repository: &str) -> Result<CompanionReply> {
+        let (repository, turn) = self.opened(device, repository).await?;
+        let mut branches = self
+            .read_repository(&repository, ReadOperation::BranchRefs {})
+            .await?
+            .into_branches()?;
+        branches
+            .retain(|branch| matches!(branch.kind, RefKind::LocalBranch | RefKind::RemoteBranch));
+        let branch_count = branches.len();
+        branches.sort_by_key(|branch| !branch.is_head);
+        let (mut shown, remotes): (Vec<BranchRef>, Vec<BranchRef>) = branches
+            .into_iter()
+            .filter(|branch| branch.full_name.len() <= MAX_REFERENCE_BYTES)
+            .partition(|branch| matches!(branch.kind, RefKind::LocalBranch));
+        shown.truncate(MAX_LISTED_BRANCHES);
+        let (mut shown, _turn) = probe(&repository, turn, move |path| {
+            git_engine::count_branch_divergence(path, &mut shown)?;
+            Ok(shown)
+        })
+        .await?;
+        shown.extend(remotes.into_iter().take(MAX_LISTED_BRANCHES));
         let tags = self.read_repository(&repository, ReadOperation::Tags {}).await?.into_tags()?;
         let worktrees = self
             .read_repository(&repository, ReadOperation::Worktrees {})
@@ -426,27 +553,22 @@ impl CompanionHost {
                 Some((worktree.branch_name.as_deref()?, folder))
             })
             .collect::<BTreeMap<_, _>>();
-        let listed = branches
-            .iter()
-            .filter(|branch| branch.full_name.len() <= MAX_REFERENCE_BYTES)
-            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch | RefKind::RemoteBranch))
-            .take(MAX_LISTED_BRANCHES)
-            .map(|branch| {
-                let remote = matches!(branch.kind, RefKind::RemoteBranch);
-                CompanionBranch {
-                    reference: branch.full_name.clone(),
-                    name: text(&branch.name),
-                    remote,
-                    current: branch.is_head,
-                    ahead: branch.ahead,
-                    behind: branch.behind,
-                    upstream: branch.upstream.as_deref().map(text),
-                    worktree: worktrees.get(branch.name.as_str()).filter(|_| !remote).cloned(),
-                }
-            });
+        let listed = shown.iter().map(|branch| {
+            let remote = matches!(branch.kind, RefKind::RemoteBranch);
+            CompanionBranch {
+                reference: branch.full_name.clone(),
+                name: text(&branch.name),
+                remote,
+                current: branch.is_head,
+                ahead: branch.ahead,
+                behind: branch.behind,
+                upstream: branch.upstream.as_deref().map(text),
+                worktree: worktrees.get(branch.name.as_str()).filter(|_| !remote).cloned(),
+            }
+        });
         let refs = CompanionRefs {
-            branches: within_budget(listed, MAX_LIST_BYTES)?,
-            branch_count: branches.len(),
+            branches: within_budget(listed, MAX_BRANCH_BYTES)?,
+            branch_count,
             tag_count: tags.len(),
             tags: within_budget(
                 tags.into_iter()
@@ -458,9 +580,12 @@ impl CompanionHost {
         Ok(CompanionReply::Refs { refs })
     }
 
-    pub(super) async fn stashes(&self, repository: &str) -> Result<CompanionReply> {
-        let repository = self.present_repository(repository)?;
-        let _turn = self.read_turn().await?;
+    pub(super) async fn stashes(
+        &self,
+        device: &DeviceId,
+        repository: &str,
+    ) -> Result<CompanionReply> {
+        let (repository, _turn) = self.opened(device, repository).await?;
         let held = self.listed_stashes(&repository).await?;
         let listed = held.iter().take(MAX_LISTED_STASHES).map(stash_commit);
         let stashes =

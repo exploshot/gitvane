@@ -844,12 +844,14 @@ pub struct CompanionHistory {
     pub branch: Option<String>,
     pub commits: Vec<CompanionCommit>,
     pub next: Option<CompanionHistoryCursor>,
+    pub cut: bool,
 }
 
 impl From<CoreHistory> for CompanionHistory {
     fn from(history: CoreHistory) -> Self {
         Self {
             branch: history.branch,
+            cut: history.cut,
             commits: history.commits.into_iter().map(CompanionCommit::from).collect(),
             next: history.next.map(|next| CompanionHistoryCursor {
                 tip: next.tip,

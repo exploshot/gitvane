@@ -4,6 +4,7 @@ use record_seed::SeedStore;
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -2060,4 +2061,74 @@ async fn a_repository_that_is_gone_is_answered_as_unknown() {
     let asked = browsed.history(None, None).await.map(drop);
 
     refused(asked, CompanionRejection::RepositoryUnknown);
+}
+
+const MANY_BRANCHES: usize = 200;
+const HANGING: &str = "refs/heads/hang";
+
+#[tokio::test]
+async fn a_phone_sees_the_checked_out_branch_first_and_remote_branches_beside_many_local_ones() {
+    let browsed = browsed().await;
+    let repository = git2::Repository::open(browsed.directory.path()).unwrap();
+    let head = git2::Oid::from_str(&committed(&repository, "one\n")).unwrap();
+    for index in 0..MANY_BRANCHES {
+        repository.reference(&format!("refs/heads/a{index:03}"), head, false, "test").unwrap();
+    }
+    repository.reference("refs/remotes/origin/main", head, false, "test").unwrap();
+    repository.reference("refs/tags/v1", head, false, "test").unwrap();
+
+    let request = CompanionRequest::Refs { repository: browsed.repository.clone() };
+    let reply = browsed.ask(request).await.unwrap();
+
+    let CompanionReply::Refs { refs } = reply else { panic!("no references: {reply:?}") };
+    assert_eq!(refs.branch_count, MANY_BRANCHES + 2);
+    assert!(refs.branches.first().is_some_and(|branch| branch.current));
+    assert!(refs.branches.iter().any(|branch| branch.remote));
+    assert_eq!(refs.tags, ["v1"]);
+}
+
+fn answer_hanging_read(fifo: &Path) -> bool {
+    let opened = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo);
+    match opened {
+        Ok(_) => true,
+        Err(error) if error.raw_os_error() == Some(libc::ENXIO) => false,
+        Err(error) => panic!("the pipe cannot be opened: {error}"),
+    }
+}
+
+struct ReleasedPipe<'fifo>(&'fifo Path);
+
+impl Drop for ReleasedPipe<'_> {
+    fn drop(&mut self) {
+        answer_hanging_read(self.0);
+    }
+}
+
+#[tokio::test]
+async fn a_hung_read_of_one_repository_holds_no_read_of_another() {
+    let browsed = browsed().await;
+    let other = tempfile::tempdir().unwrap();
+    committed(&git2::Repository::init(other.path()).unwrap(), "one\n");
+    browsed.desktop.session.open_repository(other.path().to_path_buf()).await.unwrap();
+    let listed = browsed.ask(CompanionRequest::Repositories).await.unwrap();
+    let CompanionReply::Repositories { repositories } = listed else { panic!("{listed:?}") };
+    let other = repositories.into_iter().find(|held| held.id != browsed.repository).unwrap();
+    let fifo = browsed.directory.path().join(".git").join(HANGING);
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+
+    let _release = ReleasedPipe(&fifo);
+    let mut hung = Box::pin(browsed.history(Some(HANGING), None));
+    tokio::select! {
+        biased;
+        _ = &mut hung => panic!("the read did not hang"),
+        () = async {
+            let request =
+                CompanionRequest::History { repository: other.id, reference: None, after: None };
+            let reply = browsed.ask(request).await.unwrap();
+            assert!(matches!(reply, CompanionReply::History { history } if history.commits.len() == 1));
+            while !answer_hanging_read(&fifo) {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
 }

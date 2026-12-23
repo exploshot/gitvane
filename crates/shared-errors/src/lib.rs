@@ -194,7 +194,7 @@ fn hook_output_display(stderr: &str) -> String {
 
 fn schema_update_guidance(found: &u32, expected: &u32) -> &'static str {
     if found > expected {
-        "; a newer GitVane or gv version wrote this data; update GitVane or gv before trying again"
+        "; if a newer GitVane or gv wrote this data, update this one before trying again"
     } else {
         ""
     }

@@ -781,6 +781,10 @@ fn repository_lease_request_at(
 pub(crate) fn lease_error(admission: &RepositoryAdmission) -> impl Fn(LeaseError) -> Error + '_ {
     move |error| map_lease_error(admission, error)
 }
+pub(crate) fn ledger_storage_failure(detail: String) -> Error {
+    Error::Store { operation: "lease", table: "lease_ledger".to_owned(), detail }
+}
+
 pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError) -> Error {
     match error {
         LeaseError::OccupiedByAgent { worktree, owner, task_id }
@@ -798,9 +802,7 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
             Error::RepositoryNotInSession { path: Some(admission.local().to_path_buf()) }
         }
         LeaseError::StateUnavailable => Error::RepositoryLeaseStateUnavailable,
-        LeaseError::Storage { detail } => {
-            Error::Store { operation: "lease", table: "lease_ledger".to_owned(), detail }
-        }
+        LeaseError::Storage { detail } => ledger_storage_failure(detail),
         LeaseError::RepositoryLeaseClosed { lease_id, fence } => {
             Error::RepositoryLeaseClosed { lease_id, fence }
         }

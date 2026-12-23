@@ -26,8 +26,7 @@ fn newer_ledger_format_requires_updating_gitvane_without_changing_the_file() {
         Error::Migration { version_found: NEXT_FORMAT, version_expected: ENGINE_FORMAT }
     ));
     let message = error.to_string();
-    assert!(message.contains("a newer GitVane or gv version wrote this data"));
-    assert!(message.contains("update GitVane or gv before trying again"));
+    assert!(message.contains("a newer GitVane or gv wrote this data, update this one"));
     assert_eq!(std::fs::read(&path).expect("read ledger"), before);
     assert_eq!(stored_engine_format(&path).expect("stored format"), Some(NEXT_FORMAT));
 }

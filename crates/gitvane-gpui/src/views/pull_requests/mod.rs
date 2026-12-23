@@ -517,7 +517,7 @@ impl PullRequestPanel {
             Ok((loaded, now, checks)) => {
                 self.check_queue = checks;
                 let needs_sweep = sweep_requested && loaded.needs_initial_sweep;
-                self.apply(loaded, now, cx);
+                self.apply(loaded, now, needs_sweep, cx);
                 needs_sweep
             }
             Err(error) => {
@@ -531,7 +531,13 @@ impl PullRequestPanel {
         }
     }
 
-    fn apply(&mut self, loaded: DashboardPullRequests, now: i64, cx: &mut Context<Self>) {
+    fn apply(
+        &mut self,
+        loaded: DashboardPullRequests,
+        now: i64,
+        sweep_starts: bool,
+        cx: &mut Context<Self>,
+    ) {
         let load_key = load_failure_key();
         let hidden_key = MessageKey::bare(
             copy::PR_HIDDEN_COUNT_GROUP,
@@ -541,10 +547,11 @@ impl PullRequestPanel {
             HiddenByFilter::Unavailable(error) => Some(failure_detail(error)),
             HiddenByFilter::NotFiltered | HiddenByFilter::Count(_) => None,
         };
-        let current: Vec<(MessageKey, PullRequestNotice)> = pull_request_notices(&loaded)
-            .into_iter()
-            .map(|notice| (notice_key(&notice), notice))
-            .collect();
+        let current: Vec<(MessageKey, PullRequestNotice)> =
+            pull_request_notices(&loaded, sweep_starts)
+                .into_iter()
+                .map(|notice| (notice_key(&notice), notice))
+                .collect();
         let announced = std::mem::replace(
             &mut self.announced_notices,
             current.iter().map(|(key, _)| key.clone()).collect(),

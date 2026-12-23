@@ -156,7 +156,12 @@ fn notice_reason(notice: DashboardPullRequestNotice) -> Option<&'static str> {
         DashboardPullRequestNotice::Incomplete(failure) => Some(match failure {
             DashboardInboxFailure::Authentication => copy::PR_NOTICE_REASON_AUTHENTICATION,
             DashboardInboxFailure::Offline => copy::PR_NOTICE_REASON_OFFLINE,
-            DashboardInboxFailure::Other => copy::PR_NOTICE_REASON_OTHER,
+            DashboardInboxFailure::RefreshStalled => copy::PR_NOTICE_REASON_STALLED,
+            DashboardInboxFailure::InvalidPage => copy::PR_NOTICE_REASON_INVALID_PAGE,
+            DashboardInboxFailure::PageLimitReached => copy::PR_NOTICE_REASON_PAGE_LIMIT,
+            DashboardInboxFailure::Provider | DashboardInboxFailure::Other => {
+                copy::PR_NOTICE_REASON_OTHER
+            }
         }),
         DashboardPullRequestNotice::Reconnect
         | DashboardPullRequestNotice::NeverSynced
@@ -191,17 +196,21 @@ impl PullRequestNotice {
 
 fn collect_notices<'a>(
     groups: impl Iterator<Item = &'a DashboardPullRequestGroup>,
-    informational: bool,
+    announced: impl Fn(DashboardPullRequestNotice) -> bool,
 ) -> Vec<PullRequestNotice> {
     let mut notices = Vec::new();
     for group in groups {
-        let group_notice = group.notice.map(|notice| (notice, None));
-        let account_notices =
-            group.account_notices.iter().map(|account| (account.notice, account.login.clone()));
-        for (notice, login) in group_notice
-            .into_iter()
-            .chain(account_notices)
-            .filter(|(notice, _)| notice.is_informational() == informational)
+        let account_notices: Vec<(DashboardPullRequestNotice, Option<String>)> = group
+            .account_notices
+            .iter()
+            .map(|account| (account.notice, account.login.clone()))
+            .collect();
+        let group_notice = group
+            .notice
+            .filter(|notice| !account_notices.iter().any(|(existing, _)| existing == notice))
+            .map(|notice| (notice, None));
+        for (notice, login) in
+            group_notice.into_iter().chain(account_notices).filter(|(notice, _)| announced(*notice))
         {
             let notice = PullRequestNotice {
                 text: notice_text(notice),
@@ -216,8 +225,14 @@ fn collect_notices<'a>(
     notices
 }
 
-pub fn pull_request_notices(pull_requests: &DashboardPullRequests) -> Vec<PullRequestNotice> {
-    collect_notices(pull_requests.groups.iter(), false)
+pub fn pull_request_notices(
+    pull_requests: &DashboardPullRequests,
+    sweep_starts: bool,
+) -> Vec<PullRequestNotice> {
+    let stalled = DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::RefreshStalled);
+    collect_notices(pull_requests.groups.iter(), |notice| {
+        !(notice.is_informational() || sweep_starts && notice == stalled)
+    })
 }
 
 pub fn filter_label(filter: DashboardPullRequestFilter) -> &'static str {
@@ -1045,10 +1060,13 @@ impl PullRequestCardState {
             chips: Vec::new(),
             deferred: 0,
             deferred_shown: false,
-            team_lines: collect_notices(pull_requests.groups_for(filter), true)
-                .iter()
-                .map(PullRequestNotice::identity)
-                .collect(),
+            team_lines: collect_notices(
+                pull_requests.groups_for(filter),
+                DashboardPullRequestNotice::is_informational,
+            )
+            .iter()
+            .map(PullRequestNotice::identity)
+            .collect(),
             hidden: match pull_requests.hidden_by_filter {
                 HiddenByFilter::Count(count) => Some(count),
                 HiddenByFilter::NotFiltered | HiddenByFilter::Unavailable(_) => None,

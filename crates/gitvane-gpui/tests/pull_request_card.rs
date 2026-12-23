@@ -1,15 +1,16 @@
 use std::collections::{HashMap, HashSet};
 
 use gitvane_core::dashboard_pull_requests::{
-    DashboardAccountNotice, DashboardPullRequestAccount, DashboardPullRequestCounts,
-    DashboardPullRequestFilter, DashboardPullRequestGroup, DashboardPullRequestNotice,
-    DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
+    DashboardAccountNotice, DashboardInboxFailure, DashboardPullRequestAccount,
+    DashboardPullRequestCounts, DashboardPullRequestFilter, DashboardPullRequestGroup,
+    DashboardPullRequestNotice, DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
 };
 use gitvane_core::pull_request_deferrals::deferral_until;
 use gitvane_gpui::atoms::pull_request_state_visual;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    Deferrals, PullRequestCardState, PullRequestRowView, is_browsable, stack_lead_of,
+    Deferrals, PullRequestCardState, PullRequestRowView, is_browsable, pull_request_notices,
+    stack_lead_of,
 };
 use gitvane_gpui::organisms::browser_groups;
 use gitvane_gpui::theme;
@@ -162,6 +163,31 @@ fn filters_select_the_matching_groups() {
         assert_eq!(shown, buckets);
         assert_eq!(view.filter, filter);
     }
+}
+
+#[test]
+fn a_single_failure_cause_produces_one_notice_not_two() {
+    let failure = DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::RefreshStalled);
+    let mut review_group = group(PrInboxBucket::ReviewRequested, Some(failure));
+    review_group.account_notices = vec![DashboardAccountNotice {
+        connection_id: CONNECTION.to_owned(),
+        login: Some(LOGIN.to_owned()),
+        notice: failure,
+    }];
+    let source = DashboardPullRequests {
+        counts: DashboardPullRequestCounts::default(),
+        state_counts: PrInboxStateCounts::default(),
+        groups: vec![review_group],
+        account_identities: HashMap::new(),
+        shows_account_login: true,
+        accounts_exist: true,
+        needs_initial_sweep: false,
+        hidden_by_filter: HiddenByFilter::NotFiltered,
+    };
+    let notices = pull_request_notices(&source, false);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].login.as_deref(), Some(LOGIN));
+    assert!(pull_request_notices(&source, true).is_empty());
 }
 
 fn authored_card(rows: Vec<DashboardPullRequestRow>) -> PullRequestCardState {

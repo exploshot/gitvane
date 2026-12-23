@@ -1,6 +1,11 @@
+use git_engine::validated_team_document_identifier;
 use shared_errors::{Error, TeamDocumentRejection};
+use store::open_peer_sql_store;
 use team_docs::{DeviceId, DeviceKey};
-use workspace_runtime::presence::{PresenceContext, PresenceHub, PresenceState};
+use workspace_runtime::multiplan_actions::create;
+use workspace_runtime::presence::{
+    PresenceContext, PresenceHub, PresenceState, programme_document,
+};
 
 const DOCUMENT: &str = "doc-1";
 
@@ -50,4 +55,13 @@ fn untrusted_sender_is_rejected_and_trusted_sender_is_listed() {
         spoofed,
         Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer }
     ));
+}
+
+#[test]
+fn programme_document_identifier_fits_a_real_multiplan_id() {
+    let directory = tempfile::tempdir().expect("programme document data directory");
+    let store = open_peer_sql_store(directory.path()).expect("programme document store");
+    let analysis = create(&store, "Release".to_owned(), 1).expect("create multiplan");
+    let document = programme_document(&analysis.snapshot.multiplan.id);
+    validated_team_document_identifier(&document).expect("programme document identifier");
 }

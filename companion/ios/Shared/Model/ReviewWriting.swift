@@ -8,10 +8,14 @@ struct UnsentKey: Hashable, Codable {
         case draft(comment: String)
         case summary
         case change(CompanionChange)
+        case issueComment(tracker: String?, key: String)
+        case issueMove(tracker: String?, key: String, id: String)
 
         var keepsText: Bool {
-            if case .change = self { return false }
-            return true
+            switch self {
+            case .change, .issueMove: false
+            case .lines, .reply, .edit, .draft, .summary, .issueComment: true
+            }
         }
 
         var startsEmpty: Bool { self == .summary || !keepsText }
@@ -25,6 +29,15 @@ struct UnsentKey: Hashable, Codable {
         repository = review.repository
         number = review.number
         self.target = target
+    }
+
+    init(_ issue: IssueReference, _ change: CompanionIssueChange) {
+        repository = issue.repository
+        number = 0
+        target = switch change {
+        case .comment: .issueComment(tracker: issue.tracker, key: issue.key)
+        case .move(let id): .issueMove(tracker: issue.tracker, key: issue.key, id: id)
+        }
     }
 }
 
@@ -100,6 +113,15 @@ extension CompanionChange {
     var isMerge: Bool {
         if case .merge = self { return true }
         return false
+    }
+}
+
+extension CompanionIssue {
+    func allows(_ change: CompanionIssueChange) -> Bool {
+        switch change {
+        case .comment: canComment
+        case .move(let id): moves.contains { $0.id == id }
+        }
     }
 }
 

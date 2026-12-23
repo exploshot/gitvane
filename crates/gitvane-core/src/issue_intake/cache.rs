@@ -92,6 +92,39 @@ pub async fn refresh_provider_issue_page(
     result
 }
 
+pub(crate) async fn drop_cached_provider_issue(
+    environment: &ProviderEnvironment,
+    account: &str,
+    remote_id: &str,
+    state: ProviderIssueState,
+    number: u64,
+) -> Result<()> {
+    let mut cursor = None;
+    let mut seen = HashSet::new();
+    while seen.insert(cursor.clone()) {
+        let key = CacheKey::Forge {
+            account: account.to_owned(),
+            remote_id: remote_id.to_owned(),
+            state,
+            cursor,
+        };
+        let next =
+            issue_cache::revise(environment.store(), &key, move |page: &mut ProviderIssuePage| {
+                let held = page.items.len();
+                page.items.retain(|issue| issue.number != number);
+                if page.items.len() == held {
+                    return false;
+                }
+                page.records = page.items.iter().map(providers::issue_sources::provider).collect();
+                true
+            })
+            .await?;
+        let Some(Some(next)) = next else { break };
+        cursor = Some(next);
+    }
+    Ok(())
+}
+
 pub async fn cached_provider_issue_page(
     environment: &ProviderEnvironment,
     path: PathBuf,
@@ -135,6 +168,50 @@ pub async fn cached_provider_issue_page(
 }
 
 impl IssueIntake {
+    pub(crate) async fn drop_cached_tracker_issue(
+        &self,
+        repo_path: &str,
+        connection: &TrackerConnection,
+        prefix: &str,
+        issue_id: &str,
+    ) -> Result<()> {
+        let version = self.cache_version(connection).await?;
+        for assigned in [false, true] {
+            let mut position = 0;
+            loop {
+                let key = CacheKey::Tracker {
+                    connection: connection.clone(),
+                    repository: repo_path.to_owned(),
+                    prefix: prefix.to_owned(),
+                    assigned,
+                    offset: position,
+                    version,
+                };
+                let moved = issue_id.to_owned();
+                let next = issue_cache::revise(
+                    &self.store,
+                    &key,
+                    move |page: &mut TrackerIssueListOutcome| {
+                        let TrackerIssueListOutcome::Fresh { issues, .. } = page else {
+                            return false;
+                        };
+                        let held = issues.len();
+                        issues.retain(|issue| issue.issue_id != moved);
+                        issues.len() < held
+                    },
+                )
+                .await?;
+                let Some(Some(next)) = next else { break };
+                let next = next.parse::<u32>().map_err(|_| invalid(INVALID_PAGE))?;
+                if next <= position || next > providers::issue_tracker::ISSUE_MAX_OFFSET {
+                    return Err(invalid(INVALID_PAGE));
+                }
+                position = next;
+            }
+        }
+        Ok(())
+    }
+
     pub async fn preview_sources(
         &self,
         repo_path: &str,

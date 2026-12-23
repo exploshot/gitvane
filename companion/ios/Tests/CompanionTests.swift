@@ -519,4 +519,20 @@ struct CompanionTests {
         #expect(model.problem == String(localized: .diffUpdateComputer))
         #expect(model.file == nil && !model.isLoading)
     }
+
+    @Test func askingForMoreTwiceAddsOnePageAndALateAnswerIsDropped() async {
+        let reading = Reading<[Int]>()
+        await reading.load { [1] }
+        await reading.extend { held in
+            await reading.extend { $0 + [2] }
+            return held + [2]
+        }
+        #expect(reading.value == [1, 2])
+
+        await reading.load {
+            await reading.load { [4] }
+            return [3]
+        }
+        #expect(reading.value == [4])
+    }
 }

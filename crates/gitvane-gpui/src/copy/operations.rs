@@ -69,7 +69,6 @@ pub const CONFLICTS_RESOLVE_FAILED: &str = "Could not resolve the conflicts";
 pub const REBASE_PAUSED: &str = "Rebase paused; resolve it from the rebase recoveries";
 pub const INTEGRATION_CONFLICTED: &str = "Integration stopped on conflicts";
 pub const INTEGRATION_APPLIED: &str = "Branches integrated";
-pub const OPERATION_DONE: &str = "Operation finished";
 
 pub const INTEGRATION_TITLE: &str = "Integrate branches";
 pub const INTEGRATION_FAST_FORWARD: &str = "Fast-forward";

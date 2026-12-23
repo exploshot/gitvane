@@ -1,6 +1,9 @@
-use gitvane_gpui::element_ids::{compare_file_id, ref_row_selector};
+use gitvane_gpui::element_ids::{
+    GRAPH_LIST_SELECTOR, KEY_ESCAPE, STASH_PAGE_SELECTOR, VIEW_HISTORY_ID, compare_file_id,
+    ref_row_selector,
+};
 use gitvane_gpui::theme;
-use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px};
+use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 use tokio::runtime::Runtime;
 
 use crate::{git_fixture, repository_mount, support};
@@ -138,4 +141,46 @@ fn compare_ref_picker_windows_rows_and_scrolls_to_the_last_reference() {
     crate::click_support::click(window, last);
     support::redraw(window);
     assert!(support::bounds(window, choice_id(picker, 0).to_string()).is_none());
+}
+
+#[test]
+fn history_tab_and_escape_return_from_stash_to_graph() {
+    const WINDOW_WIDTH_PX: f32 = 1920.0;
+    const WINDOW_HEIGHT_PX: f32 = 1080.0;
+    let root = tempfile::tempdir().expect("root");
+    let repository = repository_mount::init_repository(root.path());
+    let path = "a.txt";
+    repository_mount::commit_files(
+        &repository,
+        &[(path.to_owned(), "before\n".to_owned())],
+        "baseline",
+    );
+    std::fs::write(repository.join(path), "after\n").expect("modified file");
+    git_fixture::git(&repository, &["stash", "push", "--quiet", "-m", "work"]);
+    let tokio = Runtime::new().expect("runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, _, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    window.simulate_resize(size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)));
+    let view =
+        shell.read_with(&*window, |shell, _| shell.repository_view().cloned()).expect("view");
+    repository_mount::wait_until(window, "stash never loaded", |window| {
+        support::bounds(window, ref_row_selector(STASH_ID)).is_some()
+    });
+    for escape in [false, true] {
+        crate::click_support::click(window, ref_row_selector(STASH_ID));
+        repository_mount::wait_until(window, "stash page never opened", |window| {
+            support::bounds(window, STASH_PAGE_SELECTOR.to_owned()).is_some()
+                && !view.read_with(&*window, |view, _| view.diff_paths().is_empty())
+        });
+        if escape {
+            window.simulate_keystrokes(KEY_ESCAPE);
+        } else {
+            crate::click_support::click(window, VIEW_HISTORY_ID.to_owned());
+        }
+        repository_mount::wait_until(window, "stash page did not return to graph", |window| {
+            support::bounds(window, STASH_PAGE_SELECTOR.to_owned()).is_none()
+                && support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).is_some()
+        });
+        assert!(view.read_with(&*window, |view, _| view.diff_paths().is_empty()));
+    }
 }

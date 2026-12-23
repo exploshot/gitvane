@@ -95,12 +95,11 @@ impl SqlStore {
                 reason: format!("{NEGATIVE_PINNED_AT}: {}", manifest.pinned_at),
             });
         }
-        self.durable().commit_optimistic(|snapshot| {
+        self.durable().update(|snapshot, writes| {
             let key = manifest_key(&manifest.key);
             let existing = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key)?;
             let version = existing.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
             let was_pinned = existing.as_ref().is_some_and(|record| record.value.pinned);
-            let mut writes = WriteSet::new();
             let mut next = match &existing {
                 Some(record)
                     if record.value.head_oid == manifest.head_oid
@@ -109,7 +108,7 @@ impl SqlStore {
                     record.value.clone()
                 }
                 _ => {
-                    invalidate_checks(snapshot, &mut writes, &key)?;
+                    invalidate_checks(snapshot, writes, &key)?;
                     manifest.clone()
                 }
             };
@@ -117,7 +116,7 @@ impl SqlStore {
             if existing.as_ref().is_none_or(|record| record.value != next) {
                 writes.put_if(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key, version, &next)?;
             }
-            Ok((writes, next))
+            Ok(next)
         })
     }
 
@@ -149,7 +148,7 @@ impl SqlStore {
         change: impl Fn(&mut PullRequestSnapshotManifest),
     ) -> Result<PullRequestSnapshotManifest> {
         require_repository(&key.provider_repository_id)?;
-        self.durable().commit_optimistic(|snapshot| {
+        self.durable().update(|snapshot, writes| {
             let record_key = manifest_key(key);
             let existing = snapshot
                 .get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key)?
@@ -159,9 +158,8 @@ impl SqlStore {
                 })?;
             let mut manifest = existing.value;
             change(&mut manifest);
-            let mut writes = WriteSet::new();
-            put_manifest(&mut writes, &record_key, existing.version, &manifest)?;
-            Ok((writes, manifest))
+            put_manifest(writes, &record_key, existing.version, &manifest)?;
+            Ok(manifest)
         })
     }
 
@@ -208,15 +206,14 @@ impl SqlStore {
         expected_head: String,
     ) -> Result<PullRequestSnapshotManifest> {
         require_repository(&key.provider_repository_id)?;
-        self.durable().commit_optimistic(|snapshot| {
+        self.durable().update(|snapshot, writes| {
             let record_key = manifest_key(&key);
             let existing = pinned_manifest(snapshot, &key, &expected_head)?;
             let mut manifest = existing.value;
             manifest.resources.retain(|current| current.resource != state.resource);
             manifest.resources.push(state.clone());
-            let mut writes = WriteSet::new();
-            put_manifest(&mut writes, &record_key, existing.version, &manifest)?;
-            Ok((writes, manifest))
+            put_manifest(writes, &record_key, existing.version, &manifest)?;
+            Ok(manifest)
         })
     }
 

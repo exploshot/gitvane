@@ -281,8 +281,7 @@ pub fn get_worktree_view_state(
 pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLoad, Error> {
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&())?, move || {
-        durable.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
+        durable.update(|snapshot, writes| {
             let mut states = Vec::new();
             let mut recoveries = Vec::new();
             for record in read_view_state_rows(snapshot)? {
@@ -291,12 +290,7 @@ pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLo
                     Ok(DecodedViewState::Available(state, recovery, stamp)) => {
                         if let Some(reason) = recovery {
                             let encoded = encode_view_state(stamp, &key, &state)?;
-                            durable_blob::put_plain(
-                                &mut writes,
-                                &WORKTREE_VIEW_STATE,
-                                &key,
-                                &encoded,
-                            )?;
+                            durable_blob::put_plain(writes, &WORKTREE_VIEW_STATE, &key, &encoded)?;
                             eprintln!("worktree view state recovered: {reason}");
                             recoveries.push(reason);
                         }
@@ -310,7 +304,7 @@ pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLo
                     }
                 }
             }
-            Ok((writes, WorktreeViewStateLoad { states, recoveries }))
+            Ok(WorktreeViewStateLoad { states, recoveries })
         })
     })
 }

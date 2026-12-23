@@ -6,7 +6,7 @@ use shared_types::{DEPENDENCY_ECOSYSTEMS, Ecosystem};
 
 use super::records::AdvisoryPointerRecord;
 use super::{AdvisoryStore, INVALID_STATE, invalid, queries};
-use crate::engine::{ADVISORY_POINTER, RecordKey, Snapshot, WriteSet};
+use crate::engine::{ADVISORY_POINTER, RecordKey, Snapshot};
 
 const ABSENT: &str = "absent";
 const POINTER_MISMATCH: &str = "published pointer does not match committed corpus provenance";
@@ -15,14 +15,12 @@ const POINTER_IDENTITY_DOMAIN: &[u8] = b"gitvane-advisory-pointer-v1";
 impl AdvisoryStore {
     pub fn update_pointer(&mut self, now_millis: i64) -> Result<()> {
         let corpus_path = self.path.to_str().ok_or_else(|| invalid(INVALID_STATE))?.to_string();
-        self.engine.commit_optimistic(|snapshot| {
+        self.engine.update(|snapshot, writes| {
             super::status::read_status(snapshot, self.budget_bytes, now_millis)?;
             let (revision, fetched_at) = corpus_identity(snapshot)?;
             let pointer =
                 AdvisoryPointerRecord { corpus_path: corpus_path.clone(), revision, fetched_at };
-            let mut writes = WriteSet::new();
-            writes.put(&ADVISORY_POINTER, &RecordKey::new(), &pointer)?;
-            Ok((writes, ()))
+            writes.put(&ADVISORY_POINTER, &RecordKey::new(), &pointer)
         })
     }
 }

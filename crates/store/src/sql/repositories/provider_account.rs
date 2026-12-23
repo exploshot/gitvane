@@ -85,7 +85,7 @@ pub(crate) fn stage_upsert(
     writes.put(&PROVIDER_ACCOUNTS_BY_HOST, &host_key(&record.host, &record.id), &record.id)
 }
 
-pub(crate) fn list(snapshot: &Snapshot) -> Result<Vec<ProviderAccountRecord>> {
+pub fn list(snapshot: &Snapshot) -> Result<Vec<ProviderAccountRecord>> {
     let mut records = all_accounts(snapshot)?;
     within_limit(
         records.len(),
@@ -97,11 +97,11 @@ pub(crate) fn list(snapshot: &Snapshot) -> Result<Vec<ProviderAccountRecord>> {
     Ok(records)
 }
 
-pub(crate) fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<ProviderAccountRecord>> {
+pub fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<ProviderAccountRecord>> {
     Ok(snapshot.get(&PROVIDER_ACCOUNTS, &account_key(id))?.map(|record| record.value))
 }
 
-pub(crate) fn find_all_by_host(
+pub fn find_all_by_host(
     snapshot: &Snapshot,
     host: &ProviderHost,
 ) -> Result<Vec<ProviderAccountRecord>> {
@@ -121,7 +121,7 @@ pub(crate) fn find_all_by_host(
     Ok(records)
 }
 
-pub(crate) fn find_by_natural_key(
+pub fn find_by_natural_key(
     snapshot: &Snapshot,
     provider_kind: StoredProviderKind,
     host: &ProviderHost,

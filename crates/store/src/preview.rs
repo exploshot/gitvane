@@ -391,17 +391,16 @@ impl SqlStore {
     ) -> Result<Option<T>> {
         valid_identity(identity)?;
         let key = identity_key(identity);
-        self.durable().commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
+        self.durable().update(|snapshot, writes| {
             let Some(record) = snapshot.get(&PREVIEW_SESSIONS, &key)? else {
-                return Ok((writes, None));
+                return Ok(None);
             };
             let mut session = record.value.clone();
             let outcome = change(snapshot, &mut session)?;
             if outcome.is_some() && session != record.value {
                 writes.put_if(&PREVIEW_SESSIONS, &key, record.version, &session)?;
             }
-            Ok((writes, outcome))
+            Ok(outcome)
         })
     }
 
@@ -431,14 +430,12 @@ impl SqlStore {
     ) -> Result<()> {
         valid_identity(identity)?;
         let key = identity_key(identity);
-        self.durable().commit_optimistic(|snapshot| {
+        self.durable().update(|snapshot, writes| {
             let loaded = load_settings(snapshot, identity)?.ok_or_else(missing)?;
             let authorization = authorize(&loaded.settings)?;
             let mut stored = loaded.stored;
             stored.local_authorization_json = authorization.as_ref().map(encode).transpose()?;
-            let mut writes = WriteSet::new();
-            writes.put_if(&PREVIEW_SETTINGS, &key, loaded.version, &stored)?;
-            Ok((writes, ()))
+            writes.put_if(&PREVIEW_SETTINGS, &key, loaded.version, &stored)
         })
     }
 
@@ -461,7 +458,7 @@ impl SqlStore {
         }
         let proposal_sha256 = proposal.digest().map_err(|_| invalid_input())?;
         let key = identity_key(&identity);
-        self.durable().commit_optimistic(|snapshot| {
+        self.durable().update(|snapshot, writes| {
             let current = load_settings(snapshot, &identity)?;
             if current.as_ref().map(|loaded| loaded.settings.proposal_sha256.as_str())
                 != expected_prior_digest.as_deref()
@@ -482,9 +479,7 @@ impl SqlStore {
                 &layers,
             )?;
             let version = current.map_or(RecordVersion::ABSENT, |loaded| loaded.version);
-            let mut writes = WriteSet::new();
-            writes.put_if(&PREVIEW_SETTINGS, &key, version, &stored)?;
-            Ok((writes, ()))
+            writes.put_if(&PREVIEW_SETTINGS, &key, version, &stored)
         })
     }
 
@@ -650,17 +645,16 @@ impl SqlStore {
             changed_paths_json: encode(&changed_paths)?,
         };
         let key = identity_key(&identity);
-        self.durable().commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
+        self.durable().update(|snapshot, writes| {
             let Some(session) = snapshot.get(&PREVIEW_SESSIONS, &key)? else {
-                return Ok((writes, false));
+                return Ok(false);
             };
             if session.value.generation != generation || !is_active(session.value.phase) {
-                return Ok((writes, false));
+                return Ok(false);
             }
             writes.put_if(&PREVIEW_SESSIONS, &key, session.version, &session.value)?;
             writes.put(&PREVIEW_MAPPINGS, &key, &entry)?;
-            Ok((writes, true))
+            Ok(true)
         })
     }
 
@@ -923,7 +917,7 @@ impl SqlStore {
     ) -> Result<()> {
         valid_identity(&identity)?;
         let key = identity_key(&identity);
-        self.durable().commit_optimistic(|snapshot| {
+        self.durable().update(|snapshot, writes| {
             let record = snapshot.get(&PREVIEW_SESSIONS, &key)?.ok_or_else(invalid_input)?;
             if record.value.generation != generation
                 || record.value.phase != PreviewPhase::Starting
@@ -942,10 +936,8 @@ impl SqlStore {
             };
             let mut session = record.value;
             session.session_id = Some(session_id.clone());
-            let mut writes = WriteSet::new();
             writes.put_if(&PREVIEW_VM_OWNERSHIP, &key, RecordVersion::ABSENT, &vm)?;
-            writes.put_if(&PREVIEW_SESSIONS, &key, record.version, &session)?;
-            Ok((writes, ()))
+            writes.put_if(&PREVIEW_SESSIONS, &key, record.version, &session)
         })
     }
 
@@ -957,17 +949,16 @@ impl SqlStore {
     ) -> Result<bool> {
         valid_identity(identity)?;
         let key = identity_key(identity);
-        self.durable().commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
+        self.durable().update(|snapshot, writes| {
             let Some(record) = snapshot.get(&PREVIEW_VM_OWNERSHIP, &key)? else {
-                return Ok((writes, false));
+                return Ok(false);
             };
             let mut vm = record.value;
             let changed = vm.generation == generation && change(&mut vm);
             if changed {
                 writes.put_if(&PREVIEW_VM_OWNERSHIP, &key, record.version, &vm)?;
             }
-            Ok((writes, changed))
+            Ok(changed)
         })
     }
 
@@ -1024,14 +1015,13 @@ impl SqlStore {
     pub fn clear_preview_vm(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
         valid_identity(&identity)?;
         let key = identity_key(&identity);
-        self.durable().commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
+        self.durable().update(|snapshot, writes| {
             if let Some(record) = snapshot.get(&PREVIEW_VM_OWNERSHIP, &key)?
                 && record.value.generation == generation
             {
                 writes.delete_if(&PREVIEW_VM_OWNERSHIP, &key, record.version)?;
             }
-            Ok((writes, ()))
+            Ok(())
         })
     }
 
@@ -1044,15 +1034,14 @@ impl SqlStore {
     ) -> Result<bool> {
         valid_identity(&identity)?;
         let key = identity_key(&identity);
-        self.durable().commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
+        self.durable().update(|snapshot, writes| {
             let Some(record) = snapshot.get(&PREVIEW_SESSIONS, &key)? else {
-                return Ok((writes, false));
+                return Ok(false);
             };
             if record.value.generation != generation
                 || record.value.owner_process_identity != previous_owner
             {
-                return Ok((writes, false));
+                return Ok(false);
             }
             if let Some(vm) = snapshot.get(&PREVIEW_VM_OWNERSHIP, &key)?
                 && vm.value.generation == generation
@@ -1067,7 +1056,7 @@ impl SqlStore {
             let mut session = record.value;
             session.owner_process_identity = Some(next_owner.clone());
             writes.put_if(&PREVIEW_SESSIONS, &key, record.version, &session)?;
-            Ok((writes, true))
+            Ok(true)
         })
     }
 
@@ -1167,9 +1156,8 @@ impl SqlStore {
     }
 
     pub fn recover_preview_sessions(&self) -> Result<usize> {
-        self.durable().commit_optimistic(|snapshot| {
+        self.durable().update(|snapshot, writes| {
             let vms = vm_generations(snapshot)?;
-            let mut writes = WriteSet::new();
             let mut recovered = 0;
             for (key, record) in all_sessions(snapshot)? {
                 let session = &record.value;
@@ -1189,7 +1177,7 @@ impl SqlStore {
                 writes.put_if(&PREVIEW_SESSIONS, &key, record.version, &stopped)?;
                 recovered += 1;
             }
-            Ok((writes, recovered))
+            Ok(recovered)
         })
     }
 }

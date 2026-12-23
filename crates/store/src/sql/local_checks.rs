@@ -8,7 +8,7 @@ use shared_types::{
 };
 
 use crate::engine::{
-    Engine, LOCAL_CHECK_DEFINITIONS, LOCAL_CHECK_RUNS, RecordKey, RecordVersion, Snapshot, WriteSet,
+    Engine, LOCAL_CHECK_DEFINITIONS, LOCAL_CHECK_RUNS, RecordKey, RecordVersion, Snapshot,
 };
 
 const INVALID_DEFINITION: &str = "local check definition is invalid";
@@ -104,7 +104,7 @@ pub fn put_local_check_definition(
         return Err(invalid_definition());
     }
     let key = definition_key(repository_identity, &definition.name);
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let existing = snapshot.version(&LOCAL_CHECK_DEFINITIONS, &key)?;
         let count = snapshot
             .scan_prefix(&LOCAL_CHECK_DEFINITIONS, &repository_key(repository_identity))?
@@ -112,9 +112,7 @@ pub fn put_local_check_definition(
         if existing == RecordVersion::ABSENT && count >= MAX_LOCAL_CHECK_DEFINITIONS {
             return Err(invalid_definition());
         }
-        let mut writes = WriteSet::new();
-        writes.put(&LOCAL_CHECK_DEFINITIONS, &key, definition)?;
-        Ok((writes, ()))
+        writes.put(&LOCAL_CHECK_DEFINITIONS, &key, definition)
     })
 }
 
@@ -127,13 +125,12 @@ pub fn remove_local_check_definition(
         return Err(invalid_definition());
     }
     let key = definition_key(repository_identity, name);
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let existing = snapshot.version(&LOCAL_CHECK_DEFINITIONS, &key)?;
-        let mut writes = WriteSet::new();
         if existing != RecordVersion::ABSENT {
             writes.delete(&LOCAL_CHECK_DEFINITIONS, &key)?;
         }
-        Ok((writes, existing != RecordVersion::ABSENT))
+        Ok(existing != RecordVersion::ABSENT)
     })
 }
 
@@ -151,8 +148,7 @@ pub fn record_local_check_run(
     let retained = usize::try_from(MAX_LOCAL_CHECK_RUNS_PER_HEAD).map_err(|_| invalid_run())?;
     let head = head_key(repository_identity, pull_request_id, run.head_oid.as_str());
     let key = run_key(repository_identity, pull_request_id, run.head_oid.as_str(), run.started_at);
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    engine.update(|snapshot, writes| {
         writes.put(&LOCAL_CHECK_RUNS, &key, &run_json)?;
         let existing = snapshot.scan_prefix(&LOCAL_CHECK_RUNS, &head)?;
         let mut keys: Vec<RecordKey> =
@@ -167,7 +163,7 @@ pub fn record_local_check_run(
                 writes.delete(&LOCAL_CHECK_RUNS, stale)?;
             }
         }
-        Ok((writes, ()))
+        Ok(())
     })
 }
 

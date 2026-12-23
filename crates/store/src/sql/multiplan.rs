@@ -1697,7 +1697,7 @@ pub fn record_multiplan_pr_heads(
     let id = id.to_owned();
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&(&id, &heads))?, move || {
-        durable.commit_optimistic(|snapshot| {
+        durable.update(|snapshot, writes| {
             let loaded = load_stored(snapshot, &id)?.ok_or_else(invalid)?;
             if loaded.stored.multiplan.revision != expected_revision {
                 return Err(Error::MultiplanRevisionStale {
@@ -1708,14 +1708,13 @@ pub fn record_multiplan_pr_heads(
             }
             let plan_pr_ids: HashSet<&str> =
                 loaded.stored.prs.iter().map(|pr| pr.id.as_str()).collect();
-            let mut writes = WriteSet::new();
             for head in heads.iter().filter(|(pr_id, _)| plan_pr_ids.contains(pr_id.as_str())) {
                 let key = pr_head_key(&id, &head.0);
                 if snapshot.version(&MULTIPLAN_PR_HEADS, &key)? == RecordVersion::ABSENT {
                     writes.put_if(&MULTIPLAN_PR_HEADS, &key, RecordVersion::ABSENT, head)?;
                 }
             }
-            Ok((writes, ()))
+            Ok(())
         })
     })
 }

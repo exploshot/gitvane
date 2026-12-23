@@ -171,13 +171,11 @@ pub(crate) fn stage_remote_flow_version(
 
 impl SqlStore {
     pub async fn list_flows(&self) -> Result<Vec<FlowSummary>> {
-        let durable = self.durable_handle();
-        self.read(move || list_flows(&durable.snapshot()?)).await
+        self.read_snapshot(list_flows).await
     }
 
     pub async fn get_flow(&self, id: String) -> Result<FlowRecord> {
-        let durable = self.durable_handle();
-        self.read(move || Ok(load_flow(&durable.snapshot()?, &id)?.record)).await
+        self.read_snapshot(move |snapshot| Ok(load_flow(snapshot, &id)?.record)).await
     }
 
     pub async fn create_flow(&self, definition: FlowDefinition) -> Result<FlowRecord> {
@@ -185,7 +183,7 @@ impl SqlStore {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&definition)?, move || {
             let key = flow_key(&definition.id);
-            durable.commit_optimistic(|snapshot| {
+            durable.update(|snapshot, writes| {
                 if list_stored(snapshot)?.len() >= MAX_STORED_FLOWS {
                     return Err(rejected(FlowRejection::Size));
                 }
@@ -199,15 +197,13 @@ impl SqlStore {
                     draft_json: json.clone(),
                     latest_version: 0,
                 };
-                let mut writes = WriteSet::new();
                 writes.put_if(&FLOW_DEFINITIONS, &key, RecordVersion::ABSENT, &stored)?;
-                let record = FlowRecord {
+                Ok(FlowRecord {
                     summary: stored.summary(),
                     draft: definition.clone(),
                     versions: Vec::new(),
                     simulations: Vec::new(),
-                };
-                Ok((writes, record))
+                })
             })
         })
         .await
@@ -217,7 +213,7 @@ impl SqlStore {
         let json = serialize(&definition)?;
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&definition)?, move || {
-            durable.commit_optimistic(|snapshot| {
+            durable.update(|snapshot, writes| {
                 let mut loaded = load_flow(snapshot, &definition.id)?;
                 loaded.record.summary.name.clone_from(&definition.name);
                 loaded.record.draft = definition.clone();
@@ -228,14 +224,13 @@ impl SqlStore {
                     draft_json: json.clone(),
                     latest_version: loaded.record.summary.latest_version,
                 };
-                let mut writes = WriteSet::new();
                 writes.put_if(
                     &FLOW_DEFINITIONS,
                     &flow_key(&definition.id),
                     loaded.version,
                     &stored,
                 )?;
-                Ok((writes, loaded.record))
+                Ok(loaded.record)
             })
         })
         .await
@@ -248,7 +243,7 @@ impl SqlStore {
     ) -> Result<FlowVersion> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&id)?, move || {
-            durable.commit_optimistic(|snapshot| {
+            durable.update(|snapshot, writes| {
                 let loaded = load_flow(snapshot, &id)?;
                 validate(&loaded.record.draft)?;
                 let number = loaded
@@ -265,7 +260,6 @@ impl SqlStore {
                     draft_json: json.clone(),
                     latest_version: number,
                 };
-                let mut writes = WriteSet::new();
                 writes.put_if(
                     &FLOW_VERSIONS,
                     &version_key(&id, number),
@@ -273,7 +267,7 @@ impl SqlStore {
                     &(number, json),
                 )?;
                 writes.put_if(&FLOW_DEFINITIONS, &flow_key(&id), loaded.version, &stored)?;
-                Ok((writes, FlowVersion { number, definition: loaded.record.draft }))
+                Ok(FlowVersion { number, definition: loaded.record.draft })
             })
         })
         .await
@@ -282,15 +276,14 @@ impl SqlStore {
     pub async fn set_flow_archived(&self, id: String, archived: bool) -> Result<FlowSummary> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&archived, &id))?, move || {
-            durable.commit_optimistic(|snapshot| {
+            durable.update(|snapshot, writes| {
                 let stored = snapshot
                     .get(&FLOW_DEFINITIONS, &flow_key(&id))?
                     .ok_or_else(|| rejected(FlowRejection::NotFound))?;
                 let mut updated = stored.value.clone();
                 updated.archived = archived;
-                let mut writes = WriteSet::new();
                 writes.put_if(&FLOW_DEFINITIONS, &flow_key(&id), stored.version, &updated)?;
-                Ok((writes, updated.summary()))
+                Ok(updated.summary())
             })
         })
         .await
@@ -307,14 +300,13 @@ impl SqlStore {
         let json = serialize(&simulation)?;
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&id, &simulation))?, move || {
-            durable.commit_optimistic(|snapshot| {
+            durable.update(|snapshot, writes| {
                 load_flow(snapshot, &id)?;
                 let existing = snapshot.scan_prefix(&FLOW_SIMULATIONS, &flow_key(&id))?;
                 let sequence = existing
                     .last()
                     .map_or(Some(0), |(_, entry)| entry.value.0.checked_add(1))
                     .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
-                let mut writes = WriteSet::new();
                 writes.put_if(
                     &FLOW_SIMULATIONS,
                     &simulation_key(&id, sequence),
@@ -329,7 +321,7 @@ impl SqlStore {
                         entry.version,
                     )?;
                 }
-                Ok((writes, simulation.clone()))
+                Ok(simulation.clone())
             })
         })
         .await

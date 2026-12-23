@@ -1053,25 +1053,16 @@ impl SqlStore {
         T: Send + 'static,
         F: FnOnce(&Snapshot) -> Result<T> + Send + 'static,
     {
-        let durable = self.durable_handle();
-        self.read(move || work(&durable.snapshot()?)).await.map_err(typed_store_error)
+        self.read_snapshot(work).await.map_err(typed_store_error)
     }
 
-    pub(crate) async fn commit_runs<T, F>(&self, payload: PayloadBytes, mut stage: F) -> Result<T>
+    pub(crate) async fn commit_runs<T, F>(&self, payload: PayloadBytes, stage: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnMut(&Snapshot, &mut WriteSet) -> Result<T> + Send + 'static,
     {
         let durable = self.durable_handle();
-        self.write(payload, move || {
-            durable.commit_optimistic(|snapshot| {
-                let mut writes = WriteSet::new();
-                let value = stage(snapshot, &mut writes)?;
-                Ok((writes, value))
-            })
-        })
-        .await
-        .map_err(typed_store_error)
+        self.write(payload, move || durable.update(stage)).await.map_err(typed_store_error)
     }
 
     pub async fn agent_run_injected(&self, run_id: AgentRunId) -> Result<bool> {

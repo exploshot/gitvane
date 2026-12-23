@@ -1080,7 +1080,7 @@ pub(crate) fn publish_review_analysis(
     if inventory.scope != analysis.scope {
         return Err(invalid("review analysis inventory scope does not match analysis"));
     }
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let owned = resolve_scope(snapshot, &analysis.scope)?;
         let mut aggregate = ReviewAggregate::load(snapshot, &owned.pull_request_id)?;
         let state = aggregate.state()?;
@@ -1091,12 +1091,11 @@ pub(crate) fn publish_review_analysis(
             .projection_generation
             .checked_add(1)
             .ok_or_else(|| invalid(PROJECTION_GENERATION_OVERFLOW))?;
-        let mut writes = WriteSet::new();
         stage_replace_comparison(snapshot, &mut aggregate, &owned, capture)?;
         stage_save(
             snapshot,
             &mut aggregate,
-            &mut writes,
+            writes,
             ReviewAnalysisSave {
                 analysis,
                 inventory,
@@ -1107,8 +1106,7 @@ pub(crate) fn publish_review_analysis(
             },
         )?;
         aggregate.advance_generation(next_projection_generation)?;
-        aggregate.finish(&mut writes)?;
-        Ok((writes, ()))
+        aggregate.finish(writes)
     })
 }
 
@@ -1123,18 +1121,17 @@ pub(crate) fn begin_review_analysis_publication(
     if saved_at < 0 || inventory.scope != analysis.scope {
         return Err(invalid("review analysis publication input is invalid"));
     }
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let owned = resolve_scope(snapshot, &analysis.scope)?;
         let mut aggregate = ReviewAggregate::load(snapshot, &owned.pull_request_id)?;
         let state = aggregate.state()?;
         if !baseline_matches(baseline, &owned, &state) {
             return Err(invalid(STALE_COMPARISON));
         }
-        let mut writes = WriteSet::new();
         let generation = stage_save(
             snapshot,
             &mut aggregate,
-            &mut writes,
+            writes,
             ReviewAnalysisSave {
                 analysis,
                 inventory,
@@ -1147,8 +1144,8 @@ pub(crate) fn begin_review_analysis_publication(
         aggregate.advance_generation(state.projection_generation)?;
         let row = aggregate.generation_row(&owned, &generation)?;
         let manifest = decode_manifest(&row, &analysis.scope)?;
-        aggregate.finish(&mut writes)?;
-        Ok((writes, manifest))
+        aggregate.finish(writes)?;
+        Ok(manifest)
     })
 }
 
@@ -1158,12 +1155,11 @@ pub(crate) fn publish_review_analysis_stacks(
     pages: &[ReviewAnalysisPage],
 ) -> Result<ReviewAnalysisManifest> {
     let first = pages.first().ok_or_else(|| invalid("review analysis stack batch is empty"))?;
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let owned = resolve_scope(snapshot, scope)?;
         let mut aggregate = ReviewAggregate::load(snapshot, &owned.pull_request_id)?;
         let row = aggregate.generation_row(&owned, &first.generation)?;
         let mut manifest = decode_manifest(&row, scope)?;
-        let mut writes = WriteSet::new();
         for page in pages {
             if manifest.complete || manifest.pending_stack_ids.first() != Some(&page.stack.id) {
                 return Err(invalid("review analysis stack publication is out of order"));
@@ -1187,13 +1183,13 @@ pub(crate) fn publish_review_analysis_stacks(
             {
                 return Err(invalid("review analysis stack page identity is invalid"));
             }
-            stage_page(&mut writes, &row.id, page)?;
+            stage_page(writes, &row.id, page)?;
             manifest.pending_stack_ids.remove(0);
         }
         aggregate.analysis_mut(row.id.as_str())?.payload =
             bounded_chunk_bytes(&manifest, "manifest")?;
-        aggregate.finish(&mut writes)?;
-        Ok((writes, manifest))
+        aggregate.finish(writes)?;
+        Ok(manifest)
     })
 }
 
@@ -1204,7 +1200,7 @@ pub(crate) fn complete_review_analysis_publication(
     capture: &ReviewComparisonCapture,
     expected_link: Option<&RepositoryProviderLinkRecord>,
 ) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         if let Some(expected_link) = expected_link {
             let current = repository_provider_link::find_by_provider_repository(
                 snapshot,
@@ -1258,9 +1254,7 @@ pub(crate) fn complete_review_analysis_publication(
         completed.invalidated_at = None;
         completed.payload = payload;
         aggregate.prune(row.saved_at)?;
-        let mut writes = WriteSet::new();
-        aggregate.finish(&mut writes)?;
-        Ok((writes, ()))
+        aggregate.finish(writes)
     })
 }
 
@@ -1445,15 +1439,13 @@ pub(crate) fn set_review_density(
     engine: &DurableEngine,
     request: &SetReviewDensityRequest,
 ) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let account_id = require_account(snapshot, &request.provider_account_id)?;
-        let mut writes = WriteSet::new();
         writes.put(
             &REVIEW_ANALYSIS_SETTINGS,
             &RecordKey::new().text(account_id.as_str()),
             &density_label(request.density).to_owned(),
-        )?;
-        Ok((writes, ()))
+        )
     })
 }
 
@@ -1473,7 +1465,7 @@ pub(crate) fn replace_configured_review_teammates(
     provider_account_id: &str,
     logins: &[String],
 ) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let account_id = require_account(snapshot, provider_account_id)?;
         if logins.len() > MAX_CONFIGURED_REVIEW_TEAMMATES {
             return Err(invalid("review analysis teammate set exceeds limit"));
@@ -1486,7 +1478,6 @@ pub(crate) fn replace_configured_review_teammates(
                 return Err(invalid("review analysis teammate set is invalid"));
             }
         }
-        let mut writes = WriteSet::new();
         writes.delete_prefix(
             &REVIEW_ANALYSIS_TEAMMATES,
             &RecordKey::new().text(account_id.as_str()),
@@ -1494,7 +1485,7 @@ pub(crate) fn replace_configured_review_teammates(
         for login in normalized {
             writes.put(&REVIEW_ANALYSIS_TEAMMATES, &teammate_key(&account_id, &login), &login)?;
         }
-        Ok((writes, ()))
+        Ok(())
     })
 }
 
@@ -1583,14 +1574,13 @@ fn set_review_nodes_in_scope(
     node_ids: &[ReviewNodeId],
     expanded: bool,
 ) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let stored = fetch_review_analysis_header(snapshot, scope)?
             .ok_or_else(|| invalid(STALE_COMPARISON))?;
-        let mut writes = WriteSet::new();
         for node_id in node_ids {
-            stage_node_expansion(snapshot, &mut writes, stored.id.as_str(), node_id, expanded)?;
+            stage_node_expansion(snapshot, writes, stored.id.as_str(), node_id, expanded)?;
         }
-        Ok((writes, ()))
+        Ok(())
     })
 }
 

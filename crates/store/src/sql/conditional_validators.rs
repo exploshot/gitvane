@@ -126,14 +126,13 @@ pub fn delete_conditional_validator(
 ) -> Result<usize> {
     require_account_scope(account_scope)?;
     require_bounded(request_key, MAX_CONDITIONAL_REQUEST_KEY_BYTES, INVALID_REQUEST_KEY)?;
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let key = validator_key(account_scope, request_key);
-        let mut writes = WriteSet::new();
         let present = snapshot.get(&CONDITIONAL_REQUEST_VALIDATORS, &key)?.is_some();
         if present {
             writes.delete(&CONDITIONAL_REQUEST_VALIDATORS, &key)?;
         }
-        Ok((writes, usize::from(present)))
+        Ok(usize::from(present))
     })
 }
 
@@ -142,10 +141,9 @@ pub fn delete_conditional_validators_for_scope(
     account_scope: &str,
 ) -> Result<usize> {
     require_account_scope(account_scope)?;
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let removed = scope_rows(snapshot, account_scope)?.len();
-        let mut writes = WriteSet::new();
         writes.delete_prefix(&CONDITIONAL_REQUEST_VALIDATORS, &scope_prefix(account_scope))?;
-        Ok((writes, removed))
+        Ok(removed)
     })
 }

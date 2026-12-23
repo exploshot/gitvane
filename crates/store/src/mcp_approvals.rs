@@ -369,8 +369,7 @@ pub async fn list_server_activations(
     repository_identity: &str,
 ) -> Result<Vec<McpServerActivation>> {
     let repository_identity = repository_identity.to_owned();
-    let durable = store.durable_handle();
-    store.read(move || list_activations(&durable.snapshot()?, &repository_identity)).await
+    store.read_snapshot(move |snapshot| list_activations(snapshot, &repository_identity)).await
 }
 
 pub async fn set_server_activation(
@@ -387,8 +386,7 @@ pub async fn set_server_activation(
 }
 
 pub async fn get_tool_approval_scope(store: &SqlStore) -> Result<ToolApprovalScope> {
-    let durable = store.durable_handle();
-    store.read(move || Ok(read_scope(&durable.snapshot()?)?.0)).await
+    store.read_snapshot(move |snapshot| Ok(read_scope(snapshot)?.0)).await
 }
 
 pub async fn set_tool_approval_scope(store: &SqlStore, scope: ToolApprovalScope) -> Result<()> {
@@ -459,10 +457,9 @@ pub async fn matching_tool_approvals(
 ) -> Result<Vec<GitVaneTool>> {
     let repository_identity = repository_identity.to_owned();
     let configuration_digest = configuration_digest.to_owned();
-    let durable = store.durable_handle();
     store
-        .read(move || {
-            matching(&durable.snapshot()?, run_id, &repository_identity, &configuration_digest)
+        .read_snapshot(move |snapshot| {
+            matching(snapshot, run_id, &repository_identity, &configuration_digest)
         })
         .await
 }

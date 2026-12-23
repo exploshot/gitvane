@@ -200,7 +200,7 @@ pub(crate) fn set_latest_status(
     updated_at_ms: i64,
     require_current_approval: bool,
 ) -> Result<()> {
-    durable.commit_optimistic(|snapshot| {
+    durable.update(|snapshot, writes| {
         let execution = get_flow_execution(snapshot, execution_id)?;
         require_latest(snapshot, &execution)?;
         let gate = approval(&execution)?;
@@ -220,9 +220,7 @@ pub(crate) fn set_latest_status(
         if current.status != status {
             plan.set_status(gate, status, updated_at_ms)?;
         }
-        let mut writes = WriteSet::new();
-        plan.stage(&mut writes)?;
-        Ok((writes, ()))
+        plan.stage(writes)
     })
 }
 
@@ -315,8 +313,7 @@ impl SqlStore {
         multiplan_id: String,
         pr_id: String,
     ) -> Result<bool> {
-        let durable = self.durable_handle();
-        self.read(move || is_building(&durable.snapshot()?, &multiplan_id, &pr_id)).await
+        self.read_snapshot(move |snapshot| is_building(snapshot, &multiplan_id, &pr_id)).await
     }
 
     pub async fn list_multiplan_flow_executions(
@@ -324,8 +321,8 @@ impl SqlStore {
         multiplan_id: String,
         pr_id: String,
     ) -> Result<Vec<FlowExecution>> {
-        let durable = self.durable_handle();
-        self.read(move || multiplan_executions(&durable.snapshot()?, &multiplan_id, &pr_id)).await
+        self.read_snapshot(move |snapshot| multiplan_executions(snapshot, &multiplan_id, &pr_id))
+            .await
     }
 
     pub async fn admit_multiplan_flow_execution(
@@ -339,19 +336,18 @@ impl SqlStore {
         self.write(
             payload_bytes_of(&(&execution, &expected_multiplan_revision, &synchronize))?,
             move || {
-                durable.commit_optimistic(|snapshot| {
-                    let mut writes = WriteSet::new();
+                durable.update(|snapshot, writes| {
                     if synchronize {
                         let version = FlowVersion {
                             number: execution.version,
                             definition: execution.definition.clone(),
                         };
-                        stage_remote_flow_version(snapshot, &mut writes, &version, validate)?;
+                        stage_remote_flow_version(snapshot, writes, &version, validate)?;
                     }
                     let mut plan = PlanState::load(snapshot, &approval(&execution)?.multiplan_id)?;
                     let saved = stage_create_multiplan_execution(
                         snapshot,
-                        &mut writes,
+                        writes,
                         &mut plan,
                         execution.clone(),
                         expected_multiplan_revision,
@@ -360,8 +356,8 @@ impl SqlStore {
                     if saved.state == FlowExecutionState::Unavailable {
                         reconcile_status(&mut plan, &saved, MultiplanPrStatus::NotStarted)?;
                     }
-                    plan.stage(&mut writes)?;
-                    Ok((writes, saved))
+                    plan.stage(writes)?;
+                    Ok(saved)
                 })
             },
         )
@@ -376,17 +372,16 @@ impl SqlStore {
     ) -> Result<FlowExecution> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&execution, &expected_revision, &status))?, move || {
-            durable.commit_optimistic(|snapshot| {
-                let mut writes = WriteSet::new();
+            durable.update(|snapshot, writes| {
                 stage_update_multiplan_execution(
                     snapshot,
-                    &mut writes,
+                    writes,
                     &execution,
                     expected_revision,
                     None,
                     status,
                 )?;
-                Ok((writes, execution.clone()))
+                Ok(execution.clone())
             })
         })
         .await
@@ -402,17 +397,16 @@ impl SqlStore {
         self.write(
             payload_bytes_of(&(&execution, &expected_multiplan_revision, &expected_revision))?,
             move || {
-                durable.commit_optimistic(|snapshot| {
-                    let mut writes = WriteSet::new();
+                durable.update(|snapshot, writes| {
                     stage_update_multiplan_execution(
                         snapshot,
-                        &mut writes,
+                        writes,
                         &execution,
                         expected_revision,
                         Some(expected_multiplan_revision),
                         MultiplanPrStatus::NotStarted,
                     )?;
-                    Ok((writes, execution.clone()))
+                    Ok(execution.clone())
                 })
             },
         )
@@ -426,7 +420,7 @@ impl SqlStore {
     ) -> Result<()> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&execution, &status))?, move || {
-            durable.commit_optimistic(|snapshot| {
+            durable.update(|snapshot, writes| {
                 require_latest(snapshot, &execution)?;
                 let current = get_flow_execution(snapshot, &execution.id)?;
                 if current.revision != execution.revision {
@@ -434,9 +428,7 @@ impl SqlStore {
                 }
                 let mut plan = PlanState::load(snapshot, &approval(&execution)?.multiplan_id)?;
                 reconcile_status(&mut plan, &execution, status)?;
-                let mut writes = WriteSet::new();
-                plan.stage(&mut writes)?;
-                Ok((writes, ()))
+                plan.stage(writes)
             })
         })
         .await

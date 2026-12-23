@@ -276,11 +276,7 @@ pub(crate) fn register_provider_account(
     registration: &ProviderAccountRegistration,
 ) -> Result<ProviderAccountRecord> {
     registration.validated()?;
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let account = stage_register_account(snapshot, &mut writes, registration)?;
-        Ok((writes, account))
-    })
+    engine.update(|snapshot, writes| stage_register_account(snapshot, writes, registration))
 }
 
 fn stage_register_account(
@@ -346,19 +342,18 @@ pub(crate) fn register_pull_request_cache(
 ) -> Result<RegisteredPullRequestCache> {
     registration.validated()?;
     let account_registration = registration.account();
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let account = stage_register_account(snapshot, &mut writes, &account_registration)?;
+    engine.update(|snapshot, writes| {
+        let account = stage_register_account(snapshot, writes, &account_registration)?;
         let repository = provider_repository::stage_register(
             snapshot,
-            &mut writes,
+            writes,
             &account.id,
             &registration.remote_repository_id,
             &registration.display_name,
             &registration.full_path,
             None,
         )?;
-        Ok((writes, RegisteredPullRequestCache { account, repository }))
+        Ok(RegisteredPullRequestCache { account, repository })
     })
 }
 

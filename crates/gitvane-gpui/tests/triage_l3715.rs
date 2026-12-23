@@ -15,6 +15,7 @@ fn commands_with_success() -> CommandsModel {
         tone: MessageSeverity::Info,
         summary: "Pulled".into(),
         details: vec![copy::pull_upstream(TRACKING)],
+        fetched: true,
     };
     commands.record_pull_outcome(Some(BRANCH), &report);
     assert_eq!(commands.pull_outcome_for(Some(BRANCH)).len(), 1);

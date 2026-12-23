@@ -5,10 +5,11 @@ use std::sync::{Arc, OnceLock, Weak};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
+use shared_types::check_outcome::FORK_PIPELINE_NOT_COUNTED;
 use shared_types::provider::{
-    ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment, ProviderIssue,
-    ProviderIssueState, ProviderMergeMethod, ProviderModeChange, ProviderPullRequestAction,
-    ProviderReviewerCandidate, REVIEWER_CANDIDATE_LIMIT,
+    ProviderCheckDiagnostic, ProviderCompatibility, ProviderCompatibilityVerdict,
+    ProviderDeployment, ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderModeChange,
+    ProviderPullRequestAction, ProviderReviewerCandidate, REVIEWER_CANDIDATE_LIMIT,
 };
 
 use crate::contract::{
@@ -44,6 +45,11 @@ pub use crate::gitlab_sync::{
     GitlabCachedChangeSize, GitlabChangeSize, MAX_GITLAB_DIFF_BYTES, MAX_GITLAB_DIFF_PAGES,
     MAX_GITLAB_DIFF_READINESS_RETRIES,
 };
+
+pub struct GitlabPipelinePage {
+    pub page: Page<CheckRun>,
+    pub uncounted: Vec<ProviderCheckDiagnostic>,
+}
 
 pub const MINIMUM_GITLAB_VERSION: [u32; 2] = [18, 0];
 pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
@@ -548,6 +554,17 @@ impl GitlabAdapter {
             .collect::<Result<Vec<_>>>()?;
         Ok(ForgeRepositoryListing { items, has_more })
     }
+    pub async fn branch_protected(
+        &self,
+        repository: &RepositoryIdentity,
+        branch: &str,
+    ) -> Result<bool> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["repository".to_owned(), "branches".to_owned(), branch.to_owned()]);
+        let value = self.client.get(&borrow_path(&path)).await?;
+        wire::flag(&value, "protected")
+    }
+
     pub async fn repository(&self, locator: &RepositoryLocator) -> Result<RepositorySummary> {
         parse_repository(
             &self.client.get(&["projects", &locator.full_path()]).await?,
@@ -1280,14 +1297,26 @@ impl GitlabAdapter {
         number: u64,
         expected_head: &str,
         cursor: PageCursor,
-    ) -> Result<Page<CheckRun>> {
+    ) -> Result<GitlabPipelinePage> {
         let expected_head = wire::commit_oid(expected_head, "expected_head")?;
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?, "pipelines".into()]);
-        map_pipeline_page(
-            self.client.page(&borrow_path(&path), &page_query(), cursor).await?,
-            &expected_head,
-        )
+        let mut page = self.client.page(&borrow_path(&path), &page_query(), cursor).await?;
+        let mut receiving = Vec::with_capacity(page.items.len());
+        let mut uncounted = Vec::new();
+        for pipeline in page.items {
+            let project = RemoteRepositoryId::from_number(wire::count(&pipeline, "project_id")?);
+            if project == *repository.remote_id() {
+                receiving.push(pipeline);
+            } else if wire::commit_oid_field(&pipeline, "sha")? == expected_head {
+                uncounted.push(ProviderCheckDiagnostic {
+                    run_id: wire::count(&pipeline, "id")?.to_string(),
+                    message: FORK_PIPELINE_NOT_COUNTED.to_owned(),
+                });
+            }
+        }
+        page.items = receiving;
+        Ok(GitlabPipelinePage { page: map_pipeline_page(page, &expected_head)?, uncounted })
     }
 
     pub async fn jobs(

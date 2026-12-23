@@ -15,6 +15,10 @@ impl EngineState {
         self.revoking = None;
     }
 
+    pub(super) fn is_asking(&self) -> bool {
+        self.revoking.is_some()
+    }
+
     pub(super) fn begin_revoke(
         &mut self,
         confirmation: ManagementConfirmation,

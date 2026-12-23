@@ -833,6 +833,9 @@ impl ManagedBackend {
                 | ManagedCommand::BeginEditTracker(_)
                 | ManagedCommand::BeginRevokeConsent { .. }
                 | ManagedCommand::BeginRevokeCompanion { .. }
+                | ManagedCommand::ManageCompanion(_)
+                | ManagedCommand::ShowCompanionPairing(_)
+                | ManagedCommand::ShowCompanionDetails(_)
                 | ManagedCommand::ConnectModel(_)
                 | ManagedCommand::SignInModel { .. }
                 | ManagedCommand::CancelModelLogin(_)

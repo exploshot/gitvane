@@ -512,7 +512,7 @@ async fn fetch_member_heads(
         .transport(
             path.to_path_buf(),
             TransportOperation::Fetch { request },
-            credentials,
+            credentials.for_repository(path, Arc::default()),
             Arc::new(local_key_vault()),
             None,
         )

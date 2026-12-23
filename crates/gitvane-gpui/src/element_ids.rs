@@ -712,6 +712,7 @@ pub const HISTORY_PURGE_MENU_ID: &str = "history-purge-menu";
 pub const COMPARE_OLD_INPUT_ID: &str = "compare-old-input";
 pub const COMPARE_NEW_INPUT_ID: &str = "compare-new-input";
 pub const COMPARE_PATH_INPUT_ID: &str = "compare-path-input";
+pub const COMPARE_CLOSE_ID: &str = "compare-close";
 pub const COMPARE_LOAD_ID: &str = "compare-load";
 pub const COMPARE_FORM_SELECTOR: &str = "compare-form";
 pub const GRAPH_LIST_ID: &str = "graph-list";

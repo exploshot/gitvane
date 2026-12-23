@@ -3,9 +3,9 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Div, div, rgb};
 
-use crate::atoms::{ButtonKind, button, press_if};
+use crate::atoms::{ButtonKind, IconButtonKind, IconName, button, icon_button, press_if};
 use crate::copy;
-use crate::element_ids::{COMPARE_FORM_SELECTOR, COMPARE_LOAD_ID};
+use crate::element_ids::{COMPARE_CLOSE_ID, COMPARE_FORM_SELECTOR, COMPARE_LOAD_ID};
 use crate::model::CompareForm;
 use crate::theme;
 
@@ -17,8 +17,10 @@ pub fn compare_form_panel(
     path: Div,
     model: &CompareForm,
     run: &CompareRun,
+    close: &CompareRun,
 ) -> Div {
     let run = Rc::clone(run);
+    let close = Rc::clone(close);
     div()
         .debug_selector(|| COMPARE_FORM_SELECTOR.to_owned())
         .flex()
@@ -36,5 +38,12 @@ pub fn compare_form_panel(
             COMPARE_LOAD_ID,
             copy::COMPARE_LOAD,
             press_if(model.request().is_some(), move |_, _, cx| run(cx)),
+        ))
+        .child(icon_button(
+            COMPARE_CLOSE_ID,
+            IconName::X,
+            copy::COMPARE_CLOSE,
+            IconButtonKind::Toggle { pressed: false },
+            press_if(true, move |_, _, cx| close(cx)),
         ))
 }

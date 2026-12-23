@@ -6029,6 +6029,7 @@ impl RepositoryView {
             code_search_panel(&self.code_search, &code_reveal, &code_open, &self.file_hits_scroll)
         });
         let compare_run: CompareRun = Self::view_action(&entity, Self::run_compare_form);
+        let compare_close: CompareRun = Self::view_action(&entity, Self::open_compare_form);
         let compare_panel = self.compare_form.is_open().then(|| {
             compare_form_panel(
                 self.compare_input(CompareField::Old, cx),
@@ -6036,6 +6037,7 @@ impl RepositoryView {
                 self.compare_input(CompareField::Path, cx),
                 &self.compare_form,
                 &compare_run,
+                &compare_close,
             )
         });
         let body = v_flex()

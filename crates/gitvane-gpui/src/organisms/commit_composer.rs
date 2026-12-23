@@ -20,7 +20,6 @@ use gpui_base::v_flex;
 pub struct CommitComposer {
     pub amend: bool,
     pub remote_warning: Option<SharedString>,
-    pub remote_warning_detail: Option<SharedString>,
     pub amend_state: AmendState,
     pub staged: usize,
     pub committing: bool,
@@ -193,16 +192,13 @@ pub fn commit_composer(
             ))
             .children(props.amend.then(|| {
                 div().h(px(theme::REWRITE_WARNING_LINE_HEIGHT_PX)).flex_shrink_0().children(
-                    props.remote_warning.clone().map(|short| {
-                        let line = div()
+                    props.remote_warning.clone().map(|text| {
+                        div()
                             .id(COMPOSER_AMEND_WARNING_ID)
                             .min_w_0()
                             .truncate()
-                            .child(muted_text(short));
-                        match props.remote_warning_detail.clone() {
-                            Some(detail) => line.hint(detail),
-                            None => line,
-                        }
+                            .hint(text.clone())
+                            .child(muted_text(text))
                     }),
                 )
             }))

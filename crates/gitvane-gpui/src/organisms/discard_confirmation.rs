@@ -25,23 +25,21 @@ pub(super) fn warning_slot(id: &'static str, lines: impl IntoIterator<Item = Any
 
 fn consequence_text(consequence: &ConsequenceView) -> Vec<AnyElement> {
     let danger = rgb(theme::palette().danger);
-    let blocker_heading = (!consequence.blockers.is_empty()).then(|| {
-        muted_text(copy::CONSEQUENCE_BLOCKERS_HEADING).text_color(danger).into_any_element()
-    });
-    consequence
-        .lines
-        .iter()
-        .cloned()
-        .map(|line| muted_text(line).into_any_element())
-        .chain(blocker_heading)
-        .chain(
+    let mut lines: Vec<AnyElement> =
+        consequence.lines.iter().cloned().map(|line| muted_text(line).into_any_element()).collect();
+    if !consequence.blockers.is_empty() {
+        lines.push(
+            muted_text(copy::CONSEQUENCE_BLOCKERS_HEADING).text_color(danger).into_any_element(),
+        );
+        lines.extend(
             consequence
                 .blockers
                 .iter()
                 .cloned()
-                .map(move |blocker| muted_text(blocker).text_color(danger).into_any_element()),
-        )
-        .collect()
+                .map(|blocker| muted_text(blocker).text_color(danger).into_any_element()),
+        );
+    }
+    lines
 }
 
 pub fn danger_panel() -> Div {
@@ -110,12 +108,8 @@ pub fn labelled_confirmation(
         .bg(rgb(theme::palette().surface_raised))
         .child(section_title(text.title))
         .child(muted_text(SharedString::from(text.subject.clone())))
-        .child(muted_text(text.warning));
-    let panel = if consequence.reserve_warning {
-        panel.child(warning_slot(ids.selector, consequence_text(consequence)))
-    } else {
-        panel.children(consequence_text(consequence))
-    };
+        .child(muted_text(text.warning))
+        .child(warning_slot(ids.selector, consequence_text(consequence)));
 
     let confirm_label = text.confirm;
     div().child(ConfirmKeys::new(ids.selector, confirm_key, cancel_key, move |focus| {

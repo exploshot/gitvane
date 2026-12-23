@@ -799,7 +799,10 @@ impl RepositoryView {
         let planning = self.runtime.rebase_plan(self.path.clone(), upstream.clone(), head.clone());
         let previewing = self.runtime.preview_destructive(
             self.path.clone(),
-            shared_types::DestructiveOperation::rewrite_range(Some(upstream), head),
+            shared_types::DestructiveOperation::RewriteRange {
+                upstream_oid: Some(upstream),
+                head_oid: head,
+            },
         );
         let loading = async move {
             let plan = planning.await?;
@@ -812,16 +815,9 @@ impl RepositoryView {
             }
             match outcome {
                 Ok((plan, preview)) => {
-                    let (remote_rewrite, remote_rewrite_unknown) = match preview {
-                        Ok(consequence) => (consequence.remote_rewrite, false),
-                        Err(error) => {
-                            view.report_operation_error(copy::REMOVAL_PREVIEW_FAILED, &error, cx);
-                            (None, true)
-                        }
-                    };
+                    let consequence = view.read_destructive_consequence(preview, true, cx);
                     match RebaseDraft::new(plan).map(|mut draft| {
-                        draft.remote_rewrite = remote_rewrite;
-                        draft.remote_rewrite_unknown = remote_rewrite_unknown;
+                        draft.consequence = consequence;
                         draft
                     }) {
                         Ok(draft) if view.operations.rebase.is_some() => {
@@ -1000,21 +996,18 @@ impl RepositoryView {
         }
         if let Some(draft) = &self.operations.rebase {
             let dirty = draft.dirty();
-            let body =
-                rebase_panel(
-                    draft,
-                    self.operations.replacement.is_some(),
-                    &handler,
-                    &self.rebase_typed_handler(cx),
-                )
-                .flex_1()
-                .min_h_0()
-                .overflow_hidden()
-                .scroll_y(crate::element_ids::REBASE_PANEL_SELECTOR)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    this.type_rebase_message(event, cx)
-                }));
-            panels.push(gpui::div().child(crate::organisms::modal_shell(
+            let body = rebase_panel(
+                draft,
+                self.operations.replacement.is_some(),
+                &handler,
+                &self.rebase_typed_handler(cx),
+            )
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .scroll_y(crate::element_ids::REBASE_PANEL_SELECTOR);
+            let escape = handler.clone();
+            let modal = crate::organisms::modal_shell(
                 &crate::organisms::ModalShell {
                     selector: crate::element_ids::REBASE_MODAL_SELECTOR,
                     width_px: theme::FORM_DIALOG_WIDTH_PX,
@@ -1025,16 +1018,19 @@ impl RepositoryView {
                     header: gpui::div(),
                     toolbar: gpui::div(),
                     body,
-                    footer: gpui::div(),
+                    footer: crate::organisms::modal_footer()
+                        .h(gpui::px(theme::REWRITE_WARNING_LINE_HEIGHT_PX))
+                        .flex_shrink_0()
+                        .children(dirty.then_some(copy::REBASE_EDITED_ESCAPE_HINT)),
                 },
-                {
-                    let handler = handler.clone();
-                    move |_: &KeyDownEvent, _, cx| {
-                        if !dirty {
-                            handler(OperationAction::CancelRebase, cx)
-                        }
+                move |_: &KeyDownEvent, _, cx| {
+                    if !dirty {
+                        escape(OperationAction::CancelRebase, cx)
                     }
                 },
+            );
+            panels.push(gpui::div().child(modal).on_key_down(cx.listener(
+                |this, event: &KeyDownEvent, _, cx| this.type_rebase_message(event, cx),
             )));
         }
         if let Some(offer) = &self.operations.undo {

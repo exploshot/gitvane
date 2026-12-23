@@ -204,7 +204,7 @@ mod worktree_inspection;
 mod write_queue;
 
 pub(super) use self::write_queue::WriteQueue;
-use amend_notices::{MESSAGE_INSIGHTS_NOTICE_GROUP, NoticedComposer, remote_warning_texts};
+use amend_notices::{MESSAGE_INSIGHTS_NOTICE_GROUP, NoticedComposer};
 use gpui_component::scroll::Scrollable;
 
 struct BaseSections {
@@ -4877,8 +4877,11 @@ impl RepositoryView {
         let committing = self.shown().committing();
         let refusal = self.composer.checked(staged, self.identity.as_ref(), head).err();
         let commit_blocked = self.shown().mutating() || refusal.is_some();
-        let (remote_warning, remote_warning_detail) =
-            self.noticed.remote_rewrite.as_ref().map_or((None, None), remote_warning_texts);
+        let remote_warning = self
+            .noticed
+            .remote_rewrite
+            .as_ref()
+            .and_then(|read| crate::model::ConsequenceView::of(read).lines.into_iter().next());
         let docked = commit_composer(
             summary,
             description,
@@ -4889,8 +4892,7 @@ impl RepositoryView {
                 skip_hooks: self.composer.skip_hooks(),
                 remaining: self.composer.summary_remaining(),
                 amend: self.composer.amend(),
-                remote_warning: remote_warning.map(SharedString::from),
-                remote_warning_detail: remote_warning_detail.map(SharedString::from),
+                remote_warning,
                 amend_state: self.composer.amend_state(head),
                 staged,
                 committing,

@@ -247,20 +247,16 @@ pub fn reword_modal(
     on_action: &ContextHandler,
 ) -> AnyElement {
     let panel = surface(SurfaceVariant::Menu).gap_2().child(section_title(title));
-    let panel = if consequence.reserve_warning {
-        panel
-            .child(super::discard_confirmation::warning_slot(
-                CONTEXT_PROMPT_SELECTOR,
-                consequence.lines.iter().cloned().map(|line| muted_text(line).into_any_element()),
-            ))
-            .child(
-                div()
-                    .h(px(theme::BUTTON_H_PX))
-                    .children(consequence.prefer_revert.then(|| revert_action(on_action))),
-            )
-    } else {
-        panel
-    };
+    let panel = panel
+        .child(super::discard_confirmation::warning_slot(
+            CONTEXT_PROMPT_SELECTOR,
+            consequence.lines.iter().cloned().map(|line| muted_text(line).into_any_element()),
+        ))
+        .child(
+            div()
+                .h(px(theme::BUTTON_H_PX))
+                .children(consequence.prefer_revert.then(|| revert_action(on_action))),
+        );
     deferred(modal_frame(panel.child(prompt(field, on_action)))).with_priority(1).into_any_element()
 }
 

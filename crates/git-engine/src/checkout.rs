@@ -524,29 +524,26 @@ fn move_target_on_remote(
     commit_oid: Oid,
     parent_oid: Option<Oid>,
 ) -> Result<Option<bool>, Error> {
-    let refs = crate::branches::list_branch_refs(repo_path)?;
-    let remotes: Vec<Oid> = refs
-        .iter()
-        .filter(|branch| matches!(branch.kind, shared_types::RefKind::RemoteBranch))
-        .filter_map(|branch| crate::validation::parse_repository_oid(repo, &branch.target_sha).ok())
-        .collect();
-    if refs.iter().any(|branch| matches!(branch.kind, shared_types::RefKind::RemoteBranch))
-        && remotes.is_empty()
-    {
-        return Ok(None);
-    }
-    for oid in std::iter::once(commit_oid).chain(parent_oid) {
-        for tip in &remotes {
-            let reachable = *tip == oid
-                || repo
-                    .graph_descendant_of(*tip, oid)
-                    .map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
-            if reachable {
-                return Ok(Some(true));
-            }
+    let mut refs = crate::branches::list_branch_refs(repo_path)?;
+    let mut incomplete = false;
+    refs.retain(|branch| {
+        if !matches!(branch.kind, shared_types::RefKind::RemoteBranch) {
+            return false;
         }
+        let resolved = crate::validation::parse_repository_oid(repo, &branch.target_sha)
+            .ok()
+            .is_some_and(|oid| repo.find_commit(oid).is_ok());
+        incomplete |= !resolved;
+        resolved
+    });
+    if refs.is_empty() {
+        return Ok((!incomplete).then_some(false));
     }
-    Ok(Some(false))
+    let unpublished =
+        crate::branch_containment::unpublished_commits(repo_path, &refs, &commit_oid.to_string())?;
+    let published =
+        std::iter::once(commit_oid).chain(parent_oid).any(|oid| !unpublished.contains(&oid));
+    Ok(if published { Some(true) } else { (!incomplete).then_some(false) })
 }
 
 fn local_branch<'repo>(

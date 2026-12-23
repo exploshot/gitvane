@@ -87,7 +87,12 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
     let amend = args.amend;
     if amend {
         let head_oid = crate::commands::revision::resolve_revision(target, COMMAND, "HEAD").await?;
-        warn_rewrite(target, DestructiveOperation::rewrite_range(None, head_oid), args.yes).await?;
+        warn_rewrite(
+            target,
+            DestructiveOperation::RewriteRange { upstream_oid: None, head_oid },
+            args.yes,
+        )
+        .await?;
     }
     let operation = if amend {
         MutationOperation::AmendCommit { request }

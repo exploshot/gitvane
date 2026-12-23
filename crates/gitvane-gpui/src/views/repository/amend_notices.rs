@@ -9,23 +9,6 @@ use crate::model::{AmendState, ConsequenceRead, Notice};
 const AMEND_NOTICE_GROUP: &str = "composer-amend";
 pub(super) const MESSAGE_INSIGHTS_NOTICE_GROUP: &str = "composer-message-insights";
 
-pub(super) fn remote_warning_texts(read: &ConsequenceRead) -> (Option<String>, Option<String>) {
-    match read {
-        ConsequenceRead::Pending { .. } => (Some(copy::REMOTE_CHECK_PENDING.to_owned()), None),
-        ConsequenceRead::Failed { .. } => (Some(copy::REMOTE_CHECK_UNKNOWN.to_owned()), None),
-        ConsequenceRead::Ready(consequence) => {
-            let warning = consequence.remote_rewrite.as_ref();
-            let short = warning
-                .map(shared_types::RemoteRewrite::short_warning_text)
-                .filter(|text| !text.is_empty());
-            let full = warning
-                .map(shared_types::RemoteRewrite::warning_text)
-                .filter(|text| !text.is_empty());
-            (short, full)
-        }
-    }
-}
-
 pub(super) struct NoticedComposer {
     amend: AmendState,
     head: Option<String>,
@@ -103,7 +86,10 @@ impl RepositoryView {
             self.noticed.remote_rewrite = Some(ConsequenceRead::Pending { checks_remote: true });
             let reading = self.runtime.preview_destructive(
                 self.path.clone(),
-                shared_types::DestructiveOperation::rewrite_range(None, head.clone()),
+                shared_types::DestructiveOperation::RewriteRange {
+                    upstream_oid: None,
+                    head_oid: head.clone(),
+                },
             );
             self.spawn_tracked(copy::JOB_CHECKING_REMOTE, reading, cx, move |view, outcome, cx| {
                 if view.noticed.head.as_ref() != Some(&head)

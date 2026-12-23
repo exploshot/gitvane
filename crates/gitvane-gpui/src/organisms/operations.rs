@@ -540,18 +540,6 @@ fn bounds_field(
     );
     labeled_input(label, input).flex_1()
 }
-fn rebase_remote_line(draft: &RebaseDraft) -> Option<AnyElement> {
-    if draft.remote_rewrite_unknown {
-        return Some(muted_text(copy::REMOTE_CHECK_UNKNOWN).into_any_element());
-    }
-    draft
-        .remote_rewrite
-        .as_ref()
-        .map(shared_types::RemoteRewrite::warning_text)
-        .filter(|text| !text.is_empty())
-        .map(|text| muted_text(SharedString::from(text)).into_any_element())
-}
-
 fn rebase_preview(draft: &RebaseDraft) -> Div {
     let lines = draft.preview();
     let body = if lines.is_empty() {
@@ -688,7 +676,9 @@ pub fn rebase_panel(
                 },
             )
         }))
-        .children(rebase_remote_line(draft))
+        .children(
+            crate::model::ConsequenceView::of(&draft.consequence).lines.into_iter().map(muted_text),
+        )
         .child(rebase_preview(draft))
         .child(
             layout::row(layout::LOOSE)

@@ -113,8 +113,10 @@ async fn run_rebase(
         None => None,
     };
     let expected_head_oid = resolve_revision(target, RUN_COMMAND, HEAD_ALIAS).await?;
-    let operation =
-        DestructiveOperation::rewrite_range(Some(upstream_oid.clone()), expected_head_oid.clone());
+    let operation = DestructiveOperation::RewriteRange {
+        upstream_oid: Some(upstream_oid.clone()),
+        head_oid: expected_head_oid.clone(),
+    };
     warn_rewrite(target, operation, yes).await?;
     let result = target
         .mutate(MutationOperation::RunNativeRebase { upstream_oid, newbase_oid, expected_head_oid })

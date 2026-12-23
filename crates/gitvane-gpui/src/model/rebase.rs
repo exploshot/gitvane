@@ -67,8 +67,7 @@ struct StepLabel {
 
 #[derive(Debug, Clone)]
 pub struct RebaseDraft {
-    pub remote_rewrite: Option<shared_types::RemoteRewrite>,
-    pub remote_rewrite_unknown: bool,
+    pub consequence: super::consequence::ConsequenceRead,
     plan: RebasePlan,
     labels: HashMap<String, StepLabel>,
     editing: Option<usize>,
@@ -126,8 +125,7 @@ impl RebaseDraft {
         let upstream_text = plan.upstream_oid.clone();
         let head_text = plan.head_oid.clone();
         Ok(Self {
-            remote_rewrite: None,
-            remote_rewrite_unknown: false,
+            consequence: super::consequence::ConsequenceRead::Pending { checks_remote: true },
             plan,
             labels,
             editing: None,

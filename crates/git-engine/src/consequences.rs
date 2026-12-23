@@ -1,6 +1,6 @@
 use crate::repository::git_err;
 use crate::validation::validated_oid;
-use git2::{Commit, ErrorCode, Oid, Repository};
+use git2::{ErrorCode, Oid, Repository};
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, DestructiveOperation, OperationConsequence, RefKind, RemoteRewrite,
@@ -108,20 +108,26 @@ fn remote_rewrite(
     let mut own_branch = identity.is_some() && !commits.is_empty();
     for oid in &commits {
         let commit = repo.find_commit(*oid).map_err(git_error)?;
-        own_branch &= identity.as_ref().zip(author_identity(&commit)).is_some_and(
-            |(identity, (name, email))| identity.name == name && identity.email == email,
-        );
+        let author = commit.author();
+        own_branch &= identity.as_ref().is_some_and(|identity| {
+            author.name_bytes() == identity.name.as_bytes()
+                && author.email_bytes() == identity.email.as_bytes()
+        });
     }
 
     let refs = crate::branches::list_branch_refs(path)?;
-    let all_remote_refs: Vec<&BranchRef> =
-        refs.iter().filter(|branch| matches!(branch.kind, RefKind::RemoteBranch)).collect();
-    let remotes: Vec<&BranchRef> = all_remote_refs
+    let mut incomplete = false;
+    let remotes: Vec<&BranchRef> = refs
         .iter()
-        .copied()
-        .filter(|branch| resolves_to_commit(repo, &branch.target_sha))
+        .filter(|branch| matches!(branch.kind, RefKind::RemoteBranch))
+        .filter(|branch| {
+            let resolved = crate::validation::parse_repository_oid(repo, &branch.target_sha)
+                .ok()
+                .is_some_and(|oid| repo.find_commit(oid).is_ok());
+            incomplete |= !resolved;
+            resolved
+        })
         .collect();
-    let mut incomplete = remotes.len() < all_remote_refs.len();
 
     let remote_tips = remotes
         .iter()
@@ -133,7 +139,6 @@ fn remote_rewrite(
         .map(|oid| oid.map_err(git_error))
         .collect::<Result<_>>()?;
     let published_commits = commits.iter().filter(|oid| !unpublished.contains(oid)).count();
-    incomplete |= capped && published_commits == 0;
 
     let mut branches = std::collections::BTreeMap::new();
     let mut touches_default_branch = false;
@@ -143,7 +148,6 @@ fn remote_rewrite(
     if published_commits > 0 {
         let range: std::collections::HashSet<Oid> = commits.iter().copied().collect();
         let masks = reach_masks(repo, &remotes, &range, checkpoint)?;
-        let mut default_heads = std::collections::HashMap::new();
         for (index, branch) in remotes.iter().enumerate() {
             let count = commits
                 .iter()
@@ -154,20 +158,13 @@ fn remote_rewrite(
                 })
                 .count();
             if let Some(remote) = &branch.remote_name {
-                let default_head = match default_heads.entry(remote.clone()) {
-                    std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
-                    std::collections::hash_map::Entry::Vacant(entry) => {
-                        let resolved = match repo
-                            .find_reference(&format!("refs/remotes/{remote}/HEAD"))
-                        {
-                            Ok(reference) => {
-                                reference.symbolic_target().map_err(git_error)?.map(str::to_owned)
-                            }
-                            Err(error) if error.code() == ErrorCode::NotFound => None,
-                            Err(error) => return Err(git_err(PREVIEW, error)),
-                        };
-                        entry.insert(resolved).clone()
+                let default_head = match repo.find_reference(&format!("refs/remotes/{remote}/HEAD"))
+                {
+                    Ok(reference) => {
+                        reference.symbolic_target().map_err(git_error)?.map(str::to_owned)
                     }
+                    Err(error) if error.code() == ErrorCode::NotFound => None,
+                    Err(error) => return Err(git_err(PREVIEW, error)),
                 };
                 has_default_ref |= default_head.is_some();
                 let local =
@@ -190,19 +187,6 @@ fn remote_rewrite(
         touches_default_branch: has_default_ref.then_some(touches_default_branch),
         own_branch: own_branch && has_default_ref && !touches_default_branch,
     })
-}
-
-fn author_identity(commit: &Commit<'_>) -> Option<(String, String)> {
-    let author = commit.author();
-    let name = author.name().ok()?;
-    let email = author.email().ok()?;
-    Some((name.to_owned(), email.to_owned()))
-}
-
-fn resolves_to_commit(repo: &Repository, sha: &str) -> bool {
-    crate::validation::parse_repository_oid(repo, sha)
-        .ok()
-        .is_some_and(|oid| repo.find_commit(oid).is_ok())
 }
 
 fn last_fetch_time(repo: &Repository) -> Option<String> {

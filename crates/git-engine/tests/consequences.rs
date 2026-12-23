@@ -149,7 +149,10 @@ fn every_destructive_operation_variant_reaches_a_preview() {
 }
 
 fn rewrite_range(fixture: &Fixture) -> DestructiveOperation {
-    DestructiveOperation::rewrite_range(Some(fixture.base.to_string()), fixture.tip.to_string())
+    DestructiveOperation::RewriteRange {
+        upstream_oid: Some(fixture.base.to_string()),
+        head_oid: fixture.tip.to_string(),
+    }
 }
 
 #[test]

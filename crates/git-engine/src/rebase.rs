@@ -2072,20 +2072,6 @@ fn validate_rebase_plan(repository: &Repository, plan: &RebasePlan) -> Result<Oi
     Ok(upstream)
 }
 
-fn range_walk<'repository>(
-    repository: &'repository Repository,
-    upstream: Oid,
-    head: Oid,
-    operation: &'static str,
-) -> Result<git2::Revwalk<'repository>, Error> {
-    let mut walk = repository.revwalk().map_err(|err| rebase_git_error(operation, err))?;
-    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
-        .map_err(|err| rebase_git_error(operation, err))?;
-    walk.push(head).map_err(|err| rebase_git_error(operation, err))?;
-    walk.hide(upstream).map_err(|err| rebase_git_error(operation, err))?;
-    Ok(walk)
-}
-
 pub fn rebase_availability(
     repo_path: &str,
     upstream_oid: &str,
@@ -2101,7 +2087,10 @@ pub fn rebase_availability(
     repository
         .merge_base(head, upstream)
         .map_err(|err| rebase_git_error(REBASE_AVAILABILITY_STEP, err))?;
-    for oid in range_walk(&repository, upstream, head, REBASE_AVAILABILITY_STEP)? {
+    let mut walk = crate::branch_containment::range_walk(&repository, head, &[upstream], &[])?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
+        .map_err(|err| rebase_git_error(REBASE_AVAILABILITY_STEP, err))?;
+    for oid in walk {
         let oid = oid.map_err(|err| rebase_git_error(REBASE_AVAILABILITY_STEP, err))?;
         let commit = repository
             .find_commit(oid)
@@ -2123,7 +2112,9 @@ fn commit_range(
     repository.find_commit(head).map_err(|err| rebase_git_error(operation, err))?;
     repository.merge_base(head, upstream).map_err(|err| rebase_git_error(operation, err))?;
 
-    let walk = range_walk(repository, upstream, head, operation)?;
+    let mut walk = crate::branch_containment::range_walk(repository, head, &[upstream], &[])?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
+        .map_err(|err| rebase_git_error(operation, err))?;
     let mut range = Vec::new();
     for oid in walk {
         let oid = oid.map_err(|err| rebase_git_error(operation, err))?;

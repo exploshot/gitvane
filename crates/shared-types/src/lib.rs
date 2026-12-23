@@ -1978,12 +1978,6 @@ pub enum DestructiveOperation {
     },
 }
 
-impl DestructiveOperation {
-    pub fn rewrite_range(upstream_oid: Option<String>, head_oid: String) -> Self {
-        Self::RewriteRange { upstream_oid, head_oid }
-    }
-}
-
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum ConsequenceBlocker {
@@ -2049,47 +2043,37 @@ const INCOMPLETE_CHECK_TEXT: &str =
     "Could not check all remote branches. These commits might already be on a remote.";
 
 impl RemoteRewrite {
-    fn branch_list(&self) -> String {
-        self.branches
-            .iter()
-            .map(|(name, count)| format!("{count} on {name}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-
-    fn count_text(&self) -> String {
-        if self.capped {
-            format!("at least {}", self.published_commits)
-        } else {
-            self.published_commits.to_string()
-        }
-    }
-
-    pub fn short_warning_text(&self) -> String {
-        if self.published_commits == 0 {
-            return if self.incomplete { INCOMPLETE_CHECK_TEXT.to_owned() } else { String::new() };
-        }
-        format!("{} of these commits are already on {}.", self.count_text(), self.branch_list())
-    }
-
     pub fn warning_text(&self) -> String {
         if self.published_commits == 0 {
-            return if self.incomplete { INCOMPLETE_CHECK_TEXT.to_owned() } else { String::new() };
+            return match (self.capped, self.incomplete) {
+                (true, _) => "Only the newest 5,000 commits were checked; none were found on a remote. Older commits might already be published.".to_owned(),
+                (false, true) => INCOMPLETE_CHECK_TEXT.to_owned(),
+                (false, false) => String::new(),
+            };
         }
         let consequence = match (self.touches_default_branch, self.own_branch) {
             (Some(true), _) => "Default branch: revert is safer. Others may have them.",
             (_, true) => "These are your commits.",
             _ => "Others may have these commits.",
         };
-        let fetched = match self.last_fetched_at.as_deref() {
-            Some(at) => at,
-            None => "unknown",
+        let count = if self.capped {
+            format!("at least {}", self.published_commits)
+        } else {
+            self.published_commits.to_string()
         };
-        format!(
-            "{} of these commits are already on a remote ({}). {consequence} Rewriting needs a remote overwrite. Last recorded local fetch: {fetched}.",
-            self.count_text(),
-            self.branch_list(),
-        )
+        let branches = self
+            .branches
+            .iter()
+            .map(|(name, count)| format!("{count} on {name}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let warning = format!(
+            "{count} of these commits are already on a remote ({branches}). {consequence} Rewriting needs a remote overwrite.",
+        );
+        match self.last_fetched_at.as_deref() {
+            Some(at) => format!("{warning} Last recorded local fetch: {at}."),
+            None => format!("{warning} The time of the last fetch is not known."),
+        }
     }
 }
 

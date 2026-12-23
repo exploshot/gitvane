@@ -746,10 +746,10 @@ async fn rebase(
             let plan =
                 read_input(plan, input_file, REBASE_PLAN_INPUT_BYTES, target, mcp_input_scope)?;
             let plan: RebasePlan = json_request(&plan)?;
-            let operation = DestructiveOperation::rewrite_range(
-                Some(plan.upstream_oid.clone()),
-                plan.head_oid.clone(),
-            );
+            let operation = DestructiveOperation::RewriteRange {
+                upstream_oid: Some(plan.upstream_oid.clone()),
+                head_oid: plan.head_oid.clone(),
+            };
             warn_rewrite(target, operation, yes).await?;
             confirmed(yes)?;
             let result = target.mutate(MutationOperation::ExecuteRebase { plan }).await?;

@@ -36,11 +36,10 @@ pub struct LeaseMutationAdmission {
     scope: Arc<RepositoryScope>,
     leases: Arc<LeaseService>,
     handoff: Option<Arc<RepositoryLeaseHandoff>>,
-    try_only: bool,
 }
 impl LeaseMutationAdmission {
     pub fn new(scope: Arc<RepositoryScope>, leases: Arc<LeaseService>) -> Self {
-        Self { scope, leases, handoff: None, try_only: false }
+        Self { scope, leases, handoff: None }
     }
     pub fn with_handoff(mut self, handoff: Arc<RepositoryLeaseHandoff>) -> Self {
         self.handoff = Some(handoff);
@@ -250,16 +249,11 @@ impl MutationAdmission for LeaseMutationAdmission {
         &self,
         admission: Arc<RepositoryAdmission>,
     ) -> Result<Box<dyn MutationGuard>, Error> {
-        Self {
-            scope: Arc::clone(&self.scope),
-            leases: Arc::clone(&self.leases),
-            handoff: None,
-            try_only: true,
-        }
-        .acquire_repository(
+        self.acquire_repository(
             admission,
             RepositoryReservation::Exclusive,
             MutationLeaseScope::Repository,
+            Duration::ZERO,
         )
     }
 
@@ -286,7 +280,7 @@ impl MutationAdmission for LeaseMutationAdmission {
                 (None, MutationLeaseScope::Repository) => None,
             };
             return self
-                .acquire_repository(Arc::clone(&admission), reservation, scope)
+                .acquire_repository(Arc::clone(&admission), reservation, scope, MUTATION_LEASE_WAIT)
                 .map_err(|error| sibling_occupant_as_repository_busy(error, own));
         };
         self.scope.validate_repository_admission(&admission)?;
@@ -327,6 +321,7 @@ impl MutationAdmission for LeaseMutationAdmission {
             Arc::clone(&admission),
             RepositoryReservation::Cleanup(admission.canonical()),
             MutationLeaseScope::Worktree,
+            MUTATION_LEASE_WAIT,
         )
     }
 
@@ -338,6 +333,7 @@ impl MutationAdmission for LeaseMutationAdmission {
             admission,
             RepositoryReservation::Shared,
             MutationLeaseScope::Repository,
+            MUTATION_LEASE_WAIT,
         )
     }
 }
@@ -496,6 +492,7 @@ impl LeaseMutationAdmission {
             admission,
             RepositoryReservation::Shared,
             MutationLeaseScope::Repository,
+            MUTATION_LEASE_WAIT,
         )
         .map_err(|error| sibling_occupant_as_repository_busy(error, own_worktree))
     }
@@ -658,6 +655,7 @@ impl LeaseMutationAdmission {
         admission: Arc<RepositoryAdmission>,
         reservation_mode: RepositoryReservation<'_>,
         lease_scope: MutationLeaseScope,
+        wait: Duration,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         self.scope.validate_repository_admission(&admission)?;
         let worktree = self.admit_worktree(Arc::clone(&admission))?;
@@ -666,10 +664,10 @@ impl LeaseMutationAdmission {
             .reserve_repository_with(&worktree, reservation_mode)
             .map_err(lease_error(&admission))?;
         let inherited = match &self.handoff {
+            _ if wait.is_zero() => None,
             Some(handoff) => {
                 Some((handoff.descriptor(), handoff.fence(), handoff.common().to_path_buf()))
             }
-            None if self.try_only => None,
             None => handoff_environment()?,
         };
         let backend = match (lease_scope, &inherited) {
@@ -705,11 +703,7 @@ impl LeaseMutationAdmission {
                     };
                     match attempt {
                         Ok(permit) => break permit,
-                        Err(error)
-                            if !self.try_only
-                                && retry_runtime_lease(&error)
-                                && started.elapsed() < MUTATION_LEASE_WAIT =>
-                        {
+                        Err(error) if retry_runtime_lease(&error) && started.elapsed() < wait => {
                             std::thread::sleep(MUTATION_LEASE_RETRY);
                         }
                         Err(error) => return Err(map_lease_error(&admission, error)),

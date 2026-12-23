@@ -99,6 +99,7 @@ use shared_types::ContextTargetState;
 use shared_types::DependencyInsightSettings;
 use shared_types::WorktreeStateRead;
 use shared_types::agent_bus::BusReviewBridge;
+use shared_types::automatic_fetch::AutomaticFetchStatus;
 use shared_types::dependency_policy::DependencyPolicyState;
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage};
@@ -276,7 +277,6 @@ const STACK_PLAN_TRUNK_OPERATION: &str = "read_stack_plan_trunk";
 const PATCH_FILE_NOT_REGULAR: &str = "the patch source is not a regular file";
 const PATCH_FILE_TOO_LARGE: &str = "the patch file exceeds the size limit";
 const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
-const FETCH_HEAD_MODIFIED_UNREADABLE: &str = "FETCH_HEAD could not be read; fetch age is unknown";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
 
 pub fn credential_warning_sink() -> (CredentialWarningSink, mpsc::UnboundedReceiver<String>) {
@@ -2843,7 +2843,7 @@ impl RepositoryRuntime {
                 clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
                 branches
             };
-            let (branches, remotes, fetch_head_modified, stashes, progress) = tokio::join!(
+            let (branches, remotes, fetch_status, stashes, progress) = tokio::join!(
                 branches,
                 read_retried(
                     &session,
@@ -2851,11 +2851,11 @@ impl RepositoryRuntime {
                     ReadOperation::Remotes {},
                     ReadResult::into_list_remotes
                 ),
-                read_retried(
+                read_listing(
                     &session,
                     &path,
-                    ReadOperation::FetchHeadModified {},
-                    ReadResult::into_fetch_head_modified
+                    ReadOperation::AutomaticFetchStatus {},
+                    ReadResult::into_automatic_fetch_status
                 ),
                 read_retried(
                     &session,
@@ -2873,13 +2873,6 @@ impl RepositoryRuntime {
             clock.emit(REPOSITORY_SECONDARY_READS_EVENT);
             let branches = branches?;
             let remotes = remotes?;
-            let fetch_head_modified = match fetch_head_modified {
-                Ok(modified) => modified,
-                Err(error) => {
-                    tracing::warn!(%error, "{FETCH_HEAD_MODIFIED_UNREADABLE}");
-                    None
-                }
-            };
             let stashes = stashes?;
             let progress = progress?;
             let uncounted = RepositoryData::uncounted_branches(&branches);
@@ -2892,7 +2885,7 @@ impl RepositoryRuntime {
                 branches,
                 tags: Listing::Pending,
                 remotes,
-                fetch_head_modified,
+                fetch_status,
                 stashes: stashes.entries,
                 worktrees: Listing::Pending,
                 submodules: Listing::Pending,
@@ -3429,41 +3422,18 @@ impl RepositoryRuntime {
     pub fn automatic_fetch(
         &self,
         path: PathBuf,
-        remote: String,
-        prune: bool,
-    ) -> RuntimeFuture<(shared_types::FetchOutcome, Option<i64>)> {
-        self.on_session(move |session| async move {
-            local_path(&path)?;
-            let operation = with_configured_refspecs(
-                &session,
-                &path,
-                TransportOperation::Fetch {
-                    request: shared_types::FetchRequest {
-                        remote_name: remote,
-                        refspecs: Vec::new(),
-                        prune,
-                        download_tags: false,
-                    },
-                },
-            )
-            .await?;
-            let outcome = session
-                .transport(
-                    path.clone(),
-                    operation,
-                    Arc::new(GitConfigCredentialSource::unattended(path.clone())),
-                    Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
-                    None,
-                )
-                .await
-                .result?
-                .into_fetch_remote()?;
-            let modified = session
-                .read(path, ReadOperation::FetchHeadModified {})
-                .await?
-                .into_fetch_head_modified()?;
-            Ok((outcome, modified))
-        })
+        request: shared_types::FetchRequest,
+    ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
+        let credentials = Arc::new(GitConfigCredentialSource::unattended(path.clone()));
+        self.transport_with(path, TransportOperation::Fetch { request }, credentials, None)
+    }
+
+    pub fn automatic_fetch_status(&self, path: PathBuf) -> RuntimeFuture<AutomaticFetchStatus> {
+        self.read_operation(
+            path,
+            ReadOperation::AutomaticFetchStatus {},
+            ReadResult::into_automatic_fetch_status,
+        )
     }
 
     pub fn transport(
@@ -3472,13 +3442,24 @@ impl RepositoryRuntime {
         operation: TransportOperation,
         job: Option<JobId>,
     ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
+        let credentials = GitConfigCredentials.for_repository(&path, Arc::default());
+        self.transport_with(path, operation, credentials, job)
+    }
+
+    fn transport_with(
+        &self,
+        path: PathBuf,
+        operation: TransportOperation,
+        credentials: Arc<dyn git_engine::CredentialSource>,
+        job: Option<JobId>,
+    ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
         self.on_session(move |session| async move {
             let operation = with_configured_refspecs(&session, &path, operation).await?;
             Ok(session
                 .transport(
-                    path.clone(),
+                    path,
                     operation,
-                    GitConfigCredentials.for_repository(&path, Arc::default()),
+                    credentials,
                     Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
                     job,
                 )

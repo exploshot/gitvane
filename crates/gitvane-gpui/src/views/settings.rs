@@ -1147,7 +1147,6 @@ impl SettingsView {
 
     fn begin(&mut self, key: &'static str, cx: &mut Context<Self>) {
         let current = match self.model.display(key) {
-            Some(SettingDisplay::Choice { current, .. }) => Ok(current.value().to_owned()),
             Some(SettingDisplay::Text(text)) => Ok(text.clone()),
             Some(SettingDisplay::Number { value, bounds }) => {
                 Ok(copy::number_value(bounds.unit, *value))

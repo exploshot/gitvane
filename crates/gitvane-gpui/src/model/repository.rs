@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use git_engine::OpenSequence;
 use shared_errors::{Error, Result};
+use shared_types::automatic_fetch::AutomaticFetchStatus;
 use shared_types::{
     BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
     SubmoduleListing, SubmoduleMetadata, SubtreeListing, Worktree,
@@ -267,7 +268,7 @@ pub struct RepositoryData {
     pub branches: Vec<BranchRef>,
     pub tags: Listing<Vec<String>>,
     pub remotes: Vec<RemoteEntry>,
-    pub fetch_head_modified: Option<i64>,
+    pub fetch_status: Listing<AutomaticFetchStatus>,
     pub stashes: Vec<StashEntry>,
     pub worktrees: Listing<Vec<Worktree>>,
     pub submodules: Listing<SubmoduleListing>,

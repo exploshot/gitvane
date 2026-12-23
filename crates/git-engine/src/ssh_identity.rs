@@ -43,9 +43,9 @@ const SSH_COMMAND_TIMEOUT: &str = "SSH transport command timed out";
 const SSH_IDENTITY_KEY: &str = "identityfile ";
 const SSH_IDENTITY_AGENT_KEY: &str = "identityagent ";
 const IDENTITY_AGENT_NONE: &str = "none";
-const IDENTITY_AGENT_ENV_MARKER: &str = "SSH_AUTH_SOCK";
 const INTERACTIVE_AGENT_MARKERS: [&str; 5] =
     ["1password", "secretive", "gpg-agent", "bitwarden", "yubikey-agent"];
+const SSH_AGENT_SOCKET_UNREADABLE: &str = "SSH agent socket could not be resolved";
 const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 const SSH_HOSTNAME_KEY: &str = "hostname ";
 const SSH_USER_KEY: &str = "user ";
@@ -60,6 +60,7 @@ const SSH_TOKEN_HOME: char = 'd';
 const SSH_HOME_PREFIX: &str = "~/";
 const SSH_USER_HOME_PREFIX: char = '~';
 const PATH_SEPARATOR: char = '/';
+const ROOT_DIRECTORY: &str = "/";
 
 pub(super) fn prepare(repo: &Repository, config: &Config, url: &str) -> Result<(), Error> {
     let core_command = match config.get_string(CORE_SSH_COMMAND) {
@@ -144,30 +145,36 @@ struct SshConfig {
     port: String,
 }
 
-pub fn interactive_agent_socket(url: &str) -> Result<Option<String>, Error> {
+pub fn uses_interactive_agent(url: &str) -> Result<bool, Error> {
     let identity = RemoteIdentity::parse(url)?;
     let (user, port) = ssh_url_options(url);
     let config = ssh_config(identity.host(), user, port, None)?;
-    let socket: Option<std::ffi::OsString> = match config.identity_agent.as_deref() {
-        Some(IDENTITY_AGENT_NONE) => return Ok(None),
-        Some(IDENTITY_AGENT_ENV_MARKER) | None => std::env::var_os(SSH_AGENT_VARIABLE),
-        Some(path) => Some(path.into()),
+    let socket = match config.identity_agent.as_deref() {
+        Some(IDENTITY_AGENT_NONE) => return Ok(false),
+        Some(SSH_AGENT_VARIABLE) | None => match std::env::var_os(SSH_AGENT_VARIABLE) {
+            Some(socket) => PathBuf::from(socket),
+            None => return Ok(false),
+        },
+        Some(path) => {
+            match expand_identity(path, &config, identity.host(), Path::new(ROOT_DIRECTORY))? {
+                Some(expanded) => expanded,
+                None => PathBuf::from(path),
+            }
+        }
     };
-    Ok(socket
-        .filter(|path| known_interactive_agent(path))
-        .map(|path| path.to_string_lossy().into_owned()))
-}
-
-fn known_interactive_agent(path: &std::ffi::OsStr) -> bool {
-    let lower = resolved_socket_path(path).to_string_lossy().to_ascii_lowercase();
-    INTERACTIVE_AGENT_MARKERS.iter().any(|marker| lower.contains(marker))
-}
-
-fn resolved_socket_path(path: &std::ffi::OsStr) -> PathBuf {
-    if let Ok(resolved) = std::fs::canonicalize(path) {
-        return resolved;
+    if named_interactive_agent(&socket) {
+        return Ok(true);
     }
-    PathBuf::from(path)
+    match std::fs::canonicalize(&socket) {
+        Ok(resolved) => Ok(named_interactive_agent(&resolved)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(Error::RemoteTransport { reason: SSH_AGENT_SOCKET_UNREADABLE }),
+    }
+}
+
+fn named_interactive_agent(path: &Path) -> bool {
+    let lower = path.to_string_lossy().to_ascii_lowercase();
+    INTERACTIVE_AGENT_MARKERS.iter().any(|marker| lower.contains(marker))
 }
 
 fn ssh_config(

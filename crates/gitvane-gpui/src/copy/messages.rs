@@ -55,6 +55,10 @@ pub fn automatic_fetch_paused(path: &std::path::Path, remote: &str) -> String {
     )
 }
 
+pub fn automatic_fetch_refused(path: &std::path::Path, remote: &str) -> String {
+    format!("Automatic fetch skips {} / {remote}. You can still fetch it by hand.", path.display())
+}
+
 pub fn repository_source(source: &str, label: &str) -> String {
     format!("{source} · {label}")
 }

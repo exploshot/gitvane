@@ -1,4 +1,4 @@
-use shared_errors::{Error, ErrorClass};
+use shared_errors::{AutomaticFetchRefusal, Error, ErrorClass};
 use shared_types::automatic_fetch::{AutomaticFetchSettings, FetchScope};
 use std::path::{Path, PathBuf};
 
@@ -16,19 +16,29 @@ pub struct RemoteFetchState {
     pub failures: u32,
     pub blocked: bool,
     pub running: bool,
+    pub refused: Option<AutomaticFetchRefusal>,
 }
 
 impl RemoteFetchState {
+    pub fn succeed(&mut self, at: i64) {
+        self.last_success = Some(at);
+        self.failures = 0;
+        self.blocked = false;
+    }
+
     pub fn finish(&mut self, now: i64, result: std::result::Result<(), &Error>) -> bool {
         let was_blocked = self.blocked;
         self.running = false;
         match result {
             Ok(_) => {
-                self.last_success = Some(now);
-                self.failures = 0;
-                self.blocked = false;
+                self.succeed(now);
+                self.refused = None;
             }
-            Err(error) if error.class() == ErrorClass::Busy => {}
+            Err(Error::AutomaticFetchRefused { reason, .. }) => {
+                self.last_failure = Some(now);
+                return self.refused.replace(*reason) != Some(*reason);
+            }
+            Err(error) if error.class() == ErrorClass::Busy => self.last_failure = Some(now),
             Err(error) => {
                 self.last_failure = Some(now);
                 self.failures = self.failures.saturating_add(1);
@@ -37,6 +47,17 @@ impl RemoteFetchState {
             }
         }
         self.blocked && !was_blocked
+    }
+}
+
+pub fn adopt_outside_fetch(now: i64, fetched_at: i64, states: &mut [&mut RemoteFetchState]) {
+    if fetched_at > now
+        || states.iter().any(|state| state.running || state.last_success >= Some(fetched_at))
+    {
+        return;
+    }
+    for state in states {
+        state.succeed(fetched_at);
     }
 }
 

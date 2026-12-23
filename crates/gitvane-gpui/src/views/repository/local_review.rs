@@ -18,7 +18,7 @@ use crate::jobs::{JobCanceller, is_cancelled, track_cancellable};
 use crate::messages::MessageSeverity;
 use crate::model::{
     DiffStatus, FooterBranch, HeadChip, LocalReviewAction, LocalReviewField, MergeChoice,
-    RepositoryPullRequestsBody, SplitSide,
+    RepositoryPullRequestsBody, SplitSide, times::fetch_time_label,
 };
 use crate::molecules::RowContext;
 use crate::organisms::{LocalReviewWorkspace, ReviewGutters, local_review_workspace};
@@ -42,7 +42,15 @@ impl RepositoryView {
         };
         let changes = self.working.change_count()?;
         let mut branch = FooterBranch::from_head(HeadChip::of(data, Some(changes)), changes);
-        branch.fetched_at = data.fetch_head_modified;
+        let status = data.fetch_status.listed();
+        branch.fetch_age = match status {
+            Some(status) => copy::fetch_age(status.fetched_at),
+            None => copy::FETCH_AGE_UNAVAILABLE.to_owned(),
+        };
+        branch.fetch_hint = match data.fetch_status.failure() {
+            Some(error) => error.to_string(),
+            None => fetch_time_label(status.and_then(|status| status.fetched_at)),
+        };
         let upstream = data.head_branch().and_then(|head| head.upstream.as_deref());
         branch.fetch_failed = upstream
             .zip(cx.try_global::<crate::model::FetchHistory>())

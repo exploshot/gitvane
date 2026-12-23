@@ -1,4 +1,4 @@
-use crate::model::{FetchHistory, times::epoch_seconds};
+use crate::model::{FetchHistory, Listing, times::epoch_seconds};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -6,7 +6,8 @@ use std::time::SystemTime;
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::{Error, Result};
-use shared_types::{JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
+use shared_types::automatic_fetch::AutomaticFetchStatus;
+use shared_types::{FetchRequest, JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
 use workspace_runtime::jobs::named_job_for_scope;
 use workspace_runtime::transport::TransportResult;
 
@@ -14,7 +15,8 @@ use super::operations::push_note;
 use super::{LoadKind, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{
-    BackgroundJobs, JobCanceller, JobOutcome, is_endpoint_unsupported, is_superseded, settle, track,
+    BackgroundJobs, JobCanceller, JobOutcome, discard, is_endpoint_unsupported, is_superseded,
+    settle, track,
 };
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, failure_detail};
 use crate::model::{CommandAction, CommandKind, CommandPlan, CommandRefusal, command_unavailable};
@@ -24,14 +26,37 @@ use crate::runtime::RepositoryRuntime;
 const PULL_SCHEDULER_JOB: &str = "repository-pull";
 
 impl RepositoryView {
+    pub fn automatic_fetch_status(&self) -> Option<(&PathBuf, &AutomaticFetchStatus)> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        data.common_directory.as_ref().zip(data.fetch_status.listed())
+    }
+
     pub fn automatic_fetch_remotes(&self) -> Vec<(PathBuf, String)> {
-        if let RepositoryState::Ready(data) = &self.state
-            && let Some(common) = &data.common_directory
-        {
-            data.remotes.iter().map(|remote| (common.clone(), remote.name.clone())).collect()
-        } else {
-            Vec::new()
-        }
+        self.automatic_fetch_status()
+            .into_iter()
+            .flat_map(|(common, status)| {
+                status.remotes.iter().map(|remote| (common.clone(), remote.clone()))
+            })
+            .collect()
+    }
+
+    pub fn refresh_fetch_status(&mut self, cx: &mut Context<Self>) {
+        let reading = self.runtime.automatic_fetch_status(self.path.clone());
+        self.spawn_restore(reading, cx, |view, outcome, cx| {
+            if outcome.as_ref().is_err_and(is_superseded) {
+                return;
+            }
+            if let RepositoryState::Ready(data) = &mut view.state {
+                let status = Listing::from_read(outcome);
+                let changed = status.listed() != data.fetch_status.listed();
+                data.fetch_status = status;
+                if changed {
+                    cx.notify();
+                }
+            }
+        });
     }
 
     pub fn start_automatic_fetch(
@@ -43,32 +68,56 @@ impl RepositoryView {
         let state = cx.default_global::<FetchHistory>().0.entry(key.clone()).or_default();
         state.last_start = Some(epoch_seconds(SystemTime::now()));
         state.running = true;
-        let fetching = self.runtime.automatic_fetch(self.path.clone(), key.1.clone(), prune);
-        self.spawn_loading(copy::JOB_AUTOMATIC_FETCHING, fetching, cx, move |view, result, cx| {
-            let paused = cx
-                .default_global::<FetchHistory>()
-                .0
-                .entry(key.clone())
-                .or_default()
-                .finish(epoch_seconds(SystemTime::now()), result.as_ref().map(|_| ()));
-            if paused {
-                let summary = copy::automatic_fetch_paused(&key.0, &key.1);
-                let detail = result.as_ref().err().map(ToString::to_string);
-                view.messages.clone().update(cx, |messages, cx| {
-                    messages.push(summary, detail, cx);
+        let request = FetchRequest {
+            remote_name: key.1.clone(),
+            refspecs: Vec::new(),
+            prune,
+            download_tags: false,
+        };
+        let fetching = self.runtime.automatic_fetch(self.path.clone(), request);
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let id = jobs.update(cx, |jobs, cx| jobs.start_routine(copy::JOB_AUTOMATIC_FETCHING, cx));
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let (result, warning) = match fetching.await {
+                Ok(settled) => {
+                    (settled.result.and_then(TransportResult::into_fetch_remote), settled.warning)
+                }
+                Err(error) => (Err(error), None),
+            };
+            discard(&jobs, &messages, id, cx);
+            let announce = cx.update(|cx| {
+                cx.default_global::<FetchHistory>()
+                    .0
+                    .entry(key.clone())
+                    .or_default()
+                    .finish(epoch_seconds(SystemTime::now()), result.as_ref().map(|_| ()))
+            });
+            if warning.is_some() {
+                deliver_from_task(&messages, copy::CREDENTIAL_WARNING, warning, cx);
+            }
+            if let Err(error) = &result
+                && announce
+            {
+                let summary = match error {
+                    Error::AutomaticFetchRefused { .. } => {
+                        copy::automatic_fetch_refused(&key.0, &key.1)
+                    }
+                    _ => copy::automatic_fetch_paused(&key.0, &key.1),
+                };
+                deliver_from_task(&messages, summary, Some(error.to_string()), cx);
+            }
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.refresh_fetch_status(cx);
+                    if result.is_ok_and(|outcome| !outcome.updates.is_empty()) {
+                        view.reload(cx);
+                    }
                 });
             }
-            if let Ok((outcome, fetched_at)) = &result {
-                if let RepositoryState::Ready(data) = &mut view.state {
-                    data.fetch_head_modified = *fetched_at;
-                }
-                if !outcome.updates.is_empty() {
-                    view.reload(cx);
-                }
-            }
-            cx.notify();
-        });
+        })
+        .detach();
     }
+
     pub(super) fn load_command_options(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.command_options(self.path.clone());
         self.spawn_single_flight(
@@ -339,19 +388,17 @@ impl RepositoryView {
             self.warn(copy::TRANSPORT_OUTCOME_UNKNOWN, None, cx);
             return true;
         }
-        if plan.kind == CommandKind::Fetch
+        if outcome.is_ok()
+            && matches!(plan.kind, CommandKind::Fetch | CommandKind::Pull)
             && let Some(remote) = plan.remote()
             && let RepositoryState::Ready(data) = &self.state
             && let Some(common) = &data.common_directory
         {
-            cx.default_global::<crate::model::FetchHistory>()
+            cx.default_global::<FetchHistory>()
                 .0
                 .entry((common.clone(), remote.to_owned()))
                 .or_default()
-                .finish(
-                    crate::model::times::epoch_seconds(std::time::SystemTime::now()),
-                    outcome.as_ref().map(|_| ()),
-                );
+                .succeed(epoch_seconds(SystemTime::now()));
         }
         match outcome.and_then(|result| plan.report(result)) {
             Ok(report) => {

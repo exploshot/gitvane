@@ -285,6 +285,7 @@ impl std::fmt::Display for TransportCause {
 pub enum AutomaticFetchRefusal {
     UntrustedConfig,
     UnsafeRefspec,
+    UnsupportedAddress,
 }
 
 impl std::fmt::Display for AutomaticFetchRefusal {
@@ -292,6 +293,7 @@ impl std::fmt::Display for AutomaticFetchRefusal {
         formatter.write_str(match self {
             Self::UntrustedConfig => "its configuration is not trusted for an unattended fetch",
             Self::UnsafeRefspec => "its fetch refspec would move a local branch",
+            Self::UnsupportedAddress => "its address is not an HTTPS or SSH address",
         })
     }
 }

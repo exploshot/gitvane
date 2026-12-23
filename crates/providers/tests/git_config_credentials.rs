@@ -423,6 +423,38 @@ fn ssh_url_without_user_uses_the_ssh_config_user() {
 }
 
 #[test]
+fn automatic_fetch_leaves_the_credential_store_untouched() {
+    let temp = tempfile::tempdir().unwrap();
+    isolated_environment!(temp.path());
+    let log = temp.path().join("helper-actions");
+    let script = helper_script(
+        temp.path(),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\nif [ \"$1\" = get ]; then printf 'username=fixture-user\\npassword={SECRET}\\n'; fi\n",
+            log.display()
+        ),
+    );
+    let global = temp.path().join("global.gitconfig");
+    std::fs::write(&global, format!("[credential]\n\thelper = !{}\n", script.display())).unwrap();
+    unsafe { std::env::set_var("GIT_CONFIG_GLOBAL", &global) };
+    let repository_path = temp.path().join("repository");
+    git2::Repository::init(&repository_path).unwrap();
+
+    let accepted = GitConfigCredentialSource::unattended(repository_path.clone());
+    accepted.credential(&request()).unwrap();
+    accepted.authenticated();
+    let refused = GitConfigCredentialSource::unattended(repository_path);
+    refused.credential(&request()).unwrap();
+    assert!(matches!(refused.credential(&request()), Err(Error::Authentication { .. })));
+    refused.rejected();
+
+    assert_eq!(accepted.take_warning(), None);
+    assert_eq!(refused.take_warning(), None);
+    let actions = std::fs::read_to_string(log).unwrap();
+    assert_eq!(actions.lines().collect::<Vec<_>>(), ["get", "get"]);
+}
+
+#[test]
 fn automatic_fetch_never_runs_a_repository_local_credential_helper() {
     let temp = tempfile::tempdir().unwrap();
     isolated_environment!(temp.path());

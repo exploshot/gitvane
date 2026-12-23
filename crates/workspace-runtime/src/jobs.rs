@@ -267,6 +267,11 @@ struct Record {
 }
 
 impl Record {
+    fn cancellable_while_running(&self, state: &RecordState) -> bool {
+        !self.kind.is_mutation()
+            || (self.kind == GitOperationKind::AutomaticFetch && !state.publication_started)
+    }
+
     fn announce_start(&self) {
         if let Some(started) = &self.started {
             started();
@@ -338,7 +343,7 @@ impl JobContext {
 
     pub fn checkpoint(&self) -> Result<(), Error> {
         let mut state = lock(&self.record.state)?;
-        if !self.record.kind.is_mutation()
+        if self.record.cancellable_while_running(&state)
             && let Some(reason) = state.cancellation
         {
             state.progress.phase =
@@ -675,6 +680,18 @@ impl GitScheduler {
         }
         self.inner.admission_changed.notify_waiters();
         Ok(())
+    }
+
+    pub(crate) fn begin_fetch_publication(
+        &self,
+        context: &JobContext,
+    ) -> Result<MutationCompletion, Error> {
+        let mut state = lock(&context.record.state)?;
+        if let Some(reason) = state.cancellation {
+            return Err(cancelled_error(&state.progress.job, reason));
+        }
+        state.publication_started = true;
+        Ok(MutationCompletion::begin(&self.inner))
     }
 
     pub async fn shutdown_and_drain(&self) -> Result<(), Error> {
@@ -1092,11 +1109,8 @@ impl GitScheduler {
         let inner = Arc::clone(&self.inner);
         runtime
             .spawn_blocking(move || {
-                if kind.is_mutation() {
-                    inner.active_mutations.fetch_add(1, Ordering::AcqRel);
-                }
-                let _mutation =
-                    MutationCompletion { inner: Arc::clone(&inner), active: kind.is_mutation() };
+                let _mutation = (kind.is_mutation() && kind != GitOperationKind::AutomaticFetch)
+                    .then(|| MutationCompletion::begin(&inner));
                 {
                     let mut state = lock(&record.state)?;
                     if let Some(reason) = state.cancellation {
@@ -1584,21 +1598,23 @@ fn prune_waiters(waiters: &mut VecDeque<Arc<Record>>) -> Result<(), Error> {
     Ok(())
 }
 
-struct MutationCompletion {
-    inner: Arc<Inner>,
-    active: bool,
+pub(crate) struct MutationCompletion(Arc<Inner>);
+
+impl MutationCompletion {
+    fn begin(inner: &Arc<Inner>) -> Self {
+        inner.active_mutations.fetch_add(1, Ordering::AcqRel);
+        Self(Arc::clone(inner))
+    }
 }
+
 impl Drop for MutationCompletion {
     fn drop(&mut self) {
-        if !self.active {
-            return;
-        }
-        match self.inner.active_mutations.fetch_update(
-            Ordering::AcqRel,
-            Ordering::Acquire,
-            |count| count.checked_sub(1),
-        ) {
-            Ok(1) => self.inner.mutations_drained.notify_waiters(),
+        match self
+            .0
+            .active_mutations
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| count.checked_sub(1))
+        {
+            Ok(1) => self.0.mutations_drained.notify_waiters(),
             Ok(_) => {}
             Err(_) => eprintln!("Git mutation completion count is inconsistent"),
         }
@@ -1873,7 +1889,9 @@ fn request_cancellation(
     if terminal(&state.progress.phase) {
         return Ok(());
     }
-    if record.kind.is_mutation() && matches!(state.progress.phase, JobPhase::Running) {
+    if !record.cancellable_while_running(&state)
+        && matches!(state.progress.phase, JobPhase::Running)
+    {
         if matches!(policy, RunningMutationPolicy::Leave) {
             return Ok(());
         }

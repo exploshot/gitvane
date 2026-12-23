@@ -29,7 +29,7 @@ use terminal_resume::{
 };
 
 const SSH: &str = "ssh";
-const UNATTENDED_SSH_OPTIONS: &str = " -o BatchMode=yes -o StrictHostKeyChecking=yes -o PKCS11Provider=none -o SecurityKeyProvider=none";
+const UNATTENDED_SSH_OPTIONS: &str = " -o BatchMode=yes -o StrictHostKeyChecking=yes -o PKCS11Provider=none -o SecurityKeyProvider=none -o 'PubkeyAcceptedKeyTypes=-*sk-*'";
 const SSH_BATCH_COMMAND: &str = "ssh -o BatchMode=yes";
 const GIT_SSH_COMMAND: &str = "GIT_SSH_COMMAND";
 const GIT_SSH: &str = "GIT_SSH";
@@ -117,7 +117,7 @@ impl<'a> SshSession<'a> {
         context: SshContext<'_, 'a>,
     ) -> Result<Self, Error> {
         let policy = authorize(source, url, intent)?;
-        let interactive = source.interactive_credentials() && !source.unattended();
+        let interactive = source.interactive_credentials();
         let config = match context.repo {
             Some(repo) => repo.config(),
             None if matches!(policy, SshTransport::Agent { .. })

@@ -161,7 +161,7 @@ impl GitConfigCredentialSource {
             self.cached.lock().map_err(|_| state_error())?.clear();
         }
         let filled = self.filled.lock().map_err(|_| state_error())?.take();
-        let Some(filled) = filled else {
+        let Some(filled) = filled.filter(|_| !self.unattended) else {
             *self.pending.lock().map_err(|_| state_error())? = None;
             return Ok(());
         };
@@ -178,7 +178,7 @@ impl GitConfigCredentialSource {
             &input,
             if self.interactive { None } else { Some(STORE_TIMEOUT) },
             self.interactive,
-            self.unattended,
+            false,
             &self.cancelled,
         );
         input.fill(0);
@@ -198,16 +198,13 @@ impl GitConfigCredentialSource {
 
     fn fill(&self, request: &CredentialRequest) -> Result<GitCredential> {
         let mut input = credential_input(request.url());
-        let timeout = match (self.interactive, self.unattended) {
-            (true, _) => None,
-            (false, true) => Some(UNATTENDED_FILL_TIMEOUT),
-            (false, false) => Some(NONINTERACTIVE_FILL_TIMEOUT),
-        };
+        let limit =
+            if self.unattended { UNATTENDED_FILL_TIMEOUT } else { NONINTERACTIVE_FILL_TIMEOUT };
         let result = run_helper(
             &self.repository,
             FILL_ACTION,
             &input,
-            timeout,
+            (!self.interactive).then_some(limit),
             self.interactive,
             self.unattended,
             &self.cancelled,
@@ -253,7 +250,7 @@ impl CredentialSource for GitConfigCredentialSource {
     }
 
     fn ssh_transport(&self, request: &CredentialRequest) -> Result<git_engine::SshTransport> {
-        if self.unattended && git_engine::interactive_agent_socket(request.url())?.is_some() {
+        if self.unattended && git_engine::uses_interactive_agent(request.url())? {
             return Err(missing(request));
         }
         Ok(git_engine::SshTransport::UserConfig)

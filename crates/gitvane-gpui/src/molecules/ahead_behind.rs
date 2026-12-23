@@ -45,7 +45,7 @@ pub fn ahead_behind(branch: &FooterBranch) -> Div {
             } else {
                 theme::palette().text_muted
             }))
-            .child(copy::fetch_age(branch.fetched_at))
-            .hint(crate::model::times::fetch_time_label(branch.fetched_at)),
+            .child(branch.fetch_age.clone())
+            .hint(branch.fetch_hint.clone()),
     )
 }

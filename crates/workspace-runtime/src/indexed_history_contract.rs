@@ -318,7 +318,7 @@ impl ReadOperation {
                 file_path(path) && optional_revision(revision.as_deref())
             }
             Self::ResolveHeadCommit {}
-            | Self::FetchHeadModified {}
+            | Self::AutomaticFetchStatus {}
             | Self::Remotes { .. }
             | Self::ResolveRepositoryProviderLink { .. }
             | Self::RemoteShow { .. }
@@ -865,7 +865,7 @@ impl ReadResult {
             }
             (
                 Self::BundleVerify(_)
-                | Self::FetchHeadModified(_)
+                | Self::AutomaticFetchStatus(_)
                 | Self::Remotes(_)
                 | Self::ResolveRepositoryProviderLink(_)
                 | Self::RemoteShow(_)

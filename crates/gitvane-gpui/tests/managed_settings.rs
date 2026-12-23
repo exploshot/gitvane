@@ -347,7 +347,7 @@ fn engine_rows_disable_push_on_a_detached_head() {
         branches: Vec::new(),
         tags: Listing::Listed(Vec::new()),
         remotes,
-        fetch_head_modified: None,
+        fetch_status: Listing::Listed(Default::default()),
         stashes: Vec::new(),
         worktrees: Listing::Listed(Vec::new()),
         submodules: Listing::Listed(SubmoduleListing {

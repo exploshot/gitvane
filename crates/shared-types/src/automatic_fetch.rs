@@ -38,6 +38,13 @@ impl FetchInterval {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AutomaticFetchStatus {
+    pub fetched_at: Option<i64>,
+    pub remotes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct AutomaticFetchSettings {
     pub scope: FetchScope,

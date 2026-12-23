@@ -14,7 +14,8 @@ pub struct FooterBranch {
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
     pub changes: usize,
-    pub fetched_at: Option<i64>,
+    pub fetch_age: String,
+    pub fetch_hint: String,
     pub fetch_failed: bool,
 }
 
@@ -30,7 +31,8 @@ impl FooterBranch {
             ahead: tracking.map(|(ahead, _)| ahead),
             behind: tracking.map(|(_, behind)| behind),
             changes,
-            fetched_at: None,
+            fetch_age: String::new(),
+            fetch_hint: String::new(),
             fetch_failed: false,
         }
     }

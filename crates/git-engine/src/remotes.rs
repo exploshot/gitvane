@@ -12,7 +12,7 @@ use git2::{
     RemoteUpdateFlags, Repository,
 };
 use shared_errors::{AutomaticFetchRefusal, DispatchPhase, Error, PushRejection};
-use shared_types::branch_push_ref;
+use shared_types::{automatic_fetch::AutomaticFetchStatus, branch_push_ref};
 
 use crate::{
     GitEnvironmentPolicy,
@@ -30,6 +30,7 @@ use crate::{
     },
     repository::{git_err, open_repository},
     validation::canonical_input_path,
+    watch_paths::WORKTREE_METADATA_DIRECTORY,
 };
 
 #[path = "remote_urls.rs"]
@@ -40,7 +41,7 @@ mod ssh_identity;
 mod ssh_session;
 
 pub(crate) use remote_urls::is_ssh;
-pub use ssh_identity::{interactive_agent_socket, ssh_login_user};
+pub use ssh_identity::{ssh_login_user, uses_interactive_agent};
 pub(crate) use ssh_session::SshContext;
 use ssh_session::SshSession;
 
@@ -108,7 +109,6 @@ const INVALID_PUSH_DESTINATION_REF: &str =
     "push destination is not a well-formed full git reference";
 const MAX_PUSH_DESTINATION_REF_LENGTH: usize = 1024;
 const REFSPEC_REQUIRED: &str = "fetch requires at least one explicit refspec";
-const FETCH_WORKTREE_DIRECTORY: &str = "worktrees";
 const FETCH_HEAD_FILE: &str = "FETCH_HEAD";
 const UNTRUSTED_CORE_KEYS: [&str; 3] = ["core.sshcommand", "core.askpass", "core.gitproxy"];
 const CREDENTIAL_HELPER_PREFIX: &str = "credential.";
@@ -116,7 +116,8 @@ const CREDENTIAL_HELPER_SUFFIX: &str = ".helper";
 const PROTOCOL_EXT_PREFIX: &str = "protocol.ext.";
 const REMOTE_UPLOADPACK_SUFFIX: &str = ".uploadpack";
 const REMOTE_PROXY_SUFFIX: &str = ".proxy";
-const OP_FETCH_HEAD_MODIFIED: &str = "fetch_head_modified";
+const SKIP_FETCH_SUFFIXES: [&str; 2] = [".skipFetchAll", ".skipDefaultUpdate"];
+const OP_AUTOMATIC_FETCH_STATUS: &str = "automatic_fetch_status";
 const FETCH_CHECKED_OUT_BRANCH_REFUSED: &str =
     "fetch refspec would overwrite the checked-out branch";
 const REFSPEC_DESTINATION_SEPARATOR: char = ':';
@@ -1070,39 +1071,56 @@ fn open_repository_identity(repo_path: &str) -> Result<Repository, Error> {
     Ok(repository)
 }
 
-pub fn fetch_head_modified(
+pub fn automatic_fetch_status(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
-) -> Result<Option<i64>, Error> {
+) -> Result<AutomaticFetchStatus, Error> {
     use std::os::unix::fs::MetadataExt;
     let repo = crate::caller_config::open(repo_path, environment)?;
-    let names = repo.worktrees().map_err(|error| git_err(OP_FETCH_HEAD_MODIFIED, error))?;
-    let mut directories = vec![repo.commondir().to_path_buf(), repo.path().to_path_buf()];
+    let names = repo.worktrees().map_err(|error| git_err(OP_AUTOMATIC_FETCH_STATUS, error))?;
+    let mut directories = vec![repo.commondir().to_path_buf()];
     for name in names.iter() {
-        let name = name.map_err(|error| git_err(OP_FETCH_HEAD_MODIFIED, error))?;
-        directories.push(repo.commondir().join(FETCH_WORKTREE_DIRECTORY).join(name));
+        let name = name.map_err(|error| git_err(OP_AUTOMATIC_FETCH_STATUS, error))?;
+        directories.push(repo.commondir().join(WORKTREE_METADATA_DIRECTORY).join(name));
     }
-    directories.into_iter().try_fold(None, |newest, directory| {
+    let fetched_at = directories.into_iter().try_fold(None, |newest, directory| {
         let fetch_head = directory.join(FETCH_HEAD_FILE);
         match std::fs::metadata(&fetch_head) {
             Ok(metadata) => Ok(newest.into_iter().chain(Some(metadata.mtime())).max()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(newest),
             Err(error) => Err(Error::Repo {
-                operation: OP_FETCH_HEAD_MODIFIED,
+                operation: OP_AUTOMATIC_FETCH_STATUS,
                 path: Some(fetch_head),
                 detail: error.to_string(),
             }),
         }
-    })
+    })?;
+    let config = repo
+        .config()
+        .and_then(|mut config| config.snapshot())
+        .map_err(|error| git_err(OP_AUTOMATIC_FETCH_STATUS, error))?;
+    let mut remotes = Vec::new();
+    for entry in remotes_in_config(&config)?.effective {
+        let mut skipped = false;
+        for suffix in SKIP_FETCH_SUFFIXES {
+            let key = format!("{REMOTE_CONFIG_PREFIX}{}{suffix}", entry.name);
+            skipped |=
+                optional_config(config.get_bool(&key), OP_AUTOMATIC_FETCH_STATUS)? == Some(true);
+        }
+        if !skipped {
+            remotes.push(entry.name);
+        }
+    }
+    Ok(AutomaticFetchStatus { fetched_at, remotes })
 }
 
-fn untrusted_for_unattended_fetch(
+fn unattended_fetch_refusal(
     config: &git2::Config,
     remote_name: &str,
     url: &str,
-) -> Result<bool, Error> {
+) -> Result<Option<AutomaticFetchRefusal>, Error> {
     if RemoteIdentity::parse(url).is_err() {
-        return Ok(true);
+        return Ok(Some(AutomaticFetchRefusal::UnsupportedAddress));
     }
     let remote_prefix = format!("{REMOTE_CONFIG_PREFIX}{remote_name}.");
     let mut entries = config.entries(None).map_err(|error| git_err(OP_FETCH, error))?;
@@ -1120,10 +1138,10 @@ fn untrusted_for_unattended_fetch(
                 && (name.ends_with(REMOTE_UPLOADPACK_SUFFIX)
                     || name.ends_with(REMOTE_PROXY_SUFFIX)));
         if risky {
-            return Ok(true);
+            return Ok(Some(AutomaticFetchRefusal::UntrustedConfig));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 pub fn fetch_remote(
@@ -1195,12 +1213,10 @@ fn fetch_remote_inner(
     let prune = request.prune || configured_fetch_prune(&config, &remote_name)?;
     let effective_url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Fetch)?;
-    if source.unattended() && untrusted_for_unattended_fetch(&config, &remote_name, &effective_url)?
+    if source.unattended()
+        && let Some(reason) = unattended_fetch_refusal(&config, &remote_name, &effective_url)?
     {
-        return Err(Error::AutomaticFetchRefused {
-            remote_name,
-            reason: AutomaticFetchRefusal::UntrustedConfig,
-        });
+        return Err(Error::AutomaticFetchRefused { remote_name, reason });
     }
     let mut remote = match configured_remote {
         Some(remote)

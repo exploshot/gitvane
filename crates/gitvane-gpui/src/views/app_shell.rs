@@ -1759,27 +1759,48 @@ impl AppShell {
                 return;
             }
         };
-        let live: Vec<_> = self
-            .open_repository_views()
+        self.sync_footer_review(cx);
+        let views = self.open_repository_views();
+        for view in &views {
+            view.update(cx, |view, cx| view.refresh_fetch_status(cx));
+        }
+        let live: Vec<_> =
+            views.iter().flat_map(|view| view.read(cx).automatic_fetch_remotes()).collect();
+        let fetched: Vec<_> = views
             .iter()
-            .flat_map(|view| view.read(cx).automatic_fetch_remotes())
+            .filter_map(|view| {
+                let (common, status) = view.read(cx).automatic_fetch_status()?;
+                Some((common.clone(), status.fetched_at?))
+            })
             .collect();
+        let now = crate::model::times::epoch_seconds(std::time::SystemTime::now());
         let open_tabs: Vec<_> = live.iter().map(|(common, _)| common.clone()).collect();
         let active = (self.navigation.underlying() == ShellPage::Workspace)
             .then(|| self.repository_view().map(|view| view.read(cx).automatic_fetch_remotes()))
             .flatten()
             .and_then(|remotes| remotes.into_iter().next().map(|(common, _)| common));
         let history = cx.default_global::<crate::model::FetchHistory>();
-        history.0.retain(|key, state| state.blocked || live.contains(key));
-        for key in live {
-            history.0.entry(key).or_default();
+        history.0.retain(|key, state| {
+            state.blocked || state.running || state.refused.is_some() || live.contains(key)
+        });
+        for key in &live {
+            history.0.entry(key.clone()).or_default();
+        }
+        for (common, at) in fetched {
+            let mut states: Vec<_> = history
+                .0
+                .iter_mut()
+                .filter(|((path, _), _)| *path == common)
+                .map(|(_, state)| state)
+                .collect();
+            workspace_runtime::automatic_fetch::adopt_outside_fetch(now, at, &mut states);
         }
         let remotes: Vec<_> = history
             .0
             .iter()
+            .filter(|(key, state)| state.running || live.contains(key))
             .map(|((path, remote), state)| (path.clone(), remote.clone(), state.clone()))
             .collect();
-        let now = crate::model::times::epoch_seconds(std::time::SystemTime::now());
         if let Some(index) = workspace_runtime::automatic_fetch::next_fetch(
             now,
             &settings.automatic_fetch,
@@ -1789,8 +1810,7 @@ impl AppShell {
         ) {
             let (path, remote, _) = &remotes[index];
             let key = (path.clone(), remote.clone());
-            if let Some(view) = self
-                .open_repository_views()
+            if let Some(view) = views
                 .into_iter()
                 .find(|view| view.read(cx).automatic_fetch_remotes().contains(&key))
             {
@@ -1799,7 +1819,6 @@ impl AppShell {
                 });
             }
         }
-        cx.notify();
     }
 
     fn observe_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {

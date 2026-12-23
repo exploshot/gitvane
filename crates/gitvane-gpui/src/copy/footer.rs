@@ -14,6 +14,7 @@ pub fn footer_remote_repository(name: &str, location: &str) -> String {
     format!("{name} {REMOTE_SEPARATOR} {location}")
 }
 
+pub const FETCH_AGE_UNAVAILABLE: &str = "Fetch time unavailable";
 pub const NOT_FETCHED_YET: &str = "Repository not fetched yet";
 
 pub fn fetch_age(stamp: Option<i64>) -> String {

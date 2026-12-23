@@ -19,13 +19,13 @@ use crate::element_ids::{
     ACCOUNT_TRACKERS_EMPTY_SELECTOR, account_field_id,
 };
 use crate::model::{
-    AccountAction, AccountField, AccountForm, AccountMenu, DEPLOYMENTS, IntegrationKind,
-    SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_descriptor,
-    sign_in_line, token_kind_text,
+    AccountAction, AccountField, AccountForm, AccountMenu, DEPLOYMENTS, IntegrationKind, SCOPES,
+    SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, deployment_text, scope_text,
+    sign_in_descriptor, sign_in_line, token_kind_text,
 };
 use crate::molecules::{
-    DeviceCodeActions, DeviceCodeIds, SelectState, cycle_row, device_code_panel, empty_state,
-    labeled_input, select_row, settings_group,
+    DeviceCodeActions, DeviceCodeIds, SelectState, device_code_panel, empty_state, labeled_input,
+    select_row, settings_group,
 };
 use crate::theme;
 
@@ -133,11 +133,17 @@ fn sign_in_panel(
             ))
         });
         return panel
-            .child(cycle_row(
+            .child(select_row(
                 ACCOUNT_SCOPE_ID,
                 copy::ACCOUNT_SCOPE,
                 form.scope_label(),
-                action_click(on_action, AccountAction::CycleScope),
+                SelectState { open: form.menu() == Some(AccountMenu::Scope), enabled: true },
+                |open| menu_action(open, AccountMenu::Scope),
+                SCOPES
+                    .iter()
+                    .map(|scope| (scope_text(*scope), AccountAction::PickScope(*scope)))
+                    .collect(),
+                on_action,
             ))
             .children(note)
             .child(layout::row(layout::LOOSE).children(buttons));

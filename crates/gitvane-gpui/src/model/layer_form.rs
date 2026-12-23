@@ -3,7 +3,8 @@ use crate::model::ManagedCommand;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LayerAction {
-    CycleSource,
+    SetSourceMenu(bool),
+    PickSource(LayerSource),
     Edit(LayerField, String),
     Build,
     Refresh,
@@ -30,15 +31,27 @@ super::enum_metadata! {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum LayerSource {
+pub enum LayerSource {
     #[default]
     Packages,
     Flake,
 }
 
+impl LayerSource {
+    pub const ALL: [Self; 2] = [Self::Packages, Self::Flake];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Packages => copy::LAYER_SOURCE_PACKAGES,
+            Self::Flake => copy::LAYER_SOURCE_FLAKE,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct LayerForm {
     source: LayerSource,
+    source_menu: bool,
     name: String,
     packages: String,
     flake: String,
@@ -53,17 +66,20 @@ impl LayerForm {
     }
 
     pub fn source_label(&self) -> &'static str {
-        match self.source {
-            LayerSource::Packages => copy::LAYER_SOURCE_PACKAGES,
-            LayerSource::Flake => copy::LAYER_SOURCE_FLAKE,
-        }
+        self.source.label()
     }
 
-    pub fn cycle_source(&mut self) {
-        self.source = match self.source {
-            LayerSource::Packages => LayerSource::Flake,
-            LayerSource::Flake => LayerSource::Packages,
-        };
+    pub fn source_menu(&self) -> bool {
+        self.source_menu
+    }
+
+    pub fn set_source_menu(&mut self, open: bool) {
+        self.source_menu = open;
+    }
+
+    pub fn pick_source(&mut self, source: LayerSource) {
+        self.source_menu = false;
+        self.source = source;
     }
 
     pub fn text(&self, field: LayerField) -> &str {

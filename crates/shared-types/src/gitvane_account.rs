@@ -62,4 +62,5 @@ pub enum RelayWatchEvent {
     Watching,
     Hint(RepositoryHint),
     Lagged,
+    Spaces,
 }

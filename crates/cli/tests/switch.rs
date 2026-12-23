@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{TRACKED, assert_failure, assert_success, json_in};
+use common::{TRACKED, assert_failure, json_in};
 
 const TOPIC_CONTENT: &str = "two\n";
 const DIRTY_CONTENT: &str = "dirty-conflict\n";

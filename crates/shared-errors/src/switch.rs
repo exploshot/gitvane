@@ -11,7 +11,7 @@ pub enum SwitchMutationRefusal {
         render_conflict_paths(tracked),
         render_conflict_paths(untracked),
         render_conflict_paths(ignored),
-        switch_choices(untracked, ignored)
+        switch_choices(*carry_available, untracked, ignored)
     )]
     FilesInTheWay {
         tracked: Vec<String>,
@@ -36,11 +36,13 @@ pub enum SwitchMutationRefusal {
     StashOperationFailed { stash_oid: String, detail: String },
 }
 
-fn switch_choices(untracked: &[String], ignored: &[String]) -> &'static str {
+fn switch_choices(carry_available: bool, untracked: &[String], ignored: &[String]) -> &'static str {
     if !ignored.is_empty() {
         "Move the ignored files before switching."
     } else if !untracked.is_empty() {
         "Pass --stash or --return with --include-untracked, or cancel."
+    } else if carry_available {
+        "Pass --carry, --stash or --return, or cancel."
     } else {
         "Pass --stash or --return, or cancel."
     }

@@ -104,7 +104,7 @@ fn return_preserves_index_worktree_and_all_untracked_files_despite_a_decoy_stash
         .expect("stash and switch")
         .stash
         .expect("saved stash");
-    assert_eq!(saved.message, "On main: gitvane-switch-return: main");
+    assert_eq!(saved.message, "On main: gitvane-switch-return: main: main");
     assert!(!fixture.path().join(EXTRA).exists());
     write_file(fixture.path(), NOTES, "decoy\n");
     git(fixture.path(), &["stash", "push", "-qm", "decoy"]);
@@ -252,6 +252,101 @@ fn recreated_branch_with_unrelated_history_keeps_the_return_stash() {
     assert_eq!(returned.stash_oid, stash.oid);
     assert_eq!(returned.status, SwitchReturnStatus::Kept);
     assert_eq!(git(fixture.path(), &["status", "--porcelain"]), "");
+    let remaining = fixture.stashes();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].oid, stash.oid);
+}
+
+#[test]
+fn carry_merges_separate_changes_in_the_same_file_and_restores_the_index() {
+    const ORIGINAL: &str = "first\nsecond\nthird\nfourth\nfifth\nsixth\nlast\n";
+    const TARGET_TEXT: &str = "target\nsecond\nthird\nfourth\nfifth\nsixth\nlast\n";
+    const STAGED_TEXT: &str = "first\nsecond\nthird\nfourth\nfifth\nsixth\nstaged\n";
+    const LOCAL_TEXT: &str = "first\nsecond\nthird\nfourth\nfifth\nsixth\nlocal\n";
+    const MERGED_INDEX: &str = "target\nsecond\nthird\nfourth\nfifth\nsixth\nstaged";
+    const MERGED_WORKTREE: &str = "target\nsecond\nthird\nfourth\nfifth\nsixth\nlocal\n";
+    let fixture = Fixture::new();
+    write_file(fixture.path(), FILE, ORIGINAL);
+    git(fixture.path(), &["commit", "-qam", "multiline base"]);
+    git(fixture.path(), &["checkout", "-qB", TARGET]);
+    write_file(fixture.path(), FILE, TARGET_TEXT);
+    git(fixture.path(), &["commit", "-qam", "target first line"]);
+    git(fixture.path(), &["checkout", "-q", MAIN]);
+    write_file(fixture.path(), FILE, STAGED_TEXT);
+    git(fixture.path(), &["add", FILE]);
+    write_file(fixture.path(), FILE, LOCAL_TEXT);
+    let index = std::fs::read(fixture.path().join(".git/index")).unwrap();
+    let error = fixture.switch(TARGET, SwitchChangesChoice::Unspecified, false).unwrap_err();
+    assert!(error.to_string().contains("--carry"));
+    assert!(matches!(
+        error,
+        Error::SwitchMutationRefused {
+            reason: SwitchMutationRefusal::FilesInTheWay { carry_available: true, .. },
+            ..
+        }
+    ));
+    assert_eq!(std::fs::read(fixture.path().join(".git/index")).unwrap(), index);
+    let outcome = fixture.switch(TARGET, SwitchChangesChoice::Carry, false).expect("carry");
+    assert_eq!(outcome.checkout.branch_name.as_deref(), Some(TARGET));
+    let stash = outcome.stash.expect("carry stash");
+    let restored = outcome.switch_return.expect("carry restore");
+    assert_eq!(restored.stash_oid, stash.oid);
+    assert_eq!(restored.status, SwitchReturnStatus::Applied);
+    assert_eq!(git(fixture.path(), &["show", ":tracked.txt"]), MERGED_INDEX);
+    assert_eq!(std::fs::read_to_string(fixture.path().join(FILE)).unwrap(), MERGED_WORKTREE);
+    assert_eq!(fixture.stashes().len(), 0);
+}
+
+#[test]
+fn carry_refuses_a_real_conflict_without_changing_the_repository() {
+    let fixture = Fixture::new();
+    fixture.partial();
+    let head = git(fixture.path(), &["rev-parse", "HEAD"]);
+    let before = git(fixture.path(), &["status", "--porcelain"]);
+    let index = std::fs::read(fixture.path().join(".git/index")).unwrap();
+    let error = fixture.switch(TARGET, SwitchChangesChoice::Carry, false).unwrap_err();
+    assert!(matches!(
+        error,
+        Error::SwitchMutationRefused {
+            reason: SwitchMutationRefusal::FilesInTheWay { carry_available: false, .. },
+            ..
+        }
+    ));
+    assert_eq!(std::fs::read(fixture.path().join(".git/index")).unwrap(), index);
+    assert_eq!(git(fixture.path(), &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(fixture.path(), &["branch", "--show-current"]), MAIN);
+    assert_eq!(git(fixture.path(), &["status", "--porcelain"]), before);
+    fixture.assert_partial();
+    assert_eq!(fixture.stashes().len(), 0);
+}
+
+#[test]
+fn linked_worktree_does_not_take_the_main_worktrees_return_stash() {
+    let fixture = Fixture::new();
+    fixture.partial();
+    let stash = fixture
+        .switch(TARGET, SwitchChangesChoice::StashAndReturn, false)
+        .expect("switch away")
+        .stash
+        .expect("return stash");
+    git(fixture.path(), &["checkout", "-q", "--detach"]);
+    let linked = fixture.path().join("linked");
+    let path = linked.to_str().expect("UTF-8 linked worktree");
+    git(fixture.path(), &["worktree", "add", "-q", "-b", "linked-start", path, TARGET]);
+    let outcome = git_engine::switch_with_changes(
+        path,
+        &SwitchWithChangesRequest {
+            target: MAIN.to_owned(),
+            choice: SwitchChangesChoice::Unspecified,
+            include_untracked: false,
+            expected_head_oid: Some(git(&linked, &["rev-parse", "HEAD"])),
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("switch linked worktree");
+    assert!(outcome.switch_return.is_none());
+    assert_eq!(std::fs::read_to_string(linked.join(FILE)).unwrap(), BASE);
+    assert_eq!(git(&linked, &["status", "--porcelain"]), "");
     let remaining = fixture.stashes();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].oid, stash.oid);

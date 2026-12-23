@@ -72,11 +72,28 @@ impl fmt::Display for DueBuildStop {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueBuildWaiting {
+    pub multiplan_id: String,
+    pub pr_id: String,
+}
+
 #[derive(Debug, Default)]
 pub struct DueBuildReport {
     pub started: Vec<FlowExecution>,
     pub failures: Vec<DueBuildFailure>,
     pub stopped: Vec<DueBuildStop>,
+    pub waiting: Vec<DueBuildWaiting>,
+}
+
+fn waits_on_agent_choice(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::AgentRun {
+            reason: AgentRunError::ChoiceRequired { .. }
+                | AgentRunError::ForkConfirmationRequired { .. }
+        }
+    )
 }
 
 enum Due {
@@ -206,6 +223,12 @@ where
                 report.started.push(execution);
             }
             Ok(None) => {}
+            Err(error) if waits_on_agent_choice(&error) => {
+                report.waiting.push(DueBuildWaiting {
+                    multiplan_id: multiplan_id.to_owned(),
+                    pr_id: build.pr_id.clone(),
+                });
+            }
             Err(error) => report.failures.push(DueBuildFailure {
                 multiplan_id: multiplan_id.to_owned(),
                 pr_id: Some(build.pr_id.clone()),
@@ -391,6 +414,7 @@ where
                 report.started.append(&mut outcome.started);
                 report.failures.append(&mut outcome.failures);
                 report.stopped.append(&mut outcome.stopped);
+                report.waiting.append(&mut outcome.waiting);
             }
             Err(error) => {
                 report.failures.push(DueBuildFailure { multiplan_id: plan.id, pr_id: None, error })

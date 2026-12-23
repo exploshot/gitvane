@@ -533,6 +533,31 @@ impl RunServices {
                     continue;
                 }
             }
+            let Some(status_path) = record.source_worktree_path.as_deref() else {
+                self.fail_queued(record.run.run_id, RunFailure::SourceUnavailable).await?;
+                continue;
+            };
+            match git_engine::get_repository_status(status_path).and_then(|status| {
+                self.require_fork_confirmation(
+                    record.run.required_isolation,
+                    Path::new(&record.run.repository_id),
+                    status_path,
+                    status.head_sha.as_deref(),
+                )
+            }) {
+                Ok(()) => {}
+                Err(Error::AgentRun { reason: AgentRunError::ForkConfirmationRequired { .. } }) => {
+                    pending = true;
+                    continue;
+                }
+                Err(error) => {
+                    self.settle_dispatch_error(record.run.run_id, &error).await?;
+                    if submitted_run == Some(record.run.run_id) {
+                        return Err(error);
+                    }
+                    continue;
+                }
+            }
             if self.select_runner(record.run.required_isolation).is_err() {
                 self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
                 continue;

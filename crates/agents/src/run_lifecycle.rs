@@ -599,6 +599,7 @@ pub struct RunContext {
     pub guest_mcp: Option<GuestMcpAdmission>,
     pub environment: Option<AgentEnvironmentRun>,
     pub restored_environment_key: Option<store::SelectedAgentEnvironmentSnapshot>,
+    pub host_relay: Option<crate::host_relay::HostRelayListener>,
 }
 
 pub trait RunStartFence: Send + Sync {

@@ -12,7 +12,7 @@ pub struct AgentRunProcessIdentity {
 }
 
 fn identity_key(run_id: AgentRunId) -> RecordKey {
-    RecordKey::new().text(run_id.to_hex())
+    RecordKey::new().text(&run_id.to_hex())
 }
 
 fn persistence() -> Error {

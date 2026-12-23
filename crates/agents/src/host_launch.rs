@@ -32,6 +32,26 @@ pub fn host_executable(sentinel: &'static str, locations: &HostCliLocations) -> 
     }
 }
 
+pub fn locate_host_cli(name: &str) -> Result<PathBuf> {
+    for directory in crate::host_process::cli_launch_paths()? {
+        let candidate = directory.join(name);
+        if crate::host_process::executable_file(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    Err(rejected(AgentToolingRejection::HostProfileRequired))
+}
+
+pub fn host_cli_locations_for(sentinel: &'static str) -> Result<HostCliLocations> {
+    let name = match sentinel {
+        CLAUDE_PROGRAM => "claude",
+        CODEX_PROGRAM => "codex",
+        _ => return Err(rejected(AgentToolingRejection::ProtocolRejected)),
+    };
+    let resolved = locate_host_cli(name)?;
+    Ok(HostCliLocations { claude: resolved.clone(), codex: resolved })
+}
+
 pub struct HostKeyRunValue(String);
 
 impl HostKeyRunValue {

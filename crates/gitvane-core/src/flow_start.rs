@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use shared_errors::Result;
+use shared_types::agent_runtime::IsolationClass;
 use shared_types::flow::{FlowExecution, FlowPackage};
 use store::SqlStore;
 use workspace_runtime::agent_runs::RunServices;
@@ -23,7 +24,19 @@ pub fn live_flow_runner(
     Arc::new(LiveFlowRunner::new(services, store, guest).with_repository_scope(scope))
 }
 
-pub fn installed_check_guest() -> Result<Option<Arc<dyn LocalCheckGuest>>> {
+pub fn installed_check_guest(
+    services: &RunServices,
+    repository_path: &str,
+) -> Result<Option<Arc<dyn LocalCheckGuest>>> {
+    match services.resolve_isolation_choice_for_path(repository_path)? {
+        IsolationClass::Host => Ok(Some(Arc::new(BackendGuest::new(Arc::new(
+            agents::HostContainedWorkerBackend::default(),
+        ))) as Arc<dyn LocalCheckGuest>)),
+        IsolationClass::MicroVm => installed_microvm_check_guest(),
+    }
+}
+
+fn installed_microvm_check_guest() -> Result<Option<Arc<dyn LocalCheckGuest>>> {
     let Some(resources) = discover_packaged_resource_directory()? else {
         return Ok(None);
     };

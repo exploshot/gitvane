@@ -1919,6 +1919,7 @@ impl Fixture {
             guest_mcp: None,
             environment: None,
             restored_environment_key: None,
+            host_relay: None,
         }
     }
 
@@ -5195,6 +5196,7 @@ async fn run_live_codex(
         guest_mcp: None,
         environment: None,
         restored_environment_key: None,
+        host_relay: None,
     };
     let handle = runner.start(context).await.expect("live run");
     let started = Instant::now();

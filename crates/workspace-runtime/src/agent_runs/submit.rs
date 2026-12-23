@@ -346,6 +346,7 @@ impl RunServices {
     pub(super) fn authorize_request(&self, request: AgentRunRequest) -> Result<AgentRunRequest> {
         self.current_launch()?;
         let required = self.resolve_isolation_choice_for_path(&request.repository_path)?;
+        self.require_fork_confirmation_for_path(required, &request.repository_path)?;
         AgentRunRequest::new(
             request.run_id,
             request.repository_path,

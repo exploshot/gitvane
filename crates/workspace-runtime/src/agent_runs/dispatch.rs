@@ -1284,6 +1284,12 @@ impl RunServices {
             .to_str()
             .ok_or_else(|| run_error(AgentRunError::EnvironmentRepositoryUnavailable))?;
         let head = git_engine::get_repository_status(worktree_path)?.head_sha;
+        self.require_fork_confirmation(
+            prepared.run.required_isolation,
+            admission.common(),
+            worktree_path,
+            head.as_deref(),
+        )?;
         let data_dir = self
             .history_root
             .clone()
@@ -1382,6 +1388,12 @@ impl RunServices {
         let host_mcp = guest_mcp
             .as_ref()
             .map(|admission| (admission.grant.clone(), admission.effective.clone()));
+        if self.resolve_isolation_choice(admission.common())? != prepared.run.required_isolation {
+            return Err(run_error(AgentRunError::IsolationUnavailable {
+                required: prepared.run.required_isolation.to_string(),
+                micro_vm_refusal: None,
+            }));
+        }
         let context = RunContext {
             run_id,
             attempt: prepared.run.attempt,
@@ -1406,6 +1418,7 @@ impl RunServices {
             lane_launch,
             guest_mcp,
             environment,
+            host_relay: None,
             restored_environment_key,
         };
         let (record, handle) = Box::pin(lifecycle.start(
@@ -1417,13 +1430,24 @@ impl RunServices {
         ))
         .await?;
         if prepared.run.required_isolation == IsolationClass::Host {
-            store::put_agent_run_process_identity(
+            if let Err(error) = store::put_agent_run_process_identity(
                 self.store.as_ref(),
                 run_id,
                 prepared.run.attempt,
                 grant.permit.grant().record().fence().get(),
                 handle.process_identity_json(),
-            )?;
+            ) {
+                lifecycle
+                    .cancel_owned_after_admission_loss(
+                        run_id,
+                        record.run.revision,
+                        grant.permit.as_ref(),
+                        &handle,
+                        now_ms()?.max(record.run.updated_at_ms),
+                    )
+                    .await?;
+                return Err(error);
+            }
         }
         Ok((record, handle, host_mcp, Arc::clone(&grant.permit)))
     }

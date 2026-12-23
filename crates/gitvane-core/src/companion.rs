@@ -883,8 +883,8 @@ impl CompanionHost {
                     return host.request(RepositoryOperation::Flow(operation)).await.map(drop);
                 }
             }
-            let runner =
-                live_flow_runner(services, Arc::clone(&store), installed_check_guest()?, scope);
+            let guest = installed_check_guest(services.as_ref(), &current.package.repository_path)?;
+            let runner = live_flow_runner(services, Arc::clone(&store), guest, scope);
             let service = FlowService::new(store, runner);
             right.require()?;
             if approve {

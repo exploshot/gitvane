@@ -847,6 +847,15 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::MicroVmRefused { reason: MicroVmRefusal::UserLayerBaseIncompatible, .. } => {
             RunTransition::Failed(RunFailure::UserLayerBaseIncompatible)
         }
+        Error::AgentRun {
+            reason:
+                AgentRunError::IsolationUnavailable { .. }
+                | AgentRunError::ChoiceRequired { .. }
+                | AgentRunError::RunsNotAllowed { .. },
+        } => RunTransition::Failed(RunFailure::IsolationUnavailable),
+        Error::AgentRun { reason: AgentRunError::ForkConfirmationRequired { .. } } => {
+            RunTransition::Failed(RunFailure::IsolationUnavailable)
+        }
         _ => RunTransition::Failed(RunFailure::RunnerLost),
     }
 }

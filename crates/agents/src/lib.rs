@@ -32,7 +32,8 @@ pub use host_process::{
 };
 mod host_launch;
 pub use host_launch::{
-    HostCliLocations, HostKeyRunCredential, HostKeyRunValue, host_cli_environment, host_executable,
+    HostCliLocations, HostKeyRunCredential, HostKeyRunValue, host_cli_environment,
+    host_cli_locations_for, host_executable, locate_host_cli,
 };
 mod host_relay;
 pub use host_relay::{HostRelayListener, relay_connect_streams, run_host_relay_helper};

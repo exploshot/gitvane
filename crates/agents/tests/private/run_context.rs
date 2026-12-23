@@ -89,5 +89,6 @@ pub fn context(worktree: AgentWorktreeIdentity, common: PathBuf, program: &Path)
         guest_mcp: None,
         environment: None,
         restored_environment_key: None,
+        host_relay: None,
     }
 }

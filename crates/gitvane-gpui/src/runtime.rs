@@ -1052,9 +1052,10 @@ async fn linked_connection(
 fn live_runner(
     slot: &RunServicesSlot,
     session: &DashboardSession,
+    repository_path: &str,
 ) -> Result<Arc<dyn FlowNodeRunner>> {
     let services = resolve_run_services(slot, session)?;
-    let guest = flow_start::installed_check_guest()?;
+    let guest = flow_start::installed_check_guest(services.as_ref(), repository_path)?;
     Ok(flow_start::live_flow_runner(services, session.store(), guest, session.repository_scope()))
 }
 
@@ -1320,7 +1321,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<FlowExecution> {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
-            let runner = live_runner(&cell, &session)?;
+            let runner = live_runner(&cell, &session, &package.repository_path)?;
             flow_start::start_flow(session.store(), runner, flow_id, version, package).await
         })
     }
@@ -1343,7 +1344,8 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<FlowExecution> {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
-            let runner = live_runner(&cell, &session)?;
+            let execution = session.store().get_flow_execution(id.clone()).await?;
+            let runner = live_runner(&cell, &session, &execution.package.repository_path)?;
             let service = FlowService::new(session.store(), runner);
             match decision {
                 FlowDecision::Approve => service.approve_remote(id, revision).await,
@@ -1364,7 +1366,7 @@ impl RepositoryRuntime {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             let services = resolve_run_services(&cell, &session)?;
-            let guest = flow_start::installed_check_guest()?;
+            let guest = flow_start::installed_check_guest(services.as_ref(), &repository_id)?;
             let store = session.store();
             let scope = session.repository_scope();
             workspace_runtime::multiplan::start_approved_build(
@@ -1384,7 +1386,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         let cell = Arc::clone(&self.run_services);
         run_on(&self.handle, async move {
-            let runner_for = |_: &str| live_runner(&cell, &session);
+            let runner_for = |repository_path: &str| live_runner(&cell, &session, repository_path);
             run_all_due_builds(
                 session.store(),
                 &runner_for,

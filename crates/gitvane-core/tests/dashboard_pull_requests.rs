@@ -159,3 +159,20 @@ fn unavailable_self_hosted_gitlab_row_links_to_its_merge_request_through_a_sibli
         }
     );
 }
+
+#[test]
+fn empty_inbox_without_accounts_has_no_failure_notice() -> shared_errors::Result<()> {
+    let view = DashboardPullRequests::build(
+        page(PrInboxBucket::ReviewRequested, Vec::new(), Vec::new()),
+        page(PrInboxBucket::Authored, Vec::new(), Vec::new()),
+        HiddenByFilter::NotFiltered,
+        &listing(Vec::new()),
+    )?;
+    assert!(!view.accounts_exist);
+    assert_eq!(view.groups.len(), 2);
+    for group in &view.groups {
+        assert!(group.notice.is_none());
+        assert!(group.account_notices.is_empty());
+    }
+    Ok(())
+}

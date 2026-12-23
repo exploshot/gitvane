@@ -201,7 +201,7 @@ impl DashboardPullRequests {
         let groups = DASHBOARD_PULL_REQUEST_BUCKETS
             .into_iter()
             .zip(pages)
-            .map(|(bucket, page)| build_group(bucket, page, &directory))
+            .map(|(bucket, page)| build_group(bucket, page, &directory, accounts_exist(listing)))
             .collect::<Result<Vec<_>, Error>>()?;
         let account_identities = listing
             .accounts
@@ -421,7 +421,7 @@ fn team_membership_notice(status: &PrInboxAccountStatus) -> Option<DashboardPull
     }
 }
 
-fn page_notice(page: &PrInboxPage) -> Option<DashboardPullRequestNotice> {
+fn page_notice(page: &PrInboxPage, accounts_exist: bool) -> Option<DashboardPullRequestNotice> {
     let statuses: Vec<&PrInboxAccountStatus> = bucket_statuses(page).collect();
     let any_state = |predicate: fn(&PrInboxAccountState) -> bool| {
         statuses.iter().any(|status| predicate(&status.state))
@@ -433,7 +433,8 @@ fn page_notice(page: &PrInboxPage) -> Option<DashboardPullRequestNotice> {
         return Some(DashboardPullRequestNotice::NeverSynced);
     }
     if statuses.is_empty() {
-        return Some(DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::Other));
+        return accounts_exist
+            .then_some(DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::Other));
     }
     let failure = statuses.iter().find_map(|status| match &status.state {
         PrInboxAccountState::Failed { reason } => Some(stale_notice(reason)),
@@ -464,11 +465,12 @@ fn build_group(
     bucket: PrInboxBucket,
     page: PrInboxPage,
     directory: &AccountDirectory,
+    accounts_exist: bool,
 ) -> Result<DashboardPullRequestGroup, Error> {
     if page.bucket != bucket {
         return Err(Error::Validation { reason: PAGE_BUCKET_MISMATCH.to_owned() });
     }
-    let notice = page_notice(&page);
+    let notice = page_notice(&page, accounts_exist);
     let account_notices = bucket_statuses(&page)
         .filter_map(|status| {
             status_notice(bucket, status).map(|notice| DashboardAccountNotice {

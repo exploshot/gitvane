@@ -3615,10 +3615,7 @@ impl RepositoryView {
 
     fn apply_identity(&mut self, outcome: Result<Option<CommitIdentity>>, cx: &mut Context<Self>) {
         match outcome {
-            Ok(identity) => {
-                self.identity = identity;
-                self.report_identity(cx);
-            }
+            Ok(identity) => self.identity = identity,
             Err(error) => push_failure(&self.messages, copy::IDENTITY_LOAD_FAILED, &error, cx),
         }
     }

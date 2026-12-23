@@ -327,12 +327,12 @@ fn carry_refuses_when_only_the_staged_version_conflicts() {
     write_file(fixture.path(), FILE, ORIGINAL);
     git(fixture.path(), &["commit", "-qam", "multiline base"]);
     git(fixture.path(), &["checkout", "-qB", TARGET]);
-    write_file(fixture.path(), FILE, &ORIGINAL.replace("first", "target"));
+    write_file(fixture.path(), FILE, ORIGINAL.replace("first", "target"));
     git(fixture.path(), &["commit", "-qam", "target first line"]);
     git(fixture.path(), &["checkout", "-q", MAIN]);
-    write_file(fixture.path(), FILE, &ORIGINAL.replace("first", "staged"));
+    write_file(fixture.path(), FILE, ORIGINAL.replace("first", "staged"));
     git(fixture.path(), &["add", FILE]);
-    write_file(fixture.path(), FILE, &ORIGINAL.replace("last", "local"));
+    write_file(fixture.path(), FILE, ORIGINAL.replace("last", "local"));
     let error = fixture.switch(TARGET, SwitchChangesChoice::Carry, false).unwrap_err();
     assert!(matches!(
         error,

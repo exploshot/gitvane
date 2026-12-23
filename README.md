@@ -13,7 +13,7 @@ GitVane is in early development. The build targets macOS on Apple silicon and Li
 - **Issue trackers:** connect YouTrack or Jira Cloud, browse issues and previews, add comments and change issue state. Repository issues also come from GitHub, GitLab and Forgejo.
 - **Dependency insights:** inspect Cargo and npm dependencies, compare revisions and see dependency changes in diffs. Online release and advisory lookups require enabling online scans.
 - **Remote repositories:** work on a repository on another machine through SSH and the `gitvane-daemon` service.
-- **Agents (experimental):** run coding agents in their own worktree inside a virtual machine and review what they did. This part changes often.
+- **Agents (experimental):** run coding agents in their own worktree, on this computer or inside a virtual machine, and review what they did. You choose [where agents may run](docs/agents.md) for each repository. This part changes often.
 
 Provider tokens are stored in the keychain of the operating system.
 

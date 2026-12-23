@@ -27,7 +27,7 @@ use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::local_agent_review::{self, CancellableReviewer, ReviewCancel};
-use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
+use workspace_runtime::local_checks;
 use workspace_runtime::local_review_quality::{self, LocalReviewSnapshotRead};
 
 use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
@@ -183,16 +183,6 @@ fn agent_digest(
     })
 }
 
-fn checks_guest() -> Result<Option<BackendGuest>> {
-    let data_dir = app_data_dir()?;
-    let Some(resources) = gitvane_core::agent_run_setup::discover_packaged_resource_directory()?
-    else {
-        return Ok(None);
-    };
-    Ok(gitvane_core::agent_run_setup::locate_installed_worker_backend(&resources, &data_dir)?
-        .map(BackendGuest::new))
-}
-
 fn thread_mutation(outcome: LocalReviewThreadMutationOutcome) -> Result<Option<String>> {
     match outcome {
         LocalReviewThreadMutationOutcome::Updated { result } => {
@@ -297,7 +287,7 @@ impl RepositoryRuntime {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             let services = super::resolve_run_services(&cell, &session)?;
-            if !services.local_reviewer_available()? {
+            if !services.local_reviewer_available(repository_text(&path)?)? {
                 return Err(refused(copy::LOCAL_REVIEW_AGENT_RUNTIME));
             }
             services.reconcile().await?;
@@ -381,7 +371,7 @@ impl RepositoryRuntime {
     fn review_mutation(
         &self,
         path: PathBuf,
-        run: impl FnOnce(&Path, &Path, &store::SqlStore) -> Result<Option<String>> + Send + 'static,
+        run: impl FnOnce(&Path, &Path, &Arc<store::SqlStore>) -> Result<Option<String>> + Send + 'static,
     ) -> RuntimeFuture<Option<String>> {
         self.on_session(move |session| async move {
             let store = session.store();
@@ -428,7 +418,11 @@ impl RepositoryRuntime {
         record: LocalPullRequestRecord,
     ) -> RuntimeFuture<Option<String>> {
         self.review_mutation(path, move |canonical, common, store| {
-            let guest = checks_guest()?;
+            let guest = local_checks::repository_check_guest(
+                store,
+                common,
+                gitvane_core::flow_start::installed_worker_backend,
+            )?;
             let request = RunLocalChecksRequest {
                 repository_path: repository_text(canonical)?.to_owned(),
                 id: record.id,
@@ -439,7 +433,7 @@ impl RepositoryRuntime {
                 common,
                 store,
                 request,
-                guest.as_ref().map(|guest| guest as &dyn LocalCheckGuest),
+                guest.as_deref(),
             ))?;
             match outcome {
                 RunLocalChecksOutcome::Started { .. } => Ok(None),

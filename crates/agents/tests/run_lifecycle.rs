@@ -1,25 +1,22 @@
+#[path = "private/run_context.rs"]
+mod run_context;
 #[path = "private/run_support.rs"]
 mod run_support;
 use run_support::{TestPermit, queued_record};
 #[path = "private/lost_runner.rs"]
 mod lost_runner;
 use lost_runner::LostRunner;
-#[path = "private/run_fence.rs"]
-mod run_fence;
-use run_fence::AllowRunStartFence;
 
 use agents::{
-    GuestLaunchProfile, GuestRunLaunch, LeaseError, LeaseId, LeaseService, MAX_LIMIT_ATTEMPTS,
-    ReconcileObservation, RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
-    RepositoryLeaseHolder, RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunLifecycle,
-    RunTransition, SystemLeaseClock, WorkerProcessLimits, WorkerTiming, WorktreeAuthority,
-    apply_run_transition,
+    LeaseId, MAX_LIMIT_ATTEMPTS, ReconcileObservation, RepositoryLeaseControlRecord,
+    RepositoryLeaseFence, RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeaseScope,
+    RepositoryLeaseStatus, RunLifecycle, RunTransition, apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunFailure, RunKind,
-    RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
+    AgentRunId, IsolationClass, RunAttempt, RunFailure, RunKind, RunState, RunStepKind,
+    RunStepState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::CliSessionId;
 use std::path::{Path, PathBuf};
@@ -258,33 +255,6 @@ fn lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
     RunLifecycle::new(store, Arc::new(LostRunner))
 }
 
-struct TestWorktreeAuthority {
-    path: PathBuf,
-    common: PathBuf,
-}
-
-impl WorktreeAuthority for TestWorktreeAuthority {
-    fn canonical_path(&self) -> &Path {
-        &self.path
-    }
-
-    fn common_repository_path(&self) -> &Path {
-        &self.common
-    }
-
-    fn validate(&self) -> agents::LeaseResult<()> {
-        Ok(())
-    }
-
-    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
-        if directory.metadata().map_err(|_| LeaseError::AuthorityRefused)?.is_dir() {
-            Ok(())
-        } else {
-            Err(LeaseError::AuthorityRefused)
-        }
-    }
-}
-
 #[tokio::test]
 async fn filtered_worktree_refuses_microvm_before_launch() {
     let classes = [IsolationClass::MicroVm];
@@ -340,53 +310,17 @@ async fn filtered_worktree_refuses_microvm_before_launch() {
             .expect("checkout config")
             .set_str(FILTER_SMUDGE_CONFIG, FILTER_SMUDGE_COMMAND)
             .expect("filter config");
-        let service = Arc::new(
-            LeaseService::new(WORKER_CAPACITY, Arc::new(SystemLeaseClock)).expect("lease service"),
-        );
-        let worktree_handle = service
-            .register_worktree(Arc::new(TestWorktreeAuthority {
-                path: worktree.canonical_path.clone(),
-                common,
-            }))
-            .expect("worktree handle");
-        let context = RunContext {
-            run_id: run_id(),
-            attempt: created.run.attempt,
-            worktree,
-            required_isolation: isolation,
-            lease_fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
-            launch_fence: Arc::new(AllowRunStartFence),
-            repository_path: repository_text.to_owned(),
-            worktree_handle,
-            account_lease: None,
-            egress_account_id: None,
-            owner: OWNER.to_owned(),
-            task: TASK.to_owned(),
-            input: AgentRunInput::new(
-                BoundedText::new(TASK.to_owned()).expect("task text"),
-                Vec::new(),
-            )
-            .expect("run input"),
-            timing: WorkerTiming { ttl: WORKER_TTL, heartbeat_interval: WORKER_HEARTBEAT },
-            launch: GuestRunLaunch {
-                profile: GuestLaunchProfile {
-                    program: "codex".to_owned(),
-                    arguments: Vec::new(),
-                    environment_names: Vec::new(),
-                },
-                environment: Vec::new(),
-                limits: WorkerProcessLimits {
-                    max_runtime: WORKER_TTL,
-                    termination_grace: WORKER_HEARTBEAT,
-                    drain_deadline: WORKER_HEARTBEAT,
-                    output_updates: OUTPUT_CAPACITY,
-                },
-            },
-            lane_launch: None,
-            guest_mcp: None,
-            environment: None,
-            restored_environment_key: None,
-        };
+        let mut context = run_context::context(worktree, common, Path::new("codex"));
+        context.run_id = run_id();
+        context.attempt = created.run.attempt;
+        context.repository_path = repository_text.to_owned();
+        context.required_isolation = isolation;
+        context.timing =
+            agents::WorkerTiming { ttl: WORKER_TTL, heartbeat_interval: WORKER_HEARTBEAT };
+        context.launch.limits.max_runtime = WORKER_TTL;
+        context.launch.limits.termination_grace = WORKER_HEARTBEAT;
+        context.launch.limits.drain_deadline = WORKER_HEARTBEAT;
+        context.launch.limits.output_updates = OUTPUT_CAPACITY;
         assert!(matches!(
             lifecycle.start(run_id(), created.run.revision, &lease, context, NEXT_TIME).await,
             Err(Error::AgentRun {

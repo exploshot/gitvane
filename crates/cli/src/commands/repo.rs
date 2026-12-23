@@ -15,12 +15,15 @@ use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::settings_id::SettingId;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingDescriptor, SettingScope};
 use shared_types::{
-    AppSettings, CommitIdentity, RepositoryEndpoint, RepositorySettings,
+    AppSettings, CommitIdentity, RepositoryAgentChoice, RepositoryEndpoint, RepositorySettings,
     RepositoryUnavailableReason,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use workspace_runtime::agent_runs::{
+    confirm_fork_commit, set_repository_choice, show_repository_choice,
+};
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::operational_repository;
 use workspace_runtime::operational_settings;
@@ -89,8 +92,17 @@ const SETTINGS_APP_KEY_ALIASES: &[&str] = &[
 ];
 const SETTINGS_KEYBOARD_PREFIX: &str = "keyboard.";
 const SETTINGS_REPOSITORY_PREFIX: &str = "repository.";
+const AGENTS_RUNS_KEY: &str = "agents.runs";
+const AGENTS_RUNS_REMOTE_UNSUPPORTED: &str =
+    "the agent run choice is local-only; set it with gv on this computer";
+const AGENTS_RUNS_LABEL: &str = "agents.runs";
 const PATH_CANONICALIZE_COMMAND: &str = "repo.path.canonicalize";
 const PATH_PROBE_COMMAND: &str = "repo.path.probe";
+const CONFIRM_FORK_COMMAND: &str = "repo.confirm_fork";
+const CONFIRM_FORK_ABOUT: &str =
+    "Confirm that a commit from outside this repository may run agents and checks as you";
+const CONFIRM_FORK_REMOTE_UNSUPPORTED: &str =
+    "fork confirmation is local-only; confirm it with gv on this computer";
 const OPEN_ABOUT: &str = "Open and grant a repository, locally or on a running daemon";
 const IDENTITY_ABOUT: &str = "Show repository and commit identity";
 const STORE_ABOUT: &str = "Show the application store identity";
@@ -122,6 +134,14 @@ fn remote_settings_refusal() -> Failure {
     Error::Validation { reason: SETTINGS_APP_REMOTE_UNSUPPORTED.to_owned() }.into()
 }
 
+fn agents_runs_remote_refusal() -> Failure {
+    Error::Validation { reason: AGENTS_RUNS_REMOTE_UNSUPPORTED.to_owned() }.into()
+}
+
+fn confirm_fork_remote_refusal() -> Failure {
+    Error::Validation { reason: CONFIRM_FORK_REMOTE_UNSUPPORTED.to_owned() }.into()
+}
+
 pub fn validate_settings_target(
     command: &super::Command,
     global: &GlobalArgs,
@@ -131,6 +151,15 @@ pub fn validate_settings_target(
     }
     match command {
         super::Command::Settings { .. } => Err(remote_settings_refusal()),
+        super::Command::Repo { command: RepoCommand::ConfirmFork { .. } } => {
+            Err(confirm_fork_remote_refusal())
+        }
+        super::Command::Repo {
+            command:
+                RepoCommand::Settings {
+                    command: SettingsCommand::Get { key } | SettingsCommand::Set { key, .. },
+                },
+        } if key == AGENTS_RUNS_KEY => Err(agents_runs_remote_refusal()),
         super::Command::Repo {
             command:
                 RepoCommand::Settings {
@@ -184,6 +213,11 @@ pub enum RepoCommand {
     Settings {
         #[command(subcommand)]
         command: SettingsCommand,
+    },
+    #[command(about = CONFIRM_FORK_ABOUT)]
+    ConfirmFork {
+        #[arg(value_parser = crate::parse_text, help = "Full commit id to confirm for agent runs and checks")]
+        commit: String,
     },
 }
 
@@ -311,6 +345,16 @@ struct SettingsScopes {
     signing: shared_types::SigningSettings,
     #[serde(serialize_with = "serialize_resolved_repository")]
     repository: RepositorySettings,
+    agents_runs: String,
+}
+
+fn agents_runs_display(choice: Option<RepositoryAgentChoice>) -> String {
+    match choice {
+        Some(choice) => {
+            gitvane_core::agent_run_choice_copy::agent_run_choice_key(choice).to_owned()
+        }
+        None => gitvane_core::agent_run_choice_copy::AGENT_RUN_CHOICE_NOT_SET_TEXT.to_owned(),
+    }
 }
 
 fn swap_in<T>(
@@ -421,6 +465,7 @@ pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
             git_engine::GitEnvironmentPolicy::HonourCaller,
         )?,
         repository: RepositorySettings::default(),
+        agents_runs: agents_runs_display(None),
     };
     let command_name = match command {
         SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
@@ -1032,7 +1077,7 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
 
 fn settings_text(settings: &SettingsScopes) -> String {
     format!(
-        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}\n",
+        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {AGENTS_RUNS_LABEL} {}\n",
         settings.app.review_order.version,
         if settings.app.dependency_insights.network_mode.is_online() {
             SETTINGS_ONLINE
@@ -1043,6 +1088,7 @@ fn settings_text(settings: &SettingsScopes) -> String {
         settings.app.worktrees,
         settings.signing.global,
         if settings.repository.structural_merge() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
+        settings.agents_runs,
     )
 }
 
@@ -1080,6 +1126,10 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                     &store,
                     metadata.common(),
                 )?,
+                agents_runs: agents_runs_display(show_repository_choice(
+                    &store,
+                    metadata.common(),
+                )?),
             };
             let command_name = match command {
                 SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
@@ -1089,8 +1139,25 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                     })?;
                     return path_output(store::repository_settings_path(&store, common));
                 }
+                SettingsCommand::Get { key } if key == AGENTS_RUNS_KEY => {
+                    return setting_value_output(serde_json::Value::String(
+                        settings.agents_runs.clone(),
+                    ));
+                }
                 SettingsCommand::Get { key } => {
                     return setting_output(SettingsKey::parse(&key)?, &settings);
+                }
+                SettingsCommand::Set { key, value } if key == AGENTS_RUNS_KEY => {
+                    let choice =
+                        gitvane_core::agent_run_choice_copy::parse_agent_run_choice(&value)
+                            .ok_or_else(|| Error::Validation {
+                                reason: SETTINGS_BAD_VALUE.to_owned(),
+                            })?;
+                    set_repository_choice(&store, metadata.common(), choice)?;
+                    settings.agents_runs =
+                        gitvane_core::agent_run_choice_copy::agent_run_choice_key(choice)
+                            .to_owned();
+                    SETTINGS_SET_COMMAND
                 }
                 SettingsCommand::Set { key, value } => {
                     let key = SettingsKey::parse(&key)?;
@@ -1122,6 +1189,25 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 }
             };
             Output::new(command_name, &settings, settings_text(&settings))
+        }
+        RepoCommand::ConfirmFork { commit } => {
+            let Target::Local(local) = target else {
+                return Err(confirm_fork_remote_refusal());
+            };
+            let metadata =
+                git_engine::repository_metadata(local.path().to_str().ok_or_else(|| {
+                    Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
+                })?)?;
+            let directory = data_dir::app_data_dir()?;
+            let store = store::open_peer_sql_store(&directory)?;
+            confirm_fork_commit(&store, metadata.common(), &commit)?;
+            let text = format!(
+                "{}\n",
+                gitvane_core::agent_run_choice_copy::agent_run_fork_confirmed_text(
+                    &crate::views::short_sha(&commit)
+                )
+            );
+            Output::new(CONFIRM_FORK_COMMAND, &commit, text)
         }
         RepoCommand::Identity => {
             let (repository, repository_path) = match target {
@@ -1191,6 +1277,11 @@ async fn run_remote_settings(command: SettingsCommand, target: &Target) -> Resul
             let repository = target.repository_settings(RepositorySettingsOperation::Show).await?;
             let text = repository_settings_text(&repository);
             Output::new(SETTINGS_SHOW_COMMAND, &RepositorySettingsScope { repository }, text)
+        }
+        SettingsCommand::Get { key } | SettingsCommand::Set { key, .. }
+            if key == AGENTS_RUNS_KEY =>
+        {
+            Err(agents_runs_remote_refusal())
         }
         SettingsCommand::Get { key } => {
             let key = SettingsKey::parse(&key)?;

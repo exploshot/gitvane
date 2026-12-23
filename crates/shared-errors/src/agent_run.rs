@@ -99,6 +99,14 @@ pub enum AgentRunError {
     Persistence,
     #[error("secure agent run identifier generation failed")]
     RandomUnavailable,
+    #[error("no agent starts in this repository")]
+    RunsNotAllowed { repository_id: String },
+    #[error("repository {repository_id} has no agent run choice yet")]
+    ChoiceRequired { repository_id: String },
+    #[error(
+        "commit {head_commit} in repository {repository_id} comes from outside the repository and needs confirmation"
+    )]
+    ForkConfirmationRequired { repository_id: String, head_commit: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]

@@ -7,7 +7,7 @@ use agents::{
 };
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError, WorkerResult};
-use shared_types::flow::{FlowDefinition, FlowExecution, FlowNode};
+use shared_types::flow::{FlowExecution, FlowNode};
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
 };
@@ -32,7 +32,7 @@ use workspace_runtime::flow_service::{FlowService, reconcile_execution};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::live_control::{LiveOperation, LiveResult, wait_engine_commit};
 use workspace_runtime::local_check_remote::{LocalCheckOperation, LocalCheckResult};
-use workspace_runtime::local_checks::{self, BackendGuest, LocalCheckGuest};
+use workspace_runtime::local_checks::{self, LocalCheckGuest};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
 use workspace_runtime::repository_lease_admin::{
@@ -347,8 +347,8 @@ impl FlowNodeRunner for DaemonFlowRunner {
         self.inner.admit_repository(repository_path)
     }
 
-    fn admit_agents(&self, definition: &FlowDefinition) -> Result<()> {
-        self.inner.admit_agents(definition)
+    fn admit_agents(&self, execution: &FlowExecution) -> Result<()> {
+        self.inner.admit_agents(execution)
     }
 
     fn cancel_requested(&self) -> bool {
@@ -1450,11 +1450,19 @@ impl DaemonReadBinding {
         })
     }
 
-    fn flow_runner(&self, grant: Arc<Grant>) -> Result<(Arc<DaemonFlowRunner>, Arc<SqlStore>)> {
+    fn check_guest(&self, grant: &Grant) -> Result<Option<Arc<dyn LocalCheckGuest>>> {
+        let (_, store) = self.run_host()?.current()?;
+        local_checks::repository_check_guest(&store, grant.admission.common(), || {
+            Ok(self.workers.as_ref().and_then(|host| host.backend.clone()))
+        })
+    }
+
+    fn flow_runner(
+        &self,
+        grant: Arc<Grant>,
+        guest: Option<Arc<dyn LocalCheckGuest>>,
+    ) -> Result<(Arc<DaemonFlowRunner>, Arc<SqlStore>)> {
         let (runs, store) = self.run_host()?.current()?;
-        let guest = self.workers.as_ref().and_then(|host| host.backend.as_ref()).map(|backend| {
-            Arc::new(BackendGuest::new(Arc::clone(backend))) as Arc<dyn LocalCheckGuest>
-        });
         let runner = Arc::new(DaemonFlowRunner {
             inner: Arc::new(
                 LiveFlowRunner::new(runs, Arc::clone(&store), guest).with_repository_admission(
@@ -1511,7 +1519,8 @@ impl DaemonReadBinding {
                 withdrawn: Cancellation::default(),
                 label: None,
             });
-            let (runner, _) = self.flow_runner(grant)?;
+            let guest = self.check_guest(&grant)?;
+            let (runner, _) = self.flow_runner(grant, guest)?;
             Ok(runner)
         };
         run_all_due_builds(store, &runner_for, &self.scope, clock).await
@@ -1918,7 +1927,11 @@ impl DaemonReadBinding {
                         FlowResult::ForRun(execution)
                     }
                     operation => {
-                        let (runner, store) = self.flow_runner(Arc::clone(&grant))?;
+                        let guest = match &operation {
+                            FlowOperation::Reject { .. } | FlowOperation::Stop { .. } => None,
+                            _ => self.check_guest(&grant)?,
+                        };
+                        let (runner, store) = self.flow_runner(Arc::clone(&grant), guest)?;
                         let service = FlowService::new(Arc::clone(&store), runner);
                         match &operation {
                             FlowOperation::Approve { id, .. }

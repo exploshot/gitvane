@@ -230,6 +230,8 @@ mod repository_scope;
 mod repository_watch;
 #[path = "../repository_watch_topology.rs"]
 mod repository_watch_topology;
+#[path = "../resolve_isolation_choice.rs"]
+mod resolve_isolation_choice;
 #[path = "../review_generations.rs"]
 mod review_generations;
 #[path = "../review_inventory.rs"]

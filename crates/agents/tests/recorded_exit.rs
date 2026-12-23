@@ -1,4 +1,4 @@
-use agents::{AgentRunFuture, MicroVmBackendHandle, RunHandle, RunnerExitEvidence, RunnerLiveness};
+use agents::{AgentRunFuture, RunBackendHandle, RunHandle, RunnerExitEvidence, RunnerLiveness};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::agent_runtime::{AgentRunId, RunAttempt};
 use shared_types::microvm::{GuestExit, ScratchUsage, SessionEvent, TeardownReport};
@@ -15,7 +15,7 @@ struct TearingDownGuest {
     vm_alive: bool,
 }
 
-impl MicroVmBackendHandle for TearingDownGuest {
+impl RunBackendHandle for TearingDownGuest {
     fn probe_liveness(&self) -> AgentRunFuture<bool> {
         let vm_alive = self.vm_alive;
         Box::pin(async move { Ok(vm_alive) })

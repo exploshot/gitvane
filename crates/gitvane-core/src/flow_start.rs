@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use agents::ContainedWorkerBackend;
 use shared_errors::Result;
 use shared_types::flow::{FlowExecution, FlowPackage};
 use store::SqlStore;
@@ -7,7 +8,7 @@ use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::flow_execution::FlowNodeRunner;
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_service::FlowService;
-use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
+use workspace_runtime::local_checks::LocalCheckGuest;
 use workspace_runtime::repository_scope::RepositoryScope;
 
 use crate::agent_run_setup::{
@@ -23,13 +24,18 @@ pub fn live_flow_runner(
     Arc::new(LiveFlowRunner::new(services, store, guest).with_repository_scope(scope))
 }
 
-pub fn installed_check_guest() -> Result<Option<Arc<dyn LocalCheckGuest>>> {
+pub fn installed_check_guest(
+    services: &RunServices,
+    repository_path: &str,
+) -> Result<Option<Arc<dyn LocalCheckGuest>>> {
+    services.check_guest(repository_path, installed_worker_backend)
+}
+
+pub fn installed_worker_backend() -> Result<Option<Arc<dyn ContainedWorkerBackend>>> {
     let Some(resources) = discover_packaged_resource_directory()? else {
         return Ok(None);
     };
-    let root = workspace_runtime::app_data::app_data_dir()?;
-    Ok(locate_installed_worker_backend(&resources, &root)?
-        .map(|backend| Arc::new(BackendGuest::new(backend)) as Arc<dyn LocalCheckGuest>))
+    locate_installed_worker_backend(&resources, &workspace_runtime::app_data::app_data_dir()?)
 }
 
 pub async fn start_flow(

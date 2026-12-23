@@ -270,6 +270,9 @@ ipc_refusal!(IpcAgentRunRefusal, AgentRunError, codes {
     StopUnconfirmed { .. } => "agent_run_stop_unconfirmed",
     Persistence => "agent_run_persistence",
     RandomUnavailable => "agent_run_random_unavailable",
+    RunsNotAllowed { .. } => "agent_run_runs_not_allowed",
+    ChoiceRequired { .. } => "agent_run_choice_required",
+    ForkConfirmationRequired { .. } => "agent_run_fork_confirmation_required",
 });
 
 ipc_refusal!(IpcAgentToolingRefusal, AgentToolingRejection, codes {
@@ -286,10 +289,15 @@ ipc_refusal!(IpcAgentToolingRefusal, AgentToolingRejection, codes {
     ModelUnavailable => "agent_tooling_model_unavailable",
     LimitExceeded => "agent_tooling_limit_exceeded",
     ProtocolRejected => "agent_tooling_protocol_rejected",
+    HostProfileRequired => "agent_tooling_host_profile_required",
+    HostKeyCredentialInvalid => "agent_tooling_host_key_credential_invalid",
+    HostKeyProgramUnsupported => "agent_tooling_host_key_program_unsupported",
+    HostKeyConfigurationRejected => "agent_tooling_host_key_configuration_rejected",
     StreamRejected { .. } => "agent_tooling_stream_rejected",
     ServerActivationRejected => "agent_tooling_server_activation_rejected",
     ServerLaunchRejected => "agent_tooling_server_launch_rejected",
     CallNotWaiting => "agent_tooling_call_not_waiting",
+    KeyAccountAnswerRequired => "agent_tooling_key_account_answer_required",
 });
 
 // mirrors DependencyInsightsRejection variant-for-variant.

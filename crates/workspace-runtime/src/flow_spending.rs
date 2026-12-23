@@ -1,6 +1,8 @@
 use serde::Serialize;
 use shared_errors::{Error, FlowRejection, Result};
-use shared_types::account_registry::{AccountProfile, AccountRegistry, RunSpendingLimit};
+use shared_types::account_registry::{
+    AccountProfile, AccountRegistry, KeyAccountUse, RunSpendingLimit,
+};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::flow::{FlowDefinition, FlowNodeType};
 use store::SqlStore;
@@ -31,7 +33,9 @@ impl std::fmt::Display for FlowSpending {
 }
 
 fn may_be_paid_by(agent: &FlowAgent, account: &AccountProfile) -> bool {
-    let automatic = account.enabled && account.automatic_use && account_usable(account);
+    let automatic = account.enabled
+        && matches!(account.key_account_use, KeyAccountUse::WhenNeeded | KeyAccountUse::First)
+        && account_usable(account);
     account.paid_by_key()
         && match agent {
             FlowAgent::Account(chosen) => chosen == &account.id,

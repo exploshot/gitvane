@@ -65,6 +65,8 @@ struct MergeCommit<'a> {
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const NONINTERACTIVE_EDITOR: &str = ":";
+const GIT_REFLOG_ACTION: &str = "GIT_REFLOG_ACTION";
+const LOCAL_MERGE_WORKTREE_REFLOG_ACTION: &str = "gitvane-local-merge-worktree";
 const MAX_GIT_ERROR_CHARS: usize = 4096;
 const TEMPORARY_WORKTREE: &str = "checkout";
 const USER_NAME_CONFIG: &str = "user.name";
@@ -493,6 +495,7 @@ fn git_output(
     command.args(args).stdin(Stdio::null());
     select_repository_location(&mut command, repository, environment)?;
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
+    command.env(GIT_REFLOG_ACTION, LOCAL_MERGE_WORKTREE_REFLOG_ACTION);
     command.output().map_err(|error| spawn_error(COMMIT_LOCAL_MERGE_OPERATION, &error))
 }
 

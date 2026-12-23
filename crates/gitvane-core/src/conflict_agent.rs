@@ -167,8 +167,9 @@ pub async fn available_lane(
     store: Arc<SqlStore>,
     services: &RunServices,
     profile_root: &Path,
+    repository: &ConflictAgentAdmission,
 ) -> Result<Option<ConflictAgentLane>> {
-    let Some(family) = services.conflict_model_family()? else {
+    let Some(family) = services.conflict_model_family(repository.canonical()?)? else {
         return Ok(None);
     };
     lane_for_family(store, profile_root, &family).await
@@ -195,7 +196,9 @@ pub async fn start(
     checkpoint: impl Fn() -> Result<()>,
 ) -> Result<AgentRun> {
     checkpoint()?;
-    let lane = require_lane(available_lane(Arc::clone(&store), services, profile_root).await?)?;
+    let lane = require_lane(
+        available_lane(Arc::clone(&store), services, profile_root, target.repository).await?,
+    )?;
     dispatch(store.as_ref(), services, target, lane.account_id, lane.model_id, checkpoint).await
 }
 
@@ -211,7 +214,13 @@ pub async fn readout(
     target: PausedNodeTarget<'_>,
 ) -> Result<ConflictAgentReadout> {
     let PausedNodeTarget { repository, operation_id, branch_name } = target;
-    let lane = available_lane(Arc::clone(&store), services, profile_root).await?;
+    let lane = match available_lane(Arc::clone(&store), services, profile_root, repository).await {
+        Ok(lane) => lane,
+        Err(Error::AgentRun {
+            reason: AgentRunError::ChoiceRequired { .. } | AgentRunError::RunsNotAllowed { .. },
+        }) => None,
+        Err(error) => return Err(error),
+    };
     let draft = match latest_draft(store.as_ref(), repository, operation_id, branch_name).await {
         Ok(draft) => draft,
         Err(Error::ConflictAgentRefused {
@@ -302,7 +311,7 @@ pub async fn dispatch(
 ) -> Result<AgentRun> {
     let PausedNodeTarget { repository, operation_id, branch_name } = target;
     checkpoint()?;
-    if !services.conflict_available()? {
+    if !services.conflict_available(repository.canonical()?)? {
         return Err(refused(ConflictAgentRefusal::Unavailable));
     }
     let operation = load_operation(store, repository.identity_path()?, operation_id).await?;

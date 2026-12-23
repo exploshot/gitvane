@@ -210,7 +210,7 @@ pub async fn run_with_services(
     let repository = admit(local)?;
     if matches!(&command, ConflictCommand::Available) {
         let services = services.ok_or_else(host_unavailable)?;
-        let availability = match available_lane(services).await? {
+        let availability = match available_lane(services, repository.canonical()?).await? {
             Some(lane) => ConflictAvailability::Available(lane),
             None => ConflictAvailability::Unavailable,
         };
@@ -415,8 +415,9 @@ pub async fn wait_for_run_settlement(
 
 async fn available_lane(
     services: &RunServices,
+    path: &str,
 ) -> Result<Option<shared_types::ConflictAgentLane>, Failure> {
-    let Some(family) = services.conflict_model_family()? else {
+    let Some(family) = services.conflict_model_family(path)? else {
         return Ok(None);
     };
     let root = data_dir::app_data_dir()?;

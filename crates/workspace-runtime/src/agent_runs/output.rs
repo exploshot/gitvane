@@ -660,6 +660,7 @@ pub(super) async fn validate_runner_output_until_stop(
     let mut invalid: Option<AgentRunOutputInvalidCause> = None;
     let mut diagnostic_lines = Vec::new();
     let mut interrupted = false;
+    let mut output_cut_off = false;
     let terminal = loop {
         let next = if let Some((stop_flag, stop_notify)) = stop_output {
             let stopped = stop_notify.notified();
@@ -820,6 +821,7 @@ pub(super) async fn validate_runner_output_until_stop(
                     );
                 }
             }
+            RunnerOutputFrame::Control(RunnerControlFrame::OutputCutOff) => output_cut_off = true,
             RunnerOutputFrame::Control(RunnerControlFrame::OutputFrameLimitExceeded) => {
                 observe_control_cause(&mut invalid, AgentRunOutputInvalidCause::FrameLimitExceeded);
             }
@@ -961,7 +963,14 @@ pub(super) async fn validate_runner_output_until_stop(
     };
     let output = BoundedText::new(text)
         .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::BoundedTextRejected))
-        .and_then(|text| AgentRunOutput::new(text, Vec::new(), terminal));
+        .and_then(|text| AgentRunOutput::new(text, Vec::new(), terminal))
+        .map(|output| {
+            if output_cut_off {
+                output.with_truncation(AgentRunOutputTruncation::default())
+            } else {
+                output
+            }
+        });
 
     Ok((output, observed, terminal_signal, raw_cli_output))
 }

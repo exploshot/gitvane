@@ -253,19 +253,7 @@ pub(super) async fn accept_egress<P: EgressPeer>(
             verdict: GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed),
         });
     }
-    let run_ending = match &outcome.response {
-        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }) => {
-            Some(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
-        }
-        Err(Error::ModelKeyRefused {
-            reason:
-                reason @ (ModelKeyRefusal::SpendingLimit
-                | ModelKeyRefusal::PriceUnknown
-                | ModelKeyRefusal::InvalidKey
-                | ModelKeyRefusal::NoCredit),
-        }) => Some(Error::ModelKeyRefused { reason: *reason }),
-        _ => None,
-    };
+    let run_ending = outcome.response.as_ref().err().filter(|error| ends_run(error)).cloned();
     for decision in outcome.decisions {
         let delivery = inner.emit_egress(decision, flow).await;
         if !matches!(delivery, Ok(true)) {

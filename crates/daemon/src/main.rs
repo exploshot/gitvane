@@ -134,6 +134,7 @@ fn packaged_resource_directory(owned: bool) -> Result<Option<PathBuf>> {
 }
 
 fn main() {
+    agents::run_host_relay_helper();
     if std::env::args_os().nth(1).is_some_and(|argument| argument == OWNED_ARGUMENT)
         && let Err(error) = verify_required_profile()
     {

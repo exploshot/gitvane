@@ -12,7 +12,7 @@ pub(super) fn residue_step(
     TeardownResidue { kind, identifier: format!("{id}:{step}") }
 }
 
-pub(super) fn lock<'a, T>(
+pub(crate) fn lock<'a, T>(
     mutex: &'a Mutex<T>,
     id: &MicroVmSessionId,
 ) -> Result<std::sync::MutexGuard<'a, T>> {
@@ -23,7 +23,7 @@ pub(super) fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
     Error::MicroVmRefused { stage, reason }
 }
 
-pub(super) fn failed(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
+pub(crate) fn failed(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
     Error::MicroVmFailed { stage, session_id: session_id.clone(), cause: None }
 }
 

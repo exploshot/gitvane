@@ -95,7 +95,7 @@ pub(super) struct RunnerVmHandle {
     pub(super) events: Mutex<Option<SessionEvents>>,
 }
 
-impl MicroVmBackendHandle for RunnerVmHandle {
+impl RunBackendHandle for RunnerVmHandle {
     fn console_tail(&self) -> Result<Option<Vec<u8>>> {
         self.session.inner.backend.console_tail()
     }
@@ -344,7 +344,9 @@ impl AgentRunner for MicroVmRunner {
             let mut guest_command;
             let mut deferred_profile = None;
             let mut antigravity = None;
-            if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
+            if let Some(LaneLaunch::Subscription(command)) =
+                context.host_relay.as_ref().map(|prepared| &prepared.launch)
+            {
                 let loader = selected_cli_profile.as_ref().ok_or(Error::AgentTooling {
                     reason: AgentToolingRejection::ModelUnavailable,
                 })?;
@@ -369,7 +371,9 @@ impl AgentRunner for MicroVmRunner {
                 } else {
                     spec = spec.with_selected_cli_profile(profile);
                 }
-            } else if let Some(LaneLaunch::ApiKey { command, .. }) = context.lane_launch.as_ref() {
+            } else if let Some(LaneLaunch::ApiKey { command, .. }) =
+                context.host_relay.as_ref().map(|prepared| &prepared.launch)
+            {
                 if command.program != guest_program {
                     return Err(refused(
                         MicroVmStage::Preflight,
@@ -471,7 +475,7 @@ impl AgentRunner for MicroVmRunner {
                     }
                     spec.artifacts.layers.push(layer);
                 }
-                if let Some(launch) = context.lane_launch.as_ref()
+                if let Some(launch) = context.host_relay.as_ref().map(|prepared| &prepared.launch)
                     && (launch.command().program != guest_program
                         || antigravity.is_none()
                             && !spec

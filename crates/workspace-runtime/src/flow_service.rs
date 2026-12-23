@@ -10,6 +10,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use tokio::sync::{oneshot, watch};
 
+use crate::build_window::waits_on_agent_choice;
 use crate::flow_execution::{self, FlowNodeRunner, FlowProgress, now_ms};
 use crate::flow_remote::FlowOperation;
 use crate::flows::{self, rejected};
@@ -512,8 +513,10 @@ impl FlowService {
         let mut execution = flow_execution::start(id, version, definition, package, now_ms()?)?;
         if repository_missing {
             flow_execution::unavailable(&mut execution, now_ms()?)?;
-        } else if let Err(refusal) = self.runner.admit_agents(&execution.definition) {
-            if let Some(revision) = expected_multiplan_revision {
+        } else if let Err(refusal) = self.runner.admit_agents(&execution) {
+            if let Some(revision) = expected_multiplan_revision
+                && !waits_on_agent_choice(&refusal)
+            {
                 flow_execution::unavailable_because(&mut execution, &refusal, now_ms()?)?;
                 self.store
                     .admit_multiplan_flow_execution(

@@ -16,7 +16,7 @@ use shared_errors::{
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
-    OPENROUTER_SERVICE_URL, RunSpendingLimit,
+    KeyAccountUse, OPENROUTER_SERVICE_URL, RunSpendingLimit,
 };
 use shared_types::agent_runtime::AgentRunId;
 use std::cell::Cell;
@@ -383,7 +383,7 @@ fn model_account(id: &str, tool: AccountToolKind, enabled: bool) -> AccountProfi
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled,
         concurrency_cap: 1,
-        automatic_use: false,
+        key_account_use: KeyAccountUse::Unasked,
         run_limit: None,
         created_at_unix_seconds: 1,
         updated_at_unix_seconds: 1,

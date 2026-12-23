@@ -360,6 +360,7 @@ async fn unauthorized_is_revoked_and_waits_for_a_new_account() {
     let (events, closed) = accept(fixture.attempt().await);
     events.send(Err(Error::RelayWatch { reason: RelayWatchError::Unauthorized })).unwrap();
     wait_closed(closed).await;
+    assert_eq!(fixture.saas(), SaasState::Refused);
     *fixture.relay.status.lock().unwrap() = status(GitVaneConnectionState::Revoked, "device");
     assert_eq!(fixture.service.status().await.unwrap().state, GitVaneConnectionState::Revoked);
     tokio::time::advance(WATCH_SLOW_RETRY * 2).await;

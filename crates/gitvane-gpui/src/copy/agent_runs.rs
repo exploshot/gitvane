@@ -245,7 +245,7 @@ pub fn agent_access_repository(name: &str) -> String {
 pub const AGENT_ACCESS_SETTINGS_NOT_SET: &str = "No choice has been made yet for this repository";
 pub const AGENT_ACCESS_SETTINGS_LOADING: &str = "Loading the current choice\u{2026}";
 pub const AGENT_ACCESS_REMOTE_NOTICE: &str = "This choice belongs to the computer where this repository lives. Set it there with \
-     gv repo agents set.";
+     gv repo settings set agents.runs.";
 pub const AGENT_ACCESS_LOAD_FAILED: &str = "Could not load where agents may run";
 pub const AGENT_ACCESS_CHANGE_SETTING: &str = "Change setting";
 pub const AGENT_ACCESS_WAITING_FOR_CHOICE: &str =
@@ -277,8 +277,7 @@ pub const AGENT_RUN_FAILURE_SIGN_IN_EXPIRED: &str = "The model account sign-in e
     not be renewed. Sign in again in Settings, Model providers.";
 pub const AGENT_RUN_FAILURE_MODEL_REJECTED: &str = "Model rejected the request";
 pub const AGENT_RUN_FAILURE_KEY_ACCOUNT_ANSWER_REQUIRED: &str = "The only account for this model is \
-    paid by API key and agents may not use it on their own. Allow it in Settings, Model providers, \
-    or choose the account for this run.";
+    paid by API key and agents may not use it on their own. Check it in Settings, Model providers.";
 pub const AGENT_RUN_FAILURE_TOOL_DENIED: &str = "Tool use denied";
 pub const AGENT_RUN_FAILURE_TOOL_STOPPED: &str = "Tool call stopped";
 pub const AGENT_RUN_FAILURE_TOOL_REJECTED: &str = "Tool result rejected";

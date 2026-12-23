@@ -830,16 +830,9 @@ fn paged_graph_and_oneline_logs_concatenate_to_the_unpaged_git_log() {
                 let rendered = String::from_utf8(output.stdout).unwrap();
                 let diagnostics = String::from_utf8(output.stderr).unwrap();
                 cursor = None;
-                let oneline = selection.contains(&"--oneline");
-                let cursor_stream = if oneline { &diagnostics } else { &rendered };
-                for line in rendered.split_inclusive('\n') {
-                    match line.strip_prefix(NEXT_LINE_PREFIX) {
-                        Some(_) if !oneline => {}
-                        Some(_) => panic!("oneline stdout carries the cursor"),
-                        None => text.push_str(line),
-                    }
-                }
-                for line in cursor_stream.split_inclusive('\n') {
+                assert!(!rendered.lines().any(|line| line.starts_with(NEXT_LINE_PREFIX)));
+                text.push_str(&rendered);
+                for line in diagnostics.split_inclusive('\n') {
                     if let Some(value) = line.strip_prefix(NEXT_LINE_PREFIX) {
                         cursor = Some(value.trim_end().to_owned());
                     }

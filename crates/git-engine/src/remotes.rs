@@ -12,6 +12,7 @@ use git2::{
     RemoteUpdateFlags, Repository,
 };
 use shared_errors::{DispatchPhase, Error, PushRejection};
+use shared_types::branch_push_ref;
 
 use crate::{
     GitEnvironmentPolicy,
@@ -20,6 +21,7 @@ use crate::{
     managed_review::{MAX_ADVERTISED_REFS, MAX_ADVERTISEMENT_BYTES},
     pre_push_hook,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
+    ref_write::strip_prefix_ignore_case,
     remote_guard::{
         CredentialAttempts, FirstSeen, bounded_push_rejections, certificate_pin,
         classify_remote_error, credential_request, into_cred, is_scp_like_remote_url,
@@ -1413,7 +1415,7 @@ pub fn push_branch_with_checkpoint(
         PushTarget {
             remote_name: &request.remote_name,
             source_branch: &request.branch_name,
-            destination_branch: &request.branch_name,
+            destination_branch: &branch_push_ref(&request.branch_name),
             force: request.force,
             expected_oid: None,
             allow_non_branch_source: false,
@@ -1483,6 +1485,7 @@ fn push_named_branch_with_checkpoint(
             let tag_name = validated_tag_name(tag)?;
             (format!("{LOCAL_TAG_REF_PREFIX}{tag_name}"), tag_name, true)
         } else if destination_branch.starts_with(FULL_REF_PREFIX) {
+            refuse_guarded_case_variant(destination_branch)?;
             let full_ref = validated_push_destination_ref(destination_branch)?;
             (full_ref.clone(), full_ref, false)
         } else {
@@ -2353,6 +2356,16 @@ fn validated_tag_name(name: &str) -> Result<String, Error> {
         return Err(Error::Validation { reason: INVALID_PUSH_TAG_NAME.to_string() });
     }
     Ok(name.to_string())
+}
+
+fn refuse_guarded_case_variant(name: &str) -> Result<(), Error> {
+    if [LOCAL_BRANCH_REF_PREFIX, LOCAL_TAG_REF_PREFIX]
+        .iter()
+        .any(|prefix| strip_prefix_ignore_case(name, prefix).is_some())
+    {
+        return Err(Error::Validation { reason: INVALID_PUSH_DESTINATION_REF.to_string() });
+    }
+    Ok(())
 }
 
 fn validated_push_destination_ref(name: &str) -> Result<String, Error> {

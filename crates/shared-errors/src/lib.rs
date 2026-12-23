@@ -176,10 +176,13 @@ fn render_conflict_paths(paths: &[String]) -> String {
 
 pub const MAX_DISPLAYED_CONFLICT_PATHS: usize = 10;
 
-pub fn render_bounded_conflict_paths(paths: &[String]) -> String {
+pub fn render_conflict_location(paths: &[String]) -> String {
+    if paths.is_empty() {
+        return String::new();
+    }
     let shown = paths.len().min(MAX_DISPLAYED_CONFLICT_PATHS);
     let remaining = paths.len() - shown;
-    let mut rendered = paths[..shown].join(", ");
+    let mut rendered = format!(" in {}", paths[..shown].join(", "));
     if remaining > 0 {
         rendered.push_str(&format!(", and {remaining} more"));
     }
@@ -776,20 +779,20 @@ pub enum Error {
     RebaseRangeContainsMerge { merge_oid: String },
 
     #[error(
-        "rebase paused at {commit_oid} on conflicts in {}; resolve conflicts and continue or abort, or run `gv conflicts list` to see them all",
-        render_bounded_conflict_paths(paths)
+        "rebase paused at {commit_oid} on conflicts{}; resolve conflicts and continue or abort, or run `gv conflicts list` to see them all",
+        render_conflict_location(paths)
     )]
     RebaseConflict { commit_oid: String, paths: Vec<String>, sequencer_path: PathBuf },
 
     #[error(
-        "merge paused on conflicts at HEAD {head_oid} in {}; resolve conflicts and continue or abort, or run `gv conflicts list` to see them all",
-        render_bounded_conflict_paths(paths)
+        "merge paused on conflicts at HEAD {head_oid}{}; resolve conflicts and continue or abort, or run `gv conflicts list` to see them all",
+        render_conflict_location(paths)
     )]
     MergeConflict { head_oid: String, paths: Vec<String> },
 
     #[error(
-        "pull stopped on merge conflicts in {}; the merge was undone and the branch is unchanged",
-        render_bounded_conflict_paths(paths)
+        "pull stopped on merge conflicts{}; the merge was undone and the branch is unchanged",
+        render_conflict_location(paths)
     )]
     PullConflict { paths: Vec<String> },
 

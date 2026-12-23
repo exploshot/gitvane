@@ -265,7 +265,7 @@ pub async fn run(target: &Target, request: LogRequest) -> Result<Output, Failure
     let cursor_line = page.next_cursor.as_ref().map(cursor_line);
     let output = Output::new(COMMAND, &ReadResult::GraphPage(page), text)?;
     match cursor_line {
-        Some(line) if oneline && !complete_history => Ok(output.with_stderr(line)),
+        Some(line) if (graph || oneline) && !complete_history => Ok(output.with_stderr(line)),
         _ => Ok(output),
     }
 }
@@ -379,14 +379,11 @@ async fn path_history(
             Ok::<_, Failure>(cursor)
         })
         .transpose()?;
-    let mut text = page
+    let text = page
         .iter()
         .map(|entry| views::sanitized_line([&commit_sha(&entry.sha, oneline), &entry.summary]))
         .collect::<String>();
     let cursor_line = next_cursor.as_ref().map(cursor_line);
-    if !oneline && let Some(line) = cursor_line.as_deref() {
-        text.push_str(line);
-    }
     let output = Output::new(
         COMMAND,
         &PathLogPage {
@@ -400,8 +397,8 @@ async fn path_history(
         text,
     )?;
     match cursor_line {
-        Some(line) if oneline => Ok(output.with_stderr(line)),
-        _ => Ok(output),
+        Some(line) => Ok(output.with_stderr(line)),
+        None => Ok(output),
     }
 }
 
@@ -554,7 +551,6 @@ async fn walk(
                 Ok::<_, Failure>(encoded)
             })
             .transpose()?;
-        let hint = if complete_history { None } else { page.next_cursor.as_ref().map(cursor_hint) };
         let mut text = String::new();
         if render_text {
             if graph || oneline {
@@ -562,15 +558,14 @@ async fn walk(
                 text.push_str(
                     &stock_text.split('\n').map(views::sanitize).collect::<Vec<_>>().join("\n"),
                 );
-                if !oneline
-                    && let Some(cursor) = page.next_cursor.as_ref().filter(|_| hint.is_some())
-                {
-                    text.push_str(&cursor_line(cursor));
-                }
             } else {
                 let decorations = decorations.as_ref().ok_or_else(|| result_mismatch(COMMAND))?;
-                let plain_hint = if limit_requested { None } else { hint.as_deref() };
-                text.push_str(&views::log(&page, decorations, plain_hint));
+                let hint = page
+                    .next_cursor
+                    .as_ref()
+                    .filter(|_| !complete_history && !limit_requested)
+                    .map(cursor_hint);
+                text.push_str(&views::log(&page, decorations, hint.as_deref()));
             }
             if let Some(reason) = page.truncation
                 && (!complete_history || next.is_none())

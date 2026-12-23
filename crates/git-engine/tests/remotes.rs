@@ -440,6 +440,38 @@ fn push_refspec_full_ref_heads_destination_matches_short_branch_name_protection(
 }
 
 #[test]
+fn push_refspec_refuses_an_existing_tag_and_case_variants_of_guarded_refs() {
+    const TAG_REF: &str = "refs/tags/v1";
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let (_, remote) = fixture.diverge();
+    fixture.remote.reference(TAG_REF, remote, true, FIXTURE_REFLOG).unwrap();
+    for destination in [TAG_REF, "refs/Tags/v1", "refs/Heads/main"] {
+        let request = PushRefspecRequest {
+            remote_name: ORIGIN.to_string(),
+            source_branch: MAIN_BRANCH.to_string(),
+            destination_branch: destination.to_string(),
+            expected_remote_oid: None,
+            no_verify: false,
+        };
+        let error = push_refspec_with_checkpoint(
+            repo_path(&fixture),
+            &request,
+            &CountingCredentialSource::default(),
+            &|_| Ok(()),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap_err();
+        if destination == TAG_REF {
+            assert!(matches!(error, Error::PushRejected { .. }), "{error:?}");
+        } else {
+            assert!(matches!(error, Error::Validation { .. }), "{error:?}");
+        }
+    }
+    assert_eq!(fixture.remote.refname_to_id(TAG_REF).unwrap(), remote);
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), remote);
+}
+
+#[test]
 fn push_refspec_refuses_an_empty_source_against_a_full_ref_destination() {
     let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
     let request = PushRefspecRequest {

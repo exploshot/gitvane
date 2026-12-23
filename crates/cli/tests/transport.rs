@@ -237,7 +237,9 @@ fn push_set_upstream_publishes_a_new_branch_from_mismatched_or_missing_upstream(
         .repo
         .reference("refs/remotes/origin/main", fixture.head, true, "tracking fixture")
         .unwrap();
-    for (name, tracked) in [("ci/3941", Some("origin/main")), ("ci/3942", None)] {
+    for (name, tracked) in
+        [("ci/3941", Some("origin/main")), ("ci/3942", None), ("refs/tags/v1", None)]
+    {
         let mut branch = fixture.repo.branch(name, &commit, false).unwrap();
         if tracked.is_some() {
             branch.set_upstream(tracked).unwrap();

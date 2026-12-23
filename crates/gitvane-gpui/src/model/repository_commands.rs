@@ -2,7 +2,7 @@ use shared_errors::{Error, Result};
 use shared_types::{
     CommitMoveDirection, FetchOutcome, FetchRequest, PullOutcome, PullPolicy, PullRefusalReason,
     PullRequest, PullStatus, PushOutcome, PushRefspecRequest, PushWarning, RemoteEntry,
-    RepositoryCommandOptions, RepositoryUnavailableReason,
+    RepositoryCommandOptions, RepositoryUnavailableReason, branch_push_ref,
 };
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -688,13 +688,14 @@ fn build_plan(
         CommandKind::Push => {
             let branch_name = branch.ok_or(CommandRefusal::NoBranch(kind))?.to_owned();
             let remote_name = remote(&options.push_remote)?;
+            let push_ref = branch_push_ref(&branch_name);
             Ok(CommandPlan {
                 kind,
                 operation: TransportOperation::PushRefspec {
                     request: PushRefspecRequest {
                         remote_name: remote_name.clone(),
-                        source_branch: branch_name.clone(),
-                        destination_branch: branch_name.clone(),
+                        source_branch: push_ref.clone(),
+                        destination_branch: push_ref,
                         expected_remote_oid: None,
                         no_verify,
                     },

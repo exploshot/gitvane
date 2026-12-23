@@ -974,10 +974,12 @@ pub enum StashDropStep {
     Cancel,
 }
 
+const STASH_BRANCH_SEPARATOR: &str = ": ";
+
 pub(crate) fn stash_row_label(stash: &StashEntry) -> String {
-    let label = match stash.branch_name.as_deref() {
-        Some(branch) => stash.message.trim_start_matches(&copy::stash_branch_lead(branch)),
-        None => stash.message.as_str(),
+    let label = match stash.message.split_once(STASH_BRANCH_SEPARATOR) {
+        Some((_, message)) if stash.branch_name.is_some() => message,
+        _ => stash.message.as_str(),
     };
     if label.is_empty() { copy::STASH_NO_MESSAGE.to_owned() } else { label.to_owned() }
 }

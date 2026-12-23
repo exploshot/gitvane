@@ -308,10 +308,6 @@ pub const STASH_SAVE_FAILED: &str = "Could not save the stash";
 pub const STASH_APPLY_FAILED: &str = "Could not apply the stash";
 pub const STASH_DROP_FAILED: &str = "Could not drop the stash";
 
-pub fn stash_branch_lead(branch: &str) -> String {
-    format!("On {branch}: ")
-}
-
 pub fn stash_label(index: usize, message: &str) -> String {
     format!("{}: {message}", super::stash_ref(index))
 }

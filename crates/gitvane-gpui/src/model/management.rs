@@ -765,7 +765,9 @@ impl ManagementModel {
     }
 
     pub fn base_label(&self) -> Option<String> {
-        self.hygiene.as_ref().map(|report| copy::health_base(&report.base_ref_name))
+        self.hygiene.as_ref().map(|report| {
+            copy::health_base(report.base_ref_name.trim_start_matches(LOCAL_BRANCH_PREFIX))
+        })
     }
 
     pub fn choose_base(&mut self, index: usize) -> bool {

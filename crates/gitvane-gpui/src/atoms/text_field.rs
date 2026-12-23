@@ -145,6 +145,7 @@ impl Surface {
 
 struct Shared {
     handlers: RefCell<Handlers>,
+    placeholder: Cell<&'static str>,
     last_caret: Cell<Caret>,
     revealed: Cell<Option<u32>>,
     edits: RefCell<Vec<(Caret, Zeroizing<String>)>>,
@@ -371,6 +372,7 @@ impl RenderOnce for TextInput {
             };
             let shared = Rc::new(Shared {
                 handlers: RefCell::new(self.handlers.clone()),
+                placeholder: Cell::new(placeholder),
                 last_caret: Cell::new(Caret::default()),
                 revealed: Cell::new(None),
                 edits: RefCell::new(Vec::new()),
@@ -384,6 +386,11 @@ impl RenderOnce for TextInput {
         let surface = field.read(cx).surface.clone();
         let shared = field.read(cx).shared.clone();
         *shared.handlers.borrow_mut() = self.handlers;
+        if shared.placeholder.replace(placeholder) != placeholder {
+            on_surface!(&surface, state => state.update(cx, |state, cx| {
+                state.set_placeholder(placeholder, window, cx)
+            }));
+        }
         if self.focus_now {
             surface.focus(window, cx);
         }

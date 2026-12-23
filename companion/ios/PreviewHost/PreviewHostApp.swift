@@ -59,7 +59,7 @@ enum PreviewHost {
         let state = states[link] ?? .connected
         let isQuiet = settings.string(forKey: "world") == "quiet"
         let answers = settings.string(forKey: "refusal").map { [FixtureConnection.Answer.refused($0)] }
-            ?? (settings.string(forKey: "answers") == "lost" ? [.answerAndReadLost] : nil)
+            ?? settings.string(forKey: "answers").flatMap { Self.scripted[$0] }
         var world = isQuiet ? FixtureWorld.quiet : .busy
         world.draft = drafts[settings.string(forKey: "draft") ?? ""] ?? []
         let made = world
@@ -77,6 +77,10 @@ enum PreviewHost {
         if settings.bool(forKey: "decide") { decide(in: app) }
         return app
     }
+
+    private static let scripted: [String: [FixtureConnection.Answer]] = [
+        "lost": [.answerAndReadLost], "open": [.staysOpen],
+    ]
 
     private static let drafts: [String: [CompanionDraftComment]] = [
         "pending": [pending("Please name this constant.", outdated: false, cut: false)],

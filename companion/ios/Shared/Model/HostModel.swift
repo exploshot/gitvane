@@ -57,6 +57,7 @@ final class HostModel {
     var notice: Notice?
     private var folds: [FoldedComment: Bool] = [:]
     private(set) var unsent: [UnsentKey: Unsent] = [:]
+    private var settled: [UnsentKey: CompanionAction] = [:]
 
     @ObservationIgnored let connection: any CompanionConnection
     @ObservationIgnored var onAnswer: (_ accepts: Bool) -> Void = { _ in }
@@ -391,6 +392,7 @@ final class HostModel {
 
     func keep(_ text: String, initial: String = "", for key: UnsentKey) {
         var next = unsent[key] ?? Unsent(text: initial)
+        if next.text != text { settled[key] = nil }
         next.text = text
         note(next.text == initial && next.attempt == nil ? nil : next, for: key)
     }
@@ -402,6 +404,7 @@ final class HostModel {
     }
 
     func settleEarlier(_ key: UnsentKey) async -> Bool {
+        settled[key] = nil
         guard isConnected, let attempt = unsent[key]?.attempt else { return false }
         var isSent = false
         await reading(reports: false) {
@@ -442,22 +445,50 @@ final class HostModel {
         case sent(isSameRequest: Bool)
     }
 
+    private enum Recorded {
+        case done
+        case failed(code: String)
+        case unknown
+        case missing
+    }
+
     private func earlier(_ key: UnsentKey?, before action: CompanionAction) async throws -> Earlier {
-        guard let key, let attempt = unsent[key]?.attempt else { return .none }
+        guard let key else { return .none }
+        if settled[key]?.isSameRequest(as: action) == true { return .sent(isSameRequest: true) }
+        guard let attempt = unsent[key]?.attempt else { return .none }
         guard isConnected else { throw CompanionError.NotConnected }
         actions = try await connection.actions()
-        guard actions.contains(where: { $0.sequence == attempt.sequence }) else {
-            return attempt.action == action && !attempt.isUnknown
-                ? .neverArrived(sequence: attempt.sequence) : .none
-        }
-        do {
-            guard try await outcome(of: attempt.sequence) else { throw CompanionError.Unanswered }
-        } catch CompanionError.Refused {
+        let recorded = actions.first { $0.sequence == attempt.sequence }
+        if attempt.isUnknown, recorded?.outcome != .done {
             forget(attemptFor: key)
             return .none
         }
-        delivered(attempt, for: key)
-        return .sent(isSameRequest: attempt.action == action)
+        guard recorded != nil else {
+            if !actions.isEmpty, actions.allSatisfy({ $0.sequence > attempt.sequence }) {
+                throw unknownOutcome(of: attempt, for: key)
+            }
+            return attempt.action.isSameRequest(as: action)
+                ? .neverArrived(sequence: attempt.sequence) : .none
+        }
+        switch try await outcome(of: attempt.sequence) {
+        case .done:
+            delivered(attempt, for: key)
+            let isSameRequest = attempt.action.isSameRequest(as: action)
+            if isSameRequest { settled[key] = action }
+            return .sent(isSameRequest: isSameRequest)
+        case .failed:
+            forget(attemptFor: key)
+            return .none
+        case .unknown, .missing:
+            throw unknownOutcome(of: attempt, for: key)
+        }
+    }
+
+    private func unknownOutcome(of attempt: Unsent.Attempt, for key: UnsentKey?) -> CompanionError {
+        var unknown = attempt
+        unknown.isUnknown = true
+        remember(unknown, for: key)
+        return .Refused(code: Refusal.outcomeUnknown)
     }
 
     func write(
@@ -490,9 +521,6 @@ final class HostModel {
             remember(attempt, for: key)
             do {
                 try await connection.act(sequence: sequence, action: action)
-            } catch CompanionError.Refused(code: Refusal.actionLimit) {
-                try sequences.giveBack(sequence)
-                throw CompanionError.Refused(code: Refusal.actionLimit)
             } catch CompanionError.Refused(code: Refusal.actionReplayed) {
                 var unknown = attempt
                 unknown.isUnknown = true
@@ -500,36 +528,48 @@ final class HostModel {
                 report(CompanionError.Refused(code: Refusal.actionReplayed))
                 await readAgain(action)
                 return false
+            } catch CompanionError.Refused(let code) {
+                if code == Refusal.actionLimit { try sequences.giveBack(sequence) }
+                forget(attemptFor: key)
+                throw CompanionError.Refused(code: code)
             } catch CompanionError.Unanswered {
             }
-            if try await outcome(of: sequence), let key { delivered(attempt, for: key) }
+            switch try await outcome(of: sequence) {
+            case .done: break
+            case .failed(let code):
+                forget(attemptFor: key)
+                throw CompanionError.Refused(code: code)
+            case .unknown: throw unknownOutcome(of: attempt, for: key)
+            case .missing: throw CompanionError.Unanswered
+            }
+            if let key { delivered(attempt, for: key) }
             say(.actionAccepted)
             await readAgain(action)
             return true
         } catch {
             report(error)
-            if case CompanionError.Refused(let code) = error {
-                forget(attemptFor: key)
-                if code != Refusal.actionLimit { await readAgain(action) }
+            if case CompanionError.Refused(let code) = error, code != Refusal.actionLimit {
+                await readAgain(action)
             }
             return false
         }
     }
 
-    private func outcome(of sequence: UInt64) async throws -> Bool {
+    private func outcome(of sequence: UInt64) async throws -> Recorded {
         for read in 1...Self.outcomeReads {
             actions = try await connection.actions()
             guard let recorded = actions.first(where: { $0.sequence == sequence }) else {
-                throw CompanionError.Unanswered
+                return .missing
             }
             switch recorded.outcome {
-            case .done: return true
-            case .failed(let code): throw CompanionError.Refused(code: code)
+            case .done: return .done
+            case .failed(Refusal.outcomeUnknown): return .unknown
+            case .failed(let code): return .failed(code: code)
             case .started:
                 if read < Self.outcomeReads { try await Task.sleep(for: Self.outcomePause) }
             }
         }
-        return false
+        return .unknown
     }
 
     private func confirmed(_ reason: LocalizedStringResource) async -> Bool {

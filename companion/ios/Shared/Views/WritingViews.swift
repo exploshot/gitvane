@@ -187,6 +187,14 @@ extension CompanionVerdict {
         }
     }
 
+    var action: LocalizedStringResource {
+        switch self {
+        case .comment: .reviewSubmit
+        case .approve: .approve
+        case .requestChanges: .requestChanges
+        }
+    }
+
     var reason: LocalizedStringResource {
         switch self {
         case .comment: .ownerSubmitComments
@@ -249,7 +257,7 @@ struct SubmitSheet: View {
             .safeAreaInset(edge: .bottom) {
                 ActionBar {
                     WideButton(
-                        title: verdict == .comment ? .reviewSubmit : verdict.choice,
+                        title: verdict.action,
                         role: verdict == .requestChanges ? .dangerous : .primary,
                         isBusy: host.isActing, action: submit
                     )

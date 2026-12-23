@@ -8,6 +8,7 @@ actor FixtureConnection: CompanionConnection {
         case answerLost
         case answerAndReadLost
         case failed(String)
+        case staysOpen
     }
 
     private let state: ConnectionState
@@ -109,6 +110,14 @@ actor FixtureConnection: CompanionConnection {
         return diff
     }
 
+    func replaceActionsWithNewerOnes() {
+        world.actions = [
+            CompanionActionRecord(
+                sequence: .max, capability: .writeReviews, approve: nil, target: "",
+                atMs: FixtureWorld.ago(0), outcome: .done)
+        ]
+    }
+
     private func countNetworkChange() {
         networkChanges += 1
     }
@@ -120,6 +129,7 @@ actor FixtureConnection: CompanionConnection {
         case .failed(let code): record(sequence, action, .failed(code: code))
         case .refused(let code): throw CompanionError.Refused(code: code)
         case .unanswered: throw CompanionError.Unanswered
+        case .staysOpen: record(sequence, action, .started)
         case .answerLost:
             record(sequence, action, .done)
             throw CompanionError.Unanswered

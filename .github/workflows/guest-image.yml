@@ -176,6 +176,8 @@ jobs:
       COSIGN_VERSION: 2.6.2
       COSIGN_SHA256: d437b8f0d30f5dec169337607fcfa0238de1348503e175f1bb5b94330b1ee409
       SHORT_SHA_LENGTH: 12
+      SIGNATURE_VERIFY_ATTEMPTS: 6
+      SIGNATURE_VERIFY_PAUSE_SECONDS: 10
       OIDC_ISSUER: https://token.actions.githubusercontent.com
       CERTIFICATE_IDENTITY: https://github.com/exploshot/next-git-gui/.github/workflows/guest-image.yml@refs/heads/main
     steps:
@@ -279,8 +281,15 @@ jobs:
           for reference in "${references[@]}"; do
             "$RUNNER_TEMP/oras" manifest fetch "$reference" > /dev/null
             "$RUNNER_TEMP/cosign" sign --yes "$reference"
-            "$RUNNER_TEMP/cosign" verify --certificate-identity "$CERTIFICATE_IDENTITY" \
-              --certificate-oidc-issuer "$OIDC_ISSUER" "$reference" > /dev/null
+            attempt=1
+            until "$RUNNER_TEMP/cosign" verify --certificate-identity "$CERTIFICATE_IDENTITY" \
+              --certificate-oidc-issuer "$OIDC_ISSUER" "$reference" > /dev/null; do
+              if [ "$attempt" -ge "$SIGNATURE_VERIFY_ATTEMPTS" ]; then
+                exit 1
+              fi
+              attempt=$((attempt + 1))
+              sleep "$SIGNATURE_VERIFY_PAUSE_SECONDS"
+            done
           done
           python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"
           printf '%s\n' "$release_digest" > "$RUNNER_TEMP/guest-image-release-digest"

@@ -8,8 +8,6 @@ use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCred
 use shared_errors::{AutomaticFetchRefusal, Error};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 const REMOTE_URL: &str = "https://example.test/repository.git";

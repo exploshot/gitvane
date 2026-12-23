@@ -1742,7 +1742,11 @@ impl AppShell {
         }
     }
 
-    fn automatic_fetch_tick(&mut self, settings: Result<AppSettings>, cx: &mut Context<Self>) {
+    fn automatic_fetch_tick(
+        &mut self,
+        settings: shared_errors::Result<AppSettings>,
+        cx: &mut Context<Self>,
+    ) {
         let settings = match settings {
             Ok(settings) => {
                 self.automatic_fetch_settings_failed = false;
@@ -1838,12 +1842,11 @@ impl AppShell {
                 let Some(shell) = this.upgrade() else {
                     return;
                 };
-                let state = shell
-                    .read(cx)
-                    .settings
-                    .as_ref()
-                    .map(|view| view.read(cx).model().state().clone());
-                let store = shell.read(cx).store.clone();
+                let (state, store) = shell.read_with(cx, |shell, cx| {
+                    let state =
+                        shell.settings.as_ref().map(|view| view.read(cx).model().state().clone());
+                    (state, shell.store.clone())
+                });
                 let settings = cx
                     .background_spawn(async move {
                         if let Some(crate::model::SettingsState::Loaded(document)) = state {

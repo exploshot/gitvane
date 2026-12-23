@@ -234,15 +234,6 @@ pub(crate) fn parse_tree<F: Fn() -> bool>(
     if cancelled() {
         return Ok(Parsed::Declined(StructuralDeclineReason::Cancelled));
     }
-    if source.len() > MAX_STRUCTURAL_BLOB_BYTES {
-        return Ok(Parsed::Declined(StructuralDeclineReason::Oversize));
-    }
-    if source.contains(&0) {
-        return Ok(Parsed::Declined(StructuralDeclineReason::Binary));
-    }
-    if std::str::from_utf8(source).is_err() {
-        return Ok(Parsed::Declined(StructuralDeclineReason::InvalidUtf8));
-    }
     let mut parser = Parser::new();
     parser.set_language(&grammar).map_err(|error| Error::Git {
         operation: "set_syntax_language",
@@ -269,24 +260,19 @@ pub(crate) fn parse_tree<F: Fn() -> bool>(
     Ok(Parsed::Tree { tree, started })
 }
 
-pub(crate) fn syntax_declined(reason: StructuralDeclineReason, bytes: usize) -> Error {
-    use shared_errors::CodeIndexSkip;
-    let reason = match reason {
-        StructuralDeclineReason::Oversize => {
-            CodeIndexSkip::Oversize { bytes, limit: MAX_STRUCTURAL_BLOB_BYTES }
+pub(crate) fn syntax_children<'tree>(
+    node: Node<'tree>,
+) -> impl Iterator<Item = (Node<'tree>, Option<&'tree str>)> {
+    let mut cursor = node.walk();
+    let mut remaining = cursor.goto_first_child();
+    std::iter::from_fn(move || {
+        if !remaining {
+            return None;
         }
-        StructuralDeclineReason::Binary => CodeIndexSkip::Binary,
-        StructuralDeclineReason::InvalidUtf8 => CodeIndexSkip::NotUtf8,
-        StructuralDeclineReason::ParseTimeout => CodeIndexSkip::ParseTimeout,
-        StructuralDeclineReason::NodeBudget => CodeIndexSkip::NodeBudget,
-        _ => {
-            return Error::Git {
-                operation: "parse_syntax_tree",
-                detail: format!("unexpected parse decline: {reason:?}"),
-            };
-        }
-    };
-    Error::CodeIndexSkipped { reason }
+        let child = (cursor.node(), cursor.field_name());
+        remaining = cursor.goto_next_sibling();
+        Some(child)
+    })
 }
 
 fn interruption<F: Fn() -> bool>(

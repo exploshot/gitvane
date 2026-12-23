@@ -1294,6 +1294,8 @@ fn syntax_byte_budget_is_path_ordered_and_includes_required_base_parses() {
         let fixture = dynamic_fixture(&base, &head);
         let analysis = analyze(&fixture);
         assert_eq!(analysis.files.len(), fixture.inventory.files.len());
+        assert!(file_of(&analysis, "src/entry_64.rs").explanation.contains("plain word scan"));
+        assert!(analysis.summary.contains("connections come from a plain word scan"));
         assert!(analysis.files.len() > BUDGET_FILE_COUNT);
         let consumer = file_node(&analysis, CONSUMER);
         let actual = analysis
@@ -1314,4 +1316,38 @@ fn syntax_byte_budget_is_path_ordered_and_includes_required_base_parses() {
         let reordered = Fixture { directory: fixture.directory, inventory: reversed };
         assert_eq!(analysis, analyze(&reordered));
     }
+}
+
+#[test]
+fn limited_syntax_keeps_definitions_and_names_word_scanned_files() {
+    const GENERATED: &str = "api/client.ts";
+    let generated = format!(
+        "{}export function fetchOrders() {{}}\n",
+        "const value = source_value;\n".repeat(10_000)
+    );
+    let fixture = dynamic_fixture(
+        &[("README.md".to_owned(), "base\n".to_owned())],
+        &[
+            (GENERATED.to_owned(), generated),
+            ("orders.ts".to_owned(), "fetchOrders();\n".to_owned()),
+            ("config.rs".to_owned(), "fn default() {}\n".to_owned()),
+            ("settings.json".to_owned(), "{\"default\": \"dark\"}\n".to_owned()),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    assert!(analysis.summary.contains(GENERATED));
+    assert!(analysis.summary.contains("connections come from a plain word scan"));
+    let symbols = analysis
+        .relations
+        .iter()
+        .filter(|relation| {
+            relation.kind == ReviewRelationKind::SymbolDefUse
+                && matches!(relation.from_node_id, ReviewNodeId::File { .. })
+        })
+        .map(|relation| (relation.from_node_id.clone(), relation.to_node_id.clone()))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        symbols,
+        BTreeSet::from([(file_node(&analysis, GENERATED), file_node(&analysis, "orders.ts"))])
+    );
 }

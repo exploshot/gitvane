@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use git_engine::syntax_facts::{SyntaxFacts, syntax_words};
 use shared_types::{DiffHunk, DiffLineOrigin};
@@ -9,7 +9,7 @@ const HUNK_HEADER_SEGMENTS: usize = 3;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct HunkTokens {
-    pub definitions: BTreeMap<String, Option<String>>,
+    pub definitions: BTreeSet<String>,
     pub references: BTreeSet<String>,
     pub import_specifiers: BTreeSet<(String, Vec<String>)>,
     pub module_specifiers: BTreeSet<(String, Vec<String>)>,
@@ -73,7 +73,7 @@ pub(crate) fn tokenize_hunk(
         if let Some(number) = line.new_lineno {
             added_lines.insert(number);
         }
-        if facts.is_none() {
+        if facts.is_none_or(|facts| facts.word_scan.is_some()) {
             tokens.references.extend(syntax_words(&line.content).map(str::to_owned));
         }
     }
@@ -83,7 +83,7 @@ pub(crate) fn tokenize_hunk(
                 .definitions
                 .iter()
                 .filter(|name| added_lines.contains(&name.line))
-                .map(|name| (name.name.clone(), name.owner.clone())),
+                .map(|name| name.name.clone()),
         );
         tokens.references.extend(
             facts
@@ -104,12 +104,11 @@ pub(crate) fn tokenize_hunk(
             };
             target.insert((import.specifier.clone(), import.module_scope.clone()));
         }
-    } else if tokens.definitions.is_empty()
-        && let Some(stem) =
-            path_stem(path).filter(|stem| syntax_words(stem).any(|name| name == *stem))
+    } else if let Some(stem) =
+        path_stem(path).filter(|stem| syntax_words(stem).any(|name| name == *stem))
         && tokens.references.remove(stem)
     {
-        tokens.definitions.insert(stem.to_owned(), None);
+        tokens.definitions.insert(stem.to_owned());
     }
     tokens
 }

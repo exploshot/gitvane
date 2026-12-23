@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
 use git_engine::structural_parse::{MAX_STRUCTURAL_BLOB_BYTES, MAX_STRUCTURAL_DEPTH};
-use git_engine::syntax_facts::{SyntaxFacts, syntax_facts};
+use git_engine::syntax_facts::{SyntaxFacts, syntax_facts, syntax_words};
 use shared_errors::{CodeIndexSkip, Error};
 
 fn facts(path: &str, source: &str) -> SyntaxFacts {
-    syntax_facts(path, source, &[1..=u32::MAX]).expect("syntax facts")
+    syntax_facts(path, source, std::slice::from_ref(&(1..=u32::MAX))).expect("syntax facts")
 }
 
 #[test]
@@ -121,9 +121,7 @@ fn rust_import_trees_keep_aliases_wildcards_and_module_scopes() {
     );
     assert!(parsed.definitions.len() >= 4);
     for symbol in ["Ready", "DEFAULT"] {
-        let definition =
-            parsed.definitions.iter().find(|name| name.name == symbol).expect("owned definition");
-        assert_eq!(definition.owner.as_deref(), Some("Status"));
+        assert!(parsed.definitions.iter().any(|name| name.name == symbol));
     }
     let broken = facts("file.rs", "use broken::{;\n");
     assert!(!broken.unreadable_import_lines.is_empty());
@@ -149,20 +147,23 @@ fn script_imports_require_fixed_literals_and_keep_multiline_ranges() {
 #[test]
 fn changed_lines_keep_revision_state_and_template_expressions() {
     let source = "/*\nphantom_dependency\n*/\nconst label = `phantom_dependency ${source_value}`;\nfunction caller() { const local_value = source_value; }\n";
-    let parsed = syntax_facts("file.ts", source, &[2..=5]).expect("partial facts");
+    let parsed =
+        syntax_facts("file.ts", source, std::slice::from_ref(&(2..=5))).expect("partial facts");
     assert!(!parsed.references.is_empty());
     assert!(parsed.references.iter().any(|name| name.name == "source_value" && name.line == 4));
     assert!(!parsed.references.iter().any(|name| name.name == "phantom_dependency"));
     assert!(!parsed.definitions.is_empty());
     assert!(!parsed.definitions.iter().any(|name| name.name == "local_value"));
-    let name_unchanged = syntax_facts("file.ts", source, &[2..=2]).expect("comment change");
+    let name_unchanged =
+        syntax_facts("file.ts", source, std::slice::from_ref(&(2..=2))).expect("comment change");
     assert!(name_unchanged.definitions.is_empty());
 }
 
 #[test]
 fn late_rust_hunks_keep_outer_block_comment_state() {
     let source = "/*\nexisting comment\nphantom_dependency\n*/\nfn caller() { source_value(); }\n";
-    let parsed = syntax_facts("file.rs", source, &[3..=5]).expect("late Rust facts");
+    let parsed =
+        syntax_facts("file.rs", source, std::slice::from_ref(&(3..=5))).expect("late Rust facts");
     assert!(!parsed.references.is_empty());
     assert!(parsed.references.iter().any(|name| name.name == "source_value"));
     assert!(!parsed.references.iter().any(|name| name.name == "phantom_dependency"));
@@ -207,15 +208,12 @@ fn multiline_text_preserves_blank_lines_for_each_string_form() {
 fn untrusted_files_obey_size_depth_and_aggregate_vue_node_limits() {
     let oversized = " ".repeat(MAX_STRUCTURAL_BLOB_BYTES + 1);
     assert!(matches!(
-        syntax_facts("file.rs", &oversized, &[1..=1]),
+        syntax_facts("file.rs", &oversized, std::slice::from_ref(&(1..=1))),
         Err(Error::CodeIndexSkipped { reason: CodeIndexSkip::Oversize { .. } })
     ));
     let depth = MAX_STRUCTURAL_DEPTH + 1;
     let nested = format!("const value = {}source_value{};", "(".repeat(depth), ")".repeat(depth));
-    assert!(matches!(
-        syntax_facts("file.ts", &nested, &[1..=1]),
-        Err(Error::CodeIndexSkipped { reason: CodeIndexSkip::NodeBudget })
-    ));
+    assert_eq!(facts("file.ts", &nested).word_scan, Some(CodeIndexSkip::NodeBudget));
     let script = (0..5_000)
         .map(|index| format!("const value_{index} = source_value;\n"))
         .collect::<String>();
@@ -223,13 +221,11 @@ fn untrusted_files_obey_size_depth_and_aggregate_vue_node_limits() {
     assert!(vue.len() < MAX_STRUCTURAL_BLOB_BYTES);
     assert!(vue.lines().count() > 5_000);
     assert!(matches!(
-        syntax_facts("file.vue", &vue, &[1..=u32::MAX]),
-        Err(Error::CodeIndexSkipped {
-            reason: CodeIndexSkip::NodeBudget | CodeIndexSkip::ParseTimeout
-        })
+        facts("file.vue", &vue).word_scan,
+        Some(CodeIndexSkip::NodeBudget | CodeIndexSkip::ParseTimeout)
     ));
     assert!(matches!(
-        syntax_facts("file.rs", "fn value() {}\0", &[1..=1]),
+        syntax_facts("file.rs", "fn value() {}\0", std::slice::from_ref(&(1..=1))),
         Err(Error::CodeIndexSkipped { reason: CodeIndexSkip::Binary })
     ));
 }
@@ -242,4 +238,56 @@ fn newline_heavy_files_do_not_allocate_a_state_per_line() {
     let parsed = facts("file.py", &source);
     assert!(parsed.references.is_empty());
     assert!(parsed.multiline_text.is_empty());
+}
+
+#[test]
+fn review_only_declarations_keep_their_names() {
+    for (path, source, expected) in [
+        ("a.rs", "trait Check { fn validate(&self); }", "validate"),
+        ("a.rs", "unsafe extern \"C\" { fn external(); }", "external"),
+        ("a.rs", "trait Check { type Output; }", "Output"),
+        ("a.rs", "impl<T> Cache<T> {}", "Cache"),
+        ("a.ts", "function load(value: string): void;", "load"),
+        ("a.ts", "declare function load(): void;", "load"),
+        ("a.d.ts", "export declare function load(): void;", "load"),
+        ("a.ts", "function* generate() { yield 1; }", "generate"),
+        ("a.ts", "class Cache { load = () => 1; }", "load"),
+        ("a.js", "exports.load = () => 1;", "load"),
+    ] {
+        let parsed = facts(path, source);
+        assert!(parsed.definitions.iter().any(|name| name.name == expected), "{source}");
+    }
+}
+
+#[test]
+fn small_changes_skip_wide_trees_and_unchanged_vue_templates() {
+    for (path, source, line) in [
+        (
+            "a.ts",
+            format!("{}function load() {{\n source_value();\n}}", "other;\n".repeat(40_000)),
+            40_002,
+        ),
+        (
+            "a.vue",
+            format!(
+                "{}<script>function load() {{ source_value(); }}</script>",
+                "<div />\n".repeat(40_000)
+            ),
+            40_001,
+        ),
+    ] {
+        let parsed = syntax_facts(path, &source, std::slice::from_ref(&(line..=line)))
+            .expect("small change");
+        assert_eq!(parsed.word_scan, None);
+        assert!(parsed.definitions.iter().any(|name| name.name == "load"));
+        assert!(parsed.references.iter().any(|name| name.name == "source_value"));
+    }
+}
+
+#[test]
+fn word_scan_excludes_quotes_and_reserved_words() {
+    assert_eq!(
+        syntax_words(r#"default "aaa \"bbb" 'ccc' `ddd` visible"#).collect::<Vec<_>>(),
+        ["visible"]
+    );
 }

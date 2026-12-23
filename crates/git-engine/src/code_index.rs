@@ -10,8 +10,9 @@ use crate::diff::head_tree;
 use crate::file_inspection::tracked_files;
 use crate::repository::{git_err, open_repository};
 use crate::structural_parse::{
-    MAX_STRUCTURAL_DEPTH, MAX_STRUCTURAL_NODES, MAX_STRUCTURAL_PARSE_DURATION, Parsed,
-    StructuralLanguage, grammar_for, language_for_path, parse_tree, syntax_declined,
+    MAX_STRUCTURAL_BLOB_BYTES, MAX_STRUCTURAL_DEPTH, MAX_STRUCTURAL_NODES,
+    MAX_STRUCTURAL_PARSE_DURATION, Parsed, StructuralLanguage, grammar_for, language_for_path,
+    parse_tree, syntax_children,
 };
 
 pub const CODE_INDEX_MAX_BLOB_BYTES: usize = 512 * 1024;
@@ -144,9 +145,18 @@ pub fn code_symbols(path: &str, text: &str) -> Result<Vec<BlobSymbol>> {
         .filter(|language| *language != StructuralLanguage::VueScript)
         .ok_or_else(|| skipped(CodeIndexSkip::UnsupportedLanguage))?;
     let source = text.as_bytes();
+    if source.len() > MAX_STRUCTURAL_BLOB_BYTES {
+        return Err(skipped(CodeIndexSkip::Oversize {
+            bytes: source.len(),
+            limit: MAX_STRUCTURAL_BLOB_BYTES,
+        }));
+    }
+    if source.contains(&0) {
+        return Err(skipped(CodeIndexSkip::Binary));
+    }
     let (tree, started) = match parse_tree(grammar_for(language), source, &|| false)? {
         Parsed::Tree { tree, started } => (tree, started),
-        Parsed::Declined(reason) => return Err(syntax_declined(reason, source.len())),
+        Parsed::Declined(_) => return Err(skipped(CodeIndexSkip::ParseTimeout)),
     };
     let root = tree.root_node();
     if root.has_error() || root.is_missing() {
@@ -177,15 +187,17 @@ fn collect_symbols(
         {
             symbols.push(symbol);
         }
-        let count = node.child_count();
-        if count as usize > MAX_STRUCTURAL_NODES.saturating_sub(visited + pending.len()) {
-            return Err(skipped(CodeIndexSkip::NodeBudget));
-        }
-        for index in (0..count).rev() {
-            let child =
-                node.child(index).ok_or_else(|| skipped(CodeIndexSkip::TreeInconsistent))?;
+        let start = pending.len();
+        for (child, _) in syntax_children(node) {
+            if started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION {
+                return Err(skipped(CodeIndexSkip::ParseTimeout));
+            }
+            if visited + pending.len() >= MAX_STRUCTURAL_NODES {
+                return Err(skipped(CodeIndexSkip::NodeBudget));
+            }
             pending.push((child, depth + 1));
         }
+        pending[start..].reverse();
     }
     Ok(symbols)
 }

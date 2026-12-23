@@ -98,7 +98,7 @@ enum PreviewHost {
 
     private static let attempted: [String: CompanionRepositoryWork] = [
         "switchBlocked": .switchBranch(target: "refs/heads/main", choice: nil),
-        "pushRejected": .push(publish: false),
+        "pushRejected": .push(publish: false, seen: "target"),
     ]
 
     private static func attempt(_ work: CompanionRepositoryWork, in app: AppModel) {

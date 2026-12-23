@@ -4,6 +4,7 @@ enum Refusal {
     static let actionLimit = "companion_action_limit"
     static let actionReplayed = "companion_action_replayed"
     static let outcomeUnknown = "companion_outcome_unknown"
+    static let repositoryOutcomeUnknown = "companion_repository_outcome_unknown"
     static let capabilityMissing = "companion_capability_missing"
     static let malformedRequest = "companion_malformed_request"
     static let stateChanged = "companion_state_changed"
@@ -44,6 +45,11 @@ enum Refusal {
         "companion_draft_outdated": .refusedDraftOutdated,
         "companion_draft_unshown": .refusedDraftUnshown,
         outcomeUnknown: .refusedOutcomeUnknown,
+        repositoryOutcomeUnknown: .refusedRepositoryOutcomeUnknown,
+        "companion_remote_unreachable": .refusedRemoteUnreachable,
+        "companion_command_timed_out": .refusedCommandTimedOut,
+        "companion_no_push_target": .refusedNoPushTarget,
+        "companion_stash_refused": .refusedStashRefused,
         "companion_no_address": .refusedNoAddress,
         "companion_code_unavailable": .refusedCodeUnavailable,
         "companion_not_connected": .failureNotConnected,

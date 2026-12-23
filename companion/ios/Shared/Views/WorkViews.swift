@@ -101,11 +101,13 @@ struct ChangesView: View {
         let mayAct = workspace.mayChange && !file.conflicted
         let stage = CompanionRepositoryWork.stage(file: file.key, seen: workspace.filesSeen)
         let unstage = CompanionRepositoryWork.unstage(file: file.key, seen: workspace.filesSeen)
+        let isPartly = file.staged && file.unstaged
+        let mark = file.staged ? (isPartly ? "circle.lefthalf.filled" : "checkmark.circle.fill") : "circle"
         return Button {
-            act(file.unstaged ? stage : unstage)
+            if !isPartly { act(file.unstaged ? stage : unstage) }
         } label: {
             HStack(spacing: Spacing.medium) {
-                Image(systemName: file.staged ? "checkmark.circle.fill" : "circle")
+                Image(systemName: mark)
                     .foregroundStyle(file.staged ? Palette.success : Palette.muted)
                 Text(verbatim: HostText.line(file.path))
                     .font(.callout.monospaced())
@@ -171,7 +173,10 @@ struct SyncBar: View {
             ActionBar {
                 button(.syncFetch, .fetch, in: workspace)
                 button(pullTitle(workspace), .pull, in: workspace)
-                button(pushTitle(workspace), .push(publish: workspace.upstream == nil), in: workspace)
+                button(
+                    pushTitle(workspace),
+                    .push(publish: workspace.upstream == nil, seen: workspace.pushTarget?.seen ?? ""),
+                    in: workspace)
             }
         }
     }
@@ -191,9 +196,11 @@ struct SyncBar: View {
     }
 
     private func pushTitle(_ workspace: CompanionWorkspace) -> LocalizedStringResource {
-        if workspace.upstream == nil { return .syncPublish }
-        guard let ahead = workspace.ahead, ahead > 0 else { return .syncPush }
-        return .syncPushCount(Int(ahead))
+        guard let target = workspace.pushTarget else { return .syncPush }
+        let destination = HostText.line("\(target.remote)/\(target.branch)")
+        if workspace.upstream == nil { return .syncPublishTo(destination) }
+        guard let ahead = workspace.ahead, ahead > 0 else { return .syncPushTo(destination) }
+        return .syncPushCountTo(Int(ahead), destination)
     }
 }
 

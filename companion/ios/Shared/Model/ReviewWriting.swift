@@ -160,7 +160,8 @@ extension CompanionWorkspace {
         case .applyStash, .popStash, .switchBranch: mayChange
         case .fetch: maySync
         case .pull: maySync && branch != nil && upstream != nil
-        case .push(let publish): maySync && branch != nil && publish == (upstream == nil)
+        case .push(let publish, let seen):
+            maySync && branch != nil && publish == (upstream == nil) && seen == pushTarget?.seen
         }
     }
 }

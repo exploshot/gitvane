@@ -116,6 +116,10 @@ struct BranchesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .modifier(SwitchBlockedDialog(host: host, repository: repository.id))
         .task(id: host.isConnected) { await host.refreshWorkspace(repository.id) }
+        .onChange(of: host.workspaces[repository.id]?.branch) { old, _ in
+            guard old != nil else { return }
+            Task { await reading.load { try await host.connection.refs(repository: repository.id) } }
+        }
     }
 
     @ViewBuilder

@@ -2129,6 +2129,61 @@
         }
       }
     },
+    "notePushedWithoutUpstream" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pushed, but the upstream was not set."
+          }
+        }
+      }
+    },
+    "noteSwitchedStashKept" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched. Your changes are kept in a stash."
+          }
+        }
+      }
+    },
+    "noteHookReported" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done, but a hook of the repository reported a problem or took too long."
+          }
+        }
+      }
+    },
+    "notePulledStashKept" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pulled. Your uncommitted changes conflict with it and are kept in a stash. Resolve them on the computer."
+          }
+        }
+      }
+    },
+    "notePulledUnstaged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pulled. Your changes are in the files, but no longer staged."
+          }
+        }
+      }
+    },
     "outcomeFailed" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3279,7 +3334,62 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The stash does not apply cleanly. Do it on the computer."
+            "value" : "This stash does not fit the current files, so nothing was changed. Apply it on the computer."
+          }
+        }
+      }
+    },
+    "refusedRepositoryOutcomeUnknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer does not know whether the repository was changed. Look at it on the computer before you try again."
+          }
+        }
+      }
+    },
+    "refusedRemoteUnreachable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer cannot reach the remote."
+          }
+        }
+      }
+    },
+    "refusedCommandTimedOut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A hook or a signature took too long and was ended. Do it on the computer."
+          }
+        }
+      }
+    },
+    "refusedNoPushTarget" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git does not say where this branch would be pushed to. Look at it on the computer."
+          }
+        }
+      }
+    },
+    "refusedStashRefused" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git cannot stash these files. Look at it on the computer."
           }
         }
       }
@@ -4397,17 +4507,6 @@
         }
       }
     },
-    "syncPublish" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Push and set upstream"
-          }
-        }
-      }
-    },
     "syncPull" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4441,13 +4540,35 @@
         }
       }
     },
-    "syncPushCount" : {
+    "syncPushTo" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Push %1$lld"
+            "value" : "Push to %@"
+          }
+        }
+      }
+    },
+    "syncPushCountTo" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push %1$lld to %2$@"
+          }
+        }
+      }
+    },
+    "syncPublishTo" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push to %@ and set upstream"
           }
         }
       }

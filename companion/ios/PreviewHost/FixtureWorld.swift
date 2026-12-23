@@ -65,6 +65,7 @@ struct FixtureWorld: Sendable {
 
     static let workspace = CompanionWorkspace(
         head: "8c41f0be2277", branch: "feat/graph-pages", upstream: "origin/feat/graph-pages",
+        pushTarget: CompanionPushTarget(remote: "origin", branch: "feat/graph-pages", seen: "target"),
         ahead: 2, behind: 1,
         files: [
             CompanionWorkFile(

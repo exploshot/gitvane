@@ -283,7 +283,7 @@ extension CompanionOutcome {
     var label: LocalizedStringResource {
         switch self {
         case .started: .outcomeStarted
-        case .done: .outcomeDone
+        case .done, .noted: .outcomeDone
         case .failed: .outcomeFailed
         }
     }
@@ -291,8 +291,27 @@ extension CompanionOutcome {
     var tone: Color {
         switch self {
         case .started: Palette.warning
-        case .done: Palette.success
+        case .done, .noted: Palette.success
         case .failed: Palette.danger
+        }
+    }
+
+    var isCarriedOut: Bool {
+        switch self {
+        case .done, .noted: true
+        case .started, .failed: false
+        }
+    }
+}
+
+extension CompanionWorkNote {
+    var text: LocalizedStringResource {
+        switch self {
+        case .pushedWithoutUpstream: .notePushedWithoutUpstream
+        case .switchedStashKept: .noteSwitchedStashKept
+        case .hookReported: .noteHookReported
+        case .pulledStashKept: .notePulledStashKept
+        case .pulledUnstaged: .notePulledUnstaged
         }
     }
 }

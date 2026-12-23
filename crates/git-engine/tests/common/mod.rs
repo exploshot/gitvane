@@ -127,3 +127,37 @@ pub fn commit_labeled_tree(repo: &Repository, parents: &[Oid], label: &str) -> O
     let signature = test_signature();
     repo.commit(None, &signature, &signature, label, &tree, &parent_refs).unwrap()
 }
+
+pub fn set_branch(repo: &Repository, name: &str, tip: Oid) {
+    let commit = repo.find_commit(tip).unwrap();
+    repo.branch(name, &commit, true).unwrap();
+}
+
+pub fn checkout_branch(scratch: &ScratchRepo, branch_name: &str) {
+    scratch.repo.set_head(&format!("refs/heads/{branch_name}")).unwrap();
+    scratch.repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
+}
+
+pub fn add_worktree(repo_path: &str, name: &str, branch: &str) -> shared_types::WorktreeState {
+    git_engine::add_worktree(
+        repo_path,
+        name,
+        name,
+        branch,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+}
+
+pub fn init_checked_out_repo(
+    name: &str,
+    branch: &str,
+    files: &[(&str, &str)],
+) -> (ScratchRepo, Oid) {
+    let scratch = init_repo(name);
+    let root =
+        test_support::commit_blob_tree(&scratch.repo, None, &[], files, "root", &test_signature());
+    set_branch(&scratch.repo, branch, root);
+    checkout_branch(&scratch, branch);
+    (scratch, root)
+}

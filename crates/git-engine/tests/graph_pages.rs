@@ -82,6 +82,10 @@ impl Fixture {
     }
 }
 
+fn graph_request(cursor: Option<GraphCursor>, limit: u32) -> GraphPageRequest {
+    GraphPageRequest { seed_filter: None, pinned_sha: None, cursor, limit }
+}
+
 fn next_graph_random(state: &mut u64) -> u64 {
     *state = state.wrapping_mul(RANDOM_GRAPH_MULTIPLIER).wrapping_add(RANDOM_GRAPH_INCREMENT);
     *state
@@ -179,17 +183,7 @@ fn collect_pages(
         assert_eq!(page.has_more, page.next_cursor.is_some());
         nodes.extend(page.nodes);
         let Some(cursor) = page.next_cursor else { break };
-        page = store
-            .page(
-                fixture.path(),
-                &GraphPageRequest {
-                    pinned_sha: None,
-                    seed_filter: None,
-                    cursor: Some(cursor),
-                    limit,
-                },
-            )
-            .unwrap();
+        page = store.page(fixture.path(), &graph_request(Some(cursor), limit)).unwrap();
     }
     nodes
 }
@@ -206,12 +200,7 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
     let mut page = store
         .desktop_graph_page(
             fixture.path(),
-            &GraphPageRequest {
-                seed_filter: None,
-                pinned_sha: None,
-                cursor: None,
-                limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
-            },
+            &graph_request(None, INCREMENTAL_GRAPH_PAGE_LIMIT),
             || {
                 checkpoints += 1;
                 Ok(())
@@ -244,12 +233,7 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
         page = store
             .desktop_graph_page(
                 fixture.path(),
-                &GraphPageRequest {
-                    seed_filter: None,
-                    pinned_sha: None,
-                    cursor: Some(cursor),
-                    limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
-                },
+                &graph_request(Some(cursor), INCREMENTAL_GRAPH_PAGE_LIMIT),
                 || Ok(()),
             )
             .unwrap();
@@ -271,16 +255,7 @@ fn desktop_graph_pages_follow_stock_topological_order_with_clock_skew() {
         let side = fixture.commit(2, &[older], "side");
         let merge = fixture.commit(200 * skew, &[side, newer], "merge");
         fixture.tip("refs/heads/main", merge);
-        let output = Command::new("git")
-            .args(["-C", fixture.path(), "log", "--topo-order", "--format=%H", "--all"])
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        let expected = String::from_utf8(output.stdout)
-            .unwrap()
-            .lines()
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
+        let expected = stock_graph_shas(fixture.path());
         assert_eq!(expected.len(), 5);
         for indexed in [false, true] {
             if indexed {
@@ -294,18 +269,26 @@ fn desktop_graph_pages_follow_stock_topological_order_with_clock_skew() {
     assert_eq!(compared, 4);
 }
 
+fn stock_graph_shas(path: &str) -> Vec<String> {
+    let output = Command::new("git")
+        .args(["-C", path, "log", "--topo-order", "--format=%H", "--all"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().lines().map(str::to_owned).collect()
+}
+
 fn desktop_graph_shas(fixture: &Fixture) -> Vec<String> {
     let mut store = GraphPageStore::new(test_limits()).unwrap();
+    desktop_graph_shas_at(&mut store, fixture.path(), 1)
+}
+
+fn desktop_graph_shas_at(store: &mut GraphPageStore, path: &str, limit: u32) -> Vec<String> {
     let mut cursor = None;
     let mut shas = Vec::new();
     loop {
-        let page = store
-            .desktop_graph_page(
-                fixture.path(),
-                &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor, limit: 1 },
-                || Ok(()),
-            )
-            .unwrap();
+        let page =
+            store.desktop_graph_page(path, &graph_request(cursor, limit), || Ok(())).unwrap();
         shas.extend(page.nodes.into_iter().map(|node| node.sha));
         cursor = page.next_cursor;
         if cursor.is_none() {
@@ -327,13 +310,7 @@ fn desktop_graph_pagination_without_commit_graph_reuses_cached_order() {
         tip = fixture.commit(base + 3, &[left, right], "merge");
     }
     fixture.tip("refs/heads/main", tip);
-    let output = Command::new("git")
-        .args(["-C", fixture.path(), "log", "--topo-order", "--format=%H", "--all"])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let expected =
-        String::from_utf8(output.stdout).unwrap().lines().map(str::to_owned).collect::<Vec<_>>();
+    let expected = stock_graph_shas(fixture.path());
     assert_eq!(expected.len(), 3 * DIAMONDS + 1);
     let mut store = GraphPageStore::new(test_limits()).unwrap();
     let mut cursor = None;
@@ -343,19 +320,10 @@ fn desktop_graph_pagination_without_commit_graph_reuses_cached_order() {
     loop {
         let mut checkpoints = 0;
         let page = store
-            .desktop_graph_page(
-                fixture.path(),
-                &GraphPageRequest {
-                    seed_filter: None,
-                    pinned_sha: None,
-                    cursor,
-                    limit: PAGE_LIMIT,
-                },
-                || {
-                    checkpoints += 1;
-                    Ok(())
-                },
-            )
+            .desktop_graph_page(fixture.path(), &graph_request(cursor, PAGE_LIMIT), || {
+                checkpoints += 1;
+                Ok(())
+            })
             .unwrap();
         if page_index == 2 {
             cached_page_checkpoints = checkpoints;
@@ -390,32 +358,14 @@ fn desktop_graph_order_cache_detects_unshallow_without_moving_the_tip() {
     assert!(clone_status.success());
     let clone_path = clone_directory.path().to_str().unwrap();
     let mut store = GraphPageStore::new(test_limits()).unwrap();
-    let read_all_shas = |store: &mut GraphPageStore| {
-        let mut cursor = None;
-        let mut shas = Vec::new();
-        loop {
-            let page = store
-                .desktop_graph_page(
-                    clone_path,
-                    &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor, limit: 10 },
-                    || Ok(()),
-                )
-                .unwrap();
-            shas.extend(page.nodes.into_iter().map(|node| node.sha));
-            cursor = page.next_cursor;
-            if cursor.is_none() {
-                return shas;
-            }
-        }
-    };
-    let shallow_shas = read_all_shas(&mut store);
+    let shallow_shas = desktop_graph_shas_at(&mut store, clone_path, 10);
     assert_eq!(shallow_shas, vec![tip.to_string()]);
     let unshallow_status = Command::new("git")
         .args(["-C", clone_path, "fetch", "--quiet", "--unshallow", "origin"])
         .status()
         .unwrap();
     assert!(unshallow_status.success());
-    let full_shas = read_all_shas(&mut store);
+    let full_shas = desktop_graph_shas_at(&mut store, clone_path, 10);
     assert_eq!(full_shas.len(), ORIGIN_COMMITS);
 }
 
@@ -431,12 +381,7 @@ fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
     let first = store
         .desktop_graph_page(
             fixture.path(),
-            &GraphPageRequest {
-                seed_filter: None,
-                pinned_sha: Some(pinned.to_string()),
-                cursor: None,
-                limit: 1,
-            },
+            &GraphPageRequest { pinned_sha: Some(pinned.to_string()), ..graph_request(None, 1) },
             || Ok(()),
         )
         .unwrap();
@@ -447,10 +392,8 @@ fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
         .desktop_graph_page(
             fixture.path(),
             &GraphPageRequest {
-                seed_filter: None,
                 pinned_sha: Some(pinned.to_string()),
-                cursor: first.next_cursor,
-                limit: 1,
+                ..graph_request(first.next_cursor, 1)
             },
             || Ok(()),
         )
@@ -463,13 +406,8 @@ fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
 fn desktop_graph_returns_an_empty_page_for_an_unborn_repository() {
     let fixture = Fixture::new();
     let mut store = GraphPageStore::new(test_limits()).unwrap();
-    let page = store
-        .desktop_graph_page(
-            fixture.path(),
-            &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor: None, limit: 1 },
-            || Ok(()),
-        )
-        .unwrap();
+    let page =
+        store.desktop_graph_page(fixture.path(), &graph_request(None, 1), || Ok(())).unwrap();
     assert!(page.nodes.is_empty());
     assert!(!page.has_more);
 }
@@ -510,9 +448,7 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
             fixture.path(),
             &GraphPageRequest {
                 seed_filter: Some(filter),
-                pinned_sha: None,
-                cursor: Some(cursor.clone()),
-                limit: 1,
+                ..graph_request(Some(cursor.clone()), 1)
             },
             &positive_refs,
             &LogFilter::default(),
@@ -575,64 +511,29 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
     let limits = GraphPageLimits { max_sessions: 1, ..test_limits() };
     let mut store = GraphPageStore::new(limits.clone()).unwrap();
     let cursor = store.insert(fixture.session(limits.clone()), 1).unwrap().next_cursor.unwrap();
-    let request = GraphPageRequest {
-        pinned_sha: None,
-        seed_filter: None,
-        cursor: Some(cursor.clone()),
-        limit: 1,
-    };
+    let request = graph_request(Some(cursor.clone()), 1);
     assert!(matches!(store.page(other.path(), &request), Err(Error::GraphCursorRejected { .. })));
     let mut tampered = cursor.clone();
     tampered.position = "0000000000000002-0000000000000000".to_string();
-    assert!(matches!(
-        store.page(
-            fixture.path(),
-            &GraphPageRequest {
-                pinned_sha: None,
-                seed_filter: None,
-                cursor: Some(tampered),
-                limit: 1
-            },
-        ),
-        Err(Error::GraphCursorRejected { .. })
-    ));
     let mut malformed = cursor.clone();
     malformed.snapshot_id = "bad".to_string();
-    assert!(matches!(
-        store.page(
-            fixture.path(),
-            &GraphPageRequest {
-                pinned_sha: None,
-                seed_filter: None,
-                cursor: Some(malformed),
-                limit: 1
-            },
-        ),
-        Err(Error::GraphCursorRejected { .. })
-    ));
-    assert!(
-        store
-            .page(
-                fixture.path(),
-                &GraphPageRequest {
-                    pinned_sha: None,
-                    seed_filter: None,
-                    cursor: Some(cursor),
-                    limit: 0
-                },
-            )
-            .is_err()
-    );
+    for (name, invalid) in [("tampered position", tampered), ("malformed snapshot", malformed)] {
+        assert!(
+            matches!(
+                store.page(fixture.path(), &graph_request(Some(invalid), 1)),
+                Err(Error::GraphCursorRejected { .. })
+            ),
+            "{name}"
+        );
+    }
+    assert!(store.page(fixture.path(), &graph_request(Some(cursor), 0),).is_err());
     store.insert(fixture.session(limits), 1).unwrap();
     assert!(matches!(store.page(fixture.path(), &request), Err(Error::GraphCursorRejected { .. })));
     let expired_limits = GraphPageLimits { max_age: Duration::ZERO, ..test_limits() };
     let mut expired = GraphPageStore::new(expired_limits.clone()).unwrap();
     let cursor = expired.insert(fixture.session(expired_limits), 1).unwrap().next_cursor;
     assert!(matches!(
-        expired.page(
-            fixture.path(),
-            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit: 1 },
-        ),
+        expired.page(fixture.path(), &graph_request(cursor, 1),),
         Err(Error::GraphCursorRejected { .. })
     ));
 }
@@ -660,17 +561,7 @@ fn node_and_response_budgets_are_explicit_and_never_skip_a_retained_node() {
             assert!(matches!(page.truncation, Some(GraphTruncation::NodeBudgetExhausted)));
             break;
         };
-        page = store
-            .page(
-                fixture.path(),
-                &GraphPageRequest {
-                    pinned_sha: None,
-                    seed_filter: None,
-                    cursor: Some(cursor),
-                    limit: 5,
-                },
-            )
-            .unwrap();
+        page = store.page(fixture.path(), &graph_request(Some(cursor), 5)).unwrap();
     }
     assert_eq!(population, 5);
 }
@@ -747,10 +638,8 @@ fn page_log(
     let mut pages = 0;
     loop {
         let request = GraphPageRequest {
-            pinned_sha: None,
             seed_filter: case.seed_filter(),
-            cursor: cursor.clone(),
-            limit,
+            ..graph_request(cursor.clone(), limit)
         };
         let page = if portable {
             store
@@ -1112,7 +1001,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
     let first = store
         .streamed_log_page_with_cursor_budget(
             fixture.path(),
-            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
+            &graph_request(None, 1),
             LogPageSelection {
                 positive_refs: &positive,
                 filter: &LogFilter::default(),
@@ -1148,7 +1037,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
     cursor.position = format!("{unsigned}-{old_checksum}");
     let result = store.streamed_log_page_with_cursor_budget(
         fixture.path(),
-        &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: Some(cursor), limit: 1 },
+        &graph_request(Some(cursor), 1),
         LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: false },
         git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
         GitEnvironmentPolicy::ScrubInherited,
@@ -1208,7 +1097,7 @@ fn streamed_page(
     store
         .streamed_log_page_with_cursor_budget(
             fixture.path(),
-            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit },
+            &graph_request(cursor, limit),
             LogPageSelection { positive_refs: positive, filter, graph },
             git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
             GitEnvironmentPolicy::ScrubInherited,
@@ -1333,26 +1222,13 @@ fn solo_filter_is_retained_across_pages_and_other_filter_cursors_are_rejected() 
     assert!(first.has_more);
     let cursor = first.next_cursor.unwrap();
     assert!(matches!(
-        pages.page(
-            fixture.path(),
-            &GraphPageRequest {
-                pinned_sha: None,
-                cursor: Some(cursor.clone()),
-                seed_filter: None,
-                limit: 3
-            },
-        ),
+        pages.page(fixture.path(), &graph_request(Some(cursor.clone()), 3),),
         Err(Error::GraphCursorRejected { .. })
     ));
     let rest = pages
         .page(
             fixture.path(),
-            &GraphPageRequest {
-                pinned_sha: None,
-                cursor: Some(cursor),
-                seed_filter: Some(filter),
-                limit: 3,
-            },
+            &GraphPageRequest { seed_filter: Some(filter), ..graph_request(Some(cursor), 3) },
         )
         .unwrap();
     assert_eq!(rest.nodes.len() + first.nodes.len(), chain.len());
@@ -1405,7 +1281,7 @@ fn case_page(
 ) -> Result<GraphPage, Error> {
     store.streamed_log_page_with_cursor_budget(
         fixture.path(),
-        &GraphPageRequest { pinned_sha: None, seed_filter: case.seed_filter(), cursor, limit },
+        &GraphPageRequest { seed_filter: case.seed_filter(), ..graph_request(cursor, limit) },
         LogPageSelection { positive_refs: &case.positive, filter: &case.filter, graph },
         git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
         GitEnvironmentPolicy::ScrubInherited,

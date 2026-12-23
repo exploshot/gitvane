@@ -28,13 +28,13 @@ use crate::model::{
     IssueView, IssuesAction, IssuesBody, ParentLink, times::absolute_label,
 };
 use crate::molecules::{
-    IssueMenu, IssueRowStyle, StatusOptions, action_row, centred_empty_state, choice_segments,
-    empty_state, filter_tabs, hovercard_host, issue_headings, issue_hovercard, issue_row,
-    keyed_hover, panel_frame, state_pill,
+    DetailHeader, IssueMenu, IssueRowStyle, StatusOptions, action_row, centred_empty_state,
+    choice_segments, detail_header, empty_state, filter_tabs, hovercard_host, issue_headings,
+    issue_hovercard, issue_row, keyed_hover, panel_frame, state_pill,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme::{self, ThemeStyle};
-use gpui_base::{h_flex, v_flex};
+use gpui_base::v_flex;
 
 pub type IssuesHandler = ActionHandler<IssuesAction>;
 pub type IssueContext = IssueMenu;
@@ -254,10 +254,10 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
         .children((back_to.is_some() || parent.is_some()).then(|| {
             layout::inline(layout::COMPACT)
                 .items_center()
-                .children(back_to.map(|key| {
+                .children(back_to.map(|label| {
                     text_action(
                         ISSUE_DETAIL_BACK_ID,
-                        copy::issue_back_to(&key),
+                        label,
                         press(action_click(on_action, IssuesAction::GoBack)),
                     )
                 }))
@@ -269,51 +269,47 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
                     )
                 }))
         }))
-        .child(
-            h_flex()
-                .items_start()
-                .justify_between()
-                .gap_2()
-                .child(
-                    layout::wrap(layout::NORMAL)
-                        .items_center()
-                        .min_w_0()
-                        .flex_1()
-                        .child(
-                            div()
-                                .type_secondary()
-                                .text_color(rgb(palette.accent))
-                                .child(SharedString::from(view.id.clone())),
-                        )
-                        .child(section_title(view.summary.clone()))
-                        .child(state_pill(issue))
-                        .child(button(
-                            ButtonKind::Primary,
-                            ISSUE_DETAIL_START_ID,
-                            copy::ISSUE_START_WORK,
-                            press(action_click(on_action, IssuesAction::StartWork(index))),
-                        ))
-                        .children((!expanded).then(|| {
-                            secondary_button(
-                                ISSUE_DETAIL_OPEN_ID,
-                                copy::ISSUE_OPEN,
-                                action_click(on_action, IssuesAction::OpenIssue(index)),
-                            )
-                        }))
-                        .child(secondary_button(
-                            ISSUE_DETAIL_BROWSER_ID,
-                            copy::REPO_PR_OPEN_BROWSER,
-                            action_click(on_action, IssuesAction::OpenInBrowser(index)),
-                        )),
-                )
-                .child(icon_button(
+        .child(detail_header(DetailHeader {
+            key: Some(
+                div()
+                    .type_secondary()
+                    .text_color(rgb(palette.accent))
+                    .child(SharedString::from(view.id.clone()))
+                    .into_any_element(),
+            ),
+            title: section_title(view.summary.clone()).into_any_element(),
+            state: Some(state_pill(issue).into_any_element()),
+            actions: layout::inline(layout::NORMAL)
+                .child(button(
+                    ButtonKind::Primary,
+                    ISSUE_DETAIL_START_ID,
+                    copy::ISSUE_START_WORK,
+                    press(action_click(on_action, IssuesAction::StartWork(index))),
+                ))
+                .children((!expanded).then(|| {
+                    secondary_button(
+                        ISSUE_DETAIL_OPEN_ID,
+                        copy::ISSUE_OPEN,
+                        action_click(on_action, IssuesAction::OpenIssue(index)),
+                    )
+                }))
+                .child(secondary_button(
+                    ISSUE_DETAIL_BROWSER_ID,
+                    copy::REPO_PR_OPEN_BROWSER,
+                    action_click(on_action, IssuesAction::OpenInBrowser(index)),
+                ))
+                .into_any_element(),
+            close: Some(
+                icon_button(
                     ISSUE_DETAIL_CLOSE_ID,
                     IconName::X,
                     copy::ISSUE_DETAILS_CLOSE,
                     IconButtonKind::Compact,
                     press(action_click(on_action, IssuesAction::CloseDetail)),
-                )),
-        )
+                )
+                .into_any_element(),
+            ),
+        }))
         .child(
             layout::wrap(layout::COMPACT)
                 .items_center()

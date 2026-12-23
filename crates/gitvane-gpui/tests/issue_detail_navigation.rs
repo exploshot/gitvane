@@ -62,6 +62,19 @@ fn loaded() -> IssuesModel {
 }
 
 #[test]
+fn opening_a_linked_issue_from_behind_a_saved_query_resumes_the_saved_query_on_back() {
+    let mut model = loaded();
+    assert!(!model.saved_query_suspended());
+    model.suspend_saved_query();
+    model.navigate_to(1);
+    assert!(model.pop_trail().is_none());
+    assert!(model.saved_query_suspended());
+    assert!(model.resume_saved_query());
+    assert!(!model.saved_query_suspended());
+    assert!(!model.resume_saved_query());
+}
+
+#[test]
 fn going_back_restores_the_previous_issue_and_its_scroll_offset() {
     let mut model = loaded();
     model.select(0);

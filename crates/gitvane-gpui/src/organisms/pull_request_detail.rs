@@ -6,8 +6,8 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
-    action_click, badge, caps_title, edit_action, icon_button, label_badge, muted_text, press_if,
-    surface, text_input,
+    action_click, badge, caps_title, edit_action, icon_button, label_badge, meta_text, muted_text,
+    press_if, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,10 +25,10 @@ use crate::model::{
     ReviewVerdict, ReviewerView, comment_block, control_block, link_references,
 };
 use crate::molecules::{
-    DetailColumns, DraftEditor, DropdownAlign, IssueOpen, SwitcherChoice, assignee_stack,
-    choice_row, control_button, detail_columns, draft_editor, dropdown_host, empty_state,
-    issue_key_links, outbox_conflict_row, pull_request_action_bar, pull_request_summary,
-    section_frame,
+    DetailColumns, DetailHeader, DraftEditor, DropdownAlign, IssueOpen, SwitcherChoice,
+    assignee_stack, choice_row, control_button, detail_columns, detail_header, draft_editor,
+    dropdown_host, empty_state, issue_key_links, outbox_conflict_row, pr_person_row,
+    pr_state_badges, pr_title, pull_request_action_bar, section_frame,
 };
 use crate::organisms::conversation_comment_row;
 use crate::organisms::{
@@ -448,12 +448,26 @@ pub fn pull_request_detail(
         );
     detail_frame(
         detail.placement,
-        div().child(pull_request_summary(row)).child(pull_request_action_bar(
-            row,
-            bar,
-            RepositoryPullRequestsAction::bar,
-            on_action,
-        )),
+        div()
+            .child(detail_header(DetailHeader {
+                key: Some(meta_text(copy::pr_number(row.number)).into_any_element()),
+                title: pr_title(row).into_any_element(),
+                state: Some(
+                    layout::inline(layout::COMPACT)
+                        .flex_wrap()
+                        .children(pr_state_badges(row))
+                        .into_any_element(),
+                ),
+                actions: pull_request_action_bar(
+                    row,
+                    bar,
+                    RepositoryPullRequestsAction::bar,
+                    on_action,
+                )
+                .into_any_element(),
+                close: None,
+            }))
+            .children(pr_person_row(row)),
         detail_columns(DetailColumns { read, side }, true),
     )
     .children(

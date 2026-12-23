@@ -46,13 +46,28 @@ fn inside_inline_math(text: &str, at: usize) -> bool {
     text.get(start..at).is_some_and(|before| before.matches('$').count() % 2 == 1)
 }
 
-fn inside_fenced_block(text: &str, at: usize) -> bool {
-    let is_fence = |line: &str| {
-        let trimmed = line.trim_start();
-        trimmed.starts_with("```") || trimmed.starts_with("~~~")
-    };
-    text.get(..at)
-        .is_some_and(|before| before.lines().filter(|line| is_fence(line)).count() % 2 == 1)
+struct FenceBoundaries(Vec<usize>);
+
+impl FenceBoundaries {
+    fn compute(text: &str) -> Self {
+        let is_fence = |line: &str| {
+            let trimmed = line.trim_start();
+            trimmed.starts_with("```") || trimmed.starts_with("~~~")
+        };
+        let mut boundaries = Vec::new();
+        let mut offset = 0;
+        for line in text.split_inclusive('\n') {
+            if is_fence(line.strip_suffix('\n').unwrap_or(line)) {
+                boundaries.push(offset);
+            }
+            offset += line.len();
+        }
+        Self(boundaries)
+    }
+
+    fn contains(&self, at: usize) -> bool {
+        self.0.partition_point(|&boundary| boundary <= at) % 2 == 1
+    }
 }
 
 fn inside_indented_code_block(text: &str, at: usize) -> bool {
@@ -87,20 +102,21 @@ fn inside_url(text: &str, at: usize) -> bool {
     token.starts_with("http://") || token.starts_with("https://") || token.starts_with("www.")
 }
 
-fn is_protected(text: &str, range: &Range<usize>) -> bool {
+fn is_protected(text: &str, range: &Range<usize>, fences: &FenceBoundaries) -> bool {
     inside_inline_code(text, range.start)
         || inside_inline_math(text, range.start)
-        || inside_fenced_block(text, range.start)
+        || fences.contains(range.start)
         || inside_indented_code_block(text, range.start)
         || inside_existing_link(text, range)
         || inside_url(text, range.start)
 }
 
 pub fn linkify_issue_references(text: &str, binding: ReferenceBinding) -> String {
+    let fences = FenceBoundaries::compute(text);
     let mut result = String::with_capacity(text.len());
     let mut cursor = 0;
     for range in issue_ranges(text, binding) {
-        if range.start < cursor || is_protected(text, &range) {
+        if range.start < cursor || is_protected(text, &range, &fences) {
             continue;
         }
         let Some(before) = text.get(cursor..range.start) else { break };

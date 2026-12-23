@@ -599,6 +599,10 @@ impl RepositoryView {
         let origin = self.issues.selected().cloned();
         let offset = self.issue_detail_scroll.offset();
         self.dismiss_issue_cards();
+        if self.triage.open {
+            self.triage.open = false;
+            self.issues.suspend_saved_query();
+        }
         self.issues.request(key);
         let snapshot = self.issues.filters_snapshot();
         let found = self.issues.reference_index(key, connection);
@@ -634,6 +638,10 @@ impl RepositoryView {
         match self.markdown_link_target(key) {
             Some(crate::model::CardTarget::PullRequest(number)) => {
                 self.dismiss_issue_cards();
+                if self.triage.open {
+                    self.triage.open = false;
+                    self.issues.suspend_saved_query();
+                }
                 self.select_repository_pull_request(number, cx);
                 self.show_subview(RepositorySubview::PullRequests, cx);
             }
@@ -645,7 +653,14 @@ impl RepositoryView {
     }
 
     pub(super) fn go_back_in_detail(&mut self, cx: &mut Context<Self>) {
-        let Some((target, offset)) = self.issues.pop_trail() else { return };
+        let Some((target, offset)) = self.issues.pop_trail() else {
+            if self.issues.resume_saved_query() {
+                self.triage.open = true;
+                self.issues.deselect();
+                cx.notify();
+            }
+            return;
+        };
         self.issues.request(&target.issue_id);
         let snapshot = self.issues.filters_snapshot();
         let found = self.issues.reference_index(&target.issue_id, Some(&target.connection_id));
@@ -1083,7 +1098,14 @@ impl RepositoryView {
                     back_to: self
                         .issues
                         .trail_head()
-                        .map(|target| gpui::SharedString::from(target.issue_id.clone())),
+                        .map(|target| {
+                            gpui::SharedString::from(copy::issue_back_to(&target.issue_id))
+                        })
+                        .or_else(|| {
+                            self.issues
+                                .saved_query_suspended()
+                                .then(|| gpui::SharedString::from(copy::ISSUE_BACK_TO_SAVED_QUERY))
+                        }),
                     parent: crate::model::parent_link(detail_issue),
                     jira,
                 }

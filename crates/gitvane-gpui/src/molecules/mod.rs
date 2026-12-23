@@ -29,6 +29,7 @@ mod dependency_row;
 mod dependency_status_pills;
 mod derivation_editor;
 mod detail_columns;
+mod detail_header;
 mod device_code_panel;
 mod diagram_source_block;
 mod directory_row;
@@ -162,6 +163,7 @@ pub use dependency_row::{
 pub use dependency_status_pills::{dependency_status_pills, severity_badge, update_badge};
 pub use derivation_editor::derivation_editor;
 pub use detail_columns::{DetailColumns, detail_columns};
+pub use detail_header::{DetailHeader, detail_header};
 pub use device_code_panel::{DeviceCodeActions, DeviceCodeIds, device_code_panel};
 pub use diagram_source_block::diagram_source_block;
 pub use directory_row::directory_row;
@@ -248,7 +250,7 @@ pub use pull_request_people::{assignee_stack, label_badges, reviewer_stack};
 pub use pull_request_row::{
     PullRequestRowOptions, StackDisclosure, author_chip, ci_status, pull_request_row,
 };
-pub use pull_request_summary::pull_request_summary;
+pub use pull_request_summary::{pr_person_row, pr_state_badges, pr_title, pull_request_summary};
 pub use radio_row::{disabled_radio_row, radio_row};
 pub use rebase_step_row::{
     DragPreview, DropHandler, RebaseStepHandlers, rebase_preview_row, rebase_step_row,

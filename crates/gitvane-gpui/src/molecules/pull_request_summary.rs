@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
 use gpui_base::v_flex;
 
 use crate::atoms::{avatar, badge, meta_text};
@@ -8,33 +8,44 @@ use crate::copy;
 use crate::model::{PullRequestRowView, initials, state_pill};
 use crate::theme;
 
+pub fn pr_state_badges(row: &PullRequestRowView) -> Vec<AnyElement> {
+    row.detail
+        .state
+        .as_ref()
+        .map(state_pill)
+        .map(|pill| badge(pill.label, pill.tone).into_any_element())
+        .into_iter()
+        .chain(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone).into_any_element()))
+        .chain(
+            row.detail
+                .mergeability
+                .as_ref()
+                .map(|pill| badge(pill.label.clone(), pill.tone).into_any_element()),
+        )
+        .collect()
+}
+
+pub fn pr_title(row: &PullRequestRowView) -> Div {
+    div()
+        .min_w_0()
+        .text_size(px(theme::TYPE_TITLE_PX))
+        .line_height(gpui::relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(SharedString::from(row.title.clone()))
+}
+
 fn header(row: &PullRequestRowView) -> Div {
-    let state = row.detail.state.as_ref().map(state_pill);
     layout::column(layout::NORMAL)
         .child(
             layout::inline(layout::NORMAL)
                 .flex_wrap()
                 .child(meta_text(copy::pr_number(row.number)))
-                .children(state.map(|pill| badge(pill.label, pill.tone)))
-                .children(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone)))
-                .children(
-                    row.detail
-                        .mergeability
-                        .as_ref()
-                        .map(|pill| badge(pill.label.clone(), pill.tone)),
-                ),
+                .children(pr_state_badges(row)),
         )
-        .child(
-            div()
-                .min_w_0()
-                .text_size(px(theme::TYPE_TITLE_PX))
-                .line_height(gpui::relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(SharedString::from(row.title.clone())),
-        )
+        .child(pr_title(row))
 }
 
-fn person_row(row: &PullRequestRowView) -> Option<Div> {
+pub fn pr_person_row(row: &PullRequestRowView) -> Option<Div> {
     let author = row.author.as_deref()?;
     let meta = [
         row.detail.created.as_deref().map(copy::repo_pr_created),
@@ -73,5 +84,5 @@ fn person_row(row: &PullRequestRowView) -> Option<Div> {
 }
 
 pub fn pull_request_summary(row: &PullRequestRowView) -> Div {
-    layout::column(layout::LOOSE).child(header(row)).children(person_row(row))
+    layout::column(layout::LOOSE).child(header(row)).children(pr_person_row(row))
 }

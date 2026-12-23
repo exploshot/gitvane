@@ -360,6 +360,7 @@ pub const MEDIA_FULLSCREEN: &str = "Fullscreen";
 pub const MEDIA_CLOSE: &str = "Close · Esc";
 
 pub const ISSUE_NO_REPORTER: &str = "–";
+pub const ISSUE_BACK_TO_SAVED_QUERY: &str = "Back to saved query";
 
 pub fn issue_back_to(key: &str) -> String {
     format!("Back to {key}")

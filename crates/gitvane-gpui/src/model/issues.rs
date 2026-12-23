@@ -524,6 +524,7 @@ pub struct IssuesModel {
     listing: Option<IssueListing>,
     toggles: IssueDetailToggles,
     trail: Vec<(IssueTarget, Point<Pixels>)>,
+    saved_query_suspended: bool,
     pending_scroll_restore: Option<Point<Pixels>>,
     linkify_cache: RefCell<BTreeMap<String, (String, Vec<String>, Option<String>, SharedString)>>,
 }
@@ -1522,6 +1523,18 @@ impl IssuesModel {
 
     pub fn trail_head(&self) -> Option<&IssueTarget> {
         self.trail.last().map(|(target, _)| target)
+    }
+
+    pub fn suspend_saved_query(&mut self) {
+        self.saved_query_suspended = true;
+    }
+
+    pub fn resume_saved_query(&mut self) -> bool {
+        std::mem::take(&mut self.saved_query_suspended)
+    }
+
+    pub fn saved_query_suspended(&self) -> bool {
+        self.saved_query_suspended
     }
 
     pub fn queue_scroll_restore(&mut self, offset: Point<Pixels>) {

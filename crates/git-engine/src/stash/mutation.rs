@@ -121,7 +121,6 @@ fn unsaved_in_untracked_folders(
         .include_untracked(true)
         .recurse_untracked_dirs(true)
         .include_ignored(true)
-        .disable_pathspec_match(true)
         .update_index(false);
     let mut removed = BTreeSet::new();
     for entry in repository.statuses(Some(&mut top_level)).map_err(failed)?.iter() {
@@ -131,7 +130,6 @@ fn unsaved_in_untracked_folders(
         };
         let relative = Path::new(OsStr::from_bytes(folder));
         if include_untracked || index.get_path(relative, MERGED_INDEX_STAGE).is_some() {
-            contents.pathspec(folder).map_err(failed)?;
             removed.insert(path.to_vec());
         }
     }
@@ -146,7 +144,9 @@ fn unsaved_in_untracked_folders(
             let saved = include_untracked
                 && entry.status() != Status::IGNORED
                 && !path.ends_with(FOLDER_END);
-            !saved && entry.status().intersects(UNTRACKED) && !removed.contains(path)
+            !saved
+                && entry.status().intersects(UNTRACKED)
+                && removed.iter().any(|folder| path.starts_with(folder) && path != folder)
         })
         .map(|entry| encode(entry.path_bytes()))
         .collect())

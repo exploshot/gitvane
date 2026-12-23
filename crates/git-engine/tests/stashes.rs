@@ -420,8 +420,9 @@ fn apply_stash_keeps_an_ignored_file_at_a_stashed_path() {
 
 #[test]
 fn save_stash_refuses_to_delete_files_in_a_folder_that_it_does_not_save() {
-    const KEPT: &str = "new/inner/notes.txt";
-    const IGNORED: &str = "new/inner/trace.log";
+    const KEPT: &str = "[slug]/inner/notes.txt";
+    const IGNORED: &str = "[slug]/inner/cache/";
+    const IGNORED_FILE: &str = "[slug]/inner/cache/trace.log";
     const REPLACED: &str = "README.md/notes.txt";
     let fixture = Fixture::new();
     let root = fixture.directory.path();
@@ -436,14 +437,14 @@ fn save_stash_refuses_to_delete_files_in_a_folder_that_it_does_not_save() {
         } => paths,
         error => panic!("{error:?}"),
     };
-    write_file(root, ".gitignore", "*.log\n");
+    write_file(root, ".gitignore", "cache/\n");
     write_file(root, KEPT, UNTRACKED_BODY);
-    write_file(root, IGNORED, UNTRACKED_BODY);
+    write_file(root, IGNORED_FILE, UNTRACKED_BODY);
 
     assert_eq!(refused_paths(true), [IGNORED]);
-    assert!(root.join(IGNORED).exists());
+    assert!(root.join(IGNORED_FILE).exists());
 
-    std::fs::remove_file(root.join(IGNORED)).unwrap();
+    std::fs::remove_dir_all(root.join(IGNORED)).unwrap();
     save(true).unwrap();
     assert!(!root.join(KEPT).exists());
 

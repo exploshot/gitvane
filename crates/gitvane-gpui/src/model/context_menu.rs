@@ -103,6 +103,13 @@ struct Tip<'a> {
     inspection: &'a Inspection<ContextTargetState>,
 }
 
+fn move_target_is_local(target: &ContextTarget) -> bool {
+    matches!(
+        tip(target).map(|tip| tip.inspection),
+        Some(Inspection::Ready(state)) if state.on_remote == Some(false)
+    )
+}
+
 fn tip(target: &ContextTarget) -> Option<Tip<'_>> {
     match target {
         ContextTarget::Commit { sha, parent_labels, summary, body, inspection, .. } => {
@@ -454,6 +461,7 @@ impl ContextCommand {
             Self::Revert => Some(copy::CONFIRM_WARNING_REVERT),
             Self::DropStash => Some(copy::CONFIRM_WARNING_DROP_STASH),
             Self::RestoreFile => Some(copy::CONFIRM_WARNING_RESTORE_FILE),
+            Self::MoveUp | Self::MoveDown => Some(copy::CONFIRM_WARNING_MOVE_COMMIT),
             _ => None,
         }
     }
@@ -1611,13 +1619,29 @@ impl ContextMenu {
         })
     }
 
+    pub fn confirmation_may_prefer_revert(&self) -> bool {
+        self.open
+            .as_ref()
+            .and_then(|open| open.confirm)
+            .is_some_and(|confirm| confirm.command == C::DropCommit)
+    }
+
     pub fn preview_request(
         &mut self,
         head: Option<&BranchRef>,
-    ) -> Option<(u64, DestructiveOperation)> {
+    ) -> Option<(u64, DestructiveOperation, bool)> {
         let open = self.open.as_mut()?;
-        let confirm = open.confirm?;
-        let operation = match confirm.command {
+        let command = open
+            .confirm
+            .map(|confirm| confirm.command)
+            .or_else(|| open.prompt.as_ref().map(|prompt| prompt.command))?;
+        let operation = match command {
+            C::EditMessage => DestructiveOperation::HistoryEdit {
+                edit: HistoryEdit::Reword {
+                    commit_oid: tip(&open.target)?.sha.to_owned(),
+                    message: String::new(),
+                },
+            },
             C::ResetHard => DestructiveOperation::ResetHard {
                 branch_name: head?.name.clone(),
                 target_oid: tip_oid(&open.target)?.to_owned(),
@@ -1627,12 +1651,16 @@ impl ContextMenu {
             }
             C::Revert => DestructiveOperation::RevertCommit {
                 commit_oid: tip(&open.target)?.sha.to_owned(),
-                mainline_parent_index: confirm.mainline,
+                mainline_parent_index: open.confirm?.mainline,
             },
             _ => return None,
         };
-        open.preview = Some(Preview { head: head_tip(head), read: ConsequenceRead::Pending });
-        Some((self.generation, operation))
+        let checks_remote = matches!(command, C::EditMessage | C::DropCommit);
+        open.preview = Some(Preview {
+            head: head_tip(head),
+            read: ConsequenceRead::Pending { checks_remote },
+        });
+        Some((self.generation, operation, checks_remote))
     }
 
     pub fn set_consequence(&mut self, generation: u64, read: ConsequenceRead) {
@@ -1646,9 +1674,8 @@ impl ContextMenu {
     pub fn consequence_view(&self) -> ConsequenceView {
         let preview = self.open.as_ref().and_then(|open| open.preview.as_ref());
         match preview.map(|preview| &preview.read) {
-            Some(read @ ConsequenceRead::Ready(_)) => ConsequenceView::of(read),
-            Some(ConsequenceRead::Failed) => ConsequenceView::unknown(),
-            Some(ConsequenceRead::Pending) | None => ConsequenceView::none(),
+            Some(read) => ConsequenceView::of(read),
+            None => ConsequenceView::none(),
         }
     }
 
@@ -1725,7 +1752,9 @@ impl ContextMenu {
             open.highlight = MenuHighlight::default();
             return Ok(None);
         }
-        if command.destructive() {
+        if command.destructive()
+            || (matches!(command, C::MoveUp | C::MoveDown) && !move_target_is_local(&open.target))
+        {
             open.confirm = Some(Confirmation { command, mainline: FIRST_MAINLINE_PARENT });
             return Ok(None);
         }
@@ -1765,20 +1794,25 @@ impl ContextMenu {
         Ok(())
     }
 
+    pub fn preview_current(&self, head: Option<&BranchRef>) -> bool {
+        let preview = self.open.as_ref().and_then(|open| open.preview.as_ref());
+        preview.is_none_or(|preview| preview.head == head_tip(head))
+    }
+
     pub fn confirm(
         &mut self,
         head: Option<&BranchRef>,
     ) -> Result<Option<ContextEffect>, OperationRefusal> {
+        if !self.preview_current(head) || !self.consequence_view().confirmable {
+            self.close();
+            return Err(OperationRefusal::TargetChanged);
+        }
         let Some(open) = self.open.as_mut() else {
             return Ok(None);
         };
         let Some(confirm) = open.confirm else {
             return Ok(None);
         };
-        if open.preview.as_ref().is_some_and(|preview| preview.head != head_tip(head)) {
-            self.close();
-            return Err(OperationRefusal::TargetChanged);
-        }
         let outcome = effect_on_mainline(&open.target, confirm.command, head, confirm.mainline)?;
         self.close();
         Ok(Some(outcome))

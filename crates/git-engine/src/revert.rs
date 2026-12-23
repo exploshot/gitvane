@@ -227,6 +227,7 @@ pub fn revert_commit_consequence(
         Vec::new()
     };
     Ok(OperationConsequence {
+        remote_rewrite: None,
         operation: DestructiveOperation::RevertCommit {
             commit_oid: target.id().to_string(),
             mainline_parent_index,

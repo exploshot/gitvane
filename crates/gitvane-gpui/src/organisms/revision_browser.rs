@@ -19,7 +19,7 @@ use crate::element_ids::{
 use crate::model::{
     BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel, syntax_language,
 };
-use crate::molecules::image_sheet;
+use crate::organisms::image_sheet;
 use crate::organisms::{
     ModalSections, ModalShell, SourceEditor, modal_bar, modal_empty, modal_footer, modal_shell,
     source_editor,

@@ -76,6 +76,7 @@ pub fn preview_drop_commit(
         blockers.push(ConsequenceBlocker::DirtyWorktree);
     }
     Ok(OperationConsequence {
+        remote_rewrite: None,
         operation: DestructiveOperation::DropCommit { commit_oid: target.to_string() },
         discarded_commits: vec![commit_node(&repository, target)?],
         deleted_refs: Vec::new(),
@@ -129,7 +130,7 @@ fn merge_commits_in_range(
     Ok((merges, true))
 }
 
-fn edit_commit_oid(edit: &HistoryEdit) -> &str {
+pub(crate) fn edit_commit_oid(edit: &HistoryEdit) -> &str {
     match edit {
         HistoryEdit::Reword { commit_oid, .. }
         | HistoryEdit::Drop { commit_oid }
@@ -163,7 +164,11 @@ fn require_rewritable(repository: &Repository, head: Oid, target: Oid) -> Result
     Err(refused(target, UNREACHABLE_DETAIL))
 }
 
-fn rewrite_base(repository: &Repository, edit: &HistoryEdit, target: Oid) -> Result<Oid, Error> {
+pub(crate) fn rewrite_base(
+    repository: &Repository,
+    edit: &HistoryEdit,
+    target: Oid,
+) -> Result<Oid, Error> {
     let commit = find_commit(repository, target, HISTORY_EDIT)?;
     match edit {
         HistoryEdit::Move { direction: CommitMoveDirection::Older, .. } => {

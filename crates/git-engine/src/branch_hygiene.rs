@@ -945,19 +945,20 @@ fn since_branch_creation_count(
     if creation == branch_tip {
         return Ok(None);
     }
-    let descended = match repository.graph_descendant_of(branch_tip, creation) {
-        Ok(descended) => descended,
+    match repository.find_commit(creation) {
+        Ok(_) => {}
         Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
         Err(error) => return Err(git_err(OPERATION, error)),
-    };
+    }
+    let descended = repository
+        .graph_descendant_of(branch_tip, creation)
+        .map_err(|error| git_err(OPERATION, error))?;
     if !descended {
         return Ok(None);
     }
-    let (count, _) = match repository.graph_ahead_behind(branch_tip, creation) {
-        Ok(counts) => counts,
-        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
-        Err(error) => return Err(git_err(OPERATION, error)),
-    };
+    let (count, _) = repository
+        .graph_ahead_behind(branch_tip, creation)
+        .map_err(|error| git_err(OPERATION, error))?;
     Ok(Some(count))
 }
 

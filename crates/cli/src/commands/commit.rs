@@ -1,3 +1,4 @@
+use super::git::warn_rewrite;
 use crate::commands::insights;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_read, result_mismatch};
@@ -6,7 +7,7 @@ use crate::views;
 use clap::Args;
 use git_engine::current_author_signature;
 use shared_errors::Error;
-use shared_types::{CommitRequest, MessageAvailability, MessageWarning};
+use shared_types::{CommitRequest, DestructiveOperation, MessageAvailability, MessageWarning};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 
@@ -38,6 +39,8 @@ pub struct CommitArgs {
     pub lint: bool,
     #[arg(long, help = AMEND_HELP)]
     pub amend: bool,
+    #[arg(long, help = views::REWRITE_CONFIRM_HELP)]
+    pub yes: bool,
     #[arg(long, help = NO_VERIFY_HELP)]
     pub no_verify: bool,
     #[arg(long = "date", alias = "author-date", value_name = "DATE", help = AUTHOR_DATE_HELP, value_parser = parse_text)]
@@ -82,6 +85,15 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
         no_verify: args.no_verify,
     };
     let amend = args.amend;
+    if amend {
+        let head_oid = crate::commands::revision::resolve_revision(target, COMMAND, "HEAD").await?;
+        warn_rewrite(
+            target,
+            DestructiveOperation::RewriteRange { upstream_oid: None, head_oid },
+            args.yes,
+        )
+        .await?;
+    }
     let operation = if amend {
         MutationOperation::AmendCommit { request }
     } else {

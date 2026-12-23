@@ -23,9 +23,9 @@ use crate::jobs::{JobOutcome, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
-    Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, ReviewTarget,
-    TipCommit, apply_patch_plan, items as context_items, mutation_unavailable_reason, names_folder,
-    names_remote, push_warning_lines, saved_view_id, short_oid,
+    Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, OperationRefusal,
+    ReviewTarget, TipCommit, apply_patch_plan, items as context_items, mutation_unavailable_reason,
+    names_folder, names_remote, push_warning_lines, saved_view_id, short_oid,
 };
 use crate::organisms::{
     ContextHandler, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -620,6 +620,12 @@ impl RepositoryView {
                     Err(refusal) => self.refuse_operation(refusal, cx),
                 }
             }
+            ContextAction::Submit
+                if !self.context.preview_current(self.context_head().as_ref()) =>
+            {
+                self.context.close();
+                self.refuse_operation(OperationRefusal::TargetChanged, cx);
+            }
             ContextAction::Submit => match self.context.submit_prompt() {
                 Ok(Some(effect)) => self.apply_context_effect(effect, cx),
                 Ok(None) => self.context.focus_pending = self.context.awaiting_input(),
@@ -631,12 +637,16 @@ impl RepositoryView {
 
     fn preview_confirmation(&mut self, cx: &mut Context<Self>) {
         let head = self.context_head();
-        let Some((generation, operation)) = self.context.preview_request(head.as_ref()) else {
+        let Some((generation, operation, checks_remote)) =
+            self.context.preview_request(head.as_ref())
+        else {
             return;
         };
+        let label =
+            if checks_remote { copy::JOB_CHECKING_REMOTE } else { copy::JOB_PREVIEWING_REMOVAL };
         let reading = self.runtime.preview_destructive(self.path.clone(), operation);
-        self.spawn_tracked(copy::JOB_PREVIEWING_REMOVAL, reading, cx, move |view, outcome, cx| {
-            let read = view.read_destructive_consequence(outcome, cx);
+        self.spawn_tracked(label, reading, cx, move |view, outcome, cx| {
+            let read = view.read_destructive_consequence(outcome, checks_remote, cx);
             view.context.set_consequence(generation, read);
             cx.notify();
         });
@@ -835,8 +845,15 @@ impl RepositoryView {
         let handler: ContextHandler = Self::bind(&cx.entity(), Self::context_action);
         if let Some(confirmation) = self.context.confirmation() {
             let consequence = self.context.consequence_view();
+            let may_prefer_revert = self.context.confirmation_may_prefer_revert();
             let focus = &self.context.focus;
-            return Some(confirmation_modal(&confirmation, &consequence, focus, &handler));
+            return Some(confirmation_modal(
+                &confirmation,
+                &consequence,
+                may_prefer_revert,
+                focus,
+                &handler,
+            ));
         }
         let label = self.context.prompt_label();
         let field = self.context.prompt().and_then(|_| {
@@ -871,7 +888,9 @@ impl RepositoryView {
             )
         });
         match field {
-            Some(field) if multiline => Some(reword_modal(label?, field, &handler)),
+            Some(field) if multiline => {
+                Some(reword_modal(label?, field, &self.context.consequence_view(), &handler))
+            }
             field => Some(context_menu(&self.context, &items, window, field, &handler)),
         }
     }

@@ -87,3 +87,5 @@ fn recovery_row(entry: &RebaseRecoveryEntry) -> [String; 4] {
 fn bool_label(value: bool) -> &'static str {
     if value { YES } else { NO }
 }
+
+pub const REWRITE_CONFIRM_HELP: &str = "Confirm rewriting commits already on a remote";

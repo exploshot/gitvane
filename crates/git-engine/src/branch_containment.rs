@@ -9,7 +9,7 @@ use crate::repository::{git_err, open_repository};
 use crate::revision::resolve_revision;
 
 const OPERATION: &str = "branch_containment";
-const WORD_BITS: usize = u64::BITS as usize;
+pub(crate) const WORD_BITS: usize = u64::BITS as usize;
 const CHECKPOINT_INTERVAL: usize = 4096;
 
 pub fn list_branch_remote_containment(
@@ -21,7 +21,11 @@ pub fn list_branch_remote_containment(
     let locals: Vec<&BranchRef> =
         refs.iter().filter(|branch| matches!(branch.kind, RefKind::LocalBranch)).collect();
     let repo = open_repository(repo_path)?;
-    let head_masks = head_reach_masks(&repo, &remotes, &locals)?;
+    let heads = locals
+        .iter()
+        .map(|branch| parse_oid(&repo, &branch.target_sha))
+        .collect::<Result<std::collections::HashSet<_>, _>>()?;
+    let head_masks = reach_masks(&repo, &remotes, &heads, &|| Ok(()))?;
     locals
         .into_iter()
         .map(|branch| {
@@ -58,70 +62,35 @@ pub fn list_branches_containing(
         .into_iter()
         .filter(|branch| !matches!(branch.kind, RefKind::Tag))
         .collect();
-    let mask = target_reach_mask(&repo, &branches, target, checkpoint)?;
+    let references = branches.iter().collect::<Vec<_>>();
+    let masks =
+        reach_masks(&repo, &references, &std::collections::HashSet::from([target]), checkpoint)?;
     Ok(branches
         .into_iter()
         .enumerate()
-        .filter(|(index, _)| mask[index / WORD_BITS] >> (index % WORD_BITS) & 1 == 1)
+        .filter(|(index, _)| {
+            masks
+                .get(&target)
+                .is_some_and(|mask| mask[index / WORD_BITS] >> (index % WORD_BITS) & 1 == 1)
+        })
         .map(|(_, branch)| branch)
         .collect())
-}
-
-fn target_reach_mask(
-    repo: &Repository,
-    branches: &[BranchRef],
-    target: Oid,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<Vec<u64>, Error> {
-    let words = branches.len().div_ceil(WORD_BITS);
-    let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
-    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|error| git_err(OPERATION, error))?;
-    let mut pending: HashMap<Oid, Vec<u64>> = HashMap::new();
-    for (index, branch) in branches.iter().enumerate() {
-        let tip = parse_oid(repo, &branch.target_sha)?;
-        walk.push(tip).map_err(|error| git_err(OPERATION, error))?;
-        pending.entry(tip).or_insert_with(|| vec![0; words])[index / WORD_BITS] |=
-            1 << (index % WORD_BITS);
-    }
-    for (visited, oid) in walk.enumerate() {
-        if visited % CHECKPOINT_INTERVAL == 0 {
-            checkpoint()?;
-        }
-        let oid = oid.map_err(|error| git_err(OPERATION, error))?;
-        let Some(mask) = pending.remove(&oid) else {
-            continue;
-        };
-        if oid == target {
-            return Ok(mask);
-        }
-        let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
-        for parent in commit.parent_ids() {
-            let inherited = pending.entry(parent).or_insert_with(|| vec![0; words]);
-            for (word, bits) in inherited.iter_mut().zip(&mask) {
-                *word |= bits;
-            }
-        }
-    }
-    Ok(vec![0; words])
 }
 
 fn parse_oid(repo: &Repository, sha: &str) -> Result<Oid, Error> {
     crate::validation::parse_repository_oid(repo, sha).map_err(|error| git_err(OPERATION, error))
 }
 
-fn head_reach_masks(
+pub(crate) fn reach_masks(
     repo: &Repository,
     remotes: &[&BranchRef],
-    locals: &[&BranchRef],
+    heads: &std::collections::HashSet<Oid>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<HashMap<Oid, Vec<u64>>, Error> {
     let mut head_masks = HashMap::new();
-    if remotes.is_empty() || locals.is_empty() {
+    if remotes.is_empty() || heads.is_empty() {
         return Ok(head_masks);
     }
-    let heads = locals
-        .iter()
-        .map(|branch| parse_oid(repo, &branch.target_sha))
-        .collect::<Result<std::collections::HashSet<_>, _>>()?;
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
     walk.set_sorting(Sort::TOPOLOGICAL).map_err(|error| git_err(OPERATION, error))?;
     let words = remotes.len().div_ceil(WORD_BITS);
@@ -132,7 +101,10 @@ fn head_reach_masks(
         pending.entry(tip).or_insert_with(|| vec![0; words])[index / WORD_BITS] |=
             1 << (index % WORD_BITS);
     }
-    for oid in walk {
+    for (visited, oid) in walk.enumerate() {
+        if visited % CHECKPOINT_INTERVAL == 0 {
+            checkpoint()?;
+        }
         let oid = oid.map_err(|error| git_err(OPERATION, error))?;
         let Some(mask) = pending.remove(&oid) else {
             continue;
@@ -146,7 +118,42 @@ fn head_reach_masks(
         }
         if heads.contains(&oid) {
             head_masks.insert(oid, mask);
+            if head_masks.len() == heads.len() {
+                break;
+            }
         }
     }
     Ok(head_masks)
+}
+
+pub(crate) fn unpublished_commits(
+    repo_path: &str,
+    branches: &[BranchRef],
+    head_sha: &str,
+) -> Result<std::collections::HashSet<Oid>, Error> {
+    let repository = open_repository(repo_path)?;
+    let hidden = branches
+        .iter()
+        .filter(|branch| matches!(branch.kind, RefKind::RemoteBranch))
+        .map(|branch| parse_oid(&repository, &branch.target_sha))
+        .collect::<Result<Vec<_>, _>>()?;
+    range_walk(&repository, parse_oid(&repository, head_sha)?, &[], &hidden, OPERATION)?
+        .map(|oid| oid.map_err(|error| git_err(OPERATION, error)))
+        .collect()
+}
+
+pub(crate) fn range_walk<'a>(
+    repository: &'a Repository,
+    head: Oid,
+    base: &[Oid],
+    hidden: &[Oid],
+    operation: &'static str,
+) -> Result<git2::Revwalk<'a>, Error> {
+    let mut walk = repository.revwalk().map_err(|error| git_err(operation, error))?;
+    walk.push(head).map_err(|error| git_err(operation, error))?;
+    for tip in base.iter().chain(hidden) {
+        repository.find_commit(*tip).map_err(|error| git_err(operation, error))?;
+        walk.hide(*tip).map_err(|error| git_err(operation, error))?;
+    }
+    Ok(walk)
 }

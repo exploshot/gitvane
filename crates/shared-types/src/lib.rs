@@ -1190,6 +1190,8 @@ pub struct ContextTargetState {
     pub branch_merged: Option<bool>,
     pub branch_merge_target: Option<String>,
     pub branch_checked_out: Option<bool>,
+    #[serde(default)]
+    pub on_remote: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -1968,6 +1970,14 @@ pub struct WorktreeRemoveWithBranchRequest {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum DestructiveOperation {
+    HistoryEdit {
+        edit: HistoryEdit,
+    },
+    RewriteRange {
+        #[serde(default)]
+        upstream_oid: Option<String>,
+        head_oid: String,
+    },
     ResetHard {
         #[serde(rename = "branchName")]
         branch_name: String,
@@ -2033,6 +2043,66 @@ pub struct OperationConsequence {
     pub removed_worktree_paths: Vec<String>,
     pub truncated: bool,
     pub blockers: Vec<ConsequenceBlocker>,
+    #[serde(default)]
+    pub remote_rewrite: Option<RemoteRewrite>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteRewrite {
+    pub published_commits: usize,
+    #[serde(default)]
+    pub capped: bool,
+    #[serde(default)]
+    pub incomplete: bool,
+    pub branches: std::collections::BTreeMap<String, usize>,
+    #[serde(default)]
+    pub last_fetched_at: Option<String>,
+    #[serde(default)]
+    pub touches_default_branch: Option<bool>,
+    pub own_branch: bool,
+}
+
+const INCOMPLETE_CHECK_TEXT: &str =
+    "Could not check all remote branches. These commits might already be on a remote.";
+
+pub const MAX_CONSEQUENCE_ENTRIES: usize = 5_000;
+
+impl RemoteRewrite {
+    pub fn warning_text(&self) -> String {
+        if self.published_commits == 0 {
+            return match (self.capped, self.incomplete) {
+                (true, _) => format!(
+                    "Only the newest {MAX_CONSEQUENCE_ENTRIES} commits were checked; none were found on a remote. Older commits might already be published."
+                ),
+                (false, true) => INCOMPLETE_CHECK_TEXT.to_owned(),
+                (false, false) => String::new(),
+            };
+        }
+        let consequence = match (self.touches_default_branch, self.own_branch) {
+            (Some(true), _) => "Default branch: revert is safer. Others may have them.",
+            (_, true) => "These are your commits.",
+            _ => "Others may have these commits.",
+        };
+        let count = if self.capped {
+            format!("at least {}", self.published_commits)
+        } else {
+            self.published_commits.to_string()
+        };
+        let branches = self
+            .branches
+            .iter()
+            .map(|(name, count)| format!("{count} on {name}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let warning = format!(
+            "{count} of these commits are already on a remote ({branches}). {consequence} Rewriting needs a remote overwrite.",
+        );
+        match self.last_fetched_at.as_deref() {
+            Some(at) => format!("{warning} Last recorded local fetch: {at}."),
+            None => format!("{warning} The time of the last fetch is not known."),
+        }
+    }
 }
 
 mod feedback;

@@ -9,8 +9,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, ScrollRegion, SurfaceVariant, action_click, action_press, secondary_button,
-    section_title, surface, text_action,
+    ActionHandler, ButtonKind, ScrollRegion, SurfaceVariant, action_click, action_press, button,
+    muted_text, secondary_button, section_title, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,8 +19,8 @@ use crate::element_ids::{
     KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_UP, context_item_id, context_mainline_id,
 };
 use crate::model::{
-    ConsequenceView, ContextAction, ContextItem, ContextMenu, ContextTarget, HighlightStep,
-    ManagementConfirmation, Picker,
+    ConsequenceView, ContextAction, ContextCommand, ContextItem, ContextMenu, ContextTarget,
+    HighlightStep, ManagementConfirmation, Picker,
 };
 use crate::molecules::{FocusTrap, menu_highlight, menu_row, menu_separator, reason_menu_row};
 use crate::organisms::{consequence_confirmation, modal_frame};
@@ -231,24 +231,39 @@ pub fn context_menu(
     .into_any_element()
 }
 
+fn revert_action(on_action: &ContextHandler) -> gpui::Stateful<Div> {
+    button(
+        ButtonKind::Primary,
+        crate::element_ids::CONTEXT_REVERT_INSTEAD_ID,
+        copy::MENU_REVERT,
+        action_press(on_action, ContextAction::Activate(ContextCommand::Revert)),
+    )
+}
+
 pub fn reword_modal(
     title: &'static str,
     field: AnyElement,
+    consequence: &ConsequenceView,
     on_action: &ContextHandler,
 ) -> AnyElement {
-    deferred(modal_frame(
-        surface(SurfaceVariant::Menu)
-            .gap_2()
-            .child(section_title(title))
-            .child(prompt(field, on_action)),
-    ))
-    .with_priority(1)
-    .into_any_element()
+    let panel = surface(SurfaceVariant::Menu).gap_2().child(section_title(title));
+    let panel = panel
+        .child(super::discard_confirmation::warning_slot(
+            CONTEXT_PROMPT_SELECTOR,
+            consequence.lines.iter().cloned().map(|line| muted_text(line).into_any_element()),
+        ))
+        .child(
+            div()
+                .h(px(theme::BUTTON_H_PX))
+                .children(consequence.prefer_revert.then(|| revert_action(on_action))),
+        );
+    deferred(modal_frame(panel.child(prompt(field, on_action)))).with_priority(1).into_any_element()
 }
 
 pub fn confirmation_modal(
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
+    may_prefer_revert: bool,
     focus: &FocusHandle,
     on_action: &ContextHandler,
 ) -> AnyElement {
@@ -262,8 +277,19 @@ pub fn confirmation_modal(
         Box::new(move |_, _, cx| confirm(ContextAction::Confirm, cx)),
         Box::new(move |_, _, cx| cancel(ContextAction::Cancel, cx)),
     );
+    let frame = if may_prefer_revert {
+        div()
+            .child(
+                div()
+                    .h(px(theme::BUTTON_H_PX))
+                    .children(consequence.prefer_revert.then(|| revert_action(on_action))),
+            )
+            .child(panel)
+    } else {
+        div().child(panel)
+    };
     deferred(
-        modal_frame(panel)
+        modal_frame(frame)
             .trap_focus(focus)
             .key_context(DIALOG_CONTEXT)
             .on_action(move |_: &CancelDialog, _, cx| escape(ContextAction::Dismiss, cx)),

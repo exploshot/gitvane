@@ -2878,6 +2878,7 @@ pub fn preview_worktree_removal_with_branch(
     let worktree_path = state.worktree.path;
 
     Ok(OperationConsequence {
+        remote_rewrite: None,
         operation: DestructiveOperation::RemoveWorktreeWithBranch {
             worktree_path: worktree_path.clone(),
             branch_name: request.branch_name.clone(),

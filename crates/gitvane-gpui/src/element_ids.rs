@@ -953,6 +953,7 @@ pub const ACCOUNT_SIGN_IN_CANCEL_ID: &str = "account-sign-in-cancel";
 pub const ACCOUNT_SIGN_IN_OPEN_ID: &str = "account-sign-in-open";
 pub const ACCOUNT_SIGN_IN_COPY_ID: &str = "account-sign-in-copy";
 pub const ACCOUNT_GITVANE_ROW_SELECTOR: &str = "account-gitvane";
+pub const ACCOUNT_GITVANE_MODAL_SELECTOR: &str = "account-gitvane-modal";
 pub const ACCOUNT_GITVANE_CODE_SELECTOR: &str = "account-gitvane-code";
 pub const ACCOUNT_GITVANE_CONNECT_ID: &str = "account-gitvane-connect";
 pub const ACCOUNT_GITVANE_DISCONNECT_ID: &str = "account-gitvane-disconnect";

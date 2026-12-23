@@ -50,7 +50,7 @@ fn node() -> CommitNode {
 
 fn ready_detail(paths: &[&str]) -> (DetailModel, u64) {
     let mut detail = DetailModel::default();
-    let generation = detail.begin(CommitHeader::new(&node(), TIMESTAMP));
+    let generation = detail.begin(CommitHeader::new(&node()));
     let files = paths
         .iter()
         .map(|path| DiffFileSummary {

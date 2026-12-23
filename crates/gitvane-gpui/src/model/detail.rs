@@ -13,7 +13,6 @@ use super::diff::{current_path, path_title};
 use super::file_tree::{DetailRow, TreePath, tree_rows};
 use super::inspection::InspectionModel;
 use super::repository::{LoadGate, unavailable_reason};
-use super::times::relative_long;
 use crate::atoms::AvatarSource;
 use crate::copy;
 use crate::theme;
@@ -30,7 +29,7 @@ pub struct CommitHeader {
     pub author: SharedString,
     pub initials: SharedString,
     pub picture: Option<AvatarSource>,
-    pub committed: SharedString,
+    pub committed_at: i64,
     pub parents: Vec<String>,
 }
 
@@ -78,7 +77,7 @@ pub fn initials(name: &str) -> String {
 }
 
 impl CommitHeader {
-    pub fn new(node: &CommitNode, now_seconds: i64) -> Self {
+    pub fn new(node: &CommitNode) -> Self {
         Self {
             sha: node.sha.clone(),
             summary: SharedString::from(node.summary.clone()),
@@ -86,10 +85,7 @@ impl CommitHeader {
             author: SharedString::from(node.author.name.clone()),
             initials: SharedString::from(initials(&node.author.name)),
             picture: None,
-            committed: SharedString::from(copy::detail_committed(&relative_long(
-                now_seconds,
-                node.author.timestamp,
-            ))),
+            committed_at: node.author.timestamp,
             parents: node.parents.clone(),
         }
     }
@@ -311,10 +307,6 @@ impl DetailModel {
 
     pub fn missing_sha(&self) -> Option<&str> {
         self.missing.as_deref()
-    }
-
-    pub fn mark_clock_failed(&mut self) {
-        self.clear(DetailStatus::Failed);
     }
 
     pub fn mark_copied(&mut self, sha: &str) {

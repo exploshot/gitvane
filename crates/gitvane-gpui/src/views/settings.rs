@@ -184,6 +184,7 @@ pub struct SettingsView {
     saved_tabs: Option<SavedSession>,
     accounts: accounts::AccountsState,
     account_focus: DialogFocus,
+    gitvane_focus: DialogFocus,
     model_focus: DialogFocus,
     engine: engine::EngineState,
     layers: layers::LayersState,
@@ -236,6 +237,7 @@ impl SettingsView {
             saved_tabs: None,
             accounts: accounts::AccountsState::default(),
             account_focus: DialogFocus::new(cx),
+            gitvane_focus: DialogFocus::new(cx),
             model_focus: DialogFocus::new(cx),
             engine: engine::EngineState::default(),
             layers: layers::LayersState::default(),
@@ -1514,7 +1516,6 @@ impl SettingsView {
                 None => muted_row(copy::SPACE_UNAVAILABLE),
             }),
             ManagedPage::ModelProviders => Some(self.model_providers_section(cx)),
-            ManagedPage::EngineRemotes | ManagedPage::Companion => Some(self.revoke_section(cx)),
             _ => None,
         };
         let body = match (page, copy::page_section_title(page, self.model.scope())) {
@@ -1775,6 +1776,9 @@ impl Render for SettingsView {
         );
         let page = self.render_page(&page, window, cx);
         let account_modal = self.account_modal(window, cx);
+        let gitvane_modal = self.gitvane_modal(window, cx);
+        let tracker_removal_modal = self.tracker_removal_modal(cx);
+        let revoke_modal = self.revoke_modal(cx);
         let model_modal = self.model_modal(window, cx);
         let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(back_action(
             SETTINGS_CLOSE_ID,
@@ -1805,6 +1809,9 @@ impl Render for SettingsView {
         )
         .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
         .children(account_modal)
+        .children(gitvane_modal)
+        .children(tracker_removal_modal)
+        .children(revoke_modal)
         .children(model_modal)
         .track_focus(&self.focus)
         .when(self.recording.is_some() || self.editing.is_some(), |view| {

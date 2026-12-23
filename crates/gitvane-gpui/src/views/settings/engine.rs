@@ -1,8 +1,8 @@
-use gpui::{Context, Div, ParentElement, Task};
+use gpui::{AnyElement, Context, Task};
 
 use super::SettingsView;
 use crate::model::{ConsequenceView, ManagedCommand, ManagementConfirmation};
-use crate::organisms::confirmation_card;
+use crate::organisms::{confirmation_card, scrim_modal};
 
 #[derive(Default)]
 pub(super) struct EngineState {
@@ -29,10 +29,10 @@ impl EngineState {
 }
 
 impl SettingsView {
-    pub(super) fn revoke_section(&self, cx: &mut Context<Self>) -> Div {
-        let confirmation = self.engine.revoking.as_ref().map(|(confirmation, _)| {
+    pub(super) fn revoke_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.engine.revoking.as_ref().map(|(confirmation, _)| {
             let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
-            confirmation_card(
+            scrim_modal(confirmation_card(
                 confirmation,
                 &ConsequenceView::none(),
                 Box::new(move |_, _, cx| {
@@ -41,9 +41,8 @@ impl SettingsView {
                 Box::new(move |_, _, cx| {
                     cancel_entity.update(cx, |view, cx| view.cancel_revoke(cx))
                 }),
-            )
-        });
-        gpui::div().children(confirmation)
+            ))
+        })
     }
 
     fn confirm_revoke(&mut self, cx: &mut Context<Self>) {

@@ -1,21 +1,25 @@
+use std::rc::Rc;
+
 use gitvane_core::gitvane_account::INVITE_ONLY;
 use gpui::prelude::*;
-use gpui::{AnyElement, div};
+use gpui::{AnyElement, FocusHandle, KeyDownEvent, div};
 use shared_types::gitvane_account::{
-    GitVaneAccountStatus, GitVaneConnectionState, GitVaneEndpointStatus,
+    GitVaneAccountStatus, GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollment,
 };
 
+use super::modal_overlay::{ModalSections, ModalShell, modal_shell};
 use crate::atoms::{
     ActionHandler, action_click, muted_text, press, press_if, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     ACCOUNT_GITVANE_CANCEL_ID, ACCOUNT_GITVANE_CODE_SELECTOR, ACCOUNT_GITVANE_CONNECT_ID,
-    ACCOUNT_GITVANE_COPY_ID, ACCOUNT_GITVANE_DISCONNECT_ID, ACCOUNT_GITVANE_OPEN_ID,
-    ACCOUNT_GITVANE_ROW_SELECTOR,
+    ACCOUNT_GITVANE_COPY_ID, ACCOUNT_GITVANE_DISCONNECT_ID, ACCOUNT_GITVANE_MODAL_SELECTOR,
+    ACCOUNT_GITVANE_OPEN_ID, ACCOUNT_GITVANE_ROW_SELECTOR,
 };
 use crate::model::AccountAction;
 use crate::molecules::{DeviceCodeActions, DeviceCodeIds, device_code_panel, settings_row_frame};
+use crate::theme;
 use gpui_base::v_flex;
 
 const GITVANE_CODE_IDS: DeviceCodeIds = DeviceCodeIds {
@@ -28,7 +32,6 @@ const GITVANE_CODE_IDS: DeviceCodeIds = DeviceCodeIds {
 pub fn gitvane_account_row(
     status: &GitVaneAccountStatus,
     busy: bool,
-    calling: bool,
     on_action: &ActionHandler<AccountAction>,
 ) -> AnyElement {
     let control = match status.state {
@@ -54,23 +57,59 @@ pub fn gitvane_account_row(
                 .into_any_element(),
         );
     }
-    let row = settings_row_frame(
+    settings_row_frame(
         ACCOUNT_GITVANE_ROW_SELECTOR.to_owned(),
         details,
         control.map(IntoElement::into_any_element),
-    );
-    let panel = status.enrollment.as_ref().map(|enrollment| {
-        device_code_panel(
+    )
+    .into_any_element()
+}
+
+pub struct GitVaneSignInModal<'a> {
+    pub enrollment: &'a GitVaneEnrollment,
+    pub calling: bool,
+    pub focus: &'a FocusHandle,
+}
+
+pub fn gitvane_sign_in_modal(
+    props: &GitVaneSignInModal<'_>,
+    on_action: &ActionHandler<AccountAction>,
+) -> AnyElement {
+    let body = v_flex()
+        .flex_1()
+        .min_h_0()
+        .justify_center()
+        .gap_3()
+        .px_3()
+        .child(muted_text(copy::ACCOUNT_GITVANE_PENDING))
+        .child(device_code_panel(
             &GITVANE_CODE_IDS,
-            Some(enrollment.user_code.as_str()),
-            Some(enrollment.expires_in_seconds),
+            Some(props.enrollment.user_code.as_str()),
+            Some(props.enrollment.expires_in_seconds),
             DeviceCodeActions {
                 open: press(action_click(on_action, AccountAction::OpenGitVaneVerification)),
                 copy: press(action_click(on_action, AccountAction::CopyGitVaneCode)),
-                cancel: press_if(!calling, action_click(on_action, AccountAction::CancelGitVane)),
+                cancel: press_if(
+                    !props.calling,
+                    action_click(on_action, AccountAction::CancelGitVane),
+                ),
             },
-        )
-    });
-    let panel = panel.map(|panel| div().pb_3().child(panel).child(muted_text(INVITE_ONLY)));
-    v_flex().child(row).children(panel).into_any_element()
+        ))
+        .child(muted_text(INVITE_ONLY));
+    let escape = Rc::clone(on_action);
+    modal_shell(
+        &ModalShell {
+            selector: ACCOUNT_GITVANE_MODAL_SELECTOR,
+            width_px: theme::GITVANE_SIGNIN_MODAL_WIDTH_PX,
+            height_px: theme::GITVANE_SIGNIN_MODAL_HEIGHT_PX,
+            focus: props.focus,
+        },
+        ModalSections {
+            header: div().p_3().child(section_title(copy::ACCOUNT_GITVANE_TITLE)),
+            toolbar: div(),
+            body,
+            footer: div(),
+        },
+        move |_: &KeyDownEvent, _, cx| escape(AccountAction::CancelGitVane, cx),
+    )
 }

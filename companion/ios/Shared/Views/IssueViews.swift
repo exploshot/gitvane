@@ -78,7 +78,7 @@ struct IssuesView: View {
                 do { try await Task.sleep(for: Self.typingPause) } catch { return }
             }
             await load(asking: false)
-            guard list?.neverLoaded == true, search.isEmpty, !Task.isCancelled,
+            guard list?.neverLoaded == true, !Task.isCancelled,
                 asked.insert(Asked(closed: closed, mine: mine, change: lastChange)).inserted
             else { return }
             await load(asking: true)

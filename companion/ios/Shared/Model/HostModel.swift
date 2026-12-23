@@ -4,7 +4,6 @@ import Observation
 import SwiftUI
 
 enum Reachability: Equatable {
-    case libraryMissing
     case phoneOffline
     case connecting
     case connected
@@ -46,7 +45,7 @@ final class HostModel {
     private(set) var isAskingOwner = false
     var notice: Notice?
 
-    @ObservationIgnored let connection: (any CompanionConnection)?
+    @ObservationIgnored let connection: any CompanionConnection
     @ObservationIgnored var onAnswer: (_ accepts: Bool) -> Void = { _ in }
     @ObservationIgnored var onAddress: (CompanionDeviceInfo) -> Void = { _ in }
     @ObservationIgnored private let owner: any OwnerCheck
@@ -61,7 +60,7 @@ final class HostModel {
     private static let parallelReads = 4
 
     init(
-        _ computer: Computer, connection: (any CompanionConnection)?, owner: any OwnerCheck,
+        _ computer: Computer, connection: any CompanionConnection, owner: any OwnerCheck,
         sequences: SequenceBook, files: SnapshotFiles
     ) {
         self.computer = computer
@@ -70,7 +69,7 @@ final class HostModel {
         self.sequences = sequences
         self.files = files
         snapshot = files.read(computer)
-        link = connection == nil ? .libraryMissing : .connecting
+        link = .connecting
     }
 
     var reachability: Reachability {
@@ -92,7 +91,7 @@ final class HostModel {
     var needsAnswer: Int { toolCalls.count + snapshot.needsAnswer }
 
     func start() {
-        guard let connection else { return }
+        let connection = connection
         network.pathUpdateHandler = { [weak self] path in
             let connected = path.status == .satisfied
             Task { @MainActor in self?.phoneHasNetwork = connected }
@@ -114,7 +113,7 @@ final class HostModel {
     func stop() {
         hasStopped = true
         network.cancel()
-        connection?.close()
+        connection.close()
     }
 
     private func receive(_ state: ConnectionState) async {
@@ -139,7 +138,7 @@ final class HostModel {
 
     func refresh() async {
         if let refreshing { return await refreshing.value }
-        guard let connection, isConnected else { return }
+        guard isConnected else { return }
         let task = Task {
             await readOverview(connection)
             refreshing = nil
@@ -180,30 +179,30 @@ final class HostModel {
     }
 
     func refreshToolCalls() async {
-        guard let connection, isConnected else { return }
+        guard isConnected else { return }
         await reading { try await readToolCalls(connection) }
     }
 
     func refreshStatuses() async {
-        guard let connection, isConnected else { return }
+        guard isConnected else { return }
         await reading {
-            try await readEach { try await connection.status(repository: $0) } into: {
+            try await readEach { [connection] in try await connection.status(repository: $0) } into: {
                 $0.statuses[$1] = $2
             }
         }
     }
 
     func refreshReviews() async {
-        guard let connection, isConnected else { return }
+        guard isConnected else { return }
         await reading {
-            try await readEach { try await connection.reviews(repository: $0) } into: {
+            try await readEach { [connection] in try await connection.reviews(repository: $0) } into: {
                 $0.reviews[$1] = $2
             }
         }
     }
 
     func refreshRepository(_ id: String) async {
-        guard let connection, isConnected else { return }
+        guard isConnected else { return }
         await reading {
             async let status = connection.status(repository: id)
             async let trees = connection.worktrees(repository: id)
@@ -215,7 +214,7 @@ final class HostModel {
     }
 
     func refreshSummary(_ review: ReviewReference) async {
-        guard let connection, isConnected else { return }
+        guard isConnected else { return }
         await reading {
             summaries[review] = try await connection.reviewSummary(
                 repository: review.repository, number: review.number)
@@ -270,7 +269,7 @@ final class HostModel {
     }
 
     func perform(_ action: CompanionAction, reason: LocalizedStringResource) async -> Bool {
-        guard let connection, !isActing else { return false }
+        guard !isActing else { return false }
         isActing = true
         defer { isActing = false }
         do {

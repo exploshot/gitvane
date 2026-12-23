@@ -31,13 +31,13 @@ final class AppModel {
     @ObservationIgnored let owner: any OwnerCheck
     @ObservationIgnored private let secrets: any SecretStore
     @ObservationIgnored private let files: SnapshotFiles
-    @ObservationIgnored private let open: OpenConnection?
+    @ObservationIgnored private let open: OpenConnection
     @ObservationIgnored private let sequences: SequenceBook
     @ObservationIgnored private var isInBackground = true
 
     init(
         secrets: any SecretStore, files: SnapshotFiles, owner: any OwnerCheck,
-        open: OpenConnection?
+        open: @escaping OpenConnection
     ) {
         self.secrets = secrets
         self.files = files
@@ -77,13 +77,13 @@ final class AppModel {
     func use(_ computer: Computer) {
         if let host, host.computer.id == computer.id, host.reachability != .revoked { return }
         do {
-            attach(computer, try open?(identity().key, computer.address))
+            attach(computer, try open(identity().key, computer.address))
         } catch {
             problem = Refusal.text(of: error)
         }
     }
 
-    private func attach(_ computer: Computer, _ connection: (any CompanionConnection)?) {
+    private func attach(_ computer: Computer, _ connection: any CompanionConnection) {
         host?.stop()
         paths = paths.filter { $0.key == .computers }
         let next = HostModel(
@@ -95,10 +95,8 @@ final class AppModel {
         if computers.first?.id != computer.id { moveToFront(computer.id) }
     }
 
-    var canConnect: Bool { open != nil }
-
     func startPairing() {
-        guard let open, !isUnread else { return }
+        guard !isUnread else { return }
         pairing = PairingModel(open: open, identity: identity) { [weak self] computer, connection in
             self?.adopt(computer, connection)
         }
@@ -176,13 +174,13 @@ final class AppModel {
     func enterBackground() {
         isInBackground = true
         lock.cover()
-        host?.connection?.suspend()
+        host?.connection.suspend()
     }
 
     func enterForeground() {
         guard isInBackground else { return }
         isInBackground = false
-        host?.connection?.resume()
+        host?.connection.resume()
         if isUnread { readComputersAgain() } else { Task { await lock.uncover() } }
     }
 }

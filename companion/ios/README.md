@@ -19,31 +19,26 @@ xcrun simctl launch <udid> de.gitvane.companion.previewhost -screen run -link si
 
 `-screen`: `overview toolcall approval stale run repositories repository reviews review computers computer scan
 confirm compare refused welcome unread lock`. `-link`: `connected connecting silent unreachable busy failed
-revoked missing`. `-world quiet` shows an empty overview.
+revoked`. `-world quiet` shows an empty overview.
 `-decide YES` approves the first flow; `-refusal <code>` makes the computer refuse it.
 
 All texts are in `Shared/Texts/Localizable.xcstrings`. A missing key fails the build.
 
 ## State
 
-The Rust library is not linked yet. `App/GitVaneCompanionApp.swift` passes `open: nil`, so the app says
-that it is not connected and pairing is off.
+The app talks to the computer through the Rust client. Every build needs the library first: run
+`make companion-ios-lib` in the repository root. Without it the build fails and names that command.
+This also holds for the preview host and the tests, because the types of the boundary come from the
+generated Swift file.
 
 ## Rust client boundary
 
-`crates/companion-client` implements the protocol client.
-`crates/companion-client-ffi/src/lib.rs` exports it through UniFFI as
-`CompanionClient`, with pairing, connection state and address streams,
-repository reads, runs, approvals, pending tool calls, reviews, actions and run
-watching. Its constructor accepts a 32-byte phone key and `ComputerAddress`.
-`crates/companion-client-ffi/uniffi.toml` enables Codable conformance.
-
-`Shared/Boundary/CompanionConnection.swift` defines the interface the views use.
-The app still uses the hand-written types in
-`Shared/Boundary/CompanionTypes.swift`. Linking needs the framework and generated
-Swift file in the Xcode project, replacement of those hand-written types, a
-`CompanionConnection` conformance and an `open` closure that creates the client.
-The Rust exports exist; the Swift integration is unfinished.
+`crates/companion-client` implements the protocol client. `crates/companion-client-ffi/src/lib.rs`
+exports it through UniFFI as `CompanionClient`; `crates/companion-client-ffi/uniffi.toml` enables
+Codable conformance. The project compiles the generated `dist/companion-ios/companion_client.swift`
+and links the static library of the matching slice from the xcframework next to it. Neither is
+committed. `Shared/Boundary/CompanionConnection.swift` is the interface the views use; `CompanionClient`
+conforms to it, and the preview host and the tests use `FixtureConnection` instead.
 
 ## What `make companion-ios-lib` delivers
 
@@ -56,12 +51,9 @@ build engine, only `xcodebuild -create-xcframework` runs on the Mac. In `dist/co
 - `companion_client.swift`: the generated bindings, under this name for every crate name.
 - `VERSION`: the commit, with `-dirty` when the tree had changes. `THIRD_PARTY_NOTICES.txt`: the licences.
 
-The FFI crate supplies the `bindgen` feature and `uniffi-bindgen-swift` binary
-used by the build. Swift compatibility still needs to be checked when linking.
-
-The engine compiles the static libraries with the Darwin headers shipped by Zig;
-it does not receive an Apple SDK for this target. Building the framework and
-linking the app still need to be verified on a Mac.
+The FFI crate supplies the `bindgen` feature and `uniffi-bindgen-swift` binary used by the build.
+The engine compiles the static libraries with the Darwin headers shipped by Zig; it does not receive
+an Apple SDK for this target.
 
 ## One waiting tool call
 

@@ -20,7 +20,6 @@ struct ComputersView: View {
         .navigationTitle(Text(.tabComputers))
         .safeAreaInset(edge: .bottom) {
             WideButton(title: .pairAnother, role: .secondary) { app.startPairing() }
-                .disabled(!app.canConnect)
                 .padding(.horizontal, Spacing.page)
                 .padding(.bottom, Spacing.medium)
         }

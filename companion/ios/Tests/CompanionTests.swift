@@ -128,7 +128,11 @@ struct CompanionTests {
         #expect(HostText.arguments("{\u{202e}\u{e0041}\n}").shown == "{\\u202E\\uE0041\n}")
         #expect(HostText.arguments(String(repeating: "x", count: 4_100)).cut == 100)
         #expect(HostText.passage("a\n\u{0}b\tc") == "a\nb\tc")
-        #expect(HostText.revealed("a\u{e000} \u{200d}b") == "a\\u{e000} \u{200d}b")
+        #expect(HostText.revealed("a\u{e000} \u{200d}b") == "a\\u{e000} \\u{200d}b")
+        #expect(HostText.revealed("a\u{fe0f}\u{34f}") == "a\\u{fe0f}\\u{34f}")
+        let emoji = "\u{2764}\u{fe0f} \u{1f469}\u{200d}\u{1f4bb} 1\u{fe0f}\u{20e3}"
+        #expect(HostText.revealed(emoji) == emoji)
+        #expect(HostText.passage(emoji) == emoji)
         #expect(HostText.output("\u{1b}[31mred\u{1b}[0m \u{1b}]8;;https://x\u{7}link") == "red link")
         #expect(HostText.line("**bold** [a](https://b)") == "**bold** [a](https://b)")
         #expect(HostText.line(String(repeating: "x", count: 5_000)).count == HostText.lineLimit + 1)

@@ -2509,14 +2509,13 @@ fn a_torn_pause_site_write_recovers_without_replaying_a_commit_twice() {
 
 // see NGG-500: a crash after CHERRY_PICK_HEAD but before the index write must
 // re-pick rather than commit the parent tree and drop the change.
-// see NGG-500: the armed intent lets a retry finish the interrupted re-pause,
-// so it pauses on the next commit instead of refusing on the moved HEAD.
 #[test]
 fn a_repause_interrupted_near_cherry_pick_head_re_picks_the_conflict() {
     for (name, crash) in [
         ("restack-repause-cherry-pick-head", PickCrash::AfterCherryPickHead),
         ("restack-repause-clean-state", PickCrash::BeforeCherryPickHead),
     ] {
+        println!("case {name}");
         interrupted_repick_recovers_the_conflict(name, crash);
     }
 }
@@ -3230,6 +3229,7 @@ fn restore_finishes_a_partially_written_restore_instead_of_refusing_it() {
 #[test]
 fn refresh_rejects_replaced_checkout_or_admin_directory() {
     for swap_admin in [false, true] {
+        println!("case swap_admin={swap_admin}");
         run_refresh_directory_swap(swap_admin);
     }
 }
@@ -3690,6 +3690,7 @@ fn complete_carried_owner(fixture: &mut CarriedOwner) {
 #[test]
 fn abort_and_skip_refuse_to_discard_the_commit_of_a_carried_pause_owner() {
     for case in ["abort", "skip"] {
+        println!("case {case}");
         let mut fixture = carried_owner_paused(&format!("restack-carried-owner-{case}"));
         let CarriedOwner { scenario, journal, owner, carried, user } = &mut fixture;
 

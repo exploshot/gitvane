@@ -30,7 +30,7 @@ use crate::ordering::{
     OrderedNode, kind_order, order_group, priority_for, ranking_for, score_node,
 };
 use crate::phase::{PhaseTimer, PhaseTotal};
-use crate::tokens::tokenize_hunk;
+use crate::tokens::{test_subject_stem, tokenize_hunk};
 use git_engine::syntax_facts::{SyntaxBudget, SyntaxFacts, syntax_facts, syntax_facts_supported};
 use shared_errors::{Error, Result, ReviewOrderRuleSource};
 use shared_types::account_registry::MAX_ACCOUNTS;
@@ -377,6 +377,7 @@ fn path_kind(path: &str) -> Option<ReviewChangeKind> {
         || lower.contains("/__tests__/")
         || lower.contains(".test.")
         || lower.contains(".spec.")
+        || test_subject_stem(path).is_some()
     {
         return Some(ReviewChangeKind::Test);
     }

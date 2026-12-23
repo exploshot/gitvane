@@ -6,7 +6,7 @@ use shared_types::{
     ReviewRelationEvidence, ReviewRelationKind, ReviewRole,
 };
 
-use crate::tokens::{HunkTokens, path_directory, path_extension, path_stem};
+use crate::tokens::{HunkTokens, path_directory, path_extension, path_stem, test_subject_stem};
 
 const RUST_MODULE_SEPARATOR: &str = "::";
 const RUST_CRATE_ROOT: &str = "crate";
@@ -22,9 +22,6 @@ const RUST_DIRECTORY_MODULE: &str = "mod.rs";
 const RUST_MODULE_FILE_SUFFIX: &str = ".rs";
 const RUST_MODULE_DIRECTORY_SUFFIX: &str = "/mod.rs";
 const SCRIPT_INDEX_SUFFIX: &str = "/index";
-const TEST_FILE_SUFFIX: &str = ".test";
-const SPEC_FILE_SUFFIX: &str = ".spec";
-const STORY_FILE_SUFFIX: &str = ".stories";
 const JAVASCRIPT_RESOLUTION_EXTENSIONS: [&str; 2] = ["js", "jsx"];
 const JSX_RESOLUTION_EXTENSION: &str = ".jsx";
 const TSX_RESOLUTION_EXTENSION: &str = ".tsx";
@@ -570,7 +567,7 @@ fn symbol_relations(
 ) -> Result<()> {
     let fanout = usize::try_from(table.maximum_symbol_fanout)
         .map_err(|_| invalid("review symbol fanout bound is invalid"))?;
-    let mut definitions: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut definitions: BTreeMap<&str, Vec<(usize, Option<&str>)>> = BTreeMap::new();
     let mut references: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (offset, node) in nodes.iter().enumerate().skip(file_nodes) {
         let Some(section_index) = node.section_index else {
@@ -581,11 +578,30 @@ fn symbol_relations(
         else {
             continue;
         };
-        for symbol in &section.tokens.definitions {
-            definitions.entry(symbol.as_str()).or_default().push(offset);
+        for (symbol, owner) in &section.tokens.definitions {
+            definitions.entry(symbol.as_str()).or_default().push((offset, owner.as_deref()));
         }
         for symbol in &section.tokens.references {
             references.entry(symbol.as_str()).or_default().push(offset);
+        }
+    }
+    let file_indices = nodes
+        .iter()
+        .take(file_nodes)
+        .enumerate()
+        .map(|(index, node)| (&node.node_id, index))
+        .collect::<BTreeMap<_, _>>();
+    let mut supported = BTreeSet::new();
+    for (from, to, kind) in builder.entries.keys() {
+        if matches!(kind, ReviewRelationKind::ModuleImport | ReviewRelationKind::TestSubject) {
+            let from = *file_indices
+                .get(from)
+                .ok_or_else(|| invalid("review support source is unavailable"))?;
+            let to = *file_indices
+                .get(to)
+                .ok_or_else(|| invalid("review support target is unavailable"))?;
+            supported.insert((from, to));
+            supported.insert((to, from));
         }
     }
     for (symbol, definers) in &definitions {
@@ -595,12 +611,37 @@ fn symbol_relations(
         if definers.len() > fanout || referrers.len() > fanout {
             continue;
         }
-        for definer in definers {
+        let defining_files =
+            definers.iter().map(|(index, _)| nodes[*index].file_index).collect::<BTreeSet<_>>();
+        let mut named_files = defining_files
+            .iter()
+            .copied()
+            .filter(|index| path_stem(&files[*index].path) == Some(*symbol));
+        let named = named_files.next().filter(|_| named_files.next().is_none());
+        for (definer, owner) in definers {
+            let definer_file = nodes[*definer].file_index;
+            if named.is_some_and(|named| named != definer_file) {
+                continue;
+            }
             for referrer in referrers {
                 if builder.truncated {
                     return Ok(());
                 }
-                if definer == referrer {
+                let referrer_file = nodes[*referrer].file_index;
+                if definer == referrer
+                    || (defining_files.len() > 1
+                        && named.is_none()
+                        && definer_file != referrer_file
+                        && !supported.contains(&(definer_file, referrer_file)))
+                {
+                    continue;
+                }
+                let section_index = nodes[*referrer]
+                    .section_index
+                    .ok_or_else(|| invalid("review symbol referrer section is unavailable"))?;
+                if owner.is_some_and(|owner| {
+                    !files[referrer_file].sections[section_index].tokens.references.contains(owner)
+                }) {
                     continue;
                 }
                 let evidence =
@@ -612,8 +653,6 @@ fn symbol_relations(
                     (*symbol).to_owned(),
                     evidence.clone(),
                 );
-                let definer_file = nodes[*definer].file_index;
-                let referrer_file = nodes[*referrer].file_index;
                 if definer_file != referrer_file {
                     builder.insert(
                         &nodes[definer_file].node_id,
@@ -771,7 +810,7 @@ fn test_relations(
         if !test_kind(file.change_kind) {
             continue;
         }
-        let Some(stem) = test_subject_stem(&file.path) else {
+        let Some(stem) = test_subject_stem(&file.path).or_else(|| path_stem(&file.path)) else {
             continue;
         };
         let test_extension = path_extension(&file.path).map(str::to_ascii_lowercase);
@@ -792,6 +831,7 @@ fn test_relations(
                     .collect::<Vec<_>>();
                 subject_index = match matching_extensions.as_slice() {
                     [index] => Some(*index),
+                    [] if test_extension.as_deref() == Some("cs") => continue,
                     [] if candidates.len() == 1 => candidates.first().copied(),
                     [] | [_, _, ..] => None,
                 };
@@ -811,17 +851,6 @@ fn test_relations(
         );
     }
     directory_lookups
-}
-
-fn test_subject_stem(path: &str) -> Option<&str> {
-    let stem = path_stem(path)?;
-    let lower = stem.to_ascii_lowercase();
-    for suffix in [TEST_FILE_SUFFIX, SPEC_FILE_SUFFIX, STORY_FILE_SUFFIX] {
-        if lower.ends_with(suffix) {
-            return stem.get(..stem.len() - suffix.len());
-        }
-    }
-    Some(stem)
 }
 
 fn directory_prefixes(path: &str) -> Vec<&str> {
@@ -950,9 +979,9 @@ pub(crate) fn build(files: &[&FileFacts], table: &ReviewOrderRuleTable) -> Resul
     let nodes = build_nodes(files);
     let file_nodes = files.len();
     let mut builder = RelationBuilder::new();
-    symbol_relations(files, &nodes, file_nodes, table, &mut builder)?;
     import_relations(files, &nodes, &mut builder)?;
     let test_subject_directory_lookups = test_relations(files, &nodes, &mut builder);
+    symbol_relations(files, &nodes, file_nodes, table, &mut builder)?;
     derivation_relations(files, &nodes, table, &mut builder)?;
     sibling_relations(files, &nodes, &mut builder);
 

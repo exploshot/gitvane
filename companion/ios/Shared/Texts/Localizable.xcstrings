@@ -496,6 +496,17 @@
         }
       }
     },
+    "branchesSearch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search branches and tags"
+          }
+        }
+      }
+    },
     "cameraDenied" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1825,6 +1836,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Unstaged"
+          }
+        }
+      }
+    },
+    "filterAll" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All"
           }
         }
       }
@@ -4782,6 +4804,17 @@
         }
       }
     },
+    "reviewsSearch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search pull requests"
+          }
+        }
+      }
+    },
     "rightAllowed" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5218,6 +5251,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Camera, looks for the pairing code"
+          }
+        }
+      }
+    },
+    "searchEmpty" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing matches."
+          }
+        }
+      }
+    },
+    "searchEmptyDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try another word or another filter."
           }
         }
       }

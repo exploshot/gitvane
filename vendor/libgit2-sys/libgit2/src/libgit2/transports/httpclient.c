@@ -1699,6 +1699,12 @@ static void http_client_close(git_http_client *client)
 	client->keepalive = 0;
 }
 
+void git_http_client_disconnect(git_http_client *client)
+{
+	client->connected = 0;
+	client->keepalive = 0;
+}
+
 void git_http_client_free(git_http_client *client)
 {
 	if (!client)

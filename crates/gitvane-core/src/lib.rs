@@ -1,5 +1,7 @@
 pub mod account_email_logins;
+pub mod agent_run_choice_copy;
 pub mod agent_run_egress;
+pub mod agent_run_host_key;
 pub mod agent_run_setup;
 pub mod agent_tooling;
 pub mod antigravity;
@@ -31,6 +33,7 @@ pub mod issue_intake;
 pub mod issue_previews;
 pub mod issue_references;
 pub mod issue_trackers;
+pub mod lfs_download;
 pub mod live_jobs;
 pub mod model_providers;
 pub mod multiplan_pull_request;

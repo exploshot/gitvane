@@ -6,7 +6,7 @@ use super::reload_state::RunsJob;
 use super::{AgentSetupSettingsRequested, AgentsView};
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::model::{AgentSetupAction, Begin};
+use crate::model::{AgentSetupAction, Begin, SetupKey};
 use crate::organisms::agent_setup_guide;
 
 impl AgentsView {
@@ -21,40 +21,78 @@ impl AgentsView {
         cx.notify();
     }
 
+    pub(super) fn repository_choice_changed(&mut self, cx: &mut Context<Self>) {
+        if self.setup.visible(self.has_no_runs()) {
+            self.setup.request();
+        }
+        self.setup.gaps.reset();
+        self.refresh_setup(cx);
+    }
+
     pub(super) fn sync_setup(&mut self, cx: &mut Context<Self>) {
         if self.setup.needs_check() {
             self.load_setup(cx);
         }
     }
 
+    fn has_no_runs(&self) -> bool {
+        self.runs.loaded() && self.runs.runs().is_empty()
+    }
+
+    fn setup_key(&self) -> SetupKey {
+        (self.repository.clone(), self.runs.repository_choice())
+    }
+
     fn load_setup(&mut self, cx: &mut Context<Self>) {
-        if self.setup.gaps.start() == Begin::Deferred {
+        if !self.runs.repository_choice_loaded() {
             return;
         }
-        let work = self.runs_backend.setup_gaps();
+        let key = self.setup_key();
+        if self.setup.gaps.begin(key.clone()) == Begin::Deferred {
+            return;
+        }
+        let work = self.runs_backend.setup_gaps(key.1);
         let job = RunsJob::new(
             Some(copy::JOB_CHECKING_AGENT_SETUP),
             copy::AGENT_SETUP_LOAD_FAILED,
             copy::AGENT_SETUP_LOAD_GROUP,
         )
-        .failing(|view| view.setup.gaps.abort());
-        self.runs_job(job, work, |view, gaps, _| view.setup.gaps.finish(gaps), cx);
+        .failing(|view| view.setup.gaps.fail(Some(view.setup_key())));
+        self.runs_job(
+            job,
+            work,
+            move |view, gaps, cx| {
+                if view.setup.gaps.apply(Some(view.setup_key()), key, gaps) {
+                    view.load_setup(cx);
+                }
+            },
+            cx,
+        );
     }
 
     fn setup_action(&mut self, action: AgentSetupAction, cx: &mut Context<Self>) {
         match action {
             AgentSetupAction::Close => self.setup.dismiss(),
-            AgentSetupAction::Recheck => self.load_setup(cx),
+            AgentSetupAction::Recheck if self.runs.repository_choice_loaded() => {
+                self.load_setup(cx);
+            }
+            AgentSetupAction::Recheck => self.reload_repository_choice(cx),
             AgentSetupAction::OpenSettings(page) => cx.emit(AgentSetupSettingsRequested(page)),
         }
         cx.notify();
     }
 
     pub(super) fn setup_surface(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let no_runs = self.runs.loaded() && self.runs.runs().is_empty();
         let entity = cx.entity();
         let on_action: ActionHandler<AgentSetupAction> =
             Rc::new(move |action, cx| entity.update(cx, |view, cx| view.setup_action(action, cx)));
-        self.setup.visible(no_runs).then(|| agent_setup_guide(&self.setup, &on_action))
+        self.setup.visible(self.has_no_runs()).then(|| {
+            agent_setup_guide(
+                &self.setup,
+                self.runs.repository_choice_load(),
+                self.runs.repository_choice(),
+                &on_action,
+            )
+        })
     }
 }

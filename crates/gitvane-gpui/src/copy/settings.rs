@@ -105,6 +105,9 @@ const fn setting(
 #[rustfmt::skip]
 pub const fn setting_copy(id: SettingId) -> SettingCopy {
     match id {
+        SettingId::AutomaticFetchScope => setting("Automatic fetch", "Fetch remote-tracking branches in the background.", "Automatic fetch", ""),
+        SettingId::AutomaticFetchInterval => setting("Fetch interval", "Time between successful automatic fetches.", "Automatic fetch", ""),
+        SettingId::AutomaticFetchPrune => setting("Remove deleted remote branches", "Remove tracking branches that are gone on the remote.", "Automatic fetch", ""),
         SettingId::RestoreSessionOnLaunch => setting("Restore session", "Reopen the previous tabs on launch.", "Startup", "tabs startup reopen"),
         SettingId::FeedbackEmail => setting("Feedback email", "Address remembered for feedback reports.", "Feedback", "contact report mail"),
         SettingId::FeedbackIdentified => setting("Identify feedback", "Attach your email to feedback reports instead of sending them anonymously.", "Feedback", "anonymous identity report"),
@@ -145,8 +148,8 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::ClaudeCodeModel => setting("Claude Code model", "Model used by the Claude Code CLI.", "Models", ""),
         SettingId::AntigravityModel => setting("Antigravity model", "Model used by the Antigravity CLI.", "Models", "google gemini"),
         SettingId::MaxConcurrentAgents => setting("Concurrent agents", "Agent runs executing at once.", "Limits", "parallel workers"),
-        SettingId::IsolationBackend => setting("Isolation backend", "Sandbox that isolates agent runs.", "Isolation", ""),
-        SettingId::NetworkPolicy => setting("Network policy", "Network access of agent runs.", "Isolation", ""),
+        SettingId::IsolationBackend => setting("Isolation backend", "Sandbox that isolates agent runs in a microVM.", "Isolation", ""),
+        SettingId::NetworkPolicy => setting("Network policy", "Network access of agent runs in a microVM.", "Isolation", ""),
         SettingId::MicrovmScratchRoot => setting("Scratch root", "Directory on an external disk for micro VM scratch space.", "Isolation", "disk path folder directory external"),
         SettingId::CpuCount => setting("vCPUs", "Virtual CPUs per agent run.", "Resource limits", "cores processors"),
         SettingId::MemoryBytes => setting("Memory", "Memory per agent run.", "Resource limits", "ram"),
@@ -164,6 +167,11 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
 
 pub const fn choice_label(choice: SettingChoice) -> &'static str {
     match choice {
+        SettingChoice::ActiveRepository => "Open repository only",
+        SettingChoice::AllRepositories => "All open tabs",
+        SettingChoice::FiveMinutes => "5 minutes",
+        SettingChoice::FifteenMinutes => "15 minutes",
+        SettingChoice::SixtyMinutes => "60 minutes",
         SettingChoice::Compact => "Compact",
         SettingChoice::Comfortable => "Standard",
         SettingChoice::Spacious => "Spacious",
@@ -283,9 +291,14 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
         (ManagedPage::EngineRemotes, SettingScope::Repository) => Some("Repository remotes"),
         (ManagedPage::ModelProviders, _) => Some("Providers and accounts"),
         (ManagedPage::GuestImage, _) => Some("Image status"),
-        (ManagedPage::Companion, _) => Some("Paired phones"),
         (ManagedPage::About, _) => Some("This installation"),
-        (ManagedPage::GitAccounts | ManagedPage::TeamSpace | ManagedPage::UserLayers, _) => None,
+        (
+            ManagedPage::GitAccounts
+            | ManagedPage::TeamSpace
+            | ManagedPage::UserLayers
+            | ManagedPage::Companion,
+            _,
+        ) => None,
     }
 }
 
@@ -302,7 +315,7 @@ pub fn page_description(page: ManagedPage) -> &'static str {
             "Inspect remotes, fetch and push, and review deployment approvals."
         }
         ManagedPage::Companion => {
-            "Pair a phone to follow repositories, agent runs and approvals. A paired phone can only read until you allow more here."
+            "Pair a phone to follow repositories, agent runs and approvals. A freshly paired phone can only read until you allow more."
         }
         ManagedPage::About => {
             "Inspect the local cache database and the application identity reported by this installation."

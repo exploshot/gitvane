@@ -46,6 +46,8 @@ pub const PR_ACTION_ALREADY_DRAFT: &str = "The pull request is already a draft";
 pub const PR_ACTION_DRAFT: &str = "Mark the draft ready before merging";
 pub const PR_ACTION_CHECKS_FAILING: &str = "Checks failed or were cancelled";
 pub const PR_ACTION_CHECKS_UNKNOWN: &str = "Checks are not fully loaded yet";
+pub const PR_CI_IN_FORK: &str = "Pipeline in the fork, not counted";
+pub const PR_ACTION_CHECKS_FORK: &str = "The pipeline ran in the fork and is not counted";
 pub const PR_ACTION_NO_FAILED_CHECKS: &str = "No checks failed or were cancelled";
 pub const PR_ACTION_NO_LOCAL_REPOSITORY: &str = "Open this repository locally to check it out";
 pub const PR_CONFIRM_MERGE_TITLE: &str = "Merge pull request";
@@ -81,8 +83,6 @@ pub const PR_COMMENT_PLACEHOLDER: &str = "Leave a comment";
 pub const PR_COMMENT_POST: &str = "Comment";
 pub const PR_CHECKOUT_FAILED: &str = "Could not check out the pull request";
 pub const PR_ACTION_UNCONFIRMED: &str = "The provider did not confirm the pull request action";
-pub const PR_CHECKOUT_DIRTY: &str =
-    "Pull request checkout refused: the working tree has local changes";
 pub const PROVIDER_ACCOUNT_NOT_CONNECTED: &str =
     "The provider account for this pull request is not connected";
 pub const PR_ACTION_NO_REPOSITORY: &str = "No local repository is open for this pull request";

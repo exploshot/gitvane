@@ -35,6 +35,7 @@ mod credentials;
 mod diff;
 mod diff_context;
 mod diff_stats;
+mod discard;
 mod external_filter;
 mod file_inspection;
 mod git_directory_case;
@@ -49,6 +50,7 @@ mod history_search;
 mod image_blob;
 mod incremental_graph_layout;
 mod init;
+mod lfs_endpoint;
 mod lfs_pointer;
 mod local_check_git_cache;
 mod local_check_worktree;
@@ -68,6 +70,7 @@ mod native_rebase;
 pub mod network_timeouts;
 mod object_inspection;
 mod overlap;
+mod own_commits;
 mod patch;
 mod path_identity;
 mod pre_push_hook;
@@ -108,6 +111,7 @@ pub mod structural_policy;
 pub mod structural_print;
 pub mod structural_replay;
 mod submodule_removal;
+mod switch;
 pub mod syntax_facts;
 mod tree_search;
 pub use code_index::{
@@ -159,7 +163,10 @@ pub use branch_integration::{
 };
 pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
-pub use branches::{list_branch_refs, list_branch_refs_bounded, list_branches_with_checkpoint};
+pub use branches::{
+    count_branch_divergence, is_default_branch, list_branch_refs, list_branch_refs_bounded,
+    list_branches_with_checkpoint, reference_commit,
+};
 pub use bundle::{bundle_create, bundle_fetch, bundle_verify};
 pub use change_token::{get_checkout_change_token, get_repository_change_token};
 pub use changelog::{ChangelogCommit, read_changelog_commits};
@@ -172,7 +179,8 @@ pub use cherry_pick::{
 #[cfg(unix)]
 pub use clone_process::{CloneCancelHandle, CloneProcess, GIT_PROGRAM};
 pub use commit::{
-    amend_commit, author_signature_at, create_commit, current_author_signature, get_commit_identity,
+    amend_commit, author_signature_at, create_commit, current_author_signature,
+    get_commit_identity, staged_fingerprint,
 };
 pub use commit_graph::{
     CommitGraphBuild, CommitGraphRefSnapshot, CommitGraphSeedTip, INITIAL_COMMIT_GRAPH_NODES,
@@ -183,14 +191,14 @@ pub use commit_graph::{
 };
 pub use conflicts::{
     MAX_CONFLICT_RESOLUTIONS, MAX_MERGED_CONFLICT_BATCH_BYTES, MAX_MERGED_CONFLICT_CONTENT_BYTES,
-    get_merge_conflicts, resolve_merge_conflicts, resolve_merge_conflicts_pinned,
-    seal_conflict_agent_bundle, validate_conflict_resolutions,
+    compose_conflict_both, get_merge_conflicts, resolve_merge_conflicts,
+    resolve_merge_conflicts_pinned, seal_conflict_agent_bundle, validate_conflict_resolutions,
 };
 pub use consequences::preview_destructive_operation;
 pub use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential,
     MissingCredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme, RepositoryCredentials,
-    SecretBytes, SshTransport, UNSUPPORTED_REMOTE_SCHEME,
+    SecretBytes, SecretHeader, SshTransport, UNSUPPORTED_REMOTE_SCHEME,
 };
 pub use diff::{
     diff_tree_to_tree, get_diff, get_diff_file, get_diff_file_with_checkpoint,
@@ -202,10 +210,11 @@ pub use diff::{
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::{MAX_STATS_PATHS, get_diff_file_stats, get_diff_file_stats_with_checkpoint};
+pub use discard::{delete_discard, list_discards, restore_discard};
 pub use file_inspection::{
     file_at_revision, file_blame, file_history, file_history_with_index, list_files,
 };
-pub use git_environment::{GitEnvironmentPolicy, remove_repository_location};
+pub use git_environment::{GitEnvironmentPolicy, remove_repository_location, with_process_limit};
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
     GraphPageLimits, GraphPageSession, GraphPageStore, GraphParentWalkOptions, GraphRenderState,
@@ -223,6 +232,8 @@ pub use image_blob::{
     EXCALIDRAW_MIME, MAX_IMAGE_BLOB_BYTES, is_drawing_path, is_image_path, read_image_blob,
 };
 pub use incremental_graph_layout::IncrementalGraphLayout;
+pub use lfs_endpoint::{LfsEndpointSource, lfs_endpoint_source};
+pub use lfs_pointer::{LfsObject, lfs_object_is_stored, lfs_object_to_download, store_lfs_object};
 pub use local_check_git_cache::stage_local_check_git_revision;
 pub use local_check_worktree::{
     LOCAL_CHECK_WORKTREE_ROOT_PREFIX, LocalCheckWorktree, create_local_check_worktree,
@@ -272,13 +283,14 @@ pub use merge_recovery::{
     abort_merge_recovery, discard_merge_recovery, merge_recovery_state, resume_merge,
 };
 pub use native_rebase::{
-    abort_native_rebase, continue_native_rebase, run_native_rebase, run_native_rebase_onto,
-    skip_native_rebase,
+    abort_native_rebase, continue_native_rebase, require_no_ignored_collision, run_native_rebase,
+    run_native_rebase_alone, run_native_rebase_onto, skip_native_rebase,
 };
 pub use object_inspection::{ObjectRead, read_object};
 pub use overlap::{
     BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges_bounded,
 };
+pub use own_commits::is_own_commit;
 pub use patch::{HunkRange, MAX_PATCH_BYTES, apply_patch, create_patch_from_commit, revert_hunk};
 pub use path_identity::{is_raw_path_identity, literal_path_identity};
 pub use preview_configuration_export::{
@@ -291,10 +303,13 @@ pub use preview_snapshot::{
 };
 pub use project_config::{read_project_file, write_project_files};
 pub use pull::{
-    PullCheckpoint, configured_pull_policy, pull_branch,
-    pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_checkpoint, pull_remote_name,
+    PullCheckpoint, configured_pull_policy, disposable_worktree_folders, has_tracked_changes,
+    pull_branch, pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_checkpoint,
+    pull_remote_name, range_has_merge,
 };
-pub use push_target::{configured_push_target, publish_push_target, reject_push_mapped_remote};
+pub use push_target::{
+    configured_push_target, publish_push_target, push_address_digest, reject_push_mapped_remote,
+};
 #[cfg(unix)]
 pub use rebase::verify_retained_rebase_sequencer_directory;
 #[cfg(unix)]
@@ -311,14 +326,14 @@ pub use remotes::{
     PushOutcome, PushRefspecRequest, PushRequest, REMOTE_SHOW_CREDENTIALS_REQUIRED, RefUpdate,
     RemoteEntry, RemoteMutationOutcome, RemotePushUrl, RemoteShowOutcome, RemoteTrackingSnapshot,
     RemoteTrackingSnapshotOutcome, RemoteUrlViews, ReviewCommitFetch, TransportCheckpointPhase,
-    add_remote, capture_remote_tracking_snapshot, checkout_of_git_directory,
-    configured_fetch_refspecs, configured_remote_credential_identity, delete_remote_branch,
-    delete_remote_branch_with_checkpoint, fetch_missing_review_commits,
+    add_remote, automatic_fetch_status, capture_remote_tracking_snapshot,
+    checkout_of_git_directory, configured_fetch_refspecs, configured_remote_credential_identity,
+    delete_remote_branch, delete_remote_branch_with_checkpoint, fetch_missing_review_commits,
     fetch_preserves_local_branches, fetch_remote, fetch_remote_with_checkpoint,
     list_remote_push_urls, list_remote_url_views, list_remote_url_views_pinned, list_remotes,
     missing_review_commits, push_branch, push_branch_with_checkpoint, push_refspec_with_checkpoint,
-    remote_credential_identity, remote_tip, remove_remote, rename_remote, show_remote,
-    ssh_login_user,
+    rejected_push, remote_credential_identity, remote_tip, remove_remote, rename_remote,
+    show_remote, ssh_login_user,
 };
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,
@@ -366,7 +381,7 @@ pub use staging::{
 };
 pub use stash::{
     StashShowConfig, apply_stash, drop_stash, list_stashes, pop_stash, save_stash,
-    stash_show_config, stash_show_patch,
+    stash_apply_would_conflict, stash_show_config, stash_show_patch,
 };
 pub use status::{
     InProgressOperations, MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS, OpenSequence,
@@ -384,7 +399,8 @@ pub use subtrees::{
     SubtreeSource, add_subtree_with_remote, list_subtrees, pull_subtree_with_remote,
     push_subtree_with_remote, subtree_push_credential_identity, subtree_source,
 };
-pub use tags::{create_tag, delete_tag, list_tags};
+pub use switch::{resolve_head_state, switch_with_changes, unborn_branch};
+pub use tags::{TagTarget, create_tag, delete_tag, list_tags, tag_targets};
 pub use team_document_refs::{
     Converged, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef, TeamDocumentReads,
     TeamDocumentUpdate, fetch_team_documents, publish_team_document, push_team_document,
@@ -550,3 +566,6 @@ pub use managed_review::{
 };
 #[cfg(unix)]
 pub use managed_review_commits::{ManagedReviewCommitDelta, managed_review_commit_nodes_since};
+
+mod push_loss;
+pub use push_loss::{PUSH_LOSS_EXPANDED_LIMIT, PUSH_LOSS_LIST_LIMIT, PUSH_LOSS_MAX_COMMITS};

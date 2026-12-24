@@ -7,7 +7,7 @@ const MIN_GATED_CHECKOUT_CALLS: usize = 10;
 const CHECKOUT_METHODS: [&str; 3] = ["checkout_tree", "checkout_index", "checkout_head"];
 const CHECKOUT_GATE: &str = "require_unfiltered_checkout";
 const CHECKOUT_GATE_MODULE: &str = "checkout_filters.rs";
-const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 12] = [
+const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 13] = [
     ("init.rs", 1),
     ("repository.rs", 12),
     ("rebase.rs", 1),
@@ -20,6 +20,7 @@ const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 12] = [
     ("agent_snapshot.rs", 3),
     ("submodule_removal.rs", 4),
     ("merge_cleanup.rs", 1),
+    ("own_commits.rs", 1),
 ];
 
 #[derive(Default)]

@@ -340,7 +340,9 @@ static int ssl_set_error(SSL *ssl, int error)
 			git_error_set(GIT_ERROR_NET, "SSL error: %s", errmsg);
 			break;
 		} else if (error < 0) {
-			git_error_set(GIT_ERROR_OS, "SSL error: syscall failure");
+			/* keep the socket's own message, see NGG-4400 */
+			if (!git_error_exists())
+				git_error_set(GIT_ERROR_OS, "SSL error: syscall failure");
 			break;
 		}
 		git_error_set(GIT_ERROR_SSL, "SSL error: received early EOF");
@@ -652,6 +654,7 @@ static int openssl_connect(git_stream *stream)
 	SSL_set_tlsext_host_name(st->ssl, st->host);
 #endif
 
+	git_error_clear();
 	if ((ret = SSL_connect(st->ssl)) <= 0)
 		return ssl_set_error(st->ssl, ret);
 
@@ -715,6 +718,7 @@ static ssize_t openssl_write(git_stream *stream, const char *data, size_t data_l
 
 	GIT_UNUSED(flags);
 
+	git_error_clear();
 	if ((ret = SSL_write(st->ssl, data, len)) <= 0)
 		return ssl_set_error(st->ssl, ret);
 
@@ -726,6 +730,7 @@ static ssize_t openssl_read(git_stream *stream, void *data, size_t len)
 	openssl_stream *st = (openssl_stream *) stream;
 	int ret;
 
+	git_error_clear();
 	if ((ret = SSL_read(st->ssl, data, len)) <= 0)
 		return ssl_set_error(st->ssl, ret);
 

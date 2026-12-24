@@ -200,6 +200,9 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "repository.pullRequests.automaticSync" => ("false", json!(false)),
         "repository.git.fetch.prune" => ("true", json!(true)),
         "repository.git.fetch.tags" => ("false", json!(false)),
+        "app.automaticFetch.scope" => ("all", json!("all")),
+        "app.automaticFetch.interval" => ("60", json!("60")),
+        "app.automaticFetch.prune" => ("true", json!(true)),
         "app.general.restoreSessionOnLaunch" => ("false", json!(false)),
         "app.appearance.density" => ("compact", json!("compact")),
         "app.appearance.theme" => ("dark", json!("dark")),
@@ -231,6 +234,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.performance.showEngineMetrics" => ("true", json!(true)),
         "keyboard.repo-fetch" => ("Mod+Alt+KeyK", json!("Mod+Alt+KeyK")),
         "keyboard.resetAll" => ("true", json!({})),
+        "agents.runs" => ("this-computer", json!("this-computer")),
         "app.agents.reviewerCli" => ("claudeCode", json!("claudeCode")),
         "app.agents.featureCli" => ("claudeCode", json!("claudeCode")),
         "app.agents.conflictCli" => ("claudeCode", json!("claudeCode")),
@@ -281,7 +285,7 @@ fn every_settings_key_round_trips_through_get() {
     for key in keys.iter().map(String::as_str) {
         assert!(exercised.insert(key), "duplicate production setting key: {key}");
         let (value, expected) = setting_sample(key, &review_order);
-        let repository_scoped = key.starts_with("repository.");
+        let repository_scoped = key.starts_with("repository.") || key == "agents.runs";
         let set_args = if repository_scoped {
             vec!["--repo", path, "--json", "repo", "settings", "set", key, value]
         } else {
@@ -316,4 +320,49 @@ fn every_settings_key_round_trips_through_get() {
     assert!(exercised.len() >= 45);
     assert!(exercised.contains("app.agents.codexModel"));
     assert!(exercised.contains("app.agents.claudeCodeModel"));
+}
+
+#[test]
+fn agents_runs_choice_defaults_to_not_set_and_round_trips_through_get_and_set() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("repository path");
+    let get_args = ["--repo", path, "--json", "repo", "settings", "get", "agents.runs"];
+    let unset = json(data.path(), &get_args);
+    assert_eq!(unset["status"], "success", "{unset}");
+    assert_eq!(unset["result"], "not set", "{unset}");
+    let show = json(data.path(), &["--repo", path, "--json", "repo", "settings", "show"]);
+    assert_eq!(show["result"]["agentsRuns"], "not set", "{show}");
+    for value in ["not-allowed", "this-computer", "microvm"] {
+        let set = json(
+            data.path(),
+            &["--repo", path, "--json", "repo", "settings", "set", "agents.runs", value],
+        );
+        assert_eq!(set["status"], "success", "{set}");
+        let get = json(data.path(), &get_args);
+        assert_eq!(get["result"], value, "{get}");
+    }
+    let invalid = json(
+        data.path(),
+        &["--repo", path, "--json", "repo", "settings", "set", "agents.runs", "bogus"],
+    );
+    assert_eq!(invalid["status"], "failure", "{invalid}");
+    assert_eq!(invalid["code"], "validation", "{invalid}");
+}
+
+#[test]
+fn confirm_fork_requires_a_full_commit_id_and_records_it_for_the_repository() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("repository path");
+    let short = json(data.path(), &["--repo", path, "--json", "repo", "confirm-fork", "abc1234"]);
+    assert_eq!(short["status"], "failure", "{short}");
+    assert_eq!(short["code"], "validation", "{short}");
+    let commit = "a".repeat(40);
+    let confirmed = json(data.path(), &["--repo", path, "--json", "repo", "confirm-fork", &commit]);
+    assert_eq!(confirmed["status"], "success", "{confirmed}");
+    assert_eq!(confirmed["result"], commit, "{confirmed}");
+    let confirmed_again =
+        json(data.path(), &["--repo", path, "--json", "repo", "confirm-fork", &commit]);
+    assert_eq!(confirmed_again["status"], "success", "{confirmed_again}");
 }

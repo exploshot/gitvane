@@ -1,4 +1,6 @@
-use git2::{Config, ErrorCode, Oid, Repository, StatusOptions, build::CheckoutBuilder};
+use std::path::Path;
+
+use git2::{Config, ErrorCode, Oid, Repository, Status, StatusOptions, build::CheckoutBuilder};
 use shared_errors::Error;
 use shared_types::{
     FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus,
@@ -8,14 +10,17 @@ use shared_types::{
 use crate::{
     checkout_filters::{require_unfiltered_checkout, requires_filters, switch_would_overwrite},
     credentials::CredentialSource,
+    discard::marked_changes,
     git_environment::optional_config,
     merge::{abort_merge, fast_forward_merge, start_merge},
     native_rebase::{abort_native_rebase, run_native_pull_rebase},
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remotes::{TransportCheckpointPhase, configured_fetch_refspecs, fetch_remote_cancellable},
-    repository::git_err,
+    repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
+    validation::validated_oid,
+    worktrees::{nested_repository_at, registered_worktree_below},
 };
 
 const PULL: &str = "pull";
@@ -40,9 +45,9 @@ enum PullFastForward {
 fn configured_pull_bool(config: &Config, key: &str) -> Result<Option<bool>, Error> {
     match optional_config(config.get_string(key), PULL)? {
         Some(value) if value == REBASE_MERGES => Ok(Some(true)),
-        Some(value) => {
-            git2::Config::parse_bool(value).map(Some).map_err(|error| git_err(PULL, error))
-        }
+        Some(value) => git2::Config::parse_bool(value)
+            .map(Some)
+            .map_err(|error| Error::Git { operation: PULL, detail: format!("{key}: {error}") }),
         None => Ok(None),
     }
 }
@@ -51,7 +56,10 @@ fn configured_pull_ff(config: &Config) -> Result<PullFastForward, Error> {
     match optional_config(config.get_string(PULL_FF_CONFIG), PULL)? {
         Some(value) if value == FF_ONLY => Ok(PullFastForward::Only),
         Some(value) => {
-            let enabled = git2::Config::parse_bool(value).map_err(|error| git_err(PULL, error))?;
+            let enabled = git2::Config::parse_bool(value).map_err(|error| Error::Git {
+                operation: PULL,
+                detail: format!("{PULL_FF_CONFIG}: {error}"),
+            })?;
             if enabled { Ok(PullFastForward::Default) } else { Ok(PullFastForward::Never) }
         }
         None => Ok(PullFastForward::Default),
@@ -60,6 +68,7 @@ fn configured_pull_ff(config: &Config) -> Result<PullFastForward, Error> {
 
 pub fn configured_pull_policy(
     repo_path: &str,
+    branch: Option<&str>,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Option<PullPolicy>, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
@@ -68,9 +77,18 @@ pub fn configured_pull_policy(
     if ff == PullFastForward::Only {
         return Ok(Some(PullPolicy::FastForwardOnly));
     }
-    let head = repo.head().map_err(|error| git_err(PULL, error))?;
-    if head.is_branch() {
-        let branch = head.shorthand().map_err(|_| validation(INVALID_UTF8))?;
+    let branch = match branch {
+        Some(branch) => Some(crate::remotes::validated_branch_name(branch)?),
+        None => {
+            let head = repo.head().map_err(|error| git_err(PULL, error))?;
+            if head.is_branch() {
+                Some(head.shorthand().map_err(|_| validation(INVALID_UTF8))?.to_owned())
+            } else {
+                None
+            }
+        }
+    };
+    if let Some(branch) = branch {
         let key = format!("branch.{branch}{BRANCH_REBASE_CONFIG_SUFFIX}");
         match configured_pull_bool(&config, &key)? {
             Some(true) => return Ok(Some(PullPolicy::Rebase)),
@@ -81,7 +99,9 @@ pub fn configured_pull_policy(
     match configured_pull_bool(&config, PULL_REBASE_CONFIG)? {
         Some(true) => Ok(Some(PullPolicy::Rebase)),
         Some(false) => Ok(Some(PullPolicy::Merge)),
-        None if ff == PullFastForward::Never => Ok(Some(PullPolicy::Merge)),
+        None if optional_config(config.get_string(PULL_FF_CONFIG), PULL)?.is_some() => {
+            Ok(Some(PullPolicy::Merge))
+        }
         None => Ok(None),
     }
 }
@@ -247,27 +267,49 @@ fn pull_branch_with_conflict_policy(
     let branch_name = branch_ref
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         .ok_or_else(|| validation(INVALID_UPSTREAM))?;
+    if request.expected_branch.as_deref().is_some_and(|expected| expected != branch_name) {
+        return Ok(refused(outcome, PullRefusalReason::HeadChanged));
+    }
+    let pull_policy = if request.target.is_some() {
+        match configured_pull_policy(repo_path, Some(branch_name), environment)? {
+            Some(policy) => policy,
+            None => request.policy,
+        }
+    } else {
+        request.policy
+    };
     outcome.branch_name = Some(branch_name.to_string());
     if repository_operation_in_progress(&repo)? {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
     }
-    let Some((remote_name, merge_ref)) = branch_upstream_config(&config, branch_name)? else {
-        return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
+    let (remote_name, refspecs, tracking) = match &request.target {
+        Some(target) => {
+            let remote = crate::remotes::validated_remote_name(&target.remote_name)?;
+            let branch = crate::remotes::validated_branch_name(&target.branch_name)?;
+            Oid::from_str(&target.expected_oid).map_err(|error| git_err(PULL, error))?;
+            let tracking = format!("{REMOTE_BRANCH_REF_PREFIX}{remote}/{branch}");
+            let refspec = format!("+{LOCAL_BRANCH_REF_PREFIX}{branch}:{tracking}");
+            (remote, vec![refspec], tracking)
+        }
+        None => {
+            let Some((remote, merge_ref)) = branch_upstream_config(&config, branch_name)? else {
+                return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
+            };
+            if remote == "." || !git2::Reference::is_valid_name(&merge_ref) {
+                return Err(validation(INVALID_UPSTREAM));
+            }
+            let refspecs = configured_fetch_refspecs(repo_path, &remote, environment)?;
+            let tracking = refspecs
+                .iter()
+                .find_map(|spec| tracking_from_refspec(spec, &merge_ref))
+                .filter(|tracking| {
+                    merge_ref.starts_with(LOCAL_BRANCH_REF_PREFIX)
+                        && tracking.starts_with(REMOTE_BRANCH_REF_PREFIX)
+                })
+                .ok_or_else(|| validation(INVALID_UPSTREAM))?;
+            (remote, refspecs, tracking)
+        }
     };
-    if remote_name == "."
-        || !merge_ref.starts_with(LOCAL_BRANCH_REF_PREFIX)
-        || !git2::Reference::is_valid_name(&merge_ref)
-    {
-        return Err(validation(INVALID_UPSTREAM));
-    }
-    let refspecs = configured_fetch_refspecs(repo_path, &remote_name, environment)?;
-    let tracking = refspecs
-        .iter()
-        .find_map(|spec| tracking_from_refspec(spec, &merge_ref))
-        .ok_or_else(|| validation(INVALID_UPSTREAM))?;
-    if !tracking.starts_with(REMOTE_BRANCH_REF_PREFIX) {
-        return Err(validation(INVALID_UPSTREAM));
-    }
     outcome.remote_name = Some(remote_name.clone());
     outcome.upstream_ref = Some(tracking.clone());
     let fetch = FetchRequest { remote_name, refspecs, prune: false, download_tags: true };
@@ -282,6 +324,11 @@ fn pull_branch_with_conflict_policy(
         .peel_to_commit()
         .map_err(|err| git_err(PULL, err))?;
     outcome.target_oid = Some(target.id().to_string());
+    if let Some(expected) = &request.target
+        && expected.expected_oid != target.id().to_string()
+    {
+        return Ok(refused(outcome, PullRefusalReason::RemoteChanged));
+    }
     if cancelled() {
         outcome.status = PullStatus::Cancelled;
         return Ok(outcome);
@@ -298,8 +345,8 @@ fn pull_branch_with_conflict_policy(
     {
         return Ok(outcome);
     }
-    let no_ff = request.policy == PullPolicy::Merge
-        && configured_pull_ff(&config)? == PullFastForward::Never;
+    let no_ff =
+        pull_policy == PullPolicy::Merge && configured_pull_ff(&config)? == PullFastForward::Never;
     if repo.graph_descendant_of(target.id(), previous).map_err(|err| git_err(PULL, err))? && !no_ff
     {
         if cancelled() {
@@ -347,7 +394,7 @@ fn pull_branch_with_conflict_policy(
         outcome.status = PullStatus::FastForwarded;
         return Ok(outcome);
     }
-    if request.policy == PullPolicy::FastForwardOnly {
+    if pull_policy == PullPolicy::FastForwardOnly {
         return Ok(refused(outcome, PullRefusalReason::Diverged));
     }
     match repo.merge_base(previous, target.id()) {
@@ -361,7 +408,10 @@ fn pull_branch_with_conflict_policy(
         outcome.status = PullStatus::Cancelled;
         return Ok(outcome);
     }
-    if request.policy == PullPolicy::Merge {
+    if abort_conflicts && tracked_changes(&repo)? {
+        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+    }
+    if pull_policy == PullPolicy::Merge {
         if !head_matches(&repo, &branch_ref, previous)? {
             return Ok(refused(outcome, PullRefusalReason::HeadChanged));
         }
@@ -396,7 +446,7 @@ fn pull_branch_with_conflict_policy(
         repo_path,
         &target.id().to_string(),
         &previous.to_string(),
-        has_local_changes,
+        has_local_changes && !abort_conflicts,
         environment,
         policy,
     ) {
@@ -450,6 +500,60 @@ fn dirty(repo: &Repository) -> Result<bool, Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
     Ok(!repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?.is_empty())
+}
+
+pub fn has_tracked_changes(repo_path: &str) -> Result<bool, Error> {
+    tracked_changes(&open_repository(repo_path)?)
+}
+
+pub fn disposable_worktree_folders(worktree_path: &str) -> Result<Option<Vec<String>>, Error> {
+    let repo = open_repository(worktree_path)?;
+    let submodules = repo.submodules().map_err(|err| git_err(PULL, err))?;
+    if !submodules.is_empty()
+        || tracked_changes(&repo)?
+        || registered_worktree_below(&repo, Path::new(worktree_path))?.is_some()
+    {
+        return Ok(None);
+    }
+    let mut options = StatusOptions::new();
+    options.include_untracked(true).include_ignored(true).update_index(false);
+    let listed = repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?;
+    let mut folders = Vec::new();
+    for entry in listed.iter() {
+        let path = std::str::from_utf8(entry.path_bytes())
+            .map_err(|error| Error::Git { operation: PULL, detail: error.to_string() })?;
+        let Some(folder) = path.strip_suffix('/').filter(|_| entry.status() == Status::IGNORED)
+        else {
+            return Ok(None);
+        };
+        if nested_repository_at(&Path::new(worktree_path).join(folder))? {
+            return Ok(None);
+        }
+        folders.push(folder.to_owned());
+    }
+    Ok(Some(folders))
+}
+
+pub fn range_has_merge(repo_path: &str, tip: &str, hidden: &str) -> Result<bool, Error> {
+    let repo = open_repository(repo_path)?;
+    let failed = |err| git_err(PULL, err);
+    let mut walk = repo.revwalk().map_err(failed)?;
+    walk.push(validated_oid(tip)?).map_err(failed)?;
+    walk.hide(validated_oid(hidden)?).map_err(failed)?;
+    for oid in walk {
+        if repo.find_commit(oid.map_err(failed)?).map_err(failed)?.parent_count() > 1 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn tracked_changes(repo: &Repository) -> Result<bool, Error> {
+    let mut options = StatusOptions::new();
+    options.include_untracked(false).update_index(false);
+    let listed = repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?;
+    let index = repo.index().map_err(|err| git_err(PULL, err))?;
+    Ok(!listed.is_empty() || !marked_changes(repo, &index)?.is_empty())
 }
 
 fn validation(reason: &str) -> Error {

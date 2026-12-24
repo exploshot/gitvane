@@ -10,7 +10,7 @@ use providers::egress::{
 };
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
 };
 use shared_types::microvm::EgressDenyReason;
 use shared_types::{AgentNetworkPolicy, AppSettings};
@@ -577,7 +577,7 @@ fn account(id: &str) -> AccountProfile {
         credential: AccountCredentialReference::ApiKey { handle: TEST_HANDLE.to_owned() },
         enabled: true,
         concurrency_cap: 1,
-        automatic_use: false,
+        key_account_use: KeyAccountUse::Unasked,
         run_limit: None,
         created_at_unix_seconds: 1,
         updated_at_unix_seconds: 1,

@@ -1,21 +1,24 @@
 use std::{
-    io::{self, Read},
-    path::PathBuf,
-    process::{Command, Stdio},
-    thread,
+    collections::BTreeSet,
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
 };
 
-use git2::{DiffOptions, Oid, Repository, RepositoryState};
-use shared_errors::{Error, RebaseCause};
+use git2::{Delta, DiffOptions, ErrorCode, FileMode, Oid, Repository, RepositoryState};
+use shared_errors::{Error, RebaseCause, RebasedLeft};
 use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 
 use crate::{
     StructuralPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
     git_environment::{
-        GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
+        GitEnvironmentPolicy, capture_to_files, select_repository_location, worktree_git_command,
     },
-    rebase::{checkout_rebase_tree, ensure_no_active_rebase_in, list_rebase_recoveries},
+    rebase::{
+        checkout_collision_error, checkout_rebase_tree, ensure_no_active_rebase_in,
+        list_rebase_recoveries,
+    },
     repository::open_repository,
     sequence_state::repository_operation_in_progress,
     structural_replay,
@@ -27,6 +30,11 @@ const DIRECTORY_FLAG: &str = "-C";
 const REBASE_COMMAND: &str = "rebase";
 const AUTOSTASH_FLAG: &str = "--autostash";
 const ONTO_FLAG: &str = "--onto";
+const CONFIG_FLAG: &str = "-c";
+const KEEP_OTHER_REFS_CONFIG: &str = "rebase.updateRefs=false";
+const IGNORE_CASE_CONFIG: &str = "core.ignorecase";
+const COLLISION_STEP: &str = "checkout";
+const COLLISION_DETAIL: &str = "a file that is not tracked would be overwritten";
 const CONTINUE_FLAG: &str = "--continue";
 const SKIP_FLAG: &str = "--skip";
 const ABORT_FLAG: &str = "--abort";
@@ -40,9 +48,6 @@ const APPLIED_COUNT_OVERFLOW: &str = "applied rebase commit count exceeds the su
 const NO_STEPS_APPLIED: u32 = 0;
 const MAX_ERROR_CHARS: usize = 4096;
 const MAX_REBASE_STDERR_BYTES: usize = 64 * 1024;
-const REBASE_OUTPUT_READ_BUFFER_BYTES: usize = 8192;
-const REBASE_STDERR_PIPE_UNAVAILABLE: &str = "rebase stderr pipe is unavailable";
-const REBASE_STDERR_READER_FAILED: &str = "rebase stderr reader failed";
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const GIT_REFLOG_ACTION: &str = "GIT_REFLOG_ACTION";
 const PULL_REBASE_REFLOG_ACTION: &str = "pull --rebase";
@@ -50,7 +55,6 @@ const HEAD_REFERENCE: &str = "HEAD";
 const REBASE_START_REFLOG_MARKER: &str = " (start)";
 const REBASE_REFLOG_ACTION_SEPARATOR: &str = ": ";
 const NONINTERACTIVE_EDITOR: &str = "true";
-const STAGED_CHANGES_CONFLICT: &str = "staged changes conflict with the rebased branch";
 
 #[derive(Clone, Copy)]
 pub(crate) enum RebaseOrigin {
@@ -94,6 +98,7 @@ fn start_entry_action(message: &str) -> Option<&str> {
 struct RebaseMode {
     autostash: bool,
     origin: RebaseOrigin,
+    alone: bool,
 }
 
 struct StagedChanges {
@@ -113,7 +118,25 @@ pub fn run_native_rebase(
         upstream_oid,
         None,
         expected_head_oid,
-        RebaseMode { autostash: false, origin: RebaseOrigin::Direct },
+        RebaseMode { autostash: false, origin: RebaseOrigin::Direct, alone: false },
+        environment,
+        policy,
+    )
+}
+
+pub fn run_native_rebase_alone(
+    repo_path: &str,
+    upstream_oid: &str,
+    expected_head_oid: &str,
+    environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
+) -> Result<RebaseExecution, Error> {
+    run_native_rebase_with_autostash(
+        repo_path,
+        upstream_oid,
+        None,
+        expected_head_oid,
+        RebaseMode { autostash: false, origin: RebaseOrigin::Direct, alone: true },
         environment,
         policy,
     )
@@ -132,7 +155,7 @@ pub fn run_native_rebase_onto(
         upstream_oid,
         Some(newbase_oid),
         expected_head_oid,
-        RebaseMode { autostash: false, origin: RebaseOrigin::Direct },
+        RebaseMode { autostash: false, origin: RebaseOrigin::Direct, alone: false },
         environment,
         policy,
     )
@@ -151,7 +174,7 @@ pub(crate) fn run_native_pull_rebase(
         upstream_oid,
         None,
         expected_head_oid,
-        RebaseMode { autostash, origin: RebaseOrigin::Pull },
+        RebaseMode { autostash, origin: RebaseOrigin::Pull, alone: false },
         environment,
         policy,
     )
@@ -166,7 +189,7 @@ fn run_native_rebase_with_autostash(
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
-    let RebaseMode { autostash, origin } = mode;
+    let RebaseMode { autostash, .. } = mode;
     let upstream = validated_oid(upstream_oid)?;
     let newbase = newbase_oid.map(validated_oid).transpose()?;
     let expected_head = validated_oid(expected_head_oid)?;
@@ -206,19 +229,32 @@ fn run_native_rebase_with_autostash(
     if !replay_base_in_history {
         preflight_untracked_collision(&repo, expected_head, replay_base)?;
     }
+    if let Some(path) = replay_collision(&repo, expected_head, upstream, newbase)? {
+        return Err(collision(&path));
+    }
     let arguments = match &newbase_text {
         Some(newbase) => vec![ONTO_FLAG, newbase.as_str(), upstream_oid],
         None => vec![upstream_oid],
     };
-    match run_with_policy(&repo, repo_path, &arguments, autostash, origin, environment, policy) {
-        Err(conflict @ Error::RebaseConflict { .. }) => return Err(conflict),
+    match run_with_policy(&repo, repo_path, &arguments, mode, environment, policy) {
+        Err(left @ (Error::RebaseConflict { .. } | Error::OperationTimedOut { .. })) => {
+            return Err(left);
+        }
         Err(error) => {
             if native_rebase_state(&repo) {
                 abort_native_rebase(repo_path, environment)?;
             }
+            if let Some(staged) = staged
+                && !unmerged_index(&repo)?
+            {
+                restore_staged_entries(&repo, staged)?;
+            }
             return Err(error);
         }
         Ok(()) => {}
+    }
+    if autostash && unmerged_index(&repo)? {
+        return Err(Error::RebasedLocalChanges { left: RebasedLeft::ConflictsKeptInStash });
     }
     if let Some(staged) = staged {
         restore_staged_entries(&repo, staged)?;
@@ -243,6 +279,123 @@ fn run_native_rebase_with_autostash(
         u32::try_from(applied).map_err(|_| rebase_error(APPLIED_COUNT_OVERFLOW.to_owned()))?
     };
     Ok(RebaseExecution { sequencer_head_oid: head_oid(&repo)?, applied_step_count, pause: None })
+}
+
+pub fn require_no_ignored_collision(repo_path: &str, target_oid: &str) -> Result<(), Error> {
+    let repo = open_repository(repo_path)?;
+    let target = validated_oid(target_oid)?;
+    let head = head_oid(&repo)?;
+    let head = validated_oid(&head)?;
+    match replay_collision(&repo, head, target, None)? {
+        Some(path) => Err(collision(&path)),
+        None => Ok(()),
+    }
+}
+
+fn collision(path: &Path) -> Error {
+    checkout_collision_error(COLLISION_STEP, format!("{COLLISION_DETAIL}: {}", path.display()))
+}
+
+fn replay_collision(
+    repo: &Repository,
+    head: Oid,
+    upstream: Oid,
+    newbase: Option<Oid>,
+) -> Result<Option<PathBuf>, Error> {
+    let failed = |error: git2::Error| rebase_error(error.to_string());
+    let base = newbase.unwrap_or(upstream);
+    let mut walk = repo.revwalk().map_err(failed)?;
+    walk.push(head).map_err(failed)?;
+    walk.hide(upstream).map_err(failed)?;
+    let mut targets = vec![base];
+    let mut merges = false;
+    for oid in walk {
+        let oid = oid.map_err(failed)?;
+        merges |= repo.find_commit(oid).map_err(failed)?.parent_count() > 1;
+        targets.push(oid);
+    }
+    let in_history = base == head || repo.graph_descendant_of(head, base).map_err(failed)?;
+    if newbase.is_none() && in_history && !merges {
+        return Ok(None);
+    }
+    added_path_collision(repo, head, &targets)
+}
+
+pub(crate) fn added_path_collision(
+    repo: &Repository,
+    head: Oid,
+    targets: &[Oid],
+) -> Result<Option<PathBuf>, Error> {
+    let failed = |error: git2::Error| rebase_error(error.to_string());
+    let tree = |oid| repo.find_commit(oid).and_then(|commit| commit.tree()).map_err(failed);
+    let workdir = repo.workdir().ok_or_else(|| rebase_error(COLLISION_DETAIL.to_owned()))?;
+    let folded = match repo.config().map_err(failed)?.get_bool(IGNORE_CASE_CONFIG) {
+        Ok(folded) => folded,
+        Err(error) if error.code() == ErrorCode::NotFound => false,
+        Err(error) => return Err(failed(error)),
+    };
+    let key = |path: &[u8]| if folded { path.to_ascii_lowercase() } else { path.to_vec() };
+    let index = repo.index().map_err(failed)?;
+    let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| key(&entry.path)).collect();
+    let current = tree(head)?;
+    let mut checked = BTreeSet::new();
+    for target in targets {
+        let diff =
+            repo.diff_tree_to_tree(Some(&current), Some(&tree(*target)?), None).map_err(failed)?;
+        for delta in diff.deltas().filter(|delta| delta.status() == Delta::Added) {
+            let added = delta
+                .new_file()
+                .path()
+                .ok_or_else(|| rebase_error(MISSING_CONFLICT_PATH.to_owned()))?;
+            let submodule = delta.new_file().mode() == FileMode::Commit;
+            if !checked.insert((added.to_path_buf(), submodule)) {
+                continue;
+            }
+            if let Some(path) = occupant(workdir, added, submodule, &|path: &Path| {
+                tracked.contains(&key(path.as_os_str().as_bytes()))
+            })? {
+                return Ok(Some(path));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn occupant(
+    workdir: &Path,
+    added: &Path,
+    submodule: bool,
+    tracked: &dyn Fn(&Path) -> bool,
+) -> Result<Option<PathBuf>, Error> {
+    let mut candidate = PathBuf::new();
+    for component in added.components() {
+        candidate.push(component);
+        match std::fs::symlink_metadata(workdir.join(&candidate)) {
+            Ok(found) if found.is_dir() => {}
+            Ok(_) => return Ok((!tracked(&candidate)).then_some(candidate)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(rebase_error(error.to_string())),
+        }
+    }
+    if submodule {
+        return Ok(None);
+    }
+    let mut folders = vec![candidate];
+    while let Some(folder) = folders.pop() {
+        let read = std::fs::read_dir(workdir.join(&folder))
+            .map_err(|error| rebase_error(error.to_string()))?;
+        for entry in read {
+            let entry = entry.map_err(|error| rebase_error(error.to_string()))?;
+            let held = folder.join(entry.file_name());
+            let kind = entry.file_type().map_err(|error| rebase_error(error.to_string()))?;
+            if kind.is_dir() {
+                folders.push(held);
+            } else if !tracked(&held) {
+                return Ok(Some(held));
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn preflight_untracked_collision(repo: &Repository, head: Oid, target: Oid) -> Result<(), Error> {
@@ -285,6 +438,12 @@ fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>,
     Ok(Some(StagedChanges { head, tree }))
 }
 
+fn unmerged_index(repo: &Repository) -> Result<bool, Error> {
+    let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
+    index.read(true).map_err(|error| rebase_error(error.to_string()))?;
+    Ok(index.has_conflicts())
+}
+
 fn restore_staged_entries(repo: &Repository, staged: StagedChanges) -> Result<(), Error> {
     let old_tree = repo
         .find_commit(staged.head)
@@ -304,7 +463,7 @@ fn restore_staged_entries(repo: &Repository, staged: StagedChanges) -> Result<()
         .merge_trees(&old_tree, &rebased_tree, &staged_tree, None)
         .map_err(|error| rebase_error(error.to_string()))?;
     if merged.has_conflicts() {
-        return Err(rebase_error(STAGED_CHANGES_CONFLICT.to_owned()));
+        return Err(Error::RebasedLocalChanges { left: RebasedLeft::StagingNotRestored });
     }
     let merged_tree_oid =
         merged.write_tree_to(repo).map_err(|error| rebase_error(error.to_string()))?;
@@ -363,8 +522,7 @@ fn run_native_rebase_step(
         &repo,
         repo_path,
         &[flag],
-        false,
-        RebaseOrigin::recorded_in(&repo)?,
+        RebaseMode { autostash: false, origin: RebaseOrigin::recorded_in(&repo)?, alone: false },
         environment,
         policy,
     )?;
@@ -377,7 +535,8 @@ pub fn abort_native_rebase(
 ) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, &[ABORT_FLAG], false, RebaseOrigin::Direct, environment)?;
+    let mode = RebaseMode { autostash: false, origin: RebaseOrigin::Direct, alone: false };
+    run(&repo, repo_path, &[ABORT_FLAG], mode, environment)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
@@ -402,34 +561,24 @@ fn run(
     repo: &Repository,
     repo_path: &str,
     arguments: &[&str],
-    autostash: bool,
-    origin: RebaseOrigin,
+    mode: RebaseMode,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
+    let RebaseMode { autostash, origin, alone } = mode;
     let mut command = git_command(repo, environment)?;
     if let Some(action) = origin.reflog_action() {
         command.env(GIT_REFLOG_ACTION, action);
+    }
+    if alone {
+        command.args([CONFIG_FLAG, KEEP_OTHER_REFS_CONFIG]);
     }
     command.arg(REBASE_COMMAND);
     if autostash {
         command.arg(AUTOSTASH_FLAG);
     }
-    let mut child = command
-        .args(arguments)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| spawn_error(OPERATION, &error))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| rebase_error(REBASE_STDERR_PIPE_UNAVAILABLE.to_owned()))?;
-    let stderr_reader = thread::spawn(move || read_capped_stderr(stderr));
-    let status = child.wait().map_err(|error| rebase_error(error.to_string()))?;
-    let stderr = stderr_reader
-        .join()
-        .map_err(|_| rebase_error(REBASE_STDERR_READER_FAILED.to_owned()))?
-        .map_err(|error| rebase_error(error.to_string()))?;
+    command.args(arguments).stdout(Stdio::null());
+    let captured = capture_to_files(&mut command, OPERATION, None, MAX_REBASE_STDERR_BYTES)?;
+    let Output { status, stderr, .. } = captured.output;
     if status.success() {
         return Ok(());
     }
@@ -463,8 +612,7 @@ fn run_with_policy(
     repo: &Repository,
     repo_path: &str,
     arguments: &[&str],
-    autostash: bool,
-    origin: RebaseOrigin,
+    mode: RebaseMode,
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<(), Error> {
@@ -472,7 +620,8 @@ fn run_with_policy(
     let mut continuing = false;
     loop {
         let requested = if continuing { &continuation[..] } else { arguments };
-        match run(repo, repo_path, requested, autostash && !continuing, origin, environment) {
+        let mode = RebaseMode { autostash: mode.autostash && !continuing, ..mode };
+        match run(repo, repo_path, requested, mode, environment) {
             Err(Error::RebaseConflict { commit_oid, sequencer_path, .. })
                 if policy.is_enabled() =>
             {
@@ -509,20 +658,6 @@ fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<C
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
     command.stdin(Stdio::null());
     Ok(command)
-}
-
-fn read_capped_stderr(mut reader: impl Read) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::with_capacity(MAX_REBASE_STDERR_BYTES);
-    let mut buffer = [0; REBASE_OUTPUT_READ_BUFFER_BYTES];
-    loop {
-        let read = reader.read(&mut buffer)?;
-        if read == 0 {
-            return Ok(bytes);
-        }
-        let remaining = MAX_REBASE_STDERR_BYTES.saturating_sub(bytes.len());
-        let retained = read.min(remaining);
-        bytes.extend_from_slice(&buffer[..retained]);
-    }
 }
 
 fn head_oid(repo: &Repository) -> Result<String, Error> {

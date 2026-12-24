@@ -12,6 +12,8 @@ pub use worktree_path::WorktreePathState;
 use worktree_path::registered_worktree_message;
 mod merge_recovery;
 pub use merge_recovery::MergeRecoveryRejection;
+mod discard;
+pub use discard::DiscardRejection;
 mod branch_upstream;
 mod conflict_agent;
 mod flow;
@@ -36,6 +38,8 @@ mod agent_bus;
 pub use agent_bus::AgentBusRejection;
 mod model_key;
 pub use model_key::ModelKeyRefusal;
+mod lfs_download;
+pub use lfs_download::LfsDownloadRefusal;
 mod rate_limit_kind;
 pub use rate_limit_kind::RateLimitKind;
 mod agent_run;
@@ -77,6 +81,7 @@ pub mod structural_identity;
 pub mod submodule;
 pub mod subtree;
 pub mod suggestion_apply;
+pub mod switch;
 
 pub use account_registry::AccountRegistryRejection;
 pub use branch_hygiene::BranchHygieneRejection;
@@ -93,11 +98,12 @@ pub use review_order_rules::{ReviewOrderRuleSource, ReviewOrderRulesRejection};
 pub use review_repository::{ReviewRepositoryBudget, ReviewRepositoryRejection};
 pub use saved_pr_view::SavedPrViewRejection;
 pub use stack::StackRejection;
-pub use stash::StashMutationRefusal;
+pub use stash::{IndexMark, StashMutationRefusal};
 pub use structural_identity::StructuralIdentityRejection;
 pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 pub use suggestion_apply::SuggestionApplyRejection;
+pub use switch::{SwitchMutationContext, SwitchMutationRefusal};
 
 use std::path::PathBuf;
 
@@ -176,6 +182,10 @@ fn render_conflict_paths(paths: &[String]) -> String {
 
 pub const MAX_DISPLAYED_CONFLICT_PATHS: usize = 10;
 
+pub(crate) fn render_saved_discard(id: &str) -> String {
+    format!("; the state before it is saved, `gv discard restore {id}` brings it back")
+}
+
 pub fn render_conflict_location(paths: &[String]) -> String {
     if paths.is_empty() {
         return String::new();
@@ -203,6 +213,13 @@ fn cause_suffix(cause: &Option<String>) -> String {
     }
 }
 
+fn lfs_download_host_display(host: &Option<String>) -> String {
+    match host {
+        Some(host) => format!(" ({host})"),
+        None => String::new(),
+    }
+}
+
 fn hook_output_display(stderr: &str) -> String {
     if stderr.is_empty() { String::new() } else { format!(": {stderr}") }
 }
@@ -223,6 +240,14 @@ pub enum CommitCause {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RebasedLeft {
+    #[error("your uncommitted changes conflict with it; they are kept in the stash")]
+    ConflictsKeptInStash,
+    #[error("your staged changes could not be staged again; they are in the files, unstaged")]
+    StagingNotRestored,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RebaseCause {
     CheckoutCollision,
@@ -238,6 +263,8 @@ pub enum TransportCause {
     HostKey,
     RepositoryNotFound,
     Protocol,
+    StalledTransfer,
+    ConnectionClosed,
     Other,
 }
 
@@ -275,9 +302,38 @@ impl std::fmt::Display for TransportCause {
             Self::HostKey => "SSH host key verification failed; verify the host key",
             Self::RepositoryNotFound => "repository was not found; check its path and access",
             Self::Protocol => "remote protocol failed; check the remote URL and server",
+            Self::StalledTransfer => {
+                "the connection stopped responding; the server may still be processing the \
+                 request, wait and retry"
+            }
+            Self::ConnectionClosed => {
+                "the server closed the connection before the transfer was complete; try again, and \
+                 send a large push in smaller parts"
+            }
             Self::Other => "network connection failed; check the remote and network",
         };
         formatter.write_str(message)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutomaticFetchRefusal {
+    UntrustedConfig,
+    UnsafeRefspec,
+    UnsupportedAddress,
+    SshMayAsk,
+}
+
+impl std::fmt::Display for AutomaticFetchRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::UntrustedConfig => "its configuration is not trusted for an unattended fetch",
+            Self::UnsafeRefspec => "its fetch refspec would move a local branch",
+            Self::UnsupportedAddress => "its address is not an HTTPS or SSH address",
+            Self::SshMayAsk => {
+                "its SSH settings use a jump host, a proxy command or options that may ask for input"
+            }
+        })
     }
 }
 
@@ -798,8 +854,21 @@ pub enum Error {
     )]
     PullConflict { paths: Vec<String> },
 
+    #[error("the rebase finished, but {left}")]
+    RebasedLocalChanges { left: RebasedLeft },
+
     #[error("merge recovery refused: {reason}")]
     MergeRecovery { reason: MergeRecoveryRejection },
+
+    #[error("discard refused: {reason}")]
+    Discard { reason: DiscardRejection },
+
+    #[error("{primary}{}", render_saved_discard(id))]
+    DiscardInterrupted {
+        #[source]
+        primary: Box<Error>,
+        id: String,
+    },
 
     #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
     StackRestackConflict { operation_id: String, branches: Vec<String> },
@@ -977,8 +1046,7 @@ pub enum Error {
     Signing { detail: String },
 
     #[error(
-        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid}); to overwrite deliberately pass --expected-remote-oid {}",
-        remote_oid_display(remote_oid),
+        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid})",
         remote_oid_display(remote_oid)
     )]
     PushNonFastForward {
@@ -986,6 +1054,16 @@ pub enum Error {
         branch_name: String,
         remote_oid: Option<String>,
         local_oid: String,
+    },
+
+    #[error(
+        "overwrite of '{branch_name}' on '{remote_name}' refused: the remote branch moved (remote {})",
+        remote_oid_display(observed_remote_oid)
+    )]
+    PushOverwriteRefused {
+        remote_name: String,
+        branch_name: String,
+        observed_remote_oid: Option<String>,
     },
 
     #[error(
@@ -1013,6 +1091,12 @@ pub enum Error {
 
     #[error("credential for '{host}' is missing")]
     MissingCredential { host: String, username: Option<String> },
+
+    #[error("Git LFS download refused{}: {reason}", lfs_download_host_display(host))]
+    LfsDownload { host: Option<String>, reason: LfsDownloadRefusal },
+
+    #[error("automatic fetch refused for '{remote_name}': {reason}")]
+    AutomaticFetchRefused { remote_name: String, reason: AutomaticFetchRefusal },
 
     #[error("credential store unavailable: {reason}")]
     CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason },
@@ -1288,6 +1372,9 @@ pub enum Error {
     #[error("'{worktree_path}' is a symlink and cannot be removed as a worktree")]
     WorktreeRemoveSymlink { worktree_path: String },
 
+    #[error("'{worktree_path}' holds another worktree at '{nested_path}'; remove that one first")]
+    WorktreeRemoveNested { worktree_path: String, nested_path: String },
+
     #[error("worktree was removed, but staged directory remains at {staging_path}: {detail}")]
     WorktreeStagedDeletionFailed {
         staging_path: PathBuf,
@@ -1417,6 +1504,13 @@ pub enum Error {
     #[error("stash operation refused: {reason}")]
     StashMutationRefused { operation: &'static str, reason: StashMutationRefusal },
 
+    #[error("switch operation refused: {reason}")]
+    SwitchMutationRefused {
+        operation: &'static str,
+        reason: SwitchMutationRefusal,
+        context: Box<SwitchMutationContext>,
+    },
+
     #[error(
         "subtree {operation} at '{prefix}' failed ({original}); rollback also failed: {rollback_detail}"
     )]
@@ -1506,7 +1600,9 @@ impl Error {
 
     pub fn root_cause(&self) -> &Error {
         match self {
-            Self::PrimaryCleanup { primary, .. } => primary.root_cause(),
+            Self::PrimaryCleanup { primary, .. } | Self::DiscardInterrupted { primary, .. } => {
+                primary.root_cause()
+            }
             _ => self,
         }
     }

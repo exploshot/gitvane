@@ -9,7 +9,7 @@ use agents::{
 use shared_errors::{Error, ModelKeyRefusal, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
-    OPENROUTER_SERVICE_URL,
+    KeyAccountUse, OPENROUTER_SERVICE_URL,
 };
 use shared_types::agent_runtime::{AgentRunId, AgentRunInput, BoundedText};
 use shared_types::agent_tooling::ModelField;
@@ -40,7 +40,7 @@ fn profile(
         credential,
         enabled: true,
         concurrency_cap: ACCOUNT_CAP,
-        automatic_use: false,
+        key_account_use: KeyAccountUse::Unasked,
         run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIME,
         updated_at_unix_seconds: ACCOUNT_TIME,

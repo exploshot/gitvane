@@ -32,12 +32,13 @@ use crate::messages::{
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
-    AgentSetupModel, AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionGate,
-    DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel,
-    FlowListing, FlowTab, ManagedPage, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft,
-    RunRow, Selection, SourceState, SplitSide, TaskBase, canvas_centre, metrics_view,
-    publish_notice, run_title, step_target,
+    AgentSetupModel, AgentStartQuestionModel, AgentTaskDraft, AgentsMode, CanvasBounds,
+    ControlRequest, DecisionGate, DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession,
+    FlowField, FlowLibraryModel, FlowListing, FlowTab, ManagedPage, Rect, ReplayOutcome,
+    RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase,
+    canvas_centre, metrics_view, publish_notice, run_title, step_target,
 };
+use crate::molecules::DialogFocus;
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
     agent_run_confirmation, agent_run_inspector, agent_run_list, agent_task_dialog,
@@ -59,6 +60,7 @@ mod dispatch;
 mod environment;
 mod reload_state;
 mod setup;
+mod start_question;
 mod surfaces;
 
 pub struct AgentSetupSettingsRequested(pub ManagedPage);
@@ -75,6 +77,8 @@ pub struct AgentsView {
     runs: AgentRunsModel,
     task: Option<AgentTaskDraft>,
     task_focus: FocusHandle,
+    start_question: AgentStartQuestionModel,
+    question_focus: DialogFocus,
     published_attention: Option<String>,
     run_owner: Option<Arc<RunOwner>>,
     calls_in_flight: bool,
@@ -129,6 +133,8 @@ impl AgentsView {
             runs,
             task: None,
             task_focus: cx.focus_handle(),
+            start_question: AgentStartQuestionModel::default(),
+            question_focus: DialogFocus::new(cx),
             published_attention: None,
             run_owner: None,
             calls_in_flight: false,
@@ -197,6 +203,7 @@ impl AgentsView {
         if self.repository.as_deref() != active {
             self.repository = active.map(Path::to_path_buf);
             self.task = None;
+            self.start_question.cancel();
             self.dismiss_run_load_failures(cx);
             self.messages.update(cx, |messages, cx| {
                 messages.dismiss_group(copy::AGENT_TOOL_CALLS_GROUP, cx);
@@ -212,13 +219,36 @@ impl AgentsView {
             self.runs.set_repository(self.repository.as_deref());
             self.environment = AgentEnvironmentModel::default();
             self.channels.model = AgentChannelsModel::default();
+            self.setup = AgentSetupModel::default();
             self.map = AgentMapSession::default();
             self.reload_runs(cx);
+            self.reload_repository_choice(cx);
             if self.runs.mode() == AgentsMode::Map {
                 self.reload_map(cx);
             }
         }
         cx.notify();
+    }
+
+    fn reload_repository_choice(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.repository.clone() else {
+            if self.runs.set_repository_choice(None) {
+                self.repository_choice_changed(cx);
+            }
+            return;
+        };
+        self.runs.repository_choice_requested();
+        let work = self.runs_backend.repository_choice(path);
+        self.runs_job(
+            RunsJob::load(None).failing(|view| view.runs.repository_choice_failed()),
+            work,
+            |view, choice, cx| {
+                if view.runs.set_repository_choice(choice) {
+                    view.repository_choice_changed(cx);
+                }
+            },
+            cx,
+        );
     }
 
     fn watch_store(cx: &mut Context<Self>) {
@@ -266,6 +296,9 @@ impl AgentsView {
 
     fn store_checked(&mut self, changed: bool, cx: &mut Context<Self>) {
         self.store_changed |= changed;
+        if changed {
+            self.reload_repository_choice(cx);
+        }
         if self.store_changed || !self.runs.loaded() {
             self.refresh_changed_runs(cx);
         }
@@ -358,6 +391,12 @@ impl AgentsView {
                         }
                         if let Some(failed) = job.failed {
                             failed(view);
+                        }
+                        if let Some(start) = job.start.clone()
+                            && view.start_question.offer(start, &error)
+                        {
+                            cx.notify();
+                            return;
                         }
                         let (kind, detail) = if job.flow {
                             (MessageKind::FlowLibraryFailed, error.to_string())
@@ -867,6 +906,14 @@ impl AgentsView {
                     self.task = None;
                 }
             }
+            AgentRunAction::PickStartAnswer(answer) => self.start_question.pick(answer),
+            AgentRunAction::ConfirmStartAnswer => self.confirm_start_answer(cx),
+            AgentRunAction::CancelStartQuestion => self.start_question.cancel(),
+            AgentRunAction::OpenAgentAccessQuestion => {
+                if let Some(path) = self.repository.clone() {
+                    self.start_question.open_choice(path);
+                }
+            }
         }
         cx.notify();
     }
@@ -950,7 +997,10 @@ impl AgentsView {
         self.runs_job(
             RunsJob::flow(copy::JOB_LOADING_RUNS, copy::FLOW_RUNS_FAILED, copy::FLOW_RUNS_GROUP),
             work,
-            move |view, executions, _| view.model.apply_executions(&flow_id, executions),
+            move |view, (executions, starters), _| {
+                view.model.apply_starters(starters);
+                view.model.apply_executions(&flow_id, executions);
+            },
             cx,
         );
     }
@@ -984,7 +1034,7 @@ impl AgentsView {
         let Some((path, definition)) = self.model.preflight_request() else {
             return;
         };
-        let work = self.backend.isolation(definition);
+        let work = self.backend.isolation(path.clone(), definition);
         let job = RunsJob::flow(
             copy::JOB_CHECKING_ISOLATION,
             copy::FLOW_ISOLATION_FAILED,
@@ -1536,6 +1586,9 @@ impl Render for AgentsView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             );
+        let asking =
+            self.runs.mode() == AgentsMode::Runs && self.start_question.question().is_some();
+        self.question_focus.follow_inside(asking, window, cx);
         let row = || div().flex().size_full();
         let pane = |row: Div| div().flex_1().min_h_0().child(row);
         let body = match self.runs.mode() {
@@ -1572,6 +1625,7 @@ impl Render for AgentsView {
                         &self.task_focus,
                         &on_run_action,
                     ))
+                    .children(self.start_question_modal(&on_run_action))
                     .children(self.environment_confirmation(cx))
             }
             AgentsMode::Map => pane(row().child(self.map_surface(now, &log_filter, cx))),

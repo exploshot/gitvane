@@ -20,6 +20,7 @@ use providers::transport::pagination::PageCursor;
 use providers::transport::{ApiClient, ReqwestTransport, SpendCaller, TransportConfig};
 use serde_json::{Value, json};
 use shared_errors::Error;
+use shared_types::check_outcome::FORK_PIPELINE_NOT_COUNTED;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::path::Path;
@@ -349,7 +350,7 @@ async fn private_notes_publish_as_one_bulk_after_the_head_is_reverified() {
             FixtureReply::json(json!({})),
             FixtureReply::json(json!({"approved":false,"approved_by":[]})),
             FixtureReply::json(
-                json!([{"id":51,"sha":HEAD,"status":"success"},{"id":50,"sha":BASE,"status":"failed"}]),
+                json!([{"id":52,"project_id":99,"sha":HEAD,"status":"success"},{"id":51,"project_id":42,"sha":HEAD,"status":"failed"},{"id":50,"project_id":42,"sha":BASE,"status":"failed"}]),
             ),
             FixtureReply::json(
                 json!({"approved":true,"approved_by":[{"user":{"id":1,"username":"reviewer"}}]}),
@@ -370,11 +371,16 @@ async fn private_notes_publish_as_one_bulk_after_the_head_is_reverified() {
         adapter.approvals(&identity(&scope), 7).await.unwrap(),
         CapabilityOutcome::Available(_)
     ));
-    let pipelines = adapter
+    let read = adapter
         .merge_request_pipelines(&identity(&scope), 7, HEAD, PageCursor::First)
         .await
         .unwrap();
+    assert_eq!(read.uncounted.len(), 1);
+    assert_eq!(read.uncounted[0].run_id, "52");
+    assert_eq!(read.uncounted[0].message, FORK_PIPELINE_NOT_COUNTED);
+    let pipelines = read.page;
     assert_eq!(pipelines.items.len(), 1);
+    assert_eq!(pipelines.items[0].id, "51");
     assert_eq!(pipelines.items[0].head_oid, HEAD);
     assert!(matches!(
         adapter.approve(&identity(&scope), 7, HEAD).await.unwrap(),

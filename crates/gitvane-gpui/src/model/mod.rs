@@ -34,6 +34,7 @@ mod agent_map;
 mod agent_metrics;
 mod agent_runs;
 mod agent_setup;
+mod agent_start_question;
 mod agent_task_draft;
 mod blame;
 mod branch_contains;
@@ -72,6 +73,7 @@ mod diff_range;
 mod diff_sources;
 mod diff_syntax;
 mod diff_threads;
+mod discard;
 mod edge_router;
 mod engine;
 mod excalidraw;
@@ -188,6 +190,7 @@ mod stack_operation;
 mod stack_plan;
 mod stash_preview;
 mod submodule_history;
+mod switch_dialog;
 mod tab_drag;
 mod tab_model;
 mod text_flow;
@@ -228,12 +231,18 @@ pub use agent_metrics::{
     throughput_window_start_ms,
 };
 pub use agent_runs::{
-    AgentRunAction, AgentRunsModel, AgentsMode, ConsoleTab, ControlRequest, DETAIL_TAB_CONSOLE,
-    DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunGroup, RunRow, Selection,
-    line_matches, publish_notice, run_controls, run_kind_label, run_state_label, run_state_tone,
-    run_title, tool_call_deadline,
+    AgentRunAction, AgentRunsModel, AgentsMode, ChoiceLoad, ConsoleTab, ControlRequest,
+    DETAIL_TAB_CONSOLE, DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunGroup,
+    RunRow, Selection, line_matches, publish_notice, run_controls, run_kind_label, run_state_label,
+    run_state_tone, run_title, tool_call_deadline,
 };
-pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupStep};
+pub use agent_setup::{
+    AgentSetupAction, AgentSetupModel, SetupKey, SetupStep, SetupStepState, agent_setup_intro,
+};
+pub use agent_start_question::{
+    AccountPreferenceQuestion, AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart,
+    StartAnswer,
+};
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
     TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
@@ -267,7 +276,10 @@ pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
-pub use companion::{CompanionReadout, companion_action_line, companion_rows};
+pub use companion::{
+    CompanionReadout, CompanionRowKind, companion_action_line, companion_identity,
+    companion_row_kind, companion_rows,
+};
 pub use compare_files::{CompareFiles, RangeSummary};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
@@ -275,8 +287,8 @@ pub use composer::{
     ComposerRefusal, commit_prefix, message_notices,
 };
 pub use conflicts::{
-    ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine,
-    PaneText, ResultEditor,
+    ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkChoice, HunkPick,
+    HunkState, LineSelection, PaneLine, PaneText, ResultEditor,
 };
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use constellation::{
@@ -327,11 +339,12 @@ pub use detail::{
     StatCells, StatsTruncation, StatusCode, Unavailable, initials, with_trailer_breaks,
 };
 pub use diff::{
-    Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,
-    DiffModel, DiffRead, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, FilePaths,
-    GapRow, ImageDimensions, ImageNotice, ImagePreview, LineAnchor, LoadedImage, PictureId,
-    ReadyImage, TokenCache, UassetPreview, UassetReady, diff_read, flatten, image_change_line,
-    image_preview, is_uasset_path, uasset_notice_line, uasset_preview,
+    Anchoring, BinaryNotice, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView,
+    DiffMode, DiffModel, DiffRead, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation,
+    FilePaths, GapRow, ImageDimensions, ImageNotice, ImagePreview, LfsDownloadTarget, LineAnchor,
+    LoadedImage, PictureId, ReadyImage, TokenCache, UassetPreview, UassetReady, diff_read, flatten,
+    image_change_line, image_lfs_target, image_preview, is_uasset_path, lfs_download_too_large,
+    uasset_lfs_target, uasset_notice_line, uasset_preview,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
@@ -344,6 +357,11 @@ pub use diff_syntax::{
     text_runs, word_emphasis,
 };
 pub use diff_threads::{ThreadBlock, ThreadColumn, card_thread_block};
+pub use discard::{
+    DiscardMutationSummary, DiscardRetry, DiscardRow, DiscardSaveRequired, DiscardsModalAction,
+    DiscardsModalModel, DiscardsStatus, discard_capture, discard_rows, discard_summary,
+    save_required_mutation, save_required_plan,
+};
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
 pub use engine::{consent_rows, fetch_outcome_rows, push_outcome_rows, repository_engine_rows};
 pub use excalidraw::{Drawing, DrawingError, drawing_preview, excalidraw_drawing};
@@ -371,7 +389,7 @@ pub use flow_workspace::{
     FlowDetailRow, RepositoryChoice, RunDraft, RunField, StepCard, edge_target, flow_detail_rows,
     step_cards,
 };
-pub use footer::{FooterBranch, FooterHead};
+pub use footer::{FetchHistory, FooterBranch, FooterHead};
 pub use forge_clone::{FirstRun, ForgeAction, ForgeBrowser, ForgeListing, WizardStep};
 pub use graph::{
     CommitRowView, GraphModel, GraphRow, GraphRowKey, GraphStatus, PageEffect, PageRequest,
@@ -494,7 +512,7 @@ pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
     OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,
     OperationsModel, RebaseTyped, RecoveryRow, SessionRow, UndoOffer, block_line, classify_results,
-    finish_plan, integration_commits_line, integration_label, integration_leftover,
+    ends_conflicts, finish_plan, integration_commits_line, integration_label, integration_leftover,
     integration_slug, recovery_plan, recovery_rows, session_from_outcome, session_rows,
     submit_plan, undo_offer,
 };
@@ -587,9 +605,10 @@ pub use repository_pull_requests::{
     local_listing_error, not_linked_line, replay_held, sync_outcome,
 };
 pub use repository_settings::{
-    DetectedTrackerBindings, PendingChange, RepositoryAccessBody, RepositoryGrantRow,
-    RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
-    RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
+    AgentAccessSettingsBody, DetectedTrackerBindings, PendingChange, RepositoryAccessBody,
+    RepositoryGrantRow, RepositoryHead, RepositorySettingsAction, RepositorySettingsBody,
+    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsRow,
+    RepositorySettingsTab, RevokeRefusal, agent_choice_label,
 };
 pub(crate) use review_actions::refused;
 pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};
@@ -657,6 +676,7 @@ pub use stack_plan::{
 };
 pub use stash_preview::{StashCommand, StashPart, StashPreview};
 pub use submodule_history::{SubmoduleHistory, SubmoduleModalAction, SubmodulePage};
+pub use switch_dialog::{SwitchDialogAction, SwitchDialogState};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
 pub use text_flow::{HOffset, RowHeights, TextFlow, WrappedText, char_count};

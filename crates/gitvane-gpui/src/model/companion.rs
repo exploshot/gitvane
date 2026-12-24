@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
-use gitvane_core::companion::{PairingStage, pairing_code};
+use gitvane_core::companion::PairingStage;
 use providers::team_document_iroh::{EndpointStatus, RelayMissing};
-use shared_errors::{Error, Result};
+use shared_errors::Error;
 use shared_types::companion::{
     CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome,
 };
 
 use super::managed::{action, row};
 use super::times::absolute_label;
-use super::{ManagedAction, ManagedCommand, ManagedRow};
+use super::{ManagedCommand, ManagedRow};
 use crate::copy;
 use crate::messages::failure_detail;
 
@@ -27,85 +27,138 @@ pub struct CompanionReadout {
     pub actions: Vec<CompanionActionRecord>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionRowKind {
+    Pair,
+    Device,
+    Endpoint,
+    Action,
+}
+
+pub fn companion_row_kind(row: &ManagedRow) -> CompanionRowKind {
+    if row.id == PAIR_ROW_ID {
+        CompanionRowKind::Pair
+    } else if row.id.starts_with(DEVICE_ROW_PREFIX) {
+        CompanionRowKind::Device
+    } else if row.id == ENDPOINT_ROW_ID {
+        CompanionRowKind::Endpoint
+    } else {
+        CompanionRowKind::Action
+    }
+}
+
 fn fingerprint_line(fingerprint: &str) -> String {
-    copy::labelled(copy::COMPANION_FINGERPRINT, fingerprint)
+    copy::labelled(copy::COMPANION_FINGERPRINT, copy::companion_fingerprint_label(fingerprint))
+}
+
+pub fn companion_identity(device: &CompanionDevice) -> String {
+    std::iter::once(fingerprint_line(&device.fingerprint))
+        .chain(
+            absolute_label(device.paired_at_ms)
+                .map(|at| copy::labelled(copy::COMPANION_PAIRED, at)),
+        )
+        .collect::<Vec<_>>()
+        .join(copy::COMPANION_SUMMARY_SEPARATOR)
 }
 
 fn device_row(device: &CompanionDevice) -> ManagedRow {
-    let time = |label: &str, at: i64| absolute_label(at).map(|at| copy::labelled(label, at));
-    let lines = std::iter::once(fingerprint_line(&device.fingerprint))
-        .chain(time(copy::COMPANION_PAIRED, device.paired_at_ms))
-        .chain(device.last_active_ms.and_then(|at| time(copy::COMPANION_LAST_ACTIVE, at)))
-        .chain([copy::companion_rights(&device.capabilities)]);
-    let mut actions = CompanionCapability::ALL
-        .into_iter()
-        .map(|capability| {
-            let held = device.capabilities.contains(&capability);
-            action(
-                copy::companion_action(capability, held),
-                ManagedCommand::AllowCompanion {
-                    device: device.id.clone(),
-                    capability,
-                    allowed: !held,
-                },
-            )
-        })
-        .collect::<Vec<_>>();
-    actions.push(action(
-        copy::ACTION_REVOKE,
-        ManagedCommand::BeginRevokeCompanion {
-            device: device.id.clone(),
-            name: copy::companion_subject(&device.name, &device.fingerprint),
-        },
-    ));
+    let active = match device.last_active_ms.and_then(absolute_label) {
+        Some(at) => copy::labelled(copy::COMPANION_LAST_ACTIVE, at),
+        None => copy::labelled(copy::COMPANION_LAST_ACTIVE, copy::COMPANION_NEVER),
+    };
+    let count =
+        copy::companion_permission_count(device.capabilities.len(), CompanionCapability::ALL.len());
     row(
         format!("{DEVICE_ROW_PREFIX}{}", device.id),
         &device.name,
-        lines.collect::<Vec<_>>().join(copy::ENGINE_DETAIL_SEPARATOR),
-        actions,
+        [active, count].join(copy::COMPANION_SUMMARY_SEPARATOR),
+        vec![action(
+            copy::COMPANION_MANAGE,
+            ManagedCommand::ManageCompanion(Box::new(device.clone())),
+        )],
     )
 }
 
-fn confirm_row(phone: &CompanionDevice) -> ManagedRow {
-    let settle = |label: &str, confirmed: bool| {
-        action(label, ManagedCommand::SettleCompanion { device: phone.id.clone(), confirmed })
+fn companion_reach_hint(endpoint: Option<&EndpointStatus>) -> &'static str {
+    match endpoint {
+        Some(endpoint) => reach_line(endpoint),
+        None => copy::COMPANION_REACH_NO_RELAY,
+    }
+}
+
+fn pairing_row(
+    pairing: Option<&PairingStage>,
+    paired: bool,
+    endpoint: Option<&EndpointStatus>,
+) -> ManagedRow {
+    let command = match pairing {
+        Some(pairing) => ManagedCommand::ShowCompanionPairing(Box::new(pairing.clone())),
+        None => ManagedCommand::PairCompanion,
     };
-    let lines = [
-        fingerprint_line(&phone.fingerprint),
-        copy::labelled(copy::COMPANION_GIVEN_NAME, &phone.name),
-        copy::COMPANION_CONFIRM_HINT.to_owned(),
-    ];
+    let title = match pairing {
+        Some(PairingStage::Confirm(_)) => copy::COMPANION_CONFIRM_TITLE,
+        _ if paired => copy::COMPANION_PAIR_TITLE,
+        _ => copy::COMPANION_NONE_TITLE,
+    };
+    let (hint, label) = match pairing {
+        Some(PairingStage::Confirm(_)) => {
+            (copy::COMPANION_REVIEW_HINT.to_owned(), copy::COMPANION_REVIEW)
+        }
+        _ => (copy::companion_pair_hint(companion_reach_hint(endpoint)), copy::COMPANION_PAIR),
+    };
+    row(PAIR_ROW_ID, title, hint, vec![action(label, command)])
+}
+
+fn reach_line(endpoint: &EndpointStatus) -> &'static str {
+    match (endpoint.relays.as_slice(), &endpoint.relay_missing) {
+        ([], Some(RelayMissing::NotOffered)) => copy::COMPANION_REACH_NOT_OFFERED,
+        ([], Some(RelayMissing::Unreachable)) => copy::COMPANION_REACH_UNREACHABLE,
+        ([], None) => copy::COMPANION_REACH_NO_RELAY,
+        (relays, _) if relays.iter().any(|(_, connected)| *connected) => {
+            copy::COMPANION_REACH_RELAY
+        }
+        _ => copy::COMPANION_REACH_RELAY_DOWN,
+    }
+}
+
+fn detail_row(label: &str, value: String) -> ManagedRow {
+    let copied = action(copy::COMPANION_COPY, ManagedCommand::CopyText(value.clone()));
+    row(format!("{ENDPOINT_ROW_ID}-{label}"), label, value, vec![copied])
+}
+
+fn fingerprint_detail_row(fingerprint: &str) -> ManagedRow {
+    let copied = action(copy::COMPANION_COPY, ManagedCommand::CopyText(fingerprint.to_owned()));
     row(
-        PAIR_ROW_ID,
-        copy::COMPANION_CONFIRM_TITLE,
-        lines.join(copy::ENGINE_DETAIL_SEPARATOR),
-        vec![
-            ManagedAction { primary: true, ..settle(copy::COMPANION_CONFIRM, true) },
-            settle(copy::COMPANION_DECLINE, false),
-        ],
+        format!("{ENDPOINT_ROW_ID}-{}", copy::COMPANION_FINGERPRINT),
+        copy::COMPANION_FINGERPRINT,
+        copy::companion_fingerprint_label(fingerprint),
+        vec![copied],
     )
 }
 
-fn pairing_row(pairing: Option<&PairingStage>) -> Result<ManagedRow> {
-    let pair = |label: &str| vec![action(label, ManagedCommand::PairCompanion)];
-    Ok(match pairing {
-        Some(PairingStage::Confirm(phone)) => confirm_row(phone),
-        Some(PairingStage::Scan(link)) => ManagedRow {
-            code: Some(Arc::new(pairing_code(link)?)),
-            ..row(
-                PAIR_ROW_ID,
-                copy::COMPANION_SCAN_TITLE,
-                copy::COMPANION_SCAN_HINT,
-                pair(copy::COMPANION_PAIR_AGAIN),
-            )
-        },
-        None => row(
-            PAIR_ROW_ID,
-            copy::COMPANION_PAIR_TITLE,
-            copy::COMPANION_PAIR_HINT,
-            pair(copy::COMPANION_PAIR),
-        ),
-    })
+fn relay_detail_row(relays: &[(String, bool)]) -> ManagedRow {
+    let id = format!("{ENDPOINT_ROW_ID}-{}", copy::COMPANION_RELAY);
+    if relays.is_empty() {
+        return row(id, copy::COMPANION_RELAY, copy::COMPANION_NO_RELAY, Vec::new());
+    }
+    let shown = relays.iter().map(|(url, connected)| copy::companion_relay(url, *connected));
+    let raw = relays.iter().map(|(url, _)| url.as_str()).collect::<Vec<_>>();
+    let copied = ManagedCommand::CopyText(raw.join(copy::COMPANION_LIST_SEPARATOR));
+    row(
+        id,
+        copy::COMPANION_RELAY,
+        shown.collect::<Vec<_>>().join(copy::COMPANION_LIST_SEPARATOR),
+        vec![action(copy::COMPANION_COPY, copied)],
+    )
+}
+
+fn endpoint_details(endpoint: &EndpointStatus) -> Vec<ManagedRow> {
+    let addresses = endpoint.addresses.iter().map(ToString::to_string).collect::<Vec<_>>();
+    vec![
+        fingerprint_detail_row(&endpoint.fingerprint),
+        detail_row(copy::COMPANION_ADDRESSES, addresses.join(copy::COMPANION_LIST_SEPARATOR)),
+        relay_detail_row(&endpoint.relays),
+    ]
 }
 
 fn endpoint_row(endpoint: Option<&EndpointStatus>, failure: Option<&Error>) -> ManagedRow {
@@ -117,39 +170,23 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>, failure: Option<&Error>) -> M
             Vec::new(),
         );
     };
-    let addresses = endpoint.addresses.iter().map(ToString::to_string).collect::<Vec<_>>();
-    let relays = match endpoint.relays.as_slice() {
-        [] => match endpoint.relay_missing {
-            Some(RelayMissing::NotOffered) => copy::COMPANION_RELAY_NOT_OFFERED,
-            Some(RelayMissing::Unreachable) => copy::COMPANION_RELAY_UNREACHABLE,
-            None => copy::COMPANION_NO_RELAY,
-        }
-        .to_owned(),
-        relays => relays
-            .iter()
-            .map(|(url, connected)| copy::companion_relay(url, *connected))
-            .collect::<Vec<_>>()
-            .join(copy::COMPANION_LIST_SEPARATOR),
-    };
-    let lines = [
-        fingerprint_line(&endpoint.fingerprint),
-        copy::labelled(copy::COMPANION_ADDRESSES, addresses.join(copy::COMPANION_LIST_SEPARATOR)),
-        copy::labelled(copy::COMPANION_RELAY, relays),
-    ];
-    let failure =
-        failure.map(|error| copy::labelled(copy::COMPANION_NOT_REGISTERED, failure_detail(error)));
-    row(
-        ENDPOINT_ROW_ID,
-        copy::COMPANION_ENDPOINT_TITLE,
-        lines.into_iter().chain(failure).collect::<Vec<_>>().join(copy::ENGINE_DETAIL_SEPARATOR),
-        Vec::new(),
-    )
+    let details = action(
+        copy::COMPANION_DETAILS,
+        ManagedCommand::ShowCompanionDetails(endpoint_details(endpoint)),
+    );
+    ManagedRow {
+        failure: failure.map(|error| (copy::COMPANION_NOT_REGISTERED, failure_detail(error))),
+        ..row(ENDPOINT_ROW_ID, copy::COMPANION_ENDPOINT_TITLE, reach_line(endpoint), vec![details])
+    }
 }
 
 pub fn companion_action_line(action: &CompanionActionRecord) -> String {
     let outcome = match &action.outcome {
         CompanionOutcome::Started => copy::COMPANION_ACTION_STARTED.to_owned(),
-        CompanionOutcome::Done => copy::COMPANION_ACTION_DONE.to_owned(),
+        CompanionOutcome::Done
+        | CompanionOutcome::Noted { .. }
+        | CompanionOutcome::RunStarted { .. }
+        | CompanionOutcome::FlowStarted { .. } => copy::COMPANION_ACTION_DONE.to_owned(),
         CompanionOutcome::Failed { code } => copy::labelled(copy::COMPANION_ACTION_FAILED, code),
     };
     [copy::companion_subject(&action.name, &action.fingerprint), action.target.clone(), outcome]
@@ -168,10 +205,15 @@ fn action_row(action: &CompanionActionRecord) -> ManagedRow {
     )
 }
 
-pub fn companion_rows(readout: &CompanionReadout) -> Result<Vec<ManagedRow>> {
-    Ok(std::iter::once(pairing_row(readout.pairing.as_ref())?)
+pub fn companion_rows(readout: &CompanionReadout) -> Vec<ManagedRow> {
+    let pairing = pairing_row(
+        readout.pairing.as_ref(),
+        !readout.devices.is_empty(),
+        readout.endpoint.as_ref(),
+    );
+    std::iter::once(pairing)
         .chain(readout.devices.iter().map(device_row))
         .chain([endpoint_row(readout.endpoint.as_ref(), readout.registration_failure.as_deref())])
         .chain(readout.actions.iter().take(SHOWN_ACTIONS).map(action_row))
-        .collect())
+        .collect()
 }

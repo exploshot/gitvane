@@ -41,6 +41,23 @@ pub fn settings_row_frame(
         .child(layout::inline(layout::LOOSE).children(controls))
 }
 
+pub fn compact_toggle_row(
+    selector: String,
+    label: SharedString,
+    help: SharedString,
+    control: AnyElement,
+) -> Div {
+    div()
+        .debug_selector(move || selector.clone())
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_x_4()
+        .py_2()
+        .child(v_flex().min_w_0().gap_1().child(section_title(label)).child(muted_text(help)))
+        .child(control)
+}
+
 pub struct SettingRowMeta {
     pub label: SharedString,
     pub help: SharedString,
@@ -184,6 +201,7 @@ pub fn select_row<A: Clone + 'static>(
             DropdownAlign::End,
             move |_, _, cx| dismiss(close.clone(), cx),
         )
+        .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
         .into_any_element()],
     )
 }

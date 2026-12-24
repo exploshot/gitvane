@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use git2::{Branch, BranchType, Direction, ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{BranchRef, RefKind};
@@ -5,12 +7,17 @@ use shared_types::{BranchRef, RefKind};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 
+const DEFAULT_BRANCH: &str = "default_branch";
+const REMOTE_HEAD_GLOB: &str = "refs/remotes/*/HEAD";
+const HEAD_SUFFIX: &str = "HEAD";
+const CONVENTIONAL_DEFAULT_BRANCHES: [&str; 2] = ["main", "master"];
 const LOCAL_REMOTE_MARKER: &str = ".";
 const GLOB_SUFFIX: char = '*';
 const BRANCH_CONFIG_SECTION: &str = "branch";
 const BRANCH_REMOTE_KEY: &str = "remote";
 const BRANCH_MERGE_KEY: &str = "merge";
 const DIVERGENCE_OPERATION: &str = "branches_divergence";
+const REFERENCE_COMMIT_OPERATION: &str = "reference_commit";
 
 struct FetchMapping {
     source: String,
@@ -214,20 +221,86 @@ fn collect_local_branches(
             operation: "branches_assign_counts",
             detail: format!("missing listed branch at index {index}"),
         })?;
-        let (ahead, behind) = repo
-            .graph_ahead_behind(local, upstream)
-            .map_err(|err| git_err(DIVERGENCE_OPERATION, err))?;
-        branch.ahead = u32::try_from(ahead).map_err(|err| Error::Git {
-            operation: DIVERGENCE_OPERATION,
-            detail: err.to_string(),
-        })?;
-        branch.behind = u32::try_from(behind).map_err(|err| Error::Git {
-            operation: DIVERGENCE_OPERATION,
-            detail: err.to_string(),
-        })?;
+        (branch.ahead, branch.behind) = divergence(repo, local, upstream)?;
     }
     checkpoint()?;
     Ok(())
+}
+
+fn divergence(repo: &Repository, local: Oid, upstream: Oid) -> Result<(u32, u32), Error> {
+    let (ahead, behind) = repo
+        .graph_ahead_behind(local, upstream)
+        .map_err(|err| git_err(DIVERGENCE_OPERATION, err))?;
+    let counted = |commits: usize| {
+        u32::try_from(commits)
+            .map_err(|err| Error::Git { operation: DIVERGENCE_OPERATION, detail: err.to_string() })
+    };
+    Ok((counted(ahead)?, counted(behind)?))
+}
+
+pub fn count_branch_divergence(
+    repo_path: &str,
+    branches: &mut [BranchRef],
+    keep_counting: &dyn Fn() -> bool,
+) -> Result<BTreeSet<String>, Error> {
+    let mut uncounted = BTreeSet::new();
+    let repo = open_repository(repo_path)?;
+    let tracking = TrackingIndex::load(&repo)?;
+    for branch in branches.iter_mut().filter(|held| matches!(held.kind, RefKind::LocalBranch)) {
+        let (_, Some(upstream)) = local_branch_upstream_info(&repo, &tracking, &branch.name)?
+        else {
+            continue;
+        };
+        if !keep_counting() {
+            uncounted.insert(branch.full_name.clone());
+            continue;
+        }
+        let local = crate::validation::parse_repository_oid(&repo, &branch.target_sha)
+            .map_err(|err| git_err(DIVERGENCE_OPERATION, err))?;
+        (branch.ahead, branch.behind) = divergence(&repo, local, upstream)?;
+    }
+    Ok(uncounted)
+}
+
+pub fn is_default_branch(repo_path: &str, name: &str) -> Result<bool, Error> {
+    let repo = open_repository(repo_path)?;
+    let failed = |err| git_err(DEFAULT_BRANCH, err);
+    let mut known = false;
+    for head in repo.references_glob(REMOTE_HEAD_GLOB).map_err(failed)? {
+        let head = head.map_err(failed)?;
+        let remote = head.name().map_err(failed)?.strip_suffix(HEAD_SUFFIX);
+        let target = head.symbolic_target().map_err(failed)?;
+        if let (Some(remote), Some(target)) = (remote, target) {
+            known = true;
+            if target.strip_prefix(remote) == Some(name) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(!known && CONVENTIONAL_DEFAULT_BRANCHES.contains(&name))
+}
+
+pub fn reference_commit(repo_path: &str, full_name: &str) -> Result<Option<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let reference = match repo.find_reference(full_name) {
+        Ok(found) => found,
+        Err(err) if matches!(err.code(), ErrorCode::NotFound | ErrorCode::InvalidSpec) => {
+            return Ok(None);
+        }
+        Err(err) => return Err(git_err(REFERENCE_COMMIT_OPERATION, err)),
+    };
+    match reference.peel(ObjectType::Commit) {
+        Ok(commit) => Ok(Some(commit.id().to_string())),
+        Err(err)
+            if matches!(
+                err.code(),
+                ErrorCode::Peel | ErrorCode::InvalidSpec | ErrorCode::NotFound
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(err) => Err(git_err(REFERENCE_COMMIT_OPERATION, err)),
+    }
 }
 
 fn collect_remote_branches(

@@ -17,6 +17,165 @@ struct FixtureWorld: Sendable {
     var resolved: Set<String> = ["t1"]
     var replies: [CompanionReviewComment] = []
     var pull = FixtureWorld.openPull
+    var agentPlace = CompanionAgentPlace.computer
+
+    var agentOptions: CompanionAgentOptions {
+        CompanionAgentOptions(
+            place: agentPlace, ready: agentPlace == .computer,
+            accounts: [CompanionAgentAccount(key: "one", name: "Work plan", paidByKey: false)],
+            automaticPaidByKey: true,
+            branches: [CompanionAgentBranch(name: "main", head: "8c41f0be2277", current: true)],
+            flows: [
+                CompanionAgentFlow(id: "review", name: "Implement and review", version: 1, onComputer: false, paidByKey: false),
+                CompanionAgentFlow(id: "release", name: "Release train", version: 2, onComputer: true, paidByKey: false),
+            ],
+            executions: [], stamp: "shown")
+    }
+
+    var isBusy: Bool { repositories.count > 1 }
+
+    static let inbox = [
+        CompanionInboxItem(
+            repository: "a", repositoryName: "gitvane", number: 412,
+            title: "Share graph pages instead of copying them", author: "ada", reason: .reviewRequested,
+            draft: false, failingChecks: nil, updatedAtSeconds: ago(35) / 1_000, stored: true),
+        CompanionInboxItem(
+            repository: nil, repositoryName: "example/orbit", number: 77,
+            title: "Retry uploads after a dropped connection", author: "lin", reason: .reviewRequested,
+            draft: false, failingChecks: nil, updatedAtSeconds: ago(200) / 1_000, stored: false),
+        CompanionInboxItem(
+            repository: "b", repositoryName: "weather-station", number: 18,
+            title: "Read the rain gauge every minute", author: "you", reason: .authored, draft: true,
+            failingChecks: 2, updatedAtSeconds: ago(1_500) / 1_000, stored: false),
+    ]
+
+    static let dashboard = [
+        CompanionDashboardRow(
+            repository: "a", name: "gitvane", state: .ready, branch: "feat/graph-pages", changed: 3,
+            conflicted: 0, ahead: 2, behind: 1, failingChecks: 0, waitingReviews: 1),
+        CompanionDashboardRow(
+            repository: "b", name: "weather-station", state: .ready, branch: "main", changed: 0,
+            conflicted: 0, ahead: 0, behind: 0, failingChecks: 1, waitingReviews: 0),
+    ]
+
+    private static func commit(
+        _ digit: String, _ subject: String, _ author: String, minutes: Double, names: [String] = []
+    ) -> CompanionCommit {
+        CompanionCommit(
+            id: String(repeating: digit, count: 40), subject: subject, author: author,
+            atSeconds: ago(minutes) / 1_000, names: names)
+    }
+
+    static let commits = [
+        commit("8", "Share graph pages instead of copying them", "ada", minutes: 40, names: ["feat/graph-pages"]),
+        commit("7", "Keep the cursor valid after a refresh", "ada", minutes: 180),
+        commit("6", "Count lanes once per page", "lin", minutes: 1_600, names: ["main", "origin/main", "v0.4.0"]),
+    ]
+
+    static let earlierCommits = [commit("5", "Start the graph pages", "you", minutes: 4_000)]
+
+    static let commitMessage =
+        "Share graph pages instead of copying them\n\nThe reader keeps the page while it scrolls."
+
+    static let workspace = CompanionWorkspace(
+        head: "8c41f0be2277", branch: "feat/graph-pages", upstream: "origin/feat/graph-pages",
+        pushTarget: CompanionPushTarget(remote: "origin", branch: "feat/graph-pages", seen: "target"),
+        ahead: 2, behind: 1,
+        files: [
+            CompanionWorkFile(
+                key: "k1", path: "crates/git-engine/src/graph_pages.rs", staged: true, unstaged: false,
+                untracked: false, conflicted: false),
+            CompanionWorkFile(
+                key: "k2", path: "crates/git-engine/src/lib.rs", staged: false, unstaged: true,
+                untracked: false, conflicted: false),
+            CompanionWorkFile(
+                key: "k3", path: "docs/graph-pages.md", staged: false, unstaged: true,
+                untracked: true, conflicted: false),
+        ],
+        count: 3, filesSeen: "files", stagedSeen: "staged", blocker: nil, mayChange: true,
+        maySync: true, mayRewrite: true)
+
+    static func preview(of rewrite: CompanionRewrite) -> CompanionRewritePreview {
+        var preview = CompanionRewritePreview(
+            stamp: "shown", head: workspace.head, branch: workspace.branch, name: "feat/graph-lanes",
+            target: nil, merged: nil, defaultBranch: false, count: 0, more: false, files: [], commits: [])
+        let subjects = ["Count lanes once per page", "Keep the cursor valid after a refresh"]
+        let commits = { (author: String?) in
+            subjects.map { CompanionRewriteCommit(subject: $0, author: author) }
+        }
+        switch rewrite {
+        case .deleteBranch:
+            preview.merged = false
+            preview.count = 2
+            preview.commits = commits(nil)
+        case .discard:
+            preview.name = ""
+            preview.count = 1
+            preview.files = ["crates/git-engine/src/lib.rs"]
+        case .rebase:
+            preview.name = "main"
+            preview.target = workspace.branch
+            preview.count = 2
+            preview.commits = commits(nil)
+        case .leasePush:
+            preview.name = "origin/feat/graph-pages"
+            preview.count = 2
+            preview.commits = commits("lin")
+        case .deleteTag, .deleteStash, .deleteWorktree, .restack:
+            break
+        }
+        return preview
+    }
+
+    static let stashed = [
+        commit("4", "On feat/graph-pages: half a benchmark", "", minutes: 300, names: ["feat/graph-pages"]),
+    ]
+
+    static let branches = [
+        CompanionBranch(
+            reference: "refs/heads/feat/graph-pages", name: "feat/graph-pages", remote: false,
+            current: true, ahead: 2, behind: 1, upstream: "origin/feat/graph-pages", worktree: "gitvane"),
+        CompanionBranch(
+            reference: "refs/heads/main", name: "main", remote: false, current: false, ahead: 0, behind: 0,
+            upstream: "origin/main", worktree: nil),
+        CompanionBranch(
+            reference: "refs/remotes/origin/main", name: "origin/main", remote: true, current: false,
+            ahead: 0, behind: 0, upstream: nil, worktree: nil),
+    ]
+
+    static let tags = ["v0.4.0", "v0.3.0"]
+
+    static let issueRows = [
+        CompanionIssueRow(
+            tracker: nil, key: "#31", title: "The graph flickers while scrolling", open: true, state: nil,
+            assignees: ["you"], updatedAtSeconds: ago(90) / 1_000),
+        CompanionIssueRow(
+            tracker: "work", key: "GV-204", title: "Show the branch of each worktree", open: true,
+            state: "In Progress", assignees: ["ada"], updatedAtSeconds: ago(800) / 1_000),
+        CompanionIssueRow(
+            tracker: nil, key: "#12", title: "Wrong date in the history search", open: false, state: nil,
+            assignees: [], updatedAtSeconds: ago(9_000) / 1_000),
+    ]
+
+    static func issue(_ row: CompanionIssueRow) -> CompanionIssue {
+        let moves =
+            row.tracker != nil
+            ? [CompanionIssueMove(id: "31", name: "Done")]
+            : row.open
+                ? [
+                    CompanionIssueMove(id: "close", name: "close"),
+                    CompanionIssueMove(id: "close-not-planned", name: "close-not-planned"),
+                ]
+                : [CompanionIssueMove(id: "reopen", name: "reopen")]
+        return CompanionIssue(
+            row: row, author: "lin",
+            description: "Scrolling fast makes the **lanes** jump.\n\n- Happens with more than 8 lanes.\n"
+                + "- See `lane_canvas.rs`.",
+            comments: [
+                CompanionIssueComment(author: "ada", body: "I can see it too.", atSeconds: ago(60) / 1_000)
+            ],
+            missingComments: false, canComment: row.tracker != nil, moves: moves)
+    }
 
     static let quiet = FixtureWorld(repositories: [CompanionRepository(id: "a", name: "gitvane")])
 
@@ -116,8 +275,8 @@ struct FixtureWorld: Sendable {
 
     func worktrees(_ repository: String) -> [CompanionWorktree] {
         [
-            CompanionWorktree(name: "gitvane", branch: "feat/graph-lanes", locked: false, current: true),
-            CompanionWorktree(name: "review-412", branch: "review/412", locked: true, current: false),
+            CompanionWorktree(key: "w1", name: "gitvane", branch: "feat/graph-lanes", locked: false, current: true),
+            CompanionWorktree(key: "w2", name: "review-412", branch: "review/412", locked: true, current: false),
         ]
     }
 

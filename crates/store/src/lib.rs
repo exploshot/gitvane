@@ -31,6 +31,8 @@ pub use commit_index::{
 
 mod account_registry;
 mod agent_records;
+mod agent_run_choice;
+mod agent_run_process_identity;
 mod authorized_repository;
 mod branch_health_cache;
 mod issue_cache_store;
@@ -106,6 +108,13 @@ mod pull_request_snapshot_bodies;
 pub use pull_request_snapshot_bodies::SnapshotBody;
 mod review_marks;
 mod stack_resolution;
+pub use agent_run_choice::{
+    confirm_fork_run, get_repository_agent_choice, has_confirmed_fork_run,
+    set_first_repository_agent_choice, set_repository_agent_choice,
+};
+pub use agent_run_process_identity::{
+    AgentRunProcessIdentity, get_agent_run_process_identity, put_agent_run_process_identity,
+};
 pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};
 pub use durable_engine::DURABLE_ENGINE_FILE_NAME;
 pub use legacy_state_notice::{
@@ -174,9 +183,9 @@ pub use conflict_agent_drafts::{
     record_conflict_agent_run, save_conflict_agent_draft, settle_conflict_agent_draft,
 };
 pub use mcp_approvals::{
-    get_tool_approval_scope, list_server_activations, matching_tool_approvals, put_tool_approval,
-    revoke_tool_approval, set_server_activation, set_tool_approval_policy_digest,
-    set_tool_approval_scope,
+    clear_tool_approvals, get_tool_approval_scope, list_server_activations, list_tool_approvals,
+    matching_tool_approvals, put_tool_approval, revoke_tool_approvals, set_server_activation,
+    set_tool_approval_policy_digest, set_tool_approval_scope,
 };
 pub use preview::{
     DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,

@@ -7,8 +7,9 @@ use shared_types::{UassetSummaryRead, text_safety};
 
 use crate::atoms::muted_text;
 use crate::copy;
-use crate::element_ids::{UASSET_COMPARE_SELECTOR, UASSET_TABLE_SELECTOR};
+use crate::element_ids::{UASSET_COMPARE_SELECTOR, UASSET_TABLE_SELECTOR, lfs_download_id};
 use crate::model::{DiffLayout, UassetPreview, UassetReady, uasset_notice_line};
+use crate::molecules::{LfsDownloadState, lfs_download_row};
 use crate::organisms::image_compare;
 use crate::theme;
 use gpui_base::v_flex;
@@ -19,19 +20,28 @@ const ROW_TEXT_LIMIT: usize = 256;
 pub struct UassetCompare {
     before: Option<UassetPreview>,
     after: Option<UassetPreview>,
+    before_lfs: Option<LfsDownloadState>,
+    after_lfs: Option<LfsDownloadState>,
     layout: DiffLayout,
     key: SharedString,
-    slice: usize,
 }
 
 pub fn uasset_compare(
     before: Option<&UassetPreview>,
     after: Option<&UassetPreview>,
+    before_lfs: Option<LfsDownloadState>,
+    after_lfs: Option<LfsDownloadState>,
     layout: DiffLayout,
     key: impl Into<SharedString>,
-    slice: usize,
 ) -> UassetCompare {
-    UassetCompare { before: before.cloned(), after: after.cloned(), layout, key: key.into(), slice }
+    UassetCompare {
+        before: before.cloned(),
+        after: after.cloned(),
+        before_lfs,
+        after_lfs,
+        layout,
+        key: key.into(),
+    }
 }
 
 fn classify(preview: Option<&UassetPreview>) -> (Option<&UassetReady>, Option<&UassetSummaryRead>) {
@@ -87,7 +97,19 @@ impl RenderOnce for UassetCompare {
             (None, None) => {
                 let notice = after_notice.or(before_notice);
                 let line = notice.map_or(copy::UASSET_ABSENT, uasset_notice_line);
-                v_flex().flex_1().child(muted_text(line)).into_any_element()
+                let before_lfs = self.before_lfs.map(|state| {
+                    lfs_download_row(lfs_download_id(&format!("{}-before", self.key)), state)
+                });
+                let after_lfs = self.after_lfs.map(|state| {
+                    lfs_download_row(lfs_download_id(&format!("{}-after", self.key)), state)
+                });
+                v_flex()
+                    .flex_1()
+                    .gap_1()
+                    .child(muted_text(line))
+                    .children(before_lfs)
+                    .children(after_lfs)
+                    .into_any_element()
             }
             _ => {
                 let before_thumbnail = before_ready.and_then(|ready| ready.thumbnail.clone());
@@ -95,9 +117,10 @@ impl RenderOnce for UassetCompare {
                 let thumbnails = image_compare(
                     before_thumbnail.as_ref(),
                     after_thumbnail.as_ref(),
+                    None,
+                    None,
                     self.layout,
                     self.key.clone(),
-                    self.slice,
                 )
                 .into_any_element();
                 let no_thumbnail = (before_thumbnail.is_none() && after_thumbnail.is_none())

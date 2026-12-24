@@ -4,8 +4,8 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{AccountRegistryRejection as Rejection, AgentRunError, Error, Result};
 use shared_types::account_registry::{
-    AccountId, AccountProfile, AccountRegistry, AccountSelection, RepositoryAccountOverride,
-    ToolAccountSelection,
+    AccountId, AccountProfile, AccountRegistry, AccountSelection, KeyAccountUse,
+    RepositoryAccountOverride, ToolAccountSelection,
 };
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::ModelLane;
@@ -54,7 +54,7 @@ pub enum AccountRegistryMutation {
     SetEnabled { account: AccountId, enabled: bool },
     SetConcurrency { account: AccountId, concurrency_cap: usize },
     Rename { account: AccountId, label: String },
-    SetAutomaticUse { account: AccountId, automatic_use: bool },
+    SetKeyAccountUse { account: AccountId, key_account_use: KeyAccountUse },
     SetRunLimit { account: AccountId, limit: u64 },
 }
 
@@ -322,8 +322,8 @@ fn mutate_registry(
         AccountRegistryMutation::Rename { account, label } => {
             profile_mut(&mut accounts, &account)?.label = label;
         }
-        AccountRegistryMutation::SetAutomaticUse { account, automatic_use } => {
-            profile_mut(&mut accounts, &account)?.automatic_use = automatic_use;
+        AccountRegistryMutation::SetKeyAccountUse { account, key_account_use } => {
+            profile_mut(&mut accounts, &account)?.key_account_use = key_account_use;
         }
         AccountRegistryMutation::SetRunLimit { account, limit } => {
             profile_mut(&mut accounts, &account)?.run_limit = Some(limit);

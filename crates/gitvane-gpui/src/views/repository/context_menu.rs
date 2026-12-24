@@ -10,12 +10,16 @@ use gpui::{
 use workspace_runtime::workdir_files::WorkdirFileAction;
 
 use shared_errors::Error;
-use shared_types::{BranchDeleteRequest, DeleteRemoteBranchRequest, DiffTarget, StashEntry};
+use shared_types::{
+    BranchDeleteRequest, DeleteRemoteBranchRequest, DiffFile, DiffTarget, StashEntry,
+};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::operations::push_failure;
-use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
+use super::{
+    DiffSlot, RepositoryEvent, RepositoryState, RepositoryView, ShownCompare, WorkdirCompare,
+};
 use crate::atoms::{name_input_field, text_input};
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
@@ -247,27 +251,33 @@ impl RepositoryView {
         self.open_context_menu(target, position, cx);
     }
 
-    fn compare_commit_with_workdir(&mut self, sha: String, cx: &mut Context<Self>) {
-        let subject = copy::workdir_compare_subject(&short_oid(&sha));
+    fn compare_with_workdir(
+        &mut self,
+        subject: String,
+        workdir: WorkdirCompare,
+        cx: &mut Context<Self>,
+    ) {
         self.dependencies_mut(DiffSlot::History).clear();
         self.compare_file = None;
         self.compare_files.cancel();
-        let loading =
-            self.runtime.working_diff(self.path.clone(), DiffTarget::TreeToWorkdir { sha });
+        let loading = self.workdir_compare_diff(&workdir);
         self.load_diff_with(&subject, loading, DiffSlot::History, cx);
-        self.compare_subject = Some(subject);
+        self.shown_compare = Some(ShownCompare { subject, workdir: Some(workdir) });
         self.open_diff(cx);
     }
 
-    fn compare_worktree_with_ref(&mut self, path: String, target: String, cx: &mut Context<Self>) {
-        let subject = copy::worktree_wip_subject(&target);
-        self.dependencies_mut(DiffSlot::History).clear();
-        self.compare_file = None;
-        self.compare_files.cancel();
-        let loading = self.runtime.worktree_wip_diff(PathBuf::from(path), target);
-        self.load_diff_with(&subject, loading, DiffSlot::History, cx);
-        self.compare_subject = Some(subject);
-        self.open_diff(cx);
+    pub(super) fn workdir_compare_diff(
+        &self,
+        compare: &WorkdirCompare,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        match compare {
+            WorkdirCompare::Commit(sha) => self
+                .runtime
+                .working_diff(self.path.clone(), DiffTarget::TreeToWorkdir { sha: sha.clone() }),
+            WorkdirCompare::Worktree { path, target } => {
+                self.runtime.worktree_wip_diff(path.clone(), target.clone())
+            }
+        }
     }
 
     fn create_commit_patch(&mut self, sha: String, cx: &mut Context<Self>) {
@@ -707,13 +717,14 @@ impl RepositoryView {
     pub(super) fn apply_context_effect(&mut self, effect: ContextEffect, cx: &mut Context<Self>) {
         match effect {
             ContextEffect::Plan(plan) => self.spawn_plan(plan, cx),
+            ContextEffect::Switch(target) => self.spawn_switch(target, None, cx),
             ContextEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ContextEffect::OpenFile(index) => self.select_file(index, cx),
             ContextEffect::Rebase { upstream, head } => {
-                if self.operations.rebase.is_none() {
-                    self.close_panels();
+                let ready = self.operations.rebase.is_some() || self.close_panels(cx);
+                if ready {
+                    self.spawn_rebase_build(upstream, head, cx)
                 }
-                self.spawn_rebase_build(upstream, head, cx)
             }
             ContextEffect::CreateBranchAt(sha) => {
                 self.detail_intent(DetailIntent::Navigate(sha.clone()), cx);
@@ -750,9 +761,14 @@ impl RepositoryView {
             ContextEffect::ToggleHiddenRef(name) => self.toggle_hidden_ref(&name, cx),
             ContextEffect::ToggleSoloRef(name) => self.toggle_solo_ref(&name, cx),
             ContextEffect::CreatePatch(sha) => self.create_commit_patch(sha, cx),
-            ContextEffect::CompareWithWorkdir(sha) => self.compare_commit_with_workdir(sha, cx),
+            ContextEffect::CompareWithWorkdir(sha) => {
+                let subject = copy::workdir_compare_subject(&short_oid(&sha));
+                self.compare_with_workdir(subject, WorkdirCompare::Commit(sha), cx)
+            }
             ContextEffect::CompareWorktree { path, target } => {
-                self.compare_worktree_with_ref(path, target, cx)
+                let subject = copy::worktree_wip_subject(&target);
+                let workdir = WorkdirCompare::Worktree { path: PathBuf::from(path), target };
+                self.compare_with_workdir(subject, workdir, cx)
             }
             ContextEffect::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
             ContextEffect::SelectWorkingFile { path, group } => {

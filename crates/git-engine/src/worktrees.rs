@@ -35,8 +35,8 @@ use crate::{
     checkout::{create_branch_at_revision, delete_branch_after_worktree_removal},
     consequences::MAX_CONSEQUENCE_ENTRIES,
     git_environment::{
-        GitEnvironmentPolicy, select_repository_location_without_selection, spawn_error,
-        worktree_git_command,
+        GitEnvironmentPolicy, capture_to_files, select_repository_location_without_selection,
+        spawn_error, worktree_git_command,
     },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{
@@ -159,7 +159,6 @@ const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
 const BRANCH_CHECKOUT_FLAG: &str = "1";
 const WORKTREE_COMMAND_FAILED: &str = "worktree command failed without a diagnostic";
 const MAX_GIT_DIAGNOSTIC_CHARS: usize = 4096;
-const HOOK_DIAGNOSTIC_READ_BUFFER_BYTES: usize = 1024;
 const MAX_WORKTREE_LINK_BYTES: usize = 8192;
 const WORKTREE_LINK_TOO_LONG: &str = "worktree link file exceeds maximum length";
 
@@ -1058,39 +1057,9 @@ pub(crate) fn run_post_checkout_hook(
         .stdin(Stdio::null());
     select_repository_location_without_selection(&mut command, environment);
     command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);
-    let mut child =
-        command.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(add_error)?;
-    let Some(stderr) = child.stderr.take() else {
-        child.kill().map_err(add_error)?;
-        child.wait().map_err(add_error)?;
-        return Err(worktree_err(ADD_OPERATION, WORKTREE_COMMAND_FAILED));
-    };
-    let stderr_reader = match thread::Builder::new().spawn(move || -> std::io::Result<Vec<u8>> {
-        let mut stderr = stderr;
-        let mut diagnostic = Vec::with_capacity(MAX_GIT_DIAGNOSTIC_CHARS);
-        let mut buffer = [0; HOOK_DIAGNOSTIC_READ_BUFFER_BYTES];
-        loop {
-            let read = stderr.read(&mut buffer)?;
-            if read == 0 {
-                return Ok(diagnostic);
-            }
-            let available = MAX_GIT_DIAGNOSTIC_CHARS.saturating_sub(diagnostic.len());
-            diagnostic.extend_from_slice(&buffer[..read.min(available)]);
-        }
-    }) {
-        Ok(reader) => reader,
-        Err(err) => {
-            child.kill().map_err(add_error)?;
-            child.wait().map_err(add_error)?;
-            return Err(worktree_err(ADD_OPERATION, &err.to_string()));
-        }
-    };
-    let status = child.wait().map_err(add_error)?;
-    let stderr = stderr_reader
-        .join()
-        .map_err(|_| worktree_err(ADD_OPERATION, WORKTREE_COMMAND_FAILED))?
-        .map_err(add_error)?;
-    git_command_output(std::process::Output { status, stdout: Vec::new(), stderr })
+    command.stdout(Stdio::null());
+    let captured = capture_to_files(&mut command, ADD_OPERATION, None, MAX_GIT_DIAGNOSTIC_CHARS)?;
+    git_command_output(captured.output)
 }
 
 fn run_worktree_git_command(
@@ -1784,6 +1753,37 @@ fn staged_removal_in_progress(staging: &Path) -> Result<bool, Error> {
     }
 }
 
+pub(crate) fn registered_worktree_below(
+    repo: &Repository,
+    checkout: &Path,
+) -> Result<Option<PathBuf>, Error> {
+    let Some(root) = canonicalize_or_missing(checkout, REMOVE_OPERATION)? else {
+        return Ok(None);
+    };
+    for record in collect_worktree_records(repo, false)? {
+        let held = PathBuf::from(record.path);
+        let found = match held.canonicalize() {
+            Ok(found) => found,
+            Err(error) if is_absent(&error) => continue,
+            Err(_) => held,
+        };
+        if found != root && found.starts_with(&root) {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn refuse_nested_worktree(repo: &Repository, checkout: &Path) -> Result<(), Error> {
+    match registered_worktree_below(repo, checkout)? {
+        Some(nested) => Err(Error::WorktreeRemoveNested {
+            worktree_path: path_as_string(checkout, REMOVE_OPERATION)?,
+            nested_path: path_as_string(&nested, REMOVE_OPERATION)?,
+        }),
+        None => Ok(()),
+    }
+}
+
 fn remove_worktree_internal(
     repo_path: &str,
     worktree_path: &str,
@@ -1863,6 +1863,7 @@ fn remove_worktree_internal(
         if !metadata.is_file() || !worktree_links_match(&admin, checkout)? {
             return Err(invalid_worktree(REMOVE_OPERATION, INVALID_WORKTREE_GITLINK));
         }
+        refuse_nested_worktree(&repo, checkout)?;
     }
     let depth_capped = checkout_exists
         && crate::staged_directory_removal::path_at_staged_depth_cap(checkout)
@@ -2064,6 +2065,7 @@ pub(crate) fn move_to_removal_staging(
     admin_identity: RemovalIdentity,
     verified: Option<&crate::staged_directory_removal::VerifiedCheckout>,
 ) -> Result<StagedWorktreeRemoval, Error> {
+    refuse_nested_worktree(repo, checkout)?;
     let checkout_parent = checkout
         .parent()
         .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;

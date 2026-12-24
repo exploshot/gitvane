@@ -7,7 +7,7 @@ impl RunServices {
         mut launch: agents::GuestRunLaunch,
         mut grant: RunGrant,
         account_lease: Option<AccountLeaseGuard>,
-        lane_launch: Option<LaneLaunch>,
+        lane_launch: Option<agents::PreparedLaneLaunch>,
     ) -> Result<AgentRun> {
         launch.limits.max_runtime = std::time::Duration::from_secs(
             crate::operational_settings::app_settings(self.store.as_ref())?
@@ -39,14 +39,17 @@ impl RunServices {
         grant: &mut RunGrant,
         backend: (Arc<dyn AgentRunner>, Arc<RunLifecycle>),
         account_lease: Option<AccountLeaseGuard>,
-        lane_launch: Option<LaneLaunch>,
+        lane_launch: Option<agents::PreparedLaneLaunch>,
     ) -> Result<AgentRun> {
         let (runner, lifecycle) = backend;
         let run_id = run.run_id;
         let permit = Arc::clone(&grant.permit);
         let repository_path = grant.repository_path.clone();
         let subscription_cli = lane_launch.is_some();
-        let model_host = lane_launch.as_ref().and_then(LaneLaunch::model_host).map(str::to_owned);
+        let model_host = lane_launch
+            .as_ref()
+            .and_then(agents::PreparedLaneLaunch::model_host)
+            .map(str::to_owned);
 
         let record = self.store.get_agent_run(run_id).await?;
         let account_package = self.account_package(&record)?;
@@ -1231,7 +1234,7 @@ impl RunServices {
         grant: &mut RunGrant,
         launch: agents::GuestRunLaunch,
         account_lease: Option<agents::AccountLease>,
-        lane_launch: Option<LaneLaunch>,
+        lane_launch: Option<agents::PreparedLaneLaunch>,
     ) -> Result<(
         AgentRunRecord,
         RunHandle,
@@ -1284,6 +1287,14 @@ impl RunServices {
             .to_str()
             .ok_or_else(|| run_error(AgentRunError::EnvironmentRepositoryUnavailable))?;
         let head = git_engine::get_repository_status(worktree_path)?.head_sha;
+        if prepared.resume_session_id.is_none() {
+            self.require_fork_confirmation(
+                prepared.run.required_isolation,
+                admission.common(),
+                worktree_path,
+                head.as_deref(),
+            )?;
+        }
         let data_dir = self
             .history_root
             .clone()
@@ -1382,6 +1393,12 @@ impl RunServices {
         let host_mcp = guest_mcp
             .as_ref()
             .map(|admission| (admission.grant.clone(), admission.effective.clone()));
+        if self.resolve_isolation_choice(admission.common())? != prepared.run.required_isolation {
+            return Err(run_error(AgentRunError::IsolationUnavailable {
+                required: prepared.run.required_isolation.to_string(),
+                micro_vm_refusal: None,
+            }));
+        }
         let context = RunContext {
             run_id,
             attempt: prepared.run.attempt,
@@ -1403,9 +1420,9 @@ impl RunServices {
             })?,
             timing: self.current_launch()?.timing(),
             launch,
-            lane_launch,
             guest_mcp,
             environment,
+            host_relay: lane_launch,
             restored_environment_key,
         };
         let (record, handle) = Box::pin(lifecycle.start(

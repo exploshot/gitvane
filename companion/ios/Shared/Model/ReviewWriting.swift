@@ -8,10 +8,20 @@ struct UnsentKey: Hashable, Codable {
         case draft(comment: String)
         case summary
         case change(CompanionChange)
+        case issueComment(tracker: String?, key: String)
+        case issueMove(tracker: String?, key: String, id: String)
+        case commit
+        case work(CompanionRepositoryWork)
+        case agentTitle
+        case agentTask
 
         var keepsText: Bool {
-            if case .change = self { return false }
-            return true
+            switch self {
+            case .change, .issueMove, .work: false
+            case .lines, .reply, .edit, .draft, .summary, .issueComment, .commit, .agentTitle,
+                .agentTask:
+                true
+            }
         }
 
         var startsEmpty: Bool { self == .summary || !keepsText }
@@ -25,6 +35,39 @@ struct UnsentKey: Hashable, Codable {
         repository = review.repository
         number = review.number
         self.target = target
+    }
+
+    init(repository: String, _ work: CompanionRepositoryWork) {
+        self.repository = repository
+        number = 0
+        target = if case .commit = work { .commit } else { .work(work) }
+    }
+
+    init(agentTitleIn repository: String) {
+        self.repository = repository
+        number = 0
+        target = .agentTitle
+    }
+
+    init(agentTaskIn repository: String) {
+        self.repository = repository
+        number = 0
+        target = .agentTask
+    }
+
+    init(commitIn repository: String) {
+        self.repository = repository
+        number = 0
+        target = .commit
+    }
+
+    init(_ issue: IssueReference, _ change: CompanionIssueChange) {
+        repository = issue.repository
+        number = 0
+        target = switch change {
+        case .comment: .issueComment(tracker: issue.tracker, key: issue.key)
+        case .move(let id): .issueMove(tracker: issue.tracker, key: issue.key, id: id)
+        }
     }
 }
 
@@ -103,6 +146,15 @@ extension CompanionChange {
     }
 }
 
+extension CompanionIssue {
+    func allows(_ change: CompanionIssueChange) -> Bool {
+        switch change {
+        case .comment: canComment
+        case .move(let id): moves.contains { $0.id == id }
+        }
+    }
+}
+
 extension CompanionPullRequest {
     func allows(_ change: CompanionChange) -> Bool {
         if case .merge(let method, let target) = change {
@@ -113,7 +165,35 @@ extension CompanionPullRequest {
     }
 }
 
+extension CompanionWorkspace {
+    var staged: [CompanionWorkFile] { files.filter(\.staged) }
+
+    func allows(_ work: CompanionRepositoryWork) -> Bool {
+        switch work {
+        case .stage(_, let seen), .unstage(_, let seen), .stash(_, _, let seen):
+            mayChange && seen == filesSeen
+        case .commit(_, let seen): mayChange && seen == stagedSeen && branch != nil
+        case .applyStash, .popStash, .switchBranch: mayChange
+        case .rewrite: mayRewrite
+        case .fetch: maySync
+        case .pull: maySync && branch != nil && upstream != nil
+        case .push(let publish, let seen):
+            maySync && branch != nil && publish == (upstream == nil) && seen == pushTarget?.seen
+        }
+    }
+}
+
 extension CompanionAction {
+    var isRepositoryWork: Bool {
+        if case .repository = self { return true }
+        return false
+    }
+
+    var isAgentWork: Bool {
+        if case .agent = self { return true }
+        return false
+    }
+
     var isMerge: Bool {
         if case .pullRequest(_, _, _, let change) = self { return change.isMerge }
         return false

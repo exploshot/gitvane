@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use gitvane_core::companion::{CompanionHost, DeviceRoutesSource, PairingStage};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
@@ -67,6 +68,7 @@ impl CompanionRuntime {
 
     pub async fn resume(&self) -> Result<()> {
         if !self.devices().await?.is_empty() {
+            self.host.watch_repositories().await;
             let (endpoint, _) = self.documents.endpoint().await?;
             self.accept(&endpoint);
         }
@@ -88,6 +90,10 @@ impl CompanionRuntime {
 
     pub async fn next_pairing(&self, seen: Option<PairingStage>) -> Option<PairingStage> {
         self.host.next_pairing(seen.as_ref()).await
+    }
+
+    pub fn pairing_remaining(&self) -> Option<Duration> {
+        self.host.pairing_remaining()
     }
 
     pub async fn settle(&self, device: &str, confirmed: bool) -> Result<()> {

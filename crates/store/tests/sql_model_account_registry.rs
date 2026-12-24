@@ -1,6 +1,6 @@
 use shared_errors::{AccountRegistryRejection as Rejection, Error};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
 };
 use store::{AccountRegistryMutation, open_app_sql_store, open_peer_sql_store};
 
@@ -24,7 +24,7 @@ fn profile(value: &str) -> AccountProfile {
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled: true,
         concurrency_cap: CONCURRENCY,
-        automatic_use: false,
+        key_account_use: KeyAccountUse::Unasked,
         run_limit: None,
         created_at_unix_seconds: CREATED_AT,
         updated_at_unix_seconds: CREATED_AT,

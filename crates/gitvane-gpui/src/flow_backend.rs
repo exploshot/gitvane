@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use gitvane_core::companion::flow_starters;
 use shared_errors::{Error, FlowRejection};
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage, FlowRecord};
 use store::SqlStore;
@@ -47,9 +49,13 @@ impl FlowBackend {
         }
     }
 
-    pub fn isolation(&self, definition: FlowDefinition) -> RuntimeFuture<IsolationPreflight> {
+    pub fn isolation(
+        &self,
+        path: PathBuf,
+        definition: FlowDefinition,
+    ) -> RuntimeFuture<IsolationPreflight> {
         match &self.engine {
-            Some(engine) => engine.flow_isolation(definition),
+            Some(engine) => engine.flow_isolation(path, definition),
             None => run_on(&self.handle, async {
                 Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
             }),
@@ -70,12 +76,15 @@ impl FlowBackend {
         }
     }
 
-    pub fn executions(&self, flow_id: String) -> RuntimeFuture<Vec<FlowExecution>> {
+    pub fn executions(
+        &self,
+        flow_id: String,
+    ) -> RuntimeFuture<(Vec<FlowExecution>, HashMap<String, String>)> {
         let store = Arc::clone(&self.store);
-        run_on(
-            &self.handle,
-            async move { flow_service::list_flow_executions(&store, flow_id).await },
-        )
+        run_on(&self.handle, async move {
+            let executions = flow_service::list_flow_executions(&store, flow_id).await?;
+            Ok((executions, flow_starters(&store)?))
+        })
     }
 
     pub fn live_executions(&self) -> RuntimeFuture<Vec<FlowExecution>> {

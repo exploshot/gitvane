@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use gitvane_core::antigravity;
 use gitvane_core::companion::{PairingStage, allow_companion};
@@ -20,7 +21,7 @@ use gitvane_core::snapshot_quota;
 use gitvane_core::team_document_endpoint::local_key_vault;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
-use shared_types::account_registry::{AccountId, AccountToolKind};
+use shared_types::account_registry::{AccountId, AccountToolKind, KeyAccountUse};
 use shared_types::companion::CompanionActionRecord;
 use shared_types::gitvane_account::GitVaneAccountStatus;
 use shared_types::provider::{
@@ -286,6 +287,10 @@ impl ManagedBackend {
 
     pub fn companion_actions(&self) -> Option<broadcast::Receiver<CompanionActionRecord>> {
         self.companion.as_ref().map(CompanionRuntime::acted)
+    }
+
+    pub fn companion_pairing_remaining(&self) -> Option<Duration> {
+        self.companion.as_ref().and_then(CompanionRuntime::pairing_remaining)
     }
 
     pub fn resume_companion(&self) -> RuntimeFuture<()> {
@@ -701,7 +706,7 @@ impl ManagedBackend {
                     user_layers::status(&data_dir).await.map(|layers| layer_rows(&layers))
                 }
                 ManagedPage::Companion => {
-                    companion_rows(&companion_runtime(companion)?.readout().await?)
+                    Ok(companion_rows(&companion_runtime(companion)?.readout().await?))
                 }
                 ManagedPage::EngineRemotes => {
                     let runtime = engine_runtime(engine)?;
@@ -812,9 +817,14 @@ impl ManagedBackend {
                     model_providers::check_account_key(store, id).await.map(|_| None)
                 }
                 ManagedCommand::SetModelAutomatic { account: id, automatic_use, revision } => {
-                    let mutation = AccountRegistryMutation::SetAutomaticUse {
+                    let key_account_use = if automatic_use {
+                        KeyAccountUse::WhenNeeded
+                    } else {
+                        KeyAccountUse::OnlyWhenChosen
+                    };
+                    let mutation = AccountRegistryMutation::SetKeyAccountUse {
                         account: account(id)?,
-                        automatic_use,
+                        key_account_use,
                     };
                     change_model_accounts(store, &root, revision, mutation).await
                 }
@@ -833,6 +843,9 @@ impl ManagedBackend {
                 | ManagedCommand::BeginEditTracker(_)
                 | ManagedCommand::BeginRevokeConsent { .. }
                 | ManagedCommand::BeginRevokeCompanion { .. }
+                | ManagedCommand::ManageCompanion(_)
+                | ManagedCommand::ShowCompanionPairing(_)
+                | ManagedCommand::ShowCompanionDetails(_)
                 | ManagedCommand::ConnectModel(_)
                 | ManagedCommand::SignInModel { .. }
                 | ManagedCommand::CancelModelLogin(_)

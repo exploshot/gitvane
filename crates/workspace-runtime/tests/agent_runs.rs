@@ -174,6 +174,12 @@ async fn fixture_with_launch_and_capacity(launch: RunLaunchConfig, capacity: usi
     )
     .expect("run services")
     .with_history_root(scratch.path().to_path_buf());
+    services
+        .set_repository_choice(
+            path.to_str().expect("path UTF-8"),
+            shared_types::RepositoryAgentChoice::InMicroVm,
+        )
+        .expect("repository choice");
     services.reconcile().await.expect("startup reconciliation");
     Fixture { _scratch: scratch, path, scope, services, store }
 }
@@ -310,6 +316,9 @@ async fn store_guest_mcp_configuration_with_definition(
     .await
     .expect("policy digest");
     assert!(!approved_tools.is_empty());
+    store::set_tool_approval_scope(fixture.store.as_ref(), ToolApprovalScope::Global)
+        .await
+        .expect("global approval scope");
     for tool in approved_tools {
         let approval = ToolApproval::new(
             ToolApprovalScope::Global,

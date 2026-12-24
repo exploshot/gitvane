@@ -116,7 +116,7 @@ fn discard_hunk_preserves_a_missing_final_newline() {
         .expect("a.txt must appear in the workdir diff");
     let hunk = file.hunks.first().expect("a.txt must have one hunk");
 
-    git_engine::discard_hunk(repo_path, hunk.selection.as_ref().expect("selection"))
+    git_engine::discard_hunk(repo_path, hunk.selection.as_ref().expect("selection"), false)
         .expect("discard_hunk must succeed");
 
     let content = std::fs::read(fixture.path.join("a.txt")).expect("workdir file must be readable");
@@ -254,7 +254,7 @@ fn discard_hunk_reverts_only_the_selected_hunk_in_the_workdir() {
         .find(|file| file.new_path.as_deref() == Some("a.txt"))
         .expect("a.txt must appear in the workdir diff");
     let first_hunk = file.hunks.first().expect("a.txt must have at least one hunk");
-    git_engine::discard_hunk(repo_path, first_hunk.selection.as_ref().expect("selection"))
+    git_engine::discard_hunk(repo_path, first_hunk.selection.as_ref().expect("selection"), false)
         .expect("discard_hunk must succeed");
 
     let remaining = git_engine::get_diff(repo_path, &shared_types::DiffTarget::WorkdirToIndex)
@@ -409,7 +409,7 @@ fn restore_keeps_the_files_whose_content_the_index_does_not_hold() {
         .unwrap();
     assert!(added.success());
 
-    git_engine::restore_paths(repo_path_str(&fixture), &[".".to_owned()]).unwrap();
+    git_engine::restore_paths(repo_path_str(&fixture), &[".".to_owned()], false, &[]).unwrap();
 
     let read = |path: &str| std::fs::read_to_string(fixture.path.join(path)).unwrap();
     assert_eq!(read("a.txt"), numbered_lines());
@@ -425,7 +425,7 @@ fn restore_replaces_a_file_that_stands_in_place_of_a_tracked_directory() {
     std::fs::remove_dir_all(fixture.path.join("d")).unwrap();
     write_file(&fixture.path, "d", "in the way\n");
 
-    git_engine::restore_paths(repo_path_str(&fixture), &[".".to_owned()]).unwrap();
+    git_engine::restore_paths(repo_path_str(&fixture), &[".".to_owned()], false, &[]).unwrap();
 
     assert_eq!(std::fs::read_to_string(fixture.path.join("d/f.txt")).unwrap(), "staged\n");
 }

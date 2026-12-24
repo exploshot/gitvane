@@ -43,7 +43,13 @@ enum PreviewHost {
     static let computer = {
         Computer(
             address: ComputerAddress(node: FixtureWorld.node, relay: nil, addresses: ["192.168.1.20:49152"]),
-            paired: PairedComputer(host: "Studio Mac", capabilities: [.decideApprovals, .steerRuns, .decideToolCalls]))
+            paired: PairedComputer(
+                host: "Studio Mac",
+                capabilities: [
+                    .decideApprovals, .steerRuns, .decideToolCalls, .writeIssues, .changeRepository,
+                    .syncRepository,
+                    .rewriteRepository, .startAgents,
+                ]))
     }()
 
     static func model() -> AppModel {
@@ -59,11 +65,13 @@ enum PreviewHost {
         secrets.refuseReads(screen == "unread")
         let state = states[link] ?? .connected
         let isQuiet = settings.string(forKey: "world") == "quiet"
-        let answers = settings.string(forKey: "refusal").map { [FixtureConnection.Answer.refused($0)] }
+        let refused = settings.string(forKey: "refusal") ?? refusals[screen]
+        let answers = refused.map { [FixtureConnection.Answer.refused($0)] }
             ?? settings.string(forKey: "answers").flatMap { Self.scripted[$0] }
         var world = isQuiet ? FixtureWorld.quiet : .busy
         world.draft = drafts[settings.string(forKey: "draft") ?? ""] ?? []
         if screen == "failing" { world.pull = FixtureWorld.failingPull }
+        if screen == "agentStartNotAllowed" { world.agentPlace = .notAllowed }
         if let pull = pulls[settings.string(forKey: "pull") ?? ""] { world.pull = pull }
         let made = world
         let fileRefusal = settings.string(forKey: "fileRefusal")
@@ -78,7 +86,45 @@ enum PreviewHost {
             lossGrace: settings.bool(forKey: "settled") ? .zero : HostModel.lossGrace)
         show(screen, in: app)
         if settings.bool(forKey: "decide") { decide(in: app) }
+        if let work = attempted[screen] { attempt(work, in: app) }
+        if let rewrite = previewed[screen] { Self.open(rewrite, in: app) }
+        if screen == "commitMessage" {
+            app.host?.keep(
+                "Page the commit graph in fixed blocks", for: UnsentKey(commitIn: FixtureWorld.busy.repositories[0].id))
+        }
         return app
+    }
+
+    private static let refusals: [String: String] = [
+        "switchBlocked": Refusal.switchBlockedCanCarry, "pushRejected": "companion_push_refused",
+    ]
+
+    private static let attempted: [String: CompanionRepositoryWork] = [
+        "switchBlocked": .switchBranch(target: "refs/heads/main", choice: nil),
+        "pushRejected": .push(publish: false, seen: "target"),
+    ]
+
+    private static let previewed: [String: CompanionRewrite] = [
+        "deletePreview": .deleteBranch(reference: "refs/heads/feat/graph-lanes"),
+        "discardPreview": .discard(file: nil),
+        "rebasePreview": .rebase(onto: "refs/heads/main"),
+        "leasePushPreview": .leasePush,
+    ]
+
+    private static func open(_ rewrite: CompanionRewrite, in app: AppModel) {
+        Task {
+            try await Task.sleep(for: .seconds(1))
+            app.host?.ask(rewrite, in: FixtureWorld.busy.repositories[0].id)
+        }
+    }
+
+    private static func attempt(_ work: CompanionRepositoryWork, in app: AppModel) {
+        Task {
+            try await Task.sleep(for: .seconds(1))
+            let repository = FixtureWorld.busy.repositories[0].id
+            await app.host?.refreshWorkspace(repository)
+            _ = await app.host?.work(work, in: repository)
+        }
     }
 
     private static let scripted: [String: [FixtureConnection.Answer]] = [
@@ -126,6 +172,20 @@ enum PreviewHost {
         }
     }
 
+    private static func browsing(_ screen: String, in repository: CompanionRepository) -> [Destination] {
+        let commit = CommitReference(
+            repository: repository.id, commit: FixtureWorld.commits[0].id, stash: false)
+        switch screen {
+        case "history": return [.history(repository, reference: nil)]
+        case "branches": return [.branches(repository)]
+        case "stash": return [.stashes(repository)]
+        case "commit": return [.history(repository, reference: nil), .commit(commit)]
+        default:
+            let file = ReviewFileReference(commit: commit, files: FixtureWorld.listedFiles, index: 0)
+            return [.history(repository, reference: nil), .commit(commit), .file(file)]
+        }
+    }
+
     private static func show(_ screen: String, in app: AppModel) {
         let world = FixtureWorld.busy
         let run = { RunReference(repository: "a", run: world.runs["a"]![$0]) }
@@ -134,6 +194,38 @@ enum PreviewHost {
         case "repository":
             app.tab = .repositories
             app.paths[.repositories] = [.repository(world.repositories[0])]
+        case "agentStart", "agentStartFlow", "agentStartNotAllowed":
+            app.tab = .repositories
+            app.paths[.repositories] = [.repository(world.repositories[0])]
+            Task {
+                try await Task.sleep(for: .seconds(1))
+                app.host?.starting = AgentStartRequest(
+                    repository: world.repositories[0], startsFlow: screen == "agentStartFlow")
+            }
+        case "changes", "commitMessage":
+            app.tab = .repositories
+            app.paths[.repositories] = [.repository(world.repositories[0]), .changes(world.repositories[0])]
+        case "switchBlocked":
+            app.tab = .repositories
+            app.paths[.repositories] = [.repository(world.repositories[0]), .branches(world.repositories[0])]
+        case "pushRejected":
+            app.tab = .repositories
+            app.paths[.repositories] = [.repository(world.repositories[0])]
+        case "history", "commit", "commitDiff", "branches", "stash":
+            app.tab = .repositories
+            app.paths[.repositories] =
+                [.repository(world.repositories[0])] + browsing(screen, in: world.repositories[0])
+        case "inbox": app.tab = .inbox
+        case "issues":
+            app.tab = .repositories
+            app.paths[.repositories] = [.repository(world.repositories[0]), .issues(world.repositories[0])]
+        case "issue", "trackerIssue":
+            app.tab = .repositories
+            let row = FixtureWorld.issueRows[screen == "issue" ? 0 : 1]
+            app.paths[.repositories] = [
+                .repository(world.repositories[0]), .issues(world.repositories[0]),
+                .issue(IssueReference(repository: "a", tracker: row.tracker, key: row.key)),
+            ]
         case "reviews": app.tab = .reviews
         case "review":
             app.tab = .reviews

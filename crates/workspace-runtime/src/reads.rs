@@ -1,6 +1,6 @@
-use shared_types::StashListing;
 use shared_types::SubtreeListing;
 use shared_types::WorktreeUnavailableReason;
+use shared_types::automatic_fetch::AutomaticFetchStatus;
 use shared_types::history_purge::{PurgeManifest, RefScope};
 use shared_types::repository_insights::{ActivityQuery, HistorySizeOutcome, RepositoryActivity};
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
@@ -16,6 +16,7 @@ use shared_types::{
     CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange,
     HistoryIndexStatus, RemoteEntry,
 };
+use shared_types::{DiscardListing, StashListing};
 use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing};
 use shared_types::{
     SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
@@ -177,7 +178,12 @@ pub enum ReadOperation {
         metric: GraphHeatMetric,
     },
     Remotes {},
+    AutomaticFetchStatus {},
     ResolveRepositoryProviderLink {},
+    RejectedPush {
+        request: shared_types::PushRefspecRequest,
+        list_limit: usize,
+    },
     RemoteShow {
         name: String,
     },
@@ -258,6 +264,7 @@ pub enum ReadOperation {
     },
     Subtrees {},
     Stashes {},
+    Discards {},
     HistoryPurges {},
     HistorySize {
         scope: RefScope,
@@ -333,6 +340,7 @@ pub enum ReadOperation {
         stale_after_days: u32,
     },
     Tags {},
+    ResolveHeadState {},
     ResolveHeadCommit {},
     ResolveRevision {
         revision: String,
@@ -499,7 +507,9 @@ pub enum ReadResult {
     GraphDateSelection(GraphDateSelection),
     GraphHeatRange(GraphHeatRange),
     Remotes(Vec<RemoteEntry>),
+    AutomaticFetchStatus(AutomaticFetchStatus),
     ResolveRepositoryProviderLink(Vec<RemoteEntry>),
+    RejectedPush(shared_types::RejectedPush),
     RemoteShow(git_engine::RemoteShowOutcome),
     ConfiguredFetchRefspecs(Vec<String>),
     ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
@@ -528,6 +538,7 @@ pub enum ReadResult {
     SubmoduleInspection(SubmoduleInspection),
     Subtrees(SubtreeListing),
     Stashes(StashListing),
+    Discards(DiscardListing),
     HistoryPurges(Vec<PurgeManifest>),
     HistorySize(HistorySizeOutcome),
     DependencyInventory(DependencyInventoryOutcome),
@@ -555,6 +566,7 @@ pub enum ReadResult {
     PrepareBranchCleanup(crate::branch_hygiene::BranchCleanupPreparation),
     BranchHygiene(shared_types::BranchHygieneReport),
     Tags(Vec<String>),
+    ResolveHeadState((Option<String>, Option<String>)),
     ResolveHeadCommit(Option<String>),
     ResolveRevision(String),
     ResolveMergeBase(String),
@@ -616,7 +628,9 @@ impl ReadOperation {
             Self::GraphDateSelection { .. } => "get_graph_date_selection",
             Self::GraphHeatRange { .. } => "get_graph_heat_range",
             Self::Remotes { .. } => "list_remotes",
+            Self::AutomaticFetchStatus {} => "automatic_fetch_status",
             Self::ResolveRepositoryProviderLink { .. } => "resolve_repository_provider_link",
+            Self::RejectedPush { .. } => "rejected_push",
             Self::RemoteShow { .. } => "show_remote",
             Self::ConfiguredFetchRefspecs { .. } => "configured_fetch_refspecs",
             Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
@@ -646,6 +660,7 @@ impl ReadOperation {
             Self::SubmoduleHistory { .. } => "get_submodule_history",
             Self::Subtrees { .. } => "list_subtrees",
             Self::Stashes { .. } => "list_stashes",
+            Self::Discards { .. } => "list_discards",
             Self::HistoryPurges { .. } => "list_history_purges",
             Self::HistorySize { .. } => "get_history_size",
             Self::DependencyInventory { .. } => "get_dependency_inventory",
@@ -671,6 +686,7 @@ impl ReadOperation {
             Self::BranchHygiene { .. } => "classify_branch_hygiene",
             Self::PrepareBranchCleanup { .. } => "prepare_branch_cleanup",
             Self::Tags { .. } => "list_tags",
+            Self::ResolveHeadState {} => "resolve_head_state",
             Self::ResolveHeadCommit {} => "resolve_head_commit",
             Self::ResolveRevision { .. } => "resolve_revision",
             Self::ResolveMergeBase { .. } => "resolve_merge_base",
@@ -732,12 +748,13 @@ impl ReadOperation {
             | Self::GraphDateSelection { .. }
             | Self::GraphHeatRange { .. } => GitOperationKind::IndexedRead,
             Self::FirstWindowPreview { .. } => GitOperationKind::Read,
-            Self::Remotes { .. } | Self::ResolveRepositoryProviderLink { .. } => {
-                GitOperationKind::Read
-            }
+            Self::Remotes { .. }
+            | Self::AutomaticFetchStatus {}
+            | Self::ResolveRepositoryProviderLink { .. } => GitOperationKind::Read,
+            Self::RejectedPush { .. } => GitOperationKind::HeavyRead,
             Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
             Self::ConfiguredFetchRefspecs { .. }
-            | Self::ConfiguredPullPolicy {}
+            | Self::ConfiguredPullPolicy { .. }
             | Self::ConfiguredPushTarget {}
             | Self::PublishPushTarget { .. }
             | Self::PushMappedRemote { .. } => GitOperationKind::Read,
@@ -762,6 +779,7 @@ impl ReadOperation {
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
             Self::Subtrees { .. } => GitOperationKind::BackgroundRead,
             Self::Stashes { .. } => GitOperationKind::Read,
+            Self::Discards { .. } => GitOperationKind::Read,
             Self::HistoryPurges { .. } => GitOperationKind::Read,
             Self::HistorySize { .. }
             | Self::DependencyInventory { .. }
@@ -788,6 +806,7 @@ impl ReadOperation {
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,
+            Self::ResolveHeadState {} => GitOperationKind::Read,
             Self::ResolveHeadCommit {} => GitOperationKind::Read,
             Self::ResolveRevision { .. } => GitOperationKind::Read,
             Self::ResolveMergeBase { .. } => GitOperationKind::Read,
@@ -854,7 +873,10 @@ impl ReadResult {
         into_graph_date_selection => GraphDateSelection: GraphDateSelection,
         into_graph_heat_range => GraphHeatRange: GraphHeatRange,
         into_list_remotes => Remotes: Vec<RemoteEntry>,
+        into_automatic_fetch_status => AutomaticFetchStatus: AutomaticFetchStatus,
         into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
+        into_rejected_push => RejectedPush: shared_types::RejectedPush,
+        into_configured_pull_policy => ConfiguredPullPolicy: Option<shared_types::PullPolicy>,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_history_reorder_preflight => HistoryReorderPreflight: shared_types::history_reorder::HistoryReorderPreflight,
@@ -878,6 +900,7 @@ impl ReadResult {
         into_inspect_submodule => SubmoduleInspection: SubmoduleInspection,
         into_list_subtrees => Subtrees: SubtreeListing,
         into_list_stashes => Stashes: StashListing,
+        into_list_discards => Discards: DiscardListing,
         into_list_history_purges => HistoryPurges: Vec<PurgeManifest>,
         into_history_size => HistorySize: HistorySizeOutcome,
         into_dependency_inventory => DependencyInventory: DependencyInventoryOutcome,
@@ -905,6 +928,7 @@ impl ReadResult {
         into_configured_fetch_refspecs => ConfiguredFetchRefspecs: Vec<String>,
         into_resolve_merge_base => ResolveMergeBase: String,
         into_is_ancestor => IsAncestor: bool,
+        into_resolve_head_state => ResolveHeadState: (Option<String>, Option<String>),
         into_resolve_head_commit => ResolveHeadCommit: Option<String>,
         into_resolve_revision => ResolveRevision: String,
         into_status => Status: RepositoryStatus,
@@ -979,13 +1003,15 @@ impl ReadResult {
                 | (Self::GraphDateSelection(_), ReadOperation::GraphDateSelection { .. })
                 | (Self::GraphHeatRange(_), ReadOperation::GraphHeatRange { .. })
                 | (Self::Remotes(_), ReadOperation::Remotes {})
+                | (Self::AutomaticFetchStatus(_), ReadOperation::AutomaticFetchStatus {})
                 | (
                     Self::ResolveRepositoryProviderLink(_),
                     ReadOperation::ResolveRepositoryProviderLink {},
                 )
+                | (Self::RejectedPush(_), ReadOperation::RejectedPush { .. })
                 | (Self::RemoteShow(_), ReadOperation::RemoteShow { .. })
                 | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
-                | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy {})
+                | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy { .. })
                 | (Self::ConfiguredPushTarget(_), ReadOperation::ConfiguredPushTarget {})
                 | (Self::PublishPushTarget(_), ReadOperation::PublishPushTarget { .. })
                 | (Self::PushMappedRemote(_), ReadOperation::PushMappedRemote { .. })
@@ -1022,6 +1048,7 @@ impl ReadResult {
                 | (Self::SubmoduleInspection(_), ReadOperation::SubmoduleInspection { .. })
                 | (Self::Subtrees(_), ReadOperation::Subtrees { .. })
                 | (Self::Stashes(_), ReadOperation::Stashes { .. })
+                | (Self::Discards(_), ReadOperation::Discards { .. })
                 | (Self::HistoryPurges(_), ReadOperation::HistoryPurges { .. })
                 | (Self::HistorySize(_), ReadOperation::HistorySize { .. })
                 | (Self::DependencyInventory(_), ReadOperation::DependencyInventory { .. })
@@ -1052,6 +1079,7 @@ impl ReadResult {
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
                 | (Self::PrepareBranchCleanup(_), ReadOperation::PrepareBranchCleanup { .. })
                 | (Self::Tags(_), ReadOperation::Tags { .. })
+                | (Self::ResolveHeadState(_), ReadOperation::ResolveHeadState {})
                 | (Self::ResolveHeadCommit(_), ReadOperation::ResolveHeadCommit {})
                 | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
                 | (Self::ResolveMergeBase(_), ReadOperation::ResolveMergeBase { .. })
@@ -1657,8 +1685,19 @@ fn dispatch_read(
             validated(ReadResult::GraphHeatRange(range), &request)
         }
         ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
+        ReadOperation::AutomaticFetchStatus {} => {
+            git_engine::automatic_fetch_status(path, environment)
+                .map(ReadResult::AutomaticFetchStatus)
+        }
         ReadOperation::ResolveRepositoryProviderLink {} => {
             git_engine::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
+        }
+        ReadOperation::RejectedPush { request, list_limit } => {
+            let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {
+                reason: git_engine::REMOTE_SHOW_CREDENTIALS_REQUIRED,
+            })?;
+            git_engine::rejected_push(path, &request, list_limit, source, environment)
+                .map(ReadResult::RejectedPush)
         }
         ReadOperation::RemoteShow { name } => {
             let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {
@@ -1672,7 +1711,7 @@ fn dispatch_read(
                 .map(ReadResult::ConfiguredFetchRefspecs)
         }
         ReadOperation::ConfiguredPullPolicy {} => {
-            git_engine::configured_pull_policy(path, environment)
+            git_engine::configured_pull_policy(path, None, environment)
                 .map(ReadResult::ConfiguredPullPolicy)
         }
         ReadOperation::ConfiguredPushTarget {} => {
@@ -1847,6 +1886,7 @@ fn dispatch_read(
             git_engine::list_subtrees(path, checkpoint).map(ReadResult::Subtrees)
         }
         ReadOperation::Stashes {} => git_engine::list_stashes(path).map(ReadResult::Stashes),
+        ReadOperation::Discards {} => git_engine::list_discards(path).map(ReadResult::Discards),
         ReadOperation::HistoryPurges {} => {
             git_engine::history_purge::list_history_purges(Path::new(path))
                 .map(ReadResult::HistoryPurges)
@@ -2055,6 +2095,9 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
+        ReadOperation::ResolveHeadState {} => {
+            git_engine::resolve_head_state(path).map(ReadResult::ResolveHeadState)
+        }
         ReadOperation::ResolveHeadCommit {} => {
             git_engine::resolve_head_commit(path).map(ReadResult::ResolveHeadCommit)
         }

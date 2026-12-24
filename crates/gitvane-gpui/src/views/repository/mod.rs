@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime};
 
 use shared_types::repository_insights::GraphHeatMetric;
@@ -20,8 +22,9 @@ use gpui_component::input::{MoveDown, MoveUp};
 use shared_errors::{Error, Result};
 use shared_types::{
     AgentRunId, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffScope, DiffTarget,
-    GraphPage, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
-    WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead, WorktreeUnavailableReason,
+    GraphPage, LfsDownloadRequest, LfsPreviewUse, MessageInsights, RefKind, RepositoryStatus,
+    RepositoryUnavailableReason, StashEntry, WorkingFileRead, WorkingFileSave, Worktree,
+    WorktreeStateRead, WorktreeUnavailableReason,
 };
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::history_reveal::RevealOutcome;
@@ -32,6 +35,7 @@ use workspace_runtime::repository_watch_hub::HubSubscription;
 
 use self::history_detail::HistoryDetail;
 use self::history_sidebar::HistorySidebar;
+use self::modal_focus::ModalFocus;
 use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
@@ -48,14 +52,15 @@ use crate::element_ids::{
     COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID,
     DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID,
     HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID,
-    INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE,
-    KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID, REMOTES_SWITCHER_ID,
-    REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
+    INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP,
+    MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
+    REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
     REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
     REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
     REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
-    compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
+    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_DISCARDS_OPEN_ID, WORKING_FILTER_ID,
+    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    is_destructive_dialog_cancel_key, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -63,8 +68,8 @@ use crate::instrumentation::{
     RepositoryOpenProbe,
 };
 use crate::jobs::{
-    BackgroundJobs, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled, is_live_duplicate,
-    is_scheduler_shutdown, is_superseded, track, track_read,
+    BackgroundJobs, JobCanceller, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled,
+    is_live_duplicate, is_scheduler_shutdown, is_superseded, track, track_cancellable, track_read,
 };
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
@@ -75,31 +80,35 @@ use crate::model::{
     BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CodeSearchEffect,
     CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard, CommitDrafts,
     CommitHeader, CommitMoment, CommitSelection, CompareField, CompareFiles, CompareForm,
-    ComposerField, ComposerModel, ComposerRefusal, ContainsFilter, ContextAction, ContextIntent,
-    ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel,
-    DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
+    ComposerField, ComposerModel, ComposerRefusal, ConflictsModel, ContainsFilter, ContextAction,
+    ContextIntent, ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect,
+    DetailModel, DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
     DivergenceKey, FileLocation, FileState, FindScope, FindState, GraphColumn, GraphColumns,
     GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus,
     HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill,
-    IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel,
-    LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    MenuHighlight, OperationAction, OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD,
-    PageEffect, PageRequest, PaletteStep, PullRequestKey, PullRequestKeys, PurgeAction,
-    RangeSummary, RebaseDraft, RefRowKind, RefRowView, RefSection, RefSectionKind, ReleaseModel,
-    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
-    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
-    RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft,
-    SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SourceEditModel,
-    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, StackPlanModel,
-    StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu, TaskBase, ToolbarAction,
-    ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
-    WorktreeRowView, commit_prefix, contains_revision, current_worktree, message_notices, next_hit,
-    reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, stash_label,
-    unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    IssuesModel, LfsDownloadTarget, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction,
+    LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction,
+    MenuChoice, MenuHighlight, OperationAction, OperationsModel, OutboxList, OwnershipGapsModel,
+    PRIMARY_FIELD, PageEffect, PageRequest, PaletteStep, PictureId, PullRequestKey,
+    PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft, RefRowKind, RefRowView, RefSection,
+    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView,
+    RunDraft, SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
+    StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitchDialogState,
+    SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
+    current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
+    saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
+    with_saved_views, with_worktree_readouts, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
-use crate::model::{ComposerAction, Revised, Unavailable, diff_read};
+use crate::model::{
+    ComposerAction, Revised, Unavailable, diff_read, discard_capture, discard_summary,
+    save_required_mutation,
+};
 use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
 use crate::molecules::{
@@ -116,11 +125,11 @@ use crate::organisms::{
     CommitGraph, CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers,
     ConflictScrolls, ContextHost, DependencyLens, DetailIntent, DiffTools, DiffViewer, FileText,
     FocusAction, GraphInsightsProps, HunkAction, HunkStepAction, InsightsClear, LayoutAction,
-    LineAction, MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, SourceActions,
-    SourceEditor, StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
-    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
-    compare_form_panel, consequence_confirmation, diff_viewer, modal_frame,
+    LfsDownloadAction, LineAction, MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice,
+    RefAct, SourceActions, SourceEditor, StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState,
+    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext,
+    WorkingRowHover, WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_graph,
+    commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, modal_frame,
     repository_loading_body, repository_recovery, repository_toolbar_actions, revert_hunk_action,
     source_editor, stash_page, step_hunk, working_tree,
 };
@@ -166,6 +175,8 @@ mod coupling;
 mod dependencies;
 mod dependency_tab;
 mod diff_pane;
+mod discard;
+mod discards_modal;
 mod file_blame;
 mod history_detail;
 mod history_purge;
@@ -184,6 +195,7 @@ mod pin;
 mod pull_request_preview;
 mod pull_requests;
 mod ref_menu;
+mod rejected_push;
 mod release;
 mod revision_browser;
 mod searches;
@@ -193,6 +205,7 @@ mod sidebar_layout;
 mod stack;
 mod stack_plan;
 mod submodule_modal;
+mod switch_dialog;
 mod tracked;
 mod triage;
 mod worktrees_modal;
@@ -385,7 +398,7 @@ pub struct RepositoryView {
     reported_pr_search_refusal: Option<String>,
     compare_form: CompareForm,
     compare_ref_menu: Option<CompareField>,
-    compare_subject: Option<String>,
+    shown_compare: Option<ShownCompare>,
     compare_file: Option<usize>,
     compare_files: CompareFiles,
     card: CommitCard,
@@ -428,6 +441,8 @@ pub struct RepositoryView {
     detail_scroll: ScrollHandle,
     inspection_scroll: ScrollHandle,
     conflict_scrolls: ConflictScrolls,
+    conflicts_focus: FocusHandle,
+    conflicts_leave: ModalFocus,
     working: WorkingTreeModel,
     inspected: Option<InspectedWorktree>,
     inspected_working: WorkingTreeModel,
@@ -448,6 +463,8 @@ pub struct RepositoryView {
     status_request: StatusRequest,
     pending_file: Option<SharedString>,
     pending_discard: Option<DiscardTarget>,
+    discard_prompt: Option<crate::model::DiscardSaveRequired>,
+    discard_prompt_modal: modal_focus::ModalFocus,
     composer: ComposerModel,
     source: SourceEditModel,
     file_gate: LoadGate,
@@ -501,6 +518,9 @@ pub struct RepositoryView {
     dependency_config_focus: FocusHandle,
     dependency_config_focus_pending: bool,
     dependency_table_focus: FocusHandle,
+    switch_dialog: Option<SwitchDialogState>,
+    switch_dialog_focus: FocusHandle,
+    switch_dialog_focus_pending: bool,
     history_purge: HistoryPurgeModel,
     release: ReleaseModel,
     branch_review: BranchReviewModel,
@@ -527,7 +547,9 @@ pub struct RepositoryView {
     working_keys: PullRequestKeys,
     management_focus: FocusHandle,
     worktrees_modal: worktrees_modal::WorktreesModalState,
+    discards_modal: discards_modal::DiscardsModalState,
     submodule_modal: modal_focus::ModalFocus,
+    rejected_push: rejected_push::RejectedPushState,
     revision_browser: revision_browser::RevisionBrowserState,
     workers: workers::WorkersState,
     account_emails_failure_reported: bool,
@@ -618,7 +640,7 @@ impl RepositoryView {
             reported_pr_search_refusal: None,
             compare_form: CompareForm::default(),
             compare_ref_menu: None,
-            compare_subject: None,
+            shown_compare: None,
             compare_file: None,
             compare_files: CompareFiles::default(),
             card: CommitCard::default(),
@@ -661,6 +683,8 @@ impl RepositoryView {
             detail_scroll: ScrollHandle::new(),
             inspection_scroll: ScrollHandle::new(),
             conflict_scrolls: ConflictScrolls::default(),
+            conflicts_focus: cx.focus_handle(),
+            conflicts_leave: ModalFocus::new(cx),
             working: WorkingTreeModel::default(),
             inspected: None,
             inspected_working: WorkingTreeModel::default(),
@@ -681,6 +705,8 @@ impl RepositoryView {
             status_request: StatusRequest::Passive,
             pending_file: None,
             pending_discard: None,
+            discard_prompt: None,
+            discard_prompt_modal: modal_focus::ModalFocus::new(cx),
             composer,
             source: SourceEditModel::default(),
             file_gate: LoadGate::default(),
@@ -734,6 +760,9 @@ impl RepositoryView {
             dependency_config_focus: cx.focus_handle(),
             dependency_config_focus_pending: false,
             dependency_table_focus: cx.focus_handle(),
+            switch_dialog: None,
+            switch_dialog_focus: cx.focus_handle(),
+            switch_dialog_focus_pending: false,
             history_purge: HistoryPurgeModel::default(),
             release: ReleaseModel::default(),
             branch_review: BranchReviewModel::default(),
@@ -760,7 +789,9 @@ impl RepositoryView {
             working_keys: PullRequestKeys::default(),
             management_focus: cx.focus_handle(),
             worktrees_modal: worktrees_modal::WorktreesModalState::new(cx),
+            discards_modal: discards_modal::DiscardsModalState::new(cx),
             submodule_modal: modal_focus::ModalFocus::new(cx),
+            rejected_push: rejected_push::RejectedPushState::new(cx),
             revision_browser: revision_browser::RevisionBrowserState::new(cx),
             workers: workers::WorkersState::new(),
             account_emails_failure_reported: false,
@@ -1010,6 +1041,7 @@ impl RepositoryView {
         }
         self.sync_graph_worktrees();
         self.sync_operation_job(cx);
+        self.refresh_fetch_status(cx);
         if matches!(self.state, RepositoryState::Ready(_)) && !self.graph.in_flight() {
             self.finish_first_page(cx);
         }
@@ -1516,7 +1548,25 @@ impl RepositoryView {
         self.insights_subscription = None;
     }
 
-    fn close_panels(&mut self) {
+    pub fn guard_conflicts_choices(&mut self, cx: &mut Context<Self>) -> bool {
+        let dirty = self.operations.conflicts.as_ref().is_some_and(ConflictsModel::has_choices);
+        if dirty {
+            self.operations.conflicts_leave_confirm = true;
+            self.conflicts_leave.open();
+            cx.notify();
+        }
+        !dirty
+    }
+
+    fn close_panels(&mut self, cx: &mut Context<Self>) -> bool {
+        let leaving = self.guard_conflicts_choices(cx);
+        if leaving {
+            self.close_panels_keeping_conflicts();
+        }
+        leaving
+    }
+
+    fn close_panels_keeping_conflicts(&mut self) {
         self.card.dismiss();
         self.branch_card.dismiss();
         self.dismiss_dependency_card();
@@ -1531,7 +1581,7 @@ impl RepositoryView {
             management: &mut self.management,
             history_purge: &mut self.history_purge,
         }
-        .close();
+        .close_keeping_conflicts();
         self.settings.close();
         self.release.close();
         self.branch_review.close();
@@ -1628,11 +1678,15 @@ impl RepositoryView {
             || self.branch_review.is_open()
             || self.context.is_open()
             || self.submodule_modal_open()
+            || self.discards_modal_open()
+            || self.discard_prompt.is_some()
             || self.revision_browser_open()
+            || self.rejected_push.pending.is_some()
     }
 
     fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if self.worktrees_modal_open() || self.submodule_modal_open() {
+        if self.worktrees_modal_open() || self.submodule_modal_open() || self.discards_modal_open()
+        {
             return None;
         }
         let panel = self.management_panel(cx)?;
@@ -1703,7 +1757,12 @@ impl RepositoryView {
         self.review_diff.reset();
         self.detail_mut().inspection_mut().close();
         self.detail_mut().blame_mut().disable();
-        self.close_panels();
+        let kept_conflict_choices =
+            self.operations.conflicts.as_ref().is_some_and(ConflictsModel::has_choices);
+        self.close_panels_keeping_conflicts();
+        if kept_conflict_choices {
+            push_note(&self.messages, copy::CONFLICT_CHOICES_KEPT_UNAVAILABLE, None, cx);
+        }
         self.close_subviews();
         self.repository_pull_requests.close();
         self.subview = RepositorySubview::History;
@@ -2149,7 +2208,9 @@ impl RepositoryView {
     }
 
     fn focus_find(&mut self, cx: &mut Context<Self>) {
-        self.close_panels();
+        if !self.close_panels(cx) {
+            return;
+        }
         self.show_subview(RepositorySubview::History, cx);
         self.focus_search(GRAPH_FIND_ID, cx);
         cx.notify();
@@ -2649,7 +2710,7 @@ impl RepositoryView {
         self.compare_file = None;
         let generation = self.compare_files.begin(&subject, path.is_some());
         self.diff.begin(&subject);
-        self.compare_subject = Some(subject);
+        self.shown_compare = Some(ShownCompare { subject, workdir: None });
         let loading = self.runtime.compare_files(self.path.clone(), old, new, path);
         self.spawn_single_flight(
             LoadKind::Diff { review: false },
@@ -3023,7 +3084,7 @@ impl RepositoryView {
         let short = short_oid(sha);
         self.dependencies_mut(DiffSlot::History).set_commit(sha, &parents);
         self.dismiss_dependency_card();
-        self.compare_subject = None;
+        self.shown_compare = None;
         self.compare_files.cancel();
         self.diff.begin(&short);
     }
@@ -3194,6 +3255,156 @@ impl RepositoryView {
             move |view: &mut Self| view.slot_diff_mut(slot),
             cx,
         );
+    }
+
+    fn reload_lfs_image(
+        &mut self,
+        slot: DiffSlot,
+        oid: &str,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let renderer = cx.svg_renderer();
+        let wanted = self.slot_diff(slot).wanted();
+        let matches: Vec<PictureId> = self
+            .slot_diff(slot)
+            .pending_images()
+            .into_iter()
+            .filter(|picture| picture.oid == oid)
+            .collect();
+        for picture in &matches {
+            self.slot_diff_mut(slot).reset_image(picture);
+        }
+        let loads = matches
+            .into_iter()
+            .map(|picture| {
+                let (path, renderer) = (self.path.clone(), renderer.clone());
+                let loading =
+                    self.runtime.image_blob(path, picture.clone(), wanted.clone(), renderer);
+                (picture, loading)
+            })
+            .collect();
+        load_diff_images(
+            &self.jobs,
+            &self.messages,
+            generation,
+            loads,
+            move |view: &mut Self| view.slot_diff_mut(slot),
+            cx,
+        );
+    }
+
+    fn reload_lfs_uasset(
+        &mut self,
+        slot: DiffSlot,
+        oid: &str,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self
+            .slot_diff(slot)
+            .pending_uassets()
+            .into_iter()
+            .find(|(_, blob)| blob.oid.as_deref() == Some(oid));
+        let Some((key, source)) = found else {
+            return;
+        };
+        self.slot_diff_mut(slot).reset_uasset(&key);
+        let loading = self.runtime.uasset_summary(self.path.clone(), source);
+        load_diff_uassets(
+            &self.jobs,
+            &self.messages,
+            generation,
+            vec![(key, loading)],
+            move |view: &mut Self| view.slot_diff_mut(slot),
+            cx,
+        );
+    }
+
+    fn apply_lfs_download(
+        &mut self,
+        slot: DiffSlot,
+        oid: &str,
+        preview: LfsPreviewUse,
+        size: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.slot_diff(slot).generation();
+        match preview {
+            LfsPreviewUse::Image => self.reload_lfs_image(slot, oid, generation, cx),
+            LfsPreviewUse::Uasset => self.reload_lfs_uasset(slot, oid, generation, cx),
+            LfsPreviewUse::Text => {
+                if self.slot_diff_mut(slot).mark_lfs_found(oid, size) {
+                    self.reload_lfs_text(slot, cx);
+                }
+            }
+        }
+    }
+
+    fn start_lfs_download(
+        &mut self,
+        slot: DiffSlot,
+        target: LfsDownloadTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if self.slot_diff(slot).is_downloading_lfs(&target.oid) {
+            return;
+        }
+        self.slot_diff_mut(slot).set_downloading_lfs(target.oid.clone(), true);
+        cx.notify();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let canceller: JobCanceller = {
+            let cancelled = Arc::clone(&cancelled);
+            Rc::new(move |_id: u64, _cx: &mut App| {
+                cancelled.store(true, std::sync::atomic::Ordering::SeqCst)
+            })
+        };
+        let request = LfsDownloadRequest {
+            blob_oid: target.oid.clone(),
+            remote_name: None,
+            preview: target.preview,
+        };
+        let loading = self.runtime.download_lfs_object(self.path.clone(), request, cancelled);
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let oid = target.oid.clone();
+        let preview = target.preview;
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track_cancellable(
+                &jobs,
+                &messages,
+                copy::LFS_DOWNLOAD_JOB_LABEL,
+                canceller,
+                loading,
+                cx,
+            )
+            .await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                view.slot_diff_mut(slot).set_downloading_lfs(oid.clone(), false);
+                match outcome {
+                    Ok(result) => view.apply_lfs_download(slot, &oid, preview, result.size, cx),
+                    Err(error) if crate::jobs::is_cancelled(&error) => {}
+                    Err(error) => {
+                        let key = MessageKey::bare(
+                            format!("lfs-download:{oid}"),
+                            MessageKind::LfsDownloadFailed,
+                        );
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_keyed(
+                                key,
+                                copy::LFS_DOWNLOAD_FAILED,
+                                Some(error.to_string()),
+                                cx,
+                            )
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn show_loaded_file(&mut self, title: &str, cx: &mut Context<Self>) {
@@ -3877,6 +4088,7 @@ impl RepositoryView {
         }
         let target = self.working_target();
         let path = self.shown_path();
+        let retry_operations = operations.clone();
         let running = self.runtime.mutate_all(path.clone(), operations);
         self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
             let current = target == WorkingTarget::Current || view.inspects(&path);
@@ -3886,12 +4098,34 @@ impl RepositoryView {
             match outcome {
                 Ok(results) => {
                     view.report_stage_warnings(&results, cx);
+                    if let Some(capture) = discard_capture(&results) {
+                        view.announce_discard(
+                            discard_summary(&retry_operations).text(),
+                            &capture,
+                            path.clone(),
+                            cx,
+                        );
+                    }
                     view.finish_mutation(action, path, cx);
                 }
-                Err(error) if current || action.is_some() => {
-                    view.fail_mutation(failure, action, error, cx)
+                Err(error) => {
+                    let prompt = save_required_mutation(
+                        &error,
+                        job,
+                        failure,
+                        &retry_operations,
+                        follow,
+                        path.clone(),
+                    );
+                    match (current || action.is_some(), prompt) {
+                        (true, Some(prompt)) if view.discard_prompt.is_none() => {
+                            view.open_discard_prompt(prompt, cx)
+                        }
+                        (true, _) => view.fail_mutation(failure, action, error, cx),
+                        (false, Some(_)) => view.fail_mutation(failure, action, error, cx),
+                        (false, None) => {}
+                    }
                 }
-                Err(_) => {}
             }
         });
     }
@@ -3976,7 +4210,9 @@ impl RepositoryView {
             self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx);
             return;
         };
-        self.close_panels();
+        if !self.close_panels(cx) {
+            return;
+        }
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
         reveal_row(&self.graph_scroll, row, theme::COMMIT_ROW_HEIGHT_PX);
@@ -3994,7 +4230,9 @@ impl RepositoryView {
     }
 
     fn focus_commit(&mut self, cx: &mut Context<Self>) {
-        self.close_panels();
+        if !self.close_panels(cx) {
+            return;
+        }
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
         self.clear_selection();
@@ -4340,6 +4578,8 @@ impl RepositoryView {
                     ready: matches!(self.state, RepositoryState::Ready(_)),
                     running: self.commands.running(),
                 },
+                command_options_ready: self.remote_host.is_some()
+                    || self.commands.options().is_some(),
                 compact,
                 remote_host: self.remote_host.clone(),
                 open_menu: self.toolbar_menu,
@@ -4380,21 +4620,33 @@ impl RepositoryView {
     }
 
     fn reload_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
-        let generation = self.diff.generation();
         let loading = self.scoped_working_diff(side);
+        self.refresh_diff(copy::JOB_LOADING_WORKING_DIFF, loading, DiffSlot::History, cx);
+    }
+
+    fn refresh_diff(
+        &mut self,
+        label: &'static str,
+        loading: RuntimeFuture<Vec<DiffFile>>,
+        slot: DiffSlot,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.slot_diff(slot).generation();
         self.spawn_single_flight(
-            LoadKind::Diff { review: false },
-            copy::JOB_LOADING_WORKING_DIFF,
+            LoadKind::Diff { review: slot == DiffSlot::Review },
+            label,
             loading,
             cx,
             move |view, outcome, cx| {
                 let width = flow_width_px(&view.diff_scroll);
-                let before = view.diff.row_heights(width);
-                match view.diff.refresh(generation, outcome) {
+                let before = view.slot_diff(slot).row_heights(width);
+                match view.slot_diff_mut(slot).refresh(generation, outcome) {
                     DiffEffect::Applied => {
-                        let after = view.diff.row_heights(width);
-                        keep_top(&view.diff_scroll, &before, &after);
-                        view.after_diff_applied(DiffSlot::History, cx);
+                        if slot == view.shown_slot() {
+                            let after = view.slot_diff(slot).row_heights(width);
+                            keep_top(&view.diff_scroll, &before, &after);
+                        }
+                        view.after_diff_applied(slot, cx);
                     }
                     DiffEffect::Failed(detail) => {
                         push_note(&view.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
@@ -4404,6 +4656,34 @@ impl RepositoryView {
                 cx.notify();
             },
         );
+    }
+
+    fn reload_lfs_text(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+        let range = self.range_files().zip(self.compare_file);
+        let loading = if slot == DiffSlot::Review {
+            let Some(record) = self.local_review.record().cloned() else { return };
+            self.runtime.local_review_diff(self.path.clone(), record)
+        } else if let Some((target, file)) = range.and_then(|(range, at)| range.request(at)) {
+            let ignore_whitespace = self.diff.ignore_whitespace();
+            self.runtime.file_diff(self.path.clone(), target, file, ignore_whitespace)
+        } else if self.comparing() {
+            let Some(compare) =
+                self.shown_compare.as_ref().and_then(|shown| shown.workdir.as_ref())
+            else {
+                return;
+            };
+            self.workdir_compare_diff(compare)
+        } else if let Some(preview) = &self.shown_stash {
+            self.runtime.working_diff(self.path.clone(), preview.target())
+        } else if let Some(side) = self.working_side.filter(|_| self.diff.reloads_in_place()) {
+            self.scoped_working_diff(side)
+        } else {
+            let Some((path, sha)) = self.revision_file() else { return };
+            let Some((node, _)) = self.graph.detail(&sha) else { return };
+            let target = commit_diff_target(&sha, &node.parents);
+            self.scoped_diff(self.path.clone(), target, Some(path))
+        };
+        self.refresh_diff(copy::JOB_LOADING_DIFF, loading, slot, cx);
     }
 
     fn fail_mutation(
@@ -4496,16 +4776,9 @@ impl RepositoryView {
                     cancel.update(cx, |view, cx| view.cancel_discard(window, cx))
                 }),
             );
-            deferred(modal_frame(panel).trap_focus(&self.discard_focus).on_key_down(cx.listener(
-                |this, event: &KeyDownEvent, window, cx| {
-                    if matches!(event.keystroke.key.as_str(), KEY_ESCAPE | KEY_ENTER | KEY_SPACE) {
-                        this.cancel_discard(window, cx);
-                        cx.stop_propagation();
-                    }
-                },
-            )))
-            .with_priority(1)
-            .into_any_element()
+            guarded_destructive_overlay(panel, &self.discard_focus, cx, |view, window, cx| {
+                view.cancel_discard(window, cx)
+            })
         })
     }
 
@@ -4608,12 +4881,13 @@ impl RepositoryView {
             RepositorySurface::Stack => self.show_subview(RepositorySubview::Stacks, cx),
             RepositorySurface::HistoryPurge => self.purge_action(PurgeAction::Open, cx),
             RepositorySurface::BranchReview => {
-                self.open_branch_review();
+                self.open_branch_review(cx);
                 cx.notify();
             }
             RepositorySurface::Releases => {
-                self.close_panels();
-                self.release.open();
+                if self.close_panels(cx) {
+                    self.release.open();
+                }
                 cx.notify();
             }
             RepositorySurface::Settings => self.settings_action(
@@ -4626,6 +4900,7 @@ impl RepositoryView {
             RepositorySurface::Worktrees => {
                 self.management_action(ManagementAction::Open(ManagementTab::Worktrees), cx)
             }
+            RepositorySurface::Discards => self.open_discards_modal(cx),
         }
     }
 
@@ -4854,6 +5129,21 @@ impl RepositoryView {
                     cx.stop_propagation();
                 }
             }));
+        let open_discards = {
+            let entity = entity.clone();
+            icon_button(
+                WORKING_DISCARDS_OPEN_ID,
+                IconName::ArchiveRestore,
+                copy::DISCARDS_OPEN,
+                IconButtonKind::Compact,
+                press(move |_, _, cx| {
+                    entity
+                        .update(cx, |view, cx| view.open_surface(RepositorySurface::Discards, cx));
+                }),
+            )
+        };
+        let filter =
+            layout::inline(px(theme::SPACE_8_PX)).child(filter.flex_1()).child(open_discards);
         let tree = working_tree(
             &WorkingTree {
                 model: self.shown(),
@@ -5509,6 +5799,14 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.context_intent(file, gap, intent, cx));
             })
         };
+        let on_lfs_download: LfsDownloadAction = {
+            let entity = entity.clone();
+            let slot = self.shown_slot();
+            Rc::new(move |target: LfsDownloadTarget, cx: &mut App| {
+                entity.update(cx, |view, cx| view.start_lfs_download(slot, target, cx));
+            })
+        };
+        let lfs_remote = !self.shows_path();
         let revision_tools = history && !self.comparing() && revision_file.is_some();
         let (file_path, revision) = revision_file.unzip();
         let on_mode: ModeAction = Self::bind(&entity, Self::set_diff_mode);
@@ -5587,6 +5885,8 @@ impl RepositoryView {
                     true => copy::COMPARE_OLD_IS_ANCESTOR,
                     false => copy::COMPARE_OLD_NOT_ANCESTOR,
                 }),
+            on_lfs_download: &on_lfs_download,
+            lfs_remote,
         };
         let diff = diff_viewer(&viewer, &on_layout)
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
@@ -5678,12 +5978,14 @@ impl RepositoryView {
         }
         if subview == self.subview {
             if self.overlay_open() || self.management.branch_form_open() {
-                self.close_panels();
+                self.close_panels(cx);
                 cx.notify();
             }
             return;
         }
-        self.close_panels();
+        if !self.close_panels(cx) {
+            return;
+        }
         self.close_subviews();
         self.issues.clear_request();
         self.refresh_coupling(cx);
@@ -6427,6 +6729,34 @@ fn fill_overlay<E: Styled>(panel: E) -> E {
     panel.flex_1()
 }
 
+fn guarded_destructive_overlay(
+    panel: Div,
+    focus: &FocusHandle,
+    cx: &mut Context<RepositoryView>,
+    on_cancel_key: impl Fn(&mut RepositoryView, &mut Window, &mut Context<RepositoryView>) + 'static,
+) -> AnyElement {
+    deferred(modal_frame(panel).trap_focus(focus).on_key_down(cx.listener(
+        move |this, event: &KeyDownEvent, window, cx| {
+            if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
+                on_cancel_key(this, window, cx);
+                cx.stop_propagation();
+            }
+        },
+    )))
+    .with_priority(1)
+    .into_any_element()
+}
+
+struct ShownCompare {
+    subject: String,
+    workdir: Option<WorkdirCompare>,
+}
+
+enum WorkdirCompare {
+    Commit(String),
+    Worktree { path: PathBuf, target: String },
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DiffSlot {
     History = 0,
@@ -6577,6 +6907,10 @@ impl Render for RepositoryView {
             self.dependency_config_focus_pending = false;
             window.focus(&self.dependency_config_focus, cx);
         }
+        if self.switch_dialog_focus_pending {
+            self.switch_dialog_focus_pending = false;
+            window.focus(&self.switch_dialog_focus, cx);
+        }
         self.sync_searches(window, cx);
         self.sync_source_editor(window, cx);
         self.observe_issue_activation(window, cx);
@@ -6622,6 +6956,9 @@ impl Render for RepositoryView {
         self.composer_focus = None;
         self.settle_context_focus(window, cx);
         self.worktrees_modal.take_focus(window, cx);
+        self.discards_modal.take_focus(window, cx);
+        self.discard_prompt_modal.take_focus(window, cx);
+        self.conflicts_leave.take_focus(window, cx);
         self.submodule_modal.take_focus(window, cx);
         self.revision_browser.take_focus(window, cx);
         self.rebase_modal.take_focus(window, cx);
@@ -6630,6 +6967,7 @@ impl Render for RepositoryView {
             window.focus(&self.root_focus, cx);
         }
         self.surface_was_open = surface_open;
+        self.rejected_push.modal.take_focus(window, cx);
         let branch_form_open = self.management.branch_form_open();
         if branch_form_open != self.branch_blur.is_some() {
             if branch_form_open {
@@ -6690,11 +7028,17 @@ impl Render for RepositoryView {
             .children(self.operations_toolbar(cx))
             .children(self.management_toolbar(cx))
             .child(body)
+            .children(self.rejected_push_modal(cx))
             .children(self.discard_modal(cx))
             .children(self.dependency_config_modal(cx))
+            .children(self.switch_dialog_modal(cx))
             .children(self.preview_form(&Self::preview_handler(&cx.entity())))
             .children(self.workers_modal(cx))
             .children(self.worktrees_modal(cx))
+            .children(self.discards_modal(cx))
+            .children(self.discards_delete_modal(cx))
+            .children(self.discard_prompt_modal(cx))
+            .children(self.conflicts_leave_modal(cx))
             .children(self.submodule_modal(cx))
             .children(self.revision_browser_modal(cx))
             .children(self.context_panel(window, cx))

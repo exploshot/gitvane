@@ -18,12 +18,13 @@ use shared_types::microvm::EgressDenyReason;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
 use shared_types::{
-    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RunFailure, RunKind,
-    RunState, RunStepKind, RunStepState,
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RepositoryAgentChoice,
+    RunFailure, RunKind, RunState, RunStepKind, RunStepState,
 };
 use workspace_runtime::agent_author::AuthorPublishOutcome;
 use workspace_runtime::agent_runs::{AgentRunsUnavailableReason, repository_unavailable_reason};
 
+use super::agent_start_question::StartAnswer;
 use super::agent_task_draft::{TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
 use crate::atoms::BadgeTone;
@@ -236,6 +237,7 @@ pub fn failure_line(failure: &RunFailure) -> String {
         RunFailure::SubscriptionRefreshFailed => copy::AGENT_RUN_FAILURE_SIGN_IN_EXPIRED,
         RunFailure::ModelAccountRefused { refusal } => return refusal.to_string(),
         RunFailure::ModelRejected => copy::AGENT_RUN_FAILURE_MODEL_REJECTED,
+        RunFailure::KeyAccountAnswerRequired => copy::AGENT_RUN_FAILURE_KEY_ACCOUNT_ANSWER_REQUIRED,
         RunFailure::ToolDenied | RunFailure::ToolStaleGrant => copy::AGENT_RUN_FAILURE_TOOL_DENIED,
         RunFailure::ToolTimedOut | RunFailure::ToolCancelled | RunFailure::ToolLimitExceeded => {
             copy::AGENT_RUN_FAILURE_TOOL_STOPPED
@@ -283,6 +285,7 @@ pub fn failure_line(failure: &RunFailure) -> String {
         | RunFailure::EnvironmentRestoreUnavailable
         | RunFailure::EnvironmentOverlayUnavailable => copy::AGENT_RUN_FAILURE_ENVIRONMENT_LAYER,
         RunFailure::IsolationUnavailable => copy::AGENT_RUN_FAILURE_ISOLATION_UNAVAILABLE,
+        RunFailure::ForkConfirmationRequired => copy::AGENT_RUN_FAILURE_FORK_CONFIRMATION,
         RunFailure::LeaseOccupied => copy::AGENT_RUN_FAILURE_LEASE_OCCUPIED,
         RunFailure::LeaseFenced => copy::AGENT_RUN_FAILURE_LEASE_FENCED,
         RunFailure::WorktreeChanged => copy::AGENT_RUN_FAILURE_WORKTREE_CHANGED,
@@ -464,6 +467,10 @@ pub enum AgentRunAction {
     AnswerToolCall { call_id: String, approve: bool },
     SetTaskAccountMenu(bool),
     PickTaskAccount(Option<AccountId>),
+    PickStartAnswer(StartAnswer),
+    ConfirmStartAnswer,
+    CancelStartQuestion,
+    OpenAgentAccessQuestion,
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
@@ -532,6 +539,13 @@ pub struct RunRow {
     pub age: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceLoad {
+    Loading,
+    Failed,
+    Loaded,
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentRunsModel {
     query: String,
@@ -558,6 +572,8 @@ pub struct AgentRunsModel {
     metrics_ticket: u64,
     loaded: bool,
     unavailable: Option<AgentRunsUnavailableReason>,
+    repository_choice: Option<RepositoryAgentChoice>,
+    repository_choice_load: ChoiceLoad,
 }
 
 impl Default for AgentRunsModel {
@@ -587,6 +603,8 @@ impl Default for AgentRunsModel {
             metrics_ticket: 0,
             loaded: false,
             unavailable: None,
+            repository_choice: None,
+            repository_choice_load: ChoiceLoad::Loading,
         }
     }
 }
@@ -683,6 +701,49 @@ impl AgentRunsModel {
         self.unavailable = repository_unavailable_reason(repository);
     }
 
+    pub fn set_repository_choice(&mut self, choice: Option<RepositoryAgentChoice>) -> bool {
+        let changed = !self.repository_choice_loaded() || self.repository_choice != choice;
+        self.repository_choice = choice;
+        self.repository_choice_load = ChoiceLoad::Loaded;
+        changed
+    }
+
+    pub fn repository_choice_requested(&mut self) {
+        if self.repository_choice_load == ChoiceLoad::Failed {
+            self.repository_choice_load = ChoiceLoad::Loading;
+        }
+    }
+
+    pub fn repository_choice_failed(&mut self) {
+        if self.repository_choice_load == ChoiceLoad::Loading {
+            self.repository_choice_load = ChoiceLoad::Failed;
+        }
+    }
+
+    pub fn repository_choice_load(&self) -> ChoiceLoad {
+        self.repository_choice_load
+    }
+
+    pub fn repository_choice(&self) -> Option<RepositoryAgentChoice> {
+        self.repository_choice
+    }
+
+    pub fn repository_choice_loaded(&self) -> bool {
+        self.repository_choice_load == ChoiceLoad::Loaded
+    }
+
+    pub fn agents_allowed(&self) -> bool {
+        self.repository_choice.is_some_and(|choice| choice != RepositoryAgentChoice::NotAllowed)
+    }
+
+    pub fn repository_choice_unset(&self, state: RunState) -> bool {
+        self.repository_choice_loaded()
+            && workspace_runtime::agent_runs::is_queued_waiting_for_choice(
+                state,
+                self.repository_choice,
+            )
+    }
+
     pub fn reset(&mut self) {
         let mode = self.mode;
         let query = std::mem::take(&mut self.query);
@@ -729,6 +790,9 @@ impl AgentRunsModel {
         let run = self.selected_run()?;
         match run.state {
             RunState::Cancelled => Some((copy::AGENT_RUN_TAIL_STOPPED.into(), BadgeTone::Neutral)),
+            RunState::Queued if self.repository_choice_unset(run.state) => {
+                Some((copy::AGENT_ACCESS_WAITING_FOR_CHOICE.into(), BadgeTone::Warning))
+            }
             RunState::Queued | RunState::WaitingForAccount => {
                 Some((copy::AGENT_RUN_TAIL_WAITING.into(), BadgeTone::Neutral))
             }
@@ -742,6 +806,9 @@ impl AgentRunsModel {
 
     pub fn attention(&self) -> Option<String> {
         let run = self.selected_run()?;
+        if run.state == RunState::Queued && self.repository_choice_unset(run.state) {
+            return Some(copy::AGENT_ACCESS_WAITING_FOR_CHOICE.to_owned());
+        }
         let flagged = run.failure.is_some() || RunGroup::of(run.state) == RunGroup::NeedsYou;
         flagged.then(|| state_reason(run))
     }
@@ -1304,7 +1371,15 @@ impl AgentRunsModel {
             .selected_detail()
             .and_then(|detail| detail.repository_conflict_run_id)
             .map(|other| (copy::AGENT_RUN_FACT_CONFLICT, short_id(other)));
-        [id, kind, repository].into_iter().chain(flow).chain(conflict).chain(trailing).collect()
+        let reason =
+            run.failure.is_some().then(|| (copy::AGENT_RUN_FACT_REASON, state_reason(run)));
+        [id, kind, repository]
+            .into_iter()
+            .chain(flow)
+            .chain(conflict)
+            .chain(reason)
+            .chain(trailing)
+            .collect()
     }
 
     pub fn timeline(&self, now_seconds: i64) -> Vec<TimelineRow> {

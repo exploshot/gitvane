@@ -49,6 +49,7 @@ pub struct CommandPanelState<'a> {
 
 pub struct ToolbarState<'a> {
     pub readiness: ToolbarReadiness,
+    pub command_options_ready: bool,
     pub compact: bool,
     pub remote_host: Option<String>,
     pub open_menu: Option<ToolbarMenu>,
@@ -59,6 +60,10 @@ pub struct ToolbarState<'a> {
 }
 
 impl ToolbarState<'_> {
+    fn idle_with_options(&self) -> bool {
+        self.readiness.idle() && self.command_options_ready
+    }
+
     fn focusable(&self, button: Stateful<Div>, id: impl Into<SharedString>) -> Stateful<Div> {
         self.focus.wrap(button, &id.into(), self.cx)
     }
@@ -142,7 +147,7 @@ fn command_run_button(
         glyph,
         Some(SharedString::from(label)),
         tooltip(label, Some(kind.shortcut_id()), state),
-        state.readiness.idle(),
+        state.idle_with_options(),
         action_click(on_action, CommandAction::Run(kind)),
     )
 }
@@ -153,7 +158,7 @@ fn command_button(kind: CommandKind, state: &ToolbarState, handlers: &ToolbarHan
         IconName::ChevronDown,
         None,
         SharedString::from(copy::command_options_of(kind.label())),
-        state.readiness.idle(),
+        state.idle_with_options(),
         action_click(handlers.command, CommandAction::Options(kind)),
     );
     command_host(

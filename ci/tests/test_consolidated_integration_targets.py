@@ -11,13 +11,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 5),
-    'crates/git-engine': ('git-engine', 143),
-    'crates/store': ('store', 109),
-    'crates/providers': ('providers', 60),
+    'crates/git-engine': ('git-engine', 147),
+    'crates/store': ('store', 112),
+    'crates/providers': ('providers', 61),
     'crates/shared-types': ('shared-types', 59),
-    'crates/workspace-runtime': ('workspace-runtime', 126),
-    'crates/cli': ('cli', 100),
-    'crates/gitvane-gpui': ('gitvane-gpui', 92),
+    'crates/workspace-runtime': ('workspace-runtime', 128),
+    'crates/cli': ('cli', 101),
+    'crates/gitvane-gpui': ('gitvane-gpui', 97),
 }
 STANDALONE_TARGETS = {
     'crates/store': {'tests/owned_remote_data.rs'},
@@ -25,9 +25,9 @@ STANDALONE_TARGETS = {
 MIN_CONSOLIDATED_CRATES = 7
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
-ACCOUNT_POOL_TEST_COUNT = 17
+ACCOUNT_POOL_TEST_COUNT = 18
 AGENTS_INTEGRATION_MODULE_FILES = 19
-EXPECTED_AGENT_ROOT_FILES = 12
+EXPECTED_AGENT_ROOT_FILES = 16
 EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 7
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')

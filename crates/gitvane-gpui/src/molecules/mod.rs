@@ -59,6 +59,7 @@ mod inspector_field_row;
 mod issue_hovercard;
 mod issue_row;
 mod issue_text;
+mod lfs_download;
 mod local_pull_request_row;
 mod log_box;
 mod managed_row;
@@ -210,9 +211,10 @@ pub use issue_text::{
     IssueClick, IssueHover, IssueOpen, TicketHover, TicketLinks, issue_click, issue_key_links,
     issue_links, issue_text,
 };
+pub use lfs_download::{LfsDownloadState, lfs_download_row};
 pub use local_pull_request_row::local_pull_request_row;
 pub use log_box::{LogLine, log_box, log_list};
-pub use managed_row::{managed_row, value_row};
+pub use managed_row::{detail_text, managed_row, value_row};
 pub use menu_row::{
     ContextRequest, disabled_reason, icon_label, icon_menu_row, menu_highlight, menu_row,
     menu_separator, reason_menu_row,
@@ -274,8 +276,8 @@ pub use section_header::{
 pub use selectable_tab::selectable_tab;
 pub use settings_group::{danger_group, settings_group, settings_groups, settings_rows};
 pub use settings_row_frame::{
-    SelectState, SettingRowMeta, choice_list, field_row, label_actions_row, labeled_input,
-    select_row, setting_row_frame, settings_row_frame,
+    SelectState, SettingRowMeta, choice_list, compact_toggle_row, field_row, label_actions_row,
+    labeled_input, select_row, setting_row_frame, settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::{SidebarHeader, sidebar_header, sidebar_rail};

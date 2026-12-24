@@ -84,6 +84,36 @@ actor FixtureConnection: CompanionConnection {
     func worktrees(repository: String) async throws -> [CompanionWorktree] { world.worktrees(repository) }
     func runs(repository: String) async throws -> [CompanionRun] { world.runs[repository] ?? [] }
     func approvals() async throws -> [CompanionApproval] { world.approvals }
+
+    func inbox(from: UInt32, refresh: Bool) async throws -> CompanionInbox {
+        let items = world.isBusy ? FixtureWorld.inbox : []
+        return CompanionInbox(
+            items: items, total: UInt64(items.count), next: nil, neverLoaded: false, problem: false)
+    }
+
+    func dashboard(refresh: Bool) async throws -> CompanionDashboard {
+        CompanionDashboard(repositories: world.isBusy ? FixtureWorld.dashboard : [], more: false)
+    }
+
+    func issues(query: CompanionIssueQuery) async throws -> CompanionIssueList {
+        let rows = world.isBusy
+            ? FixtureWorld.issueRows.filter {
+                $0.open != query.closed
+                    && (query.search.isEmpty || $0.title.localizedStandardContains(query.search))
+                    && (!query.mine || $0.assignees.contains("you"))
+            }
+            : []
+        return CompanionIssueList(
+            issues: rows, total: UInt64(rows.count), next: nil, moreAtSource: false, neverLoaded: false,
+            offersClosed: true, problem: false)
+    }
+
+    func issue(repository: String, tracker: String?, key: String) async throws -> CompanionIssue {
+        guard let row = FixtureWorld.issueRows.first(where: { $0.tracker == tracker && $0.key == key }) else {
+            throw CompanionError.Refused(code: "companion_issue_unknown")
+        }
+        return FixtureWorld.issue(row)
+    }
     func pendingToolCalls() async throws -> [CompanionToolCall] { world.toolCalls }
     func reviews(repository: String) async throws -> [CompanionReview] { world.reviews[repository] ?? [] }
     func actions() async throws -> [CompanionActionRecord] {
@@ -111,6 +141,56 @@ actor FixtureConnection: CompanionConnection {
             throw CompanionError.Refused(code: "companion_review_unknown")
         }
         return diff
+    }
+
+    func history(repository: String, reference: String?, after: CompanionHistoryCursor?) async throws
+        -> CompanionHistory
+    {
+        let next = CompanionHistoryCursor(tip: FixtureWorld.commits[0].id, snapshot: "s", position: "1")
+        return CompanionHistory(
+            branch: "feat/graph-pages",
+            commits: after == nil ? FixtureWorld.commits : FixtureWorld.earlierCommits,
+            next: after == nil ? next : nil, cut: false)
+    }
+
+    func changes(repository: String, commit: String, stash: Bool) async throws -> CompanionChanges {
+        let listed = stash ? FixtureWorld.stashed : FixtureWorld.commits
+        guard let held = listed.first(where: { $0.id == commit }) else {
+            throw CompanionError.Refused(code: Refusal.stateChanged)
+        }
+        return CompanionChanges(
+            commit: held, message: FixtureWorld.commitMessage, files: FixtureWorld.listedFiles,
+            fileCount: UInt64(FixtureWorld.listedFiles.count))
+    }
+
+    func changeFile(repository: String, commit: String, stash: Bool, file: String, from: UInt64)
+        async throws -> CompanionFileDiff
+    {
+        guard var diff = world.file(file, from: from) else {
+            throw CompanionError.Refused(code: Refusal.stateChanged)
+        }
+        diff.comments = []
+        return diff
+    }
+
+    func refs(repository: String) async throws -> CompanionRefs {
+        CompanionRefs(
+            branches: FixtureWorld.branches, branchCount: UInt64(FixtureWorld.branches.count),
+            tags: FixtureWorld.tags, tagCount: UInt64(FixtureWorld.tags.count))
+    }
+
+    func stashes(repository: String) async throws -> CompanionStashes {
+        CompanionStashes(stashes: FixtureWorld.stashed, count: UInt64(FixtureWorld.stashed.count))
+    }
+
+    func agentOptions(repository: String, executionsOnly: Bool) async throws -> CompanionAgentOptions {
+        world.agentOptions
+    }
+
+    func rewritePreview(repository: String, rewrite: CompanionRewrite) async throws
+        -> CompanionRewritePreview
+    {
+        FixtureWorld.preview(of: rewrite)
     }
 
     func pullRequest(repository: String, number: UInt64) async throws -> CompanionPullRequest {
@@ -146,6 +226,10 @@ actor FixtureConnection: CompanionConnection {
         networkChanges += 1
     }
 
+    func workspace(repository: String) async throws -> CompanionWorkspace {
+        FixtureWorld.workspace
+    }
+
     func act(sequence: UInt64, action: CompanionAction) async throws {
         acted.append((sequence, action))
         switch answers.isEmpty ? .accepted : answers.removeFirst() {
@@ -176,6 +260,15 @@ actor FixtureConnection: CompanionConnection {
             number = changed
             capability = change.isMerge ? .mergePullRequests : .managePullRequests
             if outcome == .done { world.apply(change) }
+        case .issue:
+            number = 0
+            capability = .writeIssues
+        case .agent:
+            number = 0
+            capability = .startAgents
+        case .repository(_, _, _, let work):
+            number = 0
+            capability = work.capability
         default: return
         }
         world.actions.insert(
@@ -207,5 +300,15 @@ actor FixtureConnection: CompanionConnection {
 
     private func forget(_ watch: UInt64) {
         watches[watch] = nil
+    }
+}
+
+private extension CompanionRepositoryWork {
+    var capability: CompanionCapability {
+        switch self {
+        case .fetch, .pull, .push: .syncRepository
+        case .stage, .unstage, .commit, .stash, .applyStash, .popStash, .switchBranch: .changeRepository
+        case .rewrite: .rewriteRepository
+        }
     }
 }

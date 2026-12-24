@@ -188,6 +188,10 @@ impl Fixture {
 
 type Operation = fn(&str, &HunkSelection) -> Result<(), shared_errors::Error>;
 
+fn discard_hunk_unit(path: &str, selection: &HunkSelection) -> Result<(), shared_errors::Error> {
+    git_engine::discard_hunk(path, selection, false).map(|_| ())
+}
+
 fn round_trip(name: &str, old: &[u8], new: &[u8]) {
     let fixture = Fixture::new(name, old, new);
     let untouched = fixture.unselected();
@@ -204,7 +208,7 @@ fn round_trip(name: &str, old: &[u8], new: &[u8]) {
     assert_eq!(fixture.unselected(), untouched);
     let selection = fixture.selection(false);
     let index = std::fs::read(fixture.repo.path().join("index")).unwrap();
-    git_engine::discard_hunk(fixture.path(), &selection).unwrap();
+    git_engine::discard_hunk(fixture.path(), &selection, false).unwrap();
     assert_eq!(std::fs::read(fixture.directory.path().join(name)).unwrap(), old);
     assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index);
     assert_eq!(fixture.unselected(), untouched);
@@ -251,7 +255,7 @@ fn discard_bytes(name: &str, old: &[u8], new: &[u8]) {
     let entries = fixture.index_entries();
     let index = std::fs::read(fixture.repo.path().join("index")).unwrap();
     let selection = fixture.selection(false);
-    git_engine::discard_hunk(fixture.path(), &selection).unwrap();
+    git_engine::discard_hunk(fixture.path(), &selection, false).unwrap();
     assert_eq!(std::fs::read(fixture.directory.path().join(name)).unwrap(), old);
     assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index);
     assert_eq!(fixture.index_entries(), entries);
@@ -272,7 +276,7 @@ fn selection_rejects_stale_index_for_all_operations() {
     fixture.write("unselected.txt", b"concurrent stage\n");
     fixture.stage("unselected.txt");
     fixture.assert_refused(&workdir_selection, git_engine::stage_hunk);
-    fixture.assert_refused(&workdir_selection, git_engine::discard_hunk);
+    fixture.assert_refused(&workdir_selection, discard_hunk_unit);
     fixture.assert_refused(&index_selection, git_engine::unstage_hunk);
 }
 
@@ -285,7 +289,7 @@ fn selection_rejects_stale_workdir_for_all_operations() {
     let workdir_selection = fixture.selection(false);
     fixture.write(&fixture.selected, b"concurrent edit\n");
     fixture.assert_refused(&workdir_selection, git_engine::stage_hunk);
-    fixture.assert_refused(&workdir_selection, git_engine::discard_hunk);
+    fixture.assert_refused(&workdir_selection, discard_hunk_unit);
     fixture.assert_refused(&index_selection, git_engine::unstage_hunk);
 }
 
@@ -298,7 +302,7 @@ fn selection_rejects_tampering_and_wrong_target() {
     let replacement = if forged.id.starts_with('0') { "1" } else { "0" };
     forged.id.replace_range(..1, replacement);
     fixture.assert_refused(&forged, git_engine::stage_hunk);
-    fixture.assert_refused(&forged, git_engine::discard_hunk);
+    fixture.assert_refused(&forged, discard_hunk_unit);
     fixture.assert_refused(&forged, git_engine::unstage_hunk);
 }
 
@@ -316,7 +320,7 @@ fn selection_refuses_binary_without_mutation() {
     assert!(file.binary);
     assert!(file.hunks.is_empty());
     fixture.assert_refused(&selection, git_engine::stage_hunk);
-    fixture.assert_refused(&selection, git_engine::discard_hunk);
+    fixture.assert_refused(&selection, discard_hunk_unit);
     assert_eq!(fixture.unselected(), untouched);
 }
 
@@ -329,13 +333,13 @@ fn selection_refuses_symlink_without_mutation() {
     std::os::unix::fs::symlink("unselected.txt", fixture.directory.path().join(&fixture.selected))
         .unwrap();
     fixture.assert_refused(&selection, git_engine::stage_hunk);
-    fixture.assert_refused(&selection, git_engine::discard_hunk);
+    fixture.assert_refused(&selection, discard_hunk_unit);
     fixture.stage(&fixture.selected);
     std::fs::remove_file(fixture.directory.path().join(&fixture.selected)).unwrap();
     std::os::unix::fs::symlink("untracked.txt", fixture.directory.path().join(&fixture.selected))
         .unwrap();
     fixture.assert_refused(&fixture.selection(false), git_engine::stage_hunk);
-    fixture.assert_refused(&fixture.selection(false), git_engine::discard_hunk);
+    fixture.assert_refused(&fixture.selection(false), discard_hunk_unit);
 }
 
 #[test]

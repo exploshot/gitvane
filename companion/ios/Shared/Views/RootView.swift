@@ -18,6 +18,20 @@ struct RootView: View {
         .sheet(item: $app.pairing) { pairing in
             PairingView(pairing: pairing)
         }
+        .sheet(
+            item: Binding(get: { app.host?.rewriting }, set: { app.host?.rewriting = $0 })
+        ) { request in
+            if let host = app.host { RewriteSheet(host: host, request: request) }
+        }
+        .sheet(
+            item: Binding(get: { app.host?.starting }, set: { app.host?.starting = $0 })
+        ) { request in
+            if let host = app.host {
+                AgentStartSheet(host: host, request: request) {
+                    app.paths[app.tab, default: []].append(.run($0))
+                }
+            }
+        }
         .alert(
             Text(.problemTitle),
             isPresented: Binding(get: { app.problem != nil }, set: { if !$0 { app.clearProblem() } })
@@ -42,9 +56,14 @@ struct RootView: View {
             Tab(value: AppTab.overview) {
                 stack(.overview) { OverviewView(app: app, host: $0) }
             } label: {
-                Label { Text(.tabOverview) } icon: { Image(systemName: "tray.full") }
+                Label { Text(.tabOverview) } icon: { Image(systemName: "square.grid.2x2") }
             }
             .badge(app.host?.needsAnswer ?? 0)
+            Tab(value: AppTab.inbox) {
+                stack(.inbox) { InboxView(host: $0) }
+            } label: {
+                Label { Text(.tabInbox) } icon: { Image(systemName: "tray.and.arrow.down") }
+            }
             Tab(value: AppTab.repositories) {
                 stack(.repositories) { RepositoriesView(host: $0) }
             } label: {
@@ -106,6 +125,22 @@ struct RootView: View {
             if let host = app.host { PullRequestView(host: host, reference: review) }
         case .jobLog(let repository, let check):
             if let host = app.host { JobLogView(host: host, repository: repository, check: check) }
+        case .issues(let repository):
+            if let host = app.host { IssuesView(host: host, repository: repository) }
+        case .issue(let issue):
+            if let host = app.host { IssueView(host: host, reference: issue) }
+        case .history(let repository, let reference):
+            if let host = app.host {
+                HistoryView(host: host, repository: repository, reference: reference)
+            }
+        case .branches(let repository):
+            if let host = app.host { BranchesView(host: host, repository: repository) }
+        case .stashes(let repository):
+            if let host = app.host { StashesView(host: host, repository: repository) }
+        case .changes(let repository):
+            if let host = app.host { ChangesView(host: host, repository: repository) }
+        case .commit(let commit):
+            if let host = app.host { CommitView(host: host, reference: commit) }
         }
     }
 

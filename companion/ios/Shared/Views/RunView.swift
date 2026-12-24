@@ -3,6 +3,7 @@ import SwiftUI
 struct RunView: View {
     let host: HostModel
     let repository: String
+    private let repositoryID: String
     @State private var watch: RunWatch
     @State private var instruction = ""
     @State private var asksCancel = false
@@ -15,6 +16,7 @@ struct RunView: View {
     init(host: HostModel, reference: RunReference) {
         self.host = host
         repository = host.snapshot.repositoryName(reference.repository)
+        repositoryID = reference.repository
         _watch = State(initialValue: RunWatch(host.snapshot.run(reference.id) ?? reference.run))
     }
 
@@ -137,6 +139,7 @@ struct RunView: View {
                         .frame(minWidth: Spacing.touch, minHeight: Spacing.touch)
                 }
                 .accessibilityLabel(Text(.cancelRun))
+                pauseButton
                 TextField(text: $instruction, axis: .vertical) { Text(.instructionPrompt) }
                     .lineLimit(1...5)
                     .focused($isTyping)
@@ -171,6 +174,26 @@ struct RunView: View {
         .padding(.horizontal, Spacing.medium)
         .padding(.vertical, Spacing.medium)
         .background(.bar)
+    }
+
+    @ViewBuilder
+    private var pauseButton: some View {
+        let run = watch.run
+        let paused = run.state == .paused
+        if (paused || run.state == .running) && host.mayStartAgents {
+            Button {
+                let work: CompanionAgentWork =
+                    paused
+                    ? .resumeRun(runId: run.id, revision: run.revision)
+                    : .pauseRun(runId: run.id, revision: run.revision)
+                Task { _ = await host.controlAgent(work, in: repositoryID) }
+            } label: {
+                Image(systemName: paused ? "play.circle.fill" : "pause.circle.fill")
+                    .font(.title2)
+                    .frame(minWidth: Spacing.touch, minHeight: Spacing.touch)
+            }
+            .accessibilityLabel(Text(paused ? .agentResume : .agentPause))
+        }
     }
 
     private func send() {

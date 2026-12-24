@@ -2,6 +2,8 @@ use crate::common;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::thread;
+use std::time::Duration;
 
 use common::{
     bare_remote::{
@@ -269,4 +271,33 @@ fn deleting_last_index_entry_is_a_valid_commit() {
     index.write().unwrap();
     create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert!(repo.head().unwrap().peel_to_tree().unwrap().is_empty());
+}
+
+#[test]
+fn a_commit_that_outlasts_its_limit_ends_its_hooks_and_leaves_no_lock() {
+    let fixture = BareRemoteFixture::new("commit-time-limit");
+    let repo = &fixture.local;
+    test_support::configure_identity(repo, AUTHOR, EMAIL);
+    let before = repo.head().unwrap().target().unwrap();
+    let marker = fixture.root().join("outlived");
+    let hook = repo.path().join("hooks/pre-commit");
+    std::fs::write(
+        &hook,
+        format!("#!/bin/sh\n(sleep 3; touch '{}') &\nsleep 60\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    test_support::write_and_stage(repo, TRACKED_FILE, LOCAL_CONTENT);
+
+    let result = git_engine::with_process_limit(Some(Duration::from_secs(1)), || {
+        create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited)
+    });
+
+    assert!(matches!(result, Err(Error::OperationTimedOut { .. })), "{result:?}");
+    assert!(!repo.path().join("index.lock").exists());
+    thread::sleep(Duration::from_secs(4));
+    assert!(!marker.exists(), "a process of the hook outlived the limit");
+    std::fs::remove_file(&hook).unwrap();
+    create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
+    assert_ne!(repo.head().unwrap().target().unwrap(), before);
 }

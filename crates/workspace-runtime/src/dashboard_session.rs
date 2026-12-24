@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use agents::{LeaseService, SystemLeaseClock};
 use futures_util::StreamExt;
-use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
+use git_engine::{CredentialSource, GitEnvironmentPolicy};
 use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::ProviderAccount;
@@ -29,8 +29,8 @@ use crate::history_index::HistoryIndexService;
 use crate::jobs::{GitScheduler, JobContext, JobLane, MutationInterruption, cancelled_progress_at};
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::mutations::{
-    GuardedMutationSettings, MutationAdmission, MutationOperation, MutationResult,
-    execute_guarded_mutation,
+    AdmittedMutationRequest, GuardedMutationSettings, MutationAdmission, MutationChecks,
+    MutationOperation, MutationResult, execute_checked_guarded_mutation, execute_guarded_mutation,
 };
 use crate::operational_repository::{
     GrantRollbackOutcome, RepositoryGrantList, TrackedOpen, list_repository_grants,
@@ -42,15 +42,18 @@ use crate::reads::{
 };
 use crate::recent_repositories::{self, LiveLocations, RemoteSessions};
 use crate::repository_command_options;
-use crate::repository_scope::RepositoryScope;
 use crate::repository_scope::RestoredGrant;
+use crate::repository_scope::{
+    RepositoryAdmission, RepositoryScope, admit_and_validate_scheduled_repository,
+};
 use crate::repository_settings;
 use crate::repository_watch_hub::RepositoryWatchHub;
 use crate::stack_mutation::execute_guarded_stack_mutation;
 use crate::status_coalescer::StatusCoalescer;
 use crate::team_document_sync::PeerDocumentReplica;
 use crate::transport::{
-    TransportOperation, TransportRequest, TransportResult, execute_guarded_transport,
+    TransportAuthority, TransportOperation, TransportRequest, TransportResult,
+    execute_admitted_guarded_transport, execute_guarded_transport,
 };
 use crate::unix_millis;
 
@@ -444,6 +447,86 @@ impl DashboardSession {
         .await
     }
 
+    pub async fn mutate_checked<C>(
+        &self,
+        path: PathBuf,
+        operation: MutationOperation,
+        process_limit: Option<std::time::Duration>,
+        before_effect: C,
+    ) -> Result<MutationResult>
+    where
+        C: FnOnce() -> Result<()> + Send + 'static,
+    {
+        let admission = self.admit_local(&path).await?;
+        let request = AdmittedMutationRequest {
+            operation,
+            job: None,
+            environment: GitEnvironmentPolicy::ScrubInherited,
+            submodule_source: None,
+            data_dir: crate::app_data::app_data_dir()?,
+        };
+        self.statuses.forget()?;
+        let outcome = execute_checked_guarded_mutation(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            admission,
+            Arc::clone(&self.gate),
+            request,
+            MutationChecks { external_checkpoint: || Ok(()), process_limit, before_effect },
+        )
+        .await;
+        self.statuses.forget()?;
+        outcome
+    }
+
+    pub async fn transport_checked<C>(
+        &self,
+        path: PathBuf,
+        operation: TransportOperation,
+        source: Arc<dyn CredentialSource>,
+        vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
+        process_limit: Option<std::time::Duration>,
+        before_effect: C,
+    ) -> CredentialSettlement<TransportResult>
+    where
+        C: Fn(git_engine::TransportCheckpointPhase) -> Result<()> + Send + Sync + 'static,
+    {
+        let admitted = self.admit_local(&path).await.and_then(|admission| {
+            crate::app_data::app_data_dir().map(|data_dir| (admission, data_dir))
+        });
+        let (admission, data_dir) = match admitted {
+            Ok(admitted) => admitted,
+            Err(error) => return CredentialSettlement { result: Err(error), warning: None },
+        };
+        let authority = TransportAuthority::new(
+            Arc::clone(&self.scope),
+            admission,
+            Arc::clone(&source),
+            vault,
+            data_dir,
+        )
+        .with_process_limit(process_limit);
+        let result = execute_admitted_guarded_transport(
+            authority,
+            &self.scheduler,
+            operation,
+            None,
+            Arc::clone(&self.gate),
+            GitEnvironmentPolicy::HonourCaller,
+            before_effect,
+        )
+        .await;
+        settle_credentials_off_runtime(source, result).await
+    }
+
+    async fn admit_local(&self, path: &Path) -> Result<Arc<RepositoryAdmission>> {
+        if remote_endpoint(path).is_some() {
+            return Err(Error::RepositoryPathUnavailable { path: path.to_path_buf() });
+        }
+        admit_and_validate_scheduled_repository(Arc::clone(&self.scope), &self.scheduler, path)
+            .await
+    }
+
     pub async fn with_repository_lease<T, Work, Pending>(
         &self,
         path: PathBuf,
@@ -538,7 +621,7 @@ impl DashboardSession {
         &self,
         path: PathBuf,
         operation: TransportOperation,
-        credentials: Arc<dyn RepositoryCredentials>,
+        source: Arc<dyn CredentialSource>,
         vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
         job: Option<JobId>,
     ) -> CredentialSettlement<TransportResult> {
@@ -556,7 +639,6 @@ impl DashboardSession {
             Ok(data_dir) => data_dir,
             Err(error) => return CredentialSettlement { result: Err(error), warning: None },
         };
-        let source = credentials.for_repository(&path, Arc::default());
         let result = execute_guarded_transport(
             Arc::clone(&self.scope),
             &self.scheduler,
@@ -674,10 +756,34 @@ impl DashboardSession {
         if let Some(endpoint) = remote_endpoint(&path) {
             return self.reopen.read(endpoint, operation, JobLane::Interactive).await;
         }
+        self.execute_local_read(path, operation, job, self.services.clone()).await
+    }
+
+    pub async fn read_from_remote(
+        &self,
+        path: PathBuf,
+        operation: ReadOperation,
+        credentials: Arc<dyn CredentialSource>,
+    ) -> Result<ReadResult> {
+        if let Some(endpoint) = remote_endpoint(&path) {
+            return self.reopen.read(endpoint, operation, JobLane::Interactive).await;
+        }
+        let services =
+            ReadServices { remote_credentials: Some(credentials), ..self.services.clone() };
+        self.execute_local_read(path, operation, None, services).await
+    }
+
+    async fn execute_local_read(
+        &self,
+        path: PathBuf,
+        operation: ReadOperation,
+        job: Option<JobId>,
+        services: ReadServices,
+    ) -> Result<ReadResult> {
         execute_read(
             Arc::clone(&self.scope),
             &self.scheduler,
-            self.services.clone(),
+            services,
             path,
             operation,
             job,

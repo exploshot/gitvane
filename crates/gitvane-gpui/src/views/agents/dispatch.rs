@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +10,7 @@ use super::reload_state::RunsJob;
 use crate::copy;
 use crate::jobs::{JobCanceller, JobOutcome, JobTracking};
 use crate::messages::failure_detail;
-use crate::model::AgentTaskDraft;
+use crate::model::{AgentTaskDraft, PendingAgentStart, TaskSubmission};
 use crate::runtime::RuntimeFuture;
 use shared_errors::Error;
 use shared_types::{AgentRun, AgentRunId};
@@ -20,9 +21,16 @@ impl AgentsView {
             return;
         }
         self.rerun_pending = true;
+        self.start_question.cancel();
+        self.perform_rerun(run_id, cx);
+    }
+
+    pub(super) fn perform_rerun(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
         let work = self.runs_backend.rerun(run_id);
+        let start = self.repository.clone().map(|path| PendingAgentStart::Rerun { path, run_id });
         self.begin_agent_run(
             work,
+            start,
             |view| view.rerun_pending = false,
             |view| view.rerun_pending = false,
             cx,
@@ -82,13 +90,60 @@ impl AgentsView {
             return;
         };
         draft.set_pending(true);
-        let work = self.runs_backend.submit(path, submission);
-        self.begin_agent_run(work, |view| view.task = None, Self::release_task, cx);
+        self.start_question.cancel();
+        self.continue_submit(path, submission, cx);
+    }
+
+    pub(super) fn continue_submit(
+        &mut self,
+        path: PathBuf,
+        submission: TaskSubmission,
+        cx: &mut Context<Self>,
+    ) {
+        if submission.account.is_some() || !self.runs.agents_allowed() {
+            self.perform_submit(path, submission, cx);
+        } else {
+            self.check_account_preference(path, submission, cx);
+        }
+    }
+
+    fn check_account_preference(
+        &mut self,
+        path: PathBuf,
+        submission: TaskSubmission,
+        cx: &mut Context<Self>,
+    ) {
+        let work = self.runs_backend.account_preference_question();
+        self.runs_job(
+            RunsJob::new(None, copy::AGENT_RUNS_START_FAILED, copy::AGENT_RUNS_START_GROUP)
+                .failing(Self::release_task),
+            work,
+            move |view, question, cx| match question {
+                Some(question) => {
+                    view.start_question.open_account_preference(path, submission, question);
+                    view.release_task();
+                }
+                None => view.perform_submit(path, submission, cx),
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn perform_submit(
+        &mut self,
+        path: PathBuf,
+        submission: TaskSubmission,
+        cx: &mut Context<Self>,
+    ) {
+        let work = self.runs_backend.submit(path.clone(), submission.clone());
+        let start = Some(PendingAgentStart::Submit { path, submission });
+        self.begin_agent_run(work, start, |view| view.task = None, Self::release_task, cx);
     }
 
     fn begin_agent_run(
         &mut self,
         work: RuntimeFuture<AgentRun>,
+        start: Option<PendingAgentStart>,
         on_started: fn(&mut Self),
         on_failed: fn(&mut Self),
         cx: &mut Context<Self>,
@@ -113,13 +168,17 @@ impl AgentsView {
                 Err(error) => StartedRun { run, cancelled: false, cancel_error: Some(error) },
             })
         });
+        let mut job = RunsJob::new(
+            Some(copy::JOB_STARTING_AGENT_RUN),
+            copy::AGENT_RUNS_START_FAILED,
+            copy::AGENT_RUNS_START_GROUP,
+        )
+        .failing(on_failed);
+        if let Some(start) = start {
+            job = job.starting(start);
+        }
         self.runs_job_cancellable(
-            RunsJob::new(
-                Some(copy::JOB_STARTING_AGENT_RUN),
-                copy::AGENT_RUNS_START_FAILED,
-                copy::AGENT_RUNS_START_GROUP,
-            )
-            .failing(on_failed),
+            job,
             JobTracking {
                 routine: false,
                 canceller: Some(canceller),

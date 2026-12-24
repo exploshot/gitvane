@@ -1,8 +1,9 @@
+use crate::agent_author::planned_run_commit;
+
 use super::*;
 
 impl RunServices {
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
-        self.refresh_micro_vm()?;
         let dispatch = Arc::clone(&self.dispatch_lock).lock_owned().await;
         let run = Box::pin(self.admit_submission(request, false)).await?;
         if run.state != RunState::Queued {
@@ -105,6 +106,8 @@ impl RunServices {
                         | AgentRunError::OutputRetentionCapacity
                         | AgentRunError::LeaseOccupied { .. }
                         | AgentRunError::RevisionConflict { .. }
+                        | AgentRunError::ChoiceRequired { .. }
+                        | AgentRunError::ForkConfirmationRequired { .. }
                 } | Error::RepositoryLeaseBusy { .. }
                     | Error::RepositoryScopeBusy
             )
@@ -194,13 +197,15 @@ impl RunServices {
             request.input = request.input.with_selected_cli(cli);
             request.input = self.chosen_antigravity_account(request.input)?;
         }
-        if self.micro_vm_runner_attached() && request.input.provider_model().is_none() {
+        if (request.required_isolation == IsolationClass::Host || self.micro_vm_runner_attached())
+            && request.input.provider_model().is_none()
+        {
             let cli = self.cli_for_run(request.kind, Some(&request.input))?;
             request.input = request.input.with_provider_model(self.model_for(cli)?);
         }
         self.select_runner(request.required_isolation)?;
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
-        self.resolve_run_launch(cli)?;
+        self.resolve_run_launch(request.required_isolation, cli)?;
         if self.require_account_pool && !injected && self.current_account_pool()?.is_none() {
             return Err(run_error(AgentRunError::PoolNoAccounts));
         }
@@ -346,7 +351,12 @@ impl RunServices {
 
     pub(super) fn authorize_request(&self, request: AgentRunRequest) -> Result<AgentRunRequest> {
         self.current_launch()?;
-        let required = IsolationClass::MicroVm;
+        let required = self.resolve_isolation_choice_for_path(&request.repository_path)?;
+        if required == IsolationClass::Host {
+            let commit =
+                planned_run_commit(&request.repository_path, request.kind, &request.task_ref)?;
+            self.require_fork_confirmation_for_path(&request.repository_path, commit.as_deref())?;
+        }
         AgentRunRequest::new(
             request.run_id,
             request.repository_path,
@@ -440,7 +450,7 @@ impl RunServices {
             RunClaim::Settled(settled) => return Ok(*settled),
         };
         let session = record.resume_session_id.clone();
-        let account = self.acquire_account(&record);
+        let account = self.acquire_account(&record).await;
         let account = match account {
             Ok(account) => account,
             Err(error @ Error::AgentTooling { reason }) => {
@@ -454,7 +464,8 @@ impl RunServices {
         };
         if let Some(session) = session {
             let resumed = async {
-                let Some(command) = lane_launch.as_ref().map(LaneLaunch::command) else {
+                let Some(command) = lane_launch.as_ref().map(agents::PreparedLaneLaunch::command)
+                else {
                     return Err(run_error(AgentRunError::SessionUnavailable {
                         run_id: run.run_id.to_hex(),
                     }));
@@ -467,11 +478,17 @@ impl RunServices {
                 } else {
                     command.input.clone()
                 };
-                let request = AgentLaunchRequest::new(
+                let mut request = AgentLaunchRequest::new(
                     input,
                     vec![model.clone()],
                     command.request_environment(),
                 )?;
+                if let Some(relay) = lane_launch.as_ref().and_then(|launch| launch.relay.as_ref()) {
+                    request = request.with_relay(accounts::host_relay_target(relay)?);
+                }
+                if run.required_isolation == IsolationClass::Host {
+                    self.place_host_session(run.run_id, account_lease.as_ref(), &session).await?;
+                }
                 let tool = self.subscription_tool(run.run_id, account_lease.as_ref())?;
                 let driver = agents::cli_driver_for(tool, &model);
                 driver.resume_session(&session, &AgentResumeRequest::new(request)).await.map_err(

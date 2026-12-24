@@ -445,12 +445,13 @@ async fn lost_handle_with_dead_runner_settles_after_fence() {
 async fn a_refusing_microvm_runner_never_falls_back_to_the_host() {
     let fixture = live_fixture().await;
     let services = with_guest_runner(&fixture);
+    let path = fixture.path.to_str().expect("UTF-8 repository");
     assert!(matches!(
-        services.effective_isolation_for(RunKind::LocalTask, None),
+        services.effective_isolation_for(RunKind::LocalTask, None, path),
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingModel, .. })
     ));
     let preflight = services
-        .flow_isolation_preflight(&workspace_runtime::flows::built_in_definition())
+        .flow_isolation_preflight(&workspace_runtime::flows::built_in_definition(), path)
         .expect("isolation preflight");
     assert_eq!(preflight.backend, None);
     assert_eq!(preflight.refusal, Some(MicroVmRefusal::MissingModel));

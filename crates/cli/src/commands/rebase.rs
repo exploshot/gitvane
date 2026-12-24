@@ -119,7 +119,12 @@ async fn run_rebase(
     };
     warn_rewrite(target, operation, yes).await?;
     let result = target
-        .mutate(MutationOperation::RunNativeRebase { upstream_oid, newbase_oid, expected_head_oid })
+        .mutate(MutationOperation::RunNativeRebase {
+            upstream_oid,
+            newbase_oid,
+            expected_head_oid,
+            keep_other_branches: false,
+        })
         .await?;
     expect_mutation!(&result, RunNativeRebase(execution), RUN_COMMAND);
     let text = views::rebase_execution(execution);

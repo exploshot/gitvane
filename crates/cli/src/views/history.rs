@@ -74,7 +74,10 @@ pub fn purges(manifests: &[PurgeManifest]) -> String {
 }
 
 pub fn finalized(purge_id: &str) -> String {
-    format!("Finalized purge {}. Backup refs removed.\n", sanitize(purge_id))
+    format!(
+        "Finalized purge {}. Backup refs removed; saved discards in this repository are gone too.\n",
+        sanitize(purge_id)
+    )
 }
 
 pub fn undone(report: &PurgeReport) -> String {

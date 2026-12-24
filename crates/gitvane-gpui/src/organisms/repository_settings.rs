@@ -1,6 +1,11 @@
 use crate::molecules::content_layout as layout;
+use gitvane_core::agent_run_choice_copy::{
+    AGENT_RUN_CHOICE_MICROVM_TEXT, AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
+    AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
+};
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
+use shared_types::RepositoryAgentChoice;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, action_click, action_press, action_press_if, back_action,
@@ -8,16 +13,18 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    AUTHORIZE_GRANT_ID, DISCARD_CONFIRMATION, REPO_SETTINGS_CLOSE_ID,
-    REPO_SETTINGS_NOTICE_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR, repo_settings_action_id,
-    repo_settings_row_id, repo_settings_tab_id,
+    AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM, AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED,
+    AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER, AUTHORIZE_GRANT_ID, DISCARD_CONFIRMATION,
+    REPO_SETTINGS_CLOSE_ID, REPO_SETTINGS_NOTICE_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR,
+    repo_settings_action_id, repo_settings_row_id, repo_settings_tab_id,
 };
 use crate::model::{
-    ManagementConfirmation, RepositoryAccessBody, RepositoryGrantRow, RepositorySettingsAction,
-    RepositorySettingsBody, RepositorySettingsRow, RepositorySettingsTab,
+    AgentAccessSettingsBody, ManagementConfirmation, RepositoryAccessBody, RepositoryGrantRow,
+    RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsRow, RepositorySettingsTab,
+    agent_choice_label,
 };
 use crate::molecules::{
-    SettingRowMeta, empty_state, setting_row_frame, settings_group, settings_groups,
+    SettingRowMeta, empty_state, radio_row, setting_row_frame, settings_group, settings_groups,
     settings_row_frame,
 };
 use crate::organisms::{
@@ -153,6 +160,56 @@ fn access(body: &RepositoryAccessBody, on_action: &RepositorySettingsHandler) ->
     )
 }
 
+const AGENT_ACCESS_OPTIONS: [(&str, &str, &str, RepositoryAgentChoice); 3] = [
+    (
+        AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER,
+        copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
+        AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
+        RepositoryAgentChoice::OnThisComputer,
+    ),
+    (
+        AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM,
+        copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
+        AGENT_RUN_CHOICE_MICROVM_TEXT,
+        RepositoryAgentChoice::InMicroVm,
+    ),
+    (
+        AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED,
+        copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
+        AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
+        RepositoryAgentChoice::NotAllowed,
+    ),
+];
+
+fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHandler) -> Div {
+    let current_line = match (body.loaded, body.current) {
+        (false, _) => copy::AGENT_ACCESS_SETTINGS_LOADING.to_owned(),
+        (true, Some(choice)) => agent_choice_label(choice).to_owned(),
+        (true, None) => copy::AGENT_ACCESS_SETTINGS_NOT_SET.to_owned(),
+    };
+    let help = div().py_3().child(muted_text(current_line)).into_any_element();
+    let active_runs = div()
+        .py_3()
+        .child(muted_text(copy::agent_access_active_run_count(body.active_runs)))
+        .into_any_element();
+    let options = AGENT_ACCESS_OPTIONS.map(|(id, label, detail, choice)| {
+        radio_row(
+            id.into(),
+            label,
+            Some(detail.into()),
+            body.current == Some(choice),
+            Box::new(action_click(on_action, RepositorySettingsAction::SetAgentChoice(choice))),
+        )
+        .into_any_element()
+    });
+    settings_group(
+        RepositorySettingsTab::Agents.group_title(),
+        None,
+        None,
+        [help, active_runs].into_iter().chain(options),
+    )
+}
+
 fn section(
     tab: RepositorySettingsTab,
     body: &RepositorySettingsBody,
@@ -172,6 +229,7 @@ fn section(
             (0..).zip(rows).map(|(index, entry)| row(index, entry, on_action).into_any_element()),
         ),
         RepositorySettingsBody::Access(body) => access(body, on_action),
+        RepositorySettingsBody::AgentAccess(body) => agent_access(body, on_action),
     }
 }
 

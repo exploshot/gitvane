@@ -30,6 +30,8 @@ mod bundle;
 mod caller_config;
 #[path = "../cancel_reads.rs"]
 mod cancel_reads;
+#[path = "../case_fold_data_loss.rs"]
+mod case_fold_data_loss;
 #[path = "../change_token.rs"]
 mod change_token;
 #[path = "../changelog.rs"]
@@ -96,6 +98,8 @@ mod diff_stats_filters;
 mod diff_stats_symlink;
 #[path = "../diff_tree_to_workdir.rs"]
 mod diff_tree_to_workdir;
+#[path = "../discard.rs"]
+mod discard;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
 #[path = "../first_parent_history.rs"]
@@ -152,6 +156,8 @@ mod pinned_directory_resolution;
 mod pre_push_hook;
 #[path = "../pull.rs"]
 mod pull;
+#[path = "../push_over_http.rs"]
+mod push_over_http;
 #[path = "../raw_git_paths.rs"]
 mod raw_git_paths;
 #[path = "../rebase_application.rs"]
@@ -270,6 +276,8 @@ mod submodules;
 mod subtrees;
 #[path = "../suggestion_apply.rs"]
 mod suggestion_apply;
+#[path = "../switch.rs"]
+mod switch;
 #[path = "../syntax_facts.rs"]
 mod syntax_facts;
 #[path = "../tags.rs"]

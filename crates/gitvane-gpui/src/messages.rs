@@ -76,6 +76,8 @@ pub fn failure_detail(error: &Error) -> String {
         }
     ) {
         copy::AGENT_RUNS_RERUN_FLOW_OWNED.to_owned()
+    } else if let Error::SwitchMutationRefused { reason, .. } = error {
+        copy::switch_refusal_detail(reason)
     } else {
         error.to_string()
     }
@@ -101,7 +103,11 @@ pub fn follow_companion_actions(
                 Ok(action) => {
                     let severity = match action.outcome {
                         CompanionOutcome::Failed { .. } => MessageSeverity::Warning,
-                        CompanionOutcome::Started | CompanionOutcome::Done => MessageSeverity::Info,
+                        CompanionOutcome::Started
+                        | CompanionOutcome::Done
+                        | CompanionOutcome::Noted { .. }
+                        | CompanionOutcome::RunStarted { .. }
+                        | CompanionOutcome::FlowStarted { .. } => MessageSeverity::Info,
                     };
                     let title = copy::companion_action_title(action.capability, action.approve);
                     let detail = Some(companion_action_line(&action));
@@ -177,6 +183,7 @@ pub enum MessageKind {
     AvatarFetchFailed,
     OwnershipUnavailable,
     StackRemoteNotice,
+    LfsDownloadFailed,
 }
 
 impl MessageKind {

@@ -8,17 +8,18 @@ use crate::theme;
 const QUIET_MODULES: usize = 4;
 
 pub fn qr_code(code: Arc<Vec<Vec<bool>>>) -> Canvas<()> {
-    let module = theme::QR_MODULE_PX;
-    let side = px((code.len() + 2 * QUIET_MODULES) as f32 * module);
+    let modules = (code.len() + 2 * QUIET_MODULES) as f32;
+    let module = (theme::QR_SIDE_PX / modules).floor();
+    let margin = ((theme::QR_SIDE_PX - modules * module) / 2.0).floor();
     canvas(
         |_, _, _| (),
         move |area, (), window, _| {
             window.paint_quad(fill(area, rgb(theme::QR_LIGHT)));
             for (line, modules) in code.iter().enumerate() {
-                let top = area.origin.y + px((line + QUIET_MODULES) as f32 * module);
+                let top = area.origin.y + px(margin + (line + QUIET_MODULES) as f32 * module);
                 let mut column = QUIET_MODULES;
                 for run in modules.chunk_by(|left, right| left == right) {
-                    let left = area.origin.x + px(column as f32 * module);
+                    let left = area.origin.x + px(margin + column as f32 * module);
                     column += run.len();
                     if run.first() == Some(&true) {
                         let extent = size(px(run.len() as f32 * module), px(module));
@@ -30,5 +31,5 @@ pub fn qr_code(code: Arc<Vec<Vec<bool>>>) -> Canvas<()> {
         },
     )
     .flex_none()
-    .size(side)
+    .size(px(theme::QR_SIDE_PX))
 }

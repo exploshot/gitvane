@@ -42,6 +42,9 @@ impl RepositoryWatchSnapshotReader {
         let mut current = previous.clone();
         current.head_oid = head_oid(&self.repo)?;
         for name in changed_refs {
+            if name.starts_with(crate::discard::DISCARD_REF_PREFIX) {
+                continue;
+            }
             if name.len() > MAX_REF_BYTES
                 || !name.starts_with("refs/")
                 || name.chars().any(char::is_control)
@@ -95,15 +98,18 @@ fn snapshot(repo: &git2::Repository) -> Result<RepositoryWatchSnapshot> {
     let head_oid = head_oid(repo)?;
     let mut snapshot =
         RepositoryWatchSnapshot { head_oid, refs: BTreeMap::new(), truncated: false };
-    for (index, reference) in
-        repo.references().map_err(|error| git_err(OPERATION, error))?.enumerate()
-    {
-        if index == MAX_SNAPSHOT_REFS {
+    let mut counted = 0usize;
+    for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
+        let reference = reference.map_err(|error| git_err(OPERATION, error))?;
+        let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
+        if name.starts_with(crate::discard::DISCARD_REF_PREFIX) {
+            continue;
+        }
+        if counted == MAX_SNAPSHOT_REFS {
             snapshot.truncated = true;
             break;
         }
-        let reference = reference.map_err(|error| git_err(OPERATION, error))?;
-        let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
+        counted += 1;
         if name.len() > MAX_REF_BYTES
             || !name.starts_with("refs/")
             || name.chars().any(char::is_control)

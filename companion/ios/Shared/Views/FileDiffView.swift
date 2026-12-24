@@ -41,7 +41,9 @@ struct FileDiffView: View {
             WriteSheet(host: host, target: target)
         }
         .sheet(item: $submitting) { start in
-            SubmitSheet(host: host, reference: model.reference.review, start: start)
+            if let review = model.reference.review {
+                SubmitSheet(host: host, reference: review, start: start)
+            }
         }
         .onChange(of: model.index) { rangeStart = nil }
         .onChange(of: summary?.comments) {
@@ -62,12 +64,16 @@ struct FileDiffView: View {
         }
         .task(id: LoadKey(index: model.index, isConnected: host.isConnected)) {
             guard host.isConnected else { return }
-            if summary == nil { await host.refreshSummary(model.reference.review, reports: false) }
+            if let review = model.reference.review, summary == nil {
+                await host.refreshSummary(review, reports: false)
+            }
             await model.load(over: host.connection)
         }
     }
 
-    private var summary: CompanionReviewSummary? { host.summaries[model.reference.review] }
+    private var summary: CompanionReviewSummary? {
+        model.reference.review.flatMap { host.summaries[$0] }
+    }
 
     private var isWritable: Bool {
         summary?.writing != nil && summary?.head == model.reference.head
@@ -101,17 +107,17 @@ struct FileDiffView: View {
     }
 
     private func comment(from first: Int, to other: Int) {
-        guard let file = model.file,
+        guard let review = model.reference.review, let file = model.file,
             let selection = LineSelection(path: file.path, lines: file.lines, from: first, to: other)
         else { return }
         rangeStart = nil
         writing = WriteTarget(
-            model.reference.review, head: model.reference.head, target: .lines(selection.anchor),
+            review, head: model.reference.head, target: .lines(selection.anchor),
             quoted: Array(file.lines[selection.rows]))
     }
 
     private func unsentRows(of file: CompanionFileDiff) -> Set<Int> {
-        let review = model.reference.review
+        guard let review = model.reference.review else { return [] }
         return Set(
             host.unsent.keys.compactMap { key in
                 guard key.repository == review.repository, key.number == review.number,
@@ -156,13 +162,18 @@ struct FileDiffView: View {
         }
     }
 
+    @ViewBuilder
     private func block(_ shown: CompanionFileComment, endsThread: Bool, width: CGFloat) -> some View {
-        DiffCommentBlock(width: width) {
-            CommentRow(
-                host: host, review: model.reference.review, comment: shown.comment,
-                writing: isWritable
-                    ? CommentWriting(head: model.reference.head, endsThread: endsThread) { writing = $0 }
-                    : nil)
+        if let review = model.reference.review {
+            DiffCommentBlock(width: width) {
+                CommentRow(
+                    host: host, review: review, comment: shown.comment,
+                    writing: isWritable
+                        ? CommentWriting(head: model.reference.head, endsThread: endsThread) {
+                            writing = $0
+                        }
+                        : nil)
+            }
         }
     }
 
@@ -209,7 +220,7 @@ struct FileDiffView: View {
     private func retry(_ read: @escaping () async -> Void) {
         Task {
             guard model.isOutdated else { return await read() }
-            await host.refreshSummary(model.reference.review)
+            if let review = model.reference.review { await host.refreshSummary(review) }
             dismiss()
         }
     }
@@ -241,11 +252,13 @@ struct FileDiffView: View {
                 block(shown, endsThread: ends.contains(shown.comment), width: visible)
             }
             ForEach(pending[index] ?? [], id: \.id) { comment in
-                DiffCommentBlock(width: visible) {
-                    PendingRow(
-                        host: host, reference: model.reference.review, head: model.reference.head,
-                        comment: comment, draft: summary?.writing?.draft
-                    ) { writing = $0 }
+                if let review = model.reference.review {
+                    DiffCommentBlock(width: visible) {
+                        PendingRow(
+                            host: host, reference: review, head: model.reference.head,
+                            comment: comment, draft: summary?.writing?.draft
+                        ) { writing = $0 }
+                    }
                 }
             }
         }

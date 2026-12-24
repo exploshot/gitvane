@@ -19,6 +19,7 @@ use crate::engine::{
     AGENT_RUN_UNREAD_OUTPUT, AGENT_RUNS, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, Record,
     RecordKey, RecordVersion, Snapshot, WriteSet,
 };
+use crate::mcp_approvals::stage_ended_run;
 use crate::sql::agent_run_spending::stage_restart;
 use crate::sql::bus::{pending_run_inbox_wake, record_run_inbox_wake, stage_run, sync_agent_run};
 use crate::sql::worker::{PayloadBytes, SqlStore, payload_bytes_of};
@@ -793,6 +794,9 @@ pub(crate) fn stage_transition(
     }
     stage_run(snapshot, writes, &stored_next)?;
     stage_step(snapshot, writes, step)?;
+    if is_terminal_state(next.run.state) {
+        stage_ended_run(writes, run_id)?;
+    }
     if next.run.state == RunState::Running {
         if output_state.as_deref() == Some(OUTPUT_PENDING) {
             output_state = Some(OUTPUT_UNREAD.to_owned());
@@ -1300,6 +1304,20 @@ impl SqlStore {
 
     pub async fn list_queued_agent_runs_in_admission_order(&self) -> Result<Vec<AgentRunRecord>> {
         self.read_runs(list_queued_in_admission_order).await
+    }
+
+    pub fn repository_has_microvm_agent_run(&self, repository_id: &str) -> Result<bool> {
+        validate_repository_id(repository_id)?;
+        let snapshot = self.durable().snapshot()?;
+        for run in all_runs(&snapshot)? {
+            if run.repository_id == repository_id
+                && decode_stored_isolation(run.required_isolation.clone())?
+                    == IsolationClass::MicroVm
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub async fn agent_run_events_since(

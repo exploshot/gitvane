@@ -47,6 +47,8 @@ fn request(target: Oid, mode: ResetMode) -> ResetRequest {
         target_expression: None,
         mode,
         expected_oid: None,
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
     }
 }
 
@@ -98,7 +100,8 @@ fn soft_reset_moves_the_branch_and_leaves_the_index_and_worktree() {
     )
     .unwrap();
 
-    assert_eq!(outcome.commit_oid, base.to_string());
+    assert_eq!(outcome.commit.commit_oid, base.to_string());
+    assert_eq!(outcome.discard.discard_id, None);
     let repo = reopen(&fixture);
     assert_eq!(repo.head().unwrap().target().unwrap(), base);
     assert_eq!(index_tree(&repo), tip_tree);

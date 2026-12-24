@@ -22,6 +22,8 @@ mod agent_runs;
 mod agent_tooling;
 #[path = "../app_data_run_directory.rs"]
 mod app_data_run_directory;
+#[path = "../automatic_fetch.rs"]
+mod automatic_fetch;
 #[path = "../branch_hygiene.rs"]
 mod branch_hygiene;
 #[path = "../branch_integration_protocol.rs"]
@@ -228,6 +230,8 @@ mod repository_scope;
 mod repository_watch;
 #[path = "../repository_watch_topology.rs"]
 mod repository_watch_topology;
+#[path = "../resolve_isolation_choice.rs"]
+mod resolve_isolation_choice;
 #[path = "../review_generations.rs"]
 mod review_generations;
 #[path = "../review_inventory.rs"]

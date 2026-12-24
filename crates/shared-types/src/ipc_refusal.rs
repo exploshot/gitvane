@@ -47,6 +47,9 @@ pub enum IpcRefusal {
         reason: IpcAgentToolingRefusal,
     },
     FlowAgentRunFailed,
+    Switch {
+        reason: shared_errors::SwitchMutationRefusal,
+    },
     Stash {
         reason: IpcStashRefusal,
     },
@@ -108,6 +111,11 @@ pub enum IpcRefusal {
     Busy {
         reason: IpcBusyRefusal,
     },
+    LfsDownload {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+        reason: IpcLfsDownloadRefusal,
+    },
 }
 
 impl IpcRefusal {
@@ -122,6 +130,7 @@ impl IpcRefusal {
             }
             Self::AgentTooling { reason } => code == reason.code(),
             Self::FlowAgentRunFailed => code == "flow_agent_run_failed",
+            Self::Switch { .. } => code == "switch_mutation_refused",
             Self::Stash { .. } => code == "stash_mutation_refused",
             Self::SubmoduleUrl { .. } => code == "submodule_url_unusable",
             Self::SubmoduleRemoval { .. } => code == "submodule_removal_refused",
@@ -148,6 +157,7 @@ impl IpcRefusal {
             Self::ReviewOrderRules { .. } => code == "review_order_rules",
             Self::DependencyInsights { .. } => code == "dependency_insights",
             Self::Busy { reason } => code == reason.code(),
+            Self::LfsDownload { reason, .. } => code == reason.code(),
         }
     }
 }
@@ -266,6 +276,9 @@ ipc_refusal!(IpcAgentRunRefusal, AgentRunError, codes {
     StopUnconfirmed { .. } => "agent_run_stop_unconfirmed",
     Persistence => "agent_run_persistence",
     RandomUnavailable => "agent_run_random_unavailable",
+    RunsNotAllowed { .. } => "agent_run_runs_not_allowed",
+    ChoiceRequired { .. } => "agent_run_choice_required",
+    ForkConfirmationRequired { .. } => "agent_run_fork_confirmation_required",
 });
 
 ipc_refusal!(IpcAgentToolingRefusal, AgentToolingRejection, codes {
@@ -282,10 +295,15 @@ ipc_refusal!(IpcAgentToolingRefusal, AgentToolingRejection, codes {
     ModelUnavailable => "agent_tooling_model_unavailable",
     LimitExceeded => "agent_tooling_limit_exceeded",
     ProtocolRejected => "agent_tooling_protocol_rejected",
+    HostProfileRequired => "agent_tooling_host_profile_required",
+    HostKeyCredentialInvalid => "agent_tooling_host_key_credential_invalid",
+    HostKeyProgramUnsupported => "agent_tooling_host_key_program_unsupported",
+    HostKeyConfigurationRejected => "agent_tooling_host_key_configuration_rejected",
     StreamRejected { .. } => "agent_tooling_stream_rejected",
     ServerActivationRejected => "agent_tooling_server_activation_rejected",
     ServerLaunchRejected => "agent_tooling_server_launch_rejected",
     CallNotWaiting => "agent_tooling_call_not_waiting",
+    KeyAccountAnswerRequired => "agent_tooling_key_account_answer_required",
 });
 
 // mirrors DependencyInsightsRejection variant-for-variant.
@@ -418,6 +436,32 @@ impl IpcBusyRefusal {
     }
 }
 
+ipc_refusal!(IpcLfsDownloadRefusal, LfsDownloadRefusal, codes {
+    EndpointNotHttps => "lfs_download_endpoint_not_https",
+    EndpointInvalid => "lfs_download_endpoint_invalid",
+    RepositoryNamesOtherServer => "lfs_download_repository_names_other_server",
+    SshNeedsAccount => "lfs_download_ssh_needs_account",
+    NoRemote => "lfs_download_no_remote",
+    NotAPointer => "lfs_download_not_a_pointer",
+    TooLarge => "lfs_download_too_large",
+    NotOnServer => "lfs_download_not_on_server",
+    SignInRefused => "lfs_download_sign_in_refused",
+    AccessRefused => "lfs_download_access_refused",
+    RateLimited => "lfs_download_rate_limited",
+    AnswerInvalid => "lfs_download_answer_invalid",
+    StorageAddressRefused => "lfs_download_storage_address_refused",
+    StorageHeadersRefused => "lfs_download_storage_headers_refused",
+    StorageRefused => "lfs_download_storage_refused",
+    ContentMismatch => "lfs_download_content_mismatch",
+    TimedOut => "lfs_download_timed_out",
+    Unreachable => "lfs_download_unreachable",
+    AlreadyRunning => "lfs_download_already_running",
+    TooManyWaiting => "lfs_download_too_many_waiting",
+    StoreUnsafe => "lfs_download_store_unsafe",
+    StoreFull => "lfs_download_store_full",
+    RemoteWorkspace => "lfs_download_remote_workspace",
+});
+
 // One variant per shared_errors::BranchHygieneRejection variant
 ipc_refusal!(IpcBranchHygieneRefusal, BranchHygieneRejection {
     BaseRefMalformed,
@@ -478,6 +522,7 @@ ipc_refusal!(IpcStackRefusal, StackRejection {
     RestackExternalSecondaryUnresolved { .. },
     RestackPreviewStale { .. },
     CheckedOutBranchDirty { .. },
+    CheckedOutBranchMarkedChanges { .. },
     CheckedOutBranchMissing { .. },
     RestackNodeNotPaused { .. },
     RestackResolutionUnfinished { .. },
@@ -553,6 +598,10 @@ ipc_refusal!(IpcStashRefusal, StashMutationRefusal {
     ConflictsOnApply { .. },
     LocalChangesWouldBeOverwritten { .. },
     IntentToAddEntry { .. },
+    MarkedFilesChanged { .. },
+    UnsavedFilesInUntrackedFolder { .. },
+    UntrackedFilesReplaced { .. },
+    RenamedFileChanged { .. },
     MissingIdentity,
     EntryMoved { .. },
 });
@@ -661,10 +710,14 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::Flow {
             reason: shared_errors::FlowRejection::AgentRunFailed { .. },
         } => Some(IpcRefusal::FlowAgentRunFailed),
-        shared_errors::Error::Dispatch { source, .. } => refusal(source),
+        shared_errors::Error::Dispatch { source, .. }
+        | shared_errors::Error::DiscardInterrupted { primary: source, .. } => refusal(source),
         shared_errors::Error::ReviewPrecomputeFailed { source, .. } => refusal(source),
         shared_errors::Error::SavedPrView { reason } => {
             Some(IpcRefusal::SavedPrView { reason: reason.into() })
+        }
+        shared_errors::Error::SwitchMutationRefused { reason, .. } => {
+            Some(IpcRefusal::Switch { reason: reason.clone() })
         }
         shared_errors::Error::StashMutationRefused { reason, .. } => {
             Some(IpcRefusal::Stash { reason: reason.into() })
@@ -707,6 +760,9 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         }
         shared_errors::Error::DependencyInsights { reason } => {
             Some(IpcRefusal::DependencyInsights { reason: reason.into() })
+        }
+        shared_errors::Error::LfsDownload { host, reason } => {
+            Some(IpcRefusal::LfsDownload { host: host.clone(), reason: reason.into() })
         }
         shared_errors::Error::Stack { reason } => Some(IpcRefusal::Stack { reason: reason.into() }),
         shared_errors::Error::StackCheckoutRefreshFailed {

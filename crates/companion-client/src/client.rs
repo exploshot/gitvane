@@ -9,10 +9,13 @@ use parking_lot::Mutex as SyncMutex;
 use shared_errors::{CompanionRejection, Error, Result, TransportCause};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::companion::{
-    CompanionAction, CompanionActionRecord, CompanionApproval, CompanionCapability,
-    CompanionDeviceInfo, CompanionFileDiff, CompanionJobLog, CompanionPullRequest, CompanionReply,
-    CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewSummary, CompanionRun,
-    CompanionStatus, CompanionToolCall, CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS,
+    CompanionAction, CompanionActionRecord, CompanionAgentOptions, CompanionApproval,
+    CompanionCapability, CompanionChanges, CompanionDashboard, CompanionDeviceInfo,
+    CompanionFileDiff, CompanionHistory, CompanionHistoryCursor, CompanionInbox, CompanionIssue,
+    CompanionIssueList, CompanionIssueQuery, CompanionJobLog, CompanionPullRequest, CompanionRefs,
+    CompanionReply, CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewSummary,
+    CompanionRewrite, CompanionRewritePreview, CompanionRun, CompanionStashes, CompanionStatus,
+    CompanionToolCall, CompanionWorkspace, CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS,
     bounded_host_addresses, valid_relay_scheme,
 };
 use shared_types::provider::ProviderReviewerCandidate;
@@ -664,6 +667,89 @@ impl CompanionClient {
         }
     }
 
+    pub async fn history(
+        &self,
+        repository: String,
+        reference: Option<String>,
+        after: Option<CompanionHistoryCursor>,
+    ) -> Result<CompanionHistory> {
+        match self.request(CompanionRequest::History { repository, reference, after }).await? {
+            CompanionReply::History { history } => Ok(history),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn changes(
+        &self,
+        repository: String,
+        commit: String,
+        stash: bool,
+    ) -> Result<CompanionChanges> {
+        match self.request(CompanionRequest::Changes { repository, commit, stash }).await? {
+            CompanionReply::Changes { changes } => Ok(changes),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn change_file(
+        &self,
+        repository: String,
+        commit: String,
+        stash: bool,
+        file: String,
+        from: u64,
+    ) -> Result<CompanionFileDiff> {
+        let request = CompanionRequest::ChangeFile { repository, commit, stash, file, from };
+        match self.request(request).await? {
+            CompanionReply::ReviewFile { file } => Ok(file),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn refs(&self, repository: String) -> Result<CompanionRefs> {
+        match self.request(CompanionRequest::Refs { repository }).await? {
+            CompanionReply::Refs { refs } => Ok(refs),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn workspace(&self, repository: String) -> Result<CompanionWorkspace> {
+        match self.request(CompanionRequest::Workspace { repository }).await? {
+            CompanionReply::Workspace { workspace } => Ok(workspace),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn rewrite_preview(
+        &self,
+        repository: String,
+        rewrite: CompanionRewrite,
+    ) -> Result<CompanionRewritePreview> {
+        match self.request(CompanionRequest::RewritePreview { repository, rewrite }).await? {
+            CompanionReply::RewritePreview { preview } => Ok(preview),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn agent_options(
+        &self,
+        repository: String,
+        executions_only: bool,
+    ) -> Result<CompanionAgentOptions> {
+        let request = CompanionRequest::AgentOptions { repository, executions_only };
+        match self.request(request).await? {
+            CompanionReply::AgentOptions { options } => Ok(options),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn stashes(&self, repository: String) -> Result<CompanionStashes> {
+        match self.request(CompanionRequest::Stashes { repository }).await? {
+            CompanionReply::Stashes { stashes } => Ok(stashes),
+            _ => self.unexpected(),
+        }
+    }
+
     pub async fn pull_request(
         &self,
         repository: String,
@@ -689,6 +775,39 @@ impl CompanionClient {
     ) -> Result<Vec<ProviderReviewerCandidate>> {
         match self.request(CompanionRequest::ReviewerCandidates { repository, query }).await? {
             CompanionReply::ReviewerCandidates { candidates } => Ok(candidates),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn inbox(&self, from: u32, refresh: bool) -> Result<CompanionInbox> {
+        match self.request(CompanionRequest::Inbox { from, refresh }).await? {
+            CompanionReply::Inbox { inbox } => Ok(inbox),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn dashboard(&self, refresh: bool) -> Result<CompanionDashboard> {
+        match self.request(CompanionRequest::Dashboard { refresh }).await? {
+            CompanionReply::Dashboard { dashboard } => Ok(dashboard),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn issues(&self, query: CompanionIssueQuery) -> Result<CompanionIssueList> {
+        match self.request(CompanionRequest::Issues(query)).await? {
+            CompanionReply::Issues { issues } => Ok(issues),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn issue(
+        &self,
+        repository: String,
+        tracker: Option<String>,
+        key: String,
+    ) -> Result<CompanionIssue> {
+        match self.request(CompanionRequest::Issue { repository, tracker, key }).await? {
+            CompanionReply::Issue { issue } => Ok(issue),
             _ => self.unexpected(),
         }
     }

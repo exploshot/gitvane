@@ -1,5 +1,6 @@
 use gpui::{AsyncApp, Context, Div, SharedString, WeakEntity};
 use shared_errors::Result;
+use shared_types::RepositoryAgentChoice;
 
 use super::operations::push_note;
 use super::{RepositoryState, RepositoryView};
@@ -64,6 +65,9 @@ impl RepositoryView {
                 }
                 Ok(Some(PendingChange::Disconnect(remote))) => self.disconnect_remote(&remote, cx),
                 Ok(Some(PendingChange::RemoveTracker(id))) => self.remove_tracker(&id, cx),
+                Ok(Some(PendingChange::StopActiveAgentRuns)) => {
+                    self.spawn_stop_active_agent_runs(cx)
+                }
                 Ok(None) => {}
                 Err(error) => {
                     self.report_operation_error(copy::REPO_SETTINGS_CHANGE_FAILED, &error, cx)
@@ -79,6 +83,7 @@ impl RepositoryView {
             RepositorySettingsAction::RemoveTracker(id) => {
                 self.settings.request_tracker_removal(&id)
             }
+            RepositorySettingsAction::SetAgentChoice(choice) => self.set_agent_choice(choice, cx),
         }
         cx.notify();
     }
@@ -88,7 +93,9 @@ impl RepositoryView {
         tab: RepositorySettingsTab,
         cx: &mut Context<Self>,
     ) {
-        self.close_panels();
+        if !self.close_panels(cx) {
+            return;
+        }
         self.settings.open(tab);
         match tab {
             RepositorySettingsTab::General => {
@@ -105,6 +112,7 @@ impl RepositoryView {
                 self.load_integrations(cx);
             }
             RepositorySettingsTab::Access => self.load_grants(cx),
+            RepositorySettingsTab::Agents => self.load_agent_access(cx),
             RepositorySettingsTab::Rules => {}
         }
         self.management.close();
@@ -119,6 +127,67 @@ impl RepositoryView {
             RepositorySettingsModel::set_grants,
             cx,
         );
+    }
+
+    fn load_agent_access(&mut self, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let reading = self.runtime.repository_agent_choice(path.clone());
+        self.spawn_tracked(copy::JOB_LOADING_SETTINGS, reading, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(choice) => view.settings.set_agent_choice_loaded(choice),
+                Err(error) if is_endpoint_unsupported(&error) => {
+                    view.settings.mark_agent_choice_remote()
+                }
+                Err(error) => {
+                    view.report_operation_error(copy::AGENT_ACCESS_LOAD_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
+        let active = self.runtime.repository_active_agent_runs(path);
+        self.spawn_tracked(copy::JOB_LOADING_SETTINGS, active, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(count) => view.settings.set_active_agent_runs(count),
+                Err(error) if is_endpoint_unsupported(&error) => {}
+                Err(error) => {
+                    view.report_operation_error(copy::AGENT_ACCESS_LOAD_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn set_agent_choice(&mut self, choice: RepositoryAgentChoice, cx: &mut Context<Self>) {
+        let saving = self.runtime.set_repository_agent_choice(self.path.clone(), choice);
+        self.spawn_tracked(copy::JOB_SAVING_AGENT_ACCESS, saving, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(()) => view.settings.set_agent_choice(choice),
+                Err(error) => {
+                    view.report_operation_error(copy::AGENT_ACCESS_SAVE_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn spawn_stop_active_agent_runs(&mut self, cx: &mut Context<Self>) {
+        let stopping = self.runtime.stop_active_agent_runs(self.path.clone());
+        self.spawn_tracked(copy::JOB_STOPPING_AGENT_RUNS, stopping, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(outcome) => {
+                    view.settings.set_active_agent_runs(outcome.failed);
+                    if outcome.failed > 0 {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_warning(copy::AGENT_ACCESS_STOP_FAILED, cx)
+                        });
+                    }
+                }
+                Err(error) => {
+                    view.report_operation_error(copy::AGENT_ACCESS_STOP_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
     }
 
     pub(super) fn spawn_settings_read<T: Send + 'static>(

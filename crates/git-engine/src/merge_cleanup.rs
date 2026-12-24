@@ -28,6 +28,7 @@ use crate::submodule_removal::submodule_history_block;
 use crate::worktrees::{RemovalIdentity, move_to_removal_staging, removal_identity};
 use crate::worktrees::{
     StagedWorktreeRemoval, finish_staged_worktree_removal, get_worktree_state, list_worktrees,
+    refuse_nested_worktree,
 };
 
 const OPERATION: &str = "merge_cleanup";
@@ -932,7 +933,7 @@ fn is_worktree_change(
     }
 }
 
-fn is_hidden(entry: &IndexEntry) -> bool {
+pub(crate) fn is_hidden(entry: &IndexEntry) -> bool {
     entry.flags & IndexEntryFlag::VALID.bits() != 0
         || entry.flags_extended & IndexEntryExtendedFlag::SKIP_WORKTREE.bits() != 0
 }
@@ -944,8 +945,18 @@ fn submodules_have_changes(
     untracked: bool,
     submodules: SubmoduleStatus,
 ) -> Result<bool, Error> {
+    Ok(dirty_submodule_path(index, checkout, environment, untracked, submodules)?.is_some())
+}
+
+fn dirty_submodule_path(
+    index: &Index,
+    checkout: &Path,
+    environment: GitEnvironmentPolicy,
+    untracked: bool,
+    submodules: SubmoduleStatus,
+) -> Result<Option<String>, Error> {
     if submodules == SubmoduleStatus::Ignore {
-        return Ok(false);
+        return Ok(None);
     }
     for entry in index.iter().filter(|entry| entry.mode == GITLINK_MODE && !is_hidden(entry)) {
         let relative = std::str::from_utf8(&entry.path).map_err(cleanup_git_error)?;
@@ -954,16 +965,27 @@ fn submodules_have_changes(
             if std::fs::exists(&work_tree).map_err(cleanup_git_error)? {
                 continue;
             }
-            return Ok(true);
+            return Ok(Some(relative.to_owned()));
         };
         let module = open_module(&git_dir)?;
         if module_head(&module)? != Some(entry.id)
             || checkout_has_changes(module, &work_tree, environment, untracked, submodules)?
         {
-            return Ok(true);
+            return Ok(Some(relative.to_owned()));
         }
     }
-    Ok(false)
+    Ok(None)
+}
+
+// see NGG-4366
+pub(crate) fn first_dirty_submodule(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<Option<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let checkout = checkout_directory(&repo)?;
+    let index = repo.index().map_err(|err| git_err(OPERATION, err))?;
+    dirty_submodule_path(&index, checkout, environment, true, SubmoduleStatus::Include)
 }
 
 pub(crate) enum CleanupWorktreeBlocker {
@@ -1004,6 +1026,7 @@ fn check_cleanup_worktree(
     allow_ignored: bool,
     submodules: SubmoduleStatus,
 ) -> Result<(), Error> {
+    refuse_nested_worktree(linked, Path::new(path))?;
     match cleanup_worktree_blocker(linked, environment, submodules)? {
         Some(CleanupWorktreeBlocker::Ignored { .. }) if allow_ignored => {}
         Some(blocker) => return Err(refuse_worktree_cleanup_blocker(path, blocker)),

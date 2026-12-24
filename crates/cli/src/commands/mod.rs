@@ -21,6 +21,7 @@ pub mod conflicts;
 pub mod dependency;
 pub mod device;
 pub mod diff;
+pub mod discard;
 pub mod feedback;
 pub mod flow;
 pub mod forge;
@@ -36,6 +37,7 @@ pub mod job;
 pub mod json_payload;
 pub mod layer;
 pub mod lease;
+pub mod lfs;
 pub mod log;
 pub mod ls_files;
 pub mod ls_tree;
@@ -73,6 +75,7 @@ pub mod status;
 pub mod storage;
 pub mod submodule;
 pub mod subtree;
+pub mod switch;
 pub mod tag;
 pub mod team_document;
 pub mod transport;
@@ -167,10 +170,13 @@ const CLONE_ABOUT: &str = "Clone a repository";
 const FORGE_ABOUT: &str = "Browse provider repositories";
 const BRANCH_ABOUT: &str = "Inspect and manage branches";
 const CHECKOUT_ABOUT: &str = "Check out a branch or revision";
+const SWITCH_ABOUT: &str =
+    "Switch branches, carrying or stashing local changes that would be overwritten";
 const TAG_ABOUT: &str = "Inspect and manage tags";
 const BUNDLE_ABOUT: &str = "Create, verify and fetch from bundle files";
 const REF_ABOUT: &str = "Create, update and delete arbitrary references";
 const STASH_ABOUT: &str = "Inspect and manage stashes";
+const DISCARD_ABOUT: &str = "List, restore or delete recoverable discarded changes";
 const STAGE_ABOUT: &str = "Stage one or more paths";
 const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
 const RESTORE_ABOUT: &str = "Discard working-tree changes to tracked paths";
@@ -220,6 +226,7 @@ const SPACE_ABOUT: &str = "Share reviews through end-to-end encrypted spaces";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
+const LFS_ABOUT: &str = "Download Git LFS objects into the local object store";
 const CHECKS_ABOUT: &str = "Configure repository local checks";
 const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
 const MULTIPLAN_ABOUT: &str = "Manage multiplan questions, decisions and PR approvals";
@@ -282,6 +289,11 @@ pub enum Command {
     Dependency {
         #[command(subcommand)]
         command: dependency::DependencyCommand,
+    },
+    #[command(about = LFS_ABOUT)]
+    Lfs {
+        #[command(subcommand)]
+        command: lfs::LfsCommand,
     },
     #[command(about = AGENT_ABOUT, alias = "agents")]
     Agent {
@@ -593,6 +605,11 @@ pub enum Command {
         #[command(flatten)]
         args: checkout::CheckoutArgs,
     },
+    #[command(about = SWITCH_ABOUT)]
+    Switch {
+        #[command(flatten)]
+        args: switch::SwitchArgs,
+    },
     #[command(about = TAG_ABOUT)]
     Tag {
         #[command(subcommand)]
@@ -612,6 +629,11 @@ pub enum Command {
     Stash {
         #[command(subcommand)]
         command: stash::StashCommand,
+    },
+    #[command(about = DISCARD_ABOUT)]
+    Discard {
+        #[command(subcommand)]
+        command: discard::DiscardCommand,
     },
     #[command(about = STAGE_ABOUT, visible_alias = "add")]
     Stage {
@@ -641,6 +663,8 @@ pub enum Command {
         paths: Vec<String>,
         #[arg(long, help = stage::RESTORE_CONFIRM_HELP)]
         yes: bool,
+        #[arg(long, help = stage::RESTORE_WITHOUT_BACKUP_HELP)]
+        confirm_without_backup: bool,
     },
     #[command(about = COMMIT_ABOUT)]
     Commit {
@@ -940,11 +964,10 @@ where
         }
         return Box::pin(agent_bus::run(command.clone(), &crate::data_dir::app_data_dir()?)).await;
     }
-    if let Command::Agent {
-        command: agent::AgentCommand::Tool { command: agent_tool::ToolCommand::Scope { set } },
-    } = &command
+    if let Command::Agent { command: agent::AgentCommand::Tool { command } } = &command
+        && !command.needs_repository()
     {
-        return Box::pin(agent_tool::scope(*set, global)).await;
+        return Box::pin(agent_tool::run_without_repository(command.clone(), global)).await;
     }
     let insights_command = match &command {
         Command::Insights { command } => Some(command.clone()),
@@ -1026,6 +1049,7 @@ async fn dispatch(
                 | insights::InsightsCommand::Coupling { .. }),
         } => Box::pin(insights::run_history(command, target)).await,
         Command::Dependency { command } => Box::pin(dependency::run(command, target)).await,
+        Command::Lfs { command } => Box::pin(lfs::run(command, target)).await,
         Command::Account { command } => Box::pin(account::run(command)).await,
         Command::Space { command } => Box::pin(space::run(command, global)).await,
         Command::Issue { command } => Box::pin(issue::run(command, global)).await,
@@ -1224,15 +1248,19 @@ async fn dispatch(
         Command::Forge { command } => Box::pin(forge::run(command)).await,
         Command::Branch { command } => Box::pin(branch::run(command, target)).await,
         Command::Checkout { args } => Box::pin(checkout::run(target, args)).await,
+        Command::Switch { args } => Box::pin(switch::run(target, args)).await,
         Command::Tag { command } => Box::pin(tag::run(command, target)).await,
         Command::Bundle { command } => Box::pin(bundle::run(command, target)).await,
         Command::Ref { command } => Box::pin(refs::run(command, target)).await,
         Command::Stash { command } => Box::pin(stash::run(command, target)).await,
+        Command::Discard { command } => Box::pin(discard::run(command, target)).await,
         Command::Stage { args, all, update, exact, force, intent_to_add } => {
             Box::pin(stage::stage(args, all, update, exact, force, intent_to_add, target)).await
         }
         Command::Unstage { args, exact } => Box::pin(stage::unstage(args, exact, target)).await,
-        Command::Restore { paths, yes } => Box::pin(stage::restore(paths, yes, target)).await,
+        Command::Restore { paths, yes, confirm_without_backup } => {
+            Box::pin(stage::restore(paths, yes, confirm_without_backup, target)).await
+        }
         Command::Commit { args } => Box::pin(commit::run(args, target)).await,
         Command::Reset { args } => Box::pin(reset::reset(args, target)).await,
         Command::Revert { args } => Box::pin(reset::revert(args, target)).await,

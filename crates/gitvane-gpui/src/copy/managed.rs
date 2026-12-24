@@ -110,11 +110,13 @@ pub const SNAPSHOT_USAGE_ID: &str = "snapshot-usage";
 pub const SNAPSHOT_USAGE_TITLE: &str = "Offline storage used";
 pub const AGENT_CLI_INSTALLED: &str = "installed";
 pub const AGENT_CLI_MISSING: &str = "missing";
+pub const AGENT_CLI_UNKNOWN: &str = "not checked";
 pub const AGENT_CLI_GUEST_INSTALLED: &str = "installed in guest";
 pub const AGENT_CLI_GUEST_MISSING: &str = "missing in guest";
 pub const AGENT_BACKEND_ID: &str = "agents-backend";
 pub const AGENT_BACKEND_TITLE: &str = "Isolation in use";
 pub const AGENT_BACKEND_MICRO_VM: &str = "Guest microVM";
+pub const AGENT_BACKEND_HOST: &str = "On this computer";
 pub const AGENT_BACKEND_NONE: &str = "None available";
 pub const AGENT_MCP_ID: &str = "agents-mcp";
 pub const AGENT_MCP_TITLE: &str = "MCP endpoint";
@@ -241,6 +243,7 @@ pub fn agent_backend_detail(
 ) -> String {
     let label = match backend {
         Some(IsolationClass::MicroVm) => AGENT_BACKEND_MICRO_VM,
+        Some(IsolationClass::Host) => AGENT_BACKEND_HOST,
         None => AGENT_BACKEND_NONE,
     };
     match fallback {
@@ -255,7 +258,7 @@ const LARGEST_BYTE_UNIT: &str = "TiB";
 const BYTE_UNIT_STEP: u128 = 1024;
 const BYTE_DECIMAL_SCALE: f64 = 10.0;
 
-fn scaled_bytes(bytes: u128) -> String {
+pub(super) fn scaled_bytes(bytes: u128) -> String {
     if bytes < BYTE_UNIT_STEP {
         return format!("{bytes} {BYTE_LABEL}");
     }

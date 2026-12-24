@@ -8,23 +8,27 @@ use shared_errors::{
     RESOURCE_DIRECTORY_ENV, ResourceDirectorySource, Result,
 };
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
+    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
 };
 use shared_types::agent_runtime::{AgentRun, AgentRunRequest};
+use shared_types::review_target::ReviewTarget;
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use store::SqlStore;
+use workspace_runtime::agent_author::{RunBrief, author_run_request, review_run_request};
 use workspace_runtime::agent_bus::BusService;
-use workspace_runtime::agent_run_accounts::initialize_model_pool;
+use workspace_runtime::agent_run_accounts::{account_usable, initialize_model_pool};
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
 use workspace_runtime::code_index::CodeIndexService;
+use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::isolation_backend::MicroVmDetection;
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_scope::RepositoryScope;
 
 const GUEST_MANIFEST_PATH: &str = "guest-image/manifest.json";
@@ -42,6 +46,8 @@ const GUEST_IMAGE_DETECTION_ATTEMPTS: usize = 2;
 const EXECUTABLE_LOCATION_FAILED: &str = "locate executable for packaged resources";
 const ISOLATION_UNAVAILABLE: &str = "agent run isolation unavailable";
 const CODEX_CLI: &str = "codex";
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+const HEAD_REVISION: &str = "HEAD";
 const CLAUDE_CLI: &str = "claude";
 #[cfg(target_os = "macos")]
 const MACOS_EXECUTABLE_DIRECTORY: &str = "MacOS";
@@ -519,6 +525,12 @@ pub fn initialize_run_services(
     }
 
     let injected_credentials = services.injected_credentials();
+    services =
+        services.with_host_key_lease_opener(crate::agent_run_host_key::host_key_lease_opener(
+            Arc::clone(&store),
+            profile_root.clone(),
+            injected_credentials.clone(),
+        ));
     let gateway = Arc::new(
         ProviderSessionGateway::configured(Arc::clone(&store))
             .with_profile_root(profile_root)
@@ -583,6 +595,47 @@ pub fn initialize_run_services(
             services.with_micro_vm_redetector(Arc::new(move |digest| detector.detect(digest)));
     }
     Ok((Arc::new(services), local_check_vm))
+}
+
+pub struct AgentTaskStart<'a> {
+    pub path: PathBuf,
+    pub base_branch: Option<&'a str>,
+    pub review: Option<&'a ReviewTarget>,
+    pub brief: RunBrief<'a>,
+}
+
+pub async fn agent_task_request(
+    session: &DashboardSession,
+    services: &RunServices,
+    task: AgentTaskStart<'_>,
+) -> Result<AgentRunRequest> {
+    let AgentTaskStart { path, base_branch, review, brief } = task;
+    let repository = path
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
+    let revision = match base_branch {
+        Some(name) => format!("{LOCAL_BRANCH_PREFIX}{name}"),
+        None => HEAD_REVISION.to_owned(),
+    };
+    let head = session
+        .read(path, ReadOperation::ResolveRevision { revision })
+        .await?
+        .into_resolve_revision()?;
+    match review {
+        Some(target) => {
+            review_run_request(session, services, &repository, &head, target, brief).await
+        }
+        None => author_run_request(services, &repository, &head, brief),
+    }
+}
+
+pub fn run_account_profiles(registry: &AccountRegistry) -> impl Iterator<Item = &AccountProfile> {
+    registry.accounts().iter().filter(|account| {
+        account.enabled
+            && account_usable(account)
+            && !matches!(account.credential, AccountCredentialReference::Endpoint { .. })
+    })
 }
 
 pub async fn submit_agent_run(

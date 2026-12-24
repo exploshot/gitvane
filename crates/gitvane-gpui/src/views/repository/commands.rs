@@ -1,10 +1,12 @@
+use crate::model::{FetchHistory, Listing, times::epoch_seconds};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
-use shared_errors::{Error, Result};
-use shared_types::{JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
+use shared_errors::{Error, Result, StackRejection};
+use shared_types::{FetchRequest, JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
 use workspace_runtime::jobs::named_job_for_scope;
 use workspace_runtime::transport::TransportResult;
 
@@ -12,16 +14,116 @@ use super::operations::push_note;
 use super::{LoadKind, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{
-    BackgroundJobs, JobCanceller, JobOutcome, is_endpoint_unsupported, is_superseded, settle, track,
+    BackgroundJobs, JobCanceller, JobOutcome, discard, is_endpoint_unsupported, is_superseded,
+    settle, track,
 };
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, failure_detail};
-use crate::model::{CommandAction, CommandKind, CommandPlan, CommandRefusal, command_unavailable};
+use crate::model::{
+    CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, command_unavailable,
+};
 use crate::organisms::RemoteHandler;
 use crate::runtime::RepositoryRuntime;
 
 const PULL_SCHEDULER_JOB: &str = "repository-pull";
 
 impl RepositoryView {
+    pub fn automatic_fetch_remotes(&self) -> Vec<(PathBuf, String)> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return Vec::new();
+        };
+        data.common_directory
+            .as_ref()
+            .zip(data.fetch_status.listed())
+            .into_iter()
+            .flat_map(|(common, status)| {
+                status.remotes.iter().map(|remote| (common.clone(), remote.clone()))
+            })
+            .collect()
+    }
+
+    pub fn refresh_fetch_status(&mut self, cx: &mut Context<Self>) {
+        let reading = self.runtime.read_operation(
+            self.path.clone(),
+            workspace_runtime::reads::ReadOperation::AutomaticFetchStatus {},
+            workspace_runtime::reads::ReadResult::into_automatic_fetch_status,
+        );
+        self.spawn_restore(reading, cx, |view, outcome, cx| {
+            if outcome.as_ref().is_err_and(is_superseded) {
+                return;
+            }
+            if let RepositoryState::Ready(data) = &mut view.state {
+                let status = Listing::from_read(outcome);
+                let changed = status.listed() != data.fetch_status.listed()
+                    || status.failure().map(ToString::to_string)
+                        != data.fetch_status.failure().map(ToString::to_string);
+                data.fetch_status = status;
+                if changed {
+                    cx.notify();
+                }
+            }
+        });
+    }
+
+    pub fn start_automatic_fetch(
+        &mut self,
+        key: (PathBuf, String),
+        prune: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let state = cx.default_global::<FetchHistory>().0.entry(key.clone()).or_default();
+        state.last_start = Some(epoch_seconds(SystemTime::now()));
+        state.running = true;
+        let request = FetchRequest {
+            remote_name: key.1.clone(),
+            refspecs: Vec::new(),
+            prune,
+            download_tags: false,
+        };
+        let fetching = self.runtime.automatic_fetch(self.path.clone(), request);
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let id = jobs.update(cx, |jobs, cx| jobs.start_routine(copy::JOB_AUTOMATIC_FETCHING, cx));
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let (result, warning) = match fetching.await {
+                Ok(settled) => {
+                    (settled.result.and_then(TransportResult::into_fetch_remote), settled.warning)
+                }
+                Err(error) => (Err(error), None),
+            };
+            discard(&jobs, &messages, id, cx);
+            let announce = cx.update(|cx| {
+                cx.default_global::<FetchHistory>()
+                    .0
+                    .entry(key.clone())
+                    .or_default()
+                    .finish(epoch_seconds(SystemTime::now()), result.as_ref().map(|_| ()))
+            });
+            if warning.is_some() {
+                deliver_from_task(&messages, copy::CREDENTIAL_WARNING, warning, cx);
+            }
+            if let Err(error) = &result
+                && announce
+            {
+                let summary = match error {
+                    Error::AutomaticFetchRefused { .. } => {
+                        copy::automatic_fetch_refused(&key.0, &key.1)
+                    }
+                    _ => copy::automatic_fetch_paused(&key.0, &key.1),
+                };
+                deliver_from_task(&messages, summary, Some(error.to_string()), cx);
+            }
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.refresh_fetch_status(cx);
+                    cx.notify();
+                    if result.is_ok_and(|outcome| !outcome.updates.is_empty()) {
+                        view.reload(cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn load_command_options(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.command_options(self.path.clone());
         self.spawn_single_flight(
@@ -59,7 +161,7 @@ impl RepositoryView {
         });
     }
 
-    fn command_context(&self) -> Option<(Vec<RemoteEntry>, Option<String>)> {
+    pub(super) fn command_context(&self) -> Option<(Vec<RemoteEntry>, Option<String>)> {
         match &self.state {
             RepositoryState::Ready(data) => {
                 Some((data.remotes.clone(), data.current_branch().map(str::to_owned)))
@@ -85,10 +187,8 @@ impl RepositoryView {
                 }
             }
             CommandAction::Options(kind) => {
-                if self.commands.open().is_none() {
-                    self.close_panels();
-                }
-                if let Err(refusal) = self.commands.toggle(kind) {
+                let ready = self.commands.open().is_some() || self.close_panels(cx);
+                if ready && let Err(refusal) = self.commands.toggle(kind) {
                     self.refuse_command(refusal, cx);
                 }
             }
@@ -186,7 +286,7 @@ impl RepositoryView {
         self.spawn_command_at(self.path.clone(), plans, save, cx);
     }
 
-    fn spawn_command_at(
+    pub(super) fn spawn_command_at(
         &mut self,
         path: PathBuf,
         plans: Vec<CommandPlan>,
@@ -198,12 +298,15 @@ impl RepositoryView {
         let scheduler_job = match plans
             .iter()
             .any(|plan| plan.kind == CommandKind::Pull)
-            .then(|| named_job_for_scope(PULL_SCHEDULER_JOB, &self.path))
+            .then(|| named_job_for_scope(PULL_SCHEDULER_JOB, &path))
             .transpose()
         {
             Ok(job) => job,
             Err(error) => {
                 self.commands.finish();
+                if let Some(pull_plan) = plans.iter().find(|plan| plan.kind == CommandKind::Pull) {
+                    self.finish_rejected_pull(pull_plan, &Err(error.clone()), true, false, cx);
+                }
                 self.report_command_error(CommandKind::Pull.failure(&error), &error, cx);
                 return;
             }
@@ -249,24 +352,40 @@ impl RepositoryView {
                     scheduler_job: scheduler_job.as_ref(),
                 };
                 let (outcome, warning) = step.run(&plan, &jobs, &messages, cx).await;
-                let stop = outcome.is_err() && plan.kind != CommandKind::Fetch;
+                let stop = (outcome.is_err() && plan.kind != CommandKind::Fetch)
+                    || matches!(&outcome, Ok(TransportResult::Pull(pull)) if !matches!(pull.status,
+                        PullStatus::UpToDate | PullStatus::FastForwarded | PullStatus::Merged | PullStatus::Rebased));
+                let remote_changed = matches!(&outcome, Ok(TransportResult::Pull(pull))
+                    if pull.refusal_reason == Some(shared_types::PullRefusalReason::RemoteChanged));
+                let outcome = outcome.and_then(|result| plan.report(result));
+                let stop = stop || (plan.kind == CommandKind::Pull && outcome.is_err());
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| {
+                        view.finish_rejected_pull(&plan, &outcome, stop, remote_changed, cx)
+                    });
+                }
                 settled.push((plan, outcome, warning));
                 if stop {
                     break;
                 }
             }
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.finish_commands(settled, cx));
+                view.update(cx, |view, cx| view.finish_commands(&path, settled, cx));
             }
         })
         .detach();
     }
 
-    fn finish_commands(&mut self, settled: Vec<SettledCommand>, cx: &mut Context<Self>) {
+    fn finish_commands(
+        &mut self,
+        path: &Path,
+        settled: Vec<SettledCommand>,
+        cx: &mut Context<Self>,
+    ) {
         self.commands.finish();
         let mut reload = false;
         for (plan, outcome, credential_warning) in settled {
-            reload |= self.finish_command(&plan, outcome, credential_warning, cx);
+            reload |= self.finish_command(path, &plan, outcome, credential_warning, cx);
         }
         if reload {
             self.reload(cx);
@@ -276,8 +395,9 @@ impl RepositoryView {
 
     fn finish_command(
         &mut self,
+        path: &Path,
         plan: &CommandPlan,
-        outcome: Result<TransportResult>,
+        outcome: Result<CommandReport>,
         credential_warning: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -288,11 +408,26 @@ impl RepositoryView {
             self.warn(copy::PULL_CANCELLED, None, cx);
             return false;
         }
+        if let Err(error @ Error::RebasedLocalChanges { .. }) = &outcome {
+            self.warn(copy::PULL_LEFT_LOCAL_CHANGES, Some(error.to_string()), cx);
+            return true;
+        }
         if outcome.as_ref().err().is_some_and(is_outcome_unknown) {
             self.warn(copy::TRANSPORT_OUTCOME_UNKNOWN, None, cx);
             return true;
         }
-        match outcome.and_then(|result| plan.report(result)) {
+        if outcome.as_ref().is_ok_and(|report| report.fetched)
+            && let Some(remote) = plan.remote()
+            && let RepositoryState::Ready(data) = &self.state
+            && let Some(common) = &data.common_directory
+        {
+            cx.default_global::<FetchHistory>()
+                .0
+                .entry((common.clone(), remote.to_owned()))
+                .or_default()
+                .succeed(epoch_seconds(SystemTime::now()));
+        }
+        match outcome {
             Ok(report) => {
                 if plan.kind == CommandKind::Pull {
                     self.commands.record_pull_outcome(plan.branch(), &report);
@@ -303,6 +438,17 @@ impl RepositoryView {
                 true
             }
             Err(error) => {
+                if plan.kind == CommandKind::Push
+                    && matches!(
+                        error,
+                        Error::PushNonFastForward { .. }
+                            | Error::PushOverwriteRefused { .. }
+                            | Error::Stack { reason: StackRejection::ExpectedTipMismatch { .. } }
+                    )
+                {
+                    self.explain_rejected_push(path.to_path_buf(), plan.clone(), cx);
+                    return false;
+                }
                 let remote = plan.remote().filter(|_| plan.kind == CommandKind::Fetch);
                 self.report_command_failure(plan.kind.failure(&error), remote, &error, cx);
                 false
@@ -328,7 +474,7 @@ impl RepositoryView {
     }
 }
 
-type SettledCommand = (CommandPlan, Result<TransportResult>, Option<String>);
+type SettledCommand = (CommandPlan, Result<CommandReport>, Option<String>);
 
 struct TransportStep<'a> {
     runtime: &'a RepositoryRuntime,
@@ -350,9 +496,11 @@ impl TransportStep<'_> {
             None => jobs.update(cx, |jobs, cx| jobs.start(plan.kind.job(), cx)),
         };
         let scheduler_job = self.scheduler_job.filter(|_| plan.kind == CommandKind::Pull).cloned();
-        let settlement =
-            self.runtime.transport(self.path.to_path_buf(), plan.operation.clone(), scheduler_job);
-        let (outcome, warning) = match settlement.await {
+        let settlement = self
+            .runtime
+            .transport(self.path.to_path_buf(), plan.operation.clone(), scheduler_job)
+            .await;
+        let (outcome, warning) = match settlement {
             Ok(settlement) => (settlement.result, settlement.warning),
             Err(error) => (Err(error), None),
         };
@@ -368,6 +516,7 @@ fn job_outcome(outcome: &Result<TransportResult>) -> JobOutcome {
         }
         Ok(_) => JobOutcome::Finished,
         Err(error) if error.is_job_cancelled() => JobOutcome::Cancelled,
+        Err(Error::RebasedLocalChanges { .. }) => JobOutcome::Finished,
         Err(_) => JobOutcome::Failed,
     }
 }

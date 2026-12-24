@@ -47,6 +47,7 @@ pub const MODEL_ACTION_MORE_RUNS: &str = "More parallel runs";
 pub const MODEL_WAITING: &str = "Waiting for browser sign-in";
 pub const MODEL_TERMINAL_WAITING: &str = "Finish signing in from a terminal";
 pub const MODEL_SIGNING_IN: &str = "Signing in";
+pub const MODEL_CLI_CHECK_FAILED: &str = "GitVane could not check for this program";
 pub const MODEL_CLI_FOUND: &str = "CLI found";
 pub const MODEL_CLI_MISSING: &str = "CLI not found";
 pub const MODEL_RUNNING: &str = "running";
@@ -119,15 +120,15 @@ pub const MODEL_FIELD_MODEL_PLACEHOLDER: &str = "Model name at the service";
 pub const MODEL_FIELD_LANE: &str = "Connection type";
 pub const MODEL_FIELD_CONCURRENCY: &str = "Max parallel runs";
 pub const MODEL_CLAUDE_KEY_HELP: &str = "Runs Claude Code. Anthropic bills each run to this key. \
-    The key is kept in the system keychain and never enters the sandbox.";
+    The key is kept in the system keychain, not in GitVane's settings.";
 pub const MODEL_OPENAI_KEY_HELP: &str = "Runs Codex. OpenAI bills each run to this key. The key \
-    is kept in the system keychain and never enters the sandbox.";
+    is kept in the system keychain, not in GitVane's settings.";
 pub const MODEL_OPENROUTER_HELP: &str = "Runs Codex with this model. OpenRouter bills each run to \
-    this key. Choose a model that supports tools. The key is kept in the system keychain and \
-    never enters the sandbox.";
+    this key. Choose a model that supports tools. The key is kept in the system keychain, not in \
+    GitVane's settings.";
 pub const MODEL_ENDPOINT_HELP: &str = "Runs Codex with this model. The address must start with \
-    https:// and be public; a model on this computer cannot be reached from the sandbox. The \
-    service must offer the OpenAI Responses API; Chat Completions alone does not work.";
+    https:// and be public; a model on this computer cannot be reached from an agent running in a \
+    microVM. The service must offer the OpenAI Responses API; Chat Completions alone does not work.";
 pub const MODEL_REPLACE_HELP: &str = "The new key replaces the stored one in the system keychain.";
 
 pub fn tool_name(tool: AccountToolKind) -> &'static str {

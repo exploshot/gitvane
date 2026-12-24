@@ -84,6 +84,7 @@ pub struct ProviderSessionGateway {
     profile_root: Option<PathBuf>,
     injected_credentials: InjectedCredentials,
     antigravity_sign_in: bool,
+    direct_account: Option<AccountId>,
     resolver: Arc<dyn Resolver + Send + Sync>,
     transport: Arc<dyn HttpTransport>,
 }
@@ -139,9 +140,34 @@ impl ProviderSessionGateway {
             profile_root: None,
             injected_credentials: InjectedCredentials::default(),
             antigravity_sign_in: false,
+            direct_account: None,
             resolver,
             transport,
         }
+    }
+
+    pub(crate) fn for_host_key(mut self, account: AccountId) -> Result<Self> {
+        self.direct_account = Some(account);
+        self.host_key_configuration()?;
+        Ok(self)
+    }
+
+    pub(crate) fn host_key_configuration(
+        &self,
+    ) -> Result<(AccountProfile, EgressPolicy, ProfileCredentials)> {
+        let store = self.profile_store.as_ref().ok_or_else(denied)?;
+        let registry = store.load_configured_account_registry()?;
+        let account = registry
+            .accounts()
+            .iter()
+            .find(|account| Some(&account.id) == self.direct_account.as_ref())
+            .ok_or_else(denied)?
+            .clone();
+        if !workspace_runtime::agent_run_accounts::account_usable(&account) {
+            return Err(Error::OpenAiKeysDisabled);
+        }
+        let (policy, credentials) = ProfileCredentials::for_key_account(&account)?;
+        Ok((account, policy, credentials))
     }
 
     pub fn for_antigravity_sign_in(mut self) -> Self {
@@ -479,6 +505,25 @@ impl ProviderSessionGateway {
     ) -> Result<ConfiguredEgress> {
         let network =
             workspace_runtime::operational_settings::app_settings(store)?.sandboxing.network_policy;
+        if self.direct_account.is_some() {
+            if network == AgentNetworkPolicy::Off {
+                return Err(Error::AgentRun {
+                    reason: AgentRunError::EnvironmentNetworkUnavailable,
+                });
+            }
+            let (account, policy, credentials) = self.host_key_configuration()?;
+            return Ok(ConfiguredEgress {
+                model_hosts: credentials.model_hosts(),
+                egress: Arc::new(SessionEgress {
+                    service: EgressService::new(policy),
+                    credentials: Arc::new(credentials),
+                    unapproved_hosts: Vec::new(),
+                    refresh_enabled: false,
+                }),
+                refresh_profile: None,
+                key_run: Some(Arc::new(KeyRun { account, meter: OnceCell::new() })),
+            });
+        }
         let profiles = store::list_provider_profiles(store)?;
         if !profiles.unavailable.is_empty() {
             return Err(denied());
@@ -584,7 +629,7 @@ impl ProviderSessionGateway {
             GatewayEgressMethod::Post => EgressMethod::Post,
             GatewayEgressMethod::Connect => EgressMethod::Connect,
         };
-        let (egress, refresh_profile, run_id, key_run) = {
+        let (mut egress, refresh_profile, run_id, key_run) = {
             let sessions = self.sessions.lock().map_err(|_| denied())?;
             let record = sessions.get(&session).ok_or_else(denied)?;
             (
@@ -594,6 +639,24 @@ impl ProviderSessionGateway {
                 record.key_run.clone(),
             )
         };
+        if self.direct_account.is_some() {
+            let (account, policy, credentials) = self.host_key_configuration()?;
+            let original = &key_run.as_ref().ok_or_else(denied)?.account;
+            if account.tool != original.tool
+                || account.credential.service_url(account.tool)
+                    != original.credential.service_url(original.tool)
+                || request.account_id != account.id.as_str()
+                || run_id.is_none()
+            {
+                return Err(denied());
+            }
+            egress = Arc::new(SessionEgress {
+                service: EgressService::new(policy),
+                credentials: Arc::new(credentials),
+                unapproved_hosts: Vec::new(),
+                refresh_enabled: false,
+            });
+        }
         let host = event_host(&request.url)?;
         if egress
             .unapproved_hosts

@@ -64,6 +64,7 @@ fn stash() -> StashEntry {
 fn data() -> RepositoryData {
     RepositoryData {
         trunk: Listing::Listed("main".to_owned()),
+        common_directory: Some(std::path::PathBuf::from("/repo/.git")),
         branches: vec![
             branch("main", true, HEAD_OID),
             branch("feature", false, FEATURE_OID),
@@ -71,6 +72,7 @@ fn data() -> RepositoryData {
         ],
         tags: Listing::Listed(vec!["v1".to_owned()]),
         remotes: Vec::new(),
+        fetch_status: Listing::Listed(Default::default()),
         stashes: vec![stash()],
         worktrees: Listing::Listed(Vec::new()),
         submodules: Listing::Listed(SubmoduleListing {
@@ -188,17 +190,11 @@ fn checkout_targets_branch_and_remote_names() {
     let data = data();
     let head = data.head_branch();
     let local = effect(&feature(), ContextCommand::Checkout, head).expect("local checkout");
-    assert!(matches!(
-        plan_operation(local),
-        MutationOperation::Checkout { request } if request.target == "feature"
-    ));
+    assert!(matches!(local, ContextEffect::Switch(target) if target == "feature"));
     let remote = ContextTarget::Remote(remote_branch(), tipped_context());
     assert_eq!(items(&remote, head).len(), EXPECTED_REMOTE_ITEMS);
     let checkout = effect(&remote, ContextCommand::Checkout, head).expect("remote checkout");
-    assert!(matches!(
-        plan_operation(checkout),
-        MutationOperation::Checkout { request } if request.target == "origin/main"
-    ));
+    assert!(matches!(checkout, ContextEffect::Switch(target) if target == "origin/main"));
 }
 
 #[test]

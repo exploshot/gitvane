@@ -815,6 +815,7 @@ fn gui_resolves_a_restack_conflict_in_a_worktree_under_the_git_directory() {
     let git_config = scenario.repo().path().join("config");
     let config_before = fs::read(&git_config).unwrap();
     let traversal = [shared_types::ConflictResolution {
+        workdir_oid: None,
         path: "../config".to_string(),
         choice: shared_types::ConflictResolutionChoice::Merged {
             content: RESOLVED_CONTENT.as_bytes().to_vec(),
@@ -829,6 +830,7 @@ fn gui_resolves_a_restack_conflict_in_a_worktree_under_the_git_directory() {
         git_config.canonicalize().unwrap()
     );
     let metadata_traversal = [shared_types::ConflictResolution {
+        workdir_oid: None,
         path: RESTACK_GIT_CONFIG_TRAVERSAL.to_string(),
         choice: shared_types::ConflictResolutionChoice::Merged {
             content: RESOLVED_CONTENT.as_bytes().to_vec(),
@@ -847,6 +849,7 @@ fn gui_resolves_a_restack_conflict_in_a_worktree_under_the_git_directory() {
     let resolutions = conflicts
         .into_iter()
         .map(|conflict| shared_types::ConflictResolution {
+            workdir_oid: conflict.workdir_oid,
             path: conflict.path,
             choice: shared_types::ConflictResolutionChoice::Merged {
                 content: RESOLVED_CONTENT.as_bytes().to_vec(),
@@ -1882,6 +1885,37 @@ fn apply_refuses_before_any_write_when_a_branch_moved_after_preview() {
     assert_eq!(tip(scenario.repo(), BRANCH_A), scenario.original(BRANCH_A));
     assert_eq!(tip(scenario.repo(), BRANCH_C), scenario.original(BRANCH_C));
     assert_eq!(tip(scenario.repo(), BRANCH_B), moved);
+    assert_no_restack_residue(&scenario, &[]);
+}
+
+#[test]
+fn apply_refuses_to_overwrite_an_ignored_file_in_a_checkout() {
+    const ADDED: &str = "local.env";
+    let scenario = linear_scenario("restack-ignored");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    let trunk = scenario.repo().refname_to_id(MAIN_REF).unwrap();
+    branch_file_commit(scenario.repo(), MAIN_BRANCH, trunk, ADDED, TRUNK_CONTENT);
+    let exclude = scenario.repo().commondir().join("info");
+    std::fs::create_dir_all(&exclude).unwrap();
+    std::fs::write(exclude.join("exclude"), ADDED).unwrap();
+    let ignored = linked.workdir().unwrap().join(ADDED);
+    std::fs::write(&ignored, BRANCH_CONTENT).unwrap();
+    let preview = scenario.preview();
+    let mut journal = RecordingJournal::default();
+
+    let error = apply_preview(&scenario, &preview, &(), &mut journal).unwrap_err();
+
+    match stack_rejection(error) {
+        StackRejection::StackCheckoutRefreshUntrackedCollision { untracked_path, .. } => {
+            assert_eq!(untracked_path, ADDED)
+        }
+        other => panic!("expected an ignored file rejection: {other:?}"),
+    }
+    assert_eq!(std::fs::read_to_string(ignored).unwrap(), BRANCH_CONTENT);
+    assert!(journal.operation.is_none());
+    scenario.assert_refs_at_originals();
+    drop(linked);
+    unlink_worktree(&scenario);
     assert_no_restack_residue(&scenario, &[]);
 }
 

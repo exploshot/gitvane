@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeExecution, FlowNodeRunRole,
     FlowNodeState,
@@ -7,6 +9,7 @@ use super::flow_workspace::FlowDetailRow;
 use super::times::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::messages::escape_control;
 
 pub(super) const MILLIS_PER_SECOND: i64 = 1_000;
 const SHORT_RUN_ID_CHARS: usize = 8;
@@ -264,7 +267,7 @@ pub fn execution_detail_rows(execution: &FlowExecution, now_seconds: i64) -> Vec
     vec![
         FlowDetailRow {
             label: copy::FLOW_RUN_DETAIL_PACKAGE,
-            value: execution.package.title.clone(),
+            value: escape_control(&execution.package.title),
         },
         FlowDetailRow {
             label: copy::FLOW_RUN_DETAIL_VERSION,
@@ -317,6 +320,7 @@ pub struct FlowRunsModel {
     step: Option<String>,
     loaded: bool,
     pending_decision: Option<DecisionRequest>,
+    starters: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -345,6 +349,14 @@ impl FlowRunsModel {
 
     pub fn loaded(&self) -> bool {
         self.loaded
+    }
+
+    pub fn set_starters(&mut self, starters: HashMap<String, String>) {
+        self.starters = starters;
+    }
+
+    pub fn started_from(&self, execution_id: &str) -> Option<String> {
+        self.starters.get(execution_id).map(|name| copy::flow_started_from(&escape_control(name)))
     }
 
     pub fn count(&self) -> usize {

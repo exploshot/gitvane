@@ -452,8 +452,9 @@ async fn preflight(
     let result = async {
         let local = target.local()?;
         let runs = review_local::services(local, store, None)?;
+        let path = local.repository_path()?.to_owned();
         let checked =
-            run_blocking(FLOW_PREFLIGHT, move || runs.flow_isolation_preflight(&definition))
+            run_blocking(FLOW_PREFLIGHT, move || runs.flow_isolation_preflight(&definition, &path))
                 .await?;
         let report = PreflightReport {
             ready: checked.ready(),
@@ -493,7 +494,7 @@ async fn live_runner(
         let local = target.local()?;
         let runs = review_local::services(local, Arc::clone(&store), None)
             .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
-        let guest = gitvane_core::flow_start::installed_check_guest()
+        let guest = gitvane_core::flow_start::installed_check_guest(runs.as_ref(), repository_path)
             .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
         Ok(gitvane_core::flow_start::live_flow_runner(runs, store, guest, local.scope()))
     }

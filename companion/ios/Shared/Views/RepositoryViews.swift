@@ -87,14 +87,94 @@ struct RepositoryView: View {
 
     var body: some View {
         List {
+            changesSection
             if let status = host.snapshot.statuses[repository.id] { statusSection(status) }
             if let worktrees = host.worktrees[repository.id] { worktreeSection(worktrees) }
+            historySection
+            issuesSection
             runSection
         }
         .page()
         .navigationTitle(Text(verbatim: HostText.line(repository.name)))
-        .refreshable { await host.refreshRepository(repository.id) }
-        .task(id: host.isConnected) { await host.refreshRepository(repository.id) }
+        .safeAreaInset(edge: .bottom) { SyncBar(host: host, repository: repository.id) }
+        .toolbar {
+            if host.workspaces[repository.id]?.mayRewrite == true { rewriteMenu }
+        }
+        .refreshable { await load() }
+        .task(id: host.isConnected) { await load() }
+    }
+
+    private func load() async {
+        await host.refreshRepository(repository.id)
+        await host.refreshWorkspace(repository.id)
+        await host.refreshExecutions(repository.id)
+    }
+
+    private var flowRows: some View {
+        ForEach(host.executions[repository.id] ?? [], id: \.execution) { flow in
+            HStack(spacing: Spacing.medium) {
+                VStack(alignment: .leading, spacing: Spacing.hairline) {
+                    HostLine(flow.title).font(.callout.weight(.medium))
+                    HostLine(flow.flow).font(.caption).foregroundStyle(Palette.muted)
+                }
+                Spacer()
+                if flow.interrupted {
+                    control(.resumeFlow(execution: flow.execution, revision: flow.revision), .agentResume)
+                }
+                control(.stopFlow(execution: flow.execution, revision: flow.revision), .agentStop)
+            }
+        }
+    }
+
+    private func control(_ work: CompanionAgentWork, _ title: LocalizedStringResource) -> some View {
+        Button { Task { _ = await host.controlAgent(work, in: repository.id) } } label: {
+            Text(title).frame(minHeight: Spacing.touch)
+        }
+        .buttonStyle(.borderless)
+        .disabled(!host.isConnected || host.isActing)
+    }
+
+    private var rewriteMenu: some View {
+        Menu {
+            Button { host.ask(nil, in: repository.id) } label: { Text(.rebaseOnto) }
+            Button { host.ask(.restack, in: repository.id) } label: { Text(.restack) }
+        } label: {
+            Label { Text(.repositoryMenu) } icon: { Image(systemName: "ellipsis.circle") }
+        }
+        .disabled(!host.isConnected || host.isActing)
+    }
+
+    private var changesSection: some View {
+        Section {
+            NavigationLink(value: Destination.changes(repository)) {
+                Label { Text(.changesTitle) } icon: { Image(systemName: "square.and.pencil") }
+            }
+        }
+        .surfaceRow()
+    }
+
+    private var historySection: some View {
+        Section {
+            NavigationLink(value: Destination.history(repository, reference: nil)) {
+                Label { Text(.historyTitle) } icon: { Image(systemName: "clock.arrow.circlepath") }
+            }
+            NavigationLink(value: Destination.branches(repository)) {
+                Label { Text(.branchesTitle) } icon: { Image(systemName: "arrow.triangle.branch") }
+            }
+            NavigationLink(value: Destination.stashes(repository)) {
+                Label { Text(.stashesTitle) } icon: { Image(systemName: "tray.full") }
+            }
+        }
+        .surfaceRow()
+    }
+
+    private var issuesSection: some View {
+        Section {
+            NavigationLink(value: Destination.issues(repository)) {
+                Label { Text(.issuesTitle) } icon: { Image(systemName: "smallcircle.filled.circle") }
+            }
+        }
+        .surfaceRow()
     }
 
     private func statusSection(_ status: CompanionStatus) -> some View {
@@ -150,6 +230,11 @@ struct RepositoryView: View {
                     if worktree.current { Pill(text: .worktreeCurrent, tone: Palette.accent) }
                 }
                 .accessibilityElement(children: .combine)
+                .modifier(
+                    DeleteAction(
+                        host: host, repository: repository.id,
+                        rewrite: .deleteWorktree(worktree: worktree.key),
+                        offered: !worktree.current && !worktree.locked))
             }
         } header: {
             Text(.worktreesTitle)
@@ -160,6 +245,13 @@ struct RepositoryView: View {
     private var runSection: some View {
         let runs = host.snapshot.runs[repository.id] ?? []
         return Section {
+            if host.mayStartAgents {
+                Button { host.starting = AgentStartRequest(repository: repository) } label: {
+                    Label { Text(.agentStartAnAgent) } icon: { Image(systemName: "play.circle") }
+                }
+                .disabled(!host.isConnected || host.isActing)
+                flowRows
+            }
             if runs.isEmpty {
                 Text(.runsEmpty).font(.callout).foregroundStyle(Palette.muted)
             }
@@ -169,7 +261,7 @@ struct RepositoryView: View {
                 }
             }
         } header: {
-            Text(.runsTitle)
+            Text(.agentsTitle)
         } footer: {
             if runs.count > Self.runsShown { Text(.runsShown(Self.runsShown)) }
         }

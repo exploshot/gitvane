@@ -6,6 +6,7 @@ use git2::{Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
 
+use crate::atomic_write::sync_file;
 use crate::git_environment::{GitEnvironmentPolicy, capture_capped_output};
 use crate::merge::{
     command, head_oid, output_error, process_error, remove_structural_merge_record,
@@ -116,7 +117,7 @@ fn populate_backup(
     let git_directory = repo.path();
     copy_durable(&git_directory.join(MERGE_HEAD_FILE), &directory.join(MERGE_HEAD_FILE))?;
     match fs::copy(git_directory.join(MERGE_MESSAGE_FILE), directory.join(MERGE_MESSAGE_FILE)) {
-        Ok(_) => sync_file(&directory.join(MERGE_MESSAGE_FILE))?,
+        Ok(_) => sync_path(&directory.join(MERGE_MESSAGE_FILE))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(io_error(error)),
     }
@@ -143,22 +144,22 @@ fn populate_backup(
         return Err(output_error(&output));
     }
     write_durable(&directory.join(MERGE_DISCARD_WORKING_PATCH), &output.stdout)?;
-    File::open(directory).and_then(|handle| handle.sync_all()).map_err(io_error)
+    sync_path(directory)
 }
 
 fn copy_durable(source: &Path, target: &Path) -> Result<(), Error> {
     fs::copy(source, target).map_err(io_error)?;
-    sync_file(target)
+    sync_path(target)
 }
 
 fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     let mut file = File::create_new(path).map_err(io_error)?;
     file.write_all(bytes).map_err(io_error)?;
-    file.sync_all().map_err(io_error)
+    sync_file(&file).map_err(io_error)
 }
 
-fn sync_file(path: &Path) -> Result<(), Error> {
-    File::open(path).and_then(|handle| handle.sync_all()).map_err(io_error)
+fn sync_path(path: &Path) -> Result<(), Error> {
+    File::open(path).and_then(|file| sync_file(&file)).map_err(io_error)
 }
 
 fn io_error(error: std::io::Error) -> Error {

@@ -125,13 +125,14 @@ pub const AGENT_RUN_FACT_TICKET: &str = "Ticket";
 pub const AGENT_RUN_FACT_REPOSITORY: &str = "Repository";
 pub const AGENT_RUN_FACT_WORKTREE: &str = "Worktree";
 pub const AGENT_RUN_FACT_LEASE: &str = "Lease holder";
-pub const AGENT_RUN_FACT_ISOLATION: &str = "Isolation";
+pub const AGENT_RUN_FACT_ISOLATION: &str = "Runs";
 pub const AGENT_RUN_FACT_ATTEMPT: &str = "Attempt";
 pub const AGENT_RUN_FACT_STARTED: &str = "Started";
 pub const AGENT_RUN_FACT_FLOW: &str = "Flow";
 pub const AGENT_RUN_FACT_UPDATED: &str = "Updated";
 pub const AGENT_RUN_FACT_PROGRESS: &str = "Progress";
 pub const AGENT_RUN_FACT_TOKENS: &str = "Tokens";
+pub const AGENT_RUN_FACT_REASON: &str = "Reason";
 pub const AGENT_RUN_NO_LEASE: &str = "No lease";
 
 pub fn agent_runs_lease_holder(owner: &str, task: &str) -> String {
@@ -205,6 +206,60 @@ pub const AGENT_RUNS_WATCH_FAILED: &str = "Agent runs no longer update; restart 
 pub const AGENT_RUNS_CONTROL_FAILED: &str = "Run control failed";
 pub const AGENT_RUNS_CANCEL_AFTER_START_FAILED: &str = "Run started; cancel failed";
 pub const AGENT_RUNS_START_FAILED: &str = "Agent could not be started";
+
+pub const AGENT_ACCESS_GROUP: &str = "agent-runs-access";
+pub const JOB_SAVING_AGENT_ACCESS: &str = "Saving";
+pub const AGENT_ACCESS_SAVE_FAILED: &str = "The setting could not be saved";
+
+pub const AGENT_ACCESS_SAVE: &str = "Save";
+pub const AGENT_ACCESS_CHOICE_TITLE: &str = "Agent runs";
+pub const AGENT_ACCESS_NOT_ALLOWED_LABEL: &str = "Not allowed";
+pub const AGENT_ACCESS_ON_THIS_COMPUTER_LABEL: &str = "On this computer";
+pub const AGENT_ACCESS_IN_MICRO_VM_LABEL: &str = "In a microVM";
+
+pub const AGENT_ACCESS_FORK_TITLE: &str = "Unconfirmed commit";
+pub const AGENT_ACCESS_FORK_RUN: &str = "Run";
+
+pub const ACCOUNT_PREFERENCE_TITLE: &str = "Model account";
+pub const ACCOUNT_PREFERENCE_BOTH_BODY: &str = "You have a subscription account and an API key account. Choose how agent runs use them. You can change this in the account settings.";
+pub const ACCOUNT_PREFERENCE_SOLO_BODY: &str = "You have an API key account and no subscription account. May agent runs use it? Its use is charged to the key.";
+pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_LABEL: &str =
+    "Subscription first, API key when it is at its limit or busy";
+pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_DETAIL: &str =
+    "The key is charged only while the subscription cannot take the run.";
+pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_DETAIL: &str =
+    "At its limit a run waits or ends with the reason. The key is used only when you choose it.";
+pub const ACCOUNT_PREFERENCE_KEY_FIRST_DETAIL: &str = "At the spending limit of the key the run ends with the reason. It does not move to the \
+     subscription.";
+pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_LABEL: &str = "Subscription only";
+pub const ACCOUNT_PREFERENCE_KEY_FIRST_LABEL: &str = "API key first";
+pub const ACCOUNT_PREFERENCE_ALLOW_LABEL: &str = "Agents may use it";
+pub const ACCOUNT_PREFERENCE_DENY_LABEL: &str = "Only when I choose it for a run";
+
+pub fn agent_access_repository(name: &str) -> String {
+    format!("Repository: {name}")
+}
+
+pub const AGENT_ACCESS_SETTINGS_NOT_SET: &str = "No choice has been made yet for this repository";
+pub const AGENT_ACCESS_SETTINGS_LOADING: &str = "Loading the current choice\u{2026}";
+pub const AGENT_ACCESS_REMOTE_NOTICE: &str = "This choice belongs to the computer where this repository lives. Set it there with \
+     gv repo settings set agents.runs.";
+pub const AGENT_ACCESS_LOAD_FAILED: &str = "Could not load where agents may run";
+pub const AGENT_ACCESS_CHANGE_SETTING: &str = "Change setting";
+pub const AGENT_ACCESS_WAITING_FOR_CHOICE: &str =
+    "Waiting for you to choose where agents may run in this repository";
+
+pub const AGENT_ACCESS_STOP_ACTIVE_RUNS_TITLE: &str = "Stop active runs?";
+pub const AGENT_ACCESS_STOP_ACTIVE_RUNS_WARNING: &str =
+    "These runs keep the setting they started with; they do not stop on their own.";
+pub const AGENT_ACCESS_STOP_ACTIVE_RUNS_CONFIRM: &str = "Stop active runs";
+pub const JOB_STOPPING_AGENT_RUNS: &str = "Stopping active runs";
+pub const AGENT_ACCESS_STOP_FAILED: &str = "Some active runs could not be stopped";
+
+pub fn agent_access_active_run_count(count: usize) -> String {
+    super::plural(count, "active run", "active runs")
+}
+
 pub const AGENT_RUNS_RERUN_FLOW_OWNED: &str =
     "This run belongs to a flow and cannot be run again here. Use Open flow, then Run flow.";
 pub const AGENT_RUNS_FLOW_DECISION_FAILED: &str = "Flow decision failed";
@@ -219,6 +274,8 @@ pub const AGENT_RUN_FAILURE_MODEL_UNAVAILABLE: &str = "Model unavailable";
 pub const AGENT_RUN_FAILURE_SIGN_IN_EXPIRED: &str = "The model account sign-in expired and could \
     not be renewed. Sign in again in Settings, Model providers.";
 pub const AGENT_RUN_FAILURE_MODEL_REJECTED: &str = "Model rejected the request";
+pub const AGENT_RUN_FAILURE_KEY_ACCOUNT_ANSWER_REQUIRED: &str = "The only account for this model is \
+    paid by API key and agents may not use it on their own. Check it in Settings, Model providers.";
 pub const AGENT_RUN_FAILURE_TOOL_DENIED: &str = "Tool use denied";
 pub const AGENT_RUN_FAILURE_TOOL_STOPPED: &str = "Tool call stopped";
 pub const AGENT_RUN_FAILURE_TOOL_REJECTED: &str = "Tool result rejected";
@@ -233,6 +290,7 @@ pub const AGENT_RUN_FAILURE_ENVIRONMENT_CONFIGURATION: &str = "Environment confi
 pub const AGENT_RUN_FAILURE_ENVIRONMENT_SETUP: &str = "Environment setup failed";
 pub const AGENT_RUN_FAILURE_ENVIRONMENT_LAYER: &str = "Environment layer unavailable";
 pub const AGENT_RUN_FAILURE_ISOLATION_UNAVAILABLE: &str = "Isolation unavailable";
+pub const AGENT_RUN_FAILURE_FORK_CONFIRMATION: &str = "Commit from a fork not confirmed";
 pub const AGENT_RUN_FAILURE_LEASE_OCCUPIED: &str = "Worktree is leased by another run";
 pub const AGENT_RUN_FAILURE_LEASE_FENCED: &str = "Worktree lease was fenced";
 pub const AGENT_RUN_FAILURE_WORKTREE_CHANGED: &str = "Worktree changed";

@@ -98,6 +98,7 @@ impl WorkerRun {
         match &frame.update {
             RemoteWorkerOutputUpdate::Finished { outcome } => self.outcome = Some(*outcome),
             RemoteWorkerOutputUpdate::Truncated { .. }
+            | RemoteWorkerOutputUpdate::OutputCutOff {}
             | RemoteWorkerOutputUpdate::FrameLimitExceeded {} => self.truncated = true,
             RemoteWorkerOutputUpdate::Chunk { stream, text } => {
                 self.bytes += text.len();

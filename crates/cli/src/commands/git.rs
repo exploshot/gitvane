@@ -1,4 +1,5 @@
 use crate::commands::diff::{self, DiffRange};
+use crate::commands::stage::RESTORE_WITHOUT_BACKUP_HELP;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
@@ -232,6 +233,8 @@ pub enum HunkCommand {
         id: String,
         #[arg(long, help = CONFIRM_HELP)]
         yes: bool,
+        #[arg(long, help = RESTORE_WITHOUT_BACKUP_HELP)]
+        confirm_without_backup: bool,
     },
     #[command(about = HUNK_REVERT_ABOUT)]
     Revert {
@@ -657,9 +660,9 @@ async fn diff(command: DiffCommand, target: &Target) -> Result<Output, Failure> 
 
 async fn hunk(command: HunkCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        HunkCommand::Discard { id, yes } => {
+        HunkCommand::Discard { id, yes, confirm_without_backup } => {
             confirmed(yes)?;
-            discard_hunk(&id, target).await
+            discard_hunk(&id, confirm_without_backup, target).await
         }
         HunkCommand::Revert { id, range, yes } => {
             confirmed(yes)?;
@@ -688,16 +691,23 @@ async fn revert_hunk(id: &str, range: DiffRange, target: &Target) -> Result<Outp
     Output::new(HUNK_REVERT, &outcome, format!("Reverted hunk in {}\n", views::sanitize(&path)))
 }
 
-async fn discard_hunk(id: &str, target: &Target) -> Result<Output, Failure> {
+async fn discard_hunk(
+    id: &str,
+    confirm_without_backup: bool,
+    target: &Target,
+) -> Result<Output, Failure> {
     let path = parse_hunk_id(id)?.path.to_owned();
     let result = target
         .read(ReadOperation::DiffFile { target: DiffTarget::WorkdirToIndex, path: path.clone() })
         .await?;
     expect_read!(result, DiffFile(file), HUNK_DISCARD);
     let selection = resolve_selection(id, &file)?;
-    let result = target.mutate(MutationOperation::DiscardHunk { selection }).await?;
-    expect_mutation!(result, DiscardHunk(()), HUNK_DISCARD);
-    Output::new(HUNK_DISCARD, &(), format!("Discarded hunk in {}\n", views::sanitize(&path)))
+    let result =
+        target.mutate(MutationOperation::DiscardHunk { selection, confirm_without_backup }).await?;
+    expect_mutation!(result, DiscardHunk(discard), HUNK_DISCARD);
+    let mut text = format!("Discarded hunk in {}\n", views::sanitize(&path));
+    text.push_str(&views::discard_note(&discard));
+    Output::new(HUNK_DISCARD, &discard, text)
 }
 
 async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Output, Failure> {

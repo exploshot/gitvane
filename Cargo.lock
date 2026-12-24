@@ -3209,6 +3209,7 @@ checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
 name = "git-engine"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "diesel",
  "encoding_rs",
  "flate2",
@@ -3236,6 +3237,7 @@ dependencies = [
  "test-support",
  "tracing",
  "tree-sitter",
+ "tree-sitter-c-sharp",
  "tree-sitter-go",
  "tree-sitter-json",
  "tree-sitter-python",
@@ -3298,12 +3300,16 @@ version = "0.1.0"
 dependencies = [
  "agent-mcp",
  "agents",
+ "base64 0.22.1",
  "blake3",
  "dependency-insights",
  "futures-util",
  "getrandom 0.3.4",
  "git-engine",
  "git2",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "keyring",
  "libc",
  "loro",
@@ -3321,6 +3327,7 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "store",
+ "subtle",
  "team-docs",
  "tempfile",
  "test-support",
@@ -8522,6 +8529,8 @@ version = "0.1.0"
 dependencies = [
  "git-engine",
  "git2",
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
  "shared-errors",
  "shared-types",

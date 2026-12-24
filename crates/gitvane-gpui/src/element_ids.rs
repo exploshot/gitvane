@@ -1,3 +1,4 @@
+use shared_types::companion::CompanionCapability;
 use std::fmt::Debug;
 
 use crate::messages::MessageSeverity;
@@ -96,6 +97,10 @@ pub const TOOLBAR_COMPACT_COMMANDS_ID: &str = "toolbar-compact-commands";
 pub const HOVERCARD_BRIDGE_ID: &str = "hovercard-bridge";
 pub const KEY_ENTER: &str = "enter";
 pub const KEY_SPACE: &str = "space";
+
+pub fn is_destructive_dialog_cancel_key(key: &str) -> bool {
+    matches!(key, KEY_ESCAPE | KEY_ENTER | KEY_SPACE)
+}
 pub const KEY_TAB: &str = "tab";
 pub const KEY_SLASH: &str = "/";
 pub const KEY_G: &str = "g";
@@ -116,6 +121,7 @@ pub const FOOTER_REVIEW_SELECTOR: &str = "footer-review";
 pub const FOOTER_CHANGES_SELECTOR: &str = "footer-changes";
 pub const FOOTER_UNAVAILABLE_SELECTOR: &str = "footer-unavailable";
 pub const FOOTER_BRANCH_SELECTOR: &str = "footer-branch";
+pub const FOOTER_FETCH_AGE_ID: &str = "footer-fetch-age";
 pub const FOOTER_SYNC_SELECTOR: &str = "footer-sync";
 pub const FOOTER_WARNING_ICON_SELECTOR: &str = "footer-warning-icon";
 pub const STATUS_BAR_SELECTOR: &str = "status-bar";
@@ -280,6 +286,13 @@ formatted_id!(consent_detail_selector(label: &str) -> String, "{CONSENT_DETAIL_P
 
 pub const CONSENT_DIALOG_SELECTOR: &str = "consent-dialog";
 pub const CONSENT_APPROVE_ID: &str = "consent-approve";
+pub const COMPANION_MODAL_SELECTOR: &str = "companion-modal";
+pub const COMPANION_MODAL_BODY_ID: &str = "companion-modal-body";
+pub const COMPANION_MODAL_CLOSE_ID: &str = "companion-modal-close";
+pub const COMPANION_REMOVE_ID: &str = "companion-remove";
+pub const COMPANION_NEW_CODE_ID: &str = "companion-new-code";
+pub const COMPANION_CONFIRM_PHONE_ID: &str = "companion-confirm-phone";
+pub const COMPANION_DECLINE_PHONE_ID: &str = "companion-decline-phone";
 pub const CONSENT_ARTIFACT_DIGEST_ID: &str = "consent-artifact-digest";
 pub const CONSENT_RESOURCE_DIGEST_ID: &str = "consent-resource-digest";
 pub const CONSENT_DECLINE_ID: &str = "consent-decline";
@@ -635,6 +648,7 @@ formatted_id!(graph_ref_row_selector => graph_ref_row_id(full_name: &str), "{GRA
 formatted_id!(graph_ref_action_selector => graph_ref_action_id(full_name: &str), "{GRAPH_REF_ACTION_PREFIX}{full_name}");
 formatted_id!(commit_ref_chip_id(sha: &str, ref_id: &str) -> SharedString, "{COMMIT_REF_CHIP_PREFIX}{sha}-{ref_id}");
 formatted_id!(commit_ref_chip_selector(sha: &str) -> String, "{COMMIT_REF_CHIP_PREFIX}{sha}");
+pub const DIFF_BLOCK_ID: &str = "diff-block";
 pub const DIFF_LIST_ID: &str = "diff-list";
 pub const DIFF_LIST_SELECTOR: &str = "diff-list";
 pub const DIFF_EMPTY_SELECTOR: &str = "diff-empty";
@@ -745,6 +759,8 @@ pub const DIFF_TICKET_TEXT_ID: &str = "diff-ticket-text";
 
 formatted_id!(diff_ticket_id(scope: impl Debug, old: Option<u32>, new: Option<u32>) -> SharedString, "diff-ticket-{scope:?}-{old:?}-{new:?}");
 
+prefixed_id!(lfs_download_id, LFS_DOWNLOAD_PREFIX = "lfs-download-", &str);
+
 pub const COMPOSER_SELECTOR: &str = "commit-composer";
 pub const COMPOSER_SUMMARY_ID: &str = "composer-summary";
 pub const COMPOSER_DESCRIPTION_ID: &str = "composer-description";
@@ -777,6 +793,22 @@ pub const DISCARD_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: DISCARD_CONFIRM_ID,
     cancel_id: DISCARD_CANCEL_ID,
     selector: DISCARD_CONFIRM_SELECTOR,
+};
+pub const DISCARD_SAVE_REQUIRED_CONFIRM_SELECTOR: &str = "discard-save-required-confirmation";
+pub const DISCARD_SAVE_REQUIRED_CONFIRM_ID: &str = "discard-save-required-confirm";
+pub const DISCARD_SAVE_REQUIRED_CANCEL_ID: &str = "discard-save-required-cancel";
+pub const DISCARD_SAVE_REQUIRED_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: DISCARD_SAVE_REQUIRED_CONFIRM_ID,
+    cancel_id: DISCARD_SAVE_REQUIRED_CANCEL_ID,
+    selector: DISCARD_SAVE_REQUIRED_CONFIRM_SELECTOR,
+};
+pub const DISCARDS_DELETE_CONFIRM_SELECTOR: &str = "discards-delete-confirmation";
+pub const DISCARDS_DELETE_CONFIRM_ID: &str = "discards-delete-confirm";
+pub const DISCARDS_DELETE_CANCEL_ID: &str = "discards-delete-cancel";
+pub const DISCARDS_DELETE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: DISCARDS_DELETE_CONFIRM_ID,
+    cancel_id: DISCARDS_DELETE_CANCEL_ID,
+    selector: DISCARDS_DELETE_CONFIRM_SELECTOR,
 };
 pub const LOCAL_REVIEW_MERGE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: LOCAL_REVIEW_MERGE_CONFIRM_ID,
@@ -876,6 +908,18 @@ pub const CONFLICT_HUNK_LIST_ID: &str = "conflict-hunk-list";
 pub const CONFLICT_CASE_SELECTOR: &str = "conflict-case";
 pub const CONFLICT_PANE_ANCESTOR_SLUG: &str = "ancestor";
 pub const CONFLICT_RESULT_EDITOR_ID: &str = "conflict-result-editor";
+pub const CONFLICT_PANE_BOTH_OURS_SLUG: &str = "both-ours";
+pub const CONFLICT_PANE_BOTH_THEIRS_SLUG: &str = "both-theirs";
+pub const CONFLICT_PANE_NEITHER_SLUG: &str = "neither";
+pub const CONFLICT_OVERVIEW_SELECTOR: &str = "conflict-overview";
+pub const CONFLICT_OVERVIEW_LIST_ID: &str = "conflict-overview-list";
+pub const CONFLICT_LINE_PICKER_ID: &str = "conflict-line-picker";
+pub const CONFLICT_UNDO_ID: &str = "conflict-undo";
+pub const CONFLICT_REDO_ID: &str = "conflict-redo";
+pub const CONFLICT_NEXT_OPEN_ID: &str = "conflict-next-open";
+pub const CONFLICTS_LEAVE_MODAL_SELECTOR: &str = "conflicts-leave-modal";
+const CONFLICT_OVERVIEW_PREFIX: &str = "conflict-overview-";
+const CONFLICT_HUNK_LINE_INFIX: &str = "-line-";
 pub const REBASE_PANEL_SELECTOR: &str = "rebase-panel";
 pub const REBASE_MODAL_SELECTOR: &str = "rebase-modal";
 pub const REBASE_APPLY_ID: &str = "rebase-apply";
@@ -906,6 +950,8 @@ prefixed_id!(recovery_close_id, RECOVERY_CLOSE_PREFIX = "recovery-close-", usize
 prefixed_id!(session_resume_id, SESSION_RESUME_PREFIX = "session-resume-", usize);
 prefixed_id!(conflict_file_id, CONFLICT_FILE_PREFIX = "conflict-file-", usize);
 formatted_id!(conflict_hunk_id(index: usize, slug: &str) -> SharedString, "{CONFLICT_HUNK_PREFIX}{index}-{slug}");
+formatted_id!(conflict_hunk_line_id(hunk: usize, slug: &str, line: usize) -> SharedString, "{CONFLICT_HUNK_PREFIX}{hunk}-{slug}{CONFLICT_HUNK_LINE_INFIX}{line}");
+prefixed_id!(conflict_overview_tick_id, CONFLICT_OVERVIEW_PREFIX, usize);
 prefixed_id!(conflict_pane_id, CONFLICT_PANE_PREFIX = "conflict-pane-", &str);
 prefixed_id!(rebase_step_id, REBASE_STEP_PREFIX = "rebase-step-", usize);
 prefixed_id!(rebase_row_id, REBASE_ROW_PREFIX = "rebase-row-", usize);
@@ -955,6 +1001,7 @@ pub const ACCOUNT_SIGN_IN_CANCEL_ID: &str = "account-sign-in-cancel";
 pub const ACCOUNT_SIGN_IN_OPEN_ID: &str = "account-sign-in-open";
 pub const ACCOUNT_SIGN_IN_COPY_ID: &str = "account-sign-in-copy";
 pub const ACCOUNT_GITVANE_ROW_SELECTOR: &str = "account-gitvane";
+pub const ACCOUNT_GITVANE_MODAL_BODY_ID: &str = "account-gitvane-modal-body";
 pub const ACCOUNT_GITVANE_MODAL_SELECTOR: &str = "account-gitvane-modal";
 pub const ACCOUNT_GITVANE_CODE_SELECTOR: &str = "account-gitvane-code";
 pub const ACCOUNT_GITVANE_CONNECT_ID: &str = "account-gitvane-connect";
@@ -1072,6 +1119,14 @@ prefixed_id!(
     &str
 );
 prefixed_id!(submodule_modal_row_id, SUBMODULE_MODAL_ROW_PREFIX = "submodule-modal-row-", usize);
+pub const SWITCH_DIALOG_SELECTOR: &str = "switch-dialog";
+pub const SWITCH_DIALOG_CANCEL_ID: &str = "switch-dialog-cancel";
+pub const SWITCH_DIALOG_CARRY_ID: &str = "switch-dialog-carry";
+pub const SWITCH_DIALOG_STASH_SWITCH_ID: &str = "switch-dialog-stash-switch";
+pub const SWITCH_DIALOG_STASH_RETURN_ID: &str = "switch-dialog-stash-return";
+pub const SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID: &str = "switch-dialog-untracked-checkbox";
+pub const SWITCH_DIALOG_NOTICE_ID: &str = "switch-dialog-notice";
+pub const SWITCH_DIALOG_BODY_ID: &str = "switch-dialog-body";
 const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
 pub const MANAGEMENT_OPTION_ID: &str = "management-option";
 pub const MANAGEMENT_HEALTH_BASE_ID: &str = "management-health-base";
@@ -1085,6 +1140,11 @@ pub const REPO_SETTINGS_SLUG_GENERAL: &str = "general";
 pub const REPO_SETTINGS_SLUG_INTEGRATIONS: &str = "integrations";
 pub const REPO_SETTINGS_SLUG_RULES: &str = "rules";
 pub const REPO_SETTINGS_SLUG_ACCESS: &str = "access";
+pub const REPO_SETTINGS_SLUG_AGENTS: &str = "agents";
+pub const AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED: &str = "agent-access-settings-not-allowed";
+pub const AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER: &str =
+    "agent-access-settings-on-this-computer";
+pub const AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM: &str = "agent-access-settings-in-microvm";
 const REPO_SETTINGS_ROW_PREFIX: &str = "repo-settings-row-";
 prefixed_id!(repo_settings_tab_id, REPO_SETTINGS_TAB_PREFIX = "repo-settings-tab-", &str);
 formatted_id!(repo_settings_row_id(index: usize) -> String, "{REPO_SETTINGS_ROW_PREFIX}{index}");
@@ -1120,6 +1180,18 @@ formatted_id!(worktrees_filter_id(slug: &str) -> SharedString, "worktrees-filter
 prefixed_id!(worktrees_row_id, WORKTREES_ROW_PREFIX, usize);
 formatted_id!(worktrees_header_id(slug: &str) -> SharedString, "worktrees-header-{slug}");
 formatted_id!(worktrees_action_id(index: usize, action: &str) -> SharedString, "{WORKTREES_ROW_PREFIX}{index}-{action}");
+pub const DISCARDS_MODAL_SELECTOR: &str = "discards-modal";
+pub const DISCARDS_EMPTY_SELECTOR: &str = "discards-empty";
+pub const DISCARDS_LOADING_SELECTOR: &str = "discards-loading";
+pub const DISCARDS_FAILED_SELECTOR: &str = "discards-failed";
+pub const DISCARDS_CLOSE_ID: &str = "discards-close";
+pub const DISCARDS_LIST_ID: &str = "discards-list";
+pub const DISCARDS_ROW_PREFIX: &str = "discards-row-";
+pub const DISCARD_ACTION_RESTORE: &str = "restore";
+pub const DISCARD_ACTION_DELETE: &str = "delete";
+pub const WORKING_DISCARDS_OPEN_ID: &str = "working-discards-open";
+formatted_id!(discards_row_selector => discards_row_id(id: &str), "{DISCARDS_ROW_PREFIX}{id}");
+formatted_id!(discards_action_id(id: &str, action: &str) -> SharedString, "{DISCARDS_ROW_PREFIX}{id}-{action}");
 pub const SLUG_STASHES: &str = "stashes";
 pub const SLUG_SUBMODULES: &str = "submodules";
 pub const SLUG_SUBTREES: &str = "subtrees";
@@ -2260,6 +2332,7 @@ pub const AGENT_RUN_MISSING_SELECTOR: &str = "agent-run-missing";
 pub const AGENT_RUN_ARTIFACT_LOAD_MORE_ID: &str = "agent-run-artifact-load-more";
 pub const AGENT_RUN_HISTORY_LOAD_MORE_ID: &str = "agent-run-history-load-more";
 pub const AGENT_RUN_OPEN_WORKTREE_ID: &str = "agent-run-open-worktree";
+pub const AGENT_RUN_CHANGE_AGENT_ACCESS_ID: &str = "agent-run-change-agent-access";
 
 prefixed_id!(agent_run_artifact_id, AGENT_RUN_ARTIFACT_PREFIX = "agent-run-artifact-", &str);
 
@@ -2284,6 +2357,7 @@ pub const AGENT_SETUP_LAYERS_ID: &str = "agent-setup-layers";
 pub const AGENT_SETUP_SELECTOR: &str = "agent-setup";
 pub const SETTINGS_AGENT_SETUP_ID: &str = "settings-agent-setup";
 pub const AGENT_TASK_DIALOG_SELECTOR: &str = "agent-task-dialog";
+pub const AGENT_TASK_DIALOG_BODY_ID: &str = "agent-task-dialog-body";
 pub const AGENT_TASK_TITLE_ID: &str = "agent-task-title";
 pub const AGENT_TASK_INSTRUCTIONS_ID: &str = "agent-task-instructions";
 pub const AGENT_TASK_BRANCH_ID: &str = "agent-task-branch";
@@ -2294,6 +2368,20 @@ pub const AGENT_TASK_HEAD_ID: &str = "agent-task-head";
 pub const AGENT_TASK_START_ID: &str = "agent-task-start";
 pub const AGENT_TASK_BASE_CLEAR_ID: &str = "agent-task-base-clear";
 pub const AGENT_TASK_CANCEL_ID: &str = "agent-task-cancel";
+pub const AGENT_ACCESS_MODAL_BODY_ID: &str = "agent-access-modal-body";
+pub const AGENT_ACCESS_MODAL_CANCEL_ID: &str = "agent-access-modal-cancel";
+pub const AGENT_ACCESS_MODAL_CONFIRM_ID: &str = "agent-access-modal-confirm";
+pub const AGENT_ACCESS_CHOICE_MODAL_SELECTOR: &str = "agent-access-choice-modal";
+pub const AGENT_ACCESS_FORK_MODAL_SELECTOR: &str = "agent-access-fork-modal";
+pub const AGENT_ACCESS_NOT_ALLOWED_ID: &str = "agent-access-choice-not-allowed";
+pub const AGENT_ACCESS_ON_THIS_COMPUTER_ID: &str = "agent-access-choice-host";
+pub const AGENT_ACCESS_IN_MICRO_VM_ID: &str = "agent-access-choice-microvm";
+pub const ACCOUNT_PREFERENCE_MODAL_SELECTOR: &str = "account-preference-modal";
+pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_ID: &str = "account-preference-subscription-first";
+pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_ID: &str = "account-preference-subscription-only";
+pub const ACCOUNT_PREFERENCE_KEY_FIRST_ID: &str = "account-preference-key-first";
+pub const ACCOUNT_PREFERENCE_ALLOW_ID: &str = "account-preference-allow";
+pub const ACCOUNT_PREFERENCE_DENY_ID: &str = "account-preference-deny";
 pub const AGENT_RUN_CONFIRM_ID: &str = "agent-run-confirm";
 pub const AGENT_RUN_CONFIRM_CANCEL_ID: &str = "agent-run-confirm-cancel";
 pub const AGENT_RUN_CONFIRM_SELECTOR: &str = "agent-run-confirmation";
@@ -2333,6 +2421,9 @@ pub const AGENT_TOOLING_PANEL_SELECTOR: &str = "agent-tooling-panel";
 pub const AGENT_TOOLING_PREVIEW_ID: &str = "agent-tooling-preview";
 pub const AGENT_TOOLING_REFRESH_ID: &str = "agent-tooling-refresh";
 pub const AGENT_TOOLING_APPROVE_ID: &str = "agent-tooling-approve";
+pub const AGENT_TOOLING_TAKE_BACK_REPOSITORY_ID: &str = "agent-tooling-take-back-repository";
+pub const AGENT_TOOLING_SAVED_LIST_ID: &str = "agent-tooling-saved-list";
+pub const AGENT_TOOLING_TAKE_BACK_ALL_ID: &str = "agent-tooling-take-back-all";
 pub const AGENT_TOOLING_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: "agent-tooling-confirm",
     cancel_id: "agent-tooling-confirm-cancel",
@@ -2344,6 +2435,11 @@ formatted_id!(agent_bus_mode_id(principal: &str, mode: &str) -> SharedString, "{
 prefixed_id!(agent_bus_release_id, AGENT_CHANNEL_RELEASE_PREFIX = "agent-bus-release-", &str);
 prefixed_id!(agent_tooling_scope_id, AGENT_TOOLING_SCOPE_PREFIX = "agent-tooling-scope-", &str);
 prefixed_id!(agent_tooling_tool_id, AGENT_TOOLING_TOOL_PREFIX = "agent-tooling-tool-", &str);
+prefixed_id!(
+    agent_tooling_take_back_id,
+    AGENT_TOOLING_TAKE_BACK_PREFIX = "agent-tooling-take-back-",
+    &str
+);
 prefixed_id!(agent_tooling_server_id, AGENT_TOOLING_SERVER_PREFIX = "agent-tooling-server-", &str);
 pub const AGENT_RUNS_RAIL_EMPTY_SELECTOR: &str = "agent-runs-rail-empty";
 pub const AGENT_RUN_OPEN_FLOW_ID: &str = "agent-run-open-flow";
@@ -2454,3 +2550,7 @@ formatted_id!(space_control_id(control: &str, target: &str) -> SharedString, "sp
 
 pub const CONTEXT_REVERT_INSTEAD_ID: &str = "context-menu-revert-instead";
 pub const REWRITE_WARNING_SUFFIX: &str = "rewrite-warning";
+
+pub fn companion_permission_id(capability: CompanionCapability) -> String {
+    format!("companion-permission-{capability:?}")
+}

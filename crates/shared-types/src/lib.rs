@@ -1,4 +1,5 @@
 pub mod account_registry;
+pub mod automatic_fetch;
 mod merge_recovery;
 pub use merge_recovery::{MergeRecoveryState, MergeRecoveryToken};
 
@@ -44,8 +45,9 @@ pub use agent_tooling::{
     AgentProposalDraftRef, AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitKind,
     LimitSignal, McpServerActivation, McpServerStatus, ModelLane, ModelProvenance,
     PositiveTimestamp, ResetTime, RoleToolTemplate, RunToolGrant, RunToolGrantPreview,
-    ToolApproval, ToolApprovalScope, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision,
-    ToolDecisionSource, ToolGrantPreviewDecision, ToolingConfigurationStatus,
+    SavedToolApproval, ToolApproval, ToolApprovalScope, ToolCallInput, ToolCallOutput,
+    ToolCallRecord, ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
+    ToolingConfigurationStatus,
 };
 pub use microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,
@@ -166,7 +168,7 @@ pub use pr_query::{
     PR_QUERY_EMPTY_GROUP, PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH, PR_QUERY_MAX_LABEL_BYTES,
     PR_QUERY_MAX_TEXT_BYTES, PrQuery, PrQueryRange, PrQueryReview, PrQueryState,
 };
-pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus};
+pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus, PullTarget};
 pub use pull_request_inbox::{
     ConditionalValidatorRecord, DASHBOARD_RECENT_PR_MAX_PAGES, DASHBOARD_RECENT_PR_WINDOW_DAYS,
     MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES, MAX_CONDITIONAL_REQUEST_KEY_BYTES,
@@ -202,6 +204,7 @@ pub use team_membership::{
 };
 pub mod recovery;
 
+pub mod repository_agent_choice;
 pub mod repository_command_options;
 pub mod repository_configuration;
 pub mod repository_settings;
@@ -209,6 +212,9 @@ pub mod settings_id;
 pub mod settings_schema;
 pub mod text_safety;
 
+pub use repository_agent_choice::{
+    RepositoryAgentChoice, StoredForkRunConfirmation, StoredRepositoryAgentChoice,
+};
 pub use repository_command_options::RepositoryCommandOptions;
 pub use repository_settings::RepositorySettings;
 
@@ -364,6 +370,20 @@ pub mod stash;
 pub use stash::{
     StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
     StashSaveRequest,
+};
+
+pub mod switch;
+
+pub use switch::{
+    SwitchChangesChoice, SwitchReturnOutcome, SwitchReturnStatus, SwitchWithChangesOutcome,
+    SwitchWithChangesRequest,
+};
+
+pub mod discard;
+
+pub use discard::{
+    DiscardCaptureOutcome, DiscardConflict, DiscardListing, DiscardNotSavedReason,
+    DiscardOperation, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary,
 };
 
 pub mod branch_integration;
@@ -757,6 +777,32 @@ pub enum LfsBlobStatus {
     Damaged { size: u64 },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LfsPreviewUse {
+    Image,
+    Text,
+    Uasset,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LfsDownloadRequest {
+    pub blob_oid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_name: Option<String>,
+    pub preview: LfsPreviewUse,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LfsDownloadResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    pub size: u64,
+    pub already_present: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UassetPackageSummary {
@@ -996,6 +1042,8 @@ pub struct ConflictEditor {
 #[serde(rename_all = "camelCase")]
 pub struct MergeConflict {
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdir_oid: Option<String>,
     pub ancestor: Option<ConflictBlob>,
     pub ours: Option<ConflictBlob>,
     pub theirs: Option<ConflictBlob>,
@@ -1015,6 +1063,8 @@ pub enum ConflictResolutionChoice {
 #[serde(rename_all = "camelCase")]
 pub struct ConflictResolution {
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdir_oid: Option<String>,
     pub choice: ConflictResolutionChoice,
 }
 
@@ -1138,6 +1188,15 @@ pub struct CommitOutcome {
     pub stdout: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stderr: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetOutcome {
+    #[serde(flatten)]
+    pub commit: CommitOutcome,
+    #[serde(flatten)]
+    pub discard: DiscardCaptureOutcome,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1627,7 +1686,6 @@ pub struct FetchOutcome {
 pub struct PushRequest {
     pub remote_name: String,
     pub branch_name: String,
-    pub force: bool,
 }
 
 pub fn branch_push_ref(branch_name: &str) -> String {
@@ -1641,12 +1699,42 @@ pub fn branch_push_ref(branch_name: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PushRefspecRequest {
+    #[serde(default)]
+    pub expected_local_oid: Option<String>,
     pub remote_name: String,
     pub source_branch: String,
     pub destination_branch: String,
     pub expected_remote_oid: Option<String>,
     #[serde(default)]
     pub no_verify: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RejectedPush {
+    pub branch_name: String,
+    pub local_oid: String,
+    pub remote_url: String,
+    pub remote_oid: Option<String>,
+    pub is_default_branch: Option<bool>,
+    pub comparison: RemoteCommitLoss,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum RemoteCommitLoss {
+    Unknown,
+    Known { commits: Vec<RemoteOnlyCommit>, total: usize, lost_total: usize },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteOnlyCommit {
+    pub oid: String,
+    pub subject: String,
+    pub author: String,
+    pub time: i64,
+    pub would_be_lost: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1769,6 +1857,10 @@ pub struct ResetRequest {
     pub mode: ResetMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_oid: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_without_backup: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub confirmed_unsaved_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

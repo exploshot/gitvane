@@ -1,7 +1,7 @@
 use agents::{AccountPool, PoolAdmission, PoolPackage, SystemAccountPoolClock};
 use gitvane_core::model_providers::{mutate, snapshot};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
 };
 use shared_types::agent_runtime::AgentRunId;
 use std::sync::Arc;
@@ -29,7 +29,7 @@ fn disabled_account_keeps_existing_lease_until_release() {
             credential: AccountCredentialReference::SubscriptionProfile,
             enabled: true,
             concurrency_cap: INITIAL_CAP,
-            automatic_use: false,
+            key_account_use: KeyAccountUse::Unasked,
             run_limit: None,
             created_at_unix_seconds: ACCOUNT_TIMESTAMP,
             updated_at_unix_seconds: ACCOUNT_TIMESTAMP,

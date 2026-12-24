@@ -14,6 +14,7 @@ pub mod agent_runs;
 pub mod agent_stats;
 pub mod agent_tooling;
 pub mod app_data;
+pub mod automatic_fetch;
 pub mod blocking;
 mod bounded_yaml;
 pub mod branch_hygiene;

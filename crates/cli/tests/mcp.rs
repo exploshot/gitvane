@@ -8,7 +8,7 @@ use gitvane_cli::{
 };
 use serde_json::{Value, json};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
 };
 use shared_types::flow::{FlowNodeType, FlowPackage};
 use shared_types::{
@@ -1158,6 +1158,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "agent.tool.answer",
         "agent.tool.server",
         "agent.tool.scope",
+        "agent.tool.approvals",
         "agent.conflict.discard",
         "agent.run.attach",
         "agent.conflict.dispatch",
@@ -1232,6 +1233,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "multiplan.edit.move-step",
         "multiplan.edit.remove-step",
         "multiplan.edit.undo",
+        "lfs.download",
         "push",
         "subtree.push",
         "stack.submit",
@@ -1372,6 +1374,7 @@ fn conflict_mutation_tools_require_explicit_mcp_operator_authorization() {
     for name in [
         "agent.tool.grant-approve",
         "agent.tool.scope",
+        "agent.tool.approvals",
         "agent.tool.server",
         "agent.model.retention.set",
     ] {
@@ -1433,7 +1436,7 @@ fn an_mcp_client_cannot_start_a_run_with_an_account_paid_by_key() {
                 },
                 enabled: true,
                 concurrency_cap: 1,
-                automatic_use: true,
+                key_account_use: KeyAccountUse::WhenNeeded,
                 run_limit: None,
                 created_at_unix_seconds: 1,
                 updated_at_unix_seconds: 1,

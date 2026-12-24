@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use git_engine::OpenSequence;
 use shared_errors::{Error, Result};
+use shared_types::automatic_fetch::AutomaticFetchStatus;
 use shared_types::{
     BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
     SubmoduleListing, SubmoduleMetadata, SubtreeListing, Worktree,
@@ -267,9 +268,11 @@ impl<T> Listing<T> {
 #[derive(Debug, Clone)]
 pub struct RepositoryData {
     pub trunk: Listing<String>,
+    pub common_directory: Option<PathBuf>,
     pub branches: Vec<BranchRef>,
     pub tags: Listing<Vec<String>>,
     pub remotes: Vec<RemoteEntry>,
+    pub fetch_status: Listing<AutomaticFetchStatus>,
     pub stashes: Vec<StashEntry>,
     pub worktrees: Listing<Vec<Worktree>>,
     pub submodules: Listing<SubmoduleListing>,
@@ -371,6 +374,7 @@ impl RepositoryData {
     }
 
     pub fn keep_listings(&mut self, previous: &Self) {
+        self.fetch_status = previous.fetch_status.clone();
         self.tags = previous.tags.clone();
         self.worktrees = previous.worktrees.clone();
         self.submodules = previous.submodules.clone();
@@ -1223,9 +1227,9 @@ pub struct RepositorySurfaces<'a> {
 }
 
 impl RepositorySurfaces<'_> {
-    pub fn close(self) {
+    pub fn close_keeping_conflicts(self) {
         self.commands.close();
-        self.operations.close_all();
+        self.operations.close_all_keeping_choices();
         self.management.close();
         self.history_purge.close();
     }
@@ -1253,6 +1257,7 @@ pub enum RepositorySurface {
     Settings,
     Stashes,
     Worktrees,
+    Discards,
 }
 
 #[derive(Debug, Clone, Default)]

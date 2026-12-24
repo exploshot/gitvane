@@ -66,6 +66,11 @@ pub enum Capability {
     ReviewComments,
     PullRequests,
     Merge,
+    Issues,
+    LocalChanges,
+    RemoteSync,
+    DeleteRewrite,
+    StartAgents,
 }
 
 impl From<Capability> for CompanionCapability {
@@ -80,6 +85,11 @@ impl From<Capability> for CompanionCapability {
             Capability::ReviewComments => Self::WriteReviews,
             Capability::PullRequests => Self::ManagePullRequests,
             Capability::Merge => Self::MergePullRequests,
+            Capability::Issues => Self::WriteIssues,
+            Capability::LocalChanges => Self::ChangeRepository,
+            Capability::RemoteSync => Self::SyncRepository,
+            Capability::DeleteRewrite => Self::RewriteRepository,
+            Capability::StartAgents => Self::StartAgents,
         }
     }
 }
@@ -184,6 +194,11 @@ fn capability_name(capability: CompanionCapability) -> &'static str {
         CompanionCapability::WriteReviews => "review-comments",
         CompanionCapability::ManagePullRequests => "pull-requests",
         CompanionCapability::MergePullRequests => "merge",
+        CompanionCapability::WriteIssues => "issues",
+        CompanionCapability::ChangeRepository => "local-changes",
+        CompanionCapability::SyncRepository => "remote-sync",
+        CompanionCapability::RewriteRepository => "delete-rewrite",
+        CompanionCapability::StartAgents => "start-agents",
     }
 }
 
@@ -197,6 +212,10 @@ fn action_line(action: &CompanionActionRecord) -> String {
         CompanionOutcome::Started => "started",
         CompanionOutcome::Done => "done",
         CompanionOutcome::Failed { code } => code.as_str(),
+        CompanionOutcome::Noted { .. } => "done with a note",
+        CompanionOutcome::RunStarted { .. } | CompanionOutcome::FlowStarted { .. } => {
+            "started agent"
+        }
     };
     format!(
         "action {} {} {:?} {}{decision} {} {outcome}\n",
@@ -320,6 +339,7 @@ async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
             eprintln!("{}", pairing_text(&link)?);
         }
         eprint!("{}", endpoint_lines(&endpoint.status()));
+        host.watch_repositories().await;
         let service: Arc<dyn CompanionService> = Arc::<CompanionHost>::clone(&host);
         let asked = async {
             if pair {

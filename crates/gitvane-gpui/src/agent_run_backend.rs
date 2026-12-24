@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gitvane_core::agent_run_setup::submit_agent_run;
+use gitvane_core::agent_run_setup::{AgentTaskStart, agent_task_request, submit_agent_run};
 use gitvane_core::antigravity;
 use gitvane_core::model_providers::{
     AgentSetupGap, agent_settings_status, agent_setup_gaps, pool_observability,
@@ -13,14 +13,14 @@ use gitvane_core::waiting_tool_calls::{
     HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
 };
 use shared_errors::{Error, Result, RunHostUnavailableReason};
-use shared_types::account_registry::AccountRegistry;
+use shared_types::account_registry::{AccountId, AccountRegistry, KeyAccountUse};
 use shared_types::agent_bus::{BusDeliveryId, BusPageRequest, BusPrincipalId, MailboxMode};
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope, ToolCallAnswerer,
-    WaitingToolCall,
+    GitVaneTool, RunToolGrant, RunToolGrantPreview, SavedToolApproval, ToolApprovalScope,
+    ToolCallAnswerer, WaitingToolCall,
 };
 use shared_types::flow::FlowExecution;
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -30,29 +30,27 @@ use shared_types::{
 };
 use store::ProfileChangeFeed;
 use tokio::runtime::Handle;
-use workspace_runtime::agent_author::{
-    AuthorPublishOutcome, RunBrief, author_run_request, review_run_request,
-};
+use workspace_runtime::agent_author::{AuthorPublishOutcome, RunBrief};
 use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService};
 use workspace_runtime::agent_environment::{
     AgentEnvironmentStatus, AgentHostApprovalStatus, EnvironmentTarget, enabled_pool_concurrency,
     environment_host_approval, environment_status, environment_target, prune_environment,
     rebuild_environment,
 };
+use workspace_runtime::agent_run_accounts::account_usable;
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
+use workspace_runtime::agent_tooling::TakeBack;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
 use workspace_runtime::reads::ReadOperation;
 
 use crate::model::{
-    ExtraBusPages, RunAccount, RunBusSnapshot, RunToolingSnapshot, TaskSubmission, run_accounts,
-    throughput_window_start_ms,
+    AccountPreferenceQuestion, ExtraBusPages, RunAccount, RunBusSnapshot, RunToolingSnapshot,
+    TaskSubmission, run_accounts, throughput_window_start_ms,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on, run_read_on};
-
-const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
 #[derive(Clone)]
 pub struct AgentRunBackend {
@@ -150,43 +148,60 @@ impl AgentRunBackend {
         })
     }
 
+    pub fn account_preference_question(&self) -> RuntimeFuture<Option<AccountPreferenceQuestion>> {
+        self.with_blocking(|store, _data_dir| {
+            let registry = store.load_configured_account_registry()?;
+            let key_accounts: Vec<AccountId> = registry
+                .accounts()
+                .iter()
+                .filter(|account| {
+                    account.enabled
+                        && account.paid_by_key()
+                        && account.key_account_use == KeyAccountUse::Unasked
+                        && account_usable(account)
+                })
+                .map(|account| account.id.clone())
+                .collect();
+            if key_accounts.is_empty() {
+                return Ok(None);
+            }
+            let has_subscription =
+                registry.accounts().iter().any(|account| account.enabled && !account.paid_by_key());
+            Ok(Some(AccountPreferenceQuestion { key_accounts, has_subscription }))
+        })
+    }
+
+    pub fn set_account_preference(
+        &self,
+        accounts: Vec<AccountId>,
+        key_account_use: KeyAccountUse,
+    ) -> RuntimeFuture<()> {
+        self.with_blocking(move |store, _data_dir| {
+            let (_, mut revision) = store.load_configured_account_registry_revision()?;
+            for account in accounts {
+                let mutation =
+                    store::AccountRegistryMutation::SetKeyAccountUse { account, key_account_use };
+                let (_, next_revision) =
+                    store.mutate_configured_account_registry(revision, mutation)?;
+                revision = next_revision;
+            }
+            Ok(())
+        })
+    }
+
     pub fn submit(&self, path: PathBuf, submission: TaskSubmission) -> RuntimeFuture<AgentRun> {
         self.with_engine(move |engine| async move {
-            let repository = path
-                .to_str()
-                .map(str::to_owned)
-                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
             let TaskSubmission { title, instructions, review, base_branch, account } = submission;
-            let head = match base_branch {
-                Some(name) => engine
-                    .session
-                    .read(
-                        path,
-                        ReadOperation::ResolveRevision {
-                            revision: format!("{LOCAL_BRANCH_PREFIX}{name}"),
-                        },
-                    )
-                    .await?
-                    .into_resolve_revision()?,
-                None => engine.head_oid(path).await?,
-            };
             let services = engine.agent_run_services()?;
             let brief =
                 RunBrief { title: &title, instructions: &instructions, account: account.as_ref() };
-            let request = match review {
-                Some(target) => {
-                    review_run_request(
-                        &engine.session,
-                        &services,
-                        &repository,
-                        &head,
-                        &target,
-                        brief,
-                    )
-                    .await?
-                }
-                None => author_run_request(&services, &repository, &head, brief)?,
+            let task = AgentTaskStart {
+                path,
+                base_branch: base_branch.as_deref(),
+                review: review.as_ref(),
+                brief,
             };
+            let request = agent_task_request(&engine.session, &services, task).await?;
             submit_agent_run(&services, request).await
         })
     }
@@ -339,6 +354,10 @@ impl AgentRunBackend {
         })
     }
 
+    pub fn saved_tool_approvals(&self) -> RuntimeFuture<Vec<SavedToolApproval>> {
+        self.with_tooling(|tooling| async move { tooling.list_saved_tool_approvals().await })
+    }
+
     pub fn tool_preview(
         &self,
         path: String,
@@ -399,6 +418,13 @@ impl AgentRunBackend {
         })
     }
 
+    pub fn tool_take_back(&self, selection: TakeBack) -> RuntimeFuture<()> {
+        self.with_tooling(move |tooling| async move {
+            tooling.take_back_tool_approvals(selection).await?;
+            Ok(())
+        })
+    }
+
     pub fn tool_activation(
         &self,
         path: String,
@@ -414,13 +440,13 @@ impl AgentRunBackend {
 
     pub fn pause(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
-            run_host::pause(&services, run_id, revision).await
+            run_host::pause(&services, run_id, revision, |_| Ok(())).await
         })
     }
 
     pub fn resume(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
-            run_host::resume(&services, run_id, revision).await
+            run_host::resume(&services, run_id, revision, |_| Ok(())).await
         })
     }
 
@@ -428,6 +454,43 @@ impl AgentRunBackend {
         self.with_services(move |services| async move {
             let request = services.rerun_request(run_id).await?;
             submit_agent_run(&services, request).await
+        })
+    }
+
+    pub fn set_repository_choice(
+        &self,
+        path: PathBuf,
+        choice: shared_types::RepositoryAgentChoice,
+    ) -> RuntimeFuture<()> {
+        self.with_services(move |services| async move {
+            let path = path
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            services.set_repository_choice(&path, choice)
+        })
+    }
+
+    pub fn repository_choice(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<shared_types::RepositoryAgentChoice>> {
+        self.with_services(move |services| async move {
+            let path = path
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            services.repository_choice(&path)
+        })
+    }
+
+    pub fn confirm_fork_run(&self, path: PathBuf, head_commit: String) -> RuntimeFuture<()> {
+        self.with_services(move |services| async move {
+            let path = path
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            services.confirm_fork_run(&path, &head_commit)
         })
     }
 
@@ -542,12 +605,15 @@ impl AgentRunBackend {
         })
     }
 
-    pub fn setup_gaps(&self) -> RuntimeFuture<Vec<AgentSetupGap>> {
+    pub fn setup_gaps(
+        &self,
+        repository_choice: Option<shared_types::RepositoryAgentChoice>,
+    ) -> RuntimeFuture<Vec<AgentSetupGap>> {
         let (backend, store) = (self.clone(), Arc::clone(&self.store));
         run_on(&self.handle, async move {
             let (registry, _) = backend.pool().await?;
             let status = agent_settings_status(&store, &app_data_dir()?).await?;
-            Ok(agent_setup_gaps(&registry, &status))
+            agent_setup_gaps(&registry, &status, repository_choice).await
         })
     }
 }

@@ -3,7 +3,7 @@ pub mod dashboard_startup;
 pub mod index_ready;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::future::Future;
+use std::future::{Future, ready};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -15,7 +15,7 @@ use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
-use git_engine::GitEnvironmentPolicy;
+use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
 use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
 };
@@ -40,6 +40,7 @@ use gitvane_core::issue_intake::{
     read_tracker_bindings, refresh_provider_issue_page,
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
+use gitvane_core::lfs_download::{LfsDownloads, download_lfs_object as run_lfs_download};
 use gitvane_core::model_providers;
 use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
@@ -81,6 +82,7 @@ use gitvane_core::review_analysis_start::{
 use gitvane_core::review_marks::{
     clear_review_mark_impl, list_review_marks_impl, set_review_mark_impl,
 };
+use gitvane_core::run_host;
 use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
@@ -91,12 +93,14 @@ use gitvane_core::stack_submission_session::CredentialWarningSink;
 use gpui::SvgRenderer;
 use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::time::SystemClock;
-use providers::git_config_credentials::GitConfigCredentials;
+use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};
 use providers::github_account_emails::EmailLoginsOutcome;
+use providers::lfs::LfsProgress;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use shared_errors::{Error, JobCancellationCause, Result, RunHostUnavailableReason};
 use shared_types::ContextTargetState;
 use shared_types::DependencyInsightSettings;
+use shared_types::RepositoryAgentChoice;
 use shared_types::WorktreeStateRead;
 use shared_types::agent_bus::BusReviewBridge;
 use shared_types::dependency_policy::DependencyPolicyState;
@@ -134,17 +138,19 @@ use shared_types::review_marks::{ReviewMarkRequest, ReviewMarkSet};
 use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewOrigin};
 use shared_types::{
     AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
-    BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
-    CommitIdentity, CreateLocalPullRequestRequest, DestructiveOperation, DiffContextRequest,
-    DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage, GraphPageRequest,
-    GraphSeedFilter, HistorySearchHit, HistorySearchOutcome, HistorySearchRequest, IssueTransition,
-    JobId, JobProgress, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
+    BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CommitIdentity,
+    CreateLocalPullRequestRequest, DestructiveOperation, DiffContextRequest, DiffFile,
+    DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, DiscardListing, GraphPage,
+    GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
+    HistorySearchRequest, IssueTransition, JobId, JobProgress, LfsDownloadRequest,
+    LfsDownloadResult, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
     LocalPullRequestId, LocalPullRequestSource, MergeConflict, MergeRecoveryToken,
     OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
     RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
     ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
-    SubmoduleInspection, SuggestionApplyRequest, SyncAdvisoryCorpusRequest, UassetSummaryRead,
-    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
+    SubmoduleInspection, SuggestionApplyRequest, SwitchWithChangesOutcome,
+    SwitchWithChangesRequest, SyncAdvisoryCorpusRequest, UassetSummaryRead, WorkingFileRead,
+    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -211,8 +217,8 @@ use crate::model::{
     ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft,
     MarkChange, PageRequest, ParsedSources, PictureId, PreviewTarget, ProviderReference,
     PullRequestCheckoutTarget, RangeSummary, RepositoryData, RepositoryOfflineMarks,
-    ReviewMarksSnapshot, ReviewTarget, SourceOrigin, SourceRequest, SourceSyntax, StackOutcome,
-    StackPlan, SubmodulePage, commit_range, conversation_comments, image_preview,
+    ReviewMarksSnapshot, ReviewTarget, RunGroup, SourceOrigin, SourceRequest, SourceSyntax,
+    StackOutcome, StackPlan, SubmodulePage, commit_range, conversation_comments, image_preview,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -487,6 +493,12 @@ pub(crate) fn local_path(path: &Path) -> Result<()> {
     } else {
         Ok(())
     }
+}
+
+fn repository_path_str(path: &Path) -> Result<String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_path_buf() })
 }
 
 async fn run_mutations(
@@ -1019,6 +1031,18 @@ struct RunServicesSlot {
     bus: Option<BusService>,
 }
 
+struct RuntimeLfsProgress {
+    cancelled: Arc<AtomicBool>,
+}
+
+impl LfsProgress for RuntimeLfsProgress {
+    fn received(&self, _bytes: u64) {}
+
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
 async fn repository_source(
     session: &Arc<DashboardSession>,
     path: PathBuf,
@@ -1034,15 +1058,14 @@ async fn repository_source(
 }
 
 async fn linked_connection(
-    session: &Arc<DashboardSession>,
     providers: Option<RepositoryProviders>,
-    path: PathBuf,
+    source: impl Future<Output = Result<RepositorySource>>,
 ) -> Result<Option<(ProviderRepository, Arc<Connection>)>> {
     let Some(providers) = providers else {
         return Ok(None);
     };
-    let source = repository_source(session, path).await?;
-    let Some(repository) = resolve_linked_repository(&providers.environment, source).await? else {
+    let Some(repository) = resolve_linked_repository(&providers.environment, source.await?).await?
+    else {
         return Ok(None);
     };
     let connection = providers.environment.provider().connection(&repository.connection_id).await?;
@@ -1052,9 +1075,10 @@ async fn linked_connection(
 fn live_runner(
     slot: &RunServicesSlot,
     session: &DashboardSession,
+    repository_path: &str,
 ) -> Result<Arc<dyn FlowNodeRunner>> {
     let services = resolve_run_services(slot, session)?;
-    let guest = flow_start::installed_check_guest()?;
+    let guest = flow_start::installed_check_guest(services.as_ref(), repository_path)?;
     Ok(flow_start::live_flow_runner(services, session.store(), guest, session.repository_scope()))
 }
 
@@ -1073,6 +1097,29 @@ fn resolve_run_services(
         slot.bus.clone(),
     )?;
     Ok(Arc::clone(slot.cell.get_or_init(|| built)))
+}
+
+async fn active_agent_runs(
+    slot: &RunServicesSlot,
+    session: &DashboardSession,
+    path: PathBuf,
+) -> Result<Vec<(AgentRunId, u64)>> {
+    local_path(&path)?;
+    let repository = repository_path_str(&path)?;
+    let services = resolve_run_services(slot, session)?;
+    let page = services.list(repository, None, store::AGENT_RUN_PAGE_LIMIT).await?;
+    Ok(page
+        .rows()
+        .iter()
+        .filter(|run| RunGroup::of(run.state) != RunGroup::Finished)
+        .map(|run| (run.run_id, run.revision))
+        .collect())
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StopActiveRunsOutcome {
+    pub stopped: usize,
+    pub failed: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1110,6 +1157,7 @@ pub struct RepositoryRuntime {
     preview: Option<Arc<PreviewHost>>,
     run_services: Arc<RunServicesSlot>,
     watches: RepositoryWatchHub,
+    lfs_downloads: Arc<LfsDownloads>,
 }
 
 pub enum CorpusRefreshEvent {
@@ -1203,7 +1251,7 @@ impl RepositoryRuntime {
         run_started_on(&self.handle, body(Arc::clone(&self.session)))
     }
 
-    fn read_operation<T: Send + 'static>(
+    pub(crate) fn read_operation<T: Send + 'static>(
         &self,
         path: PathBuf,
         operation: ReadOperation,
@@ -1234,6 +1282,7 @@ impl RepositoryRuntime {
             dependencies: None,
             preview: None,
             run_services: Arc::new(RunServicesSlot::default()),
+            lfs_downloads: Arc::new(LfsDownloads::new()),
         }
     }
 
@@ -1320,18 +1369,80 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<FlowExecution> {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
-            let runner = live_runner(&cell, &session)?;
+            let runner = live_runner(&cell, &session, &package.repository_path)?;
             flow_start::start_flow(session.store(), runner, flow_id, version, package).await
         })
     }
 
-    pub fn flow_isolation(&self, definition: FlowDefinition) -> RuntimeFuture<IsolationPreflight> {
+    pub fn flow_isolation(
+        &self,
+        path: PathBuf,
+        definition: FlowDefinition,
+    ) -> RuntimeFuture<IsolationPreflight> {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             run_blocking(FLOW_ISOLATION_OPERATION, move || {
-                resolve_run_services(&cell, &session)?.flow_isolation_preflight(&definition)
+                resolve_run_services(&cell, &session)?
+                    .flow_isolation_preflight(&definition, repository_text(&path)?)
             })
             .await
+        })
+    }
+
+    pub fn repository_agent_choice(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<RepositoryAgentChoice>> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            resolve_run_services(&cell, &session)?.repository_choice(&path)
+        })
+    }
+
+    pub fn set_repository_agent_choice(
+        &self,
+        path: PathBuf,
+        choice: RepositoryAgentChoice,
+    ) -> RuntimeFuture<()> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            resolve_run_services(&cell, &session)?.set_repository_choice(&path, choice)
+        })
+    }
+
+    pub fn confirm_fork_run(&self, path: PathBuf, head_commit: String) -> RuntimeFuture<()> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            resolve_run_services(&cell, &session)?.confirm_fork_run(&path, &head_commit)
+        })
+    }
+
+    pub fn repository_active_agent_runs(&self, path: PathBuf) -> RuntimeFuture<usize> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            Ok(active_agent_runs(&cell, &session, path).await?.len())
+        })
+    }
+
+    pub fn stop_active_agent_runs(&self, path: PathBuf) -> RuntimeFuture<StopActiveRunsOutcome> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            let services = resolve_run_services(&cell, &session)?;
+            let active = active_agent_runs(&cell, &session, path).await?;
+            let mut outcome = StopActiveRunsOutcome::default();
+            for (run_id, revision) in active {
+                match run_host::cancel(&services, run_id, revision, |_| Ok(())).await {
+                    Ok(_) => outcome.stopped += 1,
+                    Err(_) => outcome.failed += 1,
+                }
+            }
+            Ok(outcome)
         })
     }
 
@@ -1343,7 +1454,8 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<FlowExecution> {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
-            let runner = live_runner(&cell, &session)?;
+            let execution = session.store().get_flow_execution(id.clone()).await?;
+            let runner = live_runner(&cell, &session, &execution.package.repository_path)?;
             let service = FlowService::new(session.store(), runner);
             match decision {
                 FlowDecision::Approve => service.approve_remote(id, revision).await,
@@ -1364,7 +1476,7 @@ impl RepositoryRuntime {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             let services = resolve_run_services(&cell, &session)?;
-            let guest = flow_start::installed_check_guest()?;
+            let guest = flow_start::installed_check_guest(services.as_ref(), &repository_id)?;
             let store = session.store();
             let scope = session.repository_scope();
             workspace_runtime::multiplan::start_approved_build(
@@ -1384,7 +1496,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         let cell = Arc::clone(&self.run_services);
         run_on(&self.handle, async move {
-            let runner_for = |_: &str| live_runner(&cell, &session);
+            let runner_for = |repository_path: &str| live_runner(&cell, &session, repository_path);
             run_all_due_builds(
                 session.store(),
                 &runner_for,
@@ -1736,7 +1848,7 @@ impl RepositoryRuntime {
         let providers = self.providers.clone();
         self.on_session(move |session| async move {
             let Some((repository, connection)) =
-                linked_connection(&session, providers, path).await?
+                linked_connection(providers, repository_source(&session, path)).await?
             else {
                 return Ok(None);
             };
@@ -1754,7 +1866,9 @@ impl RepositoryRuntime {
             else {
                 return Ok(None);
             };
-            let Some((repository, _)) = linked_connection(&session, providers, path).await? else {
+            let Some((repository, _)) =
+                linked_connection(providers, repository_source(&session, path)).await?
+            else {
                 return Ok(None);
             };
             cached_account_emails(cache, &repository).await
@@ -1772,7 +1886,7 @@ impl RepositoryRuntime {
                 return Ok(None);
             };
             let Some((repository, connection)) =
-                linked_connection(&session, providers, path).await?
+                linked_connection(providers, repository_source(&session, path)).await?
             else {
                 return Ok(None);
             };
@@ -2229,6 +2343,19 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<()> {
         self.on_session(move |session| async move {
             pull_request_checkout::check_out_pull_request(session, path, target).await
+        })
+    }
+
+    pub fn switch_with_changes(
+        &self,
+        path: PathBuf,
+        request: SwitchWithChangesRequest,
+    ) -> RuntimeFuture<SwitchWithChangesOutcome> {
+        self.on_session(move |session| async move {
+            session
+                .mutate(path, MutationOperation::SwitchWithChanges { request })
+                .await?
+                .into_switch_with_changes()
         })
     }
 
@@ -2881,9 +3008,15 @@ impl RepositoryRuntime {
             let uncounted = RepositoryData::uncounted_branches(&branches);
             Ok(RepositoryData {
                 trunk: Listing::from_read(trunk),
+                common_directory: if is_remote_path(&path) {
+                    None
+                } else {
+                    Some(session.granted_common(&path)?)
+                },
                 branches,
                 tags: Listing::Pending,
                 remotes,
+                fetch_status: Listing::Pending,
                 stashes: stashes.entries,
                 worktrees: Listing::Pending,
                 submodules: Listing::Pending,
@@ -2958,6 +3091,62 @@ impl RepositoryRuntime {
                     result => return result,
                 }
             }
+        })
+    }
+
+    pub fn rejected_push(
+        &self,
+        path: PathBuf,
+        request: shared_types::PushRefspecRequest,
+        list_limit: usize,
+    ) -> RuntimeFuture<(
+        shared_types::RejectedPush,
+        Result<bool>,
+        Result<Option<shared_types::PullPolicy>>,
+    )> {
+        let providers = self.providers.clone();
+        let remote_name = request.remote_name.clone();
+        let policy = self.read_operation(
+            path.clone(),
+            ReadOperation::ConfiguredPullPolicy {},
+            ReadResult::into_configured_pull_policy,
+        );
+        self.on_session(move |session| async move {
+            let credentials = GitConfigCredentials.for_repository(&path, Arc::default());
+            let report = session
+                .read_from_remote(
+                    path,
+                    ReadOperation::RejectedPush { request, list_limit },
+                    credentials,
+                )
+                .await?
+                .into_rejected_push()?;
+            let policy = policy.await;
+            let protection = async {
+                let providers = providers.ok_or_else(|| Error::Validation {
+                    reason: crate::copy::REJECTED_PUSH_NO_PROVIDER.to_owned(),
+                })?;
+                let source = RepositorySource::Remote {
+                    remotes: vec![shared_types::RemoteEntry {
+                        name: remote_name,
+                        sanitized_url: report.remote_url.clone(),
+                    }],
+                };
+                let linked = linked_connection(Some(providers), ready(Ok(source))).await?;
+                let (repository, connection) = linked.ok_or_else(|| Error::Validation {
+                    reason: crate::copy::REJECTED_PUSH_NOT_LINKED.to_owned(),
+                })?;
+                let identity = repository_identity(connection.adapter.scope(), &repository)?;
+                connection
+                    .adapter
+                    .branch_protected(&identity, &report.branch_name)
+                    .await?
+                    .ok_or_else(|| Error::Validation {
+                        reason: crate::copy::REJECTED_PUSH_UNSUPPORTED.to_owned(),
+                    })
+            }
+            .await;
+            Ok((report, protection, policy))
         })
     }
 
@@ -3195,14 +3384,6 @@ impl RepositoryRuntime {
                         stack_panel::confirm_import(&session, path, tool, *preview, sink).await?;
                     return Ok(StackOutcome::Imported(Box::new(outcome)));
                 }
-                StackPlan::Checkout(target) => {
-                    session
-                        .mutate(
-                            path,
-                            MutationOperation::Checkout { request: CheckoutRequest { target } },
-                        )
-                        .await?;
-                }
             }
             Ok(StackOutcome::Done)
         })
@@ -3406,10 +3587,30 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move { session.provider_accounts().await })
     }
 
+    pub fn automatic_fetch(
+        &self,
+        path: PathBuf,
+        request: shared_types::FetchRequest,
+    ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
+        let credentials = Arc::new(GitConfigCredentialSource::unattended(path.clone()));
+        self.transport_with(path, TransportOperation::Fetch { request }, credentials, None)
+    }
+
     pub fn transport(
         &self,
         path: PathBuf,
         operation: TransportOperation,
+        job: Option<JobId>,
+    ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
+        let credentials = GitConfigCredentials.for_repository(&path, Arc::default());
+        self.transport_with(path, operation, credentials, job)
+    }
+
+    fn transport_with(
+        &self,
+        path: PathBuf,
+        operation: TransportOperation,
+        credentials: Arc<dyn git_engine::CredentialSource>,
         job: Option<JobId>,
     ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
         self.on_session(move |session| async move {
@@ -3418,7 +3619,7 @@ impl RepositoryRuntime {
                 .transport(
                     path,
                     operation,
-                    Arc::new(GitConfigCredentials),
+                    credentials,
                     Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
                     job,
                 )
@@ -3530,6 +3731,32 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move {
             let read = |operation| session.load(path.clone(), operation);
             unreachable_commits(&read, &shas, seed_filter.as_ref()).await
+        })
+    }
+
+    pub fn download_lfs_object(
+        &self,
+        path: PathBuf,
+        request: LfsDownloadRequest,
+        cancelled: Arc<AtomicBool>,
+    ) -> RuntimeFuture<LfsDownloadResult> {
+        let downloads = Arc::clone(&self.lfs_downloads);
+        self.on_session(move |session| async move {
+            let repo_path = path_text(&path)?.to_owned();
+            let common_directory = session.granted_common(&path)?;
+            let store = session.store();
+            let open_store: gitvane_core::stack_submission_session::StoreOpener =
+                Box::new(move || Ok(Arc::clone(&store)));
+            let progress = RuntimeLfsProgress { cancelled };
+            run_lfs_download(
+                &downloads,
+                open_store,
+                common_directory,
+                &repo_path,
+                &request,
+                &progress,
+            )
+            .await
         })
     }
 
@@ -3878,6 +4105,10 @@ impl RepositoryRuntime {
                 .into_list_rebase_recoveries()?;
             Ok(listing.entries)
         })
+    }
+
+    pub fn list_discards(&self, path: PathBuf) -> RuntimeFuture<DiscardListing> {
+        self.read_operation(path, ReadOperation::Discards {}, ReadResult::into_list_discards)
     }
 
     pub fn integrate(

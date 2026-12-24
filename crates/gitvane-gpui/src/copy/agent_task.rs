@@ -3,8 +3,7 @@ pub const AGENT_TASK_TITLE_LABEL: &str = "Title";
 pub const AGENT_TASK_TITLE_PLACEHOLDER: &str = "Short name for the change";
 pub const AGENT_TASK_INSTRUCTIONS_LABEL: &str = "Task";
 pub const AGENT_TASK_INSTRUCTIONS_PLACEHOLDER: &str = "What should it do?";
-pub const AGENT_TASK_NOTE: &str =
-    "The agent works in its own worktree and never writes your checkout.";
+pub const AGENT_TASK_NOTE: &str = "The agent works in its own worktree.";
 pub const AGENT_TASK_START: &str = "Start agent";
 pub const AGENT_TASK_NEEDS_TITLE: &str = "Enter a title first";
 pub const AGENT_TASK_NEEDS_INSTRUCTIONS: &str = "Enter a task first";

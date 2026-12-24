@@ -1,5 +1,20 @@
 use crate::render_conflict_paths;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexMark {
+    AssumeUnchanged,
+    SkipWorktree,
+}
+
+impl std::fmt::Display for IndexMark {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::AssumeUnchanged => "assume-unchanged",
+            Self::SkipWorktree => "skip-worktree",
+        })
+    }
+}
+
 // Refusals for the stash save/apply/pop/drop mutation
 // chokepoint, mirroring SubtreeMutationRefusal's shape.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -17,6 +32,30 @@ pub enum StashMutationRefusal {
     LocalChangesWouldBeOverwritten { paths: Vec<String> },
     #[error("cannot stash: {path} is an intent-to-add entry; add or reset it first")]
     IntentToAddEntry { path: String },
+    #[error(
+        "cannot stash: {} changed but is marked {mark}, so the change would be lost; clear the \
+         mark with git update-index --no-{mark}, or undo the change",
+        render_conflict_paths(paths)
+    )]
+    MarkedFilesChanged { mark: IndexMark, paths: Vec<String> },
+    #[error(
+        "cannot stash: {} is in an untracked folder that would be deleted, and the stash does not \
+         save it; stage the folder first, or move the file out",
+        render_conflict_paths(paths)
+    )]
+    UnsavedFilesInUntrackedFolder { paths: Vec<String> },
+    #[error(
+        "cannot stash: the stash would replace or delete {} without saving it; commit it or move \
+         it away first",
+        render_conflict_paths(paths)
+    )]
+    UntrackedFilesReplaced { paths: Vec<String> },
+    #[error(
+        "cannot stash: {} was renamed by upper and lower case only and then changed, and the \
+         stash would not save the change; commit the rename first",
+        render_conflict_paths(paths)
+    )]
+    RenamedFileChanged { paths: Vec<String> },
     #[error("commit identity is not configured")]
     MissingIdentity,
     // The stash at `index` was resolved by the caller against

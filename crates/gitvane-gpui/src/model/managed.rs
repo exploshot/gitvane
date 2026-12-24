@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use gitvane_core::antigravity::{
     ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL, AntigravityAvailability,
 };
+use gitvane_core::companion::PairingStage;
 use gitvane_core::model_providers::{
     ModelKeyService, ModelProviderAccount, ModelProviderAvailability, ModelProviderLane,
     ModelProviderSnapshot,
@@ -16,7 +16,7 @@ use shared_types::account_registry::{
     AccountToolKind, LoginEmail, OPENROUTER_SERVICE_URL, RunSpendingLimit,
 };
 use shared_types::agent_runtime::IsolationClass;
-use shared_types::companion::CompanionCapability;
+use shared_types::companion::{CompanionCapability, CompanionDevice};
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
 use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{AGENT_CLI_KEYS, SettingScope};
@@ -116,6 +116,9 @@ pub enum ManagedCommand {
     AllowCompanion { device: String, capability: CompanionCapability, allowed: bool },
     BeginRevokeCompanion { device: String, name: String },
     RevokeCompanion(String),
+    ManageCompanion(Box<CompanionDevice>),
+    ShowCompanionPairing(Box<PairingStage>),
+    ShowCompanionDetails(Vec<ManagedRow>),
     Fetch(String),
     Push(String),
 }
@@ -174,7 +177,11 @@ impl ManagedCommand {
             Self::DownloadAntigravity => copy::MODEL_ANTIGRAVITY_DOWNLOAD_FAILED,
             Self::SignOutModel(_) => copy::MODEL_ANTIGRAVITY_SIGN_OUT_FAILED,
             Self::SubmitModelCode { .. } => copy::MODEL_ANTIGRAVITY_CODE_FAILED,
-            Self::PairCompanion => copy::COMPANION_PAIRING_FAILED,
+            Self::PairCompanion => match error {
+                Error::CredentialStoreUnavailable { reason } => copy::credential_note(*reason),
+                _ => copy::COMPANION_PAIRING_FAILED,
+            },
+            Self::AllowCompanion { .. } => copy::COMPANION_PERMISSION_FAILED,
             Self::FetchGuestLayer(name) if name == guest_layers::BASE_LAYER_NAME => {
                 copy::GUEST_IMAGE_FETCH_FAILED
             }
@@ -193,6 +200,13 @@ impl ManagedCommand {
         matches!(
             self,
             Self::Disconnect(_) | Self::RemoveTracker(_) | Self::RemoveLeftoverCredentials(_)
+        )
+    }
+
+    pub fn changes_companion(&self) -> bool {
+        matches!(
+            self,
+            Self::AllowCompanion { .. } | Self::SettleCompanion { .. } | Self::RevokeCompanion(_)
         )
     }
 
@@ -287,7 +301,6 @@ pub struct ManagedRow {
     pub failure: Option<(&'static str, String)>,
     pub badge: Option<(&'static str, BadgeTone)>,
     pub hint: Option<String>,
-    pub code: Option<Arc<Vec<Vec<bool>>>>,
 }
 
 pub(super) fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
@@ -319,7 +332,6 @@ pub(super) fn row(
         failure: None,
         badge: None,
         hint: None,
-        code: None,
     }
 }
 
@@ -454,11 +466,13 @@ const TILES: [Tile; 3] = [
     },
 ];
 
-fn cli_available(snapshot: &ModelProviderSnapshot, tool: AccountToolKind) -> bool {
+fn cli_available(snapshot: &ModelProviderSnapshot, tool: AccountToolKind) -> Option<bool> {
     match tool {
         AccountToolKind::ClaudeCode => snapshot.claude_available,
         AccountToolKind::Codex => snapshot.codex_available,
-        AccountToolKind::Antigravity => snapshot.antigravity == AntigravityAvailability::Ready,
+        AccountToolKind::Antigravity => {
+            Some(snapshot.antigravity == AntigravityAvailability::Ready)
+        }
     }
 }
 
@@ -534,15 +548,29 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
     let name = copy::tool_name(tile.tool);
     let connecting = logins.iter().find(|login| login.connecting);
     let antigravity = tile.tool == AccountToolKind::Antigravity;
-    let found =
-        if antigravity { copy::MODEL_ANTIGRAVITY_READY } else { copy::MODEL_CLI_FOUND }.to_owned();
-    let (state, actions) = match (cli_available(snapshot, tile.tool), connecting) {
-        (false, _) => missing_tool(tile.tool),
-        (true, Some(login)) if login.tool == tile.tool => {
+    let available = cli_available(snapshot, tile.tool);
+    let found = match available {
+        Some(true) => {
+            if antigravity {
+                copy::MODEL_ANTIGRAVITY_READY
+            } else {
+                copy::MODEL_CLI_FOUND
+            }
+        }
+        Some(false) => {
+            let (state, actions) = missing_tool(tile.tool);
+            let detail = [tile.description, state.as_str()].join(copy::MODEL_SEPARATOR);
+            return row(tile.id, name, detail, actions);
+        }
+        None => copy::MODEL_CLI_CHECK_FAILED,
+    }
+    .to_owned();
+    let (state, actions) = match connecting {
+        Some(login) if login.tool == tile.tool => {
             (login_state(login).to_owned(), login_actions(snapshot, login))
         }
-        (true, Some(_)) => (found, Vec::new()),
-        (true, None) => {
+        Some(_) => (found, Vec::new()),
+        None => {
             let connect =
                 action(copy::MODEL_ACTION_CONNECT, ManagedCommand::ConnectModel(tile.tool));
             (found, std::iter::once(connect).chain(antigravity.then(terms_action)).collect())
@@ -583,19 +611,22 @@ fn model_status(
             running => copy::model_disabled_running(running),
         });
     }
-    let missing_cli = matches!(account.lane, ModelProviderLane::Subscription)
-        && !cli_available(snapshot, account.tool);
-    match (account.availability, missing_cli) {
-        (ModelProviderAvailability::Unavailable, true) => {
-            return Ok(copy::MODEL_CLI_MISSING.to_owned());
+    if matches!(account.lane, ModelProviderLane::Subscription)
+        && matches!(account.availability, ModelProviderAvailability::Unavailable)
+    {
+        match cli_available(snapshot, account.tool) {
+            Some(true) => {}
+            Some(false) => return Ok(copy::MODEL_CLI_MISSING.to_owned()),
+            None => return Ok(copy::MODEL_CLI_CHECK_FAILED.to_owned()),
         }
-        (
-            ModelProviderAvailability::SignedOut
-            | ModelProviderAvailability::Unavailable
-            | ModelProviderAvailability::Unreachable
-            | ModelProviderAvailability::ExperimentalOff,
-            _,
-        ) => return Ok(availability_label(account).to_owned()),
+    }
+    match account.availability {
+        ModelProviderAvailability::SignedOut
+        | ModelProviderAvailability::Unavailable
+        | ModelProviderAvailability::Unreachable
+        | ModelProviderAvailability::ExperimentalOff => {
+            return Ok(availability_label(account).to_owned());
+        }
         _ => {}
     }
     if let Some(cooling) = &account.cooling {
@@ -647,10 +678,9 @@ fn account_actions(
     if subscription {
         let sign_in = ManagedCommand::SignInModel { account: id.clone(), tool: account.tool };
         let cli = cli_available(snapshot, account.tool);
-        let build = |label| {
-            if cli {
-                action(label, sign_in.clone())
-            } else {
+        let build = |label| match cli {
+            Some(true) | None => action(label, sign_in.clone()),
+            Some(false) => {
                 unavailable_action(label, sign_in.clone(), copy::MODEL_REASON_CLI_MISSING)
             }
         };
@@ -972,11 +1002,11 @@ pub fn cli_gate(
     if !id.is_some_and(|id| AGENT_CLI_KEYS.contains(&id)) {
         return CliGate { enabled: true, status: None };
     }
-    let installed = status.and_then(|status| match option {
-        SettingChoice::Codex => status.codex_installed,
-        SettingChoice::ClaudeCode => status.claude_code_installed,
-        _ => None,
-    });
+    let installed = match (option, status) {
+        (SettingChoice::Codex, Some(status)) => status.codex_installed,
+        (SettingChoice::ClaudeCode, Some(status)) => status.claude_code_installed,
+        _ => return CliGate { enabled: false, status: None },
+    };
     let guest =
         status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm));
     let label = match (installed, guest) {
@@ -984,9 +1014,9 @@ pub fn cli_gate(
         (Some(true), false) => Some(copy::AGENT_CLI_INSTALLED),
         (Some(false), true) => Some(copy::AGENT_CLI_GUEST_MISSING),
         (Some(false), false) => Some(copy::AGENT_CLI_MISSING),
-        (None, _) => None,
+        (None, _) => Some(copy::AGENT_CLI_UNKNOWN),
     };
-    CliGate { enabled: installed == Some(true), status: label }
+    CliGate { enabled: installed != Some(false), status: label }
 }
 
 pub fn snapshot_usage_rows(usage: &PullRequestSnapshotUsage) -> Vec<ManagedRow> {

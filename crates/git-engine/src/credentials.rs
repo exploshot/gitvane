@@ -2,6 +2,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use shared_errors::{Error, Result};
 
 const ERASED_SECRET_BYTE: u8 = 0;
@@ -22,6 +24,9 @@ const MAX_HOST_LENGTH: usize = 253;
 const MAX_HOST_LABEL_LENGTH: usize = 63;
 const MALFORMED_REMOTE_URL: &str =
     "remote URL must not be empty or contain NUL or control characters";
+const AMBIGUOUS_REMOTE_AUTHORITY: &str =
+    "remote URL authority must not contain a backslash, ?, # or a space";
+const AMBIGUOUS_AUTHORITY_CHARACTERS: [char; 4] = ['\\', '?', '#', ' '];
 pub const UNSUPPORTED_REMOTE_SCHEME: &str =
     "remote URL scheme is not supported; use an https://, ssh:// or scp-style remote";
 const MALFORMED_REMOTE_HOST: &str = "remote URL host is malformed";
@@ -62,6 +67,50 @@ pub enum GitCredential {
     UserPassPlaintext { username: String, secret: SecretBytes },
 }
 
+const BASIC_AUTH_SCHEME: &str = "Basic ";
+const BASIC_AUTH_SEPARATOR: u8 = b':';
+const NON_HTTPS_CREDENTIAL: &str =
+    "only a username and password credential carries an authorization header";
+
+pub struct SecretHeader(Vec<u8>);
+
+impl SecretHeader {
+    pub fn as_ascii(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SecretHeader {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SecretHeader(<redacted>)")
+    }
+}
+
+impl Drop for SecretHeader {
+    fn drop(&mut self) {
+        self.0.fill(ERASED_SECRET_BYTE);
+        std::hint::black_box(&mut self.0);
+    }
+}
+
+impl GitCredential {
+    pub fn basic_authorization(&self) -> Result<SecretHeader> {
+        let GitCredential::UserPassPlaintext { username, secret } = self else {
+            return Err(Error::Validation { reason: NON_HTTPS_CREDENTIAL.to_owned() });
+        };
+        let mut plain = Vec::with_capacity(username.len() + 1 + secret.0.len());
+        plain.extend_from_slice(username.as_bytes());
+        plain.push(BASIC_AUTH_SEPARATOR);
+        let mut secret_copy = secret.clone();
+        plain.extend_from_slice(secret_copy.as_bytes());
+        let mut encoded: SecretBytes = BASE64_STANDARD.encode(&plain).into_bytes().into();
+        plain.fill(ERASED_SECRET_BYTE);
+        let mut header = BASIC_AUTH_SCHEME.as_bytes().to_vec();
+        header.extend_from_slice(encoded.as_bytes());
+        Ok(SecretHeader(header))
+    }
+}
+
 pub enum SshTransport {
     UserConfig,
     Agent { socket: String },
@@ -92,7 +141,13 @@ impl RemoteIdentity {
         match url.split_once(SCHEME_SEPARATOR) {
             Some((scheme_name, remainder)) => {
                 let scheme = scheme_from_name(scheme_name)?;
-                let authority = without_ipv6_literal(up_to(remainder, PATH_SEPARATOR))?;
+                let authority = up_to(remainder, PATH_SEPARATOR);
+                if authority.contains(AMBIGUOUS_AUTHORITY_CHARACTERS) {
+                    return Err(Error::Validation {
+                        reason: AMBIGUOUS_REMOTE_AUTHORITY.to_string(),
+                    });
+                }
+                let authority = without_ipv6_literal(authority)?;
                 let (host, port) =
                     split_host_and_port(after_userinfo(authority), default_port(scheme))?;
                 Ok(Self::new(scheme, validated_host(host)?, port))
@@ -188,6 +243,10 @@ impl CredentialRequest {
 }
 
 pub trait CredentialSource: Send + Sync {
+    fn unattended(&self) -> bool {
+        false
+    }
+
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential>;
 
     fn authenticated(&self) {}
@@ -305,3 +364,7 @@ fn validated_host(host: &str) -> Result<String> {
     }
     Ok(host.to_ascii_lowercase())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/credentials.rs"]
+mod credentials_tests;

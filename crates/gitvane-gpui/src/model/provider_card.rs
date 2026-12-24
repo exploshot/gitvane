@@ -1,4 +1,4 @@
-use shared_types::check_outcome::CheckOutcome;
+use shared_types::check_outcome::{CheckOutcome, FORK_PIPELINE_NOT_COUNTED};
 use shared_types::provider::{
     ProviderCheckPage, ProviderIssue, ProviderKind, ProviderReferenceOutcome,
     ProviderReviewDiagnostic, ProviderReviewDiagnosticKind,
@@ -266,10 +266,15 @@ fn checks_line(
     statuses: Option<&ProviderCheckPage>,
 ) -> Option<String> {
     let (checks, statuses) = checks.zip(statuses)?;
-    let complete =
-        |page: &ProviderCheckPage| page.next_cursor.is_none() && page.diagnostics.is_empty();
+    let complete = |page: &ProviderCheckPage| {
+        page.next_cursor.is_none()
+            && page.diagnostics.iter().all(|note| note.message == FORK_PIPELINE_NOT_COUNTED)
+    };
     if !complete(checks) || !complete(statuses) {
         return None;
+    }
+    if checks.only_in_fork() && statuses.items.is_empty() {
+        return Some(copy::PR_ACTION_CHECKS_FORK.to_owned());
     }
     let (mut passed, mut failed, mut cancelled, mut neutral, mut pending) = (0, 0, 0, 0, 0);
     for check in checks.items.iter().chain(&statuses.items) {

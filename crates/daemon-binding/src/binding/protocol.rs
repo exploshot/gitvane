@@ -526,15 +526,3 @@ impl ReadHandler for DaemonReadBinding {
         cancellable(&self.scheduler, &job, method, pull, cancellation, future).await
     }
 }
-
-async fn drain_counter(drained: &Notify, counter: &AtomicUsize) {
-    loop {
-        let notified = drained.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        if counter.load(Ordering::Acquire) == 0 {
-            return;
-        }
-        notified.await;
-    }
-}

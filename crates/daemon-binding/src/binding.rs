@@ -1,10 +1,3 @@
-#[path = "binding/authority.rs"]
-mod authority;
-#[path = "binding/protocol.rs"]
-mod protocol;
-#[path = "binding/workers.rs"]
-mod workers;
-
 use agents::microvm::session::MicroVmWorkerBackend;
 use agents::{
     ContainedWorkerBackend, GuestTask, LeaseError, LeaseService, OwnedContainedWorker,

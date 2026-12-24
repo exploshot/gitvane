@@ -8,10 +8,10 @@ use std::time::UNIX_EPOCH;
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    CheckoutNotificationType, Delta, ErrorCode, Index, Repository, StashApplyOptions, StashFlags,
-    Status, StatusOptions,
+    CheckoutNotificationType, Delta, ErrorCode, Index, IndexEntryFlag, ObjectType, Repository,
+    StashApplyOptions, StashFlags, Status, StatusOptions,
 };
-use shared_errors::{Error, StashMutationRefusal};
+use shared_errors::{Error, IndexMark, StashMutationRefusal};
 use shared_types::{
     StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
     StashSaveRequest,
@@ -19,7 +19,7 @@ use shared_types::{
 
 use crate::{
     conflicts::{ConflictPathsError, conflicted_index_paths},
-    discard::marked_changes,
+    discard::{changed_from, index_entry, marked_changes, standing},
     path_identity::encode,
     repository::{git_err, open_repository},
 };
@@ -41,6 +41,7 @@ const INVALID_LOCAL_CHANGE_PATH: &str = "locally changed stash path is not valid
 const MISSING_DELTA_PATH: &str = "stash change did not identify a path";
 const FOLDER_END: &[u8] = b"/";
 const UNTRACKED: Status = Status::WT_NEW.union(Status::IGNORED);
+const DELETED: Status = Status::INDEX_DELETED.union(Status::WT_DELETED);
 const STASH_BASE_PARENT: usize = 0;
 const STASH_INDEX_PARENT: usize = 1;
 const MERGED_INDEX_STAGE: i32 = 0;
@@ -65,14 +66,15 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     }
     mark_same_second_index_entries_for_content_check(&repository)?;
     require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)?;
-    let marked = marked_changes(&repository, &index)?;
-    if !marked.is_empty() {
-        let paths = marked.iter().map(|path| encode(path)).collect();
-        return Err(refused(SAVE_OPERATION, StashMutationRefusal::MarkedFilesChanged { paths }));
-    }
+    require_marked_files_unchanged(&repository, &index)?;
     let paths = unsaved_in_untracked_folders(&repository, &index, request.include_untracked)?;
     if !paths.is_empty() {
         let refusal = StashMutationRefusal::UnsavedFilesInUntrackedFolder { paths };
+        return Err(refused(SAVE_OPERATION, refusal));
+    }
+    let paths = untracked_files_replaced(&repository, &index, request.include_untracked)?;
+    if !paths.is_empty() {
+        let refusal = StashMutationRefusal::UntrackedFilesReplaced { paths };
         return Err(refused(SAVE_OPERATION, refusal));
     }
     let signature = repository
@@ -106,6 +108,81 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
         operation: SAVE_OPERATION,
         detail: format!("stash {oid}: {error}; changes may be in the stash list"),
     })
+}
+
+fn require_marked_files_unchanged(repository: &Repository, index: &Index) -> Result<(), Error> {
+    let changed = marked_changes(repository, index)?;
+    let assumed: BTreeSet<_> = index
+        .iter()
+        .filter(|entry| entry.flags & IndexEntryFlag::VALID.bits() != 0)
+        .map(|entry| entry.path)
+        .collect();
+    let (assumed, skipped): (Vec<_>, Vec<_>) =
+        changed.iter().partition(|path| assumed.contains(*path));
+    let (mark, paths) = match assumed.is_empty() {
+        true => (IndexMark::SkipWorktree, skipped),
+        false => (IndexMark::AssumeUnchanged, assumed),
+    };
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let paths = paths.into_iter().map(|path| encode(path)).collect();
+    Err(refused(SAVE_OPERATION, StashMutationRefusal::MarkedFilesChanged { mark, paths }))
+}
+
+fn untracked_files_replaced(
+    repository: &Repository,
+    index: &Index,
+    include_untracked: bool,
+) -> Result<Vec<String>, Error> {
+    let failed = |err| git_err(SAVE_OPERATION, err);
+    let mut options = StatusOptions::new();
+    options.include_untracked(true).recurse_untracked_dirs(include_untracked).update_index(false);
+    let statuses = repository.statuses(Some(&mut options)).map_err(failed)?;
+    let mut untracked = BTreeSet::new();
+    let mut missing: Vec<_> = index
+        .iter()
+        .filter(|entry| entry.flags & IndexEntryFlag::VALID.bits() != 0)
+        .map(|entry| entry.path)
+        .collect();
+    for entry in statuses.iter() {
+        if entry.status().contains(Status::WT_NEW) {
+            untracked.insert(entry.path_bytes().to_vec());
+        }
+        if entry.status().intersects(DELETED) {
+            missing.push(entry.path_bytes().to_vec());
+        }
+    }
+    let mut replaced = BTreeSet::new();
+    let mut ignored = Vec::new();
+    for path in missing {
+        for file in standing(repository, &path)? {
+            let relative = Path::new(OsStr::from_bytes(&file));
+            let saved = index.get_path(relative, MERGED_INDEX_STAGE).is_some()
+                || (untracked.contains(&file) && (include_untracked || file == path));
+            if saved {
+                continue;
+            }
+            match file == path {
+                true => ignored.push(file),
+                false => {
+                    replaced.insert(file);
+                }
+            }
+        }
+    }
+    if !ignored.is_empty() {
+        let head = repository.head().and_then(|head| head.peel_to_tree()).map_err(failed)?;
+        let mut committed = Vec::new();
+        for path in ignored {
+            let entry = head.get_path(Path::new(OsStr::from_bytes(&path))).map_err(failed)?;
+            if entry.kind() == Some(ObjectType::Blob) {
+                committed.push(index_entry(path, entry.id(), entry.filemode_raw() as u32));
+            }
+        }
+        replaced.extend(changed_from(repository, committed)?);
+    }
+    Ok(replaced.iter().map(|path| encode(path)).collect())
 }
 
 fn unsaved_in_untracked_folders(

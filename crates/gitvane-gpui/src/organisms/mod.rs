@@ -118,7 +118,9 @@ pub use agent_environment_panel::{agent_environment_confirmation, agent_environm
 pub use agent_map::agent_map;
 pub use agent_metrics::agent_metrics;
 pub use agent_pool_panel::agent_pool_panel;
-pub use agent_run_choice_modal::{AgentAccessModal, AgentAccessOption, agent_access_modal};
+pub use agent_run_choice_modal::{
+    AgentAccessModal, AgentAccessOption, agent_access_modal, agent_access_option_row,
+};
 pub use agent_run_inspector::{
     DetailPanel, agent_map_console, agent_run_confirmation, agent_run_inspector, sync_console,
 };

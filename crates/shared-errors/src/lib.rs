@@ -96,7 +96,7 @@ pub use review_order_rules::{ReviewOrderRuleSource, ReviewOrderRulesRejection};
 pub use review_repository::{ReviewRepositoryBudget, ReviewRepositoryRejection};
 pub use saved_pr_view::SavedPrViewRejection;
 pub use stack::StackRejection;
-pub use stash::StashMutationRefusal;
+pub use stash::{IndexMark, StashMutationRefusal};
 pub use structural_identity::StructuralIdentityRejection;
 pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};

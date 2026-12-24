@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use git2::Repository;
-use shared_errors::{Error, StashMutationRefusal};
+use shared_errors::{Error, IndexMark, StashMutationRefusal};
 use shared_types::{StashApplyRequest, StashDropRequest, StashPopRequest, StashSaveRequest};
 use test_support::{
     commit_index, configure_identity, isolate_ambient_git_config, signature, write_file,
@@ -454,6 +454,65 @@ fn save_stash_refuses_to_delete_files_in_a_folder_that_it_does_not_save() {
     assert!(root.join(REPLACED).exists());
 }
 
+fn replaced_paths(fixture: &Fixture, include_untracked: bool) -> Vec<String> {
+    let request = StashSaveRequest { include_untracked, ..save_request() };
+    match git_engine::save_stash(&fixture.path_argument(), &request).unwrap_err() {
+        Error::StashMutationRefused {
+            reason: StashMutationRefusal::UntrackedFilesReplaced { paths },
+            ..
+        } => paths,
+        error => panic!("{error:?}"),
+    }
+}
+
+#[test]
+fn save_stash_refuses_to_overwrite_a_changed_file_that_is_now_ignored() {
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    write_file(root, ".gitignore", README_FILE);
+    test_support::git(root, &["rm", "--cached", "--quiet", README_FILE]);
+    fixture.overwrite_readme(WORKTREE_BODY);
+
+    assert_eq!(replaced_paths(&fixture, true), [README_FILE]);
+    assert_eq!(replaced_paths(&fixture, false), [README_FILE]);
+    assert_eq!(fixture.read_readme(), WORKTREE_BODY);
+
+    fixture.overwrite_readme(README_BODY);
+    git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+    assert_eq!(fixture.read_readme(), README_BODY);
+}
+
+#[test]
+fn save_stash_never_loses_a_file_that_replaced_or_left_a_tracked_folder() {
+    const FOLDER: &str = "docs";
+    const TRACKED: &str = "docs/guide.txt";
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    let save = StashSaveRequest { include_untracked: true, ..save_request() };
+    test_support::write_and_stage(&fixture.repository, TRACKED, README_BODY);
+    commit(&fixture.repository, "add a folder");
+
+    test_support::git(root, &["rm", "--cached", "--quiet", TRACKED]);
+    write_file(root, TRACKED, WORKTREE_BODY);
+    assert_eq!(replaced_paths(&fixture, false), [TRACKED]);
+    assert_eq!(std::fs::read_to_string(root.join(TRACKED)).unwrap(), WORKTREE_BODY);
+
+    std::fs::remove_dir_all(root.join(FOLDER)).unwrap();
+    write_file(root, FOLDER, WORKTREE_BODY);
+    assert_eq!(replaced_paths(&fixture, false), [FOLDER]);
+    assert_eq!(std::fs::read_to_string(root.join(FOLDER)).unwrap(), WORKTREE_BODY);
+
+    git_engine::save_stash(&fixture.path_argument(), &save).unwrap();
+    test_support::git(root, &["cat-file", "-e", "stash@{0}^3:docs"]);
+    assert_eq!(std::fs::read_to_string(root.join(TRACKED)).unwrap(), README_BODY);
+
+    test_support::git(root, &["update-index", "--assume-unchanged", TRACKED]);
+    std::fs::remove_dir_all(root.join(FOLDER)).unwrap();
+    write_file(root, FOLDER, WORKTREE_BODY);
+    fixture.overwrite_readme(WORKTREE_BODY);
+    assert_eq!(replaced_paths(&fixture, false), [FOLDER]);
+}
+
 #[test]
 fn save_stash_refuses_a_marked_edit_and_accepts_an_absent_sparse_file() {
     let fixture = Fixture::new();
@@ -468,7 +527,8 @@ fn save_stash_refuses_a_marked_edit_and_accepts_an_absent_sparse_file() {
         matches!(
             &error,
             Error::StashMutationRefused {
-                reason: StashMutationRefusal::MarkedFilesChanged { paths },
+                reason:
+                    StashMutationRefusal::MarkedFilesChanged { mark: IndexMark::SkipWorktree, paths },
                 ..
             } if *paths == [README_FILE]
         ),

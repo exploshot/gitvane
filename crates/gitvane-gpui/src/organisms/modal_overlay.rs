@@ -28,7 +28,7 @@ pub fn scrim_modal(content: Div) -> AnyElement {
 }
 
 pub fn modal_frame_sized(content: Div, width_px: f32) -> Div {
-    backdrop().child(div().w(px(width_px)).child(content))
+    backdrop().child(v_flex().w(px(width_px)).max_h_full().child(content))
 }
 
 pub struct ModalShell<'a> {
@@ -55,7 +55,7 @@ pub fn modal_shell(
     let panel = v_flex()
         .debug_selector(move || selector.to_owned())
         .h(px(shell.height_px))
-        .max_h_full()
+        .min_h_0()
         .overflow_hidden()
         .rounded(px(theme::RADIUS_LG_PX))
         .border_1()

@@ -5,11 +5,12 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, SharedString, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, action_press, button, icon_button,
-    muted_text, section_title,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, action_press, button,
+    icon_button, muted_text, section_title,
 };
-use crate::element_ids::AGENT_ACCESS_MODAL_CLOSE_ID;
+use crate::element_ids::{AGENT_ACCESS_MODAL_BODY_ID, AGENT_ACCESS_MODAL_CLOSE_ID};
 use crate::theme;
+use gpui_base::v_flex;
 
 use super::{ModalSections, ModalShell, modal_bar, modal_shell};
 
@@ -68,24 +69,39 @@ fn header<A: Clone + 'static>(
     ))
 }
 
+pub fn agent_access_option_row<A: Clone + 'static>(
+    id: &'static str,
+    label: &'static str,
+    detail: &'static str,
+    selected: bool,
+    action: A,
+    on_action: &ActionHandler<A>,
+) -> Div {
+    let kind = if selected { ButtonKind::Pressed } else { ButtonKind::Secondary };
+    layout::column(layout::COMPACT)
+        .child(button(kind, id, label, action_press(on_action, action)))
+        .children((!detail.is_empty()).then(|| muted_text(detail)))
+}
+
 fn body<A: Clone + 'static>(
     sentence: Option<SharedString>,
     options: &[AgentAccessOption<A>],
     on_action: &ActionHandler<A>,
 ) -> Div {
-    layout::column(layout::NORMAL)
+    let content = layout::column(layout::NORMAL).p_3().children(sentence.map(muted_text)).children(
+        options.iter().map(|option| {
+            agent_access_option_row(
+                option.id,
+                option.label,
+                option.detail,
+                false,
+                option.action.clone(),
+                on_action,
+            )
+        }),
+    );
+    v_flex()
         .flex_1()
         .min_h_0()
-        .p_3()
-        .children(sentence.map(muted_text))
-        .children(options.iter().map(|option| {
-            layout::column(layout::COMPACT)
-                .child(button(
-                    ButtonKind::Secondary,
-                    option.id,
-                    option.label,
-                    action_press(on_action, option.action.clone()),
-                ))
-                .children((!option.detail.is_empty()).then(|| muted_text(option.detail)))
-        }))
+        .child(content.flex_1().min_h_0().scroll_y(AGENT_ACCESS_MODAL_BODY_ID))
 }

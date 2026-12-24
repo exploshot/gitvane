@@ -38,6 +38,7 @@ use crate::model::{
     RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase,
     canvas_centre, metrics_view, publish_notice, run_title, step_target,
 };
+use crate::molecules::DialogFocus;
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
     agent_run_confirmation, agent_run_inspector, agent_run_list, agent_task_dialog,
@@ -77,7 +78,7 @@ pub struct AgentsView {
     task: Option<AgentTaskDraft>,
     task_focus: FocusHandle,
     start_question: AgentStartQuestionModel,
-    question_focus: FocusHandle,
+    question_focus: DialogFocus,
     published_attention: Option<String>,
     run_owner: Option<Arc<RunOwner>>,
     calls_in_flight: bool,
@@ -133,7 +134,7 @@ impl AgentsView {
             task: None,
             task_focus: cx.focus_handle(),
             start_question: AgentStartQuestionModel::default(),
-            question_focus: cx.focus_handle(),
+            question_focus: DialogFocus::new(cx),
             published_attention: None,
             run_owner: None,
             calls_in_flight: false,
@@ -218,6 +219,7 @@ impl AgentsView {
             self.runs.set_repository(self.repository.as_deref());
             self.environment = AgentEnvironmentModel::default();
             self.channels.model = AgentChannelsModel::default();
+            self.setup = AgentSetupModel::default();
             self.map = AgentMapSession::default();
             self.reload_runs(cx);
             self.reload_repository_choice(cx);
@@ -230,14 +232,21 @@ impl AgentsView {
 
     fn reload_repository_choice(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.repository.clone() else {
-            self.runs.set_repository_choice(None);
+            if self.runs.set_repository_choice(None) {
+                self.repository_choice_changed(cx);
+            }
             return;
         };
+        self.runs.repository_choice_requested();
         let work = self.runs_backend.repository_choice(path);
         self.runs_job(
-            RunsJob::load(None),
+            RunsJob::load(None).failing(|view| view.runs.repository_choice_failed()),
             work,
-            |view, choice, _| view.runs.set_repository_choice(choice),
+            |view, choice, cx| {
+                if view.runs.set_repository_choice(choice) {
+                    view.repository_choice_changed(cx);
+                }
+            },
             cx,
         );
     }
@@ -1577,6 +1586,9 @@ impl Render for AgentsView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             );
+        let asking =
+            self.runs.mode() == AgentsMode::Runs && self.start_question.question().is_some();
+        self.question_focus.follow_inside(asking, window, cx);
         let row = || div().flex().size_full();
         let pane = |row: Div| div().flex_1().min_h_0().child(row);
         let body = match self.runs.mode() {

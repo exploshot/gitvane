@@ -198,6 +198,12 @@ fn prepare_download(
         Err(Error::MissingCredential { .. }) => None,
         Err(error) => return Err(error),
     };
+    if source.needs_account() && credential.is_none() {
+        return Err(Error::LfsDownload {
+            host: Some(source.remote().host().to_owned()),
+            reason: LfsDownloadRefusal::SshNeedsAccount,
+        });
+    }
     Ok(Prepared::Ready(Box::new(PreparedDownload { object, endpoint, credential })))
 }
 

@@ -110,22 +110,52 @@ fn a_backslash_before_the_real_host_with_an_explicit_port_is_refused() {
 }
 
 #[test]
-fn an_ssh_default_remote_needs_an_account() {
+fn an_ssh_remote_is_asked_over_https_and_needs_an_account() {
     test_support::isolate_ambient_git_config();
-    let (_directory, repo) = test_support::repository();
-    repo.remote("origin", "git@forge.example.test:owner/name.git").unwrap();
-    let error = lfs_endpoint_source(
-        &repo_path(&repo),
-        "origin",
-        GitEnvironmentPolicy::ScrubInherited,
-        None,
-    )
-    .err()
-    .expect("the endpoint is refused");
-    assert!(matches!(
-        error,
-        Error::LfsDownload { reason: LfsDownloadRefusal::SshNeedsAccount, .. }
-    ));
+    for url in [
+        "git@forge.example.test:owner/name.git",
+        "ssh://git@forge.example.test:2222/owner/name.git",
+        "ssh://git@forge.example.test/owner/name/",
+    ] {
+        let (_directory, repo) = test_support::repository();
+        repo.remote("origin", url).unwrap();
+        let source = lfs_endpoint_source(
+            &repo_path(&repo),
+            "origin",
+            GitEnvironmentPolicy::ScrubInherited,
+            None,
+        )
+        .unwrap();
+        assert_eq!(source.url(), "https://forge.example.test/owner/name.git/info/lfs", "{url}");
+        assert!(source.needs_account() && !source.is_foreign(), "{url}");
+    }
+}
+
+#[test]
+fn an_ssh_remote_with_an_unclear_path_is_refused() {
+    test_support::isolate_ambient_git_config();
+    for url in [
+        "git@forge.example.test:~owner/name.git",
+        "git@forge.example.test:../name.git",
+        "ssh://git@forge.example.test/owner//name.git",
+        "ssh://git@forge.example.test",
+        "git@forge.example.test:owner/name.git?x=1",
+    ] {
+        let (_directory, repo) = test_support::repository();
+        repo.remote("origin", url).unwrap();
+        let error = lfs_endpoint_source(
+            &repo_path(&repo),
+            "origin",
+            GitEnvironmentPolicy::ScrubInherited,
+            None,
+        )
+        .err()
+        .expect(url);
+        assert!(
+            matches!(error, Error::LfsDownload { reason: LfsDownloadRefusal::EndpointInvalid, .. }),
+            "{url}"
+        );
+    }
 }
 
 #[test]

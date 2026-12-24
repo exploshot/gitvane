@@ -276,6 +276,14 @@ impl IntegrationDialog {
         Ok(Self { preview, chosen: None, moved, loading: false })
     }
 
+    pub fn rewrite_warning(&self) -> Option<String> {
+        self.candidate()?
+            .remote_rewrite
+            .as_ref()
+            .map(shared_types::RemoteRewrite::warning_text)
+            .filter(|text| !text.is_empty())
+    }
+
     pub fn moved_commits(&self) -> &[String] {
         &self.moved
     }
@@ -574,7 +582,7 @@ pub fn finish_plan(
 pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, OperationRefusal> {
     let resolutions = conflicts.resolutions()?;
     let operations = match conflicts.scope() {
-        ConflictScope::Repository | ConflictScope::Worktree(_) => {
+        ConflictScope::Repository | ConflictScope::Stash(_) | ConflictScope::Worktree(_) => {
             vec![MutationOperation::ResolveConflicts { resolutions }]
         }
         ConflictScope::Session(session) => {
@@ -715,7 +723,9 @@ pub fn ends_conflicts(
                 && session.source_worktree_path.as_deref().map(Path::new) == Some(target);
         }
         (_, ConflictScope::Session(_)) => return false,
-        (_, ConflictScope::Repository) if target != repository => return false,
+        (_, ConflictScope::Repository | ConflictScope::Stash(_)) if target != repository => {
+            return false;
+        }
         (_, ConflictScope::Worktree(path)) if target != path => return false,
         _ => {}
     }
@@ -817,6 +827,12 @@ impl OperationsModel {
         conflicts: &[shared_types::MergeConflict],
     ) -> bool {
         if self.conflicts_epoch != epoch {
+            return false;
+        }
+        if conflicts.is_empty() && matches!(scope, ConflictScope::Stash(_)) {
+            if self.conflicts.as_ref().is_some_and(|shown| *shown.scope() == scope) {
+                self.close_conflicts();
+            }
             return false;
         }
         let mut loaded = ConflictsModel::new(scope, conflicts);

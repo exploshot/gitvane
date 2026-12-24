@@ -224,6 +224,15 @@ fn preview_text(preview: &BranchIntegrationPreview) -> String {
             Some(reason) => format!("blocked: {reason:?}"),
             None => "available".to_owned(),
         };
+        let rebase = match candidate
+            .remote_rewrite
+            .as_ref()
+            .map(shared_types::RemoteRewrite::warning_text)
+            .filter(|warning| !warning.is_empty())
+        {
+            Some(warning) => format!("{rebase}. {warning}"),
+            None => rebase,
+        };
         text.push_str(&format!(
             "{} at {}: fast-forward {}, merge {}, rebase {} ({} source commits, {} target commits)\n",
             views::sanitize(&candidate.target_ref),
@@ -243,6 +252,17 @@ fn preview_text(preview: &BranchIntegrationPreview) -> String {
 }
 
 async fn integrate(target: &Target, request: BranchIntegrationRequest) -> Result<Output, Failure> {
+    if request.operation == BranchIntegrationOperation::Rebase {
+        super::git::warn_rewrite(
+            target,
+            shared_types::DestructiveOperation::RewriteRange {
+                upstream_oid: Some(request.expected_target_oid.clone()),
+                head_oid: request.expected_source_oid.clone(),
+            },
+            true,
+        )
+        .await?;
+    }
     let result = target.mutate(MutationOperation::IntegrateBranches { request }).await?;
     expect_mutation!(result, IntegrateBranches(outcome), RUN_COMMAND);
     outcome_output(RUN_COMMAND, outcome)

@@ -10,6 +10,8 @@ GitVane starts coding agents only where you allow it. You decide this for each r
 
 GitVane never switches between the last two on its own. If a microVM cannot start, the run fails with the reason.
 
+A microVM on Linux needs hardware virtualization enabled and read/write access to `/dev/kvm` for your user. On macOS it needs hardware supported by the macOS Virtualization framework and a GitVane build signed with the virtualization entitlement. Both need the guest image and agent layers downloaded before a run can start. **On this computer** needs the agent program installed on that computer; it does not need KVM or macOS virtualization.
+
 ## Setting the choice
 
 - **In the app:** open the settings of the repository and select **Agents**. GitVane also asks when you start an agent in a repository that has no choice yet.
@@ -32,6 +34,7 @@ Choose this only for code and tasks you trust.
 
 - Each run gets its own worktree. This avoids mix-ups with your checkout. **It does not protect you:** the agent can still reach everything you can reach.
 - The agent program gets a short list of environment variables, such as `HOME`, `USER`, `SHELL`, the language settings and the certificate paths. Other variables of your session, for example tokens, are not passed on. Files with credentials in your home directory stay readable for the agent.
+- An agent can leave Git hooks behind that later run as you, outside the agent run.
 - When a run ends or you stop it, GitVane ends the program and the processes that belong to it. A program that the agent has detached from them can keep running.
 - **After a crash of GitVane on macOS,** the agent keeps running until GitVane starts again. With an API key account, another user of this computer can take the address the agent uses in that time and receive the prompts and the value of this run, but not the key. On Linux the agent program ends together with GitVane; programs it started can keep running.
 
@@ -71,3 +74,5 @@ gv account model automatic <account-id> <subscription-first|subscription-only|ap
 ```
 
 GitVane does not hand the API key to the agent program. The program gets a value that is valid for this run only and an address on this computer. GitVane adds the key when it forwards the request.
+
+Spending and tool limits cover requests that go through GitVane. **Without a microVM, the agent runs as you and can bypass those limits:** it can read keys from an unlocked key store on Linux, call services directly, or use `gv` to change the limits and repository settings. A cleaned environment and a separate worktree do not prevent this.

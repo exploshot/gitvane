@@ -586,6 +586,14 @@ impl RepositoryView {
         let removes_submodule = operations
             .iter()
             .any(|operation| matches!(operation, MutationOperation::RemoveSubmodule { .. }));
+        let stash_commits = operations
+            .iter()
+            .map(|operation| match operation {
+                MutationOperation::PopStash { request } => Some(request.oid.clone()),
+                MutationOperation::ApplyStash { request } => Some(request.oid.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
         let working = self.runtime.mutate_each(self.path.clone(), operations);
         self.ref_mutations += 1;
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
@@ -613,6 +621,11 @@ impl RepositoryView {
                     None => {
                         failed = true;
                         view.report_operation_error(failure, error, cx);
+                        if matches!(error, shared_errors::Error::StashMutationRefused {
+                            reason: shared_errors::StashMutationRefusal::ConflictsOnApply { .. }, ..
+                        }) && let Some(Some(oid)) = stash_commits.get(index) {
+                            view.replace_conflicts(crate::model::ConflictScope::Stash(oid.clone()), cx);
+                        }
                     }
                 }
             }

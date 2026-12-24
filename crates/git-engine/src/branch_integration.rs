@@ -438,6 +438,7 @@ fn candidate(
     target: BranchTip<'_>,
     worktrees: &[shared_types::Worktree],
     source_worktree_reason: &Option<BranchIntegrationBlockReason>,
+    include_warning: bool,
 ) -> Result<BranchIntegrationCandidate, Error> {
     let BranchTip { name: source_ref, oid: source_oid } = source;
     let BranchTip { name: target_ref, oid: target_oid } = target;
@@ -490,10 +491,23 @@ fn candidate(
         target_oid: target_oid.to_string(),
         fast_forward,
         blocked_reason,
-        rebase_reason,
         source_commit_count,
         target_commit_count,
         moved_commit_ids: source_commits(repo, source_oid, target_oid)?,
+        remote_rewrite: if include_warning && rebase_reason.is_none() {
+            Some(crate::consequences::remote_rewrite(
+                repo_path.to_str().ok_or_else(|| Error::Validation {
+                    reason: NON_UTF8_SESSION_PATH.to_owned(),
+                })?,
+                repo,
+                (source_ref, source_oid),
+                &[target_oid],
+                &|| Ok(()),
+            )?)
+        } else {
+            None
+        },
+        rebase_reason,
     })
 }
 
@@ -553,6 +567,7 @@ pub fn preview_branch_integration_scoped(
                 BranchTip { name: target_ref, oid: target_oid },
                 &worktrees,
                 &source_reason,
+                true,
             )?],
         });
     }
@@ -576,6 +591,7 @@ pub fn preview_branch_integration_scoped(
             BranchTip { name: target_ref, oid: target_oid },
             &worktrees,
             &source_reason,
+            false,
         )?);
     }
     candidates.sort_by(|left, right| left.target_ref.cmp(&right.target_ref));
@@ -624,6 +640,7 @@ fn require_candidate(
         BranchTip { name: &request.target_ref, oid: target_oid },
         &worktrees,
         &source_reason,
+        false,
     )?;
     if candidate.source_commit_count == 0 {
         return Err(refusal(BranchIntegrationRejection::Empty));

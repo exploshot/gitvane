@@ -11,7 +11,10 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use git2::{DiffOptions, Index, IndexConflict, IndexEntry, ObjectType, Oid, Patch, Repository};
+use git2::{
+    DiffOptions, ErrorCode, Index, IndexConflict, IndexEntry, ObjectType, Oid, Patch, Repository,
+    RepositoryState,
+};
 use rustix::fs::{
     AtFlags, FileType, Mode, OFlags, RawMode, mkdirat, open, openat, readlinkat, renameat, statat,
     symlinkat, unlinkat,
@@ -42,6 +45,53 @@ pub(crate) fn conflict_paths(operation: &'static str, index: &Index) -> Result<V
     Ok(paths.into_iter().collect())
 }
 
+const HEAD_REF: &str = "HEAD";
+const MERGE_HEAD_REF: &str = "MERGE_HEAD";
+const REBASE_HEAD_REF: &str = "REBASE_HEAD";
+const CHERRY_PICK_HEAD_REF: &str = "CHERRY_PICK_HEAD";
+const REVERT_PARENT_REF: &str = "REVERT_HEAD^";
+
+fn conflict_revision(repo: &Repository, revision: &str) -> Result<Option<String>, Error> {
+    match repo.revparse_single(revision) {
+        Ok(object) => Ok(Some(
+            object
+                .peel_to_commit()
+                .map_err(|error| git_err(LIST_CONFLICTS, error))?
+                .id()
+                .to_string(),
+        )),
+        Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {
+            Ok(None)
+        }
+        Err(error) => Err(git_err(LIST_CONFLICTS, error)),
+    }
+}
+
+fn conflict_side_labels(repo: &Repository) -> Result<[Option<String>; 2], Error> {
+    let ours = match repo.head() {
+        Ok(head) if head.is_branch() => {
+            Some(head.shorthand().map_err(|error| git_err(LIST_CONFLICTS, error))?.to_owned())
+        }
+        Ok(_) => conflict_revision(repo, HEAD_REF)?,
+        Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => None,
+        Err(error) => return Err(git_err(LIST_CONFLICTS, error)),
+    };
+    let theirs = match repo.state() {
+        RepositoryState::Merge => conflict_revision(repo, MERGE_HEAD_REF)?,
+        RepositoryState::Rebase
+        | RepositoryState::RebaseInteractive
+        | RepositoryState::RebaseMerge => conflict_revision(repo, REBASE_HEAD_REF)?,
+        RepositoryState::CherryPick | RepositoryState::CherryPickSequence => {
+            conflict_revision(repo, CHERRY_PICK_HEAD_REF)?
+        }
+        RepositoryState::Revert | RepositoryState::RevertSequence => {
+            conflict_revision(repo, REVERT_PARENT_REF)?
+        }
+        _ => None,
+    };
+    Ok([ours, theirs])
+}
+
 const CONFLICT_START: &[u8] = b"<<<<<<<";
 const CONFLICT_ANCESTOR: &[u8] = b"|||||||";
 const CONFLICT_DIVIDER: &[u8] = b"=======";
@@ -70,17 +120,20 @@ const CONFLICT_NOT_UTF8: &str = "conflict content is binary or not valid UTF-8";
 
 pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error> {
     let repo = open_repository(repo_path)?;
+    let side_labels = conflict_side_labels(&repo)?;
     let index = repo.index().map_err(|err| git_err("repo_index", err))?;
     let conflicts = index.conflicts().map_err(|err| git_err("index_conflicts", err))?;
     let mut result = Vec::new();
     let mut content_bytes = 0usize;
 
     for conflict in conflicts {
-        result.push(conflict_file(
+        let mut conflict = conflict_file(
             &repo,
             conflict.map_err(|err| git_err("index_conflict_next", err))?,
             &mut content_bytes,
-        )?);
+        )?;
+        conflict.side_labels = side_labels.clone();
+        result.push(conflict);
     }
 
     Ok(result)
@@ -459,7 +512,16 @@ fn conflict_file(
         None => None,
     };
 
-    Ok(MergeConflict { path, workdir_oid, ancestor, ours, theirs, hunks, editor })
+    Ok(MergeConflict {
+        path,
+        side_labels: [None, None],
+        workdir_oid,
+        ancestor,
+        ours,
+        theirs,
+        hunks,
+        editor,
+    })
 }
 
 fn line_offsets(content: &[u8]) -> Vec<usize> {

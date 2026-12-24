@@ -39,6 +39,8 @@ pub struct BranchIntegrationCandidate {
     pub source_commit_count: u32,
     pub target_commit_count: u32,
     pub moved_commit_ids: Vec<String>,
+    #[serde(default)]
+    pub remote_rewrite: Option<crate::RemoteRewrite>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

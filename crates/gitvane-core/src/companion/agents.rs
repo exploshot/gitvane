@@ -527,7 +527,7 @@ async fn options(
     let accounts = listed_accounts(&registry)?;
     let automatic_paid_by_key = automatic_may_pay_by_key(&registry);
     let flows = listed_flows(session, &services, &local).await?;
-    let status = agent_settings_status(&store, &app_data_dir()?).await?;
+    let status = agent_settings_status(&app_data_dir()?, Some(choice)).await?;
     let ready = agent_setup_gaps(&registry, &status, Some(choice)).await?.is_empty();
     let stated = format!("{place:?}{accounts:?}{automatic_paid_by_key}{flows:?}");
     Ok(CompanionAgentOptions {

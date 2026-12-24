@@ -37,6 +37,7 @@ use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
 use tokio::sync::broadcast;
 use workspace_runtime::agent_run_launch::cli_search_paths_without_shell;
+use workspace_runtime::agent_runs::show_repository_choice;
 use workspace_runtime::gitvane_account::{GitVaneAccountService, WatchHints};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::reads::ReadOperation;
@@ -62,11 +63,29 @@ pub(crate) const BUILD_ACCOUNT_RELAY_URL: Option<&str> =
     option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
 const BUILD_COMMIT: Option<&str> = option_env!("GITVANE_BUILD_COMMIT");
 
+#[derive(Debug, Clone)]
+pub struct AgentStatuses {
+    pub everywhere: AgentSettingsStatus,
+    pub repository: Option<(PathBuf, AgentSettingsStatus)>,
+}
+
 fn core_agent_status(
     store: Arc<SqlStore>,
     data_dir: PathBuf,
-) -> RuntimeFuture<AgentSettingsStatus> {
-    Box::pin(async move { model_providers::agent_settings_status(&store, &data_dir).await })
+    common: Option<PathBuf>,
+) -> RuntimeFuture<AgentStatuses> {
+    Box::pin(async move {
+        let repository = match common {
+            Some(common) => {
+                let choice = show_repository_choice(&store, &common)?;
+                let status = model_providers::agent_settings_status(&data_dir, choice).await?;
+                Some((common, status))
+            }
+            None => None,
+        };
+        let everywhere = model_providers::agent_settings_status(&data_dir, None).await?;
+        Ok(AgentStatuses { everywhere, repository })
+    })
 }
 
 fn core_snapshot_usage(
@@ -319,8 +338,11 @@ impl ManagedBackend {
         self
     }
 
-    pub fn agent_status(&self) -> RuntimeFuture<AgentSettingsStatus> {
-        run_on(&self.handle, core_agent_status(Arc::clone(&self.store), self.data_dir.clone()))
+    pub fn agent_status(&self, common: Option<PathBuf>) -> RuntimeFuture<AgentStatuses> {
+        run_on(
+            &self.handle,
+            core_agent_status(Arc::clone(&self.store), self.data_dir.clone(), common),
+        )
     }
 
     pub fn snapshot_usage(&self) -> RuntimeFuture<PullRequestSnapshotUsage> {

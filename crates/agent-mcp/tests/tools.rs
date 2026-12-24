@@ -254,6 +254,7 @@ async fn conflict_proposal_refuses_a_path_outside_the_live_conflict_set() {
     let source = FakeSource::new(vec![
         status(BASE_OID),
         ReadResult::MergeConflicts(vec![MergeConflict {
+            side_labels: [None, None],
             workdir_oid: None,
             path: "inside.txt".to_owned(),
             ancestor: None,
@@ -334,6 +335,7 @@ async fn proposal_calls_return_stable_preview_references_without_mutations() {
         diff("file.txt", "change\n"),
         status(BASE_OID),
         ReadResult::MergeConflicts(vec![MergeConflict {
+            side_labels: [None, None],
             workdir_oid: None,
             path: "file.txt".to_owned(),
             ancestor: None,

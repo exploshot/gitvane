@@ -1042,6 +1042,8 @@ pub struct ConflictEditor {
 #[serde(rename_all = "camelCase")]
 pub struct MergeConflict {
     pub path: String,
+    #[serde(default)]
+    pub side_labels: [Option<String>; 2],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workdir_oid: Option<String>,
     pub ancestor: Option<ConflictBlob>,
@@ -2141,7 +2143,7 @@ pub struct OperationConsequence {
     pub remote_rewrite: Option<RemoteRewrite>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteRewrite {
     pub published_commits: usize,

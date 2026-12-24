@@ -20,7 +20,7 @@ pub enum ReviewRepositoryBudget {
     ProtocolBytes,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReviewRepositoryRejection {
     #[error("repository host is invalid")]
     InvalidHost,
@@ -29,9 +29,9 @@ pub enum ReviewRepositoryRejection {
     #[error("repository locator is invalid")]
     InvalidLocator,
     #[error(
-        "repository origin does not match the connected account: connect the account for the origin host, or point origin at that account's repository"
+        "repository origin mismatch: expected {expected}, found {actual}; connect the account for the origin host, or point origin at that account's repository"
     )]
-    OriginMismatch,
+    OriginMismatch { expected: String, actual: String },
     #[error("repository transport is not permitted")]
     UnsafeTransport,
     #[error("repository directory is unsafe")]

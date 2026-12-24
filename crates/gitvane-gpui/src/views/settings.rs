@@ -43,14 +43,14 @@ use crate::element_ids::{
     SETTINGS_UNAVAILABLE_SELECTOR, SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
-use crate::managed::ManagedBackend;
+use crate::managed::{AgentStatuses, ManagedBackend};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, LayerForm, ManagedCommand, ManagedPage, ManagedRow,
     ManagedState, ManagementConfirmation, ModelBusy, RepositoryTarget, SavedSession,
     SettingsDestination, SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage,
-    agent_status_rows, appearance_draft, category_group, live_effect, page_group,
-    snapshot_usage_rows,
+    agent_status_loading_rows, agent_status_rows, appearance_draft, category_group, live_effect,
+    page_group, snapshot_usage_rows,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers,
@@ -179,7 +179,7 @@ pub struct SettingsView {
     repository: Option<PathBuf>,
     signing_generation: u64,
     outcome: Vec<ManagedRow>,
-    agent_status: Option<AgentSettingsStatus>,
+    agent_status: Option<AgentStatuses>,
     agent_status_loading: bool,
     snapshot_usage: Option<PullRequestSnapshotUsage>,
     snapshot_usage_loading: bool,
@@ -299,7 +299,20 @@ impl SettingsView {
     }
 
     pub fn agent_status(&self) -> Option<&AgentSettingsStatus> {
-        self.agent_status.as_ref()
+        let statuses = self.agent_status.as_ref()?;
+        match self.model.scope() {
+            SettingScope::Global => Some(&statuses.everywhere),
+            SettingScope::Repository => statuses
+                .repository
+                .as_ref()
+                .filter(|(common, _)| self.model.common() == Some(common.as_path()))
+                .map(|(_, status)| status),
+        }
+    }
+
+    fn agent_status_missing(&self) -> bool {
+        self.agent_status().is_none()
+            && (self.agent_status.is_none() || self.model.common().is_some())
     }
 
     pub fn managed_page(&self) -> Option<ManagedPage> {
@@ -383,13 +396,14 @@ impl SettingsView {
     }
 
     fn load_agent_status(&mut self, cx: &mut Context<Self>) {
+        let common = self.model.common().map(Path::to_path_buf);
         self.load_optional(
             (
                 copy::JOB_LOADING_AGENT_STATUS,
                 copy::AGENT_STATUS_LOAD_GROUP,
                 copy::AGENT_STATUS_LOAD_FAILED,
             ),
-            ManagedBackend::agent_status,
+            |backend| backend.agent_status(common),
             |view| (&mut view.agent_status_loading, &mut view.agent_status),
             cx,
         );
@@ -414,7 +428,7 @@ impl SettingsView {
     fn load_optional<T: 'static>(
         &mut self,
         (label, group, failure): (&'static str, &'static str, &'static str),
-        load: fn(&ManagedBackend) -> RuntimeFuture<T>,
+        load: impl FnOnce(&ManagedBackend) -> RuntimeFuture<T>,
         state: fn(&mut Self) -> (&mut bool, &mut Option<T>),
         cx: &mut Context<Self>,
     ) {
@@ -433,6 +447,9 @@ impl SettingsView {
                 Ok(value) => {
                     view.messages.update(cx, |messages, cx| messages.dismiss_group(group, cx));
                     *state(view).1 = Some(value);
+                    if view.agent_status_missing() {
+                        view.load_agent_status(cx);
+                    }
                 }
                 Err(error) => report_to(
                     &view.messages,
@@ -824,6 +841,7 @@ impl SettingsView {
         self.refresh_shortcuts(cx);
         self.refresh_saved_tabs(cx);
         self.start_watch(cx);
+        self.load_agent_status(cx);
         cx.notify();
     }
 
@@ -1376,7 +1394,7 @@ impl SettingsView {
         let before = self.model.page().selected;
         change(&mut self.model);
         let category_changed = self.model.page().selected != before;
-        if category_changed || self.agent_status.is_none() {
+        if category_changed || self.agent_status_missing() {
             self.load_agent_status(cx);
         }
         if category_changed {
@@ -1630,7 +1648,11 @@ impl SettingsView {
         if self.model.page().selected != Some(SettingCategory::Agents) {
             return None;
         }
-        self.agent_status.as_ref().map(|status| {
+        let rows = match self.agent_status() {
+            Some(status) => Some(agent_status_rows(status)),
+            None => self.agent_status_loading.then(agent_status_loading_rows),
+        };
+        rows.map(|rows| {
             let reopen = secondary_button(
                 SETTINGS_AGENT_SETUP_ID,
                 copy::AGENT_SETUP_REOPEN,
@@ -1640,13 +1662,7 @@ impl SettingsView {
                 copy::SETTINGS_GROUP_AGENT_STATUS,
                 None,
                 Some(reopen.into_any_element()),
-                Self::managed_rows(
-                    &agent_status_rows(status),
-                    &[],
-                    &ModelBusy::default(),
-                    None,
-                    cx,
-                ),
+                Self::managed_rows(&rows, &[], &ModelBusy::default(), None, cx),
             )
         })
     }
@@ -1676,7 +1692,7 @@ impl SettingsView {
             model: &self.model,
             selected: self.model.page().selected,
             managed: self.managed.as_ref().map(|(page, state)| (*page, state)),
-            agent_status: self.agent_status.as_ref(),
+            agent_status: self.agent_status(),
             repository: self.repository.as_deref(),
             shortcuts: self.shortcuts.entries().len(),
             saved_tabs: self.saved_tabs,
@@ -1757,7 +1773,7 @@ impl SettingsView {
                         .map(|(_, buffer)| buffer.as_str()),
                     recording: self.recording,
                     shortcuts: &self.shortcuts,
-                    agent_status: self.agent_status.as_ref(),
+                    agent_status: self.agent_status(),
                     syntax: SyntaxEditorState {
                         language: self.syntax_language,
                         hex: self.syntax_hex.as_ref().map(|(kind, text)| (*kind, text.as_str())),

@@ -1028,6 +1028,15 @@ pub fn snapshot_usage_rows(usage: &PullRequestSnapshotUsage) -> Vec<ManagedRow> 
     )]
 }
 
+pub fn agent_status_loading_rows() -> Vec<ManagedRow> {
+    [
+        (copy::AGENT_BACKEND_ID, copy::AGENT_BACKEND_TITLE),
+        (copy::AGENT_MCP_ID, copy::AGENT_MCP_TITLE),
+    ]
+    .map(|(id, title)| row(id, title, copy::JOB_LOADING_AGENT_STATUS.to_owned(), Vec::new()))
+    .into()
+}
+
 pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {
     let endpoint = match (status.mcp_endpoint_enabled, &status.mcp_endpoint_address) {
         (true, Some(address)) => address.clone(),

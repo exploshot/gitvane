@@ -217,7 +217,7 @@ async fn credential_source_refuses_different_account_origin_and_intent() {
     assert!(refusals.iter().all(|reason| matches!(
         reason,
         ReviewRepositoryRejection::IdentityMismatch
-            | ReviewRepositoryRejection::OriginMismatch
+            | ReviewRepositoryRejection::OriginMismatch { .. }
             | ReviewRepositoryRejection::CredentialUnavailable
     )));
     assert!(

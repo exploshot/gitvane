@@ -609,10 +609,10 @@ impl AgentRunBackend {
         &self,
         repository_choice: Option<shared_types::RepositoryAgentChoice>,
     ) -> RuntimeFuture<Vec<AgentSetupGap>> {
-        let (backend, store) = (self.clone(), Arc::clone(&self.store));
+        let backend = self.clone();
         run_on(&self.handle, async move {
             let (registry, _) = backend.pool().await?;
-            let status = agent_settings_status(&store, &app_data_dir()?).await?;
+            let status = agent_settings_status(&app_data_dir()?, repository_choice).await?;
             agent_setup_gaps(&registry, &status, repository_choice).await
         })
     }

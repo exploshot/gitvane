@@ -11,3 +11,9 @@ pub struct CommitPullRequest {
     pub merged: bool,
     pub base_branch: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitPullRequests {
+    pub requests: Vec<CommitPullRequest>,
+    pub incomplete: bool,
+}

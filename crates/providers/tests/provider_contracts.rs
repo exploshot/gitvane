@@ -120,9 +120,11 @@ fn commit_pull_request_pair(kind: ProviderKind) -> Value {
 }
 
 fn assert_commit_pull_request_pair(
-    outcome: CapabilityOutcome<Vec<providers::contract::commit_pull_requests::CommitPullRequest>>,
+    outcome: CapabilityOutcome<providers::contract::commit_pull_requests::CommitPullRequests>,
 ) {
-    let requests = outcome.into_available().unwrap();
+    let answer = outcome.into_available().unwrap();
+    assert!(!answer.incomplete);
+    let requests = answer.requests;
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].number, 7);
     assert_eq!(requests[0].title, "First request");
@@ -168,16 +170,21 @@ async fn github_commit_pull_requests_bounds_and_validates_the_small_read() {
     assert!(adapter.commit_pull_requests(&repository, "abc1234").await.is_err());
     transport.assert_zero_requests();
     assert_commit_pull_request_pair(adapter.commit_pull_requests(&repository, HEAD).await.unwrap());
-    for _ in 0..3 {
-        assert!(matches!(
-            adapter.commit_pull_requests(&repository, HEAD).await,
-            Err(Error::Validation { .. })
-        ));
+    for expected in [[7], [8], [8]] {
+        let answer = adapter
+            .commit_pull_requests(&repository, HEAD)
+            .await
+            .unwrap()
+            .into_available()
+            .unwrap();
+        assert!(answer.incomplete);
+        let numbers: Vec<u64> = answer.requests.iter().map(|request| request.number).collect();
+        assert_eq!(numbers, expected);
     }
     let absent =
         adapter.commit_pull_requests(&repository, BASE).await.unwrap().into_available().unwrap();
     assert!(transport.request_count() >= 7);
-    assert!(absent.is_empty());
+    assert!(absent.requests.is_empty() && !absent.incomplete);
     assert!(matches!(
         adapter.commit_pull_requests(&repository, HEAD).await,
         Err(Error::ProviderResponse { status_code: 403, .. })
@@ -222,16 +229,25 @@ async fn gitlab_commit_pull_requests_bounds_and_validates_the_small_read() {
     assert!(adapter.commit_pull_requests(&repository, "main").await.is_err());
     transport.assert_zero_requests();
     assert_commit_pull_request_pair(adapter.commit_pull_requests(&repository, HEAD).await.unwrap());
-    for _ in 0..3 {
-        assert!(matches!(
-            adapter.commit_pull_requests(&repository, HEAD).await,
-            Err(Error::Validation { .. })
-        ));
+    for expected in [[7], [8]] {
+        let answer = adapter
+            .commit_pull_requests(&repository, HEAD)
+            .await
+            .unwrap()
+            .into_available()
+            .unwrap();
+        assert!(answer.incomplete);
+        let numbers: Vec<u64> = answer.requests.iter().map(|request| request.number).collect();
+        assert_eq!(numbers, expected);
     }
+    assert!(matches!(
+        adapter.commit_pull_requests(&repository, HEAD).await,
+        Err(Error::Validation { .. })
+    ));
     let absent =
         adapter.commit_pull_requests(&repository, BASE).await.unwrap().into_available().unwrap();
     assert!(transport.request_count() >= 6);
-    assert!(absent.is_empty());
+    assert!(absent.requests.is_empty() && !absent.incomplete);
     assert!(matches!(
         adapter.commit_pull_requests(&repository, HEAD).await,
         Err(Error::ProviderResponse { status_code: 401, .. })

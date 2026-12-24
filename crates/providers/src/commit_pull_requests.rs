@@ -4,7 +4,9 @@ use serde_json::Value;
 use shared_errors::Result;
 
 use crate::contract::capability::{Capability, CapabilityOutcome};
-use crate::contract::commit_pull_requests::{CommitPullRequest, MAX_COMMIT_PULL_REQUESTS};
+use crate::contract::commit_pull_requests::{
+    CommitPullRequest, CommitPullRequests, MAX_COMMIT_PULL_REQUESTS,
+};
 use crate::contract::dto::{ChangeRequestState, web_url_within};
 use crate::contract::identity::{ProviderKind, RepositoryIdentity};
 use crate::contract::sync::bounded_title;
@@ -21,7 +23,7 @@ impl GithubAdapter {
         &self,
         repository: &RepositoryIdentity,
         commit_oid: &str,
-    ) -> Result<CapabilityOutcome<Vec<CommitPullRequest>>> {
+    ) -> Result<CapabilityOutcome<CommitPullRequests>> {
         let oid = wire::commit_oid(commit_oid, COMMIT_FIELD)?;
         let mut path = self.repository_path(repository).await?;
         path.extend(["commits".to_owned(), oid, "pulls".to_owned()]);
@@ -39,7 +41,7 @@ impl GitlabAdapter {
         &self,
         repository: &RepositoryIdentity,
         commit_oid: &str,
-    ) -> Result<CapabilityOutcome<Vec<CommitPullRequest>>> {
+    ) -> Result<CapabilityOutcome<CommitPullRequests>> {
         let oid = wire::commit_oid(commit_oid, COMMIT_FIELD)?;
         let mut path = self.repository_path(repository)?;
         path.extend([
@@ -62,7 +64,7 @@ impl ForgejoAdapter {
         &self,
         repository: &RepositoryIdentity,
         commit_oid: &str,
-    ) -> Result<CapabilityOutcome<Vec<CommitPullRequest>>> {
+    ) -> Result<CapabilityOutcome<CommitPullRequests>> {
         wire::commit_oid(commit_oid, COMMIT_FIELD)?;
         if repository.scope() != self.rest().scope() {
             return Err(wire::rejected("repository account scope"));
@@ -74,30 +76,30 @@ impl ForgejoAdapter {
 fn parse_response(
     response: CapabilityOutcome<Option<Value>>,
     repository: &RepositoryIdentity,
-) -> Result<CapabilityOutcome<Vec<CommitPullRequest>>> {
+) -> Result<CapabilityOutcome<CommitPullRequests>> {
     let value = match response {
         CapabilityOutcome::Available(Some(value)) => value,
-        CapabilityOutcome::Available(None) => return Ok(CapabilityOutcome::Available(Vec::new())),
+        CapabilityOutcome::Available(None) => {
+            return Ok(CapabilityOutcome::Available(CommitPullRequests {
+                requests: Vec::new(),
+                incomplete: false,
+            }));
+        }
         CapabilityOutcome::Unavailable { capability, detail } => {
             return Ok(CapabilityOutcome::Unavailable { capability, detail });
         }
     };
     let items = wire::root_list(&value, RESPONSE_FIELD)?;
-    if items.len() > MAX_COMMIT_PULL_REQUESTS {
-        return Err(wire::rejected(RESPONSE_FIELD));
-    }
+    let mut incomplete = items.len() >= MAX_COMMIT_PULL_REQUESTS;
     let mut numbers = BTreeSet::new();
-    let requests = items
-        .iter()
-        .map(|value| {
-            let request = parse_pull_request(value, repository)?;
-            if !numbers.insert(request.number) {
-                return Err(wire::rejected(RESPONSE_FIELD));
-            }
-            Ok(request)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(CapabilityOutcome::Available(requests))
+    let mut requests = Vec::new();
+    for value in items.iter().take(MAX_COMMIT_PULL_REQUESTS) {
+        match parse_pull_request(value, repository) {
+            Ok(request) if numbers.insert(request.number) => requests.push(request),
+            Ok(_) | Err(_) => incomplete = true,
+        }
+    }
+    Ok(CapabilityOutcome::Available(CommitPullRequests { requests, incomplete }))
 }
 
 fn parse_pull_request(value: &Value, repository: &RepositoryIdentity) -> Result<CommitPullRequest> {

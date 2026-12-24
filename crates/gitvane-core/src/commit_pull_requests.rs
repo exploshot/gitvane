@@ -1,5 +1,5 @@
 use providers::contract::capability::CapabilityOutcome;
-use providers::contract::commit_pull_requests::CommitPullRequest;
+use providers::contract::commit_pull_requests::CommitPullRequests;
 use shared_errors::Error;
 
 use crate::provider_commands::repository_identity_from_parts;
@@ -11,7 +11,7 @@ pub async fn commit_pull_requests(
     provider_account_id: &str,
     repository_remote_id: String,
     commit_oid: &str,
-) -> Result<CapabilityOutcome<Vec<CommitPullRequest>>, Error> {
+) -> Result<CapabilityOutcome<CommitPullRequests>, Error> {
     let (account, repository) =
         resolve_provider_repository(environment, provider_account_id, repository_remote_id).await?;
     let connection = environment.provider().connection(&account.connection_id).await?;

@@ -63,7 +63,7 @@ enum PreviewHost {
             if link != "connected" { try files.write(lastKnown, of: computer) }
         } catch { fatalError("\(error)") }
         secrets.refuseReads(screen == "unread")
-        let state = states[link] ?? .connected
+        guard let state = states[link] else { fatalError("unknown link \(link)") }
         let isQuiet = settings.string(forKey: "world") == "quiet"
         let refused = settings.string(forKey: "refusal") ?? refusals[screen]
         let answers = refused.map { [FixtureConnection.Answer.refused($0)] }

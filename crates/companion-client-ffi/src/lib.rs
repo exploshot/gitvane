@@ -196,6 +196,11 @@ impl From<CoreCapability> for CompanionCapability {
     }
 }
 
+#[uniffi::export]
+pub fn companion_capabilities() -> Vec<CompanionCapability> {
+    CoreCapability::ALL.into_iter().map(CompanionCapability::from).collect()
+}
+
 fn capability_list(capabilities: &BTreeSet<CoreCapability>) -> Vec<CompanionCapability> {
     capabilities.iter().copied().map(CompanionCapability::from).collect()
 }

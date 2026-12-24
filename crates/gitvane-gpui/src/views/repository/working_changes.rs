@@ -503,15 +503,18 @@ impl RepositoryView {
     }
 
     fn revision_target(&self) -> Option<DiffTarget> {
+        if self.comparing() {
+            return self.compare_files.target().cloned();
+        }
         let sha = self.graph_selected.as_ref().filter(|_| self.shown_stash.is_none())?;
         let (node, _) = self.graph.detail(sha)?;
         Some(commit_diff_target(sha, &node.parents))
     }
 
-    fn revert_hunk(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
+    fn revert_hunk(&mut self, file: usize, hunk: Option<usize>, cx: &mut Context<Self>) {
         let operation = self
             .revision_target()
-            .and_then(|target| self.diff.revert_operation(&target, file, hunk));
+            .and_then(|target| self.diff.revert_change_operation(&target, file, hunk));
         match operation {
             Some(operation) => self.run_mutation(WorkingMutation::revert_hunk(operation), None, cx),
             None => self.report_hunk_not_actionable(cx),
@@ -520,8 +523,7 @@ impl RepositoryView {
 
     fn revert_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
         let entity = cx.entity();
-        (!self.comparing() && self.revision_target().is_some())
-            .then(|| revert_hunk_action(entity, Self::revert_hunk))
+        self.revision_target().is_some().then(|| revert_hunk_action(entity, Self::revert_hunk))
     }
 
     pub(super) fn hunk_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
@@ -529,7 +531,8 @@ impl RepositoryView {
             return self.revert_action(cx);
         };
         let entity = cx.entity();
-        Some(Rc::new(move |file: usize, hunk: usize, chosen: usize| {
+        Some(Rc::new(move |file: usize, hunk: Option<usize>, chosen: usize| {
+            let hunk = hunk?;
             let primary_entity = entity.clone();
             let discard_entity = entity.clone();
             match side {

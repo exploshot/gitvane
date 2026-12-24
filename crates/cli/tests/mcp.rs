@@ -1648,6 +1648,7 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
         "git.file.ignore",
         "git.file.open",
         "git.file.reveal",
+        "git.file.revert",
         "git.patch.apply",
         "git.patch.from-commit",
         "git.diff.context",

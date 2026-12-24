@@ -2445,7 +2445,15 @@ fn core_symlinks_enabled_from_config(
     config: &Config,
     lookup_operation: &'static str,
 ) -> Result<bool, Error> {
-    match config.get_bool(CORE_SYMLINKS_KEY) {
+    enabled_by_default(config, CORE_SYMLINKS_KEY, lookup_operation)
+}
+
+pub(crate) fn enabled_by_default(
+    config: &Config,
+    key: &str,
+    lookup_operation: &'static str,
+) -> Result<bool, Error> {
+    match config.get_bool(key) {
         Ok(enabled) => Ok(enabled),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(true),
         Err(error) => Err(git_err(lookup_operation, error)),

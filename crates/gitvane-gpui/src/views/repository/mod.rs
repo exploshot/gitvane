@@ -186,7 +186,7 @@ mod coupling;
 mod dependencies;
 mod dependency_tab;
 mod diff_pane;
-mod discard;
+pub(super) mod discard;
 mod discards_modal;
 mod file_blame;
 mod history_detail;

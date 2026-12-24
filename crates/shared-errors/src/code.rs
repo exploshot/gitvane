@@ -871,6 +871,7 @@ define_error_codes! {
     Error::RefWriteProtected { .. } => "ref_write_protected", Refused,
     Error::RefOldValueMismatch { .. } => "ref_old_value_mismatch", Conflict,
     Error::TagTargetInvalid { .. } => "tag_target_invalid", InvalidInput,
+    Error::RevertFileRefused { .. } => "revert_file_refused", Refused,
     Error::PatchRejected { .. } => "patch_rejected", Refused,
     Error::PatchPathRefused { .. } => "patch_path_refused", Refused,
     Error::PatchConflict { .. } => "patch_conflict", Conflict,

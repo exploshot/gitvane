@@ -200,12 +200,12 @@ impl WorkingMutation {
     }
 
     pub fn revert_hunk(operation: MutationOperation) -> Self {
-        Self {
-            job: copy::JOB_REVERTING_HUNK,
-            failure: copy::HUNK_REVERT_FAILED,
-            operations: vec![operation],
-            follow: None,
-        }
+        let (job, failure) = if matches!(operation, MutationOperation::RevertFile { .. }) {
+            (copy::JOB_REVERTING_FILE, copy::FILE_REVERT_FAILED)
+        } else {
+            (copy::JOB_REVERTING_HUNK, copy::HUNK_REVERT_FAILED)
+        };
+        Self { job, failure, operations: vec![operation], follow: None }
     }
 
     pub fn commit(operation: MutationOperation) -> Self {

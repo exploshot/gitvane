@@ -736,6 +736,7 @@ prefixed_id!(working_group_id, WORKING_GROUP_PREFIX = "working-group-", &str);
 prefixed_id!(working_bulk_id, WORKING_BULK_PREFIX = "working-bulk-", &str);
 formatted_id!(hunk_stage_id(file: usize, hunk: usize) -> SharedString, "{HUNK_STAGE_PREFIX}{file}-{hunk}");
 formatted_id!(hunk_unstage_id(file: usize, hunk: usize) -> SharedString, "{HUNK_UNSTAGE_PREFIX}{file}-{hunk}");
+formatted_id!(file_revert_id(file: usize) -> SharedString, "{HUNK_REVERT_PREFIX}{file}-file");
 formatted_id!(hunk_revert_id(file: usize, hunk: usize) -> SharedString, "{HUNK_REVERT_PREFIX}{file}-{hunk}");
 formatted_id!(hunk_discard_id(file: usize, hunk: usize) -> SharedString, "{HUNK_DISCARD_PREFIX}{file}-{hunk}");
 formatted_id!(diff_line_selector => diff_line_id(anchor: LineAnchor), "{DIFF_LINE_PREFIX}{}-{}-{}", anchor.file, anchor.hunk, anchor.index);

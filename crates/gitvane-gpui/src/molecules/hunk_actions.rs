@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, Stateful, Window};
 
-use crate::atoms::{ButtonKind, ClickHandler, button, press};
+use crate::atoms::{ButtonKind, ClickHandler, TooltipExt, button, press};
 
 fn hunk_button(
     kind: ButtonKind,
@@ -11,6 +11,15 @@ fn hunk_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     button(kind, id, label, press(on_click)).min_h_0()
+}
+
+pub fn blocked_hunk_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    reason: &'static str,
+) -> Div {
+    layout::inline(layout::NORMAL)
+        .child(button(ButtonKind::Ghost, id, label, None).min_h_0().hint(reason))
 }
 
 pub fn hunk_actions(

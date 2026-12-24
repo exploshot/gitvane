@@ -52,7 +52,7 @@ const RESULT_MISMATCH: &str = "repository mutation response does not match its o
 const PURGE_PROGRESS_OVERFLOW: &str = "history purge progress exceeds supported job counters";
 const MERGE_MODES_CONFLICT: &str = "no_ff and ff_only cannot both be set";
 const MERGE_AWAITS_RESOLUTION: &str = "merge awaits resolution";
-const REVERT_TARGET_UNSUPPORTED: &str = "a hunk can be reverted only from a commit diff";
+const REVERT_TARGET_UNSUPPORTED: &str = "changes can be reverted only from a commit diff";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
@@ -108,6 +108,11 @@ pub enum MutationOperation {
     },
     ApplyPatch {
         request: PatchApplyRequest,
+    },
+    RevertFile {
+        target: DiffTarget,
+        path: String,
+        source_path: String,
     },
     RevertHunk {
         target: DiffTarget,
@@ -430,6 +435,7 @@ pub enum MutationResult {
     WriteDependencyBump(usize),
     DiscardHunk(DiscardCaptureOutcome),
     RestorePaths(DiscardCaptureOutcome),
+    RevertFile(DiscardCaptureOutcome),
     RestoreDiscard(DiscardRestoreOutcome),
     DeleteDiscard(()),
     ApplyPatch(PatchApplyOutcome),
@@ -546,6 +552,7 @@ impl MutationOperation {
             | Self::ApplySuggestion { .. }
             | Self::ApplyPatch { .. }
             | Self::RevertHunk { .. }
+            | Self::RevertFile { .. }
             | Self::ResolveConflicts { .. }
             | Self::StageFile { .. }
             | Self::UnstageFile { .. }
@@ -585,6 +592,7 @@ impl MutationOperation {
             Self::DeleteDiscard { .. } => "delete_discard",
             Self::ApplyPatch { .. } => "apply_patch",
             Self::RevertHunk { .. } => "revert_hunk",
+            Self::RevertFile { .. } => "revert_file",
             Self::ExecuteRebase { .. } => "execute_rebase_plan",
             Self::RunNativeRebase { .. } => "run_native_rebase",
             Self::ContinueNativeRebase { .. } => "continue_native_rebase",
@@ -811,6 +819,7 @@ impl MutationResult {
                     Self::ApplyPatch(_),
                     MutationOperation::ApplyPatch { .. } | MutationOperation::RevertHunk { .. },
                 )
+                | (Self::RevertFile(_), MutationOperation::RevertFile { .. })
                 | (Self::ExecuteRebase(_), MutationOperation::ExecuteRebase { .. })
                 | (Self::RunNativeRebase(_), MutationOperation::RunNativeRebase { .. })
                 | (Self::ContinueNativeRebase(_), MutationOperation::ContinueNativeRebase { .. })
@@ -1257,6 +1266,11 @@ fn dispatch_mutation(
         MutationOperation::ApplyPatch { request } => {
             git_engine::apply_patch(path, request).map(MutationResult::ApplyPatch)
         }
+        MutationOperation::RevertFile { target, path: file, source_path } => {
+            let (old, new) = revert_range(&target)?;
+            git_engine::revert_file(path, old, new, &file, &source_path)
+                .map(MutationResult::RevertFile)
+        }
         MutationOperation::RevertHunk {
             target,
             path: file,
@@ -1264,13 +1278,11 @@ fn dispatch_mutation(
             old_lines,
             new_start,
             new_lines,
-        } => revert_hunk(
-            path,
-            &target,
-            &file,
-            git_engine::HunkRange { old_start, old_lines, new_start, new_lines },
-        )
-        .map(MutationResult::ApplyPatch),
+        } => {
+            let (old, new) = revert_range(&target)?;
+            let range = git_engine::HunkRange { old_start, old_lines, new_start, new_lines };
+            git_engine::revert_hunk(path, old, new, &file, range).map(MutationResult::ApplyPatch)
+        }
         MutationOperation::ExecuteRebase { plan } => git_engine::execute_rebase_plan(
             path,
             plan,
@@ -1951,19 +1963,10 @@ pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
     crate::undo::journalled(path, Some(scope), environment, merge).map(merge_outcome)
 }
 
-fn revert_hunk(
-    path: &str,
-    target: &DiffTarget,
-    file: &str,
-    range: git_engine::HunkRange,
-) -> Result<PatchApplyOutcome, Error> {
+fn revert_range(target: &DiffTarget) -> Result<(Option<&str>, &str), Error> {
     match target {
-        DiffTarget::TreeToTree { old_sha, new_sha } => {
-            git_engine::revert_hunk(path, Some(old_sha), new_sha, file, range)
-        }
-        DiffTarget::EmptyTreeToTree { new_sha } => {
-            git_engine::revert_hunk(path, None, new_sha, file, range)
-        }
+        DiffTarget::TreeToTree { old_sha, new_sha } => Ok((Some(old_sha), new_sha)),
+        DiffTarget::EmptyTreeToTree { new_sha } => Ok((None, new_sha)),
         _ => Err(Error::Validation { reason: REVERT_TARGET_UNSUPPORTED.to_owned() }),
     }
 }

@@ -654,6 +654,12 @@ pub(super) fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
         | Error::CredentialStoreUnavailable { .. }
         | Error::CredentialFile { .. } => Refused::SignInNeeded,
         Error::PushRejected { .. } | Error::PushNonFastForward { .. } => Refused::PushRefused,
+        Error::RevertFileRefused { reason, .. } => match reason {
+            shared_errors::RevertFileRefusal::LocalChanges
+            | shared_errors::RevertFileRefusal::StagedChanges
+            | shared_errors::RevertFileRefusal::Occupied => Refused::LocalChangesInTheWay,
+            _ => Refused::HostRefused,
+        },
         Error::AutomaticFetchRefused { .. } => Refused::RemoteNeedsComputer,
         Error::PullConflict { .. } | Error::RebaseConflict { .. } => Refused::PullConflicts,
         Error::StashMutationRefused { reason, .. } => match reason {

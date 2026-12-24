@@ -309,7 +309,8 @@ fn graph_node(node: &MultiplanGraphNodeView, tab: &MultiplanTab, rect: Rect, dim
     let far = DetailLevel::from_zoom(scale) == DetailLevel::Far;
     let report = tab.plan_report(&node.id);
     let tone = if dimmed { BadgeTone::Neutral } else { node.pill.tone };
-    let kind = copy::multiplan_card_key(&node.key, node.rank, tab.is_changed(&node.id));
+    let rank = node.rank.filter(|_| !far);
+    let kind = copy::multiplan_card_key(&node.key, rank, tab.is_changed(&node.id));
     let blockers: Vec<&str> = node
         .waits_on
         .iter()

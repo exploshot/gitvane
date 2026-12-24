@@ -87,7 +87,7 @@ enum PreviewHost {
         show(screen, in: app)
         if settings.bool(forKey: "decide") { decide(in: app) }
         if let work = attempted[screen] { attempt(work, in: app) }
-        if let rewrite = previewed[screen] { open(rewrite, in: app) }
+        if let rewrite = previewed[screen] { Self.open(rewrite, in: app) }
         if screen == "commitMessage" {
             app.host?.keep(
                 "Page the commit graph in fixed blocks", for: UnsentKey(commitIn: FixtureWorld.busy.repositories[0].id))

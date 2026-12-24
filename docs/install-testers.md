@@ -18,8 +18,10 @@ checksums from that directory with `sha256sum -c SHA256SUMS` on Linux or
 The desktop workflow in `.github/workflows/desktop-bundles.yml` builds both
 packages on `v*` tags or manual dispatch and stores them in the configured
 registry. A manual dispatch on a tag with `publish` enabled can create a draft
-GitHub release; it requires a notarized macOS bundle. This describes the workflow,
-not the availability of a published release. AppImage and DMG packaging are not
+GitHub release. The tag has to be `v` plus the version in `Cargo.toml`. A tag like
+`v0.1.0-beta.1` or `v0.1.0-rc.1` makes a pre-release, whose macOS app may come
+without Apple's paid signature. A tag like `v0.1.0` requires a notarized macOS
+bundle. This describes the workflow, not the availability of a published release. AppImage and DMG packaging are not
 implemented.
 
 ### Linux
@@ -53,6 +55,12 @@ Without signing secrets the bundle is ad-hoc signed. `APPLE_CERTIFICATE` and
 `APPLE_CERTIFICATE_PASSWORD` select certificate signing;
 `APPLE_APP_STORE_CONNECT_API_KEY` additionally enables notarization and stapling.
 See [`tools/ci/desktop-bundles.md`](../tools/ci/desktop-bundles.md) for the formats.
+
+macOS blocks an app without a notarization at first start. Compare the checksum
+of the download first. Try to open the app once, then choose **Open Anyway** in
+System Settings > Privacy & Security. Only do this for a download from our own
+releases. Test versions may ask for the keychain again after an update.
+
 Gatekeeper and keychain prompts must be checked on the target Mac. The workflow
 does not launch the macOS app.
 

@@ -18,8 +18,8 @@ use self::plan::stack_plan_surface;
 use self::rail::stack_rail;
 use self::side::side_body;
 use crate::atoms::{
-    ActionHandler, FocusWire, action_click, muted_text, secondary_button, section_title,
-    split_gutter,
+    ActionHandler, ButtonKind, FocusWire, action_click, muted_text, secondary_button,
+    section_title, split_gutter,
 };
 use crate::copy;
 use crate::element_ids::{

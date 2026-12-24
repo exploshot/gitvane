@@ -43,3 +43,7 @@ pub fn elapsed_label(elapsed: Duration) -> String {
         minutes => format!("{minutes}m {:02}s", seconds % seconds_per_minute),
     }
 }
+
+pub fn job_bytes_label(completed: u64, total: u64) -> String {
+    format!("{} of {}", super::diff::image_bytes(completed), super::diff::image_bytes(total))
+}

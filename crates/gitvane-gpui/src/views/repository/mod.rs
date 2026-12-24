@@ -70,7 +70,7 @@ use crate::instrumentation::{
 };
 use crate::jobs::{
     BackgroundJobs, JobCanceller, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled,
-    is_live_duplicate, is_scheduler_shutdown, is_superseded, track, track_cancellable, track_read,
+    is_live_duplicate, is_scheduler_shutdown, is_superseded, track, track_lfs_download, track_read,
 };
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,

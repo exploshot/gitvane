@@ -184,3 +184,69 @@ fn a_failed_save_keeps_the_composer_that_was_locked_while_saving() {
     assert!(!composer.saving());
     assert_eq!(drafts.phase(), DraftPhase::Ready);
 }
+
+#[test]
+fn a_stale_draft_on_pointer_line_two_reconciles_with_local_lfs_objects() {
+    use gitvane_core::review_drafts::{
+        StaleAnchorRequest, resolve_review_draft_anchors, validate_review_draft_anchor_resolutions,
+    };
+    use shared_types::{AnchorResolution, DiffSide};
+
+    let fixture = test_support::init_repo("draft-lfs-pointer-reconcile");
+    let path = "document.txt";
+    let objects = [
+        ("1e4ca14ae4ede728d220e6302de2c3bfcf31e8a1edfa020874e0f24c74edadee", "shared\nold text\n"),
+        ("b455b9ea3a4c22b5791f392b88106ebcf5aa2b853c749fd79bd2c7548ea7985d", "shared\nnew text\n"),
+    ];
+    for (oid, content) in objects {
+        let object =
+            fixture.repo.path().join("lfs/objects").join(&oid[..2]).join(&oid[2..4]).join(oid);
+        std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+        std::fs::write(object, content).unwrap();
+    }
+    let pointer = |oid: &str| {
+        format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize 16\n")
+    };
+    test_support::commit_file_at(&fixture.repo, path, &pointer(objects[0].0));
+    let base = fixture.repo.head().unwrap().target().unwrap().to_string();
+    test_support::commit_file_at(&fixture.repo, path, &pointer(objects[1].0));
+    let previous_head = fixture.repo.head().unwrap().target().unwrap().to_string();
+    let next_pointer = format!("{}ext-0-test extension\n", pointer(objects[1].0));
+    test_support::commit_file_at(&fixture.repo, path, &next_pointer);
+    let head = fixture.repo.head().unwrap().target().unwrap().to_string();
+    let display = git_engine::checked_review_file_diff(
+        fixture.path(),
+        &base,
+        &head,
+        path,
+        None,
+        git_engine::ReviewDiffContent::Display,
+        &|| Ok(()),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(!display.binary);
+    assert_eq!(display.hunks.len(), 1);
+    assert!(!display.has_provider_line_numbers());
+    let requests = vec![StaleAnchorRequest {
+        path: path.to_owned(),
+        side: DiffSide::New,
+        line_start: 2,
+        line_end: 2,
+        anchor_head_oid: previous_head,
+    }];
+    let resolutions = resolve_review_draft_anchors(
+        fixture.path().to_owned(),
+        base.clone(),
+        head.clone(),
+        requests.clone(),
+    )
+    .unwrap();
+    assert_eq!(resolutions.len(), 1);
+    let AnchorResolution::Relocated { anchor, .. } = &resolutions[0] else {
+        panic!("the unchanged oid line must relocate after pointer context changes");
+    };
+    assert_eq!((anchor.line_start, anchor.line_end), (2, 2));
+    validate_review_draft_anchor_resolutions(fixture.path(), &base, &head, requests, resolutions)
+        .expect("pointer line counts remain available during reconciliation");
+}

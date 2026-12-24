@@ -702,6 +702,14 @@ pub struct DiffFile {
     pub content_unchanged: bool,
 }
 
+impl DiffFile {
+    pub fn has_provider_line_numbers(&self) -> bool {
+        let pointer_lines = self.binary && !self.hunks.is_empty();
+        pointer_lines
+            || [&self.old_blob, &self.new_blob].into_iter().flatten().all(|blob| blob.lfs.is_none())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DiffEncoding {

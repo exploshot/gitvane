@@ -1486,25 +1486,24 @@ pub(crate) fn augment_lfs_status(
 
 const MAX_LFS_TEXT_REWRITES_PER_DIFF: usize = 50;
 
-fn augment_lfs_metadata(
+pub(crate) fn augment_lfs_metadata(
     repo: &Repository,
     files: &mut [DiffFile],
     working: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     augment_lfs_status(repo, files, checkpoint)?;
-    let root = crate::working_file::working_root_or_none(repo)?;
-    let Some(root) = root.as_deref() else { return Ok(()) };
+    let root = if working { crate::working_file::working_root_or_none(repo)? } else { None };
     let mut rewritten = 0;
     for file in files.iter_mut() {
         checkpoint()?;
         if rewritten >= MAX_LFS_TEXT_REWRITES_PER_DIFF {
             break;
         }
-        if lfs_text_eligible(file) {
+        if lfs_text_eligible(file) && !file.has_provider_line_numbers() {
             rewritten += 1;
         }
-        rewrite_lfs_text_hunks_for(repo, root, file, working, checkpoint)?;
+        rewrite_lfs_text_hunks_for(repo, root.as_deref(), file, working, checkpoint)?;
     }
     Ok(())
 }
@@ -1513,12 +1512,31 @@ const LFS_TEXT_PATCH_MAX_BYTES: usize = 4 * 1024 * 1024;
 const LFS_REWRITTEN_CONTEXT_REASON: &str =
     "Unchanged context is unavailable for rewritten Git LFS content.";
 
-fn lfs_text_eligible(file: &DiffFile) -> bool {
-    let tracked =
-        [&file.old_blob, &file.new_blob].into_iter().flatten().any(|blob| blob.lfs.is_some());
-    if !tracked {
-        return false;
+pub fn is_lfs_text_pointer_change(file: &DiffFile) -> bool {
+    lfs_text_eligible(file)
+        && [(file.old_path.as_ref(), true), (file.new_path.as_ref(), false)]
+            .into_iter()
+            .all(|(path, old)| path.is_none() || pointer_patch_side(file, old))
+}
+
+fn pointer_patch_side(file: &DiffFile, old: bool) -> bool {
+    let mut bytes = Vec::new();
+    let mut next = 1;
+    for line in file.hunks.iter().flat_map(|hunk| &hunk.lines) {
+        let number = if old { line.old_lineno } else { line.new_lineno };
+        let Some(number) = number else { continue };
+        if number != next
+            || bytes.len() + line.raw_content.len() > crate::lfs_pointer::LFS_POINTER_MAX_BYTES
+        {
+            return false;
+        }
+        bytes.extend_from_slice(&line.raw_content);
+        next += 1;
     }
+    crate::lfs_pointer::parse_lfs_pointer(&bytes).is_some()
+}
+
+fn lfs_text_eligible(file: &DiffFile) -> bool {
     let Some(path) = file.new_path.as_deref().or(file.old_path.as_deref()) else {
         return false;
     };
@@ -1573,12 +1591,12 @@ fn committed_lfs_text(repo: &Repository, blob: &mut DiffBlob) -> Result<Option<V
 
 fn rewrite_lfs_text_hunks_for(
     repo: &Repository,
-    root: &Path,
+    root: Option<&Path>,
     file: &mut DiffFile,
     working: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
-    if !lfs_text_eligible(file) {
+    if !lfs_text_eligible(file) || file.has_provider_line_numbers() {
         return Ok(());
     }
     let old_path = file.old_path.clone();
@@ -1593,6 +1611,7 @@ fn rewrite_lfs_text_hunks_for(
     let new_bytes = match (&mut file.new_blob, new_path) {
         (Some(blob), Some(path)) => {
             let content = if working {
+                let Some(root) = root else { return Ok(()) };
                 working_lfs_text(root, &path)?
             } else {
                 committed_lfs_text(repo, blob)?

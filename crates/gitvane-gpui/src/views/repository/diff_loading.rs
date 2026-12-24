@@ -547,20 +547,20 @@ impl RepositoryView {
             remote_name: None,
             preview: target.preview,
         };
-        let loading = self.runtime.download_lfs_object(self.path.clone(), request, cancelled);
+        let bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let loading = self.runtime.download_lfs_object(
+            self.path.clone(),
+            request,
+            cancelled,
+            Arc::clone(&bytes),
+        );
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let oid = target.oid.clone();
         let preview = target.preview;
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track_cancellable(
-                &jobs,
-                &messages,
-                copy::LFS_DOWNLOAD_JOB_LABEL,
-                canceller,
-                loading,
-                cx,
-            )
-            .await;
+            let outcome =
+                track_lfs_download(&jobs, &messages, canceller, loading, (bytes, target.bytes), cx)
+                    .await;
             let Some(view) = this.upgrade() else {
                 return;
             };

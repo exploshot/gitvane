@@ -1038,10 +1038,13 @@ struct RunServicesSlot {
 
 struct RuntimeLfsProgress {
     cancelled: Arc<AtomicBool>,
+    bytes: Arc<AtomicU64>,
 }
 
 impl LfsProgress for RuntimeLfsProgress {
-    fn received(&self, _bytes: u64) {}
+    fn received(&self, bytes: u64) {
+        self.bytes.store(bytes, Ordering::Relaxed);
+    }
 
     fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)

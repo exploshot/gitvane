@@ -68,7 +68,10 @@ impl ReviewView {
                     messages.push(copy::REVIEW_DIFF_FAILED, Some(detail), cx)
                 }),
                 Ok(_) => {}
-                Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
+                Err(error) => {
+                    view.apply_pending_jump();
+                    view.report(copy::REVIEW_DIFF_FAILED, &error, cx)
+                }
             }
         });
     }
@@ -180,20 +183,16 @@ impl ReviewView {
             remote_name: None,
             preview: target.preview,
         };
-        let loading = self.runtime.download_lfs_object(path.clone(), request, cancelled);
+        let bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let loading =
+            self.runtime.download_lfs_object(path.clone(), request, cancelled, Arc::clone(&bytes));
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let oid = target.oid.clone();
         let preview = target.preview;
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track_cancellable(
-                &jobs,
-                &messages,
-                copy::LFS_DOWNLOAD_JOB_LABEL,
-                canceller,
-                loading,
-                cx,
-            )
-            .await;
+            let outcome =
+                track_lfs_download(&jobs, &messages, canceller, loading, (bytes, target.bytes), cx)
+                    .await;
             let Some(view) = this.upgrade() else {
                 return;
             };

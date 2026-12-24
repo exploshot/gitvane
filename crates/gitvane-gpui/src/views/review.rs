@@ -45,7 +45,7 @@ use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
 };
 use crate::jobs::{
-    BackgroundJobs, JobCanceller, JobOutcome, settle, track, track_cancellable, track_routine,
+    BackgroundJobs, JobCanceller, JobOutcome, settle, track, track_lfs_download, track_routine,
     tracked_view,
 };
 use crate::messages::{
@@ -1287,7 +1287,9 @@ impl ReviewView {
         self.set_mode(ReviewMode::Files, cx);
         self.select(index, cx);
         self.pending_jump = line.map(|line| PendingJump::Line(path.to_owned(), line));
-        self.apply_pending_jump();
+        if self.linked.is_none() || self.model.local_diff_request().is_none() {
+            self.apply_pending_jump();
+        }
         cx.notify();
     }
 

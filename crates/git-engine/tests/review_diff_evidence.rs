@@ -138,6 +138,7 @@ fn checked_projection_uses_the_effective_base_pair_and_preserves_rename_paths() 
         &head.to_string(),
         RENAMED_PATH,
         Some(SOURCE_PATH),
+        git_engine::ReviewDiffContent::Committed,
         &|| Ok(()),
     )
     .expect("checked review projection")
@@ -191,6 +192,7 @@ fn patch_budget_keeps_every_file_in_inventory_and_marks_only_oversized_body_unav
             &head.to_string(),
             "oversized.txt",
             None,
+            git_engine::ReviewDiffContent::Committed,
             &|| Ok(())
         ),
         Err(Error::Diff { .. })

@@ -197,6 +197,7 @@ fn file_row(file: &FileHeader) -> Div {
         .type_primary()
         .child(div().truncate().child(file.title.clone()))
         .child(muted_text(file.status))
+        .children(file.comment_hint.map(|hint| div().truncate().child(muted_text(hint))))
         .children(file.encoding.map(|label| div().ml_auto().child(muted_text(label))))
 }
 

@@ -109,6 +109,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         request: LfsDownloadRequest,
         cancelled: Arc<AtomicBool>,
+        bytes: Arc<AtomicU64>,
     ) -> RuntimeFuture<LfsDownloadResult> {
         let downloads = Arc::clone(&self.lfs_downloads);
         self.on_session(move |session| async move {
@@ -117,7 +118,7 @@ impl RepositoryRuntime {
             let store = session.store();
             let open_store: gitvane_core::stack_submission_session::StoreOpener =
                 Box::new(move || Ok(Arc::clone(&store)));
-            let progress = RuntimeLfsProgress { cancelled };
+            let progress = RuntimeLfsProgress { cancelled, bytes };
             run_lfs_download(
                 &downloads,
                 open_store,

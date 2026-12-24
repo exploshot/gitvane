@@ -30,6 +30,9 @@ pub enum ThreadColumn {
 impl ThreadBlock {
     pub fn column(&self, layout: DiffLayout) -> ThreadColumn {
         let slot = self.thread.anchor.as_ref().map(|anchor| &anchor.slot);
+        if self.grouped {
+            return ThreadColumn::Full;
+        }
         match (layout, slot) {
             (DiffLayout::Split, Some(ThreadSlot::Line { side: DiffSide::Old, .. })) => {
                 ThreadColumn::Old
@@ -53,7 +56,7 @@ enum Spot {
 
 type Placement = HashMap<Spot, Vec<Arc<ThreadBlock>>>;
 
-fn line_index(rows: &[DiffRow]) -> HashMap<LineKey, usize> {
+fn line_index(rows: &[DiffRow], files: &[Arc<DiffFile>]) -> HashMap<LineKey, usize> {
     let mut index = HashMap::new();
     for (position, row) in rows.iter().enumerate() {
         let (old, new) = match row {
@@ -61,8 +64,11 @@ fn line_index(rows: &[DiffRow]) -> HashMap<LineKey, usize> {
             DiffRow::Split { old, new } => (old.as_ref(), new.as_ref()),
             _ => continue,
         };
-        let old = old.and_then(|view| Some((view.file, true, view.old_lineno?)));
-        let new = new.and_then(|view| Some((view.file, false, view.new_lineno?)));
+        let source = |view: &&crate::model::DiffLineView| {
+            files.get(view.file).is_some_and(|file| file.has_provider_line_numbers())
+        };
+        let old = old.filter(source).and_then(|view| Some((view.file, true, view.old_lineno?)));
+        let new = new.filter(source).and_then(|view| Some((view.file, false, view.new_lineno?)));
         for key in [old, new].into_iter().flatten() {
             index.entry(key).or_insert(position);
         }
@@ -115,7 +121,8 @@ fn spot_of(
         ThreadSlot::Line { side, line, .. } => {
             match index.get(&(file, side == DiffSide::Old, line)) {
                 Some(row) => Spot::Row(*row),
-                None => Spot::Outdated(file),
+                None if files[file].has_provider_line_numbers() => Spot::Outdated(file),
+                None => Spot::Top(file),
             }
         }
     };
@@ -127,7 +134,7 @@ pub fn marked_lines<'a>(
     files: &[Arc<DiffFile>],
     marks: impl Iterator<Item = &'a ThreadAnchor>,
 ) -> HashSet<LineKey> {
-    let index = line_index(rows);
+    let index = line_index(rows, files);
     let ranges: Vec<_> = marks
         .filter_map(|anchor| match (file_of(files, anchor), anchor.slot) {
             (Some(file), ThreadSlot::Line { side, first, line }) => {
@@ -152,7 +159,7 @@ fn place_threads(
     threads: &[Arc<ReviewThread>],
     ui: &ThreadUi,
 ) -> Placement {
-    let index = line_index(rows);
+    let index = line_index(rows, files);
     let mut placement = Placement::new();
     for (id, thread) in threads.iter().enumerate() {
         let Some(anchor) = &thread.anchor else {
@@ -161,7 +168,10 @@ fn place_threads(
         let Some(spot) = spot_of(&index, files, anchor) else {
             continue;
         };
-        let grouped = matches!(spot, Spot::Outdated(_));
+        let grouped = matches!(
+            (spot, anchor.slot),
+            (Spot::Outdated(_), _) | (Spot::Top(_), ThreadSlot::Line { .. })
+        );
         let placed = block(id, thread, grouped, theme::INLINE_THREAD_WRAP_CHARS, ui);
         placement.entry(spot).or_default().push(placed);
     }
@@ -199,12 +209,12 @@ pub fn weave_threads(
         return rows;
     }
     let placement = place_threads(&rows, files, threads, ui);
-    let composer_spot = composer.and_then(|anchor| spot_of(&line_index(&rows), files, anchor)).map(
-        |spot| match spot {
+    let composer_spot = composer
+        .and_then(|anchor| spot_of(&line_index(&rows, files), files, anchor))
+        .map(|spot| match spot {
             Spot::Outdated(file) => Spot::Top(file),
             other => other,
-        },
-    );
+        });
     let mut woven = Vec::with_capacity(rows.len());
     let mut file = 0;
     for (position, row) in rows.into_iter().enumerate() {

@@ -103,9 +103,13 @@ fn job_row(
         .child(mark)
         .child(layout::flexible().truncate().child(label))
         .children(bar)
-        .children(
-            status.map(|status| div().text_color(rgb(theme::palette().text_muted)).child(status)),
-        )
+        .children(status.map(|status| {
+            div()
+                .whitespace_nowrap()
+                .flex_shrink_0()
+                .text_color(rgb(theme::palette().text_muted))
+                .child(status)
+        }))
         .children(elapsed.map(|elapsed| {
             div()
                 .flex_shrink_0()
@@ -146,8 +150,9 @@ fn action_controls(job: &ActiveJob, jobs: &BackgroundJobs) -> Vec<Stateful<Div>>
 
 fn active_row(job: &ActiveJob, jobs: &BackgroundJobs, on_cancel: &JobCanceller) -> Div {
     let status = job
-        .percent()
-        .map(copy::percent_label)
+        .bytes
+        .map(|(done, total)| copy::job_bytes_label(done, total))
+        .or_else(|| job.percent().map(copy::percent_label))
         .or_else(|| (job.completed > 0).then(|| copy::count_label(job.completed)))
         .map(SharedString::from);
     job_row(

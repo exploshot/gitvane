@@ -125,6 +125,57 @@ fn csharp_connections_have_exact_definitions_owners_and_test_subjects() {
 }
 
 #[test]
+fn csharp_field_receiver_connects_without_its_type_in_the_hunk() {
+    let gap = "\n".repeat(16);
+    let office_base = format!(
+        "class Office {{\n    Timetable timetable;\n{gap}    int Depart() {{ return timetable.Previous(); }}\n}}\n"
+    );
+    let office_head = office_base.replace("timetable.Previous()", "timetable.Next()");
+    let analysis = analyze_changes(
+        &[
+            ("ferry/Office.cs", &office_base),
+            ("schedule/Timetable.cs", "class Timetable { public int Next() { return 1; } }\n"),
+        ],
+        &[
+            ("ferry/Office.cs", &office_head),
+            ("schedule/Timetable.cs", "class Timetable { public int Next() { return 2; } }\n"),
+        ],
+    );
+    assert_eq!(analysis.files.len(), 2);
+    for file in &analysis.files {
+        assert_eq!(file.section_tree.as_ref().expect("sections").sections.len(), 1);
+    }
+    assert_eq!(
+        connections(&analysis),
+        BTreeSet::from(symbol_edges("schedule/Timetable.cs", "ferry/Office.cs", "Next")),
+    );
+}
+
+#[test]
+fn csharp_field_receiver_rejects_the_same_member_on_another_type() {
+    let gap = "\n".repeat(16);
+    let office_base = format!(
+        "class Office {{\n    Other timetable;\n{gap}    int Depart() {{ return timetable.Previous(); }}\n}}\n"
+    );
+    let office_head = office_base.replace("timetable.Previous()", "timetable.Next()");
+    let analysis = analyze_changes(
+        &[
+            ("ferry/Office.cs", &office_base),
+            ("schedule/Timetable.cs", "class Timetable { public int Next() { return 1; } }\n"),
+        ],
+        &[
+            ("ferry/Office.cs", &office_head),
+            ("schedule/Timetable.cs", "class Timetable { public int Next() { return 2; } }\n"),
+        ],
+    );
+    assert_eq!(analysis.files.len(), 2);
+    for file in &analysis.files {
+        assert_eq!(file.section_tree.as_ref().expect("sections").sections.len(), 1);
+    }
+    assert_eq!(connections(&analysis), BTreeSet::new());
+}
+
+#[test]
 fn general_names_require_import_or_test_evidence_between_files() {
     let sources = [
         ("first/alpha.ts", "export function common() {}\n"),

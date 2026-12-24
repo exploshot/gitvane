@@ -562,6 +562,12 @@ fn symbol_relations(
         }
         let defining_files =
             definers.iter().map(|(index, _)| nodes[*index].file_index).collect::<BTreeSet<_>>();
+        let mut owner_counts = BTreeMap::new();
+        for (_, owner) in definers {
+            if let Some(owner) = owner {
+                *owner_counts.entry(*owner).or_insert(0usize) += 1;
+            }
+        }
         let mut named_files = defining_files
             .iter()
             .copied()
@@ -569,33 +575,41 @@ fn symbol_relations(
         let named = named_files.next().filter(|_| named_files.next().is_none());
         for (definer, owner) in definers {
             let definer_file = nodes[*definer].file_index;
-            if named.is_some_and(|named| named != definer_file) {
-                continue;
-            }
             for referrer in referrers {
                 if builder.truncated {
                     return Ok(());
                 }
                 let referrer_file = nodes[*referrer].file_index;
+                let section_index = nodes[*referrer]
+                    .section_index
+                    .ok_or_else(|| invalid("review symbol referrer section is unavailable"))?;
+                let tokens = &files[referrer_file].sections[section_index].tokens;
+                let receivers = tokens.member_owners.get(*symbol);
+                let receiver_matches = owner.is_some_and(|owner| {
+                    receivers.is_some_and(|owners| {
+                        owners.len() == 1
+                            && owners.iter().any(|candidate| candidate.as_deref() == Some(owner))
+                    }) && owner_counts.get(owner) == Some(&1)
+                });
+                let owner_named = owner.is_none_or(|owner| {
+                    let other_receiver = receivers.is_some_and(|owners| {
+                        owners.iter().flatten().any(|candidate| candidate != owner)
+                    });
+                    !other_receiver
+                        && (tokens.references.contains(owner)
+                            || supported.contains(&(definer_file, referrer_file)))
+                });
                 if definer == referrer
+                    || (named.is_some_and(|named| named != definer_file) && !receiver_matches)
                     || (defining_files.len() > 1
                         && named.is_none()
                         && definer_file != referrer_file
+                        && !receiver_matches
                         && !supported.contains(&(definer_file, referrer_file)))
                 {
                     continue;
                 }
-                let section_index = nodes[*referrer]
-                    .section_index
-                    .ok_or_else(|| invalid("review symbol referrer section is unavailable"))?;
-                if definer_file != referrer_file
-                    && owner.is_some_and(|owner| {
-                        !files[referrer_file].sections[section_index]
-                            .tokens
-                            .references
-                            .contains(owner)
-                    })
-                {
+                if definer_file != referrer_file && !owner_named && !receiver_matches {
                     continue;
                 }
                 let evidence =

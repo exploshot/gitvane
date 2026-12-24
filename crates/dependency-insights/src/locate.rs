@@ -1,8 +1,15 @@
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Read;
+use std::os::fd::OwnedFd;
+use std::path::Path;
 
+use rustix::fs::{Dir, Mode, OFlags, openat};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::{DependencyLocation, license_within_cap};
-use shared_types::dependency_insights::SourceSpan;
+use shared_types::dependency_insights::{
+    DependencyInventory, Ecosystem, MAX_DEPENDENCY_VERSION_BYTES, PackageSource, SourceSpan,
+};
 
 const CARGO_LOCKFILE: &str = "Cargo.lock";
 const NPM_LOCKFILE: &str = "package-lock.json";
@@ -11,8 +18,89 @@ const NODE_MODULES: &str = "node_modules/";
 const NPM_PACKAGES: &str = "packages";
 const NPM_VERSION_LOOKAHEAD: usize = 6;
 const FIRST_POSITION: u32 = 1;
+const MAX_REGISTRY_ENTRIES: usize = 32;
+const MAX_CRATE_NAME_BYTES: usize = 64;
+const DIRECTORY_FLAGS: OFlags =
+    OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 
 pub type LicenseKey = (String, String, String);
+
+pub fn local_cargo_licenses(inventory: &mut DependencyInventory, cargo_home: &Path) {
+    let Some(registries) = cargo_registries(cargo_home) else { return };
+    let mut licenses = BTreeMap::new();
+    for node in &mut inventory.nodes {
+        if node.identity.ecosystem != Ecosystem::CratesIo
+            || node.identity.source != PackageSource::Registry
+        {
+            continue;
+        }
+        let name = &node.identity.name;
+        let key = (name.clone(), node.resolved_version.clone());
+        node.license = licenses
+            .entry(key)
+            .or_insert_with(|| {
+                registries
+                    .iter()
+                    .find_map(|registry| cargo_license(registry, name, &node.resolved_version))
+            })
+            .clone();
+    }
+}
+
+fn cargo_registries(cargo_home: &Path) -> Option<Vec<OwnedFd>> {
+    let root = shared_types::repository_configuration::open_repository_directory(
+        cargo_home,
+        "registry/src",
+    )
+    .ok()?;
+    Some(
+        Dir::read_from(&root)
+            .ok()?
+            .take(MAX_REGISTRY_ENTRIES)
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                if matches!(entry.file_name().to_bytes(), b"." | b"..") {
+                    return None;
+                }
+                openat(&root, entry.file_name(), DIRECTORY_FLAGS, Mode::empty()).ok()
+            })
+            .collect(),
+    )
+}
+
+fn cargo_license(registry: &OwnedFd, name: &str, version: &str) -> Option<String> {
+    if name.len() > MAX_CRATE_NAME_BYTES
+        || !name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        || version.len() > MAX_DEPENDENCY_VERSION_BYTES
+        || semver::Version::parse(version).is_err()
+    {
+        return None;
+    }
+    let package =
+        openat(registry, format!("{name}-{version}"), DIRECTORY_FLAGS, Mode::empty()).ok()?;
+    let manifest = openat(
+        &package,
+        "Cargo.toml",
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    let file = File::from(manifest);
+    let metadata = file.metadata().ok()?;
+    let limit = crate::cargo::MAX_CARGO_DOCUMENT_BYTES as u64;
+    if !metadata.is_file() || metadata.len() > limit {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(limit + 1).read_to_string(&mut text).ok()?;
+    if text.len() as u64 > limit {
+        return None;
+    }
+    let document: toml::Value = toml::from_str(&text).ok()?;
+    let license = document.get("package")?.get("license")?.as_str()?;
+    license_within_cap(license).then(|| license.to_owned())
+}
 
 fn basename(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, name)| name)

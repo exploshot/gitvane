@@ -23,6 +23,7 @@ pub struct ReleaseRequest {
     package: TransmittablePackageName,
     constraint: ReleaseConstraint,
     installed: Option<semver::Version>,
+    include_release_times: bool,
 }
 
 impl ReleaseRequest {
@@ -61,6 +62,7 @@ impl ReleaseRequest {
                 .transpose()?,
             ecosystem: identity.ecosystem,
             package: TransmittablePackageName::try_from_identity(identity)?,
+            include_release_times: false,
         })
     }
 
@@ -86,7 +88,19 @@ pub async fn lookup_release(
     installed: Option<&str>,
     transport: &dyn ReleaseTransport,
 ) -> Result<ReleaseAvailability> {
-    let request = ReleaseRequest::authorized(settings, identity, constraint, installed)?;
+    lookup_release_metadata(settings, identity, constraint, installed, true, transport).await
+}
+
+pub async fn lookup_release_metadata(
+    settings: &DependencyInsightSettings,
+    identity: &DependencyIdentity,
+    constraint: &str,
+    installed: Option<&str>,
+    include_release_times: bool,
+    transport: &dyn ReleaseTransport,
+) -> Result<ReleaseAvailability> {
+    let mut request = ReleaseRequest::authorized(settings, identity, constraint, installed)?;
+    request.include_release_times = include_release_times;
     if matches!(request.constraint, ReleaseConstraint::Unsupported(_)) {
         return Ok(ReleaseAvailability {
             state: ReleaseState::Unsupported,

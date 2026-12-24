@@ -101,7 +101,19 @@ impl DependencyIndex {
         cache: Option<&Engine>,
     ) -> Result<Arc<DependencyInventoryRead>> {
         memo(&entry.full, (), SINGLE_ENTRY, || {
-            inventory_of(path, &entry.repository, &entry.oid, cache)
+            let mut read = inventory_of(path, &entry.repository, &entry.oid, cache)?;
+            let cargo_home = std::env::var_os("CARGO_HOME")
+                .filter(|value| !value.is_empty())
+                .map(std::path::PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("HOME")
+                        .filter(|value| !value.is_empty())
+                        .map(|home| std::path::PathBuf::from(home).join(".cargo"))
+                });
+            if let Some(cargo_home) = cargo_home {
+                dependency_insights::locate::local_cargo_licenses(&mut read.inventory, &cargo_home);
+            }
+            Ok(read)
         })
     }
 

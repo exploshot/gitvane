@@ -446,7 +446,10 @@ async fn npm_range_satisfaction_uses_node_semver_semantics() {
         assert_eq!(value.latest_stable_overall.as_deref(), Some("2.0.0"));
         assert_eq!(value.state, ReleaseState::Known);
         assert!(value.major_upgrade);
-        observed += http.requests.lock().expect("requests").len();
+        let requests = http.requests.lock().expect("requests");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.get(reqwest::header::ACCEPT).expect("accept"), "application/json");
+        observed += requests.len();
     }
     assert!(observed >= MIN_RANGE_CASES);
 }

@@ -1255,14 +1255,16 @@ async fn settle_release<'a>(
     settings: DependencyInsightSettings,
     key: ReleaseKey<'a>,
     row: &'a DependencyInsight,
+    include_release_times: bool,
     transport: &'a dyn providers::release::ReleaseTransport,
 ) -> (ReleaseKey<'a>, Result<ReleaseAvailability>) {
     let [_, _, constraint, installed] = key;
-    let looked_up = providers::release::lookup_release(
+    let looked_up = providers::release::lookup_release_metadata(
         &settings,
         &row.identity,
         constraint,
         Some(installed),
+        include_release_times,
         transport,
     )
     .await;
@@ -1334,10 +1336,15 @@ where
         let cached =
             store::get_registry_release_cache(cache, &key, now, RELEASE_CACHE_MAX_AGE_SECONDS)?;
         match cached {
-            Some(availability) => {
+            Some(availability)
+                if row.identity.ecosystem != Ecosystem::Npm
+                    || policies.cooldown.days_for(row.identity.ecosystem) == 0
+                    || availability.latest_release_day.is_some()
+                    || availability.latest_stable_overall.is_none() =>
+            {
                 settled.insert(key, Ok(availability));
             }
-            None => {
+            Some(_) | None => {
                 missing.insert(key, row);
             }
         }
@@ -1357,7 +1364,13 @@ where
                     return Ok(ReleaseFetch::Offline);
                 }
                 if current.enabled_ecosystems.contains(&row.identity.ecosystem) {
-                    running.push(settle_release(current, key, row, transport));
+                    running.push(settle_release(
+                        current,
+                        key,
+                        row,
+                        policies.cooldown.days_for(row.identity.ecosystem) > 0,
+                        transport,
+                    ));
                 }
             }
             let Some((key, looked_up)) = running.next().await else {

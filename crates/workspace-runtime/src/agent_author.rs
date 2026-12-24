@@ -19,7 +19,7 @@ use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewP
 use store::{AgentRunRecord, SqlStore, StoredAgentRunDelivery, StoredDeliveredCommits};
 
 use crate::agent_deliveries::record_delivery;
-use crate::agent_runs::RunServices;
+use crate::agent_runs::{RunServices, admit_agent_commit};
 use crate::blocking::run_blocking;
 use crate::dashboard_session::DashboardSession;
 use crate::local_review_quality;
@@ -208,7 +208,7 @@ fn run_request(
         None => input,
     };
     let input = services.pin_run_cli(kind, input)?;
-    let isolation = services.effective_isolation_for(kind, Some(&input))?;
+    let isolation = services.effective_isolation_for(kind, Some(&input), repository)?;
     AgentRunRequest::new(
         AgentRunId::generate()?,
         repository.to_owned(),
@@ -296,6 +296,24 @@ pub fn parse_review_task(value: &str) -> Result<Option<ReviewRange>> {
         return Err(invalid_task_ref());
     }
     Ok(Some(ReviewRange { base_oid: base_oid.to_owned(), head_oid: head_oid.to_owned() }))
+}
+
+pub(crate) fn planned_run_commit(
+    repo_path: &str,
+    kind: RunKind,
+    task_ref: &str,
+) -> Result<Option<String>> {
+    let planned = match kind {
+        RunKind::Reviewer => parse_review_task(task_ref)?.map(|range| range.head_oid),
+        RunKind::Author => parse_author_task(task_ref)?.map(
+            |(AuthorTask::New { base_oid, .. } | AuthorTask::Revision { base_oid, .. })| base_oid,
+        ),
+        _ => None,
+    };
+    if planned.is_some() {
+        return Ok(planned);
+    }
+    Ok(git_engine::get_repository_status(repo_path)?.head_sha)
 }
 
 pub fn prepare_reviewer_worktree(
@@ -543,6 +561,7 @@ pub async fn publish_author_run(
         author_artifact(repo_path, record)?
     };
     let delivery = author_delivery(record, &artifact)?;
+    admit_agent_commit(store, &record.run, &artifact)?;
     let outcome = publish_author_artifact(repo_path, artifact, store, environment).await?;
     if let (
         Some(delivery),

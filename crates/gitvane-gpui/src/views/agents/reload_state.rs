@@ -2,9 +2,10 @@ use std::time::{Duration, Instant};
 
 use super::AgentsView;
 use crate::copy;
+use crate::model::PendingAgentStart;
 use crate::pull_requests::PollBackoff;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct RunsJob {
     pub label: Option<&'static str>,
     pub failure: &'static str,
@@ -13,11 +14,25 @@ pub(super) struct RunsJob {
     pub flow: bool,
     pub pending: bool,
     pub failed: Option<fn(&mut AgentsView)>,
+    pub start: Option<PendingAgentStart>,
 }
 
 impl RunsJob {
     pub fn new(label: Option<&'static str>, failure: &'static str, group: &'static str) -> Self {
-        Self { label, failure, group, reload: false, flow: false, pending: false, failed: None }
+        Self {
+            label,
+            failure,
+            group,
+            reload: false,
+            flow: false,
+            pending: false,
+            failed: None,
+            start: None,
+        }
+    }
+
+    pub fn starting(self, start: PendingAgentStart) -> Self {
+        Self { start: Some(start), ..self }
     }
 
     pub fn load(label: Option<&'static str>) -> Self {

@@ -1083,6 +1083,14 @@ impl RunServices {
         if record.input.is_none() {
             return Err(run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() }));
         }
+        let resolved_isolation =
+            self.resolve_isolation_choice(Path::new(&record.run.repository_id))?;
+        if resolved_isolation != record.run.required_isolation {
+            return Err(run_error(AgentRunError::IsolationUnavailable {
+                required: record.run.required_isolation.to_string(),
+                micro_vm_refusal: None,
+            }));
+        }
         self.select_runner(record.run.required_isolation)?;
         self.admit_record(&record)?;
         if record.run.revision != revision {
@@ -1092,7 +1100,7 @@ impl RunServices {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
         let cli = self.cli_for_run(record.run.kind, record.input.as_ref())?;
-        self.resolve_run_launch(cli)?;
+        self.resolve_run_launch(record.run.required_isolation, cli)?;
         let _dispatch = self.dispatch_lock.lock().await;
         let unread = self.store.agent_run_has_unread_output(run_id).await?;
         let retain_unread = record.run.state == RunState::Idle && unread;

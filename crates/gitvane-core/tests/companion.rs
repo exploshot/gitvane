@@ -4,6 +4,7 @@ use record_seed::SeedStore;
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -44,9 +45,10 @@ use shared_types::agent_tooling::{RunToolGrant, ToolCallAnswerer, ToolCallInput}
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionCapability, CompanionChange,
     CompanionDevice, CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff,
-    CompanionOutcome, CompanionPullRequest, CompanionPullRequestWrite, CompanionReply,
-    CompanionRequest, CompanionReviewSummary, CompanionReviewWrite, CompanionToolCall,
-    CompanionVerdict, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
+    CompanionHistory, CompanionHistoryCursor, CompanionIssueChange, CompanionIssueQuery,
+    CompanionIssueWrite, CompanionOutcome, CompanionPullRequest, CompanionPullRequestWrite,
+    CompanionReply, CompanionRequest, CompanionReviewSummary, CompanionReviewWrite,
+    CompanionToolCall, CompanionVerdict, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions, ProviderConnectRequest,
@@ -97,6 +99,7 @@ const CHECK_RUNS_PATH: &str =
     "/repositories/42/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/check-runs";
 const RUNS_PATH: &str = "/repositories/42/actions/runs";
 const PULL_PATH: &str = "/repositories/42/pulls/7";
+const ISSUE_PATH: &str = "/repositories/42/issues/9";
 const REVIEWS_PATH: &str = "/repositories/42/pulls/7/reviews";
 
 struct Desktop {
@@ -560,6 +563,14 @@ struct Provided {
     fork: bool,
     auto_merge: bool,
     takes_merge_right: bool,
+    issue_write: IssueAnswer,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IssueAnswer {
+    Taken,
+    Refused,
+    LeftOpen,
 }
 
 const PROVIDED: Provided = Provided {
@@ -570,6 +581,7 @@ const PROVIDED: Provided = Provided {
     fork: false,
     auto_merge: false,
     takes_merge_right: false,
+    issue_write: IssueAnswer::Taken,
 };
 
 struct GitHub {
@@ -633,6 +645,15 @@ impl HttpTransport for GitHub {
                 "html_url": "https://github.com/fork/project"}),
             MERGE_PATH => json!({"merged": true, "sha": "d".repeat(40), "message": "merged"}),
             "/user" => json!({"id": 1, "login": "viewer"}),
+            ISSUE_PATH => {
+                let closes = request.method() == Method::PATCH
+                    && self.provided.issue_write != IssueAnswer::LeftOpen;
+                let state = if closes { "closed" } else { "open" };
+                json!({"number": 9, "title": "Issue", "body": "body", "state": state,
+                    "user": {"login": "author"}, "labels": [], "assignees": [], "comments": 0,
+                    "html_url": "https://github.com/group/project/issues/9",
+                    "updated_at": "2026-12-13T12:00:00Z"})
+            }
             "/repos/group/project" => json!({"id": 42, "full_name": "group/project",
                 "fork": false, "default_branch": "main",
                 "permissions": {"pull": true, "push": true, "admin": false},
@@ -672,10 +693,14 @@ impl HttpTransport for GitHub {
                 "body": "", "commit_id": HEAD}),
             _ => json!([]),
         };
+        let refuses = self.provided.issue_write == IssueAnswer::Refused
+            && path == ISSUE_PATH
+            && request.method() == Method::PATCH;
+        let status = if refuses { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
         let headers =
             HeaderMap::from_iter([(CONTENT_TYPE, HeaderValue::from_static("application/json"))]);
         let body = body.to_string().into_bytes();
-        Box::pin(async move { Ok(HttpResponse { status: StatusCode::OK, headers, body }) })
+        Box::pin(async move { Ok(HttpResponse { status, headers, body }) })
     }
 }
 
@@ -1800,4 +1825,328 @@ async fn an_approval_without_a_scheduled_merge_needs_only_the_right_to_submit() 
     let approve = submit_of(CompanionVerdict::Approve, None);
     sent(&reviewed, 1, HEAD, approve).await.unwrap();
     assert_eq!(provider_writes(&reviewed).len(), 1);
+}
+
+fn issue_change(
+    repository: &str,
+    tracker: Option<&str>,
+    key: &str,
+    change: CompanionIssueChange,
+) -> CompanionAction {
+    CompanionAction::Issue(CompanionIssueWrite {
+        repository: repository.to_owned(),
+        tracker: tracker.map(str::to_owned),
+        key: key.to_owned(),
+        change,
+    })
+}
+
+fn close_issue() -> CompanionIssueChange {
+    CompanionIssueChange::Move { id: "close".to_owned() }
+}
+
+#[tokio::test]
+async fn a_phone_changes_no_issue_without_the_right() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::ManagePullRequests);
+    let comment = CompanionIssueChange::Comment { body: "done".to_owned() };
+    let changes = [
+        issue_change(&reviewed.repository, None, "#9", close_issue()),
+        issue_change(&reviewed.repository, Some("tracker"), "ABC-1", comment),
+    ];
+    for (sequence, change) in (1..).zip(changes) {
+        let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(sequence, change)).await;
+        refused(outcome, CompanionRejection::CapabilityMissing);
+    }
+    assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
+}
+
+#[tokio::test]
+async fn an_issue_change_sent_twice_reaches_the_provider_once() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::WriteIssues);
+    let close = || issue_change(&reviewed.repository, None, "#9", close_issue());
+    ask(&reviewed.desktop.host, reviewed.phone, act(1, close())).await.unwrap();
+    let again = ask(&reviewed.desktop.host, reviewed.phone, act(1, close())).await;
+    refused(again, CompanionRejection::ActionReplayed);
+    assert_eq!(
+        provider_writes(&reviewed),
+        [json!({"state": "closed", "state_reason": "completed"})]
+    );
+}
+
+#[tokio::test]
+async fn a_phone_reaches_no_issue_of_a_closed_repository_or_an_unlinked_tracker() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::WriteIssues);
+    let host = &reviewed.desktop.host;
+    let elsewhere = "0".repeat(64);
+    let query = CompanionIssueQuery {
+        repository: elsewhere.clone(),
+        closed: false,
+        mine: false,
+        search: String::new(),
+        from: 0,
+        refresh: true,
+    };
+    let listed = ask(host, reviewed.phone, CompanionRequest::Issues(query)).await;
+    refused(listed, CompanionRejection::RepositoryUnknown);
+    let targets = [
+        (elsewhere.as_str(), None, "#9", CompanionRejection::RepositoryUnknown),
+        (&reviewed.repository, Some("tracker"), "ABC-1", CompanionRejection::IssueUnknown),
+    ];
+    for (sequence, (repository, tracker, key, reason)) in (1..).zip(targets) {
+        let request = CompanionRequest::Issue {
+            repository: repository.to_owned(),
+            tracker: tracker.map(str::to_owned),
+            key: key.to_owned(),
+        };
+        refused(ask(host, reviewed.phone, request).await, reason);
+        let change = issue_change(repository, tracker, key, close_issue());
+        refused(ask(host, reviewed.phone, act(sequence, change)).await, reason);
+    }
+    assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
+}
+
+#[tokio::test]
+async fn two_inbox_refreshes_in_a_row_sweep_the_accounts_once() {
+    let reviewed = reviewed().await;
+    let searches = || {
+        let bodies = reviewed.github.bodies.lock().unwrap();
+        let queries = bodies.iter().filter_map(|(_, body)| body["query"].as_str());
+        queries.filter(|query| query.contains("query PullRequestInboxPage")).count()
+    };
+    let refresh = || CompanionRequest::Inbox { from: 0, refresh: true };
+    reviewed.reply(refresh()).await.unwrap();
+    let swept = searches();
+    assert!(swept > 0);
+    reviewed.reply(refresh()).await.unwrap();
+    assert_eq!(searches(), swept);
+}
+
+#[tokio::test]
+async fn an_issue_change_the_provider_refuses_is_not_reported_as_unknown() {
+    let reviewed = reviewed_with(Provided { issue_write: IssueAnswer::Refused, ..PROVIDED }).await;
+    may_write(&reviewed, CompanionCapability::WriteIssues);
+    let close = issue_change(&reviewed.repository, None, "#9", close_issue());
+    let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(1, close)).await;
+    refused(outcome, CompanionRejection::IssueChangeRefused);
+    assert_eq!(provider_writes(&reviewed).len(), 1);
+}
+
+#[tokio::test]
+async fn an_issue_change_answered_with_the_old_state_is_reported_as_unknown() {
+    let reviewed = reviewed_with(Provided { issue_write: IssueAnswer::LeftOpen, ..PROVIDED }).await;
+    may_write(&reviewed, CompanionCapability::WriteIssues);
+    let close = issue_change(&reviewed.repository, None, "#9", close_issue());
+    let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(1, close)).await;
+    refused(outcome, CompanionRejection::OutcomeUnknown);
+    assert_eq!(provider_writes(&reviewed).len(), 1);
+}
+
+const MORE_THAN_A_PAGE: usize = 55;
+const PAGE: usize = 50;
+const KEPT: &str = "kept.txt";
+const UNTRACKED: &str = "untracked.txt";
+
+fn committed(repository: &git2::Repository, content: &str) -> String {
+    let author = git2::Signature::now("a", "a@example.com").unwrap();
+    let parent = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
+    let mut tree = repository.treebuilder(None).unwrap();
+    let blob = repository.blob(content.as_bytes()).unwrap();
+    tree.insert(KEPT, blob, i32::from(git2::FileMode::Blob)).unwrap();
+    let tree = repository.find_tree(tree.write().unwrap()).unwrap();
+    let parents = parent.iter().collect::<Vec<_>>();
+    repository.commit(Some("HEAD"), &author, &author, content, &tree, &parents).unwrap().to_string()
+}
+
+async fn replied(
+    host: &CompanionHost,
+    device: DeviceId,
+    request: CompanionRequest,
+) -> Result<CompanionReply> {
+    let (replies, mut queued) = mpsc::channel(REPLIES);
+    host.answer(device, request, replies).await?;
+    Ok(queued.recv().await.unwrap())
+}
+
+struct Browsed {
+    desktop: Desktop,
+    directory: tempfile::TempDir,
+    phone: DeviceId,
+    repository: String,
+}
+
+async fn browsed() -> Browsed {
+    let desktop = desktop();
+    let (directory, phone, _run) = phone_with_run(&desktop).await;
+    let repository = first_repository(&desktop.host, phone).await;
+    Browsed { desktop, directory, phone, repository }
+}
+
+impl Browsed {
+    async fn ask(&self, request: CompanionRequest) -> Result<CompanionReply> {
+        replied(&self.desktop.host, self.phone, request).await
+    }
+
+    async fn history(
+        &self,
+        reference: Option<&str>,
+        after: Option<CompanionHistoryCursor>,
+    ) -> Result<CompanionHistory> {
+        let request = CompanionRequest::History {
+            repository: self.repository.clone(),
+            reference: reference.map(str::to_owned),
+            after,
+        };
+        match self.ask(request).await? {
+            CompanionReply::History { history } => Ok(history),
+            reply => panic!("no history: {reply:?}"),
+        }
+    }
+
+    fn file(&self, commit: &str, stash: bool, file: &str) -> CompanionRequest {
+        CompanionRequest::ChangeFile {
+            repository: self.repository.clone(),
+            commit: commit.to_owned(),
+            stash,
+            file: file.to_owned(),
+            from: 0,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_phone_reads_history_page_by_page_and_only_of_references_that_exist() {
+    let browsed = browsed().await;
+    let repository = git2::Repository::open(browsed.directory.path()).unwrap();
+    let written = (0..MORE_THAN_A_PAGE)
+        .map(|index| committed(&repository, &format!("commit {index}")))
+        .collect::<Vec<_>>();
+
+    let first = browsed.history(None, None).await.unwrap();
+    let second = browsed.history(None, first.next.clone()).await.unwrap();
+
+    assert_eq!(first.commits.len(), PAGE);
+    assert_eq!(second.commits.len(), MORE_THAN_A_PAGE - PAGE);
+    assert!(second.next.is_none());
+    let read = first.commits.iter().chain(&second.commits).map(|commit| &commit.id);
+    assert_eq!(read.collect::<Vec<_>>(), written.iter().rev().collect::<Vec<_>>());
+    for reference in ["refs/heads/none", "HEAD~1", ":/commit"] {
+        let asked = browsed.history(Some(reference), None).await.map(drop);
+        refused(asked, CompanionRejection::StateChanged);
+    }
+}
+
+#[tokio::test]
+async fn a_phone_reads_only_files_a_commit_or_a_stash_changed() {
+    let browsed = browsed().await;
+    let mut repository = git2::Repository::open(browsed.directory.path()).unwrap();
+    committed(&repository, "one\n");
+    let head = committed(&repository, "two\n");
+    repository.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
+    std::fs::write(browsed.directory.path().join(UNTRACKED), "new\n").unwrap();
+    let author = git2::Signature::now("a", "a@example.com").unwrap();
+    let stash = repository
+        .stash_save(&author, "wip", Some(git2::StashFlags::INCLUDE_UNTRACKED))
+        .unwrap()
+        .to_string();
+
+    for (commit, stashed, file) in [(&head, false, KEPT), (&stash, true, UNTRACKED)] {
+        let reply = browsed.ask(browsed.file(commit, stashed, file)).await.unwrap();
+        let CompanionReply::ReviewFile { file } = reply else { panic!("no diff: {reply:?}") };
+        assert!(file.lines.iter().any(|line| line.kind == CompanionDiffLineKind::Addition));
+    }
+    for (commit, stashed, file) in [(&head, false, "../kept.txt"), (&head, true, KEPT)] {
+        let asked = browsed.ask(browsed.file(commit, stashed, file)).await.map(drop);
+        refused(asked, CompanionRejection::StateChanged);
+    }
+    let asked = browsed.ask(browsed.file("HEAD", false, KEPT)).await.map(drop);
+    refused(asked, CompanionRejection::MalformedRequest);
+}
+
+#[tokio::test]
+async fn a_repository_that_is_gone_is_answered_as_unknown() {
+    let browsed = browsed().await;
+    std::fs::remove_dir_all(browsed.directory.path()).unwrap();
+
+    let asked = browsed.history(None, None).await.map(drop);
+
+    refused(asked, CompanionRejection::RepositoryUnknown);
+}
+
+const MANY_BRANCHES: usize = 200;
+const HANGING: &str = "refs/heads/hang";
+
+#[tokio::test]
+async fn a_phone_sees_the_checked_out_branch_first_and_remote_branches_beside_many_local_ones() {
+    let browsed = browsed().await;
+    let repository = git2::Repository::open(browsed.directory.path()).unwrap();
+    let head = git2::Oid::from_str(&committed(&repository, "one\n")).unwrap();
+    for index in 0..MANY_BRANCHES {
+        repository.reference(&format!("refs/heads/a{index:03}"), head, false, "test").unwrap();
+    }
+    repository.reference("refs/remotes/origin/main", head, false, "test").unwrap();
+    repository.reference("refs/tags/v1", head, false, "test").unwrap();
+
+    let request = CompanionRequest::Refs { repository: browsed.repository.clone() };
+    let reply = browsed.ask(request).await.unwrap();
+
+    let CompanionReply::Refs { refs } = reply else { panic!("no references: {reply:?}") };
+    assert_eq!(refs.branch_count, MANY_BRANCHES + 2);
+    assert!(refs.branches.first().is_some_and(|branch| branch.current));
+    assert!(refs.branches.iter().any(|branch| branch.remote));
+    assert_eq!(refs.tags, ["v1"]);
+}
+
+fn answer_hanging_read(fifo: &Path) -> bool {
+    let opened = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo);
+    match opened {
+        Ok(_) => true,
+        Err(error) if error.raw_os_error() == Some(libc::ENXIO) => false,
+        Err(error) => panic!("the pipe cannot be opened: {error}"),
+    }
+}
+
+struct ReleasedPipe<'fifo>(&'fifo Path);
+
+impl Drop for ReleasedPipe<'_> {
+    fn drop(&mut self) {
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(self.0);
+        let _removed = std::fs::remove_file(self.0);
+        drop(held);
+    }
+}
+
+#[tokio::test]
+async fn a_hung_read_of_one_repository_holds_no_read_of_another() {
+    let browsed = browsed().await;
+    let other = tempfile::tempdir().unwrap();
+    committed(&git2::Repository::init(other.path()).unwrap(), "one\n");
+    browsed.desktop.session.open_repository(other.path().to_path_buf()).await.unwrap();
+    let listed = browsed.ask(CompanionRequest::Repositories).await.unwrap();
+    let CompanionReply::Repositories { repositories } = listed else { panic!("{listed:?}") };
+    let other = repositories.into_iter().find(|held| held.id != browsed.repository).unwrap();
+    let fifo = browsed.directory.path().join(".git").join(HANGING);
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+
+    let _release = ReleasedPipe(&fifo);
+    let mut hung = Box::pin(browsed.history(Some(HANGING), None));
+    tokio::select! {
+        biased;
+        _ = &mut hung => panic!("the read did not hang"),
+        () = async {
+            let request =
+                CompanionRequest::History { repository: other.id, reference: None, after: None };
+            let reply = browsed.ask(request).await.unwrap();
+            assert!(matches!(reply, CompanionReply::History { history } if history.commits.len() == 1));
+            while !answer_hanging_read(&fifo) {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
 }

@@ -21,6 +21,14 @@ struct WriteTarget: Identifiable {
     }
 }
 
+extension WriteTarget {
+    init(commentOn issue: IssueReference) {
+        self.init(
+            ReviewReference(repository: issue.repository, number: 0), head: "",
+            target: .issueComment(tracker: issue.tracker, key: issue.key))
+    }
+}
+
 struct WriteSheet: View {
     let host: HostModel
     let target: WriteTarget
@@ -104,6 +112,7 @@ struct WriteSheet: View {
         case .lines, .summary, .change: .commentOnLines
         case .reply: .commentReply
         case .edit, .draft: .commentEdit
+        case .issueComment, .issueMove: .issueCommentTitle
         }
     }
 
@@ -111,6 +120,7 @@ struct WriteSheet: View {
         switch target.id.target {
         case .lines, .draft: .commentPending
         case .reply, .edit, .summary, .change: .commentPublic
+        case .issueComment, .issueMove: .issueCommentPublic
         }
     }
 
@@ -137,7 +147,13 @@ struct WriteSheet: View {
                 button(.commentSave, role: .primary) {
                     .editDraft(comment: comment, body: $0, revision: target.revision)
                 }
-            case .summary, .change:
+            case .issueComment(let tracker, let key):
+                submit(.issueCommentSend, role: .primary) {
+                    await host.changeIssue(
+                        .comment(body: $0),
+                        on: IssueReference(repository: target.review.repository, tracker: tracker, key: key))
+                }
+            case .summary, .change, .issueMove:
                 EmptyView()
             }
         }
@@ -147,15 +163,20 @@ struct WriteSheet: View {
         _ title: LocalizedStringResource, role: WideButton.Role,
         reason: LocalizedStringResource? = nil, write: @escaping (String) -> CompanionWrite
     ) -> some View {
+        submit(title, role: role) {
+            await host.write(
+                write($0), on: target.review, head: target.head, keeping: target.id, reason: reason)
+        }
+    }
+
+    private func submit(
+        _ title: LocalizedStringResource, role: WideButton.Role, send: @escaping (String) async -> Bool
+    ) -> some View {
         WideButton(title: title, role: role) {
-            let write = write(ActionText.trimmed(text))
+            let body = ActionText.trimmed(text)
             isTyping = false
             Task {
-                if await host.write(
-                    write, on: target.review, head: target.head, keeping: target.id, reason: reason)
-                {
-                    dismiss()
-                }
+                if await send(body) { dismiss() }
             }
         }
         .disabled(!ActionText.isSendable(text) || host.isActing || !host.isConnected)

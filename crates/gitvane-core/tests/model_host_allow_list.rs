@@ -7,7 +7,7 @@ use providers::egress::{
 };
 use shared_errors::MicroVmSessionId;
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
 };
 use shared_types::microvm::EgressDenyReason;
 use std::net::IpAddr;
@@ -73,7 +73,7 @@ fn subscription_account() -> AccountProfile {
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled: true,
         concurrency_cap: 1,
-        automatic_use: false,
+        key_account_use: KeyAccountUse::Unasked,
         run_limit: None,
         created_at_unix_seconds: 1,
         updated_at_unix_seconds: 1,

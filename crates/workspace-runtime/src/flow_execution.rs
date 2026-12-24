@@ -67,7 +67,7 @@ impl FlowNodeResult {
 }
 
 pub trait FlowNodeRunner: Send + Sync {
-    fn admit_agents(&self, _definition: &FlowDefinition) -> Result<()> {
+    fn admit_agents(&self, _execution: &FlowExecution) -> Result<()> {
         Ok(())
     }
 

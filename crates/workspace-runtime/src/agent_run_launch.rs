@@ -3,6 +3,10 @@ use agents::{
     MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROFILE_ENVIRONMENT, MAX_WORKER_PROFILE_VALUE_BYTES,
     WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
 };
+pub use agents::{
+    cli_launch_paths, cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
+    run_host_relay_helper,
+};
 
 use shared_errors::{
     AgentRunError, Error, InvalidRequestSite, MicroVmRefusal, MicroVmStage, Result,
@@ -10,23 +14,11 @@ use shared_errors::{
 use shared_types::AgentCli;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
-const PATH_ENVIRONMENT: &str = "PATH";
-const LOGIN_SHELL_ENVIRONMENT: &str = "SHELL";
-const HOME_ENVIRONMENT: &str = "HOME";
-const LOGIN_SHELL_FLAG: &str = "-l";
-const LOGIN_SHELL_COMMAND_FLAG: &str = "-c";
-const LOGIN_SHELL_PATH_COMMAND: &str = "printf '\\0%s\\0' \"$PATH\"";
-const LOGIN_SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(2);
-const LOGIN_SHELL_PATH_MAX_BYTES: usize = 16_384;
-const WELL_KNOWN_CLI_DIRECTORIES: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
-const HOME_CLI_DIRECTORIES: [&str; 5] =
-    [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"];
 const GUEST_PROGRAM_CODEX: &str = "codex";
 const GUEST_PROGRAM_CLAUDE: &str = "claude";
 const GUEST_PROGRAM_ANTIGRAVITY: &str = "antigravity";
@@ -37,7 +29,6 @@ const WORKER_RUNTIME: Duration = Duration::from_secs(3600);
 const WORKER_STOP_WINDOW: Duration = Duration::from_secs(5);
 const WORKER_OUTPUT_UPDATES: usize = MAX_WORKER_OUTPUT_UPDATES;
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
-static LOGIN_SHELL_PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
 #[derive(Clone, Default)]
 pub struct RunLaunchConfig {
@@ -255,118 +246,6 @@ fn validate_host_executable(program: &Path) -> Result<()> {
         return Err(invalid_profile());
     }
     Ok(())
-}
-
-fn executable_file(path: &Path) -> bool {
-    path.is_absolute()
-        && std::fs::metadata(path).is_ok_and(|metadata| {
-            metadata.is_file() && metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK != 0
-        })
-}
-
-fn path_directories(path: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
-    path.map(std::env::split_paths)
-        .into_iter()
-        .flatten()
-        .filter(|directory| directory.is_absolute())
-        .collect()
-}
-
-fn login_shell_directories()
--> std::result::Result<Vec<PathBuf>, shared_errors::GuestImageProbeFailure> {
-    let Some(shell) = std::env::var_os(LOGIN_SHELL_ENVIRONMENT).map(PathBuf::from) else {
-        return Ok(Vec::new());
-    };
-    let directory = std::env::current_dir().map_err(|error| error.kind())?;
-    login_shell_directories_in(shell, directory, std::env::vars_os().collect())
-}
-
-fn login_shell_directories_in(
-    shell: PathBuf,
-    directory: PathBuf,
-    environment: Vec<(OsString, OsString)>,
-) -> std::result::Result<Vec<PathBuf>, shared_errors::GuestImageProbeFailure> {
-    if !executable_file(&shell) {
-        return Err(shared_errors::GuestImageProbeFailure::InvalidInput);
-    }
-    let output = std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| error.kind())?;
-        runtime.block_on(async move {
-            tokio::time::timeout(LOGIN_SHELL_PATH_TIMEOUT, async move {
-                let process = agents::start_bounded_host_process_stdout(
-                    &shell,
-                    &[LOGIN_SHELL_FLAG, LOGIN_SHELL_COMMAND_FLAG, LOGIN_SHELL_PATH_COMMAND],
-                    &directory,
-                    environment,
-                )
-                .map_err(|_| std::io::ErrorKind::Other)?;
-                let mut child = process.child;
-                let mut output = process.output;
-                let mut captured = Vec::new();
-                let mut status = None;
-                let mut output_open = true;
-                while status.is_none() || output_open {
-                    tokio::select! {
-                        exit = child.wait(), if status.is_none() => status = Some(exit.map_err(|error| error.kind())?),
-                        chunk = output.recv(), if output_open => match chunk {
-                            Some(Ok(bytes)) if bytes.len() <= LOGIN_SHELL_PATH_MAX_BYTES - captured.len() => captured.extend(bytes),
-                            Some(Ok(_)) => return Err(std::io::ErrorKind::InvalidData),
-                            Some(Err(_)) => return Err(std::io::ErrorKind::Other),
-                            None => output_open = false,
-                        },
-                    }
-                }
-                if !status.is_some_and(|exit| exit.success()) {
-                    return Err(std::io::ErrorKind::Other);
-                }
-                Ok(captured)
-            })
-            .await
-            .map_err(|_| std::io::ErrorKind::TimedOut)?
-        })
-    })
-    .join()
-    .map_err(|_| std::io::ErrorKind::Other)??;
-    let end = output.iter().rposition(|byte| *byte == 0).ok_or(std::io::ErrorKind::InvalidData)?;
-    let start =
-        output[..end].iter().rposition(|byte| *byte == 0).ok_or(std::io::ErrorKind::InvalidData)?;
-    Ok(path_directories(Some(std::ffi::OsStr::from_bytes(&output[start + 1..end]))))
-}
-
-pub fn cli_search_paths_in(
-    process_path: Option<&std::ffi::OsStr>,
-    shell: &[PathBuf],
-    home: Option<&Path>,
-) -> Vec<PathBuf> {
-    let mut directories = path_directories(process_path);
-    directories.extend_from_slice(shell);
-    directories.extend(WELL_KNOWN_CLI_DIRECTORIES.map(PathBuf::from));
-    if let Some(home) = home.filter(|path| path.is_absolute()) {
-        directories.extend(HOME_CLI_DIRECTORIES.map(|directory| home.join(directory)));
-    }
-    directories
-}
-
-pub fn cli_search_paths() -> Result<Vec<PathBuf>> {
-    let shell = match LOGIN_SHELL_PATH.get() {
-        Some(shell) => shell,
-        None => {
-            let discovered = login_shell_directories().map_err(|failure| {
-                local_task_error(MicroVmRefusal::LaunchPathDiscoveryFailed(failure))
-            })?;
-            LOGIN_SHELL_PATH.get_or_init(|| discovered)
-        }
-    };
-    let home = std::env::var_os(HOME_ENVIRONMENT).map(PathBuf::from);
-    Ok(cli_search_paths_in(std::env::var_os(PATH_ENVIRONMENT).as_deref(), shell, home.as_deref()))
-}
-
-pub fn cli_search_paths_without_shell() -> Vec<PathBuf> {
-    let home = std::env::var_os(HOME_ENVIRONMENT).map(PathBuf::from);
-    cli_search_paths_in(std::env::var_os(PATH_ENVIRONMENT).as_deref(), &[], home.as_deref())
 }
 
 fn guest_program(cli: AgentCli) -> &'static str {

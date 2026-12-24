@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelKeyRefusal {
+    #[error("GitVane could not open its local address for the API key. The run was not started.")]
+    LocalAddressUnavailable,
     #[error(
         "the service did not accept this API key; replace the key in Settings, Model providers"
     )]

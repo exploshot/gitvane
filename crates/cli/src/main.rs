@@ -14,6 +14,7 @@ const WARNING_PREFIX: &str = "warning: ";
 const ERROR_PREFIX: &str = "Error: ";
 
 fn main() -> ExitCode {
+    agents::run_host_relay_helper();
     gitvane_core::model_providers::model_login_browser_helper();
     if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
         return report_internal(&error);

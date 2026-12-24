@@ -68,6 +68,7 @@ impl CompanionRuntime {
 
     pub async fn resume(&self) -> Result<()> {
         if !self.devices().await?.is_empty() {
+            self.host.watch_repositories().await;
             let (endpoint, _) = self.documents.endpoint().await?;
             self.accept(&endpoint);
         }

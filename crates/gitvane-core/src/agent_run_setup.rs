@@ -519,6 +519,12 @@ pub fn initialize_run_services(
     }
 
     let injected_credentials = services.injected_credentials();
+    services =
+        services.with_host_key_lease_opener(crate::agent_run_host_key::host_key_lease_opener(
+            Arc::clone(&store),
+            profile_root.clone(),
+            injected_credentials.clone(),
+        ));
     let gateway = Arc::new(
         ProviderSessionGateway::configured(Arc::clone(&store))
             .with_profile_root(profile_root)

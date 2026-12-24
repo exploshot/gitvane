@@ -54,8 +54,8 @@ pub const COMPANION_REMOVE_TITLE: &str = "Remove this phone?";
 pub const COMPANION_REMOVE_WARNING: &str =
     "The phone is disconnected at once and has to be paired again.";
 pub const COMPANION_REMOVED_ELSEWHERE: &str = "This phone was removed";
-pub const COMPANION_ALWAYS_READS: &str = "A paired phone can always read repositories, stored \
-    reviews, agent runs with the agent's answers, and approvals.";
+pub const COMPANION_ALWAYS_READS: &str = "A paired phone can always read repositories, the pull \
+    request inbox, issues, stored reviews, agent runs with the agent's answers, and approvals.";
 pub const COMPANION_REVIEW: &str = "Review phone";
 pub const COMPANION_REVIEW_HINT: &str = "A phone is waiting to be confirmed.";
 pub const COMPANION_EXPIRED: &str = "This code has expired";
@@ -69,15 +69,17 @@ pub const JOB_PAIRING_COMPANION: &str = "Creating pairing code";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionGroup {
     PullRequests,
+    Issues,
     Agents,
 }
 
 impl PermissionGroup {
-    pub const ALL: [Self; 2] = [Self::PullRequests, Self::Agents];
+    pub const ALL: [Self; 3] = [Self::PullRequests, Self::Issues, Self::Agents];
 
     pub const fn title(self) -> &'static str {
         match self {
             Self::PullRequests => "Pull requests",
+            Self::Issues => "Issues",
             Self::Agents => "Agents",
         }
     }
@@ -100,7 +102,7 @@ const fn permission(
 }
 
 pub const fn companion_permission(capability: CompanionCapability) -> Permission {
-    use PermissionGroup::{Agents, PullRequests};
+    use PermissionGroup::{Agents, Issues, PullRequests};
     match capability {
         CompanionCapability::SubmitReviews => permission(
             PullRequests,
@@ -126,6 +128,9 @@ pub const fn companion_permission(capability: CompanionCapability) -> Permission
             "Merging",
             "Merge pull requests. Face ID is asked each time.",
         ),
+        CompanionCapability::WriteIssues => {
+            permission(Issues, 0, "Issue changes", "Comment on issues and change their state.")
+        }
         CompanionCapability::DecideApprovals => {
             permission(Agents, 0, "Flow approvals", "Approve or reject waiting flows.")
         }
@@ -164,6 +169,7 @@ pub fn companion_action_title(
         (CompanionCapability::WriteReviews, _) => "Phone action: write review comment",
         (CompanionCapability::ManagePullRequests, _) => "Phone action: change pull request",
         (CompanionCapability::MergePullRequests, _) => "Phone action: merge pull request",
+        (CompanionCapability::WriteIssues, _) => "Phone action: change issue",
         (CompanionCapability::ReadToolOutput, _) => "Phone action: read tool results",
         (CompanionCapability::DecideToolCalls, Some(false)) => "Phone action: deny tool call",
         (CompanionCapability::DecideToolCalls, _) => "Phone action: allow tool call once",

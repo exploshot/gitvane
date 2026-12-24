@@ -206,13 +206,18 @@ impl From<RunGroupId> for String {
 #[serde(rename_all = "camelCase")]
 pub enum IsolationClass {
     MicroVm,
+    Host,
 }
 
 const MICRO_VM_LABEL: &str = "microVM";
+const HOST_LABEL: &str = "On this computer";
 
 impl fmt::Display for IsolationClass {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(MICRO_VM_LABEL)
+        formatter.write_str(match self {
+            Self::MicroVm => MICRO_VM_LABEL,
+            Self::Host => HOST_LABEL,
+        })
     }
 }
 
@@ -419,6 +424,7 @@ pub enum RunFailure {
     ToolStreamRejected,
     ToolServerActivationRejected,
     ToolServerLaunchRejected,
+    KeyAccountAnswerRequired,
     InvalidRequest,
     InvalidRequestAt(InvalidRequestSite),
     Validation {
@@ -436,6 +442,7 @@ pub enum RunFailure {
     EnvironmentRestoreUnavailable,
     EnvironmentOverlayUnavailable,
     IsolationUnavailable,
+    ForkConfirmationRequired,
     LeaseOccupied,
     LeaseFenced,
     WorktreeChanged,
@@ -762,7 +769,7 @@ pub enum RunTerminal {
     Cancelled,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunOutputTruncation {
     pub dropped_bytes: u64,

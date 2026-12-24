@@ -65,10 +65,11 @@ pub enum CompanionCapability {
     WriteReviews,
     ManagePullRequests,
     MergePullRequests,
+    WriteIssues,
 }
 
 impl CompanionCapability {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::DecideApprovals,
         Self::CancelRuns,
         Self::SteerRuns,
@@ -78,6 +79,7 @@ impl CompanionCapability {
         Self::WriteReviews,
         Self::ManagePullRequests,
         Self::MergePullRequests,
+        Self::WriteIssues,
     ];
     pub const UNANNOUNCED: [Self; 6] = [
         Self::DecideApprovals,
@@ -290,6 +292,42 @@ pub enum CompanionRequest {
         repository: String,
         query: String,
     },
+    Inbox {
+        from: u32,
+        refresh: bool,
+    },
+    Dashboard {
+        refresh: bool,
+    },
+    Issues(CompanionIssueQuery),
+    Issue {
+        repository: String,
+        tracker: Option<String>,
+        key: String,
+    },
+    History {
+        repository: String,
+        reference: Option<String>,
+        after: Option<CompanionHistoryCursor>,
+    },
+    Changes {
+        repository: String,
+        commit: String,
+        stash: bool,
+    },
+    ChangeFile {
+        repository: String,
+        commit: String,
+        stash: bool,
+        file: String,
+        from: u64,
+    },
+    Refs {
+        repository: String,
+    },
+    Stashes {
+        repository: String,
+    },
     Approvals,
     PendingToolCalls,
     Device {
@@ -315,6 +353,7 @@ pub enum CompanionAction {
     DecideToolCall { call_id: String, argument_sha256: String, approve: bool },
     Review(CompanionReviewWrite),
     PullRequest(CompanionPullRequestWrite),
+    Issue(CompanionIssueWrite),
 }
 
 impl CompanionAction {
@@ -334,6 +373,7 @@ impl CompanionAction {
                 ..
             }) => CompanionCapability::MergePullRequests,
             Self::PullRequest(_) => CompanionCapability::ManagePullRequests,
+            Self::Issue(_) => CompanionCapability::WriteIssues,
         }
     }
 
@@ -347,7 +387,8 @@ impl CompanionAction {
             Self::CancelRun { .. }
             | Self::TriggerAgentStep { .. }
             | Self::Review(_)
-            | Self::PullRequest(_) => None,
+            | Self::PullRequest(_)
+            | Self::Issue(_) => None,
         }
     }
 }
@@ -592,6 +633,30 @@ pub enum CompanionReply {
     ReviewerCandidates {
         candidates: Vec<ProviderReviewerCandidate>,
     },
+    Inbox {
+        inbox: CompanionInbox,
+    },
+    Dashboard {
+        dashboard: CompanionDashboard,
+    },
+    Issues {
+        issues: CompanionIssueList,
+    },
+    Issue {
+        issue: CompanionIssue,
+    },
+    History {
+        history: CompanionHistory,
+    },
+    Changes {
+        changes: CompanionChanges,
+    },
+    Refs {
+        refs: CompanionRefs,
+    },
+    Stashes {
+        stashes: CompanionStashes,
+    },
     Approvals {
         approvals: Vec<CompanionApproval>,
     },
@@ -620,6 +685,213 @@ pub enum CompanionReply {
     Refused {
         code: String,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionHistoryCursor {
+    pub tip: String,
+    pub snapshot: String,
+    pub position: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionCommit {
+    pub id: String,
+    pub subject: String,
+    pub author: String,
+    pub at_seconds: Option<i64>,
+    pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionHistory {
+    pub branch: Option<String>,
+    pub commits: Vec<CompanionCommit>,
+    pub next: Option<CompanionHistoryCursor>,
+    #[serde(default)]
+    pub cut: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionChanges {
+    pub commit: CompanionCommit,
+    pub message: String,
+    pub files: Vec<CompanionReviewFile>,
+    pub file_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionBranch {
+    pub reference: String,
+    pub name: String,
+    pub remote: bool,
+    pub current: bool,
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
+    pub upstream: Option<String>,
+    pub worktree: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionRefs {
+    pub branches: Vec<CompanionBranch>,
+    pub branch_count: usize,
+    pub tags: Vec<String>,
+    pub tag_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionStashes {
+    pub stashes: Vec<CompanionCommit>,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionInboxReason {
+    ReviewRequested,
+    Authored,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionInboxItem {
+    pub repository: Option<String>,
+    pub repository_name: String,
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    pub reason: CompanionInboxReason,
+    pub draft: bool,
+    pub failing_checks: Option<u64>,
+    pub updated_at_seconds: Option<i64>,
+    pub stored: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionInbox {
+    pub items: Vec<CompanionInboxItem>,
+    pub total: usize,
+    pub next: Option<u32>,
+    pub never_loaded: bool,
+    pub problem: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionRepositoryState {
+    Loading,
+    Ready,
+    Stale,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionDashboardRow {
+    pub repository: String,
+    pub name: String,
+    pub state: CompanionRepositoryState,
+    pub branch: Option<String>,
+    pub changed: usize,
+    pub conflicted: usize,
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
+    pub failing_checks: usize,
+    pub waiting_reviews: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionDashboard {
+    pub repositories: Vec<CompanionDashboardRow>,
+    pub more: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionIssueQuery {
+    pub repository: String,
+    pub closed: bool,
+    pub mine: bool,
+    pub search: String,
+    pub from: u32,
+    pub refresh: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionIssueRow {
+    pub tracker: Option<String>,
+    pub key: String,
+    pub title: String,
+    pub open: bool,
+    pub state: Option<String>,
+    pub assignees: Vec<String>,
+    pub updated_at_seconds: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionIssueList {
+    pub issues: Vec<CompanionIssueRow>,
+    pub total: usize,
+    pub next: Option<u32>,
+    pub more_at_source: bool,
+    pub never_loaded: bool,
+    pub offers_closed: bool,
+    pub problem: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionIssueComment {
+    pub author: Option<String>,
+    pub body: String,
+    pub at_seconds: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionIssueMove {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionIssue {
+    pub row: CompanionIssueRow,
+    pub author: Option<String>,
+    pub description: Option<String>,
+    pub comments: Vec<CompanionIssueComment>,
+    pub missing_comments: bool,
+    pub can_comment: bool,
+    pub moves: Vec<CompanionIssueMove>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionIssueWrite {
+    pub repository: String,
+    pub tracker: Option<String>,
+    pub key: String,
+    pub change: CompanionIssueChange,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum CompanionIssueChange {
+    Comment { body: String },
+    Move { id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

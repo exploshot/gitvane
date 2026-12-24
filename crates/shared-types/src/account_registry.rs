@@ -69,7 +69,7 @@ const FIELD_ACCOUNT_LABEL: &str = "accounts.label";
 const FIELD_KEYCHAIN_HANDLE: &str = "accounts.credential.handle";
 const FIELD_ENDPOINT_URL: &str = "accounts.credential.url";
 const FIELD_ENDPOINT_MODEL: &str = "accounts.credential.model";
-const FIELD_AUTOMATIC_USE: &str = "accounts.automaticUse";
+const FIELD_KEY_ACCOUNT_USE: &str = "accounts.keyAccountUse";
 const FIELD_RUN_LIMIT: &str = "accounts.runLimit";
 const FIELD_ACCOUNTS: &str = "accounts";
 const FIELD_CONCURRENCY_CAP: &str = "accounts.concurrencyCap";
@@ -374,6 +374,22 @@ impl std::fmt::Display for RunSpendingLimit {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyAccountUse {
+    #[default]
+    Unasked,
+    OnlyWhenChosen,
+    WhenNeeded,
+    First,
+}
+
+impl KeyAccountUse {
+    fn is_unasked(&self) -> bool {
+        matches!(self, Self::Unasked)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccountProfile {
@@ -383,8 +399,8 @@ pub struct AccountProfile {
     pub credential: AccountCredentialReference,
     pub enabled: bool,
     pub concurrency_cap: usize,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub automatic_use: bool,
+    #[serde(default, skip_serializing_if = "KeyAccountUse::is_unasked")]
+    pub key_account_use: KeyAccountUse,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_limit: Option<u64>,
     pub created_at_unix_seconds: i64,
@@ -400,8 +416,10 @@ impl AccountProfile {
         {
             return Err(Rejection::ToolMismatch { field: FIELD_ENDPOINT_URL });
         }
-        if self.automatic_use && !self.paid_by_key() {
-            return Err(Rejection::InvalidCredentialReference { field: FIELD_AUTOMATIC_USE });
+        if matches!(self.key_account_use, KeyAccountUse::WhenNeeded | KeyAccountUse::First)
+            && !self.paid_by_key()
+        {
+            return Err(Rejection::InvalidCredentialReference { field: FIELD_KEY_ACCOUNT_USE });
         }
         let personal = self.tool == AccountToolKind::Antigravity;
         if personal && self.credential != AccountCredentialReference::SubscriptionProfile {
@@ -433,7 +451,11 @@ impl AccountProfile {
     }
 
     pub fn needs_choice(&self) -> bool {
-        self.paid_by_key() && !self.automatic_use
+        self.paid_by_key()
+            && matches!(
+                self.key_account_use,
+                KeyAccountUse::Unasked | KeyAccountUse::OnlyWhenChosen
+            )
     }
 
     pub fn run_spending_limit(&self) -> Result<Option<RunSpendingLimit>> {
@@ -712,6 +734,8 @@ struct WireAccountProfile {
     #[serde(default)]
     automatic_use: bool,
     #[serde(default)]
+    key_account_use: KeyAccountUse,
+    #[serde(default)]
     run_limit: Option<u64>,
     created_at_unix_seconds: i64,
     updated_at_unix_seconds: i64,
@@ -724,6 +748,11 @@ impl WireAccountProfile {
             (ACCOUNT_REGISTRY_SCHEMA_VERSION, Some(cap)) => cap,
             _ => return Err(Rejection::InvalidConcurrencyCap { field: FIELD_CONCURRENCY_CAP }),
         };
+        let key_account_use = if self.key_account_use.is_unasked() && self.automatic_use {
+            KeyAccountUse::WhenNeeded
+        } else {
+            self.key_account_use
+        };
         Ok(AccountProfile {
             id: self.id,
             tool: self.tool,
@@ -731,7 +760,7 @@ impl WireAccountProfile {
             credential: self.credential,
             enabled: self.enabled,
             concurrency_cap,
-            automatic_use: self.automatic_use,
+            key_account_use,
             run_limit: self.run_limit,
             created_at_unix_seconds: self.created_at_unix_seconds,
             updated_at_unix_seconds: self.updated_at_unix_seconds,

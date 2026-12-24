@@ -307,6 +307,9 @@ pub enum SessionEvent {
         #[serde(rename = "droppedBytes")]
         dropped_bytes: u64,
     },
+    OutputCutOff {
+        sequence: u64,
+    },
     OutputFrameLimitExceeded {
         sequence: u64,
     },
@@ -334,6 +337,7 @@ impl SessionEvent {
             Self::Stdout { sequence, .. }
             | Self::Stderr { sequence, .. }
             | Self::OutputTruncated { sequence, .. }
+            | Self::OutputCutOff { sequence }
             | Self::OutputFrameLimitExceeded { sequence }
             | Self::EgressDenied { sequence, .. }
             | Self::EgressAllowed { sequence, .. }

@@ -13,7 +13,7 @@ use gitvane_core::waiting_tool_calls::{
     HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
 };
 use shared_errors::{Error, Result, RunHostUnavailableReason};
-use shared_types::account_registry::AccountRegistry;
+use shared_types::account_registry::{AccountId, AccountRegistry, KeyAccountUse};
 use shared_types::agent_bus::{BusDeliveryId, BusPageRequest, BusPrincipalId, MailboxMode};
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_metrics::AgentRunMetrics;
@@ -39,6 +39,7 @@ use workspace_runtime::agent_environment::{
     environment_host_approval, environment_status, environment_target, prune_environment,
     rebuild_environment,
 };
+use workspace_runtime::agent_run_accounts::account_usable;
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::agent_tooling::TakeBack;
@@ -48,8 +49,8 @@ use workspace_runtime::flow_service;
 use workspace_runtime::reads::ReadOperation;
 
 use crate::model::{
-    ExtraBusPages, RunAccount, RunBusSnapshot, RunToolingSnapshot, TaskSubmission, run_accounts,
-    throughput_window_start_ms,
+    AccountPreferenceQuestion, ExtraBusPages, RunAccount, RunBusSnapshot, RunToolingSnapshot,
+    TaskSubmission, run_accounts, throughput_window_start_ms,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on, run_read_on};
 
@@ -148,6 +149,47 @@ impl AgentRunBackend {
         self.with_blocking(|store, data_dir| {
             let registry = store.load_configured_account_registry()?;
             Ok(run_accounts(&registry, antigravity::availability(data_dir)?))
+        })
+    }
+
+    pub fn account_preference_question(&self) -> RuntimeFuture<Option<AccountPreferenceQuestion>> {
+        self.with_blocking(|store, _data_dir| {
+            let registry = store.load_configured_account_registry()?;
+            let key_accounts: Vec<AccountId> = registry
+                .accounts()
+                .iter()
+                .filter(|account| {
+                    account.enabled
+                        && account.paid_by_key()
+                        && account.key_account_use == KeyAccountUse::Unasked
+                        && account_usable(account)
+                })
+                .map(|account| account.id.clone())
+                .collect();
+            if key_accounts.is_empty() {
+                return Ok(None);
+            }
+            let has_subscription =
+                registry.accounts().iter().any(|account| account.enabled && !account.paid_by_key());
+            Ok(Some(AccountPreferenceQuestion { key_accounts, has_subscription }))
+        })
+    }
+
+    pub fn set_account_preference(
+        &self,
+        accounts: Vec<AccountId>,
+        key_account_use: KeyAccountUse,
+    ) -> RuntimeFuture<()> {
+        self.with_blocking(move |store, _data_dir| {
+            let (_, mut revision) = store.load_configured_account_registry_revision()?;
+            for account in accounts {
+                let mutation =
+                    store::AccountRegistryMutation::SetKeyAccountUse { account, key_account_use };
+                let (_, next_revision) =
+                    store.mutate_configured_account_registry(revision, mutation)?;
+                revision = next_revision;
+            }
+            Ok(())
         })
     }
 
@@ -440,6 +482,43 @@ impl AgentRunBackend {
         self.with_services(move |services| async move {
             let request = services.rerun_request(run_id).await?;
             submit_agent_run(&services, request).await
+        })
+    }
+
+    pub fn set_repository_choice(
+        &self,
+        path: PathBuf,
+        choice: shared_types::RepositoryAgentChoice,
+    ) -> RuntimeFuture<()> {
+        self.with_services(move |services| async move {
+            let path = path
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            services.set_repository_choice(&path, choice)
+        })
+    }
+
+    pub fn repository_choice(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<shared_types::RepositoryAgentChoice>> {
+        self.with_services(move |services| async move {
+            let path = path
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            services.repository_choice(&path)
+        })
+    }
+
+    pub fn confirm_fork_run(&self, path: PathBuf, head_commit: String) -> RuntimeFuture<()> {
+        self.with_services(move |services| async move {
+            let path = path
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            services.confirm_fork_run(&path, &head_commit)
         })
     }
 

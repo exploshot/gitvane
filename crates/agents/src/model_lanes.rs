@@ -1,3 +1,4 @@
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -183,6 +184,33 @@ pub fn checked_profile_directory(root: &Path, profile: &AccountProfile) -> Resul
     Ok(directory)
 }
 
+const KEY_PROFILE_DIRECTORY_MODE: u32 = 0o700;
+
+pub fn ensure_key_profile_directory(root: &Path, profile: &AccountProfile) -> Result<PathBuf> {
+    if !root.is_absolute()
+        || root
+            .components()
+            .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
+    {
+        return Err(rejected(AgentToolingRejection::PathRejected));
+    }
+    let directory = root.join(profile.directory_name());
+    match std::fs::symlink_metadata(&directory) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(&directory)
+                .map_err(|_| rejected(AgentToolingRejection::ModelUnavailable))?;
+            std::fs::set_permissions(
+                &directory,
+                std::fs::Permissions::from_mode(KEY_PROFILE_DIRECTORY_MODE),
+            )
+            .map_err(|_| rejected(AgentToolingRejection::ModelUnavailable))?;
+        }
+        Err(_) => return Err(rejected(AgentToolingRejection::ModelUnavailable)),
+    }
+    checked_profile_directory(root, profile)
+}
+
 pub struct ApiKeyLane {
     openai_keys: bool,
 }
@@ -245,7 +273,8 @@ impl ModelLaneAdapter for ApiKeyLane {
             AccountCredentialReference::OpenAiCompatible { model, .. } => {
                 let model = ModelField::new(model.clone())?;
                 let input = request.input().clone().with_provider_model(model.clone());
-                let request = AgentLaunchRequest::new(input, vec![model.clone()], environment)?;
+                let request = AgentLaunchRequest::new(input, vec![model.clone()], environment)?
+                    .with_relay(request.relay().clone());
                 cli_driver_for(profile.tool, &model).guest_launch(&request)?
             }
             _ => cli_driver_for(profile.tool, model)

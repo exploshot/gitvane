@@ -6,7 +6,7 @@ use gitvane_core::model_providers::{
     ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
 };
 use shared_errors::{ConflictAgentRefusal, Error};
-use shared_types::account_registry::{AccountToolKind, LoginEmail};
+use shared_types::account_registry::{AccountToolKind, KeyAccountUse, LoginEmail};
 use shared_types::agent_runtime::{AgentRunId, RunState};
 use shared_types::agent_tooling::SHA1_OID_HEX_BYTES;
 use shared_types::{
@@ -143,6 +143,11 @@ fn lane_account(
         login_command: None,
         login_email: LoginEmail::Absent,
         automatic_use,
+        key_account_use: if automatic_use {
+            KeyAccountUse::WhenNeeded
+        } else {
+            KeyAccountUse::Unasked
+        },
         run_limit: None,
         service_url: None,
         model: None,
@@ -167,8 +172,8 @@ fn the_conflict_agent_uses_a_key_account_only_when_automatic_use_is_on() {
             ],
             available_capacity: 0,
             cooling_capacity: 0,
-            claude_available: true,
-            codex_available: false,
+            claude_available: Some(true),
+            codex_available: Some(false),
             antigravity: AntigravityAvailability::Ready,
         };
         eligible_conflict_lane(&snapshot, "claude").map(|lane| lane.account_id)

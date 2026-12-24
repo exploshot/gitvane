@@ -104,7 +104,7 @@ fn written(body: &str) -> Result<String> {
     Ok(body)
 }
 
-fn required(body: &str) -> Result<String> {
+pub(super) fn required(body: &str) -> Result<String> {
     let body = written(body)?;
     if body.trim().is_empty() {
         return Err(rejected(CompanionRejection::MalformedRequest));

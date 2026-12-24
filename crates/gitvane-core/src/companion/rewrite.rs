@@ -49,7 +49,7 @@ const REMOTE_PREVIEW_LIMIT: Duration = Duration::from_secs(20);
 
 enum Effect {
     Mutation(Box<MutationOperation>),
-    Restack(Box<Stack>),
+    Restack,
     LeasePush(Box<(PushCheck, PushRefspecRequest)>),
 }
 
@@ -485,12 +485,11 @@ impl RestackSource {
             })
             .collect();
         let name = head_of(path)?.1.as_deref().map(text).ok_or_else(gone)?;
-        let effect = Effect::Restack(Box::new(self.stack.clone()));
         let planned = Shown::files(name, branches).planned(
             path,
             &CompanionRewrite::Restack,
             &exact,
-            effect,
+            Effect::Restack,
         )?;
         Ok((planned, preview))
     }
@@ -566,8 +565,10 @@ impl Source {
         let mut services = self.session.read_services();
         services.remote_credentials =
             Some(Arc::new(GitConfigCredentialSource::unattended(self.path.clone())));
-        let operation =
-            ReadOperation::RejectedPush { request: request.clone(), list_limit: MAX_SHOWN_COMMITS };
+        let operation = ReadOperation::RejectedPush {
+            request: request.clone(),
+            list_limit: git_engine::PUSH_LOSS_LIST_LIMIT,
+        };
         let scheduler = self.session.scheduler();
         let read = execute_read(
             self.session.repository_scope(),
@@ -651,7 +652,7 @@ impl RepositoryJob {
                 self.transport(operation, Some(check)).await?;
                 Ok(())
             }
-            Effect::Restack(_) => Err(rejected(CompanionRejection::MalformedRequest)),
+            Effect::Restack => Err(rejected(CompanionRejection::MalformedRequest)),
         }
     }
 

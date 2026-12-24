@@ -5,7 +5,7 @@ use shared_types::history_purge::{PurgeManifest, PurgeReport};
 use shared_types::repository_insights::HistorySizeReport;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, press_if,
+    ActionHandler, ButtonKind, action_press, action_press_if, button, edit_action, muted_text,
     section_title, text_action, text_input, toggle,
 };
 use crate::copy;
@@ -69,7 +69,7 @@ fn switch(
     action: PurgeAction,
     on_action: &PurgeHandler,
 ) -> Div {
-    option_row(label, toggle(id, on, press(action_click(on_action, action))))
+    option_row(label, toggle(id, on, action_press(on_action, action)))
 }
 
 fn size_audit(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
@@ -84,7 +84,7 @@ fn size_audit(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
             ButtonKind::Secondary,
             PURGE_AUDIT_ID,
             copy::HISTORY_PURGE_SIZE_AUDIT,
-            press_if(!busy, action_click(on_action, PurgeAction::AuditSize)),
+            action_press_if(!busy, on_action, PurgeAction::AuditSize),
         ))
         .child(body)
 }
@@ -122,7 +122,7 @@ fn size_report(
                 toggle(
                     purge_blob_id(index),
                     model.blob_selected(index),
-                    press(action_click(on_action, PurgeAction::ToggleBlob(index))),
+                    action_press(on_action, PurgeAction::ToggleBlob(index)),
                 ),
             )
         }))
@@ -130,10 +130,7 @@ fn size_report(
             ButtonKind::Secondary,
             PURGE_APPLY_ID,
             copy::HISTORY_PURGE_SIZE_APPLY,
-            press_if(
-                model.selected_blob_count() > 0,
-                action_click(on_action, PurgeAction::ApplyBlobs),
-            ),
+            action_press_if(model.selected_blob_count() > 0, on_action, PurgeAction::ApplyBlobs),
         ))
 }
 
@@ -193,7 +190,7 @@ fn select_step(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
             ButtonKind::Secondary,
             PURGE_PREVIEW_ID,
             copy::HISTORY_PURGE_PREVIEW,
-            press_if(!model.busy(), action_click(on_action, PurgeAction::Preview)),
+            action_press_if(!model.busy(), on_action, PurgeAction::Preview),
         ))
 }
 
@@ -267,13 +264,13 @@ fn preview_step(
                     ButtonKind::Secondary,
                     PURGE_BACK_ID,
                     copy::HISTORY_PURGE_BACK,
-                    press_if(!model.busy(), action_click(on_action, PurgeAction::Back)),
+                    action_press_if(!model.busy(), on_action, PurgeAction::Back),
                 ))
                 .child(button(
                     ButtonKind::Secondary,
                     PURGE_RUN_ID,
                     copy::HISTORY_PURGE_RUN,
-                    press_if(can_run, action_click(on_action, PurgeAction::Run)),
+                    action_press_if(can_run, on_action, PurgeAction::Run),
                 )),
         )
 }
@@ -289,15 +286,16 @@ fn housekeeping_buttons(
             ButtonKind::Secondary,
             purge_undo_id(&slug),
             copy::HISTORY_PURGE_UNDO,
-            press_if(!model.busy(), action_click(on_action, PurgeAction::Undo(target))),
+            action_press_if(!model.busy(), on_action, PurgeAction::Undo(target)),
         ))
         .child(button(
             ButtonKind::Secondary,
             purge_finalize_id(&slug),
             copy::HISTORY_PURGE_FINALIZE,
-            press_if(
+            action_press_if(
                 !model.busy() && model.finalize_confirmed(),
-                action_click(on_action, PurgeAction::Finalize(target)),
+                on_action,
+                PurgeAction::Finalize(target),
             ),
         ))
 }
@@ -348,7 +346,7 @@ fn previous_section(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div 
             ButtonKind::Secondary,
             PURGE_LOAD_PREVIOUS_ID,
             copy::HISTORY_PURGE_LOAD_PREVIOUS,
-            press_if(!model.busy(), action_click(on_action, PurgeAction::LoadPrevious)),
+            action_press_if(!model.busy(), on_action, PurgeAction::LoadPrevious),
         )),
         Some([]) => muted_row(copy::HISTORY_PURGE_PREVIOUS_EMPTY),
         Some(manifests) => {
@@ -385,7 +383,7 @@ pub fn history_purge_panel(
                 .child(text_action(
                     PURGE_CLOSE_ID,
                     copy::HISTORY_PURGE_CLOSE,
-                    press(action_click(on_action, PurgeAction::Close)),
+                    action_press(on_action, PurgeAction::Close),
                 )),
         )
         .child(body)

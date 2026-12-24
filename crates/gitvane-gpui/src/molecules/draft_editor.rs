@@ -3,8 +3,8 @@ use gpui::prelude::*;
 use gpui::{Div, ElementId, KeyDownEvent};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ConfirmHint, TooltipExt, action_click, button, edit_action,
-    press_if, text_input,
+    ActionHandler, ButtonKind, ConfirmHint, TooltipExt, action_press_if, button, edit_action,
+    text_input,
 };
 use crate::element_ids::KEY_ESCAPE;
 use crate::shortcuts::{ConfirmDialog, DIALOG_CONTEXT};
@@ -77,10 +77,7 @@ pub fn draft_editor<A: Clone + 'static>(
                         ButtonKind::Primary,
                         editor.save_id,
                         editor.save_label,
-                        press_if(
-                            editor.blocked.is_none() && !busy,
-                            action_click(on_action, editor.save),
-                        ),
+                        action_press_if(editor.blocked.is_none() && !busy, on_action, editor.save),
                     )
                     .when_some(editor.blocked.filter(|_| !busy), |save, reason| save.hint(reason))
                     .when(!busy, |save| save.child(ConfirmHint)),
@@ -90,17 +87,14 @@ pub fn draft_editor<A: Clone + 'static>(
                         ButtonKind::Secondary,
                         extra.id,
                         extra.label,
-                        press_if(
-                            editor.blocked.is_none() && !busy,
-                            action_click(on_action, extra.action),
-                        ),
+                        action_press_if(editor.blocked.is_none() && !busy, on_action, extra.action),
                     )
                 }))
                 .child(button(
                     ButtonKind::Secondary,
                     editor.cancel_id,
                     editor.cancel_label,
-                    press_if(!busy, action_click(on_action, editor.cancel)),
+                    action_press_if(!busy, on_action, editor.cancel),
                 )),
         )
 }

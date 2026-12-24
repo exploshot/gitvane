@@ -4,7 +4,7 @@ use gpui::{Div, SharedString, div, px};
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, caps_title, meta_text, press_if,
+    ActionHandler, ButtonKind, action_click, action_press_if, button, caps_title, meta_text,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -54,7 +54,7 @@ pub fn agent_mode_header(
                 ButtonKind::Ghost,
                 AGENT_SETUP_REOPEN_ID,
                 copy::AGENT_SETUP_REOPEN,
-                press_if(true, action_click(on_action, AgentRunAction::OpenSetup)),
+                action_press_if(true, on_action, AgentRunAction::OpenSetup),
             )
         }))
         .children((mode == AgentsMode::Runs).then(|| {
@@ -62,7 +62,7 @@ pub fn agent_mode_header(
                 ButtonKind::Primary,
                 AGENT_RUNS_NEW_ID,
                 copy::AGENT_RUNS_NEW,
-                press_if(!model.unavailable(), action_click(on_action, AgentRunAction::NewTask)),
+                action_press_if(!model.unavailable(), on_action, AgentRunAction::NewTask),
             )
         }));
     v_flex().flex_none().gap_2().p(px(theme::SPACE_8_PX)).child(toolbar).child(tabs)

@@ -8,8 +8,8 @@ use gpui_component::scroll::Scrollable;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, IconSize, ScrollRegion, TooltipExt,
-    action_click, button, chevron_action, icon_button, icon_sized, input_field, muted_text, press,
-    press_if, section_title, toggle,
+    action_press, action_press_if, button, chevron_action, icon_button, icon_sized, input_field,
+    muted_text, section_title, toggle,
 };
 use shared_types::COOLDOWN_MAX_DAYS;
 
@@ -55,7 +55,7 @@ fn switch(
     action: DependencyAction,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    labelled_row(label, toggle(id, on, press(action_click(on_action, action))))
+    labelled_row(label, toggle(id, on, action_press(on_action, action)))
 }
 
 fn data_row(
@@ -74,7 +74,7 @@ fn data_row(
             IconName::RefreshCw,
             tooltip,
             IconButtonKind::Compact,
-            press_if(enabled, action_click(on_action, action)),
+            action_press_if(enabled, on_action, action),
         )),
     )
 }
@@ -106,7 +106,7 @@ fn advisories_status(
                 ButtonKind::Ghost,
                 DEPENDENCIES_TURN_ON_LOOKUPS_ID,
                 copy::DEPENDENCY_DATA_TURN_ON,
-                press(action_click(on_action, DependencyAction::EnableLookups)),
+                action_press(on_action, DependencyAction::EnableLookups),
             ))
             .into_any_element(),
     )
@@ -156,7 +156,7 @@ fn ref_row(
         selector,
         value.clone(),
         (IconName::ChevronDown, IconSize::Chip, false),
-        press(action_click(on_action, DependencyAction::SetRefMenu((!open).then_some(side)))),
+        action_press(on_action, DependencyAction::SetRefMenu((!open).then_some(side))),
     )
     .hint(value);
     let opener = Rc::clone(on_action);
@@ -174,7 +174,7 @@ fn ref_row(
                     choice_id(selector, *index),
                     SharedString::from(name.clone()),
                     false,
-                    press(action_click(on_action, DependencyAction::PickRef(*index))),
+                    action_press(on_action, DependencyAction::PickRef(*index)),
                 )
                 .into_any_element()
             })
@@ -214,7 +214,7 @@ fn refs_section(
                 IconName::GitCompareArrows,
                 copy::DEPENDENCY_REF_SWAP,
                 IconButtonKind::Compact,
-                press_if(refs.base.is_some(), action_click(on_action, DependencyAction::SwapRefs)),
+                action_press_if(refs.base.is_some(), on_action, DependencyAction::SwapRefs),
             )),
         ],
     )
@@ -303,10 +303,7 @@ fn cooldown_stepper(
             glyph,
             tooltip,
             IconButtonKind::Compact,
-            press_if(
-                enabled,
-                action_click(on_action, DependencyAction::StepCooldown(field, delta)),
-            ),
+            action_press_if(enabled, on_action, DependencyAction::StepCooldown(field, delta)),
         )
     };
     let value = days.map_or_else(
@@ -338,7 +335,7 @@ fn overrides_rows(
         DEPENDENCIES_COOLDOWN_OVERRIDES_ID,
         copy::DEPENDENCY_COOLDOWN_OVERRIDES,
         (glyph, IconSize::Chip, true),
-        press(action_click(on_action, DependencyAction::ToggleCooldownOverrides)),
+        action_press(on_action, DependencyAction::ToggleCooldownOverrides),
     );
     let open = [
         cooldown_stepper(
@@ -393,7 +390,7 @@ fn cooldown_section(
         ButtonKind::Ghost,
         DEPENDENCIES_CONFIG_OPEN_ID,
         copy::DEPENDENCY_CONFIG_OPEN,
-        press_if(config_refusal.is_none(), action_click(on_action, DependencyAction::OpenConfig)),
+        action_press_if(config_refusal.is_none(), on_action, DependencyAction::OpenConfig),
     );
     section(
         copy::DEPENDENCY_SECTION_COOLDOWN,

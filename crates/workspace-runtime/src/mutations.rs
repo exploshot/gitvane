@@ -63,6 +63,12 @@ const REVERT_TARGET_UNSUPPORTED: &str = "a hunk can be reverted only from a comm
     deny_unknown_fields
 )]
 pub enum MutationOperation {
+    Undo {
+        request: shared_types::UndoRequest,
+    },
+    Redo {
+        request: shared_types::UndoRequest,
+    },
     SaveWorkingFile {
         request: WorkingFileSaveRequest,
     },
@@ -406,6 +412,8 @@ pub enum MutationOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum MutationResult {
+    Undo(shared_types::UndoOutcome),
+    Redo(shared_types::UndoOutcome),
     SaveWorkingFile(WorkingFileSave),
     ApplySuggestion(WorkingFileSave),
     IgnoreFile(()),
@@ -521,6 +529,7 @@ pub(crate) enum MutationLeaseScope {
 impl MutationOperation {
     pub(crate) fn lease_scope(&self) -> MutationLeaseScope {
         match self {
+            Self::Undo { .. } | Self::Redo { .. } => MutationLeaseScope::Repository,
             Self::SaveWorkingFile { .. }
             | Self::ApplySuggestion { .. }
             | Self::ApplyPatch { .. }
@@ -550,6 +559,8 @@ impl MutationOperation {
 
     pub fn command_name(&self) -> &'static str {
         match self {
+            Self::Undo { .. } => "undo",
+            Self::Redo { .. } => "redo",
             Self::SaveWorkingFile { .. } => "save_working_file",
             Self::ApplySuggestion { .. } => "apply_suggestion",
             Self::IgnoreFile { .. } => "ignore_file",
@@ -683,6 +694,8 @@ impl MutationResult {
         into_write_dependency_bump => WriteDependencyBump: usize,
         into_discard_hunk => DiscardHunk: DiscardCaptureOutcome,
         into_restore_paths => RestorePaths: DiscardCaptureOutcome,
+        into_undo => Undo: shared_types::UndoOutcome,
+        into_redo => Redo: shared_types::UndoOutcome,
         into_restore_discard => RestoreDiscard: DiscardRestoreOutcome,
         into_delete_discard => DeleteDiscard: (),
         into_apply_patch => ApplyPatch: PatchApplyOutcome,
@@ -774,6 +787,8 @@ impl MutationResult {
                 | (Self::WriteDependencyBump(_), MutationOperation::WriteDependencyBump { .. })
                 | (Self::DiscardHunk(_), MutationOperation::DiscardHunk { .. })
                 | (Self::RestorePaths(_), MutationOperation::RestorePaths { .. })
+                | (Self::Undo(_), MutationOperation::Undo { .. })
+                | (Self::Redo(_), MutationOperation::Redo { .. })
                 | (Self::RestoreDiscard(_), MutationOperation::RestoreDiscard { .. })
                 | (Self::DeleteDiscard(_), MutationOperation::DeleteDiscard { .. })
                 | (
@@ -1091,7 +1106,6 @@ where
                 if let Some(check) = before_effect.take() {
                     admission.with_binding(check)?;
                 }
-                let scope = crate::undo::undo_scope(&operation);
                 let dispatch = || {
                     git_engine::with_process_limit(process_limit, || {
                         dispatch_mutation(
@@ -1110,6 +1124,7 @@ where
                     })
                 };
                 result = Some(admission.with_binding(|| {
+                    let scope = crate::undo::undo_scope(path, &operation)?;
                     crate::undo::journalled(path, scope, environment, dispatch)
                 })?);
                 Ok(())
@@ -1158,6 +1173,12 @@ fn dispatch_mutation(
     let MutationSettings { environment, submodule_source, data_dir } = settings;
     checkpoint()?;
     match operation {
+        MutationOperation::Undo { request } => {
+            git_engine::apply_undo(path, &request, environment).map(MutationResult::Undo)
+        }
+        MutationOperation::Redo { request } => {
+            git_engine::apply_redo(path, &request, environment).map(MutationResult::Redo)
+        }
         MutationOperation::SaveWorkingFile { request } => {
             git_engine::save_working_file(path, &request).map(MutationResult::SaveWorkingFile)
         }

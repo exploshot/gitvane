@@ -93,6 +93,8 @@ const PREVIEW_TOOL_PREFIX: &str = "preview.";
 const REVIEW_DRAFT_SAVE_TOOL: &str = "review.draft";
 const REVIEW_DRAFT_PAYLOAD_ARG: &str = "payload";
 const OPERATOR_ONLY_TOOLS: &[&str] = &[
+    "undo",
+    "redo",
     "device.changes",
     "device.revert",
     "device.trust",

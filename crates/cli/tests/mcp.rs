@@ -1020,6 +1020,8 @@ fn initialize_and_list_match_the_clap_tree() {
     let mut tree = Vec::new();
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
     let exclusions = [
+        "undo",
+        "redo",
         "mcp",
         "agent.stop-host",
         "agent.launch-profile.set",

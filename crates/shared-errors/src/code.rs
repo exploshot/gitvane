@@ -579,6 +579,7 @@ define_error_codes! {
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,
     Error::HistoryPurgeMalformedRemoteRef { .. } => "history_purge_malformed_remote_ref", InvalidInput,
+    Error::Undo { .. } => "undo_refused", Refused,
     Error::BranchIntegration { .. } => "branch_integration", Refused,
     Error::ReviewPartiallySubmitted { .. } => "review_partially_submitted", Conflict,
     Error::PullRequestCreatedLinkFailed { .. } => "pull_request_created_link_failed", Conflict,

@@ -802,7 +802,7 @@ fn require_available_worktree_branch(
     }
 }
 
-fn require_no_decomposed_names_replaced(
+pub(crate) fn require_no_decomposed_names_replaced(
     repo: &Repository,
     object: &git2::Object<'_>,
     target: &str,

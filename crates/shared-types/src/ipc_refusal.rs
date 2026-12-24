@@ -32,6 +32,11 @@ macro_rules! ipc_refusal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IpcRefusal {
+    Undo {
+        reason: IpcUndoRefusal,
+        #[serde(rename = "publishedRemotes", default, skip_serializing_if = "Vec::is_empty")]
+        remotes: Vec<String>,
+    },
     ConflictAgent {
         reason: IpcConflictAgentRefusal,
     },
@@ -121,6 +126,7 @@ pub enum IpcRefusal {
 impl IpcRefusal {
     pub fn matches_code(&self, code: &str) -> bool {
         match self {
+            Self::Undo { .. } => code == "undo_refused",
             Self::ConflictAgent { .. } => code == "conflict_agent_refused",
             Self::AgentBus { reason } => code == reason.code(),
             Self::AgentRun { reason, micro_vm_refusal } => {
@@ -781,6 +787,13 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::BranchUpstreamRefused { reason, .. } => {
             Some(IpcRefusal::BranchUpstream { reason: reason.into() })
         }
+        shared_errors::Error::Undo { reason } => Some(IpcRefusal::Undo {
+            reason: reason.into(),
+            remotes: match reason {
+                shared_errors::UndoRejection::NeedsConfirmation { remotes } => remotes.clone(),
+                _ => Vec::new(),
+            },
+        }),
         shared_errors::Error::BranchIntegration { reason } => {
             Some(IpcRefusal::BranchIntegration { reason: reason.into() })
         }
@@ -887,3 +900,18 @@ impl From<&shared_errors::ReviewRepositoryRejection> for IpcReviewRepositoryRefu
         }
     }
 }
+
+ipc_refusal!(IpcUndoRefusal, UndoRejection {
+    NothingToUndo,
+    NothingToRedo,
+    RefMoved { .. },
+    OperationInProgress,
+    LocalChanges { .. },
+    CheckedOutElsewhere { .. },
+    Interrupted { .. },
+    ObjectsMissing,
+    UnsupportedFormat { .. },
+    EntryChanged,
+    NeedsConfirmation { .. },
+    UnsupportedEffect { .. },
+});

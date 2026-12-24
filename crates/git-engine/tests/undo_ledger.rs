@@ -581,3 +581,729 @@ fn prune_evicts_by_count_and_by_age_but_never_past_the_cap() {
     let remaining = repo.references_glob(&format!("{UNDO_REF_PREFIX}*")).unwrap().count();
     assert_eq!(remaining, UNDO_MAX_STEPS, "the ledger must be pruned back to the step budget");
 }
+
+fn undo_request() -> shared_types::UndoRequest {
+    shared_types::UndoRequest { entry_id: None, expected_entry_oid: None, confirm_published: false }
+}
+
+fn force_checkout(repo: &Repository) {
+    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+struct UndoSnapshot {
+    head: Vec<u8>,
+    refs: std::collections::BTreeMap<String, git2::Oid>,
+    index: git2::Oid,
+    files: std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>,
+    stashes: Vec<git2::Oid>,
+}
+
+fn undo_snapshot(repo: &Repository) -> UndoSnapshot {
+    fn files(
+        root: &std::path::Path,
+        relative: &std::path::Path,
+        output: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>,
+    ) {
+        for entry in std::fs::read_dir(root.join(relative)).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_name() == ".git" {
+                continue;
+            }
+            let path = relative.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                files(root, &path, output);
+            } else {
+                output.insert(path, std::fs::read(entry.path()).unwrap());
+            }
+        }
+    }
+    let mut content = std::collections::BTreeMap::new();
+    files(repo.workdir().unwrap(), std::path::Path::new(""), &mut content);
+    let refs = repo
+        .references()
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|reference| !reference.name().unwrap().starts_with("refs/ngg/"))
+        .map(|reference| (reference.name().unwrap().to_owned(), reference.target().unwrap()))
+        .collect();
+    UndoSnapshot {
+        head: std::fs::read(repo.path().join("HEAD")).unwrap(),
+        refs,
+        index: repo.index().unwrap().write_tree().unwrap(),
+        files: content,
+        stashes: repo.reflog("refs/stash").unwrap().iter().map(|entry| entry.id_new()).collect(),
+    }
+}
+
+#[test]
+fn effects_table_covers_every_kind_with_exact_round_trips_or_typed_refusals() {
+    use UndoKind::*;
+    let kinds = [
+        Commit,
+        Amend,
+        MergeCommit,
+        ResetSoft,
+        ResetMixed,
+        ResetHard,
+        Merge,
+        Rebase,
+        Checkout,
+        CreateBranch,
+        RenameBranch,
+        DeleteBranch,
+        CreateTag,
+        DeleteTag,
+        StashSave,
+        StashApply,
+        StashDrop,
+        StashPop,
+        CherryPick,
+        Revert,
+        HistoryEdit,
+    ];
+    let population =
+        common::enum_variant_count(include_str!("../../shared-types/src/undo.rs"), "UndoKind");
+    assert_eq!(kinds.len(), population);
+    assert!(population > 0);
+    for kind in kinds {
+        let (mut scratch, root) =
+            init_checked_out_repo("undo-effects", MAIN, &[("a.txt", "one\n")]);
+        let environment = GitEnvironmentPolicy::ScrubInherited;
+        let signature = test_support::test_signature();
+        let next = test_support::commit_child_tree(
+            &scratch.repo,
+            None,
+            root,
+            &[("a.txt", "two\n")],
+            "next",
+            &signature,
+        );
+        let next = if kind == MergeCommit {
+            let root_commit = scratch.repo.find_commit(root).unwrap();
+            let side = scratch
+                .repo
+                .commit(
+                    None,
+                    &signature,
+                    &signature,
+                    "side",
+                    &root_commit.tree().unwrap(),
+                    &[&root_commit],
+                )
+                .unwrap();
+            let side_commit = scratch.repo.find_commit(side).unwrap();
+            scratch
+                .repo
+                .commit(
+                    None,
+                    &signature,
+                    &signature,
+                    "merge",
+                    &scratch.repo.find_commit(next).unwrap().tree().unwrap(),
+                    &[&root_commit, &side_commit],
+                )
+                .unwrap()
+        } else {
+            next
+        };
+        let mut scope = head_scope(kind, "operation");
+        match kind {
+            CreateBranch | RenameBranch | DeleteBranch => {
+                scope.head = false;
+                scope.branches = vec![SECOND.to_owned()];
+                if kind != CreateBranch {
+                    set_branch(&scratch.repo, SECOND, root);
+                }
+                if kind == RenameBranch {
+                    scope.branches.push("renamed".to_owned());
+                }
+            }
+            CreateTag | DeleteTag => {
+                scope = tag_scope(kind, "tag", "release");
+                if kind == DeleteTag {
+                    scratch
+                        .repo
+                        .tag(
+                            "release",
+                            scratch.repo.find_commit(root).unwrap().as_object(),
+                            &signature,
+                            "annotated",
+                            false,
+                        )
+                        .unwrap();
+                }
+            }
+            StashSave | StashApply | StashDrop | StashPop => {
+                scope.stash = true;
+                std::fs::write(scratch.path.join("a.txt"), b"stash\n").unwrap();
+                if kind != StashSave {
+                    scratch.repo.stash_save2(&signature, Some("saved"), None).unwrap();
+                }
+            }
+            _ => {}
+        }
+        let before = undo_snapshot(&scratch.repo);
+        let pending = begin_undo(scratch.path(), scope, environment).unwrap().unwrap();
+        match kind {
+            CreateBranch => set_branch(&scratch.repo, SECOND, root),
+            DeleteBranch => scratch
+                .repo
+                .find_reference(&format!("refs/heads/{SECOND}"))
+                .unwrap()
+                .delete()
+                .unwrap(),
+            RenameBranch => {
+                scratch
+                    .repo
+                    .find_branch(SECOND, git2::BranchType::Local)
+                    .unwrap()
+                    .move_("renamed", false)
+                    .unwrap();
+            }
+            CreateTag => {
+                scratch
+                    .repo
+                    .tag(
+                        "release",
+                        scratch.repo.find_commit(root).unwrap().as_object(),
+                        &signature,
+                        "annotated",
+                        false,
+                    )
+                    .unwrap();
+            }
+            DeleteTag => scratch.repo.tag_delete("release").unwrap(),
+            StashSave => {
+                scratch.repo.stash_save2(&signature, Some("saved"), None).unwrap();
+            }
+            StashApply => scratch.repo.stash_apply(0, None).unwrap(),
+            StashDrop => scratch.repo.stash_drop(0).unwrap(),
+            StashPop => scratch.repo.stash_pop(0, None).unwrap(),
+            Checkout => {
+                scratch.repo.set_head_detached(next).unwrap();
+                force_checkout(&scratch.repo);
+            }
+            _ => {
+                set_branch(&scratch.repo, MAIN, next);
+                force_checkout(&scratch.repo);
+            }
+        }
+        finish_undo(scratch.path(), pending, environment).unwrap();
+        let after = undo_snapshot(&scratch.repo);
+        if kind == StashApply {
+            assert_eq!(before.stashes.len(), 1);
+            assert!(list_undo_steps(scratch.path()).unwrap().entries.is_empty());
+            assert_ne!(before.files, after.files);
+            continue;
+        }
+        let undo = git_engine::apply_undo(scratch.path(), &undo_request(), environment);
+        let outcome = undo.unwrap_or_else(|error| panic!("{kind:?}: {error}"));
+        assert_eq!(outcome.step.status, UndoStepStatus::Undone);
+        let mut undone = before;
+        if matches!(kind, Commit | Amend | ResetSoft | ResetMixed | StashPop) {
+            undone.files = after.files.clone();
+        }
+        if matches!(kind, Commit | Amend | ResetSoft | StashPop) {
+            undone.index = after.index;
+        }
+        assert_eq!(undo_snapshot(&scratch.repo), undone, "{kind:?}");
+        let redo = git_engine::apply_redo(scratch.path(), &outcome.opposite, environment);
+        assert_eq!(redo.unwrap().step.status, UndoStepStatus::Applied);
+        let mut expected = after;
+        if kind == StashSave {
+            let renewed = scratch.repo.refname_to_id("refs/stash").unwrap();
+            let original = expected.refs.insert("refs/stash".to_owned(), renewed).unwrap();
+            assert_ne!(renewed, original);
+            assert_eq!(
+                scratch.repo.find_commit(renewed).unwrap().tree_id(),
+                scratch.repo.find_commit(original).unwrap().tree_id()
+            );
+            expected.stashes[0] = renewed;
+        }
+        assert_eq!(undo_snapshot(&scratch.repo), expected, "{kind:?}");
+    }
+}
+
+fn recorded_keep(scratch: &common::ScratchRepo, root: git2::Oid) -> git2::Oid {
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let pending = begin_undo(scratch.path(), head_scope(UndoKind::Merge, "Merge"), environment)
+        .unwrap()
+        .unwrap();
+    let next = test_support::commit_child_tree(
+        &scratch.repo,
+        None,
+        root,
+        &[("a.txt", "two\n")],
+        "next",
+        &test_support::test_signature(),
+    );
+    set_branch(&scratch.repo, MAIN, next);
+    force_checkout(&scratch.repo);
+    finish_undo(scratch.path(), pending, environment).unwrap();
+    next
+}
+
+#[test]
+fn moved_refs_and_local_changes_refuse_without_changing_bytes_or_index() {
+    for case in ["ref", "file", "index", "ignored"] {
+        let (scratch, root) = init_checked_out_repo("undo-refusals", MAIN, &[("a.txt", "one\n")]);
+        recorded_keep(&scratch, root);
+        match case {
+            "ref" => {
+                let update = std::process::Command::new("git")
+                    .args(["update-ref", "refs/heads/main", &root.to_string()])
+                    .current_dir(&scratch.path)
+                    .output()
+                    .unwrap();
+                assert!(update.status.success(), "{update:?}");
+            }
+            "file" => std::fs::write(scratch.path.join("a.txt"), b"local\n").unwrap(),
+            "index" => {
+                std::fs::write(scratch.path.join("a.txt"), b"staged\n").unwrap();
+                test_support::stage(&scratch.repo, "a.txt");
+                std::fs::write(scratch.path.join("a.txt"), b"two\n").unwrap();
+            }
+            "ignored" => {
+                std::fs::remove_file(scratch.path.join("a.txt")).unwrap();
+                std::fs::create_dir(scratch.path.join("a.txt")).unwrap();
+                std::fs::write(scratch.path.join("a.txt/local"), b"ignored\n").unwrap();
+                std::fs::write(scratch.repo.path().join("info/exclude"), b"a.txt/local\n").unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let before = undo_snapshot(&scratch.repo);
+        let outcome = git_engine::apply_undo(
+            scratch.path(),
+            &undo_request(),
+            GitEnvironmentPolicy::ScrubInherited,
+        );
+        match case {
+            "ref" => assert!(matches!(
+                outcome,
+                Err(shared_errors::Error::Undo {
+                    reason: shared_errors::UndoRejection::RefMoved { .. }
+                })
+            )),
+            _ => assert!(
+                matches!(
+                    outcome,
+                    Err(shared_errors::Error::Undo {
+                        reason: shared_errors::UndoRejection::LocalChanges { .. }
+                    })
+                ),
+                "{case}: {outcome:?}"
+            ),
+        }
+        assert_eq!(undo_snapshot(&scratch.repo), before, "{case}");
+    }
+}
+
+#[test]
+fn unrelated_staging_survives_keep_and_gc_keeps_redo_objects() {
+    let (scratch, root) = init_checked_out_repo("undo-keep-gc", MAIN, &[("a.txt", "one\n")]);
+    let next = recorded_keep(&scratch, root);
+    std::fs::write(scratch.path.join("other"), b"staged elsewhere\n").unwrap();
+    test_support::stage(&scratch.repo, "other");
+    let original = undo_snapshot(&scratch.repo);
+    let outcome = git_engine::apply_undo(
+        scratch.path(),
+        &undo_request(),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(scratch.path.join("other")).unwrap(), b"staged elsewhere\n");
+    assert_eq!(
+        scratch.repo.index().unwrap().get_path(std::path::Path::new("other"), 0).unwrap().id,
+        scratch.repo.blob(b"staged elsewhere\n").unwrap()
+    );
+    let gc = std::process::Command::new("git")
+        .args(["gc", "--prune=now"])
+        .current_dir(&scratch.path)
+        .output()
+        .unwrap();
+    assert!(gc.status.success(), "{gc:?}");
+    assert!(scratch.repo.find_commit(next).is_ok());
+    git_engine::apply_redo(scratch.path(), &outcome.opposite, GitEnvironmentPolicy::ScrubInherited)
+        .unwrap();
+    assert_eq!(undo_snapshot(&scratch.repo), original);
+}
+
+#[test]
+fn checked_out_elsewhere_and_open_operations_refuse() {
+    let (scratch, root) = init_checked_out_repo("undo-worktree", MAIN, &[("a.txt", "one\n")]);
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let scope = UndoScope {
+        head: false,
+        branches: vec![MAIN.to_owned()],
+        ..head_scope(UndoKind::Merge, "Fast-forward")
+    };
+    let pending = begin_undo(scratch.path(), scope, environment).unwrap().unwrap();
+    let next = test_support::commit_child_tree(
+        &scratch.repo,
+        None,
+        root,
+        &[("a.txt", "two\n")],
+        "next",
+        &test_support::test_signature(),
+    );
+    set_branch(&scratch.repo, MAIN, next);
+    force_checkout(&scratch.repo);
+    finish_undo(scratch.path(), pending, environment).unwrap();
+    scratch.repo.set_head_detached(next).unwrap();
+    let other_path = scratch.path.with_extension("other");
+    let reference = scratch.repo.find_reference("refs/heads/main").unwrap();
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(&reference));
+    scratch.repo.worktree("other", &other_path, Some(&options)).unwrap();
+    let path = scratch.path().to_owned();
+    let before = undo_snapshot(&scratch.repo);
+    let outcome =
+        git_engine::apply_undo(&path, &undo_request(), GitEnvironmentPolicy::ScrubInherited);
+    assert!(
+        matches!(outcome, Err(shared_errors::Error::Undo { reason: shared_errors::UndoRejection::CheckedOutElsewhere { ref worktree_path, .. } }) if std::path::Path::new(worktree_path) == other_path)
+    );
+    assert_eq!(undo_snapshot(&scratch.repo), before);
+    write_merge_head(&scratch.repo, root);
+    assert!(matches!(
+        git_engine::apply_undo(&path, &undo_request(), GitEnvironmentPolicy::ScrubInherited),
+        Err(shared_errors::Error::Undo {
+            reason: shared_errors::UndoRejection::OperationInProgress
+        })
+    ));
+    std::fs::remove_dir_all(other_path).unwrap();
+}
+
+#[test]
+fn first_commit_undo_leaves_an_unborn_branch_and_staged_content() {
+    let scratch = common::init_repo("undo-first");
+    scratch.repo.set_head("refs/heads/main").unwrap();
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let pending = begin_undo(scratch.path(), head_scope(UndoKind::Commit, "First"), environment)
+        .unwrap()
+        .unwrap();
+    common::write_file(&scratch.path, "a.txt", "first\n");
+    test_support::stage(&scratch.repo, "a.txt");
+    test_support::commit_all(&scratch.repo, "first", None);
+    finish_undo(scratch.path(), pending, environment).unwrap();
+    let before = undo_snapshot(&scratch.repo);
+    let undone = git_engine::apply_undo(scratch.path(), &undo_request(), environment).unwrap();
+    assert!(
+        matches!(scratch.repo.head(), Err(error) if error.code() == git2::ErrorCode::UnbornBranch)
+    );
+    assert_eq!(std::fs::read(scratch.path.join("a.txt")).unwrap(), b"first\n");
+    assert_eq!(scratch.repo.index().unwrap().write_tree().unwrap(), before.index);
+    git_engine::apply_redo(scratch.path(), &undone.opposite, environment).unwrap();
+    assert_eq!(undo_snapshot(&scratch.repo), before);
+}
+
+#[test]
+fn new_operations_supersede_redo_and_branch_configuration_round_trips() {
+    let (scratch, root) = init_checked_out_repo("undo-config", MAIN, &[("a.txt", "one\n")]);
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    set_branch(&scratch.repo, SECOND, root);
+    scratch.repo.config().unwrap().set_str("branch.second.remote", "origin").unwrap();
+    scratch.repo.config().unwrap().set_str("branch.second.merge", "refs/heads/upstream").unwrap();
+    let scope = UndoScope {
+        branches: vec![SECOND.to_owned()],
+        head: false,
+        ..head_scope(UndoKind::DeleteBranch, "Delete")
+    };
+    let pending = begin_undo(scratch.path(), scope, environment).unwrap().unwrap();
+    git_engine::delete_branch(
+        scratch.path(),
+        &shared_types::BranchDeleteRequest {
+            branch_name: SECOND.to_owned(),
+            force: true,
+            expected_tip_oid: None,
+        },
+        environment,
+    )
+    .unwrap();
+    finish_undo(scratch.path(), pending, environment).unwrap();
+    let undone = git_engine::apply_undo(scratch.path(), &undo_request(), environment).unwrap();
+    assert_eq!(
+        scratch.repo.config().unwrap().get_string("branch.second.remote").unwrap(),
+        "origin"
+    );
+    assert_eq!(
+        scratch.repo.config().unwrap().get_string("branch.second.merge").unwrap(),
+        "refs/heads/upstream"
+    );
+    let pending =
+        begin_undo(scratch.path(), tag_scope(UndoKind::CreateTag, "Tag", "new"), environment)
+            .unwrap()
+            .unwrap();
+    scratch
+        .repo
+        .tag_lightweight("new", scratch.repo.find_commit(root).unwrap().as_object(), false)
+        .unwrap();
+    finish_undo(scratch.path(), pending, environment).unwrap();
+    let listing = list_undo_steps(scratch.path()).unwrap();
+    assert_eq!(listing.entries.len(), 2);
+    assert_eq!(
+        listing.entries.iter().find(|step| step.entry_id == undone.step.entry_id).unwrap().status,
+        UndoStepStatus::Superseded
+    );
+    assert!(matches!(
+        git_engine::apply_redo(scratch.path(), &undone.opposite, environment),
+        Err(shared_errors::Error::Undo { reason: shared_errors::UndoRejection::EntryChanged })
+    ));
+}
+
+#[test]
+fn undo_process_worker() {
+    let Ok(path) = std::env::var("NGG_UNDO_PROCESS_REPOSITORY") else {
+        return;
+    };
+    let result_file = std::env::var("NGG_UNDO_PROCESS_RESULT").unwrap();
+    let result =
+        git_engine::apply_undo(&path, &undo_request(), GitEnvironmentPolicy::ScrubInherited);
+    std::fs::write(
+        result_file,
+        if result.is_ok() { b"ok".as_slice() } else { b"refused".as_slice() },
+    )
+    .unwrap();
+}
+
+#[test]
+fn exactly_one_of_two_processes_can_undo_an_entry() {
+    let (scratch, root) = init_checked_out_repo("undo-processes", MAIN, &[("a.txt", "one\n")]);
+    recorded_keep(&scratch, root);
+    let mut children = Vec::new();
+    let mut results = Vec::new();
+    for index in 0..2 {
+        let result = scratch.repo.path().join(format!("undo-result-{index}"));
+        children.push(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "undo_ledger::undo_process_worker", "--nocapture"])
+                .env("NGG_UNDO_PROCESS_REPOSITORY", scratch.path())
+                .env("NGG_UNDO_PROCESS_RESULT", &result)
+                .spawn()
+                .unwrap(),
+        );
+        results.push(result);
+    }
+    assert_eq!(children.len(), 2);
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+    let replies: Vec<_> = results.iter().map(|path| std::fs::read(path).unwrap()).collect();
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies.iter().filter(|reply| reply.as_slice() == b"ok").count(), 1);
+    assert_eq!(scratch.repo.refname_to_id("refs/heads/main").unwrap(), root);
+}
+
+#[test]
+fn a_conflicted_merge_continues_then_undoes_to_before_its_start() {
+    let (scratch, root) =
+        init_checked_out_repo("undo-merge-continue", MAIN, &[("a.txt", "base\n")]);
+    let signature = test_support::test_signature();
+    let ours = test_support::commit_child_tree(
+        &scratch.repo,
+        None,
+        root,
+        &[("a.txt", "ours\n")],
+        "ours",
+        &signature,
+    );
+    let theirs = test_support::commit_child_tree(
+        &scratch.repo,
+        None,
+        root,
+        &[("a.txt", "theirs\n")],
+        "theirs",
+        &signature,
+    );
+    set_branch(&scratch.repo, MAIN, ours);
+    set_branch(&scratch.repo, SECOND, theirs);
+    force_checkout(&scratch.repo);
+    let before = undo_snapshot(&scratch.repo);
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let pending = begin_undo(scratch.path(), head_scope(UndoKind::Merge, "Merge"), environment)
+        .unwrap()
+        .unwrap();
+    scratch
+        .repo
+        .merge(&[&scratch.repo.find_annotated_commit(theirs).unwrap()], None, None)
+        .unwrap();
+    assert!(scratch.repo.index().unwrap().has_conflicts());
+    finish_undo(scratch.path(), pending, environment).unwrap();
+    let pending = list_undo_steps(scratch.path()).unwrap();
+    assert_eq!(pending.entries.len(), 1);
+    assert_eq!(pending.entries[0].status, UndoStepStatus::Pending);
+    let continuation =
+        begin_undo(scratch.path(), continuation_scope(), environment).unwrap().unwrap();
+    std::fs::write(scratch.path.join("a.txt"), b"resolved\n").unwrap();
+    test_support::stage(&scratch.repo, "a.txt");
+    test_support::commit_staged_to(
+        &scratch.repo,
+        Some("HEAD"),
+        &[ours, theirs],
+        "resolve",
+        &signature,
+    );
+    scratch.repo.cleanup_state().unwrap();
+    finish_undo(scratch.path(), continuation, environment).unwrap();
+    git_engine::apply_undo(scratch.path(), &undo_request(), environment).unwrap();
+    assert_eq!(undo_snapshot(&scratch.repo), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_ref_publication_restores_files_and_the_exact_index() {
+    let (scratch, root) =
+        init_checked_out_repo("undo-publication-failure", MAIN, &[("a.txt", "one\n")]);
+    recorded_keep(&scratch, root);
+    std::fs::write(scratch.path.join("unrelated"), b"staged\n").unwrap();
+    test_support::stage(&scratch.repo, "unrelated");
+    let before = undo_snapshot(&scratch.repo);
+    let hook = scratch.repo.path().join("hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    common::script_fixture::write_executable(
+        &hook,
+        r#"#!/bin/sh
+if [ "$1" = prepared ]; then rm -- .git/refs/heads/main.lock; fi
+"#,
+    );
+    let outcome = git_engine::apply_undo(
+        scratch.path(),
+        &undo_request(),
+        GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(outcome.is_err(), "{outcome:?}");
+    assert_eq!(undo_snapshot(&scratch.repo), before);
+}
+
+#[test]
+fn redo_pop_refuses_edits_after_the_stash_was_restored() {
+    let (mut scratch, _) = init_checked_out_repo("undo-pop-edits", MAIN, &[("a.txt", "base\n")]);
+    let signature = test_support::test_signature();
+    std::fs::write(scratch.path.join("a.txt"), b"saved\n").unwrap();
+    scratch.repo.stash_save2(&signature, Some("saved"), None).unwrap();
+    let scope = UndoScope { stash: true, ..head_scope(UndoKind::StashPop, "Pop") };
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let pending = begin_undo(scratch.path(), scope, environment).unwrap().unwrap();
+    scratch.repo.stash_pop(0, None).unwrap();
+    finish_undo(scratch.path(), pending, environment).unwrap();
+    let undone = git_engine::apply_undo(scratch.path(), &undo_request(), environment).unwrap();
+    std::fs::write(scratch.path.join("a.txt"), b"later changes\n").unwrap();
+    let before = undo_snapshot(&scratch.repo);
+    let result = git_engine::apply_redo(scratch.path(), &undone.opposite, environment);
+    assert!(
+        matches!(
+            result,
+            Err(shared_errors::Error::Undo {
+                reason: shared_errors::UndoRejection::LocalChanges { .. }
+            })
+        ),
+        "{result:?}"
+    );
+    assert_eq!(undo_snapshot(&scratch.repo), before);
+}
+
+#[test]
+fn native_rebase_moves_every_recorded_branch_back_together() {
+    let (scratch, root) =
+        init_checked_out_repo("undo-rebase-branches", MAIN, &[("a.txt", "base\n")]);
+    let signature = test_support::test_signature();
+    test_support::configure_identity(&scratch.repo, "Undo fixture", "undo@example.invalid");
+    let middle = test_support::commit_child_tree(
+        &scratch.repo,
+        None,
+        root,
+        &[("middle", "middle\n")],
+        "middle",
+        &signature,
+    );
+    let tip = test_support::commit_child_tree(
+        &scratch.repo,
+        None,
+        middle,
+        &[("a.txt", "tip\n")],
+        "tip",
+        &signature,
+    );
+    let base = test_support::commit_child_tree(
+        &scratch.repo,
+        None,
+        root,
+        &[("new-base", "base\n")],
+        "base",
+        &signature,
+    );
+    set_branch(&scratch.repo, MAIN, tip);
+    set_branch(&scratch.repo, SECOND, middle);
+    force_checkout(&scratch.repo);
+    let branches =
+        git_engine::undo_rebase_branches(scratch.path(), Some(&root.to_string())).unwrap();
+    assert_eq!(branches.len(), 2);
+    assert!(branches.contains(&MAIN.to_owned()));
+    assert!(branches.contains(&SECOND.to_owned()));
+    let before = undo_snapshot(&scratch.repo);
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let scope = UndoScope { branches, ..head_scope(UndoKind::Rebase, "Rebase") };
+    let pending = begin_undo(scratch.path(), scope, environment).unwrap().unwrap();
+    let rebase = std::process::Command::new("git")
+        .args([
+            "-c",
+            "rebase.updateRefs=true",
+            "-c",
+            "commit.gpgsign=false",
+            "rebase",
+            "--onto",
+            &base.to_string(),
+            &root.to_string(),
+        ])
+        .current_dir(&scratch.path)
+        .output()
+        .unwrap();
+    assert!(rebase.status.success(), "{rebase:?}");
+    assert_ne!(scratch.repo.refname_to_id("refs/heads/second").unwrap(), middle);
+    finish_undo(scratch.path(), pending, environment).unwrap();
+    let after = undo_snapshot(&scratch.repo);
+    let undone = git_engine::apply_undo(scratch.path(), &undo_request(), environment).unwrap();
+    assert_eq!(undo_snapshot(&scratch.repo), before);
+    git_engine::apply_redo(scratch.path(), &undone.opposite, environment).unwrap();
+    assert_eq!(undo_snapshot(&scratch.repo), after);
+}
+
+#[test]
+fn stash_save_restores_partial_staging_and_untracked_files_then_refuses_new_edits() {
+    let (mut scratch, _) = init_checked_out_repo("undo-stash-index", MAIN, &[("a.txt", "base\n")]);
+    std::fs::write(scratch.path.join("a.txt"), b"staged\n").unwrap();
+    test_support::stage(&scratch.repo, "a.txt");
+    std::fs::write(scratch.path.join("a.txt"), b"unstaged\n").unwrap();
+    std::fs::write(scratch.path.join("untracked"), b"untracked\n").unwrap();
+    let before = undo_snapshot(&scratch.repo);
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let scope = UndoScope { stash: true, ..head_scope(UndoKind::StashSave, "Save") };
+    let pending = begin_undo(scratch.path(), scope, environment).unwrap().unwrap();
+    scratch
+        .repo
+        .stash_save2(
+            &test_support::test_signature(),
+            Some("saved"),
+            Some(git2::StashFlags::INCLUDE_UNTRACKED),
+        )
+        .unwrap();
+    finish_undo(scratch.path(), pending, environment).unwrap();
+    let mut after = undo_snapshot(&scratch.repo);
+    let undone = git_engine::apply_undo(scratch.path(), &undo_request(), environment).unwrap();
+    assert_eq!(undo_snapshot(&scratch.repo), before);
+    std::fs::write(scratch.path.join("a.txt"), b"later changes\n").unwrap();
+    let edited = undo_snapshot(&scratch.repo);
+    assert!(matches!(
+        git_engine::apply_redo(scratch.path(), &undone.opposite, environment),
+        Err(shared_errors::Error::Undo {
+            reason: shared_errors::UndoRejection::LocalChanges { .. }
+        })
+    ));
+    assert_eq!(undo_snapshot(&scratch.repo), edited);
+    std::fs::write(scratch.path.join("a.txt"), b"unstaged\n").unwrap();
+    git_engine::apply_redo(scratch.path(), &undone.opposite, environment).unwrap();
+    let renewed = scratch.repo.refname_to_id("refs/stash").unwrap();
+    after.refs.insert("refs/stash".to_owned(), renewed);
+    after.stashes[0] = renewed;
+    assert_eq!(undo_snapshot(&scratch.repo), after);
+}

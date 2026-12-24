@@ -28,6 +28,8 @@ pub enum UndoKind {
 #[serde(rename_all = "camelCase")]
 pub enum UndoStepStatus {
     Applied,
+    Undone,
+    Superseded,
     Pending,
     Interrupted,
 }
@@ -36,10 +38,12 @@ pub enum UndoStepStatus {
 #[serde(rename_all = "camelCase")]
 pub struct UndoStep {
     pub entry_id: String,
+    pub expected_entry_oid: String,
     pub kind: UndoKind,
     pub label: String,
     pub worktree_path: String,
     pub created_at_ms: i64,
+    pub changed_at_ms: i64,
     pub status: UndoStepStatus,
 }
 
@@ -48,4 +52,21 @@ pub struct UndoStep {
 pub struct UndoStepsListing {
     pub entries: Vec<UndoStep>,
     pub unreadable_entries: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UndoRequest {
+    pub entry_id: Option<String>,
+    pub expected_entry_oid: Option<String>,
+    pub confirm_published: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoOutcome {
+    pub step: UndoStep,
+    pub opposite: UndoRequest,
+    pub warnings: Vec<String>,
+    pub kept_stash: Option<String>,
 }

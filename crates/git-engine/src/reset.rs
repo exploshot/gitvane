@@ -29,7 +29,6 @@ use crate::{
     worktrees::list_worktrees,
 };
 
-const REMOTE_REFS_GLOB: &str = "refs/remotes/*";
 const RESET: &str = "reset_branch";
 const RESET_CONSEQUENCE: &str = "reset_hard_consequence";
 const INVALID_BRANCH: &str = "reset requires a local branch name";
@@ -248,17 +247,11 @@ fn require_dropped_commits_unpushed(
     request: &ResetRequest,
     target: Oid,
 ) -> Result<(), Error> {
-    let dropped = walk_count(dropped_walk(repo, target, RESET)?)?;
-    let mut unpushed = dropped_walk(repo, target, RESET)?;
-    unpushed.hide_glob(REMOTE_REFS_GLOB).map_err(|err| git_err(RESET, err))?;
-    if dropped == walk_count(unpushed)? {
+    let head = repo.refname_to_id(HEAD_REF).map_err(|error| git_err(RESET, error))?;
+    if crate::branch_containment::published_range(repo, head, Some(target))?.is_empty() {
         return Ok(());
     }
     Err(refused(&request.branch_name, &request.target_oid, PUSHED_COMMIT.to_string()))
-}
-
-fn walk_count(mut walk: Revwalk<'_>) -> Result<usize, Error> {
-    walk.try_fold(0, |count, oid| oid.map(|_| count + 1)).map_err(|err| git_err(RESET, err))
 }
 
 fn require_reset_success(output: &Output) -> Result<(), Error> {

@@ -245,7 +245,8 @@ where
                 publication.checkpoint()?;
                 if phase == git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate
                     && pending.borrow().is_none()
-                    && let Some(scope) = crate::undo::transport_undo_scope(&operation)
+                    && let Some(scope) =
+                        crate::undo::transport_undo_scope(path, &operation, environment)?
                 {
                     *pending.borrow_mut() = crate::undo::begin(path, scope, environment);
                 }

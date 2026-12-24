@@ -9,6 +9,7 @@ use crate::repository::{git_err, open_repository};
 use crate::revision::resolve_revision;
 
 const OPERATION: &str = "branch_containment";
+const REMOTE_REFS_GLOB: &str = "refs/remotes/*";
 pub(crate) const WORD_BITS: usize = u64::BITS as usize;
 const CHECKPOINT_INTERVAL: usize = 4096;
 
@@ -156,4 +157,41 @@ pub(crate) fn range_walk<'a>(
         walk.hide(*tip).map_err(|error| git_err(operation, error))?;
     }
     Ok(walk)
+}
+
+pub(crate) fn published_range(
+    repo: &Repository,
+    head: Oid,
+    target: Option<Oid>,
+) -> Result<Vec<String>, Error> {
+    let base: Vec<Oid> = target.into_iter().collect();
+    let dropped: std::collections::HashSet<Oid> = range_walk(repo, head, &base, &[], OPERATION)?
+        .collect::<Result<_, _>>()
+        .map_err(|error| git_err(OPERATION, error))?;
+    let mut remotes = Vec::new();
+    if dropped.is_empty() {
+        return Ok(remotes);
+    }
+    for reference in
+        repo.references_glob(REMOTE_REFS_GLOB).map_err(|error| git_err(OPERATION, error))?
+    {
+        let reference = reference.map_err(|error| git_err(OPERATION, error))?;
+        if reference.symbolic_target().map_err(|error| git_err(OPERATION, error))?.is_some() {
+            continue;
+        }
+        let tip = reference.peel_to_commit().map_err(|error| git_err(OPERATION, error))?.id();
+        let mut count = 0usize;
+        for commit in range_walk(repo, tip, &base, &[], OPERATION)? {
+            if dropped.contains(&commit.map_err(|error| git_err(OPERATION, error))?) {
+                count += 1;
+            }
+        }
+        if count > 0 {
+            remotes.push(format!(
+                "{} ({count})",
+                reference.name().map_err(|error| git_err(OPERATION, error))?
+            ));
+        }
+    }
+    Ok(remotes)
 }

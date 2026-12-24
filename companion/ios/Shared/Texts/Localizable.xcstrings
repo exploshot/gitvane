@@ -4428,6 +4428,72 @@
         }
       }
     },
+    "relayFooter" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leave it empty to use the relay of the computer. Only https addresses. The computer must be connected to the same relay."
+          }
+        }
+      }
+    },
+    "relayInvalid" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter an address like https://relay.example.org."
+          }
+        }
+      }
+    },
+    "relayNotSecure" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The relay address must start with https. A plain http relay is refused."
+          }
+        }
+      }
+    },
+    "relayPlaceholder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "https://relay.example.org"
+          }
+        }
+      }
+    },
+    "relaySave" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use this relay"
+          }
+        }
+      }
+    },
+    "relayTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Own relay"
+          }
+        }
+      }
+    },
     "repositoriesEmpty" : {
       "extractionState" : "manual",
       "localizations" : {

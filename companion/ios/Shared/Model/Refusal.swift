@@ -127,6 +127,7 @@ enum Refusal {
         case PairingRejection.notAPairingCode: String(localized: .pairingNotACode)
         case PairingRejection.otherVersion: String(localized: .pairingOtherVersion)
         case PairingRejection.damaged: String(localized: .pairingDamaged)
+        case PairingRejection.relayNotSecure: String(localized: .relayNotSecure)
         default: String(localized: .failureUnknown)
         }
     }

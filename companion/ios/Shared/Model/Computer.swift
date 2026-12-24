@@ -6,6 +6,7 @@ struct Computer: Codable, Hashable, Identifiable {
     let pairedAt: Date
     let capabilities: Set<CompanionCapability>
     var revoked = false
+    var ownRelay: String?
 
     var id: String { address.node }
 
@@ -14,6 +15,12 @@ struct Computer: Codable, Hashable, Identifiable {
         name = HostText.line(paired.host)
         pairedAt = .now
         capabilities = Set(paired.capabilities)
+    }
+
+    var dialAddress: ComputerAddress {
+        var dialled = address
+        dialled.relay = ownRelay ?? address.relay.flatMap { RelayAddress.isSecure($0) ? $0 : nil }
+        return dialled
     }
 
     mutating func move(to device: CompanionDeviceInfo) {

@@ -5,6 +5,7 @@ enum PairingRejection: Error, Equatable {
     case notAPairingCode
     case otherVersion
     case damaged
+    case relayNotSecure
 }
 
 struct PairingAddress: Equatable {
@@ -34,7 +35,8 @@ struct PairingAddress: Equatable {
         else { throw .damaged }
         let relays = fields["relay", default: []]
         let addresses = fields["addr", default: []]
-        guard relays.count <= 1, relays.allSatisfy(Self.isRelay),
+        guard relays.allSatisfy({ !RelayAddress.isPlain($0) }) else { throw .relayNotSecure }
+        guard relays.count <= 1, relays.allSatisfy(RelayAddress.isSecure),
             addresses.count <= Self.maximumRoutes, addresses.allSatisfy(Self.isSocketAddress),
             !relays.isEmpty || !addresses.isEmpty
         else { throw .damaged }
@@ -52,15 +54,31 @@ struct PairingAddress: Equatable {
         text.utf8.count == hexLength && text.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
     }
 
-    private static func isRelay(_ text: String) -> Bool {
-        guard let url = URLComponents(string: text) else { return false }
-        return ["https", "http"].contains(url.scheme) && url.host?.isEmpty == false && url.user == nil
-    }
-
     private static func isSocketAddress(_ text: String) -> Bool {
         guard let colon = text.lastIndex(of: ":"), UInt16(text[text.index(after: colon)...]) != nil
         else { return false }
         let host = text[..<colon].trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         return IPv4Address(host) != nil || IPv6Address(host) != nil
+    }
+}
+
+enum RelayAddress {
+    private static let maximumLength = 1_024
+
+    static func isPlain(_ text: String) -> Bool {
+        URLComponents(string: text)?.scheme?.lowercased() == "http"
+    }
+
+    static func isSecure(_ text: String) -> Bool {
+        guard text.utf8.count <= maximumLength, let url = URLComponents(string: text) else {
+            return false
+        }
+        return url.scheme == "https" && url.host?.isEmpty == false && url.user == nil
+            && url.password == nil
+    }
+
+    static func problem(of text: String) -> LocalizedStringResource? {
+        if text.isEmpty || isSecure(text) { return nil }
+        return isPlain(text) ? .relayNotSecure : .relayInvalid
     }
 }

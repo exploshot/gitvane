@@ -34,7 +34,7 @@ const PAIRING_URL: &str = "gitvane://pair";
 const PAIRING_VERSION: &str = "1";
 const PAIRING_QUERY: char = '?';
 const PAIRING_FRAGMENT: char = '#';
-const PAIRING_RELAY_SCHEMES: [&str; 2] = ["http", "https"];
+const PAIRING_RELAY_SCHEME: &str = "https";
 
 pub fn companion_frame(message: &impl Serialize, limit: usize) -> Option<Vec<u8>> {
     let mut frame = Vec::with_capacity(MAX_COMPANION_REQUEST_BYTES);
@@ -254,7 +254,7 @@ where
 }
 
 pub fn valid_relay_scheme(relay: &str) -> bool {
-    Url::parse(relay).is_ok_and(|url| PAIRING_RELAY_SCHEMES.contains(&url.scheme()))
+    Url::parse(relay).is_ok_and(|url| url.scheme() == PAIRING_RELAY_SCHEME)
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

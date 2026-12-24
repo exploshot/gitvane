@@ -64,6 +64,7 @@ struct ComputerView: View {
             if let computer = app.computer(id) {
                 connection(computer)
                 names(computer)
+                RelaySection(app: app, computer: computer)
                 if let host { rights(host) }
                 if let host { actions(host) }
                 forget
@@ -216,5 +217,35 @@ struct ComputerView: View {
         } else {
             app.rename(id, to: name)
         }
+    }
+}
+
+private struct RelaySection: View {
+    let app: AppModel
+    let computer: Computer
+    @State private var relay = ""
+
+    private var entered: String { ActionText.trimmed(relay) }
+
+    var body: some View {
+        Section {
+            TextField(text: $relay) { Text(.relayPlaceholder) }
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityLabel(Text(.relayTitle))
+            if let problem = RelayAddress.problem(of: entered) {
+                Text(problem).font(.footnote).foregroundStyle(Palette.danger)
+            }
+            Button { app.setRelay(computer.id, to: entered) } label: { Text(.relaySave) }
+                .disabled(
+                    RelayAddress.problem(of: entered) != nil || entered == (computer.ownRelay ?? ""))
+        } header: {
+            Text(.relayTitle)
+        } footer: {
+            Text(.relayFooter)
+        }
+        .surfaceRow()
+        .onAppear { relay = computer.ownRelay ?? "" }
     }
 }

@@ -55,7 +55,7 @@ fn a_skip_in_the_middle_keeps_testing_and_finds_the_right_commit() {
         tip = commit_child_tree(repo, None, tip, &[(TRACKED_FILE, &index.to_string())], "c", &sig);
         commits.push(tip);
     }
-    let bug = commits[4];
+    let bug = commits[6];
     let bad = tip;
     let repo_path = scratch.path();
 
@@ -355,7 +355,8 @@ fn starting_from_a_linked_worktree_in_another_folder_reads_and_stops_correctly()
     let sig = test_signature();
     const SIDE_BRANCH: &str = "side-worktree";
     let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
-    let bad = commit_child_tree(repo, None, good, &[(TRACKED_FILE, "1")], "bad", &sig);
+    let middle = commit_child_tree(repo, None, good, &[(TRACKED_FILE, "1")], "middle", &sig);
+    let bad = commit_child_tree(repo, None, middle, &[(TRACKED_FILE, "2")], "bad", &sig);
     repo.branch(SIDE_BRANCH, &repo.find_commit(good).unwrap(), false).unwrap();
     let repo_path = scratch.path();
     let side_path = scratch

@@ -685,7 +685,7 @@ fn completed_registration_name(path: &Path) -> Result<String, Error> {
 }
 
 impl RecoveryRecord {
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         match self {
             Self::Valid { path, .. }
             | Self::Completed { path, .. }

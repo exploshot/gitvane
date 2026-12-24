@@ -843,6 +843,21 @@ fn an_edit_that_does_not_fit_after_the_rebase_is_reported_and_kept_in_the_stash(
     assert_eq!(tracked_state(&fixture, TRACKED_FILE), state);
     assert!(git_engine::list_stashes(path(&fixture)).unwrap().entries.is_empty());
 
+    let file = fixture.local.workdir().unwrap().join(TRACKED_FILE);
+    let edit = std::fs::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let deleted = git_engine::pull_branch_with_checkpoint(
+        path(&fixture),
+        &request,
+        &Credentials::default(),
+        &|| false,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    );
+    assert!(matches!(deleted, Err(Error::SwitchMutationRefused { .. })), "{deleted:?}");
+    std::fs::write(&file, edit).unwrap();
+
     let result = git_engine::pull_branch(
         path(&fixture),
         &request,

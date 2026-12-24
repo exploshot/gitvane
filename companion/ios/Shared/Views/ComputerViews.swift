@@ -229,7 +229,7 @@ private struct RelaySection: View {
 
     var body: some View {
         Section {
-            TextField(text: $relay) { Text(.relayPlaceholder) }
+            TextField(text: $relay) { Text(verbatim: String(localized: .relayPlaceholder)) }
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

@@ -70,7 +70,7 @@ impl Render for CalloutBlocks {
 }
 
 #[test]
-fn github_callouts_keep_distinct_shared_bodies_and_respect_markdown_structure() {
+fn callouts_keep_distinct_shared_bodies_and_respect_markdown_structure() {
     let mut cx = TestAppContext::single();
     cx.update(gpui_component::init);
     let cases: &[(&str, &[(&str, &str)])] = &[
@@ -97,6 +97,11 @@ fn github_callouts_keep_distinct_shared_bodies_and_respect_markdown_structure() 
         ("> [!NOTE] with text", &[]),
         ("A paragraph with [!TIP] inside it", &[]),
         ("> [!NOTE]", &[("[!NOTE]", "")]),
+        ("- > [!NOTE]\n  > List body", &[("[!NOTE]", "List body")]),
+        ("1. > [!TIP]\n   > First\n   > second", &[("[!TIP]", "First\nsecond")]),
+        ("> - > [!NOTE]\n>   > Quoted list", &[("[!NOTE]", "Quoted list")]),
+        ("> [!NOTE]\n> - one\n>   - two", &[("[!NOTE]", "- one\n  - two")]),
+        ("> [!NOTE]\n> ```\n> > code\n> ```", &[("[!NOTE]", "```\n> code\n```")]),
     ];
     for preserve_hard_wraps in [false, true] {
         let extensions = Arc::new(markdown_extensions(preserve_hard_wraps));

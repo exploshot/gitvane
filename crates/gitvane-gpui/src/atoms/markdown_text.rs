@@ -50,10 +50,14 @@ pub fn markdown_extensions(preserve_hard_wraps: bool) -> MarkdownExtensions {
                     Some((_, prefix)) => prefix,
                     None => preceding,
                 };
+                let continuation = prefix
+                    .chars()
+                    .map(|part| if part == '>' || part.is_whitespace() { part } else { ' ' })
+                    .collect::<String>();
                 let mut body = String::new();
                 if let Some((_, content)) = source.split_once('\n') {
                     for line in content.split_inclusive('\n') {
-                        let Some(unprefixed) = line.strip_prefix(prefix) else {
+                        let Some(unprefixed) = line.strip_prefix(&continuation) else {
                             body.push_str(line);
                             continue;
                         };

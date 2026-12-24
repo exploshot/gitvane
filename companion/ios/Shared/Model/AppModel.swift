@@ -18,6 +18,8 @@ enum Destination: Hashable {
     case file(ReviewFileReference)
     case pullRequest(ReviewReference)
     case jobLog(repository: String, check: CompanionCheck)
+    case newPullRequest(CompanionRepository)
+    case pullText(ReviewReference)
     case issues(CompanionRepository)
     case issue(IssueReference)
     case history(CompanionRepository, reference: String?)

@@ -2844,6 +2844,17 @@
         }
       }
     },
+    "ownerEditPull" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change the title and text of this pull request"
+          }
+        }
+      }
+    },
     "ownerImpossible" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2884,6 +2895,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Merging needs Face ID, and Face ID is not set up or is locked. Nothing was merged."
+          }
+        }
+      }
+    },
+    "ownerNewPull" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create this pull request"
           }
         }
       }
@@ -3240,6 +3262,17 @@
         }
       }
     },
+    "pullBodyField" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text"
+          }
+        }
+      }
+    },
     "pullChecks" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3280,6 +3313,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Draft"
+          }
+        }
+      }
+    },
+    "pullEditText" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit title and text"
           }
         }
       }
@@ -3405,6 +3449,94 @@
         }
       }
     },
+    "pullNew" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New pull request"
+          }
+        }
+      }
+    },
+    "pullNewChoose" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose"
+          }
+        }
+      }
+    },
+    "pullNewCreate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create pull request"
+          }
+        }
+      }
+    },
+    "pullNewHint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only branches that are on the server are listed."
+          }
+        }
+      }
+    },
+    "pullNewNoRight" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This phone is not allowed to manage pull requests. Allow it on the computer."
+          }
+        }
+      }
+    },
+    "pullNewSource" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Branch"
+          }
+        }
+      }
+    },
+    "pullNewTarget" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Into"
+          }
+        }
+      }
+    },
+    "pullNewUpdate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update GitVane on the computer to create pull requests here."
+          }
+        }
+      }
+    },
     "pullNobodyFound" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3522,6 +3654,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reviewers"
+          }
+        }
+      }
+    },
+    "pullTextOnComputer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This title or text is too long or holds hidden characters. Change it on the computer."
+          }
+        }
+      }
+    },
+    "pullTextUpdate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update GitVane on the computer to change the title and text here."
+          }
+        }
+      }
+    },
+    "pullTitleField" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Title"
           }
         }
       }

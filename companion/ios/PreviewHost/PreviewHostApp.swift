@@ -47,7 +47,7 @@ enum PreviewHost {
                 host: "Studio Mac",
                 capabilities: [
                     .decideApprovals, .steerRuns, .decideToolCalls, .writeIssues, .changeRepository,
-                    .syncRepository,
+                    .syncRepository, .managePullRequests,
                     .rewriteRepository, .startAgents,
                 ]))
     }()
@@ -215,6 +215,11 @@ enum PreviewHost {
             app.tab = .repositories
             app.paths[.repositories] =
                 [.repository(world.repositories[0])] + browsing(screen, in: world.repositories[0])
+        case "newPull":
+            app.tab = .repositories
+            app.paths[.repositories] = [
+                .repository(world.repositories[0]), .newPullRequest(world.repositories[0]),
+            ]
         case "inbox": app.tab = .inbox
         case "issues":
             app.tab = .repositories
@@ -234,6 +239,10 @@ enum PreviewHost {
             app.tab = .reviews
             let review = ReviewReference(repository: "a", number: 412)
             app.paths[.reviews] = [.review(review), .pullRequest(review)]
+        case "pullText":
+            app.tab = .reviews
+            let review = ReviewReference(repository: "a", number: 412)
+            app.paths[.reviews] = [.review(review), .pullRequest(review), .pullText(review)]
         case "log":
             app.tab = .reviews
             let review = ReviewReference(repository: "a", number: 412)

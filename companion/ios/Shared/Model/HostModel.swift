@@ -556,6 +556,8 @@ final class HostModel {
                 .map { $0.head == head && $0.branch == branch && $0.allows(work) } ?? false
         case .agent(let repository, let work):
             shows(work, in: repository)
+        case .newPullRequest(let repository, _, _, _, _, _):
+            snapshot.repositories.contains { $0.id == repository }
         }
     }
 
@@ -726,7 +728,18 @@ final class HostModel {
             repository: review.repository, number: review.number, head: head, change: change)
         return await send(
             action, keeping: UnsentKey(review, .change(change)),
-            reason: change.isMerge ? .ownerMerge : nil)
+            reason: change.ownerReason)
+    }
+
+    func openPullRequest(
+        _ source: String, into target: String, title: String, body: String, draft: Bool,
+        in repository: String
+    ) async -> Bool {
+        let action = CompanionAction.newPullRequest(
+            repository: repository, source: source, target: target, title: title, body: body,
+            draft: draft)
+        return await send(
+            action, keeping: UnsentKey(newPullIn: repository), reason: .ownerNewPull)
     }
 
     private func send(

@@ -34,6 +34,7 @@ protocol CompanionConnection: AnyObject, Sendable {
     func workspace(repository: String) async throws -> CompanionWorkspace
     func agentOptions(repository: String, executionsOnly: Bool) async throws -> CompanionAgentOptions
     func pullRequest(repository: String, number: UInt64) async throws -> CompanionPullRequest
+    func pullRequestBranches(repository: String) async throws -> CompanionPullBranches
     func jobLog(repository: String, check: String) async throws -> CompanionJobLog
     func reviewerCandidates(repository: String, query: String) async throws -> [ReviewerCandidate]
     func inbox(from: UInt32, refresh: Bool) async throws -> CompanionInbox

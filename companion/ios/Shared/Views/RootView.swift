@@ -125,6 +125,10 @@ struct RootView: View {
             if let host = app.host { PullRequestView(host: host, reference: review) }
         case .jobLog(let repository, let check):
             if let host = app.host { JobLogView(host: host, repository: repository, check: check) }
+        case .newPullRequest(let repository):
+            if let host = app.host { NewPullRequestView(host: host, repository: repository) }
+        case .pullText(let review):
+            if let host = app.host { PullTextView(host: host, reference: review) }
         case .issues(let repository):
             if let host = app.host { IssuesView(host: host, repository: repository) }
         case .issue(let issue):

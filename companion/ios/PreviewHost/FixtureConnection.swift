@@ -203,6 +203,12 @@ actor FixtureConnection: CompanionConnection {
         FixtureWorld.log
     }
 
+    func pullRequestBranches(repository: String) async throws -> CompanionPullBranches {
+        CompanionPullBranches(
+            names: ["feature/offline-sync", "fix/pairing", "main"], defaultTarget: "main",
+            mayCreate: true)
+    }
+
     func reviewerCandidates(repository: String, query: String) async throws -> [ReviewerCandidate] {
         guard !query.isEmpty else {
             throw CompanionError.Refused(code: Refusal.malformedRequest)
@@ -263,6 +269,9 @@ actor FixtureConnection: CompanionConnection {
         case .issue:
             number = 0
             capability = .writeIssues
+        case .newPullRequest:
+            number = 0
+            capability = .managePullRequests
         case .agent:
             number = 0
             capability = .startAgents

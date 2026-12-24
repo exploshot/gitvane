@@ -1920,6 +1920,7 @@ fn dispatch_read(
                 &ecosystems,
                 services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
                 &DEPENDENCY_INDEX,
+                checkpoint,
             )?;
             validated(
                 ReadResult::DependencyInventory(outcome),
@@ -1947,6 +1948,7 @@ fn dispatch_read(
                 &manifest,
                 services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
                 &DEPENDENCY_INDEX,
+                checkpoint,
             )?;
             validated(
                 ReadResult::DependencyTree(view),

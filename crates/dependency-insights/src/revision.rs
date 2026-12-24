@@ -78,7 +78,7 @@ pub fn reject_notices(
     (rows, notices): (Vec<DependencyInsight>, Vec<DependencyNotice>),
 ) -> Result<Vec<DependencyInsight>> {
     match notices.first() {
-        None => Ok(rows),
+        None | Some(DependencyNotice::UnreadableLicenses { .. }) => Ok(rows),
         Some(
             DependencyNotice::AmbiguousLockfiles { manifest, .. }
             | DependencyNotice::UnreadableLockfile { manifest, .. }

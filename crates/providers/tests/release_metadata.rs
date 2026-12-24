@@ -53,10 +53,16 @@ async fn online_scan_disabled_never_issues_a_request() {
     };
     for identity in identities() {
         for settings in [settings.clone()] {
-            let error =
-                lookup_release(&settings, &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport)
-                    .await
-                    .expect_err("disabled scan must refuse");
+            let error = lookup_release(
+                &settings,
+                &identity,
+                TEST_CONSTRAINT,
+                TEST_INSTALLED,
+                false,
+                &transport,
+            )
+            .await
+            .expect_err("disabled scan must refuse");
             assert!(matches!(
                 error,
                 Error::DependencyInsights {
@@ -78,7 +84,7 @@ async fn private_and_git_source_packages_are_never_transmitted() {
     assert!(public.len() >= MIN_PUBLIC_POPULATION);
     for identity in &private {
         let error =
-            lookup_release(&settings, identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport)
+            lookup_release(&settings, identity, TEST_CONSTRAINT, TEST_INSTALLED, false, &transport)
                 .await
                 .expect_err("nonpublic source must refuse");
         assert!(matches!(
@@ -90,7 +96,7 @@ async fn private_and_git_source_packages_are_never_transmitted() {
     }
     assert_eq!(transport.requests.lock().expect("request log").len(), NO_REQUESTS);
     for identity in &public {
-        lookup_release(&settings, identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport)
+        lookup_release(&settings, identity, TEST_CONSTRAINT, TEST_INSTALLED, false, &transport)
             .await
             .expect("public request");
     }
@@ -114,7 +120,7 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 struct FakeHttp {
-    response: Arc<Mutex<Option<ReleaseResponse>>>,
+    response: Arc<Mutex<VecDeque<ReleaseResponse>>>,
     requests: Arc<Mutex<Vec<(Url, HeaderMap)>>>,
     crates_schedule: Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>,
     npm_schedule: Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>,
@@ -131,12 +137,12 @@ impl ReleaseBody for FakeBody {
 impl FakeHttp {
     fn response(status: StatusCode, bytes: &[u8], headers: HeaderMap, length: Option<u64>) -> Self {
         Self {
-            response: Arc::new(Mutex::new(Some(ReleaseResponse {
+            response: Arc::new(Mutex::new(VecDeque::from([ReleaseResponse {
                 status,
                 headers,
                 content_length: length,
                 body: Box::new(FakeBody(VecDeque::from([bytes.to_vec()]))),
-            }))),
+            }]))),
             requests: Arc::new(Mutex::new(Vec::new())),
             crates_schedule: Arc::new(tokio::sync::Mutex::new(None)),
             npm_schedule: Arc::new(tokio::sync::Mutex::new(None)),
@@ -161,7 +167,7 @@ impl ReleaseHttp for FakeHttp {
                 .lock()
                 .expect("requests")
                 .push((request.url().clone(), request.headers().clone()));
-            Ok(self.response.lock().expect("response").take().expect("one response"))
+            Ok(self.response.lock().expect("response").pop_front().expect("one response"))
         })
     }
 }
@@ -185,6 +191,7 @@ async fn invalid_release_payload_yields_unknown_not_green() {
             &identity,
             TEST_CONSTRAINT,
             TEST_INSTALLED,
+            false,
             &transport,
         )
         .await;
@@ -222,6 +229,7 @@ async fn invalid_package_grammar_never_reaches_http() {
                     &identity,
                     TEST_CONSTRAINT,
                     TEST_INSTALLED,
+                    false,
                     &transport
                 )
                 .await
@@ -240,7 +248,9 @@ async fn invalid_package_grammar_never_reaches_http() {
 async fn release_http_bounds_and_redirects_are_refused() {
     let identity = identities()
         .into_iter()
-        .find(|identity| identity.source.is_public_registry())
+        .find(|identity| {
+            identity.source.is_public_registry() && identity.ecosystem == Ecosystem::Npm
+        })
         .expect("public fixture");
     let http = FakeHttp::response(
         StatusCode::OK,
@@ -250,9 +260,16 @@ async fn release_http_bounds_and_redirects_are_refused() {
     );
     let transport = RegistryReleaseTransport::new(http);
     assert!(matches!(
-        lookup_release(&online_settings(), &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport)
-            .await
-            .expect_err("cap"),
+        lookup_release(
+            &online_settings(),
+            &identity,
+            TEST_CONSTRAINT,
+            TEST_INSTALLED,
+            false,
+            &transport
+        )
+        .await
+        .expect_err("cap"),
         Error::DependencyInsights {
             reason: DependencyInsightsRejection::ReleaseResponseOverCap { .. }
         }
@@ -260,13 +277,69 @@ async fn release_http_bounds_and_redirects_are_refused() {
     let http = FakeHttp::response(StatusCode::FOUND, b"", HeaderMap::new(), None);
     let transport = RegistryReleaseTransport::new(http);
     assert!(matches!(
-        lookup_release(&online_settings(), &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport)
-            .await
-            .expect_err("redirect"),
+        lookup_release(
+            &online_settings(),
+            &identity,
+            TEST_CONSTRAINT,
+            TEST_INSTALLED,
+            true,
+            &transport
+        )
+        .await
+        .expect_err("redirect"),
         Error::DependencyInsights {
             reason: DependencyInsightsRejection::ReleaseHttpStatusRejected { status: 302, .. }
         }
     ));
+    let short = serde_json::to_vec(&serde_json::json!({"name": identity.name, "versions": {
+        "1.0.0": {"name": identity.name, "version": "1.0.0"}
+    }, "time": {"1.0.0": "2024-01-02T03:04:05Z"}}))
+    .expect("short payload");
+    let large_string =
+        serde_json::to_vec(&serde_json::json!({"readme": "x".repeat(1024 * 1024 + 1)}))
+            .expect("large string");
+    let many_nodes = serde_json::to_vec(&vec![vec![0; 5_000]; 100]).expect("many nodes");
+    let malformed = br#"{"versions": "not releases"}"#.to_vec();
+    for (bytes, length, succeeds, expected_requests) in [
+        (Vec::new(), Some(MAX_RELEASE_RESPONSE_BYTES + 1), true, 2),
+        (large_string, None, true, 2),
+        (many_nodes, None, true, 2),
+        (malformed, None, false, 1),
+    ] {
+        let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), length);
+        http.response.lock().expect("responses").push_back(ReleaseResponse {
+            status: StatusCode::OK,
+            headers: HeaderMap::new(),
+            content_length: None,
+            body: Box::new(FakeBody(VecDeque::from([short.clone()]))),
+        });
+        let result = lookup_release(
+            &online_settings(),
+            &identity,
+            TEST_CONSTRAINT,
+            TEST_INSTALLED,
+            true,
+            &RegistryReleaseTransport::new(http.clone()),
+        )
+        .await;
+        if succeeds {
+            let release = result.expect("short metadata");
+            assert_eq!(release.latest_stable_overall.as_deref(), Some("1.0.0"));
+            assert!(release.latest_release_day.is_none());
+            assert!(release.release_days.is_empty());
+        } else {
+            assert!(result.is_err());
+        }
+        let requests = http.requests.lock().expect("requests");
+        assert_eq!(requests.len(), expected_requests);
+        assert_eq!(requests[0].1.get(reqwest::header::ACCEPT).expect("accept"), "application/json");
+        if succeeds {
+            assert_eq!(
+                requests[1].1.get(reqwest::header::ACCEPT).expect("accept"),
+                "application/vnd.npm.install-v1+json"
+            );
+        }
+    }
 }
 
 const CRATE_PUBLISHED: &str = "2024-01-02T03:04:05Z";
@@ -302,6 +375,7 @@ async fn wanted_is_the_highest_stable_release_inside_the_range() {
         &identity,
         "^1.0.0",
         TEST_INSTALLED,
+        false,
         &RegistryReleaseTransport::new(http),
     )
     .await
@@ -322,10 +396,16 @@ async fn crates_metadata_excludes_yanked_and_prerelease_versions() {
         crate_index("public_crate", &[("2.0.0", true), ("3.0.0-beta.1", false), ("1.2.0", false)]);
     let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
     let transport = RegistryReleaseTransport::new(http.clone());
-    let value =
-        lookup_release(&online_settings(), &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport)
-            .await
-            .expect("metadata");
+    let value = lookup_release(
+        &online_settings(),
+        &identity,
+        TEST_CONSTRAINT,
+        TEST_INSTALLED,
+        false,
+        &transport,
+    )
+    .await
+    .expect("metadata");
     assert_eq!(value.latest_stable_overall.as_deref(), Some("1.2.0"));
     assert_eq!(value.latest_release_day, Some(CRATE_RELEASE_DAY));
     let requests = http.requests.lock().expect("requests");
@@ -345,9 +425,16 @@ async fn release_stream_and_json_limits_are_enforced() {
     let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
     let transport = RegistryReleaseTransport::new(http.clone());
     assert!(matches!(
-        lookup_release(&online_settings(), &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport)
-            .await
-            .expect_err("stream cap"),
+        lookup_release(
+            &online_settings(),
+            &identity,
+            TEST_CONSTRAINT,
+            TEST_INSTALLED,
+            false,
+            &transport
+        )
+        .await
+        .expect_err("stream cap"),
         Error::DependencyInsights {
             reason: DependencyInsightsRejection::ReleaseResponseOverCap { .. }
         }
@@ -358,9 +445,16 @@ async fn release_stream_and_json_limits_are_enforced() {
     let http = FakeHttp::response(StatusCode::OK, deep.as_bytes(), HeaderMap::new(), None);
     let transport = RegistryReleaseTransport::new(http);
     assert!(matches!(
-        lookup_release(&online_settings(), &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport)
-            .await
-            .expect_err("depth cap"),
+        lookup_release(
+            &online_settings(),
+            &identity,
+            TEST_CONSTRAINT,
+            TEST_INSTALLED,
+            false,
+            &transport
+        )
+        .await
+        .expect_err("depth cap"),
         Error::DependencyInsights {
             reason: DependencyInsightsRejection::ReleasePayloadInvalid { .. }
         }
@@ -369,9 +463,16 @@ async fn release_stream_and_json_limits_are_enforced() {
     let http = FakeHttp::response(StatusCode::OK, duplicate, HeaderMap::new(), None);
     let transport = RegistryReleaseTransport::new(http);
     assert!(matches!(
-        lookup_release(&online_settings(), &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport)
-            .await
-            .expect_err("duplicate versions"),
+        lookup_release(
+            &online_settings(),
+            &identity,
+            TEST_CONSTRAINT,
+            TEST_INSTALLED,
+            false,
+            &transport
+        )
+        .await
+        .expect_err("duplicate versions"),
         Error::DependencyInsights {
             reason: DependencyInsightsRejection::ReleasePayloadInvalid { .. }
         }
@@ -431,13 +532,15 @@ async fn npm_range_satisfaction_uses_node_semver_semantics() {
         ("^3.0.0-beta.1", None),
     ];
     let mut observed = 0;
-    for (constraint, expected) in cases {
+    for (index, (constraint, expected)) in cases.into_iter().enumerate() {
+        let include_release_times = index % 2 == 0;
         let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
         let value = lookup_release(
             &online_settings(),
             &identity,
             constraint,
             TEST_INSTALLED,
+            include_release_times,
             &RegistryReleaseTransport::new(http.clone()),
         )
         .await
@@ -446,7 +549,17 @@ async fn npm_range_satisfaction_uses_node_semver_semantics() {
         assert_eq!(value.latest_stable_overall.as_deref(), Some("2.0.0"));
         assert_eq!(value.state, ReleaseState::Known);
         assert!(value.major_upgrade);
-        observed += http.requests.lock().expect("requests").len();
+        let requests = http.requests.lock().expect("requests");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].1.get(reqwest::header::ACCEPT).expect("accept"),
+            if include_release_times {
+                "application/json"
+            } else {
+                "application/vnd.npm.install-v1+json"
+            }
+        );
+        observed += requests.len();
     }
     assert!(observed >= MIN_RANGE_CASES);
 }
@@ -477,6 +590,7 @@ async fn pre_one_breaking_upgrades_are_flagged_for_both_ecosystems() {
                 &identity,
                 TEST_CONSTRAINT,
                 Some(installed),
+                false,
                 &RegistryReleaseTransport::new(http.clone()),
             )
             .await

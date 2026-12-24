@@ -10,6 +10,145 @@ use shared_types::{
 const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const OID: &str = "0000000000000000000000000000000000000000";
 
+#[test]
+fn registry_licenses_come_from_local_cargo_sources() {
+    let home = tempfile::tempdir().expect("cargo home");
+    for (name, license) in [("license_fixture_a", "MIT"), ("license_fixture_b", "Apache-2.0")] {
+        let package =
+            home.path().join(format!("registry/src/index.crates.io-fixture/{name}-1.0.0"));
+        std::fs::create_dir_all(&package).expect("package directory");
+        std::fs::write(package.join("Cargo.toml"), format!("[package]\nlicense='{license}'"))
+            .expect("manifest");
+    }
+    let linked = home.path().join("linked-home");
+    std::os::unix::fs::symlink(home.path(), &linked).expect("cargo home symlink");
+    for (registry, license) in [
+        ("aaa-private-registry", "GPL-3.0"),
+        ("github.com-fixture", "BSD-2-Clause"),
+        ("index.crates.io-z", "BSD-3-Clause"),
+    ] {
+        let package = home.path().join(format!("registry/src/{registry}/license_fixture_a-1.0.0"));
+        std::fs::create_dir_all(&package).expect("other registry package");
+        std::fs::write(package.join("Cargo.toml"), format!("[package]\nlicense='{license}'"))
+            .expect("other manifest");
+    }
+    std::fs::write(home.path().join("registry/src/github.com-000-file"), "not a directory")
+        .expect("registry file");
+    let lock = format!(
+        "version=3\n[[package]]\nname='app'\nversion='1.0.0'\ndependencies=['license_fixture_a']\n{}{}",
+        registry_package("license_fixture_a", "1.0.0", &["license_fixture_b"]),
+        registry_package("license_fixture_b", "1.0.0", &[]),
+    );
+    let mut locked = inventory_with_direct(
+        cargo_documents("renamed={package='license_fixture_a',version='1'}", &lock),
+        &[Ecosystem::CratesIo],
+        OID,
+    )
+    .expect("inventory");
+    locked.notices.extend(
+        dependency_insights::locate::local_cargo_licenses(&mut locked.inventory, &linked, &|| {
+            Ok(())
+        })
+        .expect("local licenses"),
+    );
+    assert_eq!(locked.inventory.nodes.len(), 2);
+    let direct = locked
+        .inventory
+        .nodes
+        .iter()
+        .find(|node| node.identity.name == "license_fixture_a")
+        .expect("renamed direct dependency");
+    assert_eq!(direct.license.as_deref(), Some("BSD-2-Clause"));
+    let child = locked
+        .inventory
+        .nodes
+        .iter()
+        .find(|node| node.identity.name == "license_fixture_b")
+        .expect("transitive dependency");
+    assert_eq!(child.license.as_deref(), Some("Apache-2.0"));
+    assert!(locked.notices.is_empty());
+}
+
+#[test]
+fn unsafe_or_unavailable_cargo_sources_leave_licenses_unknown() {
+    let home = tempfile::tempdir().expect("cargo home");
+    let outside = tempfile::tempdir().expect("outside registry");
+    std::fs::write(outside.path().join("Cargo.toml"), "[package]\nlicense='MIT'")
+        .expect("outside manifest");
+    let lock = format!(
+        "version=3\n[[package]]\nname='app'\nversion='1.0.0'\ndependencies=['unsafe_license_a']\n{}{}{}{}{}",
+        registry_package(
+            "unsafe_license_a",
+            "1.0.0",
+            &["unsafe_license_b", "unsafe_license_c", "unsafe_license_d", "unsafe_license_e"]
+        ),
+        registry_package("unsafe_license_b", "1.0.0", &[]),
+        registry_package("unsafe_license_c", "1.0.0", &[]),
+        registry_package("unsafe_license_d", "1.0.0", &[]),
+        registry_package("unsafe_license_e", "1.0.0", &[]),
+    );
+    let mut locked = inventory_with_direct(
+        cargo_documents("unsafe_license_a='1'", &lock),
+        &[Ecosystem::CratesIo],
+        OID,
+    )
+    .expect("inventory");
+    locked.notices.extend(
+        dependency_insights::locate::local_cargo_licenses(
+            &mut locked.inventory,
+            home.path(),
+            &|| Ok(()),
+        )
+        .expect("local licenses"),
+    );
+    assert_eq!(locked.inventory.nodes.len(), 5);
+    assert!(locked.inventory.nodes.iter().all(|node| node.license.is_none()));
+    let registry = home.path().join("registry/src/index.crates.io-fixture");
+    for name in ["unsafe_license_b", "unsafe_license_c", "unsafe_license_d", "unsafe_license_e"] {
+        std::fs::create_dir_all(registry.join(format!("{name}-1.0.0"))).expect("package directory");
+    }
+    std::os::unix::fs::symlink(outside.path(), registry.join("unsafe_license_a-1.0.0"))
+        .expect("package symlink");
+    std::os::unix::fs::symlink(
+        outside.path().join("Cargo.toml"),
+        registry.join("unsafe_license_b-1.0.0/Cargo.toml"),
+    )
+    .expect("manifest symlink");
+    std::fs::write(registry.join("unsafe_license_c-1.0.0/Cargo.toml"), "[")
+        .expect("broken manifest");
+    std::fs::write(
+        registry.join("unsafe_license_d-1.0.0/Cargo.toml"),
+        "[package]\nlicense-file='LICENSE'",
+    )
+    .expect("license file manifest");
+    std::fs::write(
+        registry.join("unsafe_license_e-1.0.0/Cargo.toml"),
+        format!(
+            "[package]\nlicense='{}'",
+            "x".repeat(shared_types::MAX_DEPENDENCY_LICENSE_BYTES + 1)
+        ),
+    )
+    .expect("oversized license");
+    let mut hostile = locked.inventory.nodes[0].clone();
+    hostile.identity.name = "../escape".to_owned();
+    locked.inventory.nodes.push(hostile.clone());
+    hostile.identity.name = "unsafe_license_a".to_owned();
+    hostile.resolved_version = "../../escape".to_owned();
+    locked.inventory.nodes.push(hostile);
+    locked.notices.extend(
+        dependency_insights::locate::local_cargo_licenses(
+            &mut locked.inventory,
+            home.path(),
+            &|| Ok(()),
+        )
+        .expect("local licenses"),
+    );
+    assert_eq!(locked.inventory.nodes.len(), 7);
+    assert!(locked.inventory.nodes.iter().all(|node| node.license.is_none()));
+    assert_eq!(locked.notices.len(), 1);
+    assert!(matches!(&locked.notices[0], DependencyNotice::UnreadableLicenses { packages: 6, .. }));
+}
+
 fn cargo_documents(manifest_deps: &str, lock: &str) -> BTreeMap<String, Vec<u8>> {
     BTreeMap::from([
         (

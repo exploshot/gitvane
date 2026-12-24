@@ -210,14 +210,19 @@ pub(super) fn parse_version(ecosystem: Ecosystem, value: &str) -> Result<semver:
     semver::Version::parse(value).map_err(|_| invalid(ecosystem, "invalid release version"))
 }
 
+pub(super) fn over_limit(error: &Error) -> bool {
+    let Error::DependencyInsights { reason } = error else { return false };
+    matches!(reason, DependencyInsightsRejection::ReleaseResponseOverCap { .. })
+        || matches!(reason, DependencyInsightsRejection::ReleasePayloadInvalid { detail, .. } if detail == RELEASE_LIMIT_EXCEEDED)
+}
+
+const RELEASE_LIMIT_EXCEEDED: &str = "release metadata limit exceeded";
+
 fn bounds_error(ecosystem: Ecosystem, violation: Violation) -> Error {
     let detail = match violation {
         Violation::Depth => "JSON depth exceeds bound",
         Violation::Nesting => "invalid JSON depth",
-        Violation::Nodes => "JSON nodes exceed bound",
-        Violation::Collection => "JSON records exceed bound",
-        Violation::Key => "JSON key exceeds bound",
-        Violation::String => "JSON string exceeds bound",
+        _ => RELEASE_LIMIT_EXCEEDED,
     };
     invalid(ecosystem, detail)
 }

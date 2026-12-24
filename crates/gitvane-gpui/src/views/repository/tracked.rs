@@ -27,7 +27,6 @@ pub(super) enum LoadKind {
     BranchContains,
     FileSearch,
     WorktreeStatus,
-    WorktreeOverlap,
     CommandOptions,
     MessageInsights,
     Stacks,
@@ -148,7 +147,6 @@ impl RepositoryView {
             LoadKind::Identity => self.load_identity(cx),
             LoadKind::Subtrees => self.load_subtrees(cx),
             LoadKind::WorktreeStatus => self.pump_worktree_reads(cx),
-            LoadKind::WorktreeOverlap => self.load_worktree_overlaps(cx),
             LoadKind::Working => self.load_working(self.working_target(), cx),
             LoadKind::Stats => {
                 let target = self.working_target();

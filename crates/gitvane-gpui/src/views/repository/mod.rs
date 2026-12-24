@@ -99,13 +99,12 @@ use crate::model::{
     SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
     StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitchDialogState,
     SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
-    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel,
-    WorktreeCommittedTouch, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
-    commit_prefix, contains_revision, current_worktree, message_notices, next_hit, reorder_block,
-    row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, stash_label,
-    unavailable_line, watch_start_effect, with_saved_views, with_worktree_overlaps,
-    with_worktree_readouts, worktree_overlap_hints, worktree_rows, worktree_status_targets,
-    worktree_unavailable_line,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
+    current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
+    saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
+    with_saved_views, with_worktree_overlaps, with_worktree_readouts, worktree_overlap_hints,
+    worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{
     ComposerAction, Revised, Unavailable, diff_read, discard_capture, discard_summary,
@@ -137,7 +136,7 @@ use crate::organisms::{
 };
 use crate::runtime::{
     DeferredListings, RepositoryRuntime, RuntimeFuture, SavedGraphView, StatusRequest,
-    WatchBaseline, both_started, is_remote_path,
+    WatchBaseline, both_started,
 };
 use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry, TAB_OWNER_CONTEXT, TEXT_FIELD_CONTEXT,
@@ -461,8 +460,7 @@ pub struct RepositoryView {
     inspected: Option<InspectedWorktree>,
     inspected_working: WorkingTreeModel,
     worktree_counts: BTreeMap<String, WorktreeReadout>,
-    worktree_uncommitted: BTreeMap<String, BTreeSet<String>>,
-    worktree_committed: BTreeMap<String, WorktreeCommittedTouch>,
+    worktree_touched: BTreeMap<String, BTreeSet<String>>,
     worktree_overlaps: BTreeMap<String, String>,
     worktree_health: WorktreeHealth,
     flights: BTreeMap<LoadKind, (u64, Task<()>)>,
@@ -729,8 +727,7 @@ impl RepositoryView {
             inspected: None,
             inspected_working: WorkingTreeModel::default(),
             worktree_counts: BTreeMap::new(),
-            worktree_uncommitted: BTreeMap::new(),
-            worktree_committed: BTreeMap::new(),
+            worktree_touched: BTreeMap::new(),
             worktree_overlaps: BTreeMap::new(),
             worktree_health: WorktreeHealth::default(),
             flights: BTreeMap::new(),

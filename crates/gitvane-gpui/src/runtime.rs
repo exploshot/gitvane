@@ -244,7 +244,6 @@ mod pull_request_checkout;
 mod review_drafts;
 pub(crate) mod review_hotspots;
 mod team_document;
-mod worktree_overlap;
 
 const HISTORY_RANGE_LIMIT: u32 = 200;
 const HEAD_REVISION: &str = "HEAD";

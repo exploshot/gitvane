@@ -89,7 +89,7 @@ fn worktree_entries_refuse_removal_for_current_and_locked_and_offer_unlock_when_
         worktree("/work/e", true, false, true),
     ];
     let leases = Listing::Listed(Vec::new());
-    let mut entries = worktree_entries(&listed, Some(&leases), true, &[]);
+    let mut entries = worktree_entries(&listed, Some(&leases), true, &[], &Default::default());
     entries.sort_by_key(|entry| entry.index);
     assert!(entries.len() >= MINIMUM_WORKTREE_POPULATION);
     assert_eq!(entries.len(), EXPECTED_WORKTREES);

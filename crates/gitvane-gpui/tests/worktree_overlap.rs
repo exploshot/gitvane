@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use gitvane_gpui::model::worktree_overlap_hints;
+use gitvane_gpui::model;
 use shared_types::Worktree;
 
 const MAIN: &str = "/work/main";
@@ -27,6 +27,14 @@ fn touched(pairs: &[(&str, &[&str])]) -> BTreeMap<String, BTreeSet<String>> {
             ((*path).to_owned(), files.iter().map(|file| (*file).to_owned()).collect())
         })
         .collect()
+}
+
+fn worktree_overlap_hints(
+    touched: &BTreeMap<String, BTreeSet<String>>,
+    worktrees: &[Worktree],
+) -> BTreeMap<String, String> {
+    let touched = touched.iter().map(|(path, files)| (path.as_str(), files)).collect();
+    model::worktree_overlap_hints(&touched, worktrees)
 }
 
 #[test]

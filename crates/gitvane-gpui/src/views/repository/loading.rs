@@ -406,7 +406,6 @@ impl RepositoryView {
             self.graph.set_worktrees(&self.path, worktrees);
             self.load_worktree_counts(worktrees, cx);
         }
-        self.load_worktree_overlaps(cx);
         self.sync_graph_worktrees();
         if moved {
             self.reload_history(cx);

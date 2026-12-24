@@ -205,7 +205,9 @@ fn run_native_rebase_with_autostash(
         None => vec![upstream_oid],
     };
     match run_with_policy(&repo, repo_path, &arguments, autostash, origin, environment, policy) {
-        Err(conflict @ Error::RebaseConflict { .. }) => return Err(conflict),
+        Err(left @ (Error::RebaseConflict { .. } | Error::OperationTimedOut { .. })) => {
+            return Err(left);
+        }
         Err(error) => {
             if native_rebase_state(&repo) {
                 abort_native_rebase(repo_path, environment)?;

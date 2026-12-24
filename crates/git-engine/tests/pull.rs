@@ -891,7 +891,7 @@ fn a_phone_pull_that_must_merge_or_rebase_is_refused_over_staged_work() {
 }
 
 #[test]
-fn a_merge_ended_by_its_time_limit_leaves_head_index_and_files_as_before() {
+fn a_merge_ended_by_its_time_limit_is_left_as_it_is() {
     let fixture = BareRemoteFixture::new("pull-phone-timeout");
     test_support::configure_identity(&fixture.local, COMMITTER_NAME, COMMITTER_EMAIL);
     let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
@@ -901,14 +901,39 @@ fn a_merge_ended_by_its_time_limit_leaves_head_index_and_files_as_before() {
     let hook = fixture.local.path().join("hooks/pre-merge-commit");
     std::fs::write(&hook, "#!/bin/sh\nsleep 60\n").unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let before = tracked_state(&fixture, TRACKED_FILE);
+    let head = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let tracked = fixture.local.workdir().unwrap().join(TRACKED_FILE);
+    let original = std::fs::read(&tracked).unwrap();
 
     let result = git_engine::with_process_limit(Some(Duration::from_secs(2)), || {
         phone_pull(&fixture, PullPolicy::Merge)
     });
 
     assert!(matches!(result, Err(Error::OperationTimedOut { .. })), "{result:?}");
-    assert_eq!(fixture.local.state(), git2::RepositoryState::Clean);
-    assert_eq!(tracked_state(&fixture, TRACKED_FILE), before);
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), head);
+    assert_ne!(std::fs::read(&tracked).unwrap(), original);
+    assert!(fixture.local.workdir().unwrap().join("local.txt").exists());
     assert!(!fixture.local.path().join("index.lock").exists());
+}
+
+#[test]
+fn a_phone_pull_is_refused_over_an_edit_hidden_as_assume_unchanged() {
+    let fixture = BareRemoteFixture::new("pull-phone-hidden");
+    fixture.diverge();
+    let status = Command::new("git")
+        .current_dir(fixture.local.workdir().unwrap())
+        .args(["update-index", "--assume-unchanged", TRACKED_FILE])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    write_file(fixture.local.workdir().unwrap(), TRACKED_FILE, "a hidden edit\n");
+    let head = fixture.local.refname_to_id(MAIN_REF).unwrap();
+
+    for policy in [PullPolicy::Merge, PullPolicy::Rebase] {
+        let outcome = phone_pull(&fixture, policy).unwrap();
+        assert_eq!(outcome.refusal_reason, Some(PullRefusalReason::DirtyWorktree));
+        assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), head);
+        let held = fixture.local.workdir().unwrap().join(TRACKED_FILE);
+        assert_eq!(std::fs::read_to_string(held).unwrap(), "a hidden edit\n");
+    }
 }

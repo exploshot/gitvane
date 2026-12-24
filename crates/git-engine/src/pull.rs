@@ -8,8 +8,9 @@ use shared_types::{
 use crate::{
     checkout_filters::{require_unfiltered_checkout, requires_filters, switch_would_overwrite},
     credentials::CredentialSource,
+    discard::marked_changes,
     git_environment::optional_config,
-    merge::{abort_merge, fast_forward_merge, start_merge, take_back_timed_out_merge},
+    merge::{abort_merge, fast_forward_merge, start_merge},
     native_rebase::{abort_native_rebase, run_native_pull_rebase},
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -403,8 +404,7 @@ fn pull_branch_with_conflict_policy(
         outcome.status = PullStatus::Cancelled;
         return Ok(outcome);
     }
-    let clean = !tracked_changes(&repo)?;
-    if abort_conflicts && !clean {
+    if abort_conflicts && tracked_changes(&repo)? {
         return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
     }
     if pull_policy == PullPolicy::Merge {
@@ -412,17 +412,7 @@ fn pull_branch_with_conflict_policy(
             return Ok(refused(outcome, PullRefusalReason::HeadChanged));
         }
         let merged =
-            start_merge(repo_path, &target.id().to_string(), no_ff, None, environment, policy)
-                .or_else(|error| -> Result<_, Error> {
-                    if abort_conflicts
-                        && clean
-                        && matches!(error, Error::OperationTimedOut { .. })
-                        && head_matches(&repo, &branch_ref, previous)?
-                    {
-                        take_back_timed_out_merge(repo_path, environment)?;
-                    }
-                    Err(error)
-                })?;
+            start_merge(repo_path, &target.id().to_string(), no_ff, None, environment, policy)?;
         if abort_conflicts
             && matches!(
                 merged.status,
@@ -511,7 +501,9 @@ fn dirty(repo: &Repository) -> Result<bool, Error> {
 fn tracked_changes(repo: &Repository) -> Result<bool, Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(false).update_index(false);
-    Ok(!repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?.is_empty())
+    let listed = repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?;
+    let index = repo.index().map_err(|err| git_err(PULL, err))?;
+    Ok(!listed.is_empty() || !marked_changes(repo, &index)?.is_empty())
 }
 
 fn validation(reason: &str) -> Error {

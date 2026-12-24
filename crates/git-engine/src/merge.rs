@@ -20,8 +20,8 @@ const MERGE: &str = "merge";
 const NO_EDIT: &str = "--no-edit";
 const NO_FF: &str = "--no-ff";
 const FF_ONLY: &str = "--ff-only";
+const NO_STAT: &str = "--no-stat";
 const NO_OVERWRITE_IGNORE: &str = "--no-overwrite-ignore";
-const RESET_UNRECORDED_MERGE: [&str; 3] = ["reset", "--merge", "HEAD"];
 const ABORT: &str = "--abort";
 const CONTINUE: &str = "--continue";
 const MESSAGE: &str = "-m";
@@ -107,7 +107,7 @@ fn run_merge(
     crate::revision::resolve_revision(repo_path, revision)?;
     let before = head_oid(&repo)?;
     let mut command = command(&repo, environment)?;
-    command.arg(MERGE).arg(NO_EDIT);
+    command.arg(MERGE).arg(NO_EDIT).arg(NO_STAT);
     if let Some(flag) = flag {
         command.arg(flag);
     }
@@ -186,6 +186,7 @@ pub(crate) fn fast_forward_merge(
             .env(GIT_REFLOG_ACTION, PULL_REFLOG_ACTION)
             .arg(MERGE)
             .arg(FF_ONLY)
+            .arg(NO_STAT)
             .arg(NO_OVERWRITE_IGNORE)
             .arg(ARGUMENT_TERMINATOR)
             .arg(target.to_string());
@@ -354,29 +355,6 @@ pub fn abort_merge(
         cleanup: MergeCleanup::default(),
         discard_backup: None,
     })
-}
-
-pub(crate) fn take_back_timed_out_merge(
-    repo_path: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    let repo = open_repository(repo_path)?;
-    if repo.state() == RepositoryState::Merge {
-        abort_merge(repo_path, environment)?;
-        return Ok(());
-    }
-    let mut command = command(&repo, environment)?;
-    command.args(RESET_UNRECORDED_MERGE);
-    let output = capture_capped_output(
-        &mut command,
-        MERGE,
-        Some(MAX_MERGE_OUTPUT_BYTES),
-        MAX_MERGE_OUTPUT_BYTES,
-    )?;
-    if !output.status.success() {
-        return Err(output_error(&output));
-    }
-    Ok(())
 }
 
 pub(crate) fn command(

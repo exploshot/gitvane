@@ -434,13 +434,17 @@ impl RepositoryJob {
         if changed_files(&self.seen.path)? != before {
             return Err(rejected(CompanionRejection::EndedMidway));
         }
-        if matches!(error, Error::OperationTimedOut { .. })
-            && head_of(&self.seen.path)?.0 != self.seen.head
-        {
-            self.note(CompanionWorkNote::HookReported);
-            return Ok(());
+        let moved = head_of(&self.seen.path)?.0 != self.seen.head;
+        let timed_out = matches!(error, Error::OperationTimedOut { .. });
+        match (moved, timed_out) {
+            (true, true) => {
+                self.note(CompanionWorkNote::HookReported);
+                Ok(())
+            }
+            (true, false) => Err(rejected(CompanionRejection::RepositoryOutcomeUnknown)),
+            (false, true) => Err(rejected(CompanionRejection::EndedMidway)),
+            (false, false) => Err(error),
         }
-        Err(error)
     }
 
     async fn transport(
@@ -522,9 +526,7 @@ impl RepositoryJob {
             Ok(TransportResult::Pull(outcome)) => pulled(outcome.status, outcome.refusal_reason),
             Ok(_) => Ok(()),
             Err(error) => match self.interrupted(&before, error) {
-                Err(error)
-                    if self.seen.passed() && !matches!(error, Error::OperationTimedOut { .. }) =>
-                {
+                Err(error) if self.seen.passed() => {
                     let otherwise = if before.is_empty() && self.seen.signs_commits()? {
                         CompanionRejection::SigningFailed
                     } else {

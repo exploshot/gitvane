@@ -82,5 +82,6 @@ pub fn repository_data(branches: Vec<shared_types::BranchRef>) -> RepositoryData
         cherry_picking: false,
         reverting: false,
         open_sequence: None,
+        bisect_states: Vec::new(),
     }
 }

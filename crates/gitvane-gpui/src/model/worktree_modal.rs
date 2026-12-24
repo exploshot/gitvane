@@ -81,6 +81,7 @@ pub fn worktree_entries(
     leases_confirmed: bool,
     readouts: &[WorktreeRowView],
     overlaps: &BTreeMap<String, String>,
+    bisecting: &std::collections::HashSet<String>,
 ) -> Vec<WorktreeEntry> {
     let mut entries: Vec<WorktreeEntry> = worktrees
         .iter()
@@ -115,7 +116,12 @@ pub fn worktree_entries(
                 registration_only: registration_only(worktree),
                 leased: lease.is_some(),
                 menu: ContextTarget::worktree(index, worktree).is_some(),
-                remove_refusal: worktree_remove_refusal(worktree, lease, leases_confirmed),
+                remove_refusal: worktree_remove_refusal(
+                    worktree,
+                    lease,
+                    leases_confirmed,
+                    bisecting.contains(worktree.path.as_str()),
+                ),
                 overlap_hint: overlaps.get(&worktree.path).cloned(),
             }
         })

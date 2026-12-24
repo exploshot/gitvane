@@ -36,6 +36,7 @@ mod agent_runs;
 mod agent_setup;
 mod agent_start_question;
 mod agent_task_draft;
+mod bisect;
 mod blame;
 mod branch_contains;
 mod branch_review;
@@ -248,6 +249,12 @@ pub use agent_start_question::{
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
     TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
+};
+pub use bisect::{
+    BisectBarAction, BisectBarView, BisectCommitRef, BisectMarkKind, BisectMarks, BisectModel,
+    BisectPreviewAction, BisectPreviewForm, BisectResultAction, BisectResultView, BisectStopStage,
+    CommitPullRequestsOutcome, bisect_bar, bisect_marks, bisect_result, bisect_verdict_label,
+    own_bisect_worktree_paths, primary_bisect,
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use branch_contains::{BRANCH_CONTAINS_DEBOUNCE, ContainsFilter, contains_revision};

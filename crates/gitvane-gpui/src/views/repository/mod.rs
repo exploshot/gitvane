@@ -52,16 +52,17 @@ use crate::element_ids::{
     COMPARE_PATH_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
     COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID,
     DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID,
-    HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID,
-    INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP,
-    MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
-    REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
-    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
-    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
-    REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_DISCARDS_OPEN_ID, WORKING_FILTER_ID,
-    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
-    is_destructive_dialog_cancel_key, view_menu_item_id,
+    HISTORY_BISECT_MENU_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
+    HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN,
+    KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID,
+    REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR,
+    REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID,
+    REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
+    REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID,
+    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
+    WORKING_DISCARDS_OPEN_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id,
+    hunk_discard_id, hunk_stage_id, hunk_unstage_id, is_destructive_dialog_cancel_key,
+    view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -105,6 +106,11 @@ use crate::model::{
     saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
     with_saved_views, with_worktree_overlaps, with_worktree_readouts, worktree_overlap_hints,
     worktree_rows, worktree_status_targets, worktree_unavailable_line,
+};
+use crate::model::{
+    BisectBarAction, BisectBarView, BisectCommitRef, BisectMarks, BisectModel, BisectPreviewAction,
+    BisectResultAction, BisectResultView, BisectStopStage, CommitPullRequestsOutcome, bisect_bar,
+    bisect_marks, bisect_result, bisect_verdict_label, own_bisect_worktree_paths, primary_bisect,
 };
 use crate::model::{
     ComposerAction, Revised, Unavailable, diff_read, discard_capture, discard_summary,
@@ -166,6 +172,7 @@ const SECONDS_PER_MINUTE: i32 = 60;
 #[macro_use]
 mod forward;
 mod amend_notices;
+mod bisect;
 mod code_index;
 mod commands;
 mod commit_card;
@@ -490,6 +497,12 @@ pub struct RepositoryView {
     composer_focus: Option<ComposerField>,
     rebase_modal: modal_focus::ModalFocus,
     integration_modal: modal_focus::ModalFocus,
+    bisect: BisectModel,
+    bisect_marks_cache: BisectMarks,
+    bisect_preview_modal: modal_focus::ModalFocus,
+    bisect_result_modal: modal_focus::ModalFocus,
+    bisect_tested_scroll: ScrollHandle,
+    bisect_stop_modal: modal_focus::ModalFocus,
     identity: Option<CommitIdentity>,
     remote_host: Option<String>,
     host: RemoteHostState,
@@ -757,6 +770,12 @@ impl RepositoryView {
             composer_focus: None,
             rebase_modal: modal_focus::ModalFocus::new(cx),
             integration_modal: modal_focus::ModalFocus::new(cx),
+            bisect: BisectModel::default(),
+            bisect_marks_cache: BisectMarks::default(),
+            bisect_preview_modal: modal_focus::ModalFocus::new(cx),
+            bisect_result_modal: modal_focus::ModalFocus::new(cx),
+            bisect_tested_scroll: ScrollHandle::new(),
+            bisect_stop_modal: modal_focus::ModalFocus::new(cx),
             identity: None,
             remote_host: header.location,
             host: RemoteHostState::NoSession,
@@ -1013,6 +1032,9 @@ impl RepositoryView {
             || self.rejected_push.pending.is_some()
             || self.operations.dialog.is_some()
             || self.repository_pull_requests.local_form().is_open()
+            || self.bisect.preview.open
+            || self.bisect.result_open
+            || self.bisect.stop_stage.is_some()
     }
 
     fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -1400,6 +1422,7 @@ impl RepositoryView {
                 self.management_action(ManagementAction::Open(ManagementTab::Worktrees), cx)
             }
             RepositorySurface::Discards => self.open_discards_modal(cx),
+            RepositorySurface::Bisect => self.open_bisect_from_history(cx),
         }
     }
 

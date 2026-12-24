@@ -28,6 +28,7 @@ use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
 };
 use gitvane_core::cli_provider::CreatedPullRequest;
+use gitvane_core::commit_pull_requests::commit_pull_requests as core_commit_pull_requests;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
 use gitvane_core::conflict_host::{
     self, HostClient, HostDispatchError, HostHandle, HostServices, RunHost,
@@ -100,6 +101,8 @@ use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use gpui::SvgRenderer;
 use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
+use providers::contract::capability::CapabilityOutcome;
+use providers::contract::commit_pull_requests::CommitPullRequests;
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};
 use providers::github_account_emails::EmailLoginsOutcome;
@@ -1670,7 +1673,7 @@ impl RepositoryRuntime {
                 clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
                 branches
             };
-            let (branches, remotes, stashes, progress, trunk) = tokio::join!(
+            let (branches, remotes, stashes, progress, bisect_states, trunk) = tokio::join!(
                 branches,
                 read_retried(
                     &session,
@@ -1690,6 +1693,12 @@ impl RepositoryRuntime {
                     ReadOperation::InProgressOperations {},
                     ReadResult::into_in_progress_operations
                 ),
+                read_retried(
+                    &session,
+                    &path,
+                    ReadOperation::BisectStates {},
+                    ReadResult::into_bisect_states
+                ),
                 trunk,
             );
             clock.emit(REPOSITORY_SECONDARY_READS_EVENT);
@@ -1697,6 +1706,7 @@ impl RepositoryRuntime {
             let remotes = remotes?;
             let stashes = stashes?;
             let progress = progress?;
+            let bisect_states = bisect_states?;
             let uncounted = RepositoryData::uncounted_branches(&branches);
             Ok(RepositoryData {
                 trunk: Listing::from_read(trunk),
@@ -1723,6 +1733,7 @@ impl RepositoryRuntime {
                 cherry_picking: progress.cherry_picking,
                 reverting: progress.reverting,
                 open_sequence: progress.open_sequence,
+                bisect_states,
             })
         })
     }

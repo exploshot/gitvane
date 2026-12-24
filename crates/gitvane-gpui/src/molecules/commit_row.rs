@@ -16,14 +16,15 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    GRAPH_BRANCH_NAME_ID, commit_issue_id, commit_overflow_id, commit_overflow_selector,
-    commit_ref_chip_id, commit_ref_chip_selector, commit_row_id, commit_row_selector,
-    commit_worktree_marker_id,
+    GRAPH_BRANCH_NAME_ID, commit_bisect_mark_id, commit_issue_id, commit_overflow_id,
+    commit_overflow_selector, commit_ref_chip_id, commit_ref_chip_selector, commit_row_id,
+    commit_row_selector, commit_worktree_marker_id,
 };
 use crate::model::times::relative_short;
 use crate::model::{
-    CommitDrag, CommitRowView, DisplayRail, DraftEdit, GraphColumn, GraphColumns, GraphHover,
-    GraphRefView, ManagementAction, PRIMARY_FIELD, RefRowKind, ReorderReason, drag_line,
+    BisectMarkKind, CommitDrag, CommitRowView, DisplayRail, DraftEdit, GraphColumn, GraphColumns,
+    GraphHover, GraphRefView, ManagementAction, PRIMARY_FIELD, RefRowKind, ReorderReason,
+    drag_line,
 };
 use crate::molecules::{
     BranchDropWiring, DragPreview, DropHandler, IssueHover, IssueOpen, branch_drag_source, faded,
@@ -150,6 +151,7 @@ pub struct CommitRowState<'a> {
     pub reorder: Option<ReorderReason>,
     pub found: bool,
     pub heat: Option<u32>,
+    pub bisect: Option<BisectMarkKind>,
 }
 
 pub struct BranchNameDraft<'a> {
@@ -185,6 +187,22 @@ fn heat_stripe(percent: u32) -> Div {
         percent,
     )
     .rgba())
+}
+
+fn bisect_stripe(sha: &str, kind: BisectMarkKind) -> Stateful<Div> {
+    let palette = theme::palette();
+    let color = match kind {
+        BisectMarkKind::Possible => palette.text_muted,
+        BisectMarkKind::Current => palette.accent,
+        BisectMarkKind::Good => palette.success,
+        BisectMarkKind::Bad => palette.danger,
+        BisectMarkKind::Skipped => palette.warning,
+    };
+    edge_bar(theme::GRAPH_HEAT_STRIPE_PX)
+        .left_0()
+        .bg(rgb(color))
+        .id(commit_bisect_mark_id(sha))
+        .hint(kind.hint())
 }
 
 pub fn commit_row(
@@ -297,6 +315,7 @@ pub fn commit_row(
         cursor,
     )
     .children(state.heat.map(heat_stripe))
+    .children(state.bisect.map(|kind| bisect_stripe(&view.sha, kind)))
     .h_full()
     .on_hover(move |hovered, window, cx| focus(hovered, window, cx))
     .on_mouse_move(move |event, window, cx| moved(event, window, cx))

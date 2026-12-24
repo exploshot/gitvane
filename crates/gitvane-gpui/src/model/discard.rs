@@ -41,6 +41,14 @@ fn without_backup(
         MutationOperation::DiscardHunk { selection, .. } => {
             MutationOperation::DiscardHunk { selection, confirm_without_backup: true }
         }
+        MutationOperation::StopBisect { worktree_path, force, .. } => {
+            MutationOperation::StopBisect {
+                worktree_path,
+                force,
+                confirm_without_backup: true,
+                confirmed_unsaved_paths: confirmed_unsaved_paths.to_vec(),
+            }
+        }
         MutationOperation::ResetBranch { request } => MutationOperation::ResetBranch {
             request: ResetRequest {
                 confirm_without_backup: true,

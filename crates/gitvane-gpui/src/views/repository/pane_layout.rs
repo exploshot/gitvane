@@ -29,9 +29,20 @@ impl RepositoryView {
                 cx.notify();
             })),
         );
-        let panel = self
-            .history_menu_open
-            .then(|| v_flex().child(compare_form).children(browse).child(purge).into_any_element());
+        let bisect = menu_row(
+            HISTORY_BISECT_MENU_ID,
+            copy::BISECT_HISTORY_MENU_ACTION,
+            false,
+            press(cx.listener(|this, _: &ClickEvent, _, cx| this.open_bisect_from_history(cx))),
+        );
+        let panel = self.history_menu_open.then(|| {
+            v_flex()
+                .child(compare_form)
+                .children(browse)
+                .child(purge)
+                .child(bisect)
+                .into_any_element()
+        });
         let menu = dropdown_host(
             HISTORY_ACTIONS_ID,
             icon_button(
@@ -959,6 +970,7 @@ impl RepositoryView {
                     };
                     (sha, draft)
                 }),
+                bisect: self.bisect_marks(),
             },
             &CommitGraphHandlers {
                 on_select: &on_commit,

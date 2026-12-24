@@ -122,7 +122,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.open_probe.mark(REPOSITORY_APPLY_LOAD_EVENT);
-        let toolbar_height = self.first_visible_anchor().map(|_| self.operation_toolbar_height());
+        let toolbar_height = self.first_visible_anchor().map(|_| self.operation_toolbar_height(cx));
         self.data_revision += 1;
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
@@ -206,6 +206,7 @@ impl RepositoryView {
                 if opening {
                     cx.emit(RepositoryEvent::WorkingTreeChanged);
                 }
+                self.sync_bisect(&data, cx);
                 RepositoryState::Ready(data)
             }
             LoadEffect::Unavailable(reason) => {
@@ -247,7 +248,7 @@ impl RepositoryView {
             }
         };
         if let Some(toolbar_height) = toolbar_height {
-            let toolbar_shift = self.operation_toolbar_height() - toolbar_height;
+            let toolbar_shift = self.operation_toolbar_height(cx) - toolbar_height;
             let offset = self.graph_scroll.offset();
             self.graph_scroll.set_offset(gpui::point(offset.x, offset.y - px(toolbar_shift)));
         }

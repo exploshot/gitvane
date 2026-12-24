@@ -705,7 +705,7 @@ pub use worktree_modal::{
     WorktreeCreateDraft, WorktreeEntry, WorktreeGroup, WorktreeListRow, WorktreeModalAction,
     WorktreeModalModel, worktree_entries, worktree_list_rows,
 };
-pub use worktree_overlap::worktree_overlap_hints;
+pub use worktree_overlap::{WorktreeCommittedTouch, worktree_overlap_hints};
 
 fn invalid(reason: &str) -> shared_errors::Error {
     shared_errors::Error::Validation { reason: reason.to_owned() }

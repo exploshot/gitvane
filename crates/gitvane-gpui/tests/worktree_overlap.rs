@@ -1,13 +1,16 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use gitvane_gpui::model::worktree_overlap_hints;
-use shared_types::{OverlapRelation, Worktree, WorktreeOverlap, WorktreeOverlapReport};
+use shared_types::Worktree;
 
 const MAIN: &str = "/work/main";
-const OTHER: &str = "/work/other";
+const FEATURE_A: &str = "/work/fix-login";
+const FEATURE_B: &str = "/work/feature-b";
 
-fn worktree(path: &str) -> Worktree {
+fn worktree(path: &str, branch: &str) -> Worktree {
     Worktree {
         path: path.to_owned(),
-        branch_name: Some("branch".to_owned()),
+        branch_name: Some(branch.to_owned()),
         head_oid: Some("deadbeef".to_owned()),
         locked: false,
         lock_reason: None,
@@ -17,38 +20,76 @@ fn worktree(path: &str) -> Worktree {
     }
 }
 
-fn overlap(path: &str) -> WorktreeOverlap {
-    WorktreeOverlap {
-        left_owner: MAIN.to_owned(),
-        right_owner: OTHER.to_owned(),
-        path: path.to_owned(),
-        left_ranges: Vec::new(),
-        right_ranges: Vec::new(),
-        whole_file: true,
-        relation: OverlapRelation::Unrelated,
-    }
+fn touched(pairs: &[(&str, &[&str])]) -> BTreeMap<String, BTreeSet<String>> {
+    pairs
+        .iter()
+        .map(|(path, files)| {
+            ((*path).to_owned(), files.iter().map(|file| (*file).to_owned()).collect())
+        })
+        .collect()
 }
 
 #[test]
-fn the_hover_text_bounds_shown_files_and_sanitizes_untrusted_names() {
-    let worktrees = [worktree(MAIN), worktree(OTHER)];
-    let mut files: Vec<String> = (0..7).map(|index| format!("b{index}.rs")).collect();
-    files.push("a-weird\u{7}.rs".to_owned());
-    files.extend(["z8.rs".to_owned(), "z9.rs".to_owned()]);
-    let overlaps = files.iter().map(|path| overlap(path)).collect();
-    let report = WorktreeOverlapReport {
-        generation: "g".to_owned(),
-        overlaps,
-        unavailable: Vec::new(),
-        truncated: Vec::new(),
-    };
+fn the_hint_groups_files_by_partner_without_overclaiming() {
+    let worktrees = [
+        worktree(MAIN, "main"),
+        worktree(FEATURE_A, "fix-login"),
+        worktree(FEATURE_B, "feature-b"),
+    ];
+    let touched =
+        touched(&[(MAIN, &["a.rs", "b.rs"]), (FEATURE_A, &["a.rs"]), (FEATURE_B, &["b.rs"])]);
 
-    let hints = worktree_overlap_hints(&report, &worktrees);
-    let hint = hints.get(MAIN).expect("overlap hint for the owner worktree");
+    let hints = worktree_overlap_hints(&touched, &worktrees);
+    let hint = hints.get(MAIN).expect("overlap hint for main");
 
-    let escaped: String = '\u{7}'.escape_unicode().collect();
-    assert!(hint.contains("(+2 more)"), "hint did not bound the overflow: {hint}");
+    assert!(hint.contains("Also changed in fix-login: a.rs"), "missing fix-login line: {hint}");
+    assert!(hint.contains("Also changed in feature-b: b.rs"), "missing feature-b line: {hint}");
+    assert!(!hint.contains("fix-login: a.rs, b.rs"), "fix-login wrongly claimed b.rs too: {hint}");
+    assert!(!hint.contains("feature-b: a.rs, b.rs"), "feature-b wrongly claimed a.rs too: {hint}");
+}
+
+#[test]
+fn the_hint_bounds_partners_and_files() {
+    let shared = "shared.rs".to_owned();
+    let mut worktrees = vec![worktree(MAIN, "main")];
+    let mut by_partner = BTreeMap::new();
+    by_partner.insert(MAIN.to_owned(), BTreeSet::from([shared.clone()]));
+    for index in 0..6 {
+        let path = format!("/work/partner-{index}");
+        worktrees.push(worktree(&path, &format!("partner-{index}")));
+        by_partner.insert(path, BTreeSet::from([shared.clone()]));
+    }
+    let hints = worktree_overlap_hints(&by_partner, &worktrees);
+    let hint = hints.get(MAIN).expect("overlap hint for main");
+    assert!(hint.contains("+2 more"), "6 partners sharing one file should bound to 4: {hint}");
+
+    let many_files: BTreeSet<String> = (0..10).map(|index| format!("f{index}.rs")).collect();
+    let worktrees = [worktree(MAIN, "main"), worktree(FEATURE_A, "fix-login")];
+    let mut by_file = BTreeMap::new();
+    by_file.insert(MAIN.to_owned(), many_files.clone());
+    by_file.insert(FEATURE_A.to_owned(), many_files);
+    let hints = worktree_overlap_hints(&by_file, &worktrees);
+    let hint = hints.get(MAIN).expect("overlap hint for main");
+    assert!(hint.contains("(+2 more)"), "10 shared files should bound to 8: {hint}");
+}
+
+#[test]
+fn the_hint_sanitises_untrusted_names() {
+    let weird_path = "/work/a-weird\u{7}-worktree";
+    let weird_file = "also-weird\u{7}.rs";
+    let worktrees = [worktree(MAIN, "main"), worktree(weird_path, "feature")];
+    let touched = touched(&[(MAIN, &[weird_file]), (weird_path, &[weird_file])]);
+
+    let hints = worktree_overlap_hints(&touched, &worktrees);
+    let hint = hints.get(MAIN).expect("overlap hint for main");
+
     assert!(!hint.contains('\u{7}'), "a raw control character leaked into the hint: {hint}");
-    assert!(hint.contains(&escaped), "the control character was not escaped: {hint}");
-    assert!(hints.contains_key(OTHER), "the other owner in the overlap gets a hint too");
+    assert!(
+        hint.contains("a-weird-worktree"),
+        "the worktree name should survive minus the control character: {hint}"
+    );
+    assert!(
+        hint.contains("also-weird.rs"),
+        "the file name should survive minus the control character: {hint}"
+    );
 }

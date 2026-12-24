@@ -780,6 +780,11 @@ impl RepositoryView {
                 });
             }
             WorkingEffect::Applied => {
+                if target == WorkingTarget::Current {
+                    self.worktree_uncommitted
+                        .insert(path_text.clone(), self.working.touched_paths());
+                    self.refresh_worktree_overlap_hints();
+                }
                 if target == WorkingTarget::Inspected
                     && let Some(counts) = self.inspected_working.change_counts()
                 {

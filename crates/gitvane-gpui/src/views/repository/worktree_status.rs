@@ -87,43 +87,75 @@ impl RepositoryView {
         self.pump_worktree_reads(cx);
     }
 
-    pub(super) fn load_worktree_overlaps(&mut self, cx: &mut Context<Self>) {
+    fn listed_worktrees(&self) -> Option<&Vec<Worktree>> {
         let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        data.worktrees.listed().filter(|worktrees| worktrees.len() > 1)
+    }
+
+    pub(super) fn refresh_worktree_overlap_hints(&mut self) {
+        let Some(worktrees) = self.listed_worktrees() else {
             self.worktree_overlaps.clear();
             return;
         };
-        let Some(worktrees) = data.worktrees.listed().filter(|worktrees| worktrees.len() > 1)
-        else {
+        let mut touched = self.worktree_uncommitted.clone();
+        for (path, touch) in &self.worktree_committed {
+            touched.entry(path.clone()).or_default().extend(touch.files.iter().cloned());
+        }
+        self.worktree_overlaps = worktree_overlap_hints(&touched, worktrees);
+    }
+
+    pub(super) fn load_worktree_overlaps(&mut self, cx: &mut Context<Self>) {
+        let Some(worktrees) = self.listed_worktrees().cloned() else {
             self.worktree_overlaps.clear();
             return;
         };
-        if self.coalesced(LoadKind::WorktreeOverlap) {
+        let current = self.path.display().to_string();
+        let targets = worktree_status_targets(&self.path, &worktrees);
+        self.worktree_uncommitted.retain(|path, _| *path == current || targets.contains(path));
+        self.worktree_committed.retain(|path, _| targets.contains(path));
+        self.refresh_worktree_overlap_hints();
+        if is_remote_path(&self.path) || self.coalesced(LoadKind::WorktreeOverlap) {
             return;
         }
-        let worktrees = worktrees.clone();
-        let loading = self.runtime.worktree_overlaps(self.path.clone(), worktrees.clone());
+        let Some(main_head) =
+            current_worktree(&self.path, &worktrees).and_then(|tree| tree.head_oid.clone())
+        else {
+            return;
+        };
+        let candidates: Vec<(String, String)> = worktrees
+            .iter()
+            .filter_map(|tree| tree.head_oid.clone().map(|head| (tree.path.clone(), head)))
+            .collect();
+        let remembered = self.worktree_committed.clone();
+        let loading = self.runtime.worktree_committed_touches(
+            self.path.clone(),
+            main_head,
+            candidates,
+            remembered,
+        );
         self.spawn_single_flight(
             LoadKind::WorktreeOverlap,
             copy::JOB_CHECKING_WORKTREE_OVERLAPS,
             loading,
             cx,
-            move |view, outcome, cx| view.apply_worktree_overlaps(&worktrees, outcome, cx),
+            |view, outcome, cx| view.apply_worktree_committed(outcome, cx),
         );
     }
 
-    fn apply_worktree_overlaps(
+    fn apply_worktree_committed(
         &mut self,
-        worktrees: &[Worktree],
-        outcome: Result<WorktreeOverlapReport>,
+        outcome: Result<BTreeMap<String, WorktreeCommittedTouch>>,
         cx: &mut Context<Self>,
     ) {
         match outcome {
-            Ok(report) => self.worktree_overlaps = worktree_overlap_hints(&report, worktrees),
-            Err(error) if is_cancelled(&error) => return,
-            Err(error) => {
-                self.worktree_overlaps.clear();
-                tracing::debug!(%error, "worktree overlap check unavailable");
+            Ok(touches) => {
+                self.worktree_committed = touches;
+                self.refresh_worktree_overlap_hints();
             }
+            Err(error) if is_cancelled(&error) => return,
+            Err(error) => tracing::debug!(%error, "worktree committed overlap check unavailable"),
         }
         cx.notify();
     }
@@ -228,12 +260,14 @@ impl RepositoryView {
                 Ok(status) => {
                     let readout = WorktreeReadout::Counts(ChangeCounts::of_status(&status));
                     self.worktree_counts.insert(path.clone(), readout);
+                    self.worktree_uncommitted.insert(path.clone(), touched_paths(&status));
                     self.worktree_health.recovered(&path);
                     self.dismiss_worktree_messages(std::slice::from_ref(&path), cx);
                     continue;
                 }
                 Err(failure) => failure,
             };
+            self.worktree_uncommitted.remove(&path);
             let retryable = failure != WorktreeFailure::EndpointUnsupported;
             let reason = failure.unavailable_reason();
             if let Some(reason) = reason.filter(|_| self.inspects(Path::new(&path))) {
@@ -252,6 +286,7 @@ impl RepositoryView {
                 failed.push(path);
             }
         }
+        self.refresh_worktree_overlap_hints();
         let rows = self.graph_worktrees();
         self.report_unavailable_worktrees(&rows, cx);
         self.sync_graph_worktrees();
@@ -302,4 +337,12 @@ impl RepositoryView {
         }
         self.pump_worktree_reads(cx);
     }
+}
+
+fn touched_paths(status: &RepositoryStatus) -> BTreeSet<String> {
+    status
+        .entries
+        .iter()
+        .flat_map(|entry| std::iter::once(entry.path.clone()).chain(entry.orig_path.clone()))
+        .collect()
 }

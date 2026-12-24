@@ -856,9 +856,6 @@ impl RepositoryView {
                 self.load_listings(cx);
             }
             self.reread_worktrees(impact.checkouts.iter().filter_map(|root| root.to_str()), cx);
-            if !impact.checkouts.is_empty() {
-                self.load_worktree_overlaps(cx);
-            }
         }
         if impact.touches_checkout() {
             cx.emit(RepositoryEvent::WorkingTreeChanged);

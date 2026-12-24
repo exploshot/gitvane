@@ -639,34 +639,46 @@ impl PreviewModel {
     }
 
     pub fn unavailable_message(&self) -> Option<&'static str> {
-        match self.body.as_ref()? {
-            PreviewBody::Unavailable(reason) => Some(unavailable_line(*reason)),
-            PreviewBody::Open(opened) => match &opened.session {
-                PreviewSessionOutcome::Unavailable(reason) => Some(unavailable_line(*reason)),
-                PreviewSessionOutcome::Session(session) => session.failure.map(failure_line),
-                PreviewSessionOutcome::Absent => {
-                    opened.preconditions.first().copied().map(unavailable_line).or(opened
-                        .preflight_error
-                        .is_some()
-                        .then_some(copy::PREVIEW_PREFLIGHT_FAILED))
-                }
-            },
-            PreviewBody::Opening => None,
+        let opened = match self.body.as_ref()? {
+            PreviewBody::Unavailable(reason) => return Some(unavailable_line(*reason)),
+            PreviewBody::Open(opened) => opened,
+            PreviewBody::Opening => return None,
+        };
+        let blocked = || {
+            opened
+                .preconditions
+                .first()
+                .copied()
+                .map(unavailable_line)
+                .or(opened.preflight_error.as_ref().map(|_| copy::PREVIEW_PREFLIGHT_FAILED))
+        };
+        match &opened.session {
+            PreviewSessionOutcome::Unavailable(reason) => Some(unavailable_line(*reason)),
+            PreviewSessionOutcome::Session(session) if session_active(session) => {
+                session.failure.map(failure_line)
+            }
+            PreviewSessionOutcome::Session(session) => {
+                session.failure.map(failure_line).or_else(blocked)
+            }
+            PreviewSessionOutcome::Absent => blocked(),
         }
     }
 
-    pub fn unavailable_detail(&self) -> Option<String> {
-        let PreviewBody::Open(opened) = self.body.as_ref()? else { return None };
-        let PreviewSessionOutcome::Absent = &opened.session else { return None };
-        let lines = opened
+    pub fn unavailable_details(&self) -> Vec<String> {
+        let (Some(PreviewBody::Open(opened)), Some(shown)) =
+            (self.body.as_ref(), self.unavailable_message())
+        else {
+            return Vec::new();
+        };
+        opened
             .preconditions
             .iter()
-            .skip(1)
             .copied()
-            .map(|reason| unavailable_line(reason).to_owned())
+            .map(unavailable_line)
+            .filter(|line| *line != shown)
+            .map(str::to_owned)
             .chain(opened.preflight_error.iter().map(ToString::to_string))
-            .collect::<Vec<_>>();
-        (!lines.is_empty()).then(|| lines.join("\n"))
+            .collect()
     }
 
     pub fn panel(&self, selected: Option<u64>) -> Option<PreviewPanelView> {
@@ -731,7 +743,10 @@ impl PreviewModel {
                 };
             }
         }
-        if !opened.preconditions.is_empty() || opened.preflight_error.is_some() {
+        if view.notice.is_none()
+            && self.unavailable_message().is_some()
+            && (!opened.preconditions.is_empty() || opened.preflight_error.is_some())
+        {
             view.notice = Some(copy::PREVIEW_CANNOT_START_HERE);
         }
         if let Some(session) = session_of(&opened.session) {

@@ -620,9 +620,10 @@ impl SettingsView {
                 self.companion.show(companion::CompanionDialog::Details)
             }
             ManagedCommand::PairCompanion => {
-                self.companion.show(companion::CompanionDialog::Pairing(
-                    companion::PairingView::Scan { code: None, remaining: None },
-                ));
+                self.companion.show(companion::CompanionDialog::Pairing {
+                    view: companion::PairingView::Scan { code: None },
+                    remaining: None,
+                });
                 return self.execute_managed(command, cx);
             }
             ManagedCommand::SettleCompanion { .. } | ManagedCommand::RevokeCompanion(_) => {

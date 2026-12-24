@@ -26,7 +26,7 @@ use crate::molecules::{
     DropdownAlign, action_cells, action_row, dropdown_host, empty_state, field_row, menu_row,
     option_row, panel_frame,
 };
-use crate::organisms::consequence_confirmation;
+use crate::organisms::labelled_confirmation;
 use crate::theme::{self, ThemeStyle};
 
 pub type ManagementHandler = ActionHandler<ManagementAction>;
@@ -333,7 +333,14 @@ pub fn confirmation_card(
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
-    consequence_confirmation(DISCARD_CONFIRMATION, text, consequence, on_confirm, on_cancel)
+    labelled_confirmation(
+        DISCARD_CONFIRMATION,
+        text,
+        consequence,
+        (ButtonKind::Danger, copy::CANCEL),
+        on_confirm,
+        on_cancel,
+    )
 }
 
 fn management_confirmation(

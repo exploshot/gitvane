@@ -11,7 +11,7 @@ use gitvane_core::model_providers::{
     ModelProviderSnapshot,
 };
 use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
-use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
+use shared_errors::{Error, Result};
 use shared_types::account_registry::{
     AccountToolKind, LoginEmail, OPENROUTER_SERVICE_URL, RunSpendingLimit,
 };
@@ -177,17 +177,10 @@ impl ManagedCommand {
             Self::DownloadAntigravity => copy::MODEL_ANTIGRAVITY_DOWNLOAD_FAILED,
             Self::SignOutModel(_) => copy::MODEL_ANTIGRAVITY_SIGN_OUT_FAILED,
             Self::SubmitModelCode { .. } => copy::MODEL_ANTIGRAVITY_CODE_FAILED,
-            Self::PairCompanion
-                if matches!(
-                    error,
-                    Error::CredentialStoreUnavailable {
-                        reason: CredentialStoreUnavailableReason::ServiceMissing
-                    }
-                ) =>
-            {
-                copy::COMPANION_KEYRING_MISSING
-            }
-            Self::PairCompanion => copy::COMPANION_PAIRING_FAILED,
+            Self::PairCompanion => match error {
+                Error::CredentialStoreUnavailable { reason } => copy::credential_note(*reason),
+                _ => copy::COMPANION_PAIRING_FAILED,
+            },
             Self::AllowCompanion { .. } => copy::COMPANION_PERMISSION_FAILED,
             Self::FetchGuestLayer(name) if name == guest_layers::BASE_LAYER_NAME => {
                 copy::GUEST_IMAGE_FETCH_FAILED

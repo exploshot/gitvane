@@ -136,35 +136,28 @@ fn fingerprint_detail_row(fingerprint: &str) -> ManagedRow {
     )
 }
 
-fn relay_detail_row(relays: String) -> ManagedRow {
-    let actions = (relays != copy::COMPANION_NO_RELAY)
-        .then(|| action(copy::COMPANION_COPY, ManagedCommand::CopyText(relays.clone())))
-        .into_iter()
-        .collect();
+fn relay_detail_row(relays: &[(String, bool)]) -> ManagedRow {
+    let id = format!("{ENDPOINT_ROW_ID}-{}", copy::COMPANION_RELAY);
+    if relays.is_empty() {
+        return row(id, copy::COMPANION_RELAY, copy::COMPANION_NO_RELAY, Vec::new());
+    }
+    let shown = relays.iter().map(|(url, connected)| copy::companion_relay(url, *connected));
+    let raw = relays.iter().map(|(url, _)| url.as_str()).collect::<Vec<_>>();
+    let copied = ManagedCommand::CopyText(raw.join(copy::COMPANION_LIST_SEPARATOR));
     row(
-        format!("{ENDPOINT_ROW_ID}-{}", copy::COMPANION_RELAY),
+        id,
         copy::COMPANION_RELAY,
-        relays,
-        actions,
+        shown.collect::<Vec<_>>().join(copy::COMPANION_LIST_SEPARATOR),
+        vec![action(copy::COMPANION_COPY, copied)],
     )
 }
 
 fn endpoint_details(endpoint: &EndpointStatus) -> Vec<ManagedRow> {
     let addresses = endpoint.addresses.iter().map(ToString::to_string).collect::<Vec<_>>();
-    let relays = endpoint
-        .relays
-        .iter()
-        .map(|(url, connected)| copy::companion_relay(url, *connected))
-        .collect::<Vec<_>>();
-    let relays = if relays.is_empty() {
-        copy::COMPANION_NO_RELAY.to_owned()
-    } else {
-        relays.join(copy::COMPANION_LIST_SEPARATOR)
-    };
     vec![
         fingerprint_detail_row(&endpoint.fingerprint),
         detail_row(copy::COMPANION_ADDRESSES, addresses.join(copy::COMPANION_LIST_SEPARATOR)),
-        relay_detail_row(relays),
+        relay_detail_row(&endpoint.relays),
     ]
 }
 

@@ -6,7 +6,6 @@ pub const COMPANION_UNAVAILABLE: &str = "The phone companion is unavailable";
 pub const COMPANION_PAIR_TITLE: &str = "Pair a phone";
 pub const COMPANION_PAIR_LEAD: &str = "Shows a code for the GitVane phone app.";
 pub const COMPANION_PAIR: &str = "Show pairing code";
-pub const COMPANION_SCAN_TITLE: &str = "Scan this code with the phone";
 pub const COMPANION_SCAN_HINT: &str = "Scan it with the GitVane phone app. It works once.";
 pub const COMPANION_CONFIRM_TITLE: &str = "Confirm the new phone";
 pub const COMPANION_CONFIRM_HINT: &str =
@@ -63,8 +62,6 @@ pub const COMPANION_NEW_CODE: &str = "Show a new code";
 pub const COMPANION_PERMISSION_FAILED: &str = "The permission could not be changed";
 pub const COMPANION_PAIRING_FAILED: &str = "The pairing code could not be created";
 pub const COMPANION_RESUME_FAILED: &str = "Paired phones cannot connect";
-pub const COMPANION_KEYRING_MISSING: &str = "GitVane needs a keyring service to store the pairing key. Start GNOME Keyring, \
-    KWallet, or another Secret Service provider, then try again.";
 pub const JOB_PAIRING_COMPANION: &str = "Creating pairing code";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionGroup {
@@ -182,7 +179,6 @@ pub fn companion_subject(name: &str, fingerprint: &str) -> String {
 
 pub fn companion_fingerprint_label(fingerprint: &str) -> String {
     fingerprint
-        .to_uppercase()
         .chars()
         .collect::<Vec<_>>()
         .chunks(4)
@@ -195,14 +191,9 @@ pub fn companion_pair_hint(reach: &str) -> String {
     format!("{COMPANION_PAIR_LEAD} {reach}")
 }
 
-pub fn companion_pairing_remaining(remaining: Option<Duration>) -> String {
-    match remaining {
-        Some(remaining) => {
-            let total = remaining.as_secs();
-            format!("{COMPANION_SCAN_HINT} Expires in {}:{:02}.", total / 60, total % 60)
-        }
-        None => COMPANION_SCAN_HINT.to_owned(),
-    }
+pub fn companion_expires_in(remaining: Duration) -> String {
+    let total = remaining.as_secs();
+    format!("Expires in {}:{:02}", total / 60, total % 60)
 }
 
 pub fn companion_relay(url: &str, connected: bool) -> String {

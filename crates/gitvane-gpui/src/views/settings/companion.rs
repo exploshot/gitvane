@@ -4,7 +4,8 @@ use std::time::Duration;
 use gitvane_core::companion::{PairingStage, pairing_code};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AsyncApp, ClickEvent, Context, SharedString, Task, WeakEntity, Window, div, px,
+    AnyElement, AsyncApp, ClickEvent, Context, ScrollHandle, SharedString, Task, WeakEntity,
+    Window, div, px,
 };
 use shared_types::companion::{CompanionCapability, CompanionDevice};
 
@@ -32,14 +33,14 @@ use crate::organisms::{CompanionModalContent, companion_modal};
 use crate::theme;
 
 pub(super) enum PairingView {
-    Scan { code: Option<Arc<Vec<Vec<bool>>>>, remaining: Option<Duration> },
+    Scan { code: Option<Arc<Vec<Vec<bool>>>> },
     Confirm { phone: CompanionDevice },
     Expired,
 }
 
 pub(super) enum CompanionDialog {
     Phone { device: String, subject: String },
-    Pairing(PairingView),
+    Pairing { view: PairingView, remaining: Option<Duration> },
     Details,
 }
 
@@ -47,11 +48,12 @@ pub(super) enum CompanionDialog {
 pub(super) struct CompanionState {
     dialog: Option<CompanionDialog>,
     refresh: Option<Task<()>>,
+    scroll: ScrollHandle,
 }
 
 impl CompanionState {
     pub(super) fn show(&mut self, dialog: CompanionDialog) {
-        *self = Self { dialog: Some(dialog), refresh: None };
+        *self = Self { dialog: Some(dialog), ..Self::default() };
     }
 
     pub(super) fn close(&mut self) {
@@ -94,10 +96,7 @@ impl SettingsView {
             None => PairingView::Expired,
             Some(PairingStage::Confirm(phone)) => PairingView::Confirm { phone: phone.clone() },
             Some(PairingStage::Scan(link)) => match pairing_code(link) {
-                Ok(code) => PairingView::Scan {
-                    code: Some(Arc::new(code)),
-                    remaining: self.pairing_remaining(),
-                },
+                Ok(code) => PairingView::Scan { code: Some(Arc::new(code)) },
                 Err(error) => {
                     report_to(
                         &self.messages,
@@ -114,9 +113,9 @@ impl SettingsView {
                 }
             },
         };
-        let ticking = matches!(view, PairingView::Scan { .. });
-        self.companion.show(CompanionDialog::Pairing(view));
-        if ticking {
+        let remaining = self.pairing_remaining();
+        self.companion.show(CompanionDialog::Pairing { view, remaining });
+        if stage.is_some() {
             self.companion.refresh = Some(self.start_pairing_countdown(cx));
         }
         cx.notify();
@@ -125,7 +124,7 @@ impl SettingsView {
     pub(super) fn close_unopened_pairing(&mut self) {
         if matches!(
             self.companion.dialog,
-            Some(CompanionDialog::Pairing(PairingView::Scan { code: None, .. }))
+            Some(CompanionDialog::Pairing { view: PairingView::Scan { code: None }, .. })
         ) {
             self.companion.close();
         }
@@ -136,7 +135,7 @@ impl SettingsView {
         stage: Option<&PairingStage>,
         cx: &mut Context<Self>,
     ) {
-        if matches!(self.companion.dialog, Some(CompanionDialog::Pairing(_))) {
+        if matches!(self.companion.dialog, Some(CompanionDialog::Pairing { .. })) {
             self.open_pairing_dialog(stage, cx);
         }
     }
@@ -146,7 +145,7 @@ impl SettingsView {
         phone: &CompanionDevice,
         cx: &mut Context<Self>,
     ) -> bool {
-        let free = matches!(self.companion.dialog, None | Some(CompanionDialog::Pairing(_)))
+        let free = matches!(self.companion.dialog, None | Some(CompanionDialog::Pairing { .. }))
             && !self.engine.is_asking();
         if free {
             self.open_pairing_dialog(Some(&PairingStage::Confirm(phone.clone())), cx);
@@ -172,29 +171,17 @@ impl SettingsView {
     }
 
     fn tick_pairing_countdown(&mut self, cx: &mut Context<Self>) -> bool {
-        if !matches!(
-            self.companion.dialog,
-            Some(CompanionDialog::Pairing(PairingView::Scan { .. }))
-        ) {
+        let left = self.pairing_remaining();
+        let Some(CompanionDialog::Pairing { view, remaining }) = self.companion.dialog.as_mut()
+        else {
             return false;
+        };
+        if left.is_none() {
+            *view = PairingView::Expired;
         }
-        match self.pairing_remaining() {
-            Some(remaining) => {
-                if let Some(CompanionDialog::Pairing(PairingView::Scan {
-                    remaining: slot, ..
-                })) = self.companion.dialog.as_mut()
-                {
-                    *slot = Some(remaining);
-                }
-                cx.notify();
-                true
-            }
-            None => {
-                self.companion.show(CompanionDialog::Pairing(PairingView::Expired));
-                cx.notify();
-                false
-            }
-        }
+        *remaining = left;
+        cx.notify();
+        left.is_some()
     }
 
     fn refresh_managed_phone(&self, cx: &mut Context<Self>) -> Task<()> {
@@ -363,12 +350,14 @@ impl SettingsView {
         ]
     }
 
-    fn pairing_content(view: &PairingView, cx: &mut Context<Self>) -> CompanionModalContent {
+    fn pairing_content(
+        view: &PairingView,
+        remaining: Option<Duration>,
+        cx: &mut Context<Self>,
+    ) -> CompanionModalContent {
         let slot = match view {
-            PairingView::Scan { code: Some(code), .. } => {
-                qr_code(Arc::clone(code)).into_any_element()
-            }
-            PairingView::Scan { code: None, .. } => div().into_any_element(),
+            PairingView::Scan { code: Some(code) } => qr_code(Arc::clone(code)).into_any_element(),
+            PairingView::Scan { code: None } => div().into_any_element(),
             PairingView::Confirm { phone } => layout::column(layout::NORMAL)
                 .items_center()
                 .child(muted_text(copy::labelled(
@@ -379,13 +368,18 @@ impl SettingsView {
                 .into_any_element(),
             PairingView::Expired => section_title(copy::COMPANION_EXPIRED).into_any_element(),
         };
-        let status: SharedString = match view {
-            PairingView::Scan { remaining, .. } => {
-                copy::companion_pairing_remaining(*remaining).into()
-            }
-            PairingView::Confirm { .. } => copy::COMPANION_CONFIRM_HINT.into(),
-            PairingView::Expired => SharedString::default(),
+        let hint = match view {
+            PairingView::Scan { .. } => Some(copy::COMPANION_SCAN_HINT),
+            PairingView::Confirm { .. } => Some(copy::COMPANION_CONFIRM_HINT),
+            PairingView::Expired => None,
         };
+        let status = layout::column(layout::COMPACT)
+            .h(px(theme::COMPANION_STATUS_SLOT_PX))
+            .flex_none()
+            .items_center()
+            .text_center()
+            .children(hint.map(muted_text))
+            .children(remaining.map(|left| muted_text(copy::companion_expires_in(left))));
         let buttons = match view {
             PairingView::Confirm { phone } => Self::confirm_buttons(phone, cx),
             PairingView::Scan { .. } | PairingView::Expired => vec![Self::new_code_button(cx)],
@@ -395,14 +389,15 @@ impl SettingsView {
             .pt_3()
             .child(
                 div()
-                    .min_h(px(theme::COMPANION_CODE_SLOT_PX))
+                    .h(px(theme::QR_SIDE_PX))
+                    .flex_none()
                     .w_full()
                     .flex()
                     .items_center()
                     .justify_center()
                     .child(slot),
             )
-            .child(muted_text(status))
+            .child(status)
             .child(layout::inline(layout::NORMAL).children(buttons));
         CompanionModalContent {
             title: copy::COMPANION_PAIR_TITLE.into(),
@@ -434,7 +429,9 @@ impl SettingsView {
             groups.push(
                 layout::column(layout::NORMAL)
                     .child(muted_text(copy::COMPANION_NONE_SENTENCE))
-                    .children(pair.map(|row| Self::companion_pair_button(row, &on_command, busy)))
+                    .children(
+                        pair.and_then(|row| Self::companion_pair_button(row, &on_command, busy)),
+                    )
                     .into_any_element(),
             );
         } else {
@@ -482,21 +479,18 @@ impl SettingsView {
         row: &ManagedRow,
         on_command: &ActionHandler<ManagedCommand>,
         busy: &ModelBusy,
-    ) -> AnyElement {
-        match row.actions.first() {
-            Some(primary) => {
-                let enabled = primary.unavailable.is_none() && !busy.blocks(&primary.command);
-                let id = format!("{}-primary", managed_row_selector(&row.id));
-                button(
-                    ButtonKind::Primary,
-                    SharedString::from(id),
-                    primary.label.clone(),
-                    action_press_if(enabled, on_command, primary.command.clone()),
-                )
-                .into_any_element()
-            }
-            None => div().into_any_element(),
-        }
+    ) -> Option<AnyElement> {
+        row.actions.first().map(|primary| {
+            let enabled = primary.unavailable.is_none() && !busy.blocks(&primary.command);
+            let id = format!("{}-primary", managed_row_selector(&row.id));
+            button(
+                ButtonKind::Primary,
+                SharedString::from(id),
+                primary.label.clone(),
+                action_press_if(enabled, on_command, primary.command.clone()),
+            )
+            .into_any_element()
+        })
     }
 
     fn companion_pair_row(
@@ -510,7 +504,7 @@ impl SettingsView {
             muted_text(detail_text(row)).into_any_element(),
         ];
         let control = Self::companion_pair_button(row, on_command, busy);
-        settings_row_frame(selector, details, [control]).into_any_element()
+        settings_row_frame(selector, details, control).into_any_element()
     }
 
     fn companion_content(&self, cx: &mut Context<Self>) -> Option<CompanionModalContent> {
@@ -518,7 +512,9 @@ impl SettingsView {
             CompanionDialog::Phone { device, .. } => {
                 self.paired_phone(device).map(|device| Self::phone_content(device, cx))
             }
-            CompanionDialog::Pairing(view) => Some(Self::pairing_content(view, cx)),
+            CompanionDialog::Pairing { view, remaining } => {
+                Some(Self::pairing_content(view, *remaining, cx))
+            }
             CompanionDialog::Details => {
                 let on_command = Self::command_handler(cx);
                 let busy = ModelBusy::default();
@@ -557,6 +553,7 @@ impl SettingsView {
                     cx.listener(|view, _: &ClickEvent, _, cx| view.close_companion_dialog(cx)),
                 ),
                 &self.companion_focus.trap,
+                &self.companion.scroll,
                 move |_, _, cx| entity.update(cx, |view, cx| view.close_companion_dialog(cx)),
             )
         })

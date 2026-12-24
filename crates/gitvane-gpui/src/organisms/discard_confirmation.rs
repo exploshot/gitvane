@@ -79,14 +79,21 @@ pub fn consequence_confirmation(
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
-    labelled_confirmation(ids, text, consequence, copy::CANCEL, on_confirm, on_cancel)
+    labelled_confirmation(
+        ids,
+        text,
+        consequence,
+        (ButtonKind::Secondary, copy::CANCEL),
+        on_confirm,
+        on_cancel,
+    )
 }
 
 pub fn labelled_confirmation(
     ids: ConfirmationIds,
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
-    cancel_label: &'static str,
+    (confirm_kind, cancel_label): (ButtonKind, &'static str),
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
@@ -124,7 +131,7 @@ pub fn labelled_confirmation(
                 layout::row(layout::NORMAL)
                     .child(
                         button(
-                            ButtonKind::Secondary,
+                            confirm_kind,
                             ids.confirm_id,
                             confirm_label,
                             press_if(confirmable, move |event, window, cx| {

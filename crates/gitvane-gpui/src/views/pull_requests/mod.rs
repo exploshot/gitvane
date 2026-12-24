@@ -414,8 +414,11 @@ impl PullRequestPanel {
     }
 
     fn report_error(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
-        self.messages
-            .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
+        let detail = match crate::model::sync_failure_reason(error.code()) {
+            Some(reason) => reason.to_owned(),
+            None => failure_detail(error),
+        };
+        self.messages.update(cx, |messages, cx| messages.push(summary, Some(detail), cx));
     }
 
     fn on_fact_refresh(&mut self, event: PrFactRefreshEvent, cx: &mut Context<Self>) {

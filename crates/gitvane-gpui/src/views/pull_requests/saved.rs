@@ -8,7 +8,6 @@ use super::{PullRequestPanel, forward};
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
 use crate::jobs::BackgroundJobs;
-use crate::messages::MessageSeverity;
 use crate::model::{
     ContextAction, ContextTarget, SavedAction, SavedField, SavedKind, SavedRow, ViewEditor,
     ViewMove, items as context_items, without_chip,
@@ -75,17 +74,10 @@ impl PullRequestPanel {
             copy::SAVED_LOAD_FAILED,
             loading,
             |panel, snapshot, cx| {
-                for (summary, detail) in panel.saved.apply_snapshot(snapshot) {
-                    panel.messages.update(cx, |messages, cx| {
-                        messages.push_severity(
-                            MessageSeverity::Warning,
-                            summary,
-                            Some(detail),
-                            None,
-                            cx,
-                        );
-                    });
-                }
+                let notices = panel.saved.apply_snapshot(snapshot);
+                panel.messages.update(cx, |messages, cx| {
+                    messages.report_saved_rejections(&notices, cx);
+                });
                 if panel.saved.drop_stale_confirmation() {
                     let missing = Error::Validation { reason: copy::SAVED_VIEW_MISSING.to_owned() };
                     panel.report_error(copy::SAVED_INVALID, &missing, cx);

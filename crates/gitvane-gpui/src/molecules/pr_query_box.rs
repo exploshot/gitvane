@@ -105,8 +105,11 @@ pub fn pr_query_box<A: Clone + 'static>(
         DropdownAlign::Start,
         move |_, _, cx| handler(dismiss.clone(), cx),
     );
-    v_flex()
-        .gap(px(theme::SPACE_6_PX))
-        .child(host)
-        .children(hint.map(|hint| query_hint(&hint, replace, on_action)))
+    v_flex().gap(px(theme::SPACE_6_PX)).child(host).child(
+        v_flex()
+            .h(px(theme::PR_QUERY_HINT_HEIGHT_PX))
+            .flex_none()
+            .overflow_hidden()
+            .children(hint.map(|hint| query_hint(&hint, replace, on_action))),
+    )
 }

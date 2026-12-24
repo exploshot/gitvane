@@ -521,9 +521,9 @@ pub use ownership_gaps::{
     ownership_window_start,
 };
 pub use pr_list_query::{
-    Adornment, CiBucket, FacetKey, FacetOption, FacetRefusal, HintProblem, PrFacet, PrListQuery,
-    PrListSort, QueryHint, QueryTerm, ReviewBucket, RowFacts, Suggestion, TermKey, TokenFix,
-    Validity, open_only_query, suggestions,
+    Adornment, CiBucket, FacetKey, FacetOption, FacetRefusal, HintProblem, MAX_QUERY_TERMS,
+    PrFacet, PrListQuery, PrListSort, QueryHint, QueryTerm, ReviewBucket, RowFacts, Suggestion,
+    TermKey, TokenFix, Validity, open_only_query, suggestions,
 };
 pub use pr_qualifiers::qualifier_names;
 pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
@@ -564,7 +564,8 @@ pub use pull_requests::{
     RepositoryOfflineMarks, ReviewSummary, ReviewerView, RowChange, RowCi, StackKey, StackLeads,
     ViewerSignals, ci_status_kind, collapse_stacks, filter_label, is_browsable, notice_text,
     open_offline_synced_at, pull_request_notices, row_has_conflicts, row_offline_texts,
-    row_review_pending, stack_lead_of, state_pill, sync_failure_detail, updated_ago,
+    row_review_pending, stack_lead_of, state_pill, sync_failure_detail, sync_failure_reason,
+    updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,

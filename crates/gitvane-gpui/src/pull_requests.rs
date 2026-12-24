@@ -1071,7 +1071,7 @@ async fn load_saved(store: &store::SqlStore) -> Result<SavedSnapshot> {
         for view in page.views.into_iter().filter(|view| kept(view.origin)) {
             let matches =
                 preview_saved_pr_view_matches_impl(store, account_id.clone(), view.filter.clone())
-                    .await?;
+                    .await;
             snapshot.owners.insert(view.id.clone(), account_id.clone());
             snapshot.views.push(SavedViewEntry { view, matches });
         }

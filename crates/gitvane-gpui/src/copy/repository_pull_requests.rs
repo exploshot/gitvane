@@ -107,6 +107,10 @@ pub const PR_QUERY_HINT_INVALID: &str = "is not a valid value";
 pub const PR_QUERY_HINT_DID_YOU_MEAN: &str = "— did you mean";
 pub const PR_QUERY_HINT_QUESTION: &str = "?";
 pub const PR_QUERY_HINT_IGNORED: &str = "Ignored for now; results are not blocked.";
+
+pub fn pr_query_term_limit(limit: usize) -> String {
+    format!("Only the first {limit} terms are used; extra terms are ignored.")
+}
 pub const PR_QUERY_DESC_IS: &str = "State or flag";
 pub const PR_QUERY_DESC_AUTHOR: &str = "Pull requests opened by a user";
 pub const PR_QUERY_DESC_ASSIGNEE: &str = "Assigned to a user";

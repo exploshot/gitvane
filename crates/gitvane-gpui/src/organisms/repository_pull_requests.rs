@@ -310,8 +310,18 @@ fn linked(
         local_list(local, panel.local_form, &panel.branches, on_action)
             .max_h(gpui::relative(theme::REPO_PR_LOCAL_MAX_HEIGHT_FRACTION))
     });
-    v_flex().flex_1().min_h_0().gap_1().children(local).child(
-        if (view.loading || view.paging) && visible.is_empty() {
+    let handler = Rc::clone(on_action);
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .gap_1()
+        .on_scroll(move |event, window, cx| {
+            if event.delta.pixel_delta(window.line_height()).y < gpui::px(0.0) {
+                handler(RepositoryPullRequestsAction::ContinueSearch, cx);
+            }
+        })
+        .children(local)
+        .child(if (view.loading || view.paging) && visible.is_empty() {
             skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()
         } else if view.rows.is_empty() {
             empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
@@ -321,8 +331,7 @@ fn linked(
             filtered_out(filter, on_action).into_any_element()
         } else {
             repository_list(visible, panel, on_action).into_any_element()
-        },
-    )
+        })
 }
 
 fn unloaded() -> Div {

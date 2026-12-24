@@ -423,6 +423,7 @@ pub enum RepositoryPullRequestsBody {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositoryPullRequestsAction {
     Sync,
+    ContinueSearch,
     Select(u64),
     PlanStack,
     ToggleMark(u64),
@@ -529,7 +530,6 @@ pub struct RepositoryPullRequestsModel {
     sync_wanted: bool,
     sync_backoff: bool,
     search_pages_left: u32,
-    scroll_offset: f32,
     page_failed: bool,
     resync: bool,
     selected: Option<u64>,
@@ -1518,9 +1518,12 @@ impl RepositoryPullRequestsModel {
         Some(next)
     }
 
-    pub fn rearm_search_on_scroll(&mut self, offset: f32) {
-        if offset != self.scroll_offset {
-            self.scroll_offset = offset;
+    pub fn rearm_search_on_scroll(&mut self) {
+        if self.search_pages_left == 0
+            && matches!(&self.body, Some(RepositoryPullRequestsBody::Linked(view))
+                if !view.loading && !view.paging && view.has_more)
+            && !self.page_failed
+        {
             self.search_pages_left = search_budget(&self.filter.parsed);
         }
     }

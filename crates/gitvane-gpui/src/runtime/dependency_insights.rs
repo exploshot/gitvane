@@ -1,5 +1,7 @@
 use super::*;
 
+const DEPENDENCY_PROJECTION_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
+
 impl RepositoryRuntime {
     pub fn dependency_summary(
         &self,
@@ -191,6 +193,36 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn dependency_tree_projection<T: Send + 'static>(
+        &self,
+        typing: bool,
+        project: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
+    ) -> RuntimeFuture<T> {
+        run_on(&self.handle, async move {
+            if typing {
+                tokio::time::sleep(DEPENDENCY_PROJECTION_DEBOUNCE).await;
+            }
+            run_blocking(DEPENDENCY_OPERATION, project).await
+        })
+    }
+
+    pub fn dependency_tree<T: Send + 'static>(
+        &self,
+        path: PathBuf,
+        head: String,
+        manifest: String,
+        prepare: impl FnOnce(shared_types::DependencyTreeView) -> shared_errors::Result<T>
+        + Send
+        + 'static,
+    ) -> RuntimeFuture<T> {
+        self.on_session_read(move |session| async move {
+            let read = |operation| session.load(path.clone(), operation);
+            let tree =
+                fetch_dependency_tree(&read, DependencyRevision::try_new(head)?, manifest).await?;
+            run_blocking(DEPENDENCY_OPERATION, move || prepare(tree)).await
+        })
+    }
+
     pub fn dependency_explore(
         &self,
         path: PathBuf,
@@ -202,9 +234,9 @@ impl RepositoryRuntime {
             let read = |operation| session.load(path.clone(), operation);
             let revision = DependencyRevision::try_new(head)?;
             Ok(match kind {
-                ExploreKind::Tree => ExploreData::Tree(
+                ExploreKind::Tree => ExploreData::Tree(Arc::new(
                     fetch_dependency_tree(&read, revision, identity.manifest_path).await?,
-                ),
+                )),
                 ExploreKind::Paths => {
                     ExploreData::Paths(fetch_dependency_paths(&read, revision, identity).await?)
                 }

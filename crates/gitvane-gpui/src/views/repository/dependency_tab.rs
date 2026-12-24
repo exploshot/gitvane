@@ -17,7 +17,7 @@ use crate::atoms::{scrolled_rows, scrolled_top, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_REF_FILTER_ID, DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID,
-    DEPENDENCY_POLICY_FORM_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP,
+    DEPENDENCY_POLICY_FORM_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_LEFT, KEY_RIGHT, KEY_UP,
 };
 use crate::messages::MessageKind;
 use crate::model::{
@@ -80,6 +80,41 @@ impl RepositoryView {
         );
         self.load_dependency_compare(cx);
         self.load_dependency_policies(cx);
+    }
+
+    fn load_dependency_forest(&mut self, cx: &mut Context<Self>) {
+        for (generation, head, manifest, prepare) in self.history_deps_mut().begin_forest() {
+            let reading =
+                self.runtime.dependency_tree(self.path.clone(), head, manifest.clone(), prepare);
+            self.spawn_tracked(
+                copy::JOB_READING_DEPENDENCY_TREE,
+                reading,
+                cx,
+                move |view, outcome, cx| {
+                    view.history_deps_mut().apply_forest(generation, manifest, outcome);
+                    view.load_dependency_forest(cx);
+                    cx.notify();
+                },
+            );
+        }
+        for (manifest, generation, typing, project) in
+            self.history_deps_mut().begin_forest_projection()
+        {
+            let projecting = self.runtime.dependency_tree_projection(typing, project);
+            self.spawn_tracked(
+                copy::JOB_READING_DEPENDENCY_TREE,
+                projecting,
+                cx,
+                move |view, outcome, cx| {
+                    view.history_deps_mut().apply_forest_projection(manifest, generation, outcome);
+                    view.load_dependency_forest(cx);
+                    if let Some(position) = view.history_deps_mut().take_forest_reveal() {
+                        view.scroll_dependency_line_into_view(position);
+                    }
+                    cx.notify();
+                },
+            );
+        }
     }
 
     fn match_dependency_inventory(
@@ -159,6 +194,7 @@ impl RepositoryView {
         let reasons = self.history_deps_mut().apply_releases(generation, fetch);
         self.report_dependency_failure(reasons, cx);
         self.settle_dependency_selection(cx);
+        self.load_dependency_forest(cx);
         cx.notify();
     }
 
@@ -375,6 +411,15 @@ impl RepositoryView {
                 copy::DEPENDENCY_USAGES_FAILED,
             ),
         ] {
+            if kind == ExploreKind::Tree
+                && let Some(tree) = self.history_deps().shared_forest_tree(&selection.manifest)
+            {
+                let failures = self
+                    .history_deps_mut()
+                    .apply_explore(generation, crate::model::ExploreData::Tree(tree));
+                self.report_dependency_failure(failures, cx);
+                continue;
+            }
             let reading = self.runtime.dependency_explore(
                 self.path.clone(),
                 selection.head.clone(),
@@ -487,6 +532,7 @@ impl RepositoryView {
                 }
             }
         }
+        self.load_dependency_forest(cx);
         cx.notify();
     }
 
@@ -522,8 +568,10 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            DependencyAction::ToggleFacet(value) => self.edit_filters(|m| m.toggle_facet(value)),
-            DependencyAction::ClearFilters => self.edit_filters(|m| m.clear_filters()),
+            DependencyAction::ToggleFacet(value) => {
+                self.edit_filters(|m| m.toggle_facet(value), cx)
+            }
+            DependencyAction::ClearFilters => self.edit_filters(|m| m.clear_filters(), cx),
             DependencyAction::RevealRow(key) => {
                 if let Some(selection) = self.history_deps_mut().reveal_row(key) {
                     self.load_dependency_selection(selection, false, cx);
@@ -554,11 +602,30 @@ impl RepositoryView {
                     self.load_dependency_inventory(cx);
                 }
             }
+            DependencyAction::SetTreeMode(enabled) => {
+                self.edit_filters(|model| model.set_tree_mode(enabled), cx);
+            }
+            DependencyAction::ToggleInventoryTree(position) => {
+                self.history_deps_mut().toggle_inventory_tree(position)
+            }
+            DependencyAction::SelectInventoryTree(position) => {
+                if let Some(selection) = self.history_deps_mut().select_inventory_tree(position) {
+                    self.load_dependency_selection(selection, false, cx);
+                }
+            }
+            DependencyAction::TreeHorizontal(expand) => {
+                if let Some((line, selection)) = self.history_deps_mut().tree_horizontal(expand) {
+                    self.scroll_dependency_line_into_view(line);
+                    self.load_dependency_selection(selection, false, cx);
+                }
+            }
             DependencyAction::ToggleSidebar => self.history_deps_mut().toggle_sidebar(),
             DependencyAction::ToggleGroupByRisk => self.history_deps_mut().toggle_group_by_risk(),
             DependencyAction::ScanManifests => self.load_dependency_inventory(cx),
-            DependencyAction::SortBy(column) => self.edit_filters(|m| m.sort_by(column)),
-            DependencyAction::ToggleGroup(group) => self.edit_filters(|m| m.toggle_group(group)),
+            DependencyAction::SortBy(column) => self.edit_filters(|m| m.sort_by(column), cx),
+            DependencyAction::ToggleGroup(group) => {
+                self.edit_filters(|m| m.toggle_group(group), cx)
+            }
             DependencyAction::MoveSelection(step) => {
                 let model = self.history_deps_mut();
                 if model.comparing_deltas() {
@@ -569,6 +636,9 @@ impl RepositoryView {
                     self.scroll_dependency_line_into_view(line);
                     self.load_dependency_selection(selection, false, cx);
                 }
+            }
+            DependencyAction::OpenInventoryTreeMenu(position) => {
+                self.history_deps_mut().open_inventory_tree_menu(position)
             }
             DependencyAction::OpenRowMenu(key) => self.history_deps_mut().open_menu(key),
             DependencyAction::CloseRowMenu => self.history_deps_mut().close_menu(),
@@ -703,6 +773,7 @@ impl RepositoryView {
             | DependencyAction::PickConfigTab(_)
             | DependencyAction::WriteConfig => {}
         }
+        self.load_dependency_forest(cx);
     }
 
     fn save_dependency_policy(&mut self, cx: &mut Context<Self>) {
@@ -804,8 +875,13 @@ impl RepositoryView {
         PolicyHost { element, focus: (&self.dependency_policy_focus, app), typed }
     }
 
-    pub(super) fn edit_filters(&mut self, edit: impl FnOnce(&mut DependencyInsightsModel)) {
+    pub(super) fn edit_filters(
+        &mut self,
+        edit: impl FnOnce(&mut DependencyInsightsModel),
+        cx: &mut Context<Self>,
+    ) {
         edit(self.history_deps_mut());
+        self.load_dependency_forest(cx);
         self.dependency_scroll.set_offset(point(px(0.0), px(0.0)));
     }
 
@@ -838,6 +914,12 @@ impl RepositoryView {
             .on_mouse_down(MouseButton::Right, focus_on_press())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let action = match event.keystroke.key.as_str() {
+                    KEY_LEFT if this.history_deps().tree_mode() => {
+                        DependencyAction::TreeHorizontal(false)
+                    }
+                    KEY_RIGHT if this.history_deps().tree_mode() => {
+                        DependencyAction::TreeHorizontal(true)
+                    }
                     KEY_UP => DependencyAction::MoveSelection(DependencyStep::Previous),
                     KEY_DOWN => DependencyAction::MoveSelection(DependencyStep::Next),
                     KEY_ENTER => DependencyAction::MoveSelection(DependencyStep::Open),

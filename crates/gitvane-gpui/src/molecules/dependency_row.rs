@@ -19,7 +19,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
-    DependencyInventoryRowView, DependencySort, POLICY_KINDS, StatusNote,
+    DependencyInventoryRowView, DependencySort, POLICY_KINDS, StatusNote, TreeRowView,
 };
 use crate::molecules::{
     DropdownAlign, dependency_status_pills, dropdown_host, fixed_column, graph_row_states,
@@ -28,6 +28,9 @@ use crate::molecules::{
 use crate::theme;
 use gpui_base::v_flex;
 
+const INVENTORY_FOLD: &str = "inventory-fold";
+const INVENTORY_ROW: &str = "inventory-row";
+const INVENTORY_MENU: &str = "inventory-menu";
 const ROW_GROUP: &str = "dependency-row";
 
 struct ColumnSpec {
@@ -235,6 +238,7 @@ fn row_menu(
 
 fn menu_trigger(
     row: &DependencyInventoryRowView,
+    menu_action: DependencyAction,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let key = row.key;
@@ -248,38 +252,83 @@ fn menu_trigger(
         IconButtonKind::Compact,
         press(move |_, _, cx| {
             cx.stop_propagation();
-            let action = if open {
-                DependencyAction::CloseRowMenu
-            } else {
-                DependencyAction::OpenRowMenu(key)
-            };
+            let action = if open { DependencyAction::CloseRowMenu } else { menu_action };
             toggle(action, cx)
         }),
     ))
 }
 
-pub fn dependency_inventory_row(
+pub fn dependency_tree_fold(row: &TreeRowView) -> Div {
+    let palette = theme::palette();
+    let glyph = if row.expanded { IconName::ChevronDown } else { IconName::ChevronRight };
+    div()
+        .flex_none()
+        .w(px(IconSize::Chip.px()))
+        .children(row.expandable.then(|| icon_sized(glyph, IconSize::Chip, palette.text_muted)))
+        .children(row.reference.then(|| meta_text(copy::DEPENDENCY_TREE_REFERENCE)))
+}
+
+pub fn inventory_row(
     row: &DependencyInventoryRowView,
+    tree: Option<(usize, &TreeRowView)>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let key = row.key;
     let context = Rc::clone(on_action);
+    let menu_action = tree.map_or(DependencyAction::OpenRowMenu(key), |(position, _)| {
+        DependencyAction::OpenInventoryTreeMenu(position)
+    });
     let body = row_frame()
         .relative()
         .group(ROW_GROUP)
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-            context(DependencyAction::OpenRowMenu(key), cx)
-        })
-        .children(INVENTORY_COLUMNS.map(|column| cell(&inventory_spec(column), row)))
-        .child(menu_trigger(row, on_action));
+        .on_mouse_down(MouseButton::Right, move |_, _, cx| context(menu_action, cx))
+        .children(INVENTORY_COLUMNS.map(|column| {
+            let spec = inventory_spec(column);
+            let Some((position, tree)) = tree else { return cell(&spec, row) };
+            if column == DependencyColumn::Package {
+                let fold = dependency_tree_fold(tree);
+                let toggle = Rc::clone(on_action);
+                let fold = pressable(
+                    fold,
+                    dependencies_part_id(INVENTORY_FOLD, position),
+                    press(move |_, _, cx| {
+                        cx.stop_propagation();
+                        toggle(DependencyAction::ToggleInventoryTree(position), cx);
+                    }),
+                );
+                return column_frame(&spec).child(
+                    layout::inline(layout::COMPACT)
+                        .pl(px(theme::DEPENDENCY_TREE_INDENT_PX * tree.depth as f32))
+                        .child(fold)
+                        .child(SharedString::from(tree.name.clone())),
+                );
+            }
+            if column == DependencyColumn::Manifest {
+                let license = if tree.expanded { &tree.license } else { &tree.branch_licenses };
+                return column_frame(&spec).children(license.clone().map(meta_text));
+            }
+            cell(&spec, row)
+        }))
+        .child(menu_trigger(row, menu_action, on_action));
     let pressed = pressable(
         body,
-        dependencies_row_id(key),
-        action_press(on_action, DependencyAction::SelectRow(key)),
+        tree.map_or_else(
+            || dependencies_row_id(key),
+            |(position, _)| dependencies_part_id(INVENTORY_ROW, position),
+        ),
+        action_press(
+            on_action,
+            tree.map_or(DependencyAction::SelectRow(key), |(position, _)| {
+                DependencyAction::SelectInventoryTree(position)
+            }),
+        ),
     );
     let dismiss = Rc::clone(on_action);
     dropdown_host(
-        dependencies_row_id(key),
+        tree.map_or_else(
+            || dependencies_row_id(key),
+            |(position, _)| dependencies_part_id(INVENTORY_MENU, position),
+        ),
         graph_row_states(pressed, row.selected, false, false, false),
         row.menu_open.then(|| row_menu(row, on_action)),
         theme::MENU_WIDTH_PX,
@@ -290,12 +339,13 @@ pub fn dependency_inventory_row(
 
 pub fn dependency_table_header(
     sort: DependencySort,
+    tree_mode: bool,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let palette = theme::palette();
     row_frame().border_b_1().border_color(rgb(palette.border)).children(
         INVENTORY_COLUMNS.map(inventory_spec).map(|spec| {
-            let marker = (sort.column == spec.column).then(|| {
+            let marker = (!tree_mode && sort.column == spec.column).then(|| {
                 let name = if sort.ascending { IconName::ChevronUp } else { IconName::ChevronDown };
                 icon_sized(name, IconSize::Chip, palette.text_faint)
             });
@@ -306,12 +356,16 @@ pub fn dependency_table_header(
                 .text_size(px(theme::TYPE_CAPTION_PX))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(palette.text_faint))
-                .child(spec.label)
+                .child(if tree_mode && spec.column == DependencyColumn::Manifest {
+                    copy::DEPENDENCY_COLUMN_LICENSE
+                } else {
+                    spec.label
+                })
                 .children(marker);
             pressable(
                 cell,
                 dependencies_part_id(DEPENDENCIES_PART_HEADER, spec.column as usize),
-                action_press(on_action, DependencyAction::SortBy(spec.column)),
+                action_press_if(!tree_mode, on_action, DependencyAction::SortBy(spec.column)),
             )
         }),
     )

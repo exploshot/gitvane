@@ -384,7 +384,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
         roots: vec![0],
         truncated: false,
     };
-    let _ = model.apply_explore(explore_generation, ExploreData::Tree(tree.clone()));
+    let _ = model.apply_explore(explore_generation, ExploreData::Tree(tree.clone().into()));
     assert!(model.explore().view(true).tree.is_empty());
     let _ = model.apply_inventory(second.generation, matched(DependencyInsightStatus::Vulnerable));
     let rows = model.explore().view(true).tree;
@@ -397,7 +397,8 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
 
     assert_eq!(rows.len(), 2);
     let selected = model.select_row(PackageId::of(&root)).expect("root selected");
-    let _ = model.apply_explore(selected.explore_generation, ExploreData::Tree(tree.clone()));
+    let _ =
+        model.apply_explore(selected.explore_generation, ExploreData::Tree(tree.clone().into()));
     let _ = model.explore_mut().toggle(0);
     let collapsed = model.explore().view(true).tree;
     assert_eq!(collapsed.len(), 1);
@@ -441,7 +442,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     missing.nodes[1].identity.name = "not-in-inventory".to_owned();
     let missing_generation = model.explore_mut().begin(root.clone());
     let failures = model
-        .apply_explore(missing_generation, ExploreData::Tree(missing))
+        .apply_explore(missing_generation, ExploreData::Tree(missing.into()))
         .expect("a missing identity is reported");
     assert_eq!(failures.len(), 1);
     assert!(failures[0].contains("not-in-inventory"));
@@ -637,15 +638,329 @@ fn branch_totals_count_shared_descendants_once_and_reject_invalid_edges() {
         truncated: false,
     };
     let resolved = vec![(status, 0), (status, 1), (status, 2), (status, 3)];
-    assert!(state.apply(generation, ExploreData::Tree(tree.clone()), resolved.clone()).is_none());
+    assert!(
+        state.apply(generation, ExploreData::Tree(tree.clone().into()), resolved.clone()).is_none()
+    );
     let rows = state.view(true).tree;
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0].branch, copy::dependency_branch_totals(6, 3, 1));
     assert_eq!(rows[1].branch, copy::dependency_branch_totals(4, 2, 0));
+    assert!(state.toggle(1).is_none());
+    assert!(state.toggle(3).is_none());
+    let expanded = state.view(true).tree;
+    assert_eq!(expanded.len(), 5);
+    assert_eq!(expanded[2].name, expanded[4].name);
+    assert!(!expanded[2].reference && !expanded[4].reference);
     tree.nodes[3].children.push(99);
     assert_eq!(
-        state.apply(generation, ExploreData::Tree(tree), resolved).expect("invalid edge").len(),
+        state
+            .apply(generation, ExploreData::Tree(tree.into()), resolved)
+            .expect("invalid edge")
+            .len(),
         1
     );
     assert!(state.view(true).tree.is_empty());
+}
+
+fn forest_model(edges: &[&[u32]], roots: Vec<u32>) -> DependencyInsightsModel {
+    let identities: Vec<_> = (0..edges.len())
+        .map(|index| DependencyIdentity {
+            name: format!("package-{index}"),
+            version: Some("1.0.0".to_owned()),
+            ..root_identity()
+        })
+        .collect();
+    let tree = DependencyTreeView {
+        manifest: MANIFEST.to_owned(),
+        nodes: identities
+            .into_iter()
+            .enumerate()
+            .map(|(index, identity)| DependencyTreeNode {
+                identity,
+                version: "1.0.0".to_owned(),
+                depth: 0,
+                children: edges[index].to_vec(),
+                status: DependencyInsightStatus::Unknown,
+                advisory_count: 0,
+                license: Some(if index == 0 { "MIT" } else { "Apache-2.0" }.to_owned()),
+            })
+            .collect(),
+        roots,
+        truncated: false,
+    };
+    let mut model = scoped();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(load.generation, forest_inventory(&tree));
+    assert!(!model.tree_mode());
+    model.set_tree_mode(true);
+    let loads = model.begin_forest();
+    assert_eq!(loads.len(), 1);
+    let (_, _, _, prepare) = loads.into_iter().next().expect("manifest");
+    model.apply_forest(load.generation, MANIFEST.to_owned(), prepare(tree));
+    project_forest(&mut model);
+    model
+}
+
+fn forest_inventory(tree: &DependencyTreeView) -> MatchedInventory {
+    let nodes: Vec<_> = tree
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| DependencyNode {
+            identity: node.identity.clone(),
+            resolved_version: node.version.clone(),
+            relation: if tree.roots.contains(&(index as u32)) {
+                DependencyRelation::Direct
+            } else {
+                DependencyRelation::Transitive {
+                    depth: 1,
+                    parents: vec![tree.nodes[0].identity.clone()],
+                }
+            },
+            manifest: tree.manifest.clone(),
+            lockfile: Some("Cargo.lock".to_owned()),
+            span: None,
+            license: node.license.clone(),
+        })
+        .collect();
+    let direct = nodes
+        .iter()
+        .map(|node| {
+            matched_insight(
+                node.identity.clone(),
+                &node.resolved_version,
+                DependencyInsightStatus::Clear,
+            )
+        })
+        .collect();
+    MatchedInventory {
+        outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+            inventory: DependencyInventory {
+                revision_oid: HEAD.to_owned(),
+                ecosystems: vec![Ecosystem::CratesIo],
+                nodes,
+                truncated: false,
+            },
+            direct,
+            incomplete: None,
+            notices: Vec::new(),
+        }),
+        transitive: Vec::new(),
+        online: false,
+    }
+}
+
+fn project_forest(model: &mut DependencyInsightsModel) {
+    let jobs = model.begin_forest_projection();
+    assert!(!jobs.is_empty());
+    for (manifest, generation, _, project) in jobs {
+        model.apply_forest_projection(manifest, generation, project());
+    }
+}
+
+fn forest_rows(model: &DependencyInsightsModel) -> Vec<(usize, gitvane_gpui::model::TreeRowView)> {
+    let DependencyInventoryBody::Rows { lines, .. } = model.inventory_view(|total| 0..total).body
+    else {
+        panic!("tree rows");
+    };
+    lines
+        .into_iter()
+        .filter_map(|line| match line {
+            DependencyLineView::Tree { position, tree, .. } => Some((position, *tree)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn inventory_tree_folds_and_filters_keep_matching_ancestors() {
+    use gitvane_gpui::model::{FacetValue, RelationFacet};
+    let mut model = forest_model(&[&[1], &[], &[]], vec![0, 2]);
+    let folded = forest_rows(&model);
+    assert_eq!(folded.len(), 2);
+    assert_eq!(folded[0].1.branch_licenses.as_deref(), Some("Apache-2.0, MIT"));
+    model.toggle_inventory_tree(folded[0].0);
+    model.toggle_inventory_tree(folded[0].0);
+    assert_eq!(forest_rows(&model), folded);
+    model.select_inventory_tree(folded[0].0).expect("root selection");
+    assert!(model.tree_horizontal(true).is_none());
+    assert!(model.tree_horizontal(false).is_none());
+    assert_eq!(forest_rows(&model), folded);
+    assert!(model.tree_horizontal(true).is_none());
+    let (_, child) =
+        model.step_selection(gitvane_gpui::model::DependencyStep::Next).expect("first child");
+    assert_eq!(child.identity.name, "package-1");
+    model.toggle_inventory_tree(folded[0].0);
+    model.toggle_inventory_tree(folded[0].0);
+    project_forest(&mut model);
+    let expanded = forest_rows(&model);
+    assert_eq!(expanded.len(), folded.len() + 1);
+    assert_eq!(expanded[1].1.depth, expanded[0].1.depth + 1);
+    model.toggle_inventory_tree(expanded[0].0);
+    project_forest(&mut model);
+    assert_eq!(forest_rows(&model).len(), folded.len());
+    model.set_query("package-1".to_owned());
+    model.toggle_facet(FacetValue::Relation(RelationFacet::Transitive));
+    project_forest(&mut model);
+    let filtered = forest_rows(&model);
+    assert_eq!(filtered.len(), 2);
+    assert_eq!(filtered[0].1.name, "package-0");
+    assert_eq!(filtered[1].1.name, "package-1");
+    assert!(filtered[0].1.expanded);
+    let selected = model.select_inventory_tree(filtered[1].0).expect("selection");
+    assert_eq!(selected.identity.name, filtered[1].1.name);
+    model.toggle_inventory_tree(filtered[0].0);
+    project_forest(&mut model);
+    assert_eq!(forest_rows(&model).len(), filtered.len() - 1);
+    model.clear_filters();
+    let pending = model.begin_forest_projection();
+    assert_eq!(pending.len(), 1);
+    model.toggle_inventory_tree(filtered[0].0);
+    for (manifest, generation, _, project) in pending {
+        model.apply_forest_projection(manifest, generation, project());
+    }
+    project_forest(&mut model);
+    assert_eq!(forest_rows(&model).len(), expanded.len());
+    model.set_tree_mode(false);
+    assert!(!model.tree_mode());
+    model.set_tree_mode(true);
+    assert!(model.tree_mode());
+}
+
+#[test]
+fn inventory_tree_shared_nodes_are_terminal_references() {
+    use gitvane_gpui::model::FacetValue;
+    let mut model = forest_model(&[&[2], &[2], &[]], vec![0, 1]);
+    model.toggle_facet(FacetValue::Ecosystem(Ecosystem::CratesIo));
+    project_forest(&mut model);
+    let rows = forest_rows(&model);
+    assert_eq!(rows.len(), 4);
+    let references: Vec<_> = rows.iter().filter(|(_, row)| row.reference).collect();
+    assert_eq!(references.len(), 1);
+    assert!(references.iter().all(|(_, row)| !row.expandable && !row.expanded));
+    for (position, _) in references {
+        model.toggle_inventory_tree(*position);
+    }
+    assert!(model.begin_forest_projection().is_empty());
+    let DependencyInventoryBody::Rows { lines, total, first, .. } =
+        model.inventory_view(|total| total - 1..total).body
+    else {
+        panic!("windowed tree");
+    };
+    assert_eq!(total, rows.len() + 1);
+    assert_eq!(first, total - 1);
+    assert_eq!(lines.len(), 1);
+    let mut tree = (*model.shared_forest_tree(MANIFEST).expect("shared tree")).clone();
+    tree.nodes[2].children.push(0);
+    let mut invalid = scoped();
+    let load = invalid.begin_inventory();
+    invalid.apply_inventory(load.generation, forest_inventory(&tree));
+    invalid.set_tree_mode(true);
+    let loads = invalid.begin_forest();
+    assert_eq!(loads.len(), 1);
+    let (_, _, _, prepare) = loads.into_iter().next().expect("tree preparer");
+    assert!(
+        matches!(prepare(tree), Err(error) if error.to_string().contains(copy::DEPENDENCY_TREE_INVALID))
+    );
+}
+
+#[test]
+fn inventory_tree_reference_target_stays_fixed_when_an_earlier_branch_opens() {
+    let mut model = forest_model(&[&[2], &[2], &[3], &[]], vec![0, 1]);
+    let folded = forest_rows(&model);
+    assert_eq!(folded.len(), 2);
+    model.toggle_inventory_tree(folded[1].0);
+    assert_eq!(forest_rows(&model).len(), folded.len() + 1);
+    project_forest(&mut model);
+    let later = forest_rows(&model);
+    assert_eq!(later.len(), 3);
+    assert!(later[2].1.reference);
+    assert!(!later[2].1.expandable);
+    model.select_inventory_tree(later[2].0).expect("reference selection");
+    project_forest(&mut model);
+    let revealed = forest_rows(&model);
+    assert_eq!(revealed.len(), 4);
+    assert!(!revealed[1].1.reference);
+    assert!(revealed[3].1.reference);
+    assert_eq!(model.take_forest_reveal(), Some(revealed[1].0));
+    model.toggle_inventory_tree(revealed[1].0);
+    project_forest(&mut model);
+    let expanded = forest_rows(&model);
+    assert_eq!(expanded.len(), 5);
+    assert_eq!(expanded[2].1.name, "package-3");
+    model.toggle_inventory_tree(expanded[3].0);
+    project_forest(&mut model);
+    let closed = forest_rows(&model);
+    assert_eq!(closed.len(), 4);
+    assert_eq!(closed[2].1.name, "package-3");
+    let tree = model.shared_forest_tree(MANIFEST).expect("cached tree");
+    let reload = model.begin_inventory();
+    assert_eq!(forest_rows(&model), closed);
+    assert!(model.begin_forest().is_empty());
+    let mut inventory = forest_inventory(&tree);
+    let DependencyInventoryOutcome::Ready(read) = &mut inventory.outcome else {
+        panic!("inventory")
+    };
+    read.inventory.nodes.reverse();
+    model.apply_inventory(reload.generation, inventory);
+    assert_eq!(forest_rows(&model), closed);
+    assert!(model.begin_forest().is_empty());
+    let DependencyInventoryBody::Rows { lines, .. } = model.inventory_view(|total| 0..total).body
+    else {
+        panic!("retained rows")
+    };
+    let names: Vec<_> = lines
+        .iter()
+        .filter_map(|line| match line {
+            DependencyLineView::Tree { row, tree, .. } => Some((&row.name, &tree.name)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names.len(), closed.len());
+    assert!(names.iter().all(|(name, tree)| name == tree));
+    project_forest(&mut model);
+    assert_eq!(forest_rows(&model), closed);
+    let mut shifted = (*tree).clone();
+    for node in &mut shifted.nodes {
+        for child in &mut node.children {
+            *child += 1;
+        }
+    }
+    for root in &mut shifted.roots {
+        *root += 1;
+    }
+    let mut root = shifted.nodes[0].clone();
+    root.identity.name = "new-root".to_owned();
+    root.children.clear();
+    shifted.nodes.insert(0, root);
+    shifted.roots.insert(0, 0);
+    let reload = model.begin_inventory();
+    let mut inventory = forest_inventory(&shifted);
+    let DependencyInventoryOutcome::Ready(read) = &mut inventory.outcome else {
+        panic!("inventory")
+    };
+    read.inventory.revision_oid = PARENT.to_owned();
+    model.apply_inventory(reload.generation, inventory);
+    assert_eq!(forest_rows(&model), closed);
+    let loads = model.begin_forest();
+    assert_eq!(loads.len(), 1);
+    let (generation, _, manifest, prepare) = loads.into_iter().next().expect("replacement tree");
+    model.apply_forest(generation, manifest, prepare(shifted));
+    assert_eq!(forest_rows(&model), closed);
+    project_forest(&mut model);
+    let shifted = forest_rows(&model);
+    assert_eq!(shifted.len(), closed.len() + 1);
+    assert_eq!(shifted[0].1.name, "new-root");
+    assert!(shifted[1].1.expanded);
+    assert!(shifted[2].1.expanded);
+    assert_eq!(shifted[3].1.name, "package-3");
+    let reload = model.begin_inventory();
+    let mut inventory = forest_inventory(&tree);
+    let DependencyInventoryOutcome::Ready(read) = &mut inventory.outcome else {
+        panic!("inventory")
+    };
+    read.inventory.nodes.clear();
+    read.direct.clear();
+    model.apply_inventory(reload.generation, inventory);
+    assert!(forest_rows(&model).is_empty());
 }

@@ -391,3 +391,11 @@ pub fn dependency_branch_totals(advisories: u64, licensed: usize, unknown: usize
 pub fn dependency_project_count(packages: usize, manifests: usize) -> String {
     format!("{packages} packages · {manifests} manifests")
 }
+
+pub const DEPENDENCY_VIEW_TABLE: &str = "Table";
+pub const DEPENDENCY_VIEW_TREE: &str = "Tree";
+pub const DEPENDENCY_TREE_LOADING: &str = "Loading dependency tree…";
+pub const DEPENDENCY_TREE_REFERENCE: &str = "↩";
+pub const DEPENDENCY_LICENSE_SEPARATOR: &str = ", ";
+
+pub const DEPENDENCY_COLUMN_LICENSE: &str = "Licence";

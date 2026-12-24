@@ -1,3 +1,7 @@
+mod forest;
+
+use forest::ForestState;
+
 use std::cell::RefCell;
 use std::cmp::Ordering as Compare;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -92,6 +96,11 @@ pub enum DependencyAction {
     PickRef(usize),
     SwapRefs,
     ToggleSidebar,
+    SetTreeMode(bool),
+    ToggleInventoryTree(usize),
+    SelectInventoryTree(usize),
+    OpenInventoryTreeMenu(usize),
+    TreeHorizontal(bool),
     ToggleGroupByRisk,
     ScanManifests,
     EnableLookups,
@@ -974,7 +983,7 @@ impl DependencyInsightsModel {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct ReleaseFacts {
     latest: String,
     wanted: Option<String>,
@@ -985,7 +994,7 @@ struct ReleaseFacts {
     cooldown_ends_day: Option<i64>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct NodeFacts {
     facet: StatusFacet,
     status: DependencyStatus,
@@ -1243,9 +1252,9 @@ fn head_profile(load: &InventoryLoad, identity: &DependencyIdentity) -> Option<D
 
 #[derive(Debug)]
 struct InventoryData {
-    nodes: Vec<DependencyNode>,
-    by_name: HashMap<String, Vec<usize>>,
-    facts: Vec<NodeFacts>,
+    nodes: Arc<Vec<DependencyNode>>,
+    by_identity: Arc<HashMap<DependencyIdentity, usize>>,
+    facts: Arc<Vec<NodeFacts>>,
     manifests: Vec<String>,
     online_scan_available: bool,
     advisories_matched: bool,
@@ -1261,11 +1270,7 @@ struct InventoryData {
 
 impl InventoryData {
     fn profile(&self, identity: &DependencyIdentity) -> Option<DeltaProfile> {
-        let key = *self
-            .by_name
-            .get(&identity.name)?
-            .iter()
-            .find(|&&key| self.nodes.get(key).is_some_and(|node| node.identity == *identity))?;
+        let key = *self.by_identity.get(identity)?;
         let (node, facts) = (self.nodes.get(key)?, self.facts.get(key)?);
         Some(DeltaProfile {
             risk: facts.risk,
@@ -1283,13 +1288,7 @@ impl InventoryData {
         let invalid = || Error::DependencyInsights {
             reason: Rejection::InventoryStatusInvalid { package: identity.name.clone() },
         };
-        let key = *self
-            .by_name
-            .get(&identity.name)
-            .ok_or_else(missing)?
-            .iter()
-            .find(|&&key| self.nodes.get(key).is_some_and(|node| node.identity == *identity))
-            .ok_or_else(missing)?;
+        let key = *self.by_identity.get(identity).ok_or_else(missing)?;
         let facts = self.facts.get(key).ok_or_else(invalid)?;
         let advisories = u32::try_from(facts.findings.len()).map_err(|_| invalid())?;
         Ok((facts.status, advisories))
@@ -1297,7 +1296,7 @@ impl InventoryData {
 
     fn refresh_risk(&mut self) {
         self.risk.clear();
-        for facts in &self.facts {
+        for facts in self.facts.iter() {
             *self.risk.entry(facts.risk).or_default() += 1;
         }
     }
@@ -1354,7 +1353,7 @@ impl InventoryData {
                     .iter()
                     .map(|row| ((&row.identity, row.resolved_version.as_str()), row))
                     .collect();
-                for (node, facts) in self.nodes.iter().zip(&mut self.facts) {
+                for (node, facts) in self.nodes.iter().zip(Arc::make_mut(&mut self.facts)) {
                     let Some(row) = by_node.get(&(&node.identity, node.resolved_version.as_str()))
                     else {
                         continue;
@@ -1425,6 +1424,7 @@ struct TabDetail {
 
 #[derive(Debug, Default)]
 struct InventoryState {
+    forest: ForestState,
     loads: LoadGate,
     matching: bool,
     listed: Option<MatchedInventory>,
@@ -1480,6 +1480,10 @@ impl InventoryState {
 
     fn normalised_query(&self) -> String {
         self.query.trim().to_lowercase()
+    }
+
+    fn filtered(&self) -> bool {
+        !self.facets.is_empty() || !self.query.trim().is_empty()
     }
 
     fn drop_selection(&mut self) {
@@ -1552,6 +1556,12 @@ pub struct DependencyGroupView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DependencyLineView {
+    Tree {
+        position: usize,
+        row: Box<DependencyInventoryRowView>,
+        tree: Box<super::dependency_explore::TreeRowView>,
+    },
+    Message(String),
     Group(DependencyGroupView),
     Row(Box<DependencyInventoryRowView>),
 }
@@ -1582,6 +1592,7 @@ pub enum DependencyInventoryBody {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DependencyInventoryView {
+    pub tree_mode: bool,
     pub body: DependencyInventoryBody,
     pub facets: Vec<FacetGroupView>,
     pub policies: Vec<DependencyPolicyView>,
@@ -2017,6 +2028,7 @@ impl DependencyInsightsModel {
     }
 
     pub fn open_menu(&mut self, id: PackageId) {
+        self.inventory.forest.close_menu();
         self.inventory.menu = self.node_index(id);
     }
 
@@ -2026,6 +2038,7 @@ impl DependencyInsightsModel {
 
     pub fn close_menu(&mut self) {
         self.inventory.menu = None;
+        self.inventory.forest.close_menu();
     }
 
     pub fn package_url(&self, id: PackageId) -> Option<String> {
@@ -2039,6 +2052,9 @@ impl DependencyInsightsModel {
     }
 
     pub fn step_selection(&mut self, step: DependencyStep) -> Option<(usize, DependencySelection)> {
+        if self.tree_mode() {
+            return self.step_forest(step);
+        }
         let rows = self.row_lines()?;
         let current = self
             .inventory
@@ -2095,7 +2111,7 @@ impl DependencyInsightsModel {
         let mut rows: Vec<(usize, &DependencyNode, &NodeFacts)> = data
             .nodes
             .iter()
-            .zip(&data.facts)
+            .zip(data.facts.iter())
             .enumerate()
             .filter(|(_, (node, facts))| filter.passes(node, facts))
             .map(|(key, (node, facts))| (key, node, facts))
@@ -2180,7 +2196,11 @@ impl DependencyInsightsModel {
             self.clear_filters();
         }
         self.inventory.compare_selected = None;
-        self.select_package(key)
+        let selection = self.select_package(key);
+        if self.tree_mode() {
+            self.reveal_forest_package(key);
+        }
+        selection
     }
 
     pub fn advisory_npm_packages(&self) -> Option<BTreeSet<String>> {
@@ -2214,8 +2234,13 @@ impl DependencyInsightsModel {
     pub fn begin_inventory(&mut self) -> DependencyInventoryLoad {
         let head = self.head_ref().to_owned();
         let state = &mut self.inventory;
+        let same_head = state.loaded_head == head;
+        state.forest.reload();
+        if !same_head {
+            state.forest.trees.clear();
+        }
         state.facets.retain(|value| !matches!(value, FacetValue::Manifest(_)));
-        if state.loaded_head != head || !matches!(state.load, InventoryLoad::Ready(_)) {
+        if !same_head || !matches!(state.load, InventoryLoad::Ready(_)) {
             state.load = InventoryLoad::Loading;
         }
         state.reopening =
@@ -2300,9 +2325,9 @@ impl DependencyInsightsModel {
                     read.inventory.nodes.iter().map(|node| node.manifest.clone()).collect();
                 manifests.sort();
                 manifests.dedup();
-                let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+                let mut by_identity = HashMap::new();
                 for (key, node) in read.inventory.nodes.iter().enumerate() {
-                    by_name.entry(node.identity.name.clone()).or_default().push(key);
+                    by_identity.entry(node.identity.clone()).or_insert(key);
                 }
                 let advisory_npm_packages = dependency_config::advisory_npm_packages(&read.direct);
                 let nodes = std::mem::take(&mut read.inventory.nodes);
@@ -2311,9 +2336,9 @@ impl DependencyInsightsModel {
                     loaded.direct.iter().cloned().chain(transitive).collect();
                 let mut data = InventoryData {
                     advisory_npm_packages,
-                    by_name,
-                    nodes,
-                    facts,
+                    by_identity: Arc::new(by_identity),
+                    nodes: Arc::new(nodes),
+                    facts: Arc::new(facts),
                     manifests,
                     online_scan_available: online,
                     advisories_matched,
@@ -2332,6 +2357,9 @@ impl DependencyInsightsModel {
                 (InventoryLoad::Unavailable(reason), None)
             }
         };
+        if let InventoryLoad::Ready(data) = &load {
+            self.inventory.forest.reconcile(data);
+        }
         self.inventory.load = load;
         let moved = self.inventory.selected.as_ref().is_some_and(|selected| {
             self.selected_node().is_none_or(|(node, _)| node.identity != selected.identity)
@@ -2355,6 +2383,14 @@ impl DependencyInsightsModel {
     pub fn apply_releases(&mut self, generation: u64, fetch: ReleaseFetch) -> Option<Vec<String>> {
         if !self.inventory.loads.admits(generation) {
             return None;
+        }
+        if let ReleaseFetch::Fetched(fetched) = &fetch {
+            for row in &fetched.rows {
+                if let Some(tree) = self.inventory.forest.trees.get_mut(&row.identity.manifest_path)
+                {
+                    tree.invalidate();
+                }
+            }
         }
         if let InventoryLoad::Ready(data) = &mut self.inventory.load {
             data.apply_releases(fetch);
@@ -2471,6 +2507,7 @@ impl DependencyInsightsModel {
         let origin_generation = state.origins.begin();
         state.origin = OriginLoad::Loading;
         let explore_generation = state.explore.begin(identity.clone());
+        state.forest.cursor = None;
         state.reopening = None;
         state.selection_refused = false;
         state.selected =
@@ -2786,7 +2823,8 @@ impl DependencyInsightsModel {
         let state = &self.inventory;
         let query = state.normalised_query();
         let mut view = DependencyInventoryView {
-            filtered: !state.facets.is_empty() || !query.is_empty(),
+            tree_mode: self.tree_mode(),
+            filtered: state.filtered(),
             sort: state.sort,
             ..DependencyInventoryView::default()
         };
@@ -2809,6 +2847,13 @@ impl DependencyInsightsModel {
                 let shape = self.shape(data);
                 view.facets = shape.facets.clone();
                 data.describe(&mut view, state);
+                if self.tree_mode() {
+                    view.body = self.forest_body(window);
+                    if state.matching {
+                        view.facets.retain(|group| group.group != FacetGroup::Status);
+                    }
+                    return view;
+                }
                 let lines = &shape.lines;
                 view.body = if data.nodes.is_empty() {
                     DependencyInventoryBody::NoManifests

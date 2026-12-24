@@ -1,0 +1,94 @@
+use shared_errors::UndoRejection;
+use shared_types::{UndoKind, UndoOutcome, UndoStep};
+
+pub const UNDO_LABEL: &str = "Undo";
+pub const REDO_LABEL: &str = "Redo";
+pub const UNDO_LOADING: &str = "Loading undo steps.";
+pub const UNDO_UNAVAILABLE: &str = "Undo steps are unavailable.";
+pub const UNDO_OPERATION_IN_PROGRESS: &str = "Finish the current Git operation first.";
+pub const UNDO_BUSY: &str = "Wait for the current operation to finish.";
+pub const UNDO_JOB: &str = "Undoing Git step";
+pub const REDO_JOB: &str = "Redoing Git step";
+pub const UNDO_LOAD_JOB: &str = "Loading undo steps";
+pub const UNDO_FAILED: &str = "Could not undo the Git step.";
+pub const REDO_FAILED: &str = "Could not redo the Git step.";
+pub const UNDO_FILES_WARNING: &str =
+    "This step may change files and the index. Other local changes are kept.";
+pub const UNDO_REMOTE_NOTE: &str = "These branches contained the commits at the last fetch. The commits stay there. Your branch may be behind. This does not push.";
+
+pub fn undo_kind(kind: UndoKind) -> &'static str {
+    match kind {
+        UndoKind::Commit => "Commit",
+        UndoKind::Amend => "Amend commit",
+        UndoKind::MergeCommit => "Merge commit",
+        UndoKind::ResetSoft => "Soft reset",
+        UndoKind::ResetMixed => "Mixed reset",
+        UndoKind::ResetHard => "Hard reset",
+        UndoKind::Merge => "Merge",
+        UndoKind::Rebase => "Rebase",
+        UndoKind::Checkout => "Checkout",
+        UndoKind::CreateBranch => "Create branch",
+        UndoKind::RenameBranch => "Rename branch",
+        UndoKind::DeleteBranch => "Delete branch",
+        UndoKind::CreateTag => "Create tag",
+        UndoKind::DeleteTag => "Delete tag",
+        UndoKind::StashSave => "Save stash",
+        UndoKind::StashApply => "Apply stash",
+        UndoKind::StashDrop => "Drop stash",
+        UndoKind::StashPop => "Pop stash",
+        UndoKind::CherryPick => "Cherry-pick",
+        UndoKind::Revert => "Revert",
+        UndoKind::HistoryEdit => "Edit history",
+    }
+}
+
+pub fn undo_step(step: &UndoStep, redo: bool) -> String {
+    let action = if redo { REDO_LABEL } else { UNDO_LABEL };
+    format!("{action}: {} — {}", undo_kind(step.kind), step.label)
+}
+
+pub fn undo_result(outcome: &UndoOutcome, redo: bool) -> String {
+    let action = if redo { "Redid" } else { "Undid" };
+    let mut text = format!("{action}: {}.", outcome.step.label);
+    if let Some(stash) = &outcome.kept_stash {
+        text.push_str(&format!(" Switch stash kept: {stash}."));
+    }
+    for warning in &outcome.warnings {
+        text.push(' ');
+        text.push_str(warning);
+    }
+    text
+}
+
+pub fn undo_rejection(reason: &UndoRejection) -> String {
+    match reason {
+        UndoRejection::NothingToUndo => "There is nothing to undo.".to_owned(),
+        UndoRejection::NothingToRedo => "There is nothing to redo.".to_owned(),
+        UndoRejection::RefMoved { name, .. } => {
+            format!("{name} moved since this step. Nothing changed.")
+        }
+        UndoRejection::OperationInProgress => UNDO_OPERATION_IN_PROGRESS.to_owned(),
+        UndoRejection::LocalChanges { paths, total } => {
+            format!("Local changes block this step ({total} paths): {}.", paths.join(", "))
+        }
+        UndoRejection::CheckedOutElsewhere { branch, worktree_path } => {
+            format!("{branch} is checked out at {worktree_path}.")
+        }
+        UndoRejection::Interrupted { entry_id } => {
+            format!("Interrupted step {entry_id} blocks this operation.")
+        }
+        UndoRejection::ObjectsMissing => "Git objects needed for this step are missing.".to_owned(),
+        UndoRejection::UnsupportedFormat { version } => {
+            format!("Undo format {version} is not supported.")
+        }
+        UndoRejection::EntryChanged => {
+            "The undo step changed or is unavailable. Refresh and try again.".to_owned()
+        }
+        UndoRejection::NeedsConfirmation { remotes } => {
+            format!("{UNDO_REMOTE_NOTE} {}", remotes.join(", "))
+        }
+        UndoRejection::UnsupportedEffect { effect } => {
+            format!("This step cannot be reversed exactly: {effect}.")
+        }
+    }
+}

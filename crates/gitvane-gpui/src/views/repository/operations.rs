@@ -23,15 +23,14 @@ use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
-    OperationRefusal, RebaseDraft, RebaseTyped, ReorderOutcome, ReorderReason, StepMove, UndoOffer,
+    OperationRefusal, RebaseDraft, RebaseTyped, ReorderOutcome, ReorderReason, StepMove,
     classify_results, discard_capture, discard_summary, ends_conflicts, finish_plan,
     integration_leftover, mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block,
     save_required_plan, session_from_outcome, session_rows, submit_plan, syntax_language,
-    undo_offer,
 };
 use crate::organisms::{
-    conflicts_leave_modal, conflicts_panel, integration_dialog, integration_undo,
-    operations_toolbar, paused_rebases, rebase_panel, recovered_sessions, sequence_abort,
+    conflicts_leave_modal, conflicts_panel, integration_dialog, operations_toolbar, paused_rebases,
+    rebase_panel, recovered_sessions, sequence_abort,
 };
 use crate::theme;
 
@@ -155,20 +154,10 @@ impl RepositoryView {
                     self.operations.rebase = Some(draft);
                 }
             }
-            OperationAction::UndoIntegration => {
-                if let Some(offer) = self.operations.undo.as_mut() {
-                    offer.request_confirmation();
-                }
-            }
-            OperationAction::CancelUndo => {
-                if let Some(offer) = self.operations.undo.as_mut() {
-                    offer.cancel();
-                }
-            }
-            OperationAction::ConfirmUndo => {
-                let plan = self.operations.undo.as_mut().and_then(UndoOffer::confirm);
-                self.run_plan(plan.map(Ok), cx);
-            }
+            OperationAction::Undo => self.start_undo(false, cx),
+            OperationAction::Redo => self.start_undo(true, cx),
+            OperationAction::ConfirmUndo => self.confirm_undo(cx),
+            OperationAction::CancelUndo => self.cancel_undo(cx),
             OperationAction::ChooseIntegration(operation) => {
                 if let Some(dialog) = self.operations.dialog.as_mut() {
                     dialog.choose(operation);
@@ -640,6 +629,16 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| match outcome {
                     Ok(results) => {
+                        let integrated = results.iter().any(|result| {
+                            matches!(
+                                result,
+                                MutationResult::ContinueBranchIntegrationMerge(
+                                    shared_types::BranchIntegrationOutcome::Applied { .. }
+                                ) | MutationResult::ContinueBranchIntegrationRebase(
+                                    shared_types::BranchIntegrationOutcome::Applied { .. }
+                                )
+                            )
+                        });
                         let outcome = classify_results(&results, request.as_ref());
                         for leftover in results.iter().filter_map(integration_leftover) {
                             view.warn_leftover(Some(leftover), cx);
@@ -652,7 +651,7 @@ impl RepositoryView {
                                 .as_ref()
                                 .is_some_and(|shown| shown.scope() == scope)
                         });
-                        view.finish_plan_outcome(outcome, job, discard, ends, cx);
+                        view.finish_plan_outcome(outcome, job, discard, ends, integrated, cx);
                     }
                     Err(error) => {
                         let prompt =
@@ -682,6 +681,7 @@ impl RepositoryView {
         job: &'static str,
         discard: Option<(String, DiscardCaptureOutcome)>,
         ends: bool,
+        integrated: bool,
         cx: &mut Context<Self>,
     ) {
         self.load_recoverable(cx);
@@ -693,6 +693,7 @@ impl RepositoryView {
                     Some((summary, capture)) => {
                         self.announce_discard(summary, &capture, self.path.clone(), cx)
                     }
+                    None if integrated => self.announce_integration(cx),
                     None => self.announce(copy::job_finished(job), cx),
                 }
             }
@@ -842,9 +843,8 @@ impl RepositoryView {
                     }
                     None => {
                         view.close_finished(false, cx);
-                        view.operations.undo = undo_offer(&outcome);
                         view.warn_leftover(outcome.leftover(), cx);
-                        view.announce(copy::INTEGRATION_APPLIED, cx);
+                        view.announce_integration(cx);
                         view.load_recoverable(cx);
                         view.reload(cx);
                     }
@@ -1159,9 +1159,6 @@ impl RepositoryView {
             panels.push(gpui::div().child(modal).on_key_down(cx.listener(
                 |this, event: &KeyDownEvent, _, cx| this.type_rebase_message(event, cx),
             )));
-        }
-        if let Some(offer) = &self.operations.undo {
-            panels.push(integration_undo(offer, &handler));
         }
         if !self.operations.recoveries.is_empty() {
             panels.push(paused_rebases(

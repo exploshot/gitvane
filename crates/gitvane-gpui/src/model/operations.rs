@@ -10,7 +10,7 @@ use shared_types::{
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 use super::conflicts::{ConflictScope, ConflictSide, ConflictsModel, HunkPick};
-use super::rebase::{BoundsField, PageMove, RebaseDraft, StepMove, short_oid};
+use super::rebase::{BoundsField, PageMove, RebaseDraft, StepMove};
 use super::repository::{OperationKind, RepositoryData};
 use crate::copy;
 
@@ -95,7 +95,8 @@ pub enum OperationAction {
     Resume(usize),
     RecoverContinue(usize),
     RecoverAbort(usize),
-    UndoIntegration,
+    Undo,
+    Redo,
     ConfirmUndo,
     CancelUndo,
     SelectConflict(usize),
@@ -504,75 +505,6 @@ pub fn recovery_plan(
     Ok(OperationPlan { operations: vec![operation], job, failure })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UndoOffer {
-    branch_ref: String,
-    expected_current_oid: String,
-    previous_oid: String,
-    moved_commits: u32,
-    moved_commit_ids: Vec<String>,
-    undo_ref: String,
-    confirming: bool,
-}
-
-impl UndoOffer {
-    pub fn confirming(&self) -> bool {
-        self.confirming
-    }
-
-    pub fn request_confirmation(&mut self) {
-        self.confirming = true;
-    }
-
-    pub fn cancel(&mut self) {
-        self.confirming = false;
-    }
-
-    pub fn summary(&self) -> String {
-        let ids = self.moved_commit_ids.iter().map(|id| short_oid(id)).collect::<Vec<_>>();
-        copy::undo_summary(&self.branch_ref, self.moved_commits, &ids.join(", "), &self.undo_ref)
-    }
-
-    pub fn confirm(&mut self) -> Option<OperationPlan> {
-        if !self.confirming {
-            return None;
-        }
-        self.confirming = false;
-        Some(OperationPlan {
-            operations: vec![MutationOperation::UndoBranchIntegration {
-                branch_ref: self.branch_ref.clone(),
-                expected_current_oid: self.expected_current_oid.clone(),
-                previous_oid: self.previous_oid.clone(),
-            }],
-            job: copy::JOB_UNDOING_INTEGRATION,
-            failure: copy::INTEGRATION_UNDO_FAILED,
-        })
-    }
-}
-
-pub fn undo_offer(outcome: &BranchIntegrationOutcome) -> Option<UndoOffer> {
-    match outcome {
-        BranchIntegrationOutcome::Applied {
-            branch_ref,
-            previous_oid,
-            result_oid,
-            moved_commits,
-            moved_commit_ids,
-            undo_ref,
-            ..
-        } => Some(UndoOffer {
-            branch_ref: branch_ref.clone(),
-            expected_current_oid: result_oid.clone(),
-            previous_oid: previous_oid.clone(),
-            moved_commits: *moved_commits,
-            moved_commit_ids: moved_commit_ids.clone(),
-            undo_ref: undo_ref.clone(),
-            confirming: false,
-        }),
-        _ => None,
-    }
-}
-
 pub fn integration_leftover(result: &MutationResult) -> Option<&IntegrationLeftover> {
     match result {
         MutationResult::ContinueBranchIntegrationMerge(outcome)
@@ -728,8 +660,7 @@ fn result_outcome(
         }
         MutationResult::IntegrateBranches(outcome)
         | MutationResult::ContinueBranchIntegrationMerge(outcome)
-        | MutationResult::ContinueBranchIntegrationRebase(outcome)
-        | MutationResult::UndoBranchIntegration(outcome) => match outcome {
+        | MutationResult::ContinueBranchIntegrationRebase(outcome) => match outcome {
             BranchIntegrationOutcome::Conflicted { .. } => OperationOutcome::Conflicted(
                 request.and_then(|request| session_from_outcome(outcome, request)).map(Box::new),
             ),
@@ -833,7 +764,6 @@ pub struct OperationsModel {
     pub dialog: Option<IntegrationDialog>,
     pub sessions: Vec<BranchIntegrationSession>,
     pub recoveries: Vec<RebaseRecoveryEntry>,
-    pub undo: Option<UndoOffer>,
     pub conflicts: Option<ConflictsModel>,
     pub conflicts_leave_confirm: bool,
     pub rebase: Option<RebaseDraft>,
@@ -867,7 +797,6 @@ impl OperationsModel {
         self.conflicts_leave_confirm = false;
         self.abort_confirmation = None;
         self.confirming_abort = false;
-        self.undo = None;
         self.discard_rebase();
     }
 

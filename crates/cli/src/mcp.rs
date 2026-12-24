@@ -337,9 +337,7 @@ const NESTED_COMMAND_ARG: &str = "command";
 const CONFIRM_ARGUMENT: &str = "confirm";
 const PREVIEW_RECEIPT_ARGUMENT: &str = "preview_receipt";
 const INTEGRATE_RUN_TOOL: &str = "branch.integrate.run";
-const INTEGRATE_UNDO_TOOL: &str = "branch.integrate.undo";
 const INTEGRATE_PREVIEW_TOOL: &str = "branch.integrate.preview";
-const INTEGRATE_UNDO_PREVIEW_TOOL: &str = "branch.integrate.undo-preview";
 const PREVIEW_RECEIPT_REQUIRED: &str = "confirmation requires a matching MCP preview receipt";
 const NESTED_PREVIEW_REQUIRED: &str = "integration confirmation must be a direct MCP tool call";
 const RECEIPT_OPERATION: &str = "cli_mcp_preview_receipt";
@@ -467,7 +465,7 @@ impl PreviewReceipts {
     }
 
     fn confirm(&mut self, tool: &str, arguments: &mut Value) -> Result<(), Error> {
-        if !matches!(tool, INTEGRATE_RUN_TOOL | INTEGRATE_UNDO_TOOL) {
+        if tool != INTEGRATE_RUN_TOOL {
             return Ok(());
         }
         let object = required_parameter(arguments.as_object_mut())?;
@@ -478,7 +476,7 @@ impl PreviewReceipts {
             .remove(PREVIEW_RECEIPT_ARGUMENT)
             .and_then(|value| value.as_str().map(str::to_owned))
             .ok_or_else(|| argument_error(PREVIEW_RECEIPT_REQUIRED))?;
-        let expected = receipt_payload(tool, object)?;
+        let expected = receipt_payload(object)?;
         self.expire();
         if self.0.get(&token).map(|receipt| &receipt.payload) != Some(&expected) {
             return Err(argument_error(PREVIEW_RECEIPT_REQUIRED));
@@ -546,25 +544,14 @@ impl PreviewReceipts {
             if !truncated && output.text.len() <= MCP_OUTPUT_BUDGET_BYTES {
                 output.warning = original_warning;
             }
-        } else if tool == INTEGRATE_UNDO_PREVIEW_TOOL {
-            let payload = json!({
-                "branch_ref": output.result["branchRef"],
-                "expected_current_oid": output.result["expectedCurrentOid"],
-                "previous_oid": output.result["previousOid"],
-            });
-            let receipt = self.issue(payload)?;
-            output.result["previewReceipt"] = json!(receipt);
         }
         Ok(())
     }
 }
 
-fn receipt_payload(tool: &str, object: &Map<String, Value>) -> Result<Value, Error> {
-    let names: &[&str] = if tool == INTEGRATE_RUN_TOOL {
-        &["source_ref", "target_ref", "operation", "expected_source_oid", "expected_target_oid"]
-    } else {
-        &["branch_ref", "expected_current_oid", "previous_oid"]
-    };
+fn receipt_payload(object: &Map<String, Value>) -> Result<Value, Error> {
+    let names: &[&str] =
+        &["source_ref", "target_ref", "operation", "expected_source_oid", "expected_target_oid"];
     let mut payload = Map::new();
     for name in names {
         let value = required_parameter(object.get(*name))?;
@@ -742,7 +729,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             _ if numeric_arg(arg) => json!({"type": "integer"}),
             _ => json!({"type": "string"}),
         };
-        if matches!(tool, INTEGRATE_RUN_TOOL | INTEGRATE_UNDO_TOOL) && name == CONFIRM_ARGUMENT {
+        if tool == INTEGRATE_RUN_TOOL && name == CONFIRM_ARGUMENT {
             field["const"] = json!(true);
         }
         if field["type"] == "array" {
@@ -781,7 +768,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
         }
         properties.insert(name.to_owned(), field);
     }
-    if matches!(tool, INTEGRATE_RUN_TOOL | INTEGRATE_UNDO_TOOL) {
+    if tool == INTEGRATE_RUN_TOOL {
         properties.insert(
             PREVIEW_RECEIPT_ARGUMENT.to_owned(),
             json!({"type": "string", "minLength": 1, "description": "Receipt from the matching preview tool"}),
@@ -1667,9 +1654,7 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
     {
         return Err(argument_error(INVALID_TOOL_PARAMS));
     }
-    if matches!(tool.name.as_str(), INTEGRATE_RUN_TOOL | INTEGRATE_UNDO_TOOL)
-        && object.get(CONFIRM_ARGUMENT) != Some(&Value::Bool(true))
-    {
+    if tool.name == INTEGRATE_RUN_TOOL && object.get(CONFIRM_ARGUMENT) != Some(&Value::Bool(true)) {
         return Err(argument_error(INVALID_TOOL_PARAMS));
     }
     let mut options = Vec::new();
@@ -2092,7 +2077,7 @@ fn parse_nested(
     if name == LEASE_TAKE_TOOL {
         return Err(validation(NESTED_TAKE));
     }
-    if matches!(name, INTEGRATE_RUN_TOOL | INTEGRATE_UNDO_TOOL) {
+    if name == INTEGRATE_RUN_TOOL {
         return Err(validation(NESTED_PREVIEW_REQUIRED));
     }
     parse_tool(name, words.into_iter().skip(consumed).collect(), global)

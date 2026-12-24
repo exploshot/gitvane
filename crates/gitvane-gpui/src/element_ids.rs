@@ -778,9 +778,6 @@ pub const COMPOSER_SKIP_HOOKS_ID: &str = "composer-skip-hooks";
 pub const DISCARD_CONFIRM_SELECTOR: &str = "discard-confirmation";
 pub const DISCARD_CONFIRM_ID: &str = "discard-confirm";
 pub const DISCARD_CANCEL_ID: &str = "discard-cancel";
-pub const UNDO_CONFIRM_SELECTOR: &str = "undo-confirmation";
-pub const UNDO_CONFIRM_ID: &str = "undo-confirm";
-pub const UNDO_CANCEL_ID: &str = "undo-cancel";
 
 #[derive(Clone, Copy)]
 pub struct ConfirmationIds {
@@ -824,11 +821,6 @@ pub const SEQUENCE_ABORT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: "sequence-abort-confirm",
     cancel_id: "sequence-abort-cancel",
     selector: "sequence-abort-confirmation",
-};
-pub const UNDO_CONFIRMATION: ConfirmationIds = ConfirmationIds {
-    confirm_id: UNDO_CONFIRM_ID,
-    cancel_id: UNDO_CANCEL_ID,
-    selector: UNDO_CONFIRM_SELECTOR,
 };
 
 pub const DANGER_ZONE_SELECTOR: &str = "settings-danger-zone";
@@ -880,8 +872,6 @@ pub const INTEGRATION_CONFIRM_ID: &str = "integration-confirm";
 pub const INTEGRATION_CANCEL_ID: &str = "integration-cancel";
 pub const SESSIONS_PANEL_SELECTOR: &str = "recovered-sessions";
 pub const RECOVERIES_PANEL_SELECTOR: &str = "paused-rebases";
-pub const UNDO_PANEL_SELECTOR: &str = "integration-undo";
-pub const UNDO_INTEGRATION_ID: &str = "integration-undo-action";
 pub const CONFLICTS_PANEL_SELECTOR: &str = "conflicts-panel";
 pub const CONFLICTS_SUBMIT_ID: &str = "conflicts-submit";
 pub const CONFLICTS_CLOSE_ID: &str = "conflicts-close";
@@ -2554,3 +2544,10 @@ pub const REWRITE_WARNING_SUFFIX: &str = "rewrite-warning";
 pub fn companion_permission_id(capability: CompanionCapability) -> String {
     format!("companion-permission-{capability:?}")
 }
+
+pub const REPOSITORY_UNDO_ID: &str = "repository-undo";
+pub const REPOSITORY_REDO_ID: &str = "repository-redo";
+pub const GIT_UNDO_MODAL_SELECTOR: &str = "git-undo-modal";
+pub const GIT_UNDO_CONFIRM_ID: &str = "git-undo-confirm";
+pub const GIT_UNDO_CANCEL_ID: &str = "git-undo-cancel";
+pub const GIT_UNDO_REMOTES_ID: &str = "git-undo-remotes";

@@ -100,6 +100,7 @@ impl RepositoryView {
             vec![MutationOperation::DeleteDiscard { id: id.clone() }],
         );
         self.spawn_tracked(copy::JOB_DELETING_DISCARD, deleting, cx, move |view, outcome, cx| {
+            view.load_undo_steps(cx);
             match outcome {
                 Ok(_) => view.discards_modal.model.remove_entry(&id),
                 Err(error) => view.report_operation_error(copy::DISCARDS_DELETE_FAILED, &error, cx),

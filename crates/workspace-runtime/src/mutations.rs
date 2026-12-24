@@ -186,11 +186,6 @@ pub enum MutationOperation {
         request: BranchIntegrationRequest,
         pause: RebasePause,
     },
-    UndoBranchIntegration {
-        branch_ref: String,
-        expected_current_oid: String,
-        previous_oid: String,
-    },
     CleanupBranch {
         candidate: git_engine::MergeCleanupCandidate,
         condition: git_engine::BranchCleanupCondition,
@@ -441,7 +436,6 @@ pub enum MutationResult {
     AbortBranchIntegrationMerge(()),
     ContinueBranchIntegrationRebase(BranchIntegrationOutcome),
     AbortBranchIntegrationRebase(()),
-    UndoBranchIntegration(BranchIntegrationOutcome),
     CleanupBranch(shared_types::MergeCleanup),
     RemoveBranchAndWorktree(BranchRemovalOutcome),
     UndoBranchRemoval(BranchRemovalUndo),
@@ -591,7 +585,6 @@ impl MutationOperation {
             Self::AbortBranchIntegrationMerge { .. } => "abort_branch_integration_merge",
             Self::ContinueBranchIntegrationRebase { .. } => "continue_branch_integration_rebase",
             Self::AbortBranchIntegrationRebase { .. } => "abort_branch_integration_rebase",
-            Self::UndoBranchIntegration { .. } => "undo_branch_integration",
             Self::CleanupBranch { .. } => "cleanup_branch",
             Self::RemoveBranchAndWorktree { .. } => "remove_branch_and_worktree",
             Self::UndoBranchRemoval { .. } => "undo_branch_removal",
@@ -715,7 +708,6 @@ impl MutationResult {
         into_abort_branch_integration_merge => AbortBranchIntegrationMerge: (),
         into_continue_branch_integration_rebase => ContinueBranchIntegrationRebase: BranchIntegrationOutcome,
         into_abort_branch_integration_rebase => AbortBranchIntegrationRebase: (),
-        into_undo_branch_integration => UndoBranchIntegration: BranchIntegrationOutcome,
         into_add_worktree => AddWorktree: WorktreeState,
         into_add_detached_worktree => AddDetachedWorktree: WorktreeState,
         into_remove_worktree => RemoveWorktree: WorktreeState,
@@ -827,7 +819,6 @@ impl MutationResult {
                     Self::AbortBranchIntegrationRebase(_),
                     MutationOperation::AbortBranchIntegrationRebase { .. }
                 )
-                | (Self::UndoBranchIntegration(_), MutationOperation::UndoBranchIntegration { .. })
                 | (Self::CleanupBranch(_), MutationOperation::CleanupBranch { .. })
                 | (
                     Self::RemoveBranchAndWorktree(_),
@@ -1476,17 +1467,6 @@ fn dispatch_mutation(
             environment,
         )
         .map(MutationResult::AbortBranchIntegrationRebase),
-        MutationOperation::UndoBranchIntegration {
-            branch_ref,
-            expected_current_oid,
-            previous_oid,
-        } => crate::branch_integration::undo_branch_integration_impl(
-            path,
-            &branch_ref,
-            &expected_current_oid,
-            &previous_oid,
-        )
-        .map(MutationResult::UndoBranchIntegration),
         MutationOperation::CleanupBranch { candidate, condition } => {
             git_engine::stage_branch_cleanup(path, &candidate, &condition, environment, staged)
                 .map(MutationResult::CleanupBranch)

@@ -21,6 +21,8 @@ actions!(
         PullRepository,
         PushRepository,
         CommitStaged,
+        UndoRepository,
+        RedoRepository,
         ConfirmDialog,
         CancelDialog,
         StageSelected,
@@ -87,6 +89,7 @@ pub const PULL_REQUESTS_LIST_CONTEXT: &str = "PullRequestsList";
 const PULL_REQUESTS_LIST_SCOPE: &str = "PullRequestsList && !TextField";
 pub const ISSUES_LIST_CONTEXT: &str = "IssuesList";
 const ISSUES_LIST_SCOPE: &str = "IssuesList && !TextField";
+const REPOSITORY_UNDO_SCOPE: &str = "RepositoryView && !TextField";
 const OUTSIDE_TEXT_FIELD: &str = "!TextField";
 const OUTSIDE_CODE_EDITOR: &str = "!CodeEditor";
 pub const CODE_EDITOR_CONTEXT: &str = "CodeEditor";
@@ -444,6 +447,10 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             alt("down"),
         )
         .outside_text(),
+        repo::<UndoRepository>(UNDO_REPOSITORY_ID, copy::UNDO_LABEL, primary("z"))
+            .scoped(REPOSITORY_UNDO_SCOPE),
+        repo::<RedoRepository>(REDO_REPOSITORY_ID, copy::REDO_LABEL, primary_shift("z"))
+            .scoped(REPOSITORY_UNDO_SCOPE),
         repo::<CommitStaged>(COMMIT_STAGED_ID, copy::SHORTCUT_COMMIT_LABEL, primary("enter"))
             .scoped(OUTSIDE_DIALOG),
         workspace::<ConfirmDialog>(

@@ -165,16 +165,13 @@ fn fast_forward_moves_target_and_records_reflog_undo() {
     let outcome = fixture
         .integrate(&fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward))
         .expect("fast-forward");
-    let BranchIntegrationOutcome::Applied {
-        previous_oid, result_oid, moved_commits, undo_ref, ..
-    } = outcome
+    let BranchIntegrationOutcome::Applied { previous_oid, result_oid, moved_commits, .. } = outcome
     else {
         panic!("expected applied outcome")
     };
     assert_eq!(previous_oid, fixture.base.to_string());
     assert_eq!(result_oid, fixture.feature.to_string());
     assert_eq!(moved_commits, 1);
-    assert_eq!(undo_ref, format!("{MAIN}@{{1}}"));
     assert_eq!(tip(&fixture.repository, MAIN), fixture.feature);
     assert_eq!(
         fs::read_to_string(Path::new(fixture.path()).join(FILE)).expect("updated file"),
@@ -232,15 +229,6 @@ fn rebase_replays_source_onto_target_without_touching_target() {
             .graph_descendant_of(tip(&fixture.repository, FEATURE), main)
             .expect("descendant")
     );
-    let undone = git_engine::undo_branch_integration(
-        fixture.path(),
-        FEATURE,
-        &result_oid,
-        &fixture.feature.to_string(),
-    )
-    .expect("undo drag rebase");
-    assert!(matches!(undone, BranchIntegrationOutcome::Undone { .. }));
-    assert_eq!(tip(&fixture.repository, FEATURE), fixture.feature);
 }
 
 #[test]
@@ -660,63 +648,6 @@ fn locked_target_refuses_and_restores_the_checkout() {
         fs::read_to_string(Path::new(fixture.path()).join(FILE)).expect("restored file"),
         BASE_CONTENT
     );
-}
-
-#[test]
-fn undo_requires_latest_integration_reflog_entry() {
-    let fixture = Fixture::new();
-    let request = fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward);
-    fixture.integrate(&request).expect("fast forward");
-    let undone = git_engine::undo_branch_integration(
-        fixture.path(),
-        MAIN,
-        &fixture.feature.to_string(),
-        &fixture.base.to_string(),
-    )
-    .expect("undo integration");
-    assert!(matches!(undone, BranchIntegrationOutcome::Undone { .. }));
-    assert_eq!(tip(&fixture.repository, MAIN), fixture.base);
-    assert_eq!(fs::read_to_string(fixture.path.join(FILE)).expect("restored file"), BASE_CONTENT);
-    let stale = git_engine::undo_branch_integration(
-        fixture.path(),
-        MAIN,
-        &fixture.feature.to_string(),
-        &fixture.base.to_string(),
-    );
-    assert!(matches!(
-        stale,
-        Err(Error::BranchIntegration { reason: BranchIntegrationRejection::Stale { .. } })
-    ));
-}
-
-#[test]
-fn undo_preview_refuses_dirty_checked_out_branch() {
-    let fixture = Fixture::new();
-    fixture
-        .integrate(&fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward))
-        .expect("fast forward");
-    fs::write(fixture.path.join(FILE), "dirty\n").expect("dirty target");
-    let preview = git_engine::preview_undo_branch_integration(
-        fixture.path(),
-        MAIN,
-        &fixture.feature.to_string(),
-        &fixture.base.to_string(),
-    );
-    assert!(matches!(
-        preview,
-        Err(Error::BranchIntegration { reason: BranchIntegrationRejection::DirtyTarget { .. } })
-    ));
-    let undo = git_engine::undo_branch_integration(
-        fixture.path(),
-        MAIN,
-        &fixture.feature.to_string(),
-        &fixture.base.to_string(),
-    );
-    assert!(matches!(
-        undo,
-        Err(Error::BranchIntegration { reason: BranchIntegrationRejection::DirtyTarget { .. } })
-    ));
-    assert_eq!(tip(&fixture.repository, MAIN), fixture.feature);
 }
 
 const SCRATCH: &str = "scratch.txt";

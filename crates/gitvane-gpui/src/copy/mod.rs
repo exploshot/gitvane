@@ -61,6 +61,7 @@ mod spaces;
 mod stack;
 mod switch;
 mod text;
+mod undo;
 mod working_tree;
 mod worktrees_modal;
 
@@ -127,6 +128,7 @@ pub use spaces::*;
 pub use stack::*;
 pub use switch::*;
 pub use text::*;
+pub use undo::*;
 pub use working_tree::*;
 pub use worktrees_modal::*;
 

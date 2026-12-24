@@ -9,7 +9,7 @@ const SOURCE_OID: &str = "1111111111111111111111111111111111111111";
 const TARGET_OID: &str = "2222222222222222222222222222222222222222";
 const WORKTREE: &str = "/repo";
 const SEQUENCER: &str = "/repo/.git/rebase";
-const EXPECTED_MUTATION_OPERATIONS: usize = 8;
+const EXPECTED_MUTATION_OPERATIONS: usize = 7;
 
 #[test]
 fn branch_integration_mutations_round_trip_for_remote_targets() {
@@ -28,7 +28,6 @@ fn branch_integration_mutations_round_trip_for_remote_targets() {
         result_oid: SOURCE_OID.to_owned(),
         moved_commits: 1,
         moved_commit_ids: vec![SOURCE_OID.to_owned()],
-        undo_ref: format!("{TARGET_REF}@{{1}}"),
         leftover: None,
     };
     let mutations = [
@@ -85,18 +84,6 @@ fn branch_integration_mutations_round_trip_for_remote_targets() {
                 pause,
             },
             MutationResult::AbortBranchIntegrationRebase(()),
-        ),
-        (
-            MutationOperation::UndoBranchIntegration {
-                branch_ref: TARGET_REF.to_owned(),
-                expected_current_oid: SOURCE_OID.to_owned(),
-                previous_oid: TARGET_OID.to_owned(),
-            },
-            MutationResult::UndoBranchIntegration(BranchIntegrationOutcome::Undone {
-                branch_ref: TARGET_REF.to_owned(),
-                previous_oid: SOURCE_OID.to_owned(),
-                result_oid: TARGET_OID.to_owned(),
-            }),
         ),
     ];
     assert_eq!(mutations.len(), EXPECTED_MUTATION_OPERATIONS);

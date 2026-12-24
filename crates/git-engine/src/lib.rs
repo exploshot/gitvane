@@ -159,8 +159,7 @@ pub use branch_integration::{
     continue_branch_integration_merge, continue_branch_integration_rebase,
     get_branch_integration_conflicts, integrate_branches, list_branch_integration_moved_commits,
     list_branch_integration_sessions, preview_branch_integration,
-    preview_branch_integration_scoped, preview_undo_branch_integration,
-    resolve_branch_integration_conflicts, undo_branch_integration,
+    preview_branch_integration_scoped, resolve_branch_integration_conflicts,
 };
 pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;

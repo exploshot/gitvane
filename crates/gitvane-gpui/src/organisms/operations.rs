@@ -10,9 +10,9 @@ use std::rc::Rc;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, ScrollRegion, TextInput,
-    action_click, badge, button, edit_action, icon_button, muted_text, press, press_if, pressable,
-    scrollbar_frame, scrolled_rows, secondary_button, section_title, text_action, text_input,
-    virtual_list,
+    TooltipExt, action_click, badge, button, edit_action, icon_button, muted_text, press, press_if,
+    pressable, scrollbar_frame, scrolled_rows, secondary_button, section_title, text_action,
+    text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -30,17 +30,16 @@ use crate::element_ids::{
     REBASE_CANCEL_ID, REBASE_HEAD_ID, REBASE_KEEP_ID, REBASE_NEXT_ID, REBASE_PANEL_SELECTOR,
     REBASE_PREVIEW_SELECTOR, REBASE_PREVIOUS_ID, REBASE_REPLACE_ID, REBASE_REPLACEMENT_SELECTOR,
     REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR, SCROLL_FRAME_SUFFIX,
-    SEQUENCE_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR, UNDO_CONFIRMATION, UNDO_INTEGRATION_ID,
-    UNDO_PANEL_SELECTOR, conflict_file_id, conflict_hunk_id, conflict_hunk_line_id,
-    conflict_overview_tick_id, conflict_pane_id, integration_choice_id, operation_button_id,
-    recovery_abort_id, recovery_close_id, recovery_continue_id, session_resume_id,
+    SEQUENCE_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR, conflict_file_id, conflict_hunk_id,
+    conflict_hunk_line_id, conflict_overview_tick_id, conflict_pane_id, integration_choice_id,
+    operation_button_id, recovery_abort_id, recovery_close_id, recovery_continue_id,
+    session_resume_id,
 };
 use crate::model::{
     BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, ConsequenceView,
     HunkPick, HunkState, IntegrationDialog, LineSelection, ManagementConfirmation, OperationAction,
     OperationKind, PageMove, RebaseDraft, RebaseTyped, RecoveryRow, RepositoryData, ResultEditor,
-    SessionRow, StepMove, UndoOffer, integration_commits_line, integration_label, integration_slug,
-    short_oid,
+    SessionRow, StepMove, integration_commits_line, integration_label, integration_slug, short_oid,
 };
 use crate::molecules::{
     HunkStep, HunkStepper, RebaseStepHandlers, conflict_editor_pane, conflict_file_row,
@@ -506,29 +505,6 @@ fn recovery_block(
             )
         }))
 }
-pub fn integration_undo(offer: &UndoOffer, on_action: &ActionHandler<OperationAction>) -> Div {
-    if offer.confirming() {
-        return panel_frame(UNDO_PANEL_SELECTOR).child(discard_confirmation(
-            UNDO_CONFIRMATION,
-            copy::UNDO_PREVIEW_TITLE,
-            &offer.summary(),
-            copy::UNDO_PREVIEW_WARNING,
-            copy::OPS_UNDO,
-            Box::new(action_click(on_action, OperationAction::ConfirmUndo)),
-            Box::new(action_click(on_action, OperationAction::CancelUndo)),
-        ));
-    }
-    panel_frame(UNDO_PANEL_SELECTOR).child(
-        layout::inline(layout::LOOSE).child(muted_text(copy::INTEGRATION_APPLIED)).child(
-            text_action(
-                UNDO_INTEGRATION_ID,
-                copy::OPS_UNDO,
-                press(action_click(on_action, OperationAction::UndoIntegration)),
-            ),
-        ),
-    )
-}
-
 #[derive(Default)]
 pub struct ConflictScrolls {
     pub hunks: ScrollHandle,
@@ -933,4 +909,109 @@ pub fn rebase_panel(
                     .debug_selector(|| REBASE_CANCEL_ID.to_owned()),
                 ),
         )
+}
+
+pub fn undo_controls(
+    model: &crate::model::UndoModel,
+    unavailable: Option<&'static str>,
+    on_action: &ActionHandler<OperationAction>,
+) -> Div {
+    use crate::element_ids::{REPOSITORY_REDO_ID, REPOSITORY_UNDO_ID};
+    layout::inline(layout::COMPACT).flex_none().children(
+        [
+            (false, REPOSITORY_UNDO_ID, IconName::Undo2, copy::UNDO_LABEL, OperationAction::Undo),
+            (true, REPOSITORY_REDO_ID, IconName::Redo2, copy::REDO_LABEL, OperationAction::Redo),
+        ]
+        .into_iter()
+        .map(|(redo, id, icon, label, action)| {
+            icon_button(
+                id,
+                icon,
+                label,
+                IconButtonKind::Compact,
+                press_if(
+                    unavailable.is_none()
+                        && model.confirmation.is_none()
+                        && model.step(redo).is_ok(),
+                    action_click(on_action, action),
+                ),
+            )
+            .hint(match unavailable {
+                Some(reason) => reason.to_owned(),
+                None => model.tooltip(redo),
+            })
+        }),
+    )
+}
+
+pub fn git_undo_modal(
+    confirmation: &crate::model::UndoConfirmation,
+    focus: &FocusHandle,
+    scroll: &ScrollHandle,
+    on_action: &ActionHandler<OperationAction>,
+) -> AnyElement {
+    use crate::element_ids::{
+        GIT_UNDO_CANCEL_ID, GIT_UNDO_CONFIRM_ID, GIT_UNDO_MODAL_SELECTOR, GIT_UNDO_REMOTES_ID,
+    };
+    let label = if confirmation.redo { copy::REDO_LABEL } else { copy::UNDO_LABEL };
+    modal_shell(
+        &ModalShell {
+            selector: GIT_UNDO_MODAL_SELECTOR,
+            width_px: theme::CONFIRM_MODAL_WIDTH_PX,
+            height_px: theme::UNDO_MODAL_HEIGHT_PX,
+            focus,
+        },
+        ModalSections {
+            header: super::modal_bar().child(section_title(label)),
+            toolbar: v_flex()
+                .p_3()
+                .flex_none()
+                .child(
+                    muted_text(SharedString::from(copy::undo_step(
+                        &confirmation.step,
+                        confirmation.redo,
+                    )))
+                    .truncate(),
+                )
+                .child(muted_text(copy::UNDO_FILES_WARNING)),
+            body: v_flex()
+                .flex_1()
+                .min_h_0()
+                .px_3()
+                .child(div().h(px(theme::UNDO_REMOTE_NOTE_HEIGHT_PX)).flex_none().children(
+                    (!confirmation.remotes.is_empty()).then(|| muted_text(copy::UNDO_REMOTE_NOTE)),
+                ))
+                .child(
+                    scrollbar_frame(
+                        GIT_UNDO_REMOTES_ID,
+                        scroll,
+                        v_flex().id(GIT_UNDO_REMOTES_ID).children(
+                            confirmation
+                                .remotes
+                                .iter()
+                                .map(|remote| muted_text(SharedString::from(remote.clone()))),
+                        ),
+                    )
+                    .flex_1()
+                    .min_h_0(),
+                ),
+            footer: super::modal_bar()
+                .justify_end()
+                .child(secondary_button(
+                    GIT_UNDO_CANCEL_ID,
+                    copy::CANCEL,
+                    action_click(on_action, OperationAction::CancelUndo),
+                ))
+                .child(button(
+                    ButtonKind::Primary,
+                    GIT_UNDO_CONFIRM_ID,
+                    label,
+                    press(action_click(on_action, OperationAction::ConfirmUndo)),
+                )),
+        },
+        {
+            let cancel = action_click(on_action, OperationAction::CancelUndo);
+            move |_, window, cx| cancel(&ClickEvent::default(), window, cx)
+        },
+    )
 }

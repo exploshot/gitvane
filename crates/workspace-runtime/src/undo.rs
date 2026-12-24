@@ -175,6 +175,20 @@ pub(crate) fn undo_scope(
         MutationOperation::HistoryEdit { .. } => {
             Some(head_scope(UndoKind::HistoryEdit, "Edit history"))
         }
+        MutationOperation::IntegrateBranches { request }
+        | MutationOperation::ContinueBranchIntegrationMerge { request, .. }
+        | MutationOperation::ContinueBranchIntegrationRebase { request, .. } => {
+            let rebase = request.operation == shared_types::BranchIntegrationOperation::Rebase;
+            let branch = if rebase { &request.source_ref } else { &request.target_ref };
+            Some(UndoScope {
+                head: true,
+                ..branch_scope(
+                    if rebase { UndoKind::Rebase } else { UndoKind::Merge },
+                    branch,
+                    vec![branch.trim_start_matches(LOCAL_BRANCH_PREFIX).to_owned()],
+                )
+            })
+        }
         MutationOperation::Undo { .. }
         | MutationOperation::Redo { .. }
         | MutationOperation::SaveWorkingFile { .. }
@@ -188,13 +202,9 @@ pub(crate) fn undo_scope(
         | MutationOperation::DeleteDiscard { .. }
         | MutationOperation::ApplyPatch { .. }
         | MutationOperation::RevertHunk { .. }
-        | MutationOperation::IntegrateBranches { .. }
         | MutationOperation::ResolveBranchIntegrationConflicts { .. }
-        | MutationOperation::ContinueBranchIntegrationMerge { .. }
         | MutationOperation::AbortBranchIntegrationMerge { .. }
-        | MutationOperation::ContinueBranchIntegrationRebase { .. }
         | MutationOperation::AbortBranchIntegrationRebase { .. }
-        | MutationOperation::UndoBranchIntegration { .. }
         | MutationOperation::UndoBranchRemoval { .. }
         | MutationOperation::AddWorktree { .. }
         | MutationOperation::AddWorktreeFromStart { .. }

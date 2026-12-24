@@ -164,9 +164,27 @@ fn csharp_field_receiver_rejects_the_same_member_on_another_type() {
 }
 
 #[test]
-fn csharp_loop_variable_hides_the_field_of_the_same_name() {
-    let body = "foreach (Other timetable in others) { return timetable.Previous(); } return 0;";
-    assert_eq!(connections(&csharp_field_receiver_analysis("Timetable", body)), BTreeSet::new());
+fn csharp_variables_hide_the_field_of_the_same_name() {
+    for body in [
+        "foreach (Other timetable in others) { return timetable.Previous(); } return 0;",
+        "if (other is Other timetable) { return timetable.Previous(); } return 0;",
+        "return others.Sum(timetable => timetable.Previous());",
+        "if (Find(out Other timetable)) { return timetable.Previous(); } return 0;",
+        "try { Run(); } catch (Other timetable) { return timetable.Previous(); } return 0;",
+        "return (from Other timetable in others select timetable.Previous()).First();",
+    ] {
+        let analysis = csharp_field_receiver_analysis("Timetable", body);
+        assert_eq!(connections(&analysis), BTreeSet::new(), "{body}");
+    }
+}
+
+#[test]
+fn csharp_case_variable_leaves_the_field_alone_after_the_switch() {
+    let body = "switch (other) { case Other timetable: break; } return timetable.Previous();";
+    assert_eq!(
+        connections(&csharp_field_receiver_analysis("Timetable", body)),
+        BTreeSet::from(symbol_edges("schedule/Timetable.cs", "ferry/Office.cs", "Next")),
+    );
 }
 
 #[test]

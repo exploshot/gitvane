@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use gitvane_core::pull_request_sync::SyncProgress;
 use gitvane_core::repository_pull_requests::FIRST_PAGE;
 use gpui::{
-    AnyElement, App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
+    AnyElement, App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
 use shared_errors::Error;
@@ -476,7 +476,7 @@ impl RepositoryView {
             match applied {
                 Err(error) => {
                     if view.repository_pull_requests.fail_load(generation) {
-                        view.repository_pull_requests.preview_mut().cancel_request();
+                        view.preview_host.update(cx, |host, _| host.cancel_request());
                         view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
                     }
                 }
@@ -633,7 +633,7 @@ impl RepositoryView {
     }
 
     pub fn open_preview(&mut self, number: u64, cx: &mut Context<Self>) {
-        self.repository_pull_requests.preview_mut().request(number);
+        self.preview_host.update(cx, |host, _| host.request(number));
         if self.pull_requests_untouched() {
             self.load_repository_pull_requests(false, cx);
         }
@@ -644,8 +644,8 @@ impl RepositoryView {
         if self.repository_pull_requests.is_loading() {
             return;
         }
-        if let Some(number) = self.repository_pull_requests.preview_mut().take_requested() {
-            let shown = self.repository_pull_requests.preview_side(PreviewSide::Head).shows(number);
+        if let Some(number) = self.preview_host.update(cx, |host, _| host.take_requested()) {
+            let shown = self.preview_host.read(cx).shows(number);
             let action = if shown { PreviewAction::Refresh } else { PreviewAction::Open(number) };
             self.preview_action(PreviewSide::Head, action, cx);
         }
@@ -741,6 +741,7 @@ impl RepositoryView {
             });
             match applied {
                 Ok(()) => {
+                    view.settle_previews(cx);
                     view.announce_pull_request_notices(cx);
                     view.walk_repository_pull_request_search(cx)
                 }
@@ -894,6 +895,7 @@ impl RepositoryView {
             match applied {
                 Ok(()) => {
                     if view.repository_pull_requests.admits(generation) {
+                        view.settle_previews(cx);
                         view.refresh_merge_options(false, cx);
                     }
                     view.announce_pull_request_notices(cx);
@@ -1383,8 +1385,8 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.resolve_outbox(operation, cx))
             });
         let model = &self.repository_pull_requests;
-        let preview = model.preview_panel();
-        let comparison = model.comparison_view();
+        let (preview, comparison) =
+            self.preview_host.read(cx).panels(model.selected_row().map(|row| row.number));
         let (_, on_issue, _) = self.card_actions(&cx.entity());
         match model.selected_row() {
             Some(row) => pull_request_detail(
@@ -1393,6 +1395,7 @@ impl RepositoryView {
                     stack: &self.pr_stack,
                     row,
                     ci: model.ci(),
+                    preview_unavailable: Some(copy::REVIEW_PREVIEW_TARGET_MISSING),
                     preview: preview.as_ref(),
                     comparison: comparison.as_ref(),
                     conversation: model.conversation(),
@@ -1412,10 +1415,6 @@ impl RepositoryView {
     }
 
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {
-        Self::preview_handler(&cx.entity())
-    }
-
-    pub fn preview_handler(entity: &Entity<Self>) -> RepositoryPullRequestsHandler {
-        Self::bind(entity, Self::pull_requests_action)
+        Self::bind(&cx.entity(), Self::pull_requests_action)
     }
 }

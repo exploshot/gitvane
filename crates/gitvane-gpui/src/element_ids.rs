@@ -2556,3 +2556,19 @@ pub const GIT_UNDO_MODAL_SELECTOR: &str = "git-undo-modal";
 pub const GIT_UNDO_CONFIRM_ID: &str = "git-undo-confirm";
 pub const GIT_UNDO_CANCEL_ID: &str = "git-undo-cancel";
 pub const GIT_UNDO_REMOTES_ID: &str = "git-undo-remotes";
+
+pub fn pr_bucket_more_id(bucket: shared_types::pull_request_inbox::PrInboxBucket) -> SharedString {
+    match bucket {
+        shared_types::pull_request_inbox::PrInboxBucket::Authored => "pr-authored-more".into(),
+        shared_types::pull_request_inbox::PrInboxBucket::ReviewRequested => {
+            "pr-requested-more".into()
+        }
+    }
+}
+
+pub const PR_PREVIEW_DETAILS_ID: &str = "pr-preview-details";
+pub const PR_PREVIEW_MODAL_ID: &str = "pr-preview-modal";
+pub const PR_PREVIEW_MODAL_SCROLL_ID: &str = "pr-preview-modal-scroll";
+pub const PR_PREVIEW_MODAL_CLOSE_ID: &str = "pr-preview-modal-close";
+
+pub const PR_PREVIEW_COMPARISON_SCROLL_ID: &str = "pr-preview-comparison-scroll";

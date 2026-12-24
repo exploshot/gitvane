@@ -11,7 +11,7 @@ use shared_types::preview::{
     PreviewUnavailable,
 };
 use shared_types::provider::ProviderChangedFile;
-use workspace_runtime::preview::{PreviewReview, PreviewReviewState};
+use workspace_runtime::preview::{PreviewLaunch, PreviewReview, PreviewReviewState};
 use workspace_runtime::preview_adapter::read_report;
 
 const NUMBER: u64 = 7;
@@ -64,23 +64,33 @@ fn opened(session: PreviewSessionOutcome) -> PreviewModel {
 
 #[test]
 fn a_closed_preview_is_left_to_stop_even_when_its_start_finishes_later() {
+    let mut attached = opened(running());
+    attached.close();
+    assert!(attached.take_abandoned().is_empty());
+
     let mut active = opened(running());
+    active.apply_launch(active.sequence(), PreviewLaunch { session: running(), started: true });
     active.close();
-    assert_eq!(active.take_abandoned(), [identity()]);
+    assert_eq!(active.take_abandoned(), [(identity(), 1)]);
     assert!(active.take_abandoned().is_empty());
 
     let mut unreadable = opened(running());
+    unreadable
+        .apply_launch(unreadable.sequence(), PreviewLaunch { session: running(), started: true });
     let failed_read = PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage);
     assert!(unreadable.apply_poll(unreadable.sequence(), failed_read));
     unreadable.close();
-    assert_eq!(unreadable.take_abandoned(), [identity()]);
+    assert_eq!(unreadable.take_abandoned(), [(identity(), 1)]);
 
     let mut starting = opened(PreviewSessionOutcome::Absent);
     let started = starting.sequence();
     starting.close();
     assert!(starting.take_abandoned().is_empty());
+    starting.apply_launch(started, PreviewLaunch { session: running(), started: true });
+    assert_eq!(starting.take_abandoned(), [(identity(), 1)]);
     starting.apply_session(started, running());
-    assert_eq!(starting.take_abandoned(), [identity()]);
+    starting.apply_launch(started, PreviewLaunch { session: running(), started: false });
+    assert!(starting.take_abandoned().is_empty());
 }
 
 #[test]

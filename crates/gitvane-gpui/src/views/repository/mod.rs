@@ -199,11 +199,10 @@ mod issue_pill;
 mod issues;
 mod local_review;
 mod management;
-mod modal_focus;
-mod operations;
+pub(crate) mod modal_focus;
+pub(super) mod operations;
 mod ownership;
 mod pin;
-mod pull_request_preview;
 mod pull_requests;
 mod ref_menu;
 mod rejected_push;
@@ -354,10 +353,10 @@ impl gpui::Global for OpenRepositories {}
 pub struct RepositoryView {
     history_scopes: HistoryScopes,
     scroll_anchor: Option<ScrollAnchor>,
-    runtime: RepositoryRuntime,
-    path: PathBuf,
-    messages: Entity<MessageCentre>,
-    jobs: Entity<BackgroundJobs>,
+    pub(super) runtime: RepositoryRuntime,
+    pub(super) path: PathBuf,
+    pub(super) messages: Entity<MessageCentre>,
+    pub(super) jobs: Entity<BackgroundJobs>,
     state: RepositoryState,
     data_revision: u64,
     base_sections: RefCell<Option<BaseSections>>,
@@ -554,9 +553,8 @@ pub struct RepositoryView {
     saved_views: Vec<SavedRow>,
     settings: RepositorySettingsModel,
     integrations: integrations::IntegrationsState,
-    repository_pull_requests: RepositoryPullRequestsModel,
-    preview_pages: pull_request_preview::PreviewPages,
-    preview_form_focus: FocusHandle,
+    pub(super) repository_pull_requests: RepositoryPullRequestsModel,
+    pub(super) preview_host: Entity<super::pull_request_preview::PullRequestPreviewHost>,
     outbox: OutboxList,
     local_review: LocalReviewModel,
     pull_requests_focus: FocusHandle,
@@ -602,6 +600,18 @@ impl RepositoryView {
         if let Some(draft) = drafts.borrow_mut().take(&path) {
             composer = draft;
         }
+        let preview_host = cx.new(|cx| {
+            super::pull_request_preview::PullRequestPreviewHost::new(
+                runtime.clone(),
+                path.clone(),
+                Default::default(),
+                None,
+                messages.clone(),
+                jobs.clone(),
+                cx,
+            )
+        });
+        cx.observe(&preview_host, |_, _, cx| cx.notify()).detach();
         let mut view = Self {
             history_scopes: HistoryScopes::new(&cx.entity(), &messages, cx),
             runtime,
@@ -806,8 +816,7 @@ impl RepositoryView {
             settings: RepositorySettingsModel::default(),
             integrations: integrations::IntegrationsState::new(cx),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
-            preview_pages: pull_request_preview::PreviewPages::default(),
-            preview_form_focus: cx.focus_handle(),
+            preview_host,
             outbox: OutboxList::default(),
             local_review: LocalReviewModel::default(),
             pull_requests_focus: cx.focus_handle(),
@@ -830,7 +839,6 @@ impl RepositoryView {
         .detach();
         view.dismiss_notices_on_release(cx);
         view.finish_operation_job_on_release(cx);
-        Self::stop_previews_on_release(cx);
         view.stop_code_index_on_release(cx);
         view.load_undo_steps(cx);
         view.load_workers(cx);

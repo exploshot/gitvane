@@ -61,6 +61,7 @@ impl Render for RepositoryView {
             window.focus(&self.root_focus, cx);
         }
         self.surface_was_open = surface_open;
+        self.preview_host.update(cx, |host, cx| host.take_focus(window, &self.root_focus, cx));
         self.worktrees_modal.take_focus(window, cx);
         self.discards_modal.take_focus(window, cx);
         self.discard_prompt_modal.take_focus(window, cx);
@@ -115,6 +116,9 @@ impl Render for RepositoryView {
                 this.start_undo(true, cx)
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.preview_host.read(cx).is_modal_open() {
+                    return;
+                }
                 let handled = if event.keystroke.key == KEY_ESCAPE {
                     this.close_topmost_surface(cx)
                 } else {
@@ -125,12 +129,16 @@ impl Render for RepositoryView {
                     cx.stop_propagation();
                 }
             }))
-            .capture_action(
-                cx.listener(|this, _: &MoveUp, _, cx| this.step_list(PaletteStep::Previous, cx)),
-            )
-            .capture_action(
-                cx.listener(|this, _: &MoveDown, _, cx| this.step_list(PaletteStep::Next, cx)),
-            )
+            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                if !this.preview_host.read(cx).is_modal_open() {
+                    this.step_list(PaletteStep::Previous, cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                if !this.preview_host.read(cx).is_modal_open() {
+                    this.step_list(PaletteStep::Next, cx);
+                }
+            }))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
                 this.dismiss_context_on_scroll(cx);
                 this.dismiss_ticket_card(cx);
@@ -158,7 +166,16 @@ impl Render for RepositoryView {
             .children(self.dependency_config_modal(cx))
             .children(self.dependency_fix_modal(cx))
             .children(self.switch_dialog_modal(cx))
-            .children(self.preview_form(&Self::preview_handler(&cx.entity())))
+            .children(self.preview_host.read(cx).preview_modal(
+                &super::super::pull_request_preview::PullRequestPreviewHost::handler(
+                    &self.preview_host,
+                ),
+            ))
+            .children(self.preview_host.read(cx).preview_form(
+                &super::super::pull_request_preview::PullRequestPreviewHost::handler(
+                    &self.preview_host,
+                ),
+            ))
             .children(self.workers_modal(cx))
             .children(self.worktrees_modal(cx))
             .children(self.discards_modal(cx))

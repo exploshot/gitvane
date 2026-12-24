@@ -8,8 +8,9 @@ use gitvane_core::cli_provider::{
     CreatedPullRequest, LinkedAccount, linked_account_for_repository,
 };
 use gitvane_core::dashboard_pull_requests::{
-    DashboardPullRequests, load_dashboard_pull_requests, poll_dashboard_pull_requests,
-    restore_dashboard_accounts, sweep_dashboard_pull_requests,
+    DashboardPullRequestGroup, DashboardPullRequests, load_dashboard_pull_request_page,
+    load_dashboard_pull_requests, poll_dashboard_pull_requests, restore_dashboard_accounts,
+    sweep_dashboard_pull_requests,
 };
 use gitvane_core::inbox_filters::{
     delete_saved_pr_inbox_filter_impl, list_saved_pr_inbox_filters_impl,
@@ -358,10 +359,24 @@ impl PullRequestRuntime {
         &self,
         filter: PrInboxFilter,
         state: PrQueryState,
+        retained: [usize; 2],
     ) -> RuntimeFuture<DashboardPullRequests> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
-            load_dashboard_pull_requests(&environment, &state, &filter).await
+            load_dashboard_pull_requests(&environment, &state, &filter, retained).await
+        })
+    }
+
+    pub fn load_page(
+        &self,
+        filter: PrInboxFilter,
+        state: PrQueryState,
+        bucket: shared_types::pull_request_inbox::PrInboxBucket,
+        offset: usize,
+    ) -> RuntimeFuture<DashboardPullRequestGroup> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            load_dashboard_pull_request_page(&environment, &state, &filter, bucket, offset).await
         })
     }
 

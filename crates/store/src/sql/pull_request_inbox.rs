@@ -745,6 +745,7 @@ pub fn list_pull_request_inbox(
     state: &PrQueryState,
     filter: &PrInboxFilter,
     limit: u32,
+    offset: usize,
 ) -> Result<PullRequestInboxListing> {
     if !(MIN_PR_INBOX_LIST_LIMIT..=PR_INBOX_LIST_LIMIT).contains(&limit) {
         return Err(Error::Validation { reason: format!("{LIMIT_OUT_OF_RANGE}: {limit}") });
@@ -811,8 +812,10 @@ pub fn list_pull_request_inbox(
             .cmp(&left.stored.provider_updated_at)
             .then_with(|| right.stored.id.cmp(&left.stored.id))
     });
-    let truncated = matched.len() > page;
-    matched.truncate(page);
+    let mut matched = matched.into_iter().skip(offset);
+    let rows = matched.by_ref().take(page).collect::<Vec<_>>();
+    let truncated = matched.next().is_some();
+    let matched = rows;
 
     let mut rows = Vec::with_capacity(matched.len());
     for member in matched {

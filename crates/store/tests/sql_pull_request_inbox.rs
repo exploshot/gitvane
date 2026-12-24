@@ -688,3 +688,90 @@ async fn first_pull_requests_of_a_repository_registered_in_the_same_page_are_rea
     assert_eq!(cached_titles.len(), items.len());
     assert_eq!(cached_titles, vec!["pr-first", "pr-second"]);
 }
+
+#[tokio::test]
+async fn inbox_pages_keep_the_cap_and_reach_every_row_in_each_bucket() {
+    let directory = scratch();
+    let store = open_with_accounts(directory.path()).await;
+    let account = first_account_id();
+    let population = usize::try_from(PR_INBOX_LIST_LIMIT).expect("page size") + 1;
+    let keys = (1..=population).map(|number| format!("pr-{number}")).collect::<Vec<_>>();
+    let observations = keys
+        .iter()
+        .enumerate()
+        .map(|(index, key)| {
+            observe(&open_item(
+                key,
+                i32::try_from(index + 1).expect("number"),
+                i64::try_from(index + 1).expect("updated"),
+            ))
+        })
+        .collect::<Vec<_>>();
+    assert!(observations.len() > usize::try_from(PR_INBOX_LIST_LIMIT).expect("page cap"));
+    let buckets = [PullRequestInboxBucket::Authored, PullRequestInboxBucket::ReviewRequested];
+    for bucket in buckets {
+        let begun = begin(&store, &account, bucket, BASE_TIMESTAMP).await;
+        for chunk in observations.chunks(store::MAX_PULL_REQUEST_PAGE_SIZE) {
+            let applied =
+                apply(&store, &begun, chunk, BASE_TIMESTAMP + 1).await.expect("page applied");
+            assert_eq!(applied.applied, chunk.len());
+        }
+        finish(&store, &begun, PullRequestInboxSweepOutcome::Complete, BASE_TIMESTAMP + 2)
+            .await
+            .expect("complete");
+    }
+    for bucket in buckets {
+        let first = store
+            .list_pull_request_inbox_page(
+                vec![account.clone()],
+                bucket,
+                PrQueryState::Open,
+                no_filter(),
+                PR_INBOX_LIST_LIMIT,
+                0,
+            )
+            .await
+            .expect("first page");
+        assert_eq!(first.rows.len(), usize::try_from(PR_INBOX_LIST_LIMIT).expect("page cap"));
+        assert!(first.truncated);
+        assert_eq!(first.authored_count, observations.len());
+        assert_eq!(first.review_requested_count, observations.len());
+        let second = store
+            .list_pull_request_inbox_page(
+                vec![account.clone()],
+                bucket,
+                PrQueryState::Open,
+                no_filter(),
+                PR_INBOX_LIST_LIMIT,
+                first.rows.len(),
+            )
+            .await
+            .expect("second page");
+        assert_eq!(second.rows.len(), observations.len() - first.rows.len());
+        assert!(!second.truncated);
+        assert_eq!(second.all_count, first.all_count);
+        let numbers = first
+            .rows
+            .iter()
+            .chain(&second.rows)
+            .map(|row| row.pull_request.number)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            numbers,
+            (1..=i32::try_from(observations.len()).expect("population")).rev().collect::<Vec<_>>()
+        );
+        assert!(
+            store
+                .list_pull_request_inbox_page(
+                    vec![account.clone()],
+                    bucket,
+                    PrQueryState::Open,
+                    no_filter(),
+                    PR_INBOX_LIST_LIMIT + 1,
+                    population
+                )
+                .await
+                .is_err()
+        );
+    }
+}

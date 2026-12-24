@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, AsyncApp, Context, WeakEntity, WebViewDocument, WebViewEvent, WebViewHandle,
-    WebViewMessage, WebViewScript, WebViewUnavailable,
+    AnyElement, App, AsyncApp, Context, EntityId, WeakEntity, WebViewDocument, WebViewEvent,
+    WebViewHandle, WebViewMessage, WebViewScript, WebViewUnavailable,
 };
 use shared_errors::Result;
 use shared_types::preview::{
@@ -13,19 +13,22 @@ use workspace_runtime::preview_adapter::{
 };
 
 use super::RepositoryView;
-use super::operations::{push_failure, push_note};
+use super::repository::operations::{push_failure, push_note};
 use crate::copy;
 use crate::jobs::{JobOutcome, settle, track};
 use crate::messages::{MessageKey, MessageKind};
 use crate::model::{
-    ComparisonAction, PreviewAction, PreviewComponents, PreviewFile, PreviewModel, PreviewSide,
-    preview_export_result, preview_pair_refusal, preview_rejection_line,
+    ComparisonAction, ComparisonView, PreviewAction, PreviewComparison, PreviewComponents,
+    PreviewFile, PreviewModel, PreviewPanelView, PreviewSide, preview_export_result,
+    preview_pair_refusal, preview_rejection_line,
 };
 use crate::organisms::{PreviewDock, RepositoryPullRequestsHandler, preview_configuration_dialog};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 
 const PREVIEW_SIDES: [PreviewSide; 2] = [PreviewSide::Head, PreviewSide::Base];
+const PREVIEW_LINE_GROUPS: [&str; 3] =
+    [copy::PREVIEW_COMPONENTS_GROUP, copy::PREVIEW_PAGE_GROUP, copy::PREVIEW_UNAVAILABLE_GROUP];
 
 type PageKey = (PreviewIdentity, u64);
 
@@ -66,7 +69,7 @@ impl ReviewedFiles {
 }
 
 #[derive(Default)]
-pub(super) struct PreviewPages {
+struct PreviewPages {
     head: Option<PreviewPage>,
     base: Option<PreviewPage>,
     shown: PreviewSide,
@@ -100,22 +103,82 @@ struct PreviewRun {
 }
 
 async fn stop_if_left<T>(
-    view: WeakEntity<RepositoryView>,
+    view: WeakEntity<PullRequestPreviewHost>,
     runtime: RepositoryRuntime,
-    identities: Vec<PreviewIdentity>,
     starting: RuntimeFuture<T>,
+    owned: fn(&T) -> Vec<(PreviewIdentity, u64)>,
 ) -> Result<T> {
     let mut outcome = starting.await;
-    if view.upgrade().is_none() {
-        for identity in identities {
-            let closed = runtime.preview_close(identity).await;
+    if view.upgrade().is_none()
+        && let Ok(started) = &outcome
+    {
+        for (identity, generation) in owned(started) {
+            let closed = runtime.preview_close(identity, generation).await;
             outcome = outcome.and_then(|started| closed.map(|()| started));
         }
     }
     outcome
 }
 
-impl RepositoryView {
+impl PullRequestPreviewHost {
+    pub fn preview_side(&self, side: PreviewSide) -> &PreviewModel {
+        match side {
+            PreviewSide::Head => &self.preview,
+            PreviewSide::Base => &self.comparison.base,
+        }
+    }
+
+    pub fn preview_side_mut(&mut self, side: PreviewSide) -> &mut PreviewModel {
+        match side {
+            PreviewSide::Head => &mut self.preview,
+            PreviewSide::Base => &mut self.comparison.base,
+        }
+    }
+
+    pub fn preview_panel(&self) -> Option<PreviewPanelView> {
+        self.preview.panel(self.selected)
+    }
+
+    pub fn comparison_view(&self) -> Option<ComparisonView> {
+        self.comparison_view_for(self.selected?)
+    }
+
+    pub fn comparison_view_for(&self, number: u64) -> Option<ComparisonView> {
+        let view = self.comparison.view(number, self.preview.target(number)?)?;
+        let can_start = view.can_close && self.pair_identities().is_some();
+        Some(ComparisonView { can_start, ..view })
+    }
+
+    fn pair_identities(&self) -> Option<[PreviewIdentity; 2]> {
+        let (head, base) = (&self.preview, &self.comparison.base);
+        let pair = [head.pairable_identity()?.clone(), base.pairable_identity()?.clone()];
+        head.startable_identity().or(base.startable_identity())?;
+        Some(pair)
+    }
+
+    pub fn begin_pair_start(&mut self) -> Option<[PreviewIdentity; 2]> {
+        let pair = self.pair_identities()?;
+        self.preview.begin_pair_start();
+        self.comparison.base.begin_pair_start();
+        Some(pair)
+    }
+
+    pub fn close_preview(&mut self, side: PreviewSide) {
+        match side {
+            PreviewSide::Head => {
+                self.preview.close();
+                self.comparison.close();
+            }
+            PreviewSide::Base => self.comparison.base.close(),
+        }
+    }
+
+    pub fn take_abandoned_previews(&mut self) -> Vec<(PreviewIdentity, u64)> {
+        let mut abandoned = self.preview.take_abandoned();
+        abandoned.extend(self.comparison.base.take_abandoned());
+        abandoned
+    }
+
     pub(super) fn preview_action(
         &mut self,
         side: PreviewSide,
@@ -125,8 +188,15 @@ impl RepositoryView {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let run = PreviewRun { side, stopping: action == PreviewAction::Stop };
-        let model = self.repository_pull_requests.preview_side_mut(side);
+        let model = self.preview_side_mut(side);
         match action {
+            PreviewAction::Inspect => {
+                self.preview_modal_open = true;
+                self.modal.open();
+            }
+            PreviewAction::Dismiss => {
+                self.preview_modal_open = false;
+            }
             PreviewAction::Open(number) => match model.begin_open(number) {
                 Ok(target) => self.finish_preview(
                     run,
@@ -173,6 +243,7 @@ impl RepositoryView {
             }
             PreviewAction::Configure => {
                 if model.begin_configure() {
+                    self.modal.open();
                     self.finish_preview(
                         run,
                         copy::JOB_READING_PREVIEW_CONFIGURATION,
@@ -199,14 +270,15 @@ impl RepositoryView {
             },
             PreviewAction::Start => {
                 if let Some(identity) = model.begin_start() {
-                    let left = vec![identity.clone()];
                     let starting = runtime.preview_start(path, identity);
                     self.finish_preview(
                         run,
                         copy::JOB_STARTING_PREVIEW,
                         copy::PREVIEW_START_FAILED,
-                        stop_if_left(cx.weak_entity(), runtime, left, starting),
-                        PreviewModel::apply_session,
+                        stop_if_left(cx.weak_entity(), runtime, starting, |launch| {
+                            launch.owned_session().into_iter().collect()
+                        }),
+                        PreviewModel::apply_launch,
                         cx,
                     );
                 }
@@ -237,7 +309,7 @@ impl RepositoryView {
                 }
             }
             PreviewAction::Close => {
-                self.repository_pull_requests.close_preview(side);
+                self.close_preview(side);
                 self.settle_preview(PreviewSide::Base, cx);
             }
             PreviewAction::Show => {
@@ -266,65 +338,32 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub fn preview_modal(&self, on_action: &RepositoryPullRequestsHandler) -> Option<AnyElement> {
+        if !self.preview_modal_open
+            || PREVIEW_SIDES.into_iter().any(|side| self.preview_side(side).form().is_some())
+        {
+            return None;
+        }
+        let preview = self.preview_panel();
+        let comparison = self.comparison_view();
+        Some(crate::organisms::pull_request_preview_modal(
+            preview.as_ref(),
+            comparison.as_ref(),
+            &self.modal.focus,
+            on_action,
+        ))
+    }
+
     pub fn preview_form(&self, on_action: &RepositoryPullRequestsHandler) -> Option<AnyElement> {
         PREVIEW_SIDES.into_iter().find_map(|side| {
-            let form = self.repository_pull_requests.preview_side(side).form()?;
-            Some(preview_configuration_dialog(form, side, &self.preview_form_focus, on_action))
+            let form = self.preview_side(side).form()?;
+            Some(preview_configuration_dialog(form, side, &self.modal.focus, on_action))
         })
     }
 
-    pub fn preview_dock(&self, number: u64) -> Option<PreviewDock> {
-        let model = &self.repository_pull_requests;
-        let head = model
-            .preview_side(PreviewSide::Head)
-            .panel(None)
-            .filter(|panel| panel.number == number)?;
-        let mut comparison = model.comparison_view_for(number);
-        let base = comparison.as_mut().and_then(|comparison| comparison.base_panel.take());
-        let compared = base.is_some();
-        let (side, panel) = match (self.preview_pages.shown, base) {
-            (PreviewSide::Base, Some(base)) => (PreviewSide::Base, base),
-            (PreviewSide::Head | PreviewSide::Base, _) => (PreviewSide::Head, head),
-        };
-        let shown = self.preview_pages.side(side);
-        let file = shown
-            .and_then(|page| page.components.view(self.reviewed_files()?.selected.as_ref()?, side));
-        let page = shown.and_then(|page| page.view.clone());
-        Some(PreviewDock { side, panel, compared, comparison, page, file })
-    }
-
     fn reviewed_files(&self) -> Option<&ReviewedFiles> {
-        let head = self.repository_pull_requests.preview_side(PreviewSide::Head);
+        let head = self.preview_side(PreviewSide::Head);
         self.preview_pages.reviewed.as_ref().filter(|reviewed| head.is_current(reviewed.sequence))
-    }
-
-    pub fn previews(&self, number: u64) -> bool {
-        self.repository_pull_requests.preview_side(PreviewSide::Head).previews(number)
-    }
-
-    pub fn needs_reviewed_files(&self, number: u64) -> bool {
-        self.previews(number) && self.reviewed_files().is_none()
-    }
-
-    pub fn set_reviewed_files(&mut self, files: Vec<PreviewFile>, selected: Option<PreviewFile>) {
-        let sequence = self.repository_pull_requests.preview_side(PreviewSide::Head).sequence();
-        let known = self.reviewed_files();
-        let reselected = known.is_none_or(|known| known.selected != selected);
-        let refiled = known.is_none_or(|known| known.files != files);
-        let reviewed = ReviewedFiles { sequence, files, selected };
-        for side in PREVIEW_SIDES {
-            if let Some(page) = self.preview_pages.side_mut(side) {
-                if reselected {
-                    page.components.reselect();
-                }
-                if refiled {
-                    page.components.refile();
-                    page.send_files(&reviewed.changed(side));
-                }
-            }
-        }
-        self.preview_pages.reviewed = Some(reviewed);
-        self.reveal_preview_file(self.preview_pages.shown);
     }
 
     fn reveal_preview_file(&mut self, side: PreviewSide) {
@@ -335,18 +374,17 @@ impl RepositoryView {
         }
     }
 
-    pub fn leave_preview(&mut self, number: u64, cx: &mut Context<Self>) {
-        let previewed =
-            |side: PreviewSide| self.repository_pull_requests.preview_side(side).previews(number);
-        if PREVIEW_SIDES.into_iter().any(previewed) {
-            self.preview_action(PreviewSide::Head, PreviewAction::Close, cx);
-        }
-    }
-
     pub(super) fn stop_previews_on_release(cx: &mut Context<Self>) {
-        cx.on_release(|view, cx| {
-            view.repository_pull_requests.close_preview(PreviewSide::Head);
+        let host = cx.entity_id();
+        cx.on_release(move |view, cx| {
+            view.close_preview(PreviewSide::Head);
             view.stop_abandoned_previews(cx);
+            for side in PREVIEW_SIDES {
+                for group in PREVIEW_LINE_GROUPS {
+                    let group = view.preview_line_group(group, side, host);
+                    view.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
+                }
+            }
         })
         .detach();
     }
@@ -365,8 +403,8 @@ impl RepositoryView {
     }
 
     fn stop_abandoned_previews(&mut self, cx: &mut App) {
-        for identity in self.repository_pull_requests.take_abandoned_previews() {
-            let closing = self.runtime.preview_close(identity);
+        for (identity, generation) in self.take_abandoned_previews() {
+            let closing = self.runtime.preview_close(identity, generation);
             let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
             cx.spawn(async move |cx: &mut AsyncApp| {
                 let closed = track(&jobs, &messages, copy::JOB_STOPPING_PREVIEW, closing, cx).await;
@@ -379,7 +417,7 @@ impl RepositoryView {
     }
 
     fn watch_preview(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
-        let model = self.repository_pull_requests.preview_side_mut(side);
+        let model = self.preview_side_mut(side);
         let sequence = model.sequence();
         let Some(identity) = model.begin_watch() else {
             return;
@@ -412,7 +450,7 @@ impl RepositoryView {
         polled: Result<PreviewSessionOutcome>,
         cx: &mut Context<Self>,
     ) -> Option<JobOutcome> {
-        let model = self.repository_pull_requests.preview_side_mut(side);
+        let model = self.preview_side_mut(side);
         if !model.is_current(sequence) {
             return Some(JobOutcome::Finished);
         }
@@ -439,7 +477,7 @@ impl RepositoryView {
     }
 
     fn sync_preview_page(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
-        let live = self.repository_pull_requests.preview_side(side).live_page();
+        let live = self.preview_side(side).live_page();
         let page = self.preview_pages.side_mut(side);
         if page.as_ref().map(|page| &page.key) == live.as_ref() {
             return;
@@ -630,7 +668,7 @@ impl RepositoryView {
         self.sync_preview_line(copy::PREVIEW_PAGE_GROUP, side, line, cx);
     }
 
-    fn refuse(&mut self, summary: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn refuse(&mut self, summary: &'static str, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| messages.push(summary, None, cx));
     }
 
@@ -644,31 +682,34 @@ impl RepositoryView {
     }
 
     fn close_comparison(&mut self, cx: &mut Context<Self>) {
-        self.repository_pull_requests.comparison_mut().close();
+        self.comparison.close();
         self.settle_preview(PreviewSide::Base, cx);
     }
 
     fn start_preview_pair(&mut self, cx: &mut Context<Self>) {
-        let Some(identities) = self.repository_pull_requests.begin_pair_start() else {
+        let Some(identities) = self.begin_pair_start() else {
             return;
         };
-        let sequences = PREVIEW_SIDES
-            .map(|side| (side, self.repository_pull_requests.preview_side(side).sequence()));
-        let left = identities.to_vec();
+        let sequences = PREVIEW_SIDES.map(|side| (side, self.preview_side(side).sequence()));
         let starting = self.runtime.preview_start_pair(self.path.clone(), identities);
-        let starting = stop_if_left(cx.weak_entity(), self.runtime.clone(), left, starting);
+        let starting =
+            stop_if_left(cx.weak_entity(), self.runtime.clone(), starting, |pair| match pair {
+                PreviewPairStart::Started(launches) => {
+                    launches.iter().filter_map(|launch| launch.owned_session()).collect()
+                }
+                PreviewPairStart::Refused(_) => Vec::new(),
+            });
         self.settle_previews(cx);
         self.spawn_tracked(
             copy::JOB_STARTING_PREVIEW_PAIR,
             starting,
             cx,
             move |view, outcome, cx| {
-                let model = &mut view.repository_pull_requests;
+                let model = &mut *view;
                 let refusal = match outcome {
                     Ok(PreviewPairStart::Started(sessions)) => {
                         for ((side, sequence), session) in sequences.into_iter().zip(sessions) {
-                            let session = PreviewSessionOutcome::Session(session);
-                            model.preview_side_mut(side).apply_session(sequence, session);
+                            model.preview_side_mut(side).apply_launch(sequence, session);
                         }
                         None
                     }
@@ -703,14 +744,11 @@ impl RepositoryView {
 
     fn pin_comparison(&mut self, number: u64, cx: &mut Context<Self>) {
         let pinned = self
-            .repository_pull_requests
             .preview_side(PreviewSide::Head)
             .target(number)
             .cloned()
             .ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)
-            .and_then(|head| {
-                self.repository_pull_requests.comparison_mut().begin_pair(number, &head)
-            });
+            .and_then(|head| self.comparison.begin_pair(number, &head));
         match pinned {
             Ok((base, head, sequence)) => {
                 let loading = self.runtime.commit_files(self.path.clone(), head, vec![base]);
@@ -719,7 +757,7 @@ impl RepositoryView {
                     loading,
                     cx,
                     move |view, outcome, cx| {
-                        let comparison = view.repository_pull_requests.comparison_mut();
+                        let comparison = &mut view.comparison;
                         if let Err(error) = comparison.apply_changed(sequence, outcome) {
                             view.close_comparison(cx);
                             view.report_operation_error(
@@ -737,9 +775,13 @@ impl RepositoryView {
     }
 
     fn sync_preview_message(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
-        let line = self.repository_pull_requests.preview_side(side).unavailable_message();
+        let line = self.preview_side(side).unavailable_message();
         let line = line.map(|line| (line, None));
         self.sync_preview_line(copy::PREVIEW_UNAVAILABLE_GROUP, side, line, cx);
+    }
+
+    fn preview_line_group(&self, group: &str, side: PreviewSide, host: EntityId) -> String {
+        format!("{group}:{host:?}:{}:{side:?}", self.path.display())
     }
 
     fn sync_preview_line(
@@ -749,7 +791,7 @@ impl RepositoryView {
         line: Option<(&'static str, Option<String>)>,
         cx: &mut Context<Self>,
     ) {
-        let group = self.notice_group(&format!("{group}:{side:?}"));
+        let group = self.preview_line_group(group, side, cx.entity_id());
         self.messages.update(cx, |messages, cx| match line {
             Some((line, detail)) => {
                 messages.dismiss_group_except(&group, &[line], cx);
@@ -773,9 +815,9 @@ impl RepositoryView {
         apply: fn(&mut PreviewModel, u64, T),
         cx: &mut Context<Self>,
     ) {
-        let sequence = self.repository_pull_requests.preview_side(run.side).sequence();
+        let sequence = self.preview_side(run.side).sequence();
         self.spawn_tracked(job, request, cx, move |view, outcome, cx| {
-            let model = view.repository_pull_requests.preview_side_mut(run.side);
+            let model = view.preview_side_mut(run.side);
             let current = model.is_current(sequence);
             let error = outcome
                 .map(|value| apply(model, sequence, value))
@@ -785,6 +827,225 @@ impl RepositoryView {
             if let Some(error) = error.filter(|_| current || run.stopping) {
                 view.report_operation_error(failure, &error, cx);
             }
+            cx.notify();
+        });
+    }
+}
+
+pub(crate) struct PullRequestPreviewHost {
+    runtime: RepositoryRuntime,
+    path: std::path::PathBuf,
+    messages: gpui::Entity<crate::messages::MessageCentre>,
+    jobs: gpui::Entity<crate::jobs::BackgroundJobs>,
+    preview: PreviewModel,
+    comparison: PreviewComparison,
+    selected: Option<u64>,
+    preview_pages: PreviewPages,
+    modal: super::repository::modal_focus::ModalFocus,
+    preview_modal_open: bool,
+}
+
+crate::jobs::tracked_view!(PullRequestPreviewHost);
+
+impl PullRequestPreviewHost {
+    pub(crate) fn sync_inputs(
+        &mut self,
+        inputs: Option<crate::model::PreviewInputs>,
+        selected: Option<u64>,
+    ) {
+        match inputs {
+            Some((targets, bases)) => {
+                self.preview.set_targets(targets);
+                self.comparison.set_bases(bases);
+            }
+            None => self.close_preview(PreviewSide::Head),
+        }
+        self.selected = selected;
+    }
+
+    pub(crate) fn request(&mut self, number: u64) {
+        self.preview.request(number);
+    }
+    pub(crate) fn take_requested(&mut self) -> Option<u64> {
+        self.preview.take_requested()
+    }
+    pub(crate) fn cancel_request(&mut self) {
+        self.preview.cancel_request();
+    }
+
+    pub(crate) fn is_modal_open(&self) -> bool {
+        self.preview_modal_open
+            || PREVIEW_SIDES.into_iter().any(|side| self.preview_side(side).form().is_some())
+    }
+
+    pub(crate) fn take_focus(
+        &mut self,
+        window: &mut gpui::Window,
+        return_focus: &gpui::FocusHandle,
+        cx: &mut App,
+    ) {
+        if !self.is_modal_open() && self.modal.focus.contains_focused(window, cx) {
+            window.focus(return_focus, cx);
+        }
+        self.modal.take_focus(window, cx);
+    }
+
+    pub(crate) fn new(
+        runtime: RepositoryRuntime,
+        path: std::path::PathBuf,
+        inputs: crate::model::PreviewInputs,
+        selected: Option<u64>,
+        messages: gpui::Entity<crate::messages::MessageCentre>,
+        jobs: gpui::Entity<crate::jobs::BackgroundJobs>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::stop_previews_on_release(cx);
+        let mut preview = PreviewModel::default();
+        preview.set_targets(inputs.0);
+        let mut comparison = PreviewComparison::default();
+        comparison.set_bases(inputs.1);
+        Self {
+            runtime,
+            path,
+            messages,
+            jobs,
+            preview,
+            comparison,
+            selected,
+            preview_pages: PreviewPages::default(),
+            modal: super::repository::modal_focus::ModalFocus::new(cx),
+            preview_modal_open: false,
+        }
+    }
+
+    pub(crate) fn panels(
+        &self,
+        selected: Option<u64>,
+    ) -> (Option<crate::model::PreviewPanelView>, Option<crate::model::ComparisonView>) {
+        (self.preview.panel(selected), selected.and_then(|number| self.comparison_view_for(number)))
+    }
+
+    pub(crate) fn handler(entity: &gpui::Entity<Self>) -> RepositoryPullRequestsHandler {
+        let entity = entity.clone();
+        std::rc::Rc::new(move |action, cx| {
+            entity.update(cx, |view, cx| match action {
+                crate::model::RepositoryPullRequestsAction::Preview(side, action) => {
+                    view.preview_action(side, action, cx)
+                }
+                crate::model::RepositoryPullRequestsAction::Comparison(action) => {
+                    view.comparison_action(action, cx)
+                }
+                _ => {}
+            })
+        })
+    }
+
+    fn report_operation_error(
+        &self,
+        summary: &'static str,
+        error: &shared_errors::Error,
+        cx: &mut Context<Self>,
+    ) {
+        push_failure(&self.messages, summary, error, cx);
+    }
+}
+
+impl PullRequestPreviewHost {
+    pub fn preview_dock(&self, number: u64) -> Option<PreviewDock> {
+        let model = self;
+        let head = model
+            .preview_side(PreviewSide::Head)
+            .panel(None)
+            .filter(|panel| panel.number == number)?;
+        let mut comparison = model.comparison_view_for(number);
+        let base = comparison.as_mut().and_then(|comparison| comparison.base_panel.take());
+        let compared = base.is_some();
+        let (side, panel) = match (self.preview_pages.shown, base) {
+            (PreviewSide::Base, Some(base)) => (PreviewSide::Base, base),
+            (PreviewSide::Head | PreviewSide::Base, _) => (PreviewSide::Head, head),
+        };
+        let shown = self.preview_pages.side(side);
+        let file = shown
+            .and_then(|page| page.components.view(self.reviewed_files()?.selected.as_ref()?, side));
+        let page = shown.and_then(|page| page.view.clone());
+        Some(PreviewDock { side, panel, compared, comparison, page, file })
+    }
+
+    pub(crate) fn shows(&self, number: u64) -> bool {
+        self.preview_side(PreviewSide::Head).shows(number)
+    }
+
+    pub fn previews(&self, number: u64) -> bool {
+        self.preview_side(PreviewSide::Head).previews(number)
+    }
+
+    pub fn needs_reviewed_files(&self, number: u64) -> bool {
+        self.previews(number) && self.reviewed_files().is_none()
+    }
+
+    pub fn set_reviewed_files(
+        &mut self,
+        files: Vec<PreviewFile>,
+        selected: Option<PreviewFile>,
+        cx: &mut Context<Self>,
+    ) {
+        let sequence = self.preview_side(PreviewSide::Head).sequence();
+        let known = self.reviewed_files();
+        let reselected = known.is_none_or(|known| known.selected != selected);
+        let refiled = known.is_none_or(|known| known.files != files);
+        let reviewed = ReviewedFiles { sequence, files, selected };
+        for side in PREVIEW_SIDES {
+            if let Some(page) = self.preview_pages.side_mut(side) {
+                if reselected {
+                    page.components.reselect();
+                }
+                if refiled {
+                    page.components.refile();
+                    page.send_files(&reviewed.changed(side));
+                }
+            }
+        }
+        self.preview_pages.reviewed = Some(reviewed);
+        self.reveal_preview_file(self.preview_pages.shown);
+        cx.notify();
+    }
+
+    pub fn leave_preview(&mut self, number: u64, cx: &mut Context<Self>) {
+        let previewed = |side: PreviewSide| self.preview_side(side).previews(number);
+        if PREVIEW_SIDES.into_iter().any(previewed) {
+            self.preview_modal_open = false;
+            self.preview_action(PreviewSide::Head, PreviewAction::Close, cx);
+        }
+    }
+}
+
+impl RepositoryView {
+    pub(super) fn preview_action(
+        &mut self,
+        side: PreviewSide,
+        action: PreviewAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview_host.update(cx, |host, cx| {
+            host.sync_inputs(
+                self.repository_pull_requests.preview_inputs(),
+                self.repository_pull_requests.selected_row().map(|row| row.number),
+            );
+            host.preview_action(side, action, cx);
+        });
+    }
+
+    pub(super) fn comparison_action(&mut self, action: ComparisonAction, cx: &mut Context<Self>) {
+        self.preview_host.update(cx, |host, cx| host.comparison_action(action, cx));
+    }
+
+    pub(super) fn settle_previews(&mut self, cx: &mut Context<Self>) {
+        self.preview_host.update(cx, |host, cx| {
+            host.sync_inputs(
+                self.repository_pull_requests.preview_inputs(),
+                self.repository_pull_requests.selected_row().map(|row| row.number),
+            );
+            host.settle_previews(cx);
             cx.notify();
         });
     }

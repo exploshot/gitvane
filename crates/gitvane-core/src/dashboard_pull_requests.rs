@@ -134,6 +134,7 @@ pub struct DashboardAccountNotice {
 pub struct DashboardPullRequestGroup {
     pub bucket: PrInboxBucket,
     pub rows: Vec<DashboardPullRequestRow>,
+    pub has_more: bool,
     pub notice: Option<DashboardPullRequestNotice>,
     pub account_notices: Vec<DashboardAccountNotice>,
 }
@@ -253,6 +254,7 @@ pub fn dashboard_inbox_request(
         bucket,
         state: state.clone(),
         filter: filter.clone(),
+        offset: 0,
         limit: DASHBOARD_PULL_REQUEST_FETCH_LIMIT,
         provider_account_id: None,
         connection_id: None,
@@ -280,34 +282,87 @@ pub fn status_notice(
     }
 }
 
+async fn load_dashboard_bucket(
+    environment: &ProviderEnvironment,
+    state: &PrQueryState,
+    filter: &PrInboxFilter,
+    bucket: PrInboxBucket,
+    retained: usize,
+) -> Result<PrInboxPage, Error> {
+    let mut request = dashboard_inbox_request(bucket, state, filter);
+    let mut page = list_pull_request_inbox_service(
+        environment.provider(),
+        environment.store(),
+        request.clone(),
+        &SystemClock,
+    )
+    .await?;
+    while page.truncated && page.items.len() < retained {
+        request.offset = page.items.len();
+        let next = list_pull_request_inbox_service(
+            environment.provider(),
+            environment.store(),
+            request.clone(),
+            &SystemClock,
+        )
+        .await?;
+        page.items.extend(next.items);
+        page.truncated = next.truncated;
+    }
+    Ok(page)
+}
+
 pub async fn load_dashboard_pull_requests(
     environment: &ProviderEnvironment,
     state: &PrQueryState,
     filter: &PrInboxFilter,
+    retained: [usize; 2],
 ) -> Result<DashboardPullRequests, Error> {
-    let provider = environment.provider().as_ref();
-    let store = environment.store().as_ref();
-    let list = |bucket, filter: &PrInboxFilter| {
-        list_pull_request_inbox_service(
-            provider,
-            store,
-            dashboard_inbox_request(bucket, state, filter),
-            &SystemClock,
-        )
-    };
-    let review_requested = list(PrInboxBucket::ReviewRequested, filter).await?;
-    let authored = list(PrInboxBucket::Authored, filter).await?;
+    let review_requested = load_dashboard_bucket(
+        environment,
+        state,
+        filter,
+        PrInboxBucket::ReviewRequested,
+        retained[0],
+    )
+    .await?;
+    let authored =
+        load_dashboard_bucket(environment, state, filter, PrInboxBucket::Authored, retained[1])
+            .await?;
     let default_filter = dashboard_default_filter();
     let hidden_by_filter = if *filter == default_filter {
         HiddenByFilter::NotFiltered
     } else {
-        match list(PrInboxBucket::Authored, &default_filter).await {
+        match load_dashboard_bucket(environment, state, &default_filter, PrInboxBucket::Authored, 0)
+            .await
+        {
             Ok(page) => HiddenByFilter::Count(page.all_count.saturating_sub(authored.all_count)),
             Err(error) => HiddenByFilter::Unavailable(error),
         }
     };
-    let listing = provider.cached_accounts().await?;
+    let listing = environment.provider().cached_accounts().await?;
     DashboardPullRequests::build(review_requested, authored, hidden_by_filter, &listing)
+}
+
+pub async fn load_dashboard_pull_request_page(
+    environment: &ProviderEnvironment,
+    state: &PrQueryState,
+    filter: &PrInboxFilter,
+    bucket: PrInboxBucket,
+    offset: usize,
+) -> Result<DashboardPullRequestGroup, Error> {
+    let mut request = dashboard_inbox_request(bucket, state, filter);
+    request.offset = offset;
+    let page = list_pull_request_inbox_service(
+        environment.provider(),
+        environment.store(),
+        request,
+        &SystemClock,
+    )
+    .await?;
+    let listing = environment.provider().cached_accounts().await?;
+    let directory = AccountDirectory::new(&listing)?;
+    build_group(bucket, page, &directory, accounts_exist(&listing))
 }
 
 pub async fn restore_dashboard_accounts(
@@ -486,6 +541,7 @@ fn build_group(
     if page.bucket != bucket {
         return Err(Error::Validation { reason: PAGE_BUCKET_MISMATCH.to_owned() });
     }
+    let has_more = page.truncated;
     let notice = page_notice(&page, accounts_exist);
     let account_notices = bucket_statuses(&page)
         .filter_map(|status| {
@@ -501,7 +557,7 @@ fn build_group(
         .into_iter()
         .map(|row| build_row(row, directory))
         .collect::<Result<Vec<_>, Error>>()?;
-    Ok(DashboardPullRequestGroup { bucket, rows, notice, account_notices })
+    Ok(DashboardPullRequestGroup { bucket, rows, has_more, notice, account_notices })
 }
 
 fn build_row(

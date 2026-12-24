@@ -6,6 +6,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, ScrollHandle, Stateful, div, point, px};
 
 use crate::atoms::{ClickHandler, action_click, caps_title, scrollbar_frame, viewport_rows};
+use crate::copy;
 use crate::element_ids::{PR_BROWSER_ID, PR_BROWSER_LIST_ID};
 use crate::model::{
     PrDensity, PullRequestRowView, RepositoryOfflineMarks, SavedAction, StackKey, StackLeads,
@@ -14,14 +15,17 @@ use crate::model::{
 use crate::molecules::{PullRequestRowOptions, StackDisclosure, pull_request_row};
 use crate::organisms::SavedHandler;
 use crate::theme;
+use shared_types::pull_request_inbox::PrInboxBucket;
 
 pub struct BrowserGroup<'a> {
     pub caption: Option<&'static str>,
+    pub load_more: Option<PrInboxBucket>,
     pub rows: Vec<&'a PullRequestRowView>,
     pub stacks: StackLeads,
 }
 
 pub struct PullRequestRows<'a> {
+    pub loading: bool,
     pub offline: &'a RepositoryOfflineMarks,
     pub now_seconds: i64,
     pub query: &'a str,
@@ -32,14 +36,15 @@ pub struct PullRequestRows<'a> {
 
 enum Entry<'a> {
     Caption(&'static str),
-    Row { row: &'a PullRequestRowView, stacks: &'a StackLeads },
+    LoadMore(PrInboxBucket),
+    Row { row: &'a PullRequestRowView, stacks: &'a StackLeads, caption: Option<&'static str> },
 }
 
 impl Entry<'_> {
     fn height(&self, row_px: f32) -> f32 {
         match self {
             Self::Caption(_) => theme::CAPTION_H_PX,
-            Self::Row { .. } => row_px,
+            Self::Row { .. } | Self::LoadMore(_) => row_px,
         }
     }
 }
@@ -82,15 +87,63 @@ fn entries<'a>(groups: &'a [BrowserGroup<'a>]) -> Vec<Entry<'a>> {
                 .caption
                 .map(Entry::Caption)
                 .into_iter()
-                .chain(group.rows.iter().map(move |row| Entry::Row { row, stacks: &group.stacks }))
+                .chain(group.rows.iter().map(move |row| Entry::Row {
+                    row,
+                    stacks: &group.stacks,
+                    caption: group.caption,
+                }))
+                .chain(group.load_more.map(Entry::LoadMore))
         })
         .collect()
 }
 
+fn positioned_entries<'a>(
+    groups: &'a [BrowserGroup<'a>],
+    row_px: f32,
+) -> impl Iterator<Item = (Entry<'a>, f32)> {
+    let mut top = 0.0;
+    entries(groups).into_iter().map(move |entry| {
+        let position = top;
+        top += entry.height(row_px);
+        (entry, position)
+    })
+}
+
+pub struct PullRequestScrollAnchor {
+    caption: Option<&'static str>,
+    key: String,
+    displacement: f32,
+}
+
+impl PullRequestScrollAnchor {
+    pub fn capture(groups: &[BrowserGroup<'_>], scroll: &ScrollHandle) -> Option<Self> {
+        let row_px = PrDensity::current().row_height_px();
+        let offset = -f32::from(scroll.offset().y);
+        positioned_entries(groups, row_px).find_map(|(entry, top)| match entry {
+            Entry::Row { row, caption, .. } if top + row_px > offset => {
+                Some(Self { caption, key: row.key.clone(), displacement: top - offset })
+            }
+            _ => None,
+        })
+    }
+
+    pub fn restore(&self, groups: &[BrowserGroup<'_>], scroll: &ScrollHandle) {
+        let row_px = PrDensity::current().row_height_px();
+        let top = positioned_entries(groups, row_px).find_map(|(entry, top)| match entry {
+            Entry::Row { row, caption, .. } if caption == self.caption && row.key == self.key => {
+                Some(top)
+            }
+            _ => None,
+        });
+        if let Some(top) = top {
+            scroll.set_offset(point(px(0.0), px(-(top - self.displacement).max(0.0))));
+        }
+    }
+}
+
 pub fn reveal_row(groups: &[BrowserGroup<'_>], key: &str, scroll: &ScrollHandle) {
     let row_px = PrDensity::current().row_height_px();
-    let mut top_px = 0.0;
-    for entry in entries(groups) {
+    for (entry, top_px) in positioned_entries(groups, row_px) {
         if matches!(&entry, Entry::Row { row, .. } if row.key == key) {
             let viewport_px = viewport_rows(scroll, row_px) as f32 * row_px;
             let height_px = entry.height(row_px);
@@ -99,7 +152,6 @@ pub fn reveal_row(groups: &[BrowserGroup<'_>], key: &str, scroll: &ScrollHandle)
             scroll.set_offset(point(px(0.0), px(-offset_px)));
             return;
         }
-        top_px += entry.height(row_px);
     }
 }
 
@@ -121,7 +173,21 @@ pub fn pull_request_browser(
         .children(entries[shown.range].iter().map(|entry| -> AnyElement {
             match entry {
                 Entry::Caption(text) => caption(text).into_any_element(),
-                Entry::Row { row, stacks } => {
+                Entry::LoadMore(bucket) => div()
+                    .flex_none()
+                    .h(px(row_px))
+                    .child(crate::atoms::button(
+                        crate::atoms::ButtonKind::Secondary,
+                        crate::element_ids::pr_bucket_more_id(*bucket),
+                        copy::PR_LOAD_MORE,
+                        crate::atoms::action_press_if(
+                            !inputs.loading,
+                            on_action,
+                            SavedAction::LoadMore(*bucket),
+                        ),
+                    ))
+                    .into_any_element(),
+                Entry::Row { row, stacks, .. } => {
                     let handler = on_row(row);
                     pull_request_row(
                         row,

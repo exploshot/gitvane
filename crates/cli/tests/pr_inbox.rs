@@ -155,6 +155,7 @@ fn two_account_inbox_pages_keep_account_statuses_isolated() {
     let request = PrInboxListRequest {
         bucket: PrInboxBucket::Authored,
         filter: PrInboxFilter { query: None, include_drafts: true },
+        offset: 0,
         limit: 1,
         provider_account_id: None,
         connection_id: None,
@@ -571,6 +572,7 @@ async fn two_account_paged_sweep_and_poll_keep_validators_isolated() {
         PrInboxListRequest {
             bucket: PrInboxBucket::Authored,
             filter: PrInboxFilter { query: None, include_drafts: true },
+            offset: 0,
             limit: 1,
             provider_account_id: None,
             connection_id: None,

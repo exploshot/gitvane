@@ -531,7 +531,7 @@ pub use pr_list_query::{
 pub use pr_qualifiers::qualifier_names;
 pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
 pub use presence::{CanvasPresence, PresenceChange, PresenceMark};
-pub use preview_comparison::{ComparisonAction, ComparisonView};
+pub use preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 pub use preview_components::{PreviewComponents, PreviewFile, PreviewFileView, PreviewStep};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{
@@ -556,9 +556,9 @@ pub use pull_request_defer::{
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, PullRequestKeys, escape_step};
 pub use pull_request_preview::{
-    PreviewAction, PreviewField, PreviewForm, PreviewModel, PreviewPanelView, PreviewSide,
-    PreviewTarget, preview_edit_result, preview_export_result, preview_pair_refusal,
-    preview_rejection_line,
+    PreviewAction, PreviewField, PreviewForm, PreviewInputs, PreviewModel, PreviewPanelView,
+    PreviewSide, PreviewTarget, preview_edit_result, preview_export_result, preview_inputs,
+    preview_pair_refusal, preview_rejection_line,
 };
 pub use pull_requests::{
     CiCounts, LabelView, MergeShortcutKind, OfflineMark, OfflineMarks, PillView,

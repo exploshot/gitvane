@@ -392,7 +392,8 @@ impl ReviewView {
             }
             let number = view.model.target().number;
             if let Some(repository) = view.repository.as_ref().and_then(WeakEntity::upgrade) {
-                repository.update(cx, |repository, cx| repository.leave_preview(number, cx));
+                let host = repository.read(cx).preview_host.clone();
+                host.update(cx, |host, cx| host.leave_preview(number, cx));
             }
         })
         .detach();
@@ -1346,7 +1347,12 @@ impl ReviewView {
         cx: &mut Context<Self>,
     ) {
         self.repository_watch = Some(cx.observe(&repository, |view, repository, cx| {
-            if repository.read(cx).needs_reviewed_files(view.model.target().number) {
+            if repository
+                .read(cx)
+                .preview_host
+                .read(cx)
+                .needs_reviewed_files(view.model.target().number)
+            {
                 view.share_reviewed_files(cx);
             }
             cx.notify();
@@ -1359,12 +1365,13 @@ impl ReviewView {
     fn share_reviewed_files(&self, cx: &mut Context<Self>) {
         let number = self.model.target().number;
         if let Some(repository) = self.repository.as_ref().and_then(WeakEntity::upgrade)
-            && repository.read(cx).previews(number)
+            && repository.read(cx).preview_host.read(cx).previews(number)
         {
             let files: Vec<PreviewFile> =
                 self.model.files().iter().map(PreviewFile::from).collect();
             let selected = self.model.selected_file().map(PreviewFile::from);
-            repository.update(cx, |view, _| view.set_reviewed_files(files, selected));
+            let host = repository.read(cx).preview_host.clone();
+            host.update(cx, |host, cx| host.set_reviewed_files(files, selected, cx));
         }
     }
 

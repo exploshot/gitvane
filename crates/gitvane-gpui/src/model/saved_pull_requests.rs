@@ -46,6 +46,7 @@ pub struct SavedSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavedAction {
+    LoadMore(shared_types::pull_request_inbox::PrInboxBucket),
     ToggleStack(StackKey),
     ToggleDrafts,
     ClearFilter,

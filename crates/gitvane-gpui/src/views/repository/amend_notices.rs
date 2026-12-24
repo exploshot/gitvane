@@ -21,7 +21,7 @@ impl NoticedComposer {
 }
 
 impl RepositoryView {
-    pub(super) fn notice_group(&self, group: &str) -> String {
+    pub(crate) fn notice_group(&self, group: &str) -> String {
         format!("{group}:{}", self.path.display())
     }
 

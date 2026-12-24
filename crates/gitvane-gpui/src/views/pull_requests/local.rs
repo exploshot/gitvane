@@ -28,6 +28,7 @@ impl PullRequestPanel {
             self.leave_multiplan();
             self.saved.set_applied(None);
             self.selected = None;
+            self.clear_previews();
         }
         cx.notify();
     }

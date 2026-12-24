@@ -133,6 +133,7 @@ struct Reference {
 #[serde(rename_all = "camelCase")]
 struct ConfigJson {
     extends: Option<Extends>,
+    tsconfig: Option<String>,
     #[serde(default)]
     compiler_options: Options,
     #[serde(default)]
@@ -212,13 +213,9 @@ impl ScriptPaths {
             return Err(skipped());
         }
         for parent in parents {
-            if !parent.starts_with("./") && !parent.starts_with("../") {
+            let Some(parent) = self.parent_config(reader, directory, parent)? else {
                 continue;
-            }
-            let mut parent = join(directory, parent).ok_or_else(skipped)?;
-            if !parent.ends_with(".json") {
-                parent.push_str(".json");
-            }
+            };
             let inherited = self.load(reader, &parent)?;
             config.chain.extend(inherited.chain.iter().cloned());
             if config.chain.len() > MAX_CHAIN_CONFIGS {
@@ -250,6 +247,73 @@ impl ScriptPaths {
             config.paths = Some((directory.to_owned(), Arc::new(paths.clone())));
         }
         Ok(config)
+    }
+
+    fn config_file(&mut self, reader: &Reader<'_>, path: &str) -> Result<Option<String>> {
+        let mut candidates = vec![path.to_owned()];
+        if !path.ends_with(".json") {
+            candidates.push(format!("{path}.json"));
+        }
+        for candidate in candidates {
+            self.spend()?;
+            let candidate = join("", &candidate).ok_or_else(skipped)?;
+            if reader.blob_oid(&candidate)?.is_some() {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
+
+    fn parent_config(
+        &mut self,
+        reader: &Reader<'_>,
+        directory: &str,
+        parent: &str,
+    ) -> Result<Option<String>> {
+        if parent.starts_with("./") || parent.starts_with("../") {
+            let mut path = join(directory, parent).ok_or_else(skipped)?;
+            if !path.ends_with(".json") {
+                path.push_str(".json");
+            }
+            return Ok(Some(path));
+        }
+        let parts = parent.split('/').collect::<Vec<_>>();
+        let package_parts = if parent.starts_with('@') { 2 } else { 1 };
+        if parts.len() < package_parts
+            || parts.iter().any(|part| part.is_empty() || matches!(*part, "." | ".."))
+            || parts[0] == "@"
+        {
+            return Err(skipped());
+        }
+        let package = parts[..package_parts].join("/");
+        let mut folder = directory;
+        loop {
+            let modules = join(folder, "node_modules").ok_or_else(skipped)?;
+            let root = join(&modules, &package).ok_or_else(skipped)?;
+            let path = join(&modules, parent).ok_or_else(skipped)?;
+            if let Some(path) = self.config_file(reader, &path)? {
+                return Ok(Some(path));
+            }
+            self.spend()?;
+            if reader.directory_exists(&root)? {
+                if parts.len() == package_parts {
+                    let manifest = join(&root, "package.json").ok_or_else(skipped)?;
+                    if reader.path_entry_exists(&manifest)? {
+                        let value = self.read(reader, &manifest)?;
+                        if let Some(target) = &value.tsconfig {
+                            let path = join(&root, target).ok_or_else(skipped)?;
+                            return self.config_file(reader, &path)?.map(Some).ok_or_else(skipped);
+                        }
+                    }
+                }
+                let path = join(&path, CONFIG_NAMES[0]).ok_or_else(skipped)?;
+                return self.config_file(reader, &path)?.map(Some).ok_or_else(skipped);
+            }
+            if folder.is_empty() {
+                return Ok(None);
+            }
+            folder = path_directory(folder);
+        }
     }
 
     fn nearest(&mut self, reader: &Reader<'_>, directory: &str) -> Result<Option<String>> {

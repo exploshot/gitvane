@@ -107,3 +107,76 @@ fn one_click_on_the_second_of_two_identical_pictures_starts_the_download() {
         })
     });
 }
+
+#[test]
+fn lfs_consent_keeps_its_size_and_escape_declines_each_kind() {
+    use gitvane_gpui::{element_ids, organisms::LfsConsent};
+    use gpui::prelude::*;
+    use gpui::{Context, Render, Window, div};
+    use shared_errors::{Error, LfsDownloadRefusal};
+    use shared_types::{LfsDownloadRequest, LfsPreviewUse};
+    use std::{cell::RefCell, rc::Rc};
+
+    struct Dialog(LfsConsent);
+    impl Render for Dialog {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().child(self.0.render(window, cx))
+        }
+    }
+
+    let decisions = Rc::new(RefCell::new(Vec::new()));
+    let observed = Rc::clone(&decisions);
+    let on_decide: gitvane_gpui::atoms::ActionHandler<Option<LfsDownloadRequest>> =
+        Rc::new(move |request, _| observed.borrow_mut().push(request));
+    let request = LfsDownloadRequest {
+        blob_oid: "a".repeat(40),
+        remote_name: None,
+        preview: LfsPreviewUse::Image,
+        allow_server: None,
+        allow_storage: None,
+    };
+    let error = Error::LfsDownload {
+        host: Some("files.example.test".to_owned()),
+        reason: LfsDownloadRefusal::RepositoryNamesOtherServer,
+    };
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    support::install_shortcuts(&mut cx);
+    let server_request = request.clone();
+    let server_handler = Rc::clone(&on_decide);
+    let (dialog, window) = cx.add_window_view(move |_, cx| {
+        Dialog(LfsConsent::new(&error, &server_request, server_handler, cx).unwrap())
+    });
+    support::redraw(window);
+    let server = support::bounds(window, element_ids::LFS_CONSENT_SELECTOR.to_owned()).unwrap();
+    assert_eq!(f32::from(server.size.width), theme::LFS_CONSENT_WIDTH_PX);
+    assert_eq!(f32::from(server.size.height), theme::LFS_CONSENT_HEIGHT_PX);
+    window.simulate_keystrokes("escape");
+    assert_eq!(decisions.borrow().as_slice(), &[None]);
+    click_support::click(window, element_ids::LFS_CONSENT_ACCEPT_ID.to_owned());
+    let accepted = decisions.borrow()[1].clone().unwrap();
+    assert_eq!(accepted.allow_server.as_deref(), Some("files.example.test"));
+    assert_eq!(accepted.allow_storage, None);
+
+    let error = Error::LfsDownload {
+        host: Some("storage.example.test".to_owned()),
+        reason: LfsDownloadRefusal::StorageNeedsConsent,
+    };
+    dialog.update(window, |dialog, cx| {
+        dialog.0 = LfsConsent::new(&error, &request, on_decide, cx).unwrap();
+        cx.notify();
+    });
+    support::redraw(window);
+    let storage = support::bounds(window, element_ids::LFS_CONSENT_SELECTOR.to_owned()).unwrap();
+    assert_eq!(server.size, storage.size);
+    window.simulate_keystrokes("escape");
+    assert_eq!(decisions.borrow().last(), Some(&None));
+    click_support::click(window, element_ids::LFS_CONSENT_ACCEPT_ID.to_owned());
+    let accepted = decisions.borrow().last().unwrap().clone().unwrap();
+    assert_eq!(accepted.allow_storage.as_deref(), Some("storage.example.test"));
+    assert_eq!(accepted.allow_server, None);
+    click_support::click(window, element_ids::LFS_CONSENT_CANCEL_ID.to_owned());
+    assert_eq!(decisions.borrow().last(), Some(&None));
+    assert_eq!(request.allow_server, None);
+    assert_eq!(request.allow_storage, None);
+}

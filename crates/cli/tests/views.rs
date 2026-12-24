@@ -52,3 +52,38 @@ fn json_is_opt_in_and_piped_human_errors_use_stderr() {
     assert!(error.starts_with("error: "));
     assert!(!error.contains('\x1b'));
 }
+
+#[test]
+fn lfs_download_accepts_only_explicit_host_flags_and_has_no_yes_to_all() {
+    use gitvane_cli::commands::lfs::{LfsCommand, PreviewArg};
+    let cli = Cli::try_parse_from([
+        "gv",
+        "lfs",
+        "download",
+        "pointer-blob",
+        "--allow-server",
+        "files.example.test",
+        "--allow-storage",
+        "storage.example.test",
+    ])
+    .unwrap();
+    assert_eq!(
+        cli.command,
+        Command::Lfs {
+            command: LfsCommand::Download {
+                object: "pointer-blob".to_owned(),
+                remote_name: None,
+                preview: PreviewArg::Image,
+                allow_server: Some("files.example.test".to_owned()),
+                allow_storage: Some("storage.example.test".to_owned()),
+            }
+        }
+    );
+    assert!(Cli::try_parse_from(["gv", "lfs", "download", "pointer-blob", "--yes"]).is_err());
+    assert!(
+        Cli::try_parse_from(["gv", "lfs", "download", "pointer-blob", "--allow-server"]).is_err()
+    );
+    assert!(
+        Cli::try_parse_from(["gv", "lfs", "download", "pointer-blob", "--allow-storage"]).is_err()
+    );
+}

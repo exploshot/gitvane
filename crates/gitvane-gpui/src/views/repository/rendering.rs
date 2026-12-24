@@ -104,6 +104,7 @@ impl Render for RepositoryView {
         let (_, on_issue, _) = self.card_actions(&entity);
         let issue_card = self.issue_card_host(&entity, &on_issue);
         let account_modal = self.account_modal(window, cx);
+        let lfs_consent = self.lfs_consent.as_mut().map(|question| question.render(window, cx));
         let view = div()
             .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
             .key_context(self.key_context(window, cx))
@@ -169,7 +170,8 @@ impl Render for RepositoryView {
             .children(self.revision_browser_modal(cx))
             .children(self.context_panel(window, cx))
             .children(account_modal)
-            .children(issue_card);
+            .children(issue_card)
+            .children(lfs_consent);
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());
         }

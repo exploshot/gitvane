@@ -2556,3 +2556,8 @@ pub const GIT_UNDO_MODAL_SELECTOR: &str = "git-undo-modal";
 pub const GIT_UNDO_CONFIRM_ID: &str = "git-undo-confirm";
 pub const GIT_UNDO_CANCEL_ID: &str = "git-undo-cancel";
 pub const GIT_UNDO_REMOTES_ID: &str = "git-undo-remotes";
+
+pub const LFS_CONSENT_SELECTOR: &str = "lfs-consent";
+pub const LFS_CONSENT_BODY_ID: &str = "lfs-consent-body";
+pub const LFS_CONSENT_CANCEL_ID: &str = "lfs-consent-cancel";
+pub const LFS_CONSENT_ACCEPT_ID: &str = "lfs-consent-accept";

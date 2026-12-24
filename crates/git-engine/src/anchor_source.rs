@@ -408,22 +408,32 @@ impl RevisionBlobReader<'_> {
     }
 
     pub fn read_blob_text(&self, repo_relative_path: &str) -> Result<Option<String>, Error> {
-        let relative_path = repository_relative_path(repo_relative_path)?;
-        let entry = match self.tree.get_path(relative_path) {
-            Ok(entry) => entry,
-            Err(err)
-                if matches!(
-                    err.code(),
-                    git2::ErrorCode::NotFound | git2::ErrorCode::InvalidSpec
-                ) =>
-            {
-                return Ok(None);
+        self.read_blob_text_bounded(repo_relative_path, MAX_BLOB_TEXT_BYTES).map_err(|error| {
+            match error {
+                Error::CodeIndexSkipped {
+                    reason: shared_errors::CodeIndexSkip::Oversize { .. },
+                } => Error::Validation { reason: BLOB_TOO_LARGE.to_owned() },
+                error => error,
             }
-            Err(err) => return Err(git_err("anchor_source_tree_path", err)),
-        };
-        let mode = entry.filemode();
-        if !is_blob_mode(mode) {
+        })
+    }
+
+    pub fn read_blob_text_bounded(
+        &self,
+        repo_relative_path: &str,
+        max_bytes: usize,
+    ) -> Result<Option<String>, Error> {
+        let Some(entry) = self.blob_entry(repo_relative_path)? else {
             return Ok(None);
+        };
+        let odb = self.repository.odb().map_err(|error| git_err("anchor_source_odb", error))?;
+        let (bytes, _) = odb
+            .read_header(entry.id())
+            .map_err(|error| git_err("anchor_source_blob_header", error))?;
+        if bytes > max_bytes {
+            return Err(Error::CodeIndexSkipped {
+                reason: shared_errors::CodeIndexSkip::Oversize { bytes, limit: max_bytes },
+            });
         }
         let object = entry
             .to_object(self.repository)
@@ -434,9 +444,6 @@ impl RevisionBlobReader<'_> {
         };
         if blob.is_binary() {
             return Ok(None);
-        }
-        if blob.content().len() > MAX_BLOB_TEXT_BYTES {
-            return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_string() });
         }
         Ok(Some(String::from_utf8_lossy(blob.content()).into_owned()))
     }

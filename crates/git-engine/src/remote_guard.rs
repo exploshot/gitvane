@@ -58,6 +58,11 @@ const HTTP_UNAUTHORIZED: [&str; 3] =
 const HTTP_FORBIDDEN: [&str; 3] =
     ["http 403", "status code: 403", "requested url returned error: 403"];
 const PROTOCOL_FAILURE: [&str; 3] = ["protocol error", "unsupported protocol", "broken pipe"];
+const SOCKET_STALL: [&str; 2] =
+    ["could not read from socket: timed out", "could not write to socket: timed out"];
+const CONNECTION_CLOSED: [&str; 4] =
+    ["broken pipe", "connection reset", "unexpected eof", "early eof"];
+const HOST_PLACEHOLDER: &str = "<host>";
 
 pub struct FirstSeen<T>(Cell<Option<T>>);
 
@@ -199,13 +204,17 @@ pub fn classify_remote_error(
     err: &git2::Error,
     url: &str,
 ) -> Error {
+    let detail = scrubbed_detail(err.message(), url);
+    if let Some(endpoint) = endpoint {
+        let logged_detail = detail.replace(endpoint.host(), HOST_PLACEHOLDER);
+        tracing::info!(operation, detail = %logged_detail, "remote transport error");
+    }
     if err.class() == ErrorClass::Ssl
         && err.code() == ErrorCode::Invalid
         && err.message().contains(CA_LOCATION_MARKER)
     {
-        return Error::Git { operation, detail: scrubbed_detail(err.message(), url) };
+        return Error::Git { operation, detail };
     }
-    let detail = scrubbed_detail(err.message(), url);
     let Some(endpoint) = endpoint else {
         return Error::Git { operation, detail };
     };
@@ -227,6 +236,14 @@ pub fn classify_remote_error(
                 TransportCause::ConnectionRefused
             } else if lower.contains(CONNECTION_TIMED_OUT) {
                 TransportCause::TimedOut
+            } else if err.code() == ErrorCode::Timeout
+                || SOCKET_STALL.iter().any(|marker| lower.contains(marker))
+            {
+                TransportCause::StalledTransfer
+            } else if err.class() != ErrorClass::Ssh
+                && CONNECTION_CLOSED.iter().any(|marker| lower.contains(marker))
+            {
+                TransportCause::ConnectionClosed
             } else if HOST_KEY_FAILURE.iter().any(|marker| lower.contains(marker)) {
                 TransportCause::HostKey
             } else if (err.class() == ErrorClass::Http && err.code() == ErrorCode::NotFound)

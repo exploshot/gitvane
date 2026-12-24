@@ -1,3 +1,5 @@
+use crate::render_conflict_paths;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StackRejection {
     #[error("stack schema version {found} is not supported; this build reads version {supported}")]
@@ -128,6 +130,12 @@ pub enum StackRejection {
     RestackPreviewStale { stack_id: String },
     #[error("branch '{branch_name}' is checked out with uncommitted changes in '{worktree_path}'")]
     CheckedOutBranchDirty { branch_name: String, worktree_path: String },
+    #[error(
+        "branch '{branch_name}' is checked out in '{worktree_path}' with changes to {}, marked \
+         assume-unchanged or skip-worktree",
+        render_conflict_paths(paths)
+    )]
+    CheckedOutBranchMarkedChanges { branch_name: String, worktree_path: String, paths: Vec<String> },
     #[error(
         "branch '{branch_name}' is checked out in a locked worktree whose \
              directory '{worktree_path}' is missing"

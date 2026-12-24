@@ -15,7 +15,7 @@ use crate::{
     provider::ProviderKind,
 };
 
-pub const REVIEW_ANALYSIS_SCHEMA_VERSION: &str = "pr-review-analysis/v6";
+pub const REVIEW_ANALYSIS_SCHEMA_VERSION: &str = "pr-review-analysis/v7";
 pub const INBOX_RANKING_POLICY_VERSION: u32 = 1;
 pub const MAX_REVIEW_ANALYSIS_JSON_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_REVIEW_ANALYSIS_CHUNK_BYTES: usize = MAX_REVIEW_ANALYSIS_JSON_BYTES;

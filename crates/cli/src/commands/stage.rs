@@ -5,7 +5,7 @@ use crate::views;
 use clap::Args;
 use git_engine::{StagePathspecOutcome, StagePathspecWarning};
 use shared_errors::Error;
-use shared_types::{DiffFile, DiffTarget, HunkSelection, WorkingTreeStatus};
+use shared_types::{DiffFile, DiffTarget, DiscardCaptureOutcome, HunkSelection, WorkingTreeStatus};
 use std::future::Future;
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_refreshed_selection, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -17,6 +17,7 @@ const RESTORE_COMMAND: &str = "restore";
 const RESTORED: &str = "Restored";
 const RESTORE_CONFIRM_REQUIRED: &str = "restore discards working-tree changes and requires --yes";
 pub const RESTORE_CONFIRM_HELP: &str = "Confirm discarding the working-tree changes";
+pub const RESTORE_WITHOUT_BACKUP_HELP: &str = "Proceed even if a backup cannot be saved first";
 pub const PATH_HELP: &str = "File path relative to the current directory";
 pub const ALL_HELP: &str = "Stage the whole worktree, like . from the repository root";
 const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
@@ -42,6 +43,13 @@ pub struct PathsArgs {
 #[derive(Debug, serde::Serialize)]
 struct StageOutcome {
     paths: Vec<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct RestoreOutput {
+    paths: Vec<String>,
+    #[serde(flatten)]
+    discard: DiscardCaptureOutcome,
 }
 
 pub async fn stage(
@@ -190,15 +198,26 @@ async fn apply_to_paths(
     Output::new(command, &StageOutcome { paths }, text)
 }
 
-pub async fn restore(paths: Vec<String>, yes: bool, target: &Target) -> Result<Output, Failure> {
+pub async fn restore(
+    paths: Vec<String>,
+    yes: bool,
+    confirm_without_backup: bool,
+    target: &Target,
+) -> Result<Output, Failure> {
     if !yes {
         return Err(Error::Validation { reason: RESTORE_CONFIRM_REQUIRED.to_owned() }.into());
     }
     let paths = path_arguments(&paths, target)?;
-    let result = target.mutate(MutationOperation::RestorePaths { paths }).await?;
-    expect_mutation!(result, RestorePaths(paths), RESTORE_COMMAND);
-    let text = views::path_action(RESTORED, &paths);
-    Output::new(RESTORE_COMMAND, &StageOutcome { paths }, text)
+    let operation = MutationOperation::RestorePaths {
+        paths: paths.clone(),
+        confirm_without_backup,
+        confirmed_unsaved_paths: Vec::new(),
+    };
+    let result = target.mutate(operation).await?;
+    expect_mutation!(result, RestorePaths(discard), RESTORE_COMMAND);
+    let mut text = views::path_action(RESTORED, &paths);
+    text.push_str(&views::discard_note(&discard));
+    Output::new(RESTORE_COMMAND, &RestoreOutput { paths, discard }, text)
 }
 
 async fn apply_exact(paths: &[String], target: &Target, unstage: bool) -> Result<Output, Failure> {

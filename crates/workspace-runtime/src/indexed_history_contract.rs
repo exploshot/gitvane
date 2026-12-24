@@ -327,7 +327,8 @@ impl ReadOperation {
             Self::FileBlame { path, revision } => {
                 file_path(path) && optional_revision(revision.as_deref())
             }
-            Self::ResolveHeadCommit {}
+            Self::ResolveHeadState {}
+            | Self::ResolveHeadCommit {}
             | Self::AutomaticFetchStatus {}
             | Self::Remotes { .. }
             | Self::ResolveRepositoryProviderLink { .. }
@@ -393,7 +394,8 @@ impl ReadOperation {
             | Self::LocalReviewSnapshot { .. }
             | Self::LocalReviewDiff { .. }
             | Self::HistoryPurges {}
-            | Self::HistorySize { .. } => true,
+            | Self::HistorySize { .. }
+            | Self::Discards {} => true,
             Self::DependencyInventory { ecosystems, .. } => {
                 !ecosystems.is_empty()
                     && ecosystems.len() <= DEPENDENCY_ECOSYSTEMS.len()
@@ -793,6 +795,9 @@ impl ReadResult {
                         }
                     }
             }
+            (Self::ResolveHeadState((oid, branch)), ReadOperation::ResolveHeadState {}) => {
+                oid.as_deref().is_none_or(sha) && optional_revision(branch.as_deref())
+            }
             (Self::ResolveHeadCommit(oid), ReadOperation::ResolveHeadCommit {}) => {
                 oid.as_deref().is_none_or(sha)
             }
@@ -963,7 +968,8 @@ impl ReadResult {
                 | Self::LogPage { .. }
                 | Self::LocalReviewSnapshot(_)
                 | Self::LocalReviewDiff(_)
-                | Self::HistoryPurges(_),
+                | Self::HistoryPurges(_)
+                | Self::Discards(_),
                 _,
             ) => true,
             _ => false,

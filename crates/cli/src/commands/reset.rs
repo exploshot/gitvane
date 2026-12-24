@@ -17,6 +17,7 @@ const MODE_REQUIRED: &str =
     "operand resolves as a revision; to reset a branch pass --mode <soft|mixed|hard> BRANCH REV";
 const BRANCH_REV_REQUIRED: &str = "--mode requires exactly a branch and a revision";
 const EXPECTED_OID_HELP: &str = "Require this branch tip and a clean worktree; resets the branch in whichever worktree holds it";
+const CONFIRM_WITHOUT_BACKUP_HELP: &str = "Proceed even if a backup cannot be saved first";
 const MODE_HELP: &str = "Reset mode";
 const REVERT_REV_HELP: &str = "Commit to revert";
 const MAINLINE_HELP: &str = "1-based parent index to use as the mainline for a merge commit";
@@ -39,6 +40,8 @@ pub struct ResetArgs {
     pub mode: Option<ResetModeArg>,
     #[arg(long, value_name = "OID", requires = "mode", help = EXPECTED_OID_HELP, value_parser = parse_text)]
     pub expected_oid: Option<String>,
+    #[arg(long, requires = "mode", help = CONFIRM_WITHOUT_BACKUP_HELP)]
+    pub confirm_without_backup: bool,
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
@@ -75,6 +78,8 @@ pub async fn reset(args: ResetArgs, target: &Target) -> Result<Output, Failure> 
         target_expression: Some(rev),
         mode: mode.into(),
         expected_oid: args.expected_oid,
+        confirm_without_backup: args.confirm_without_backup,
+        confirmed_unsaved_paths: Vec::new(),
     };
     let result = target.mutate(MutationOperation::ResetBranch { request }).await?;
     expect_mutation!(&result, ResetBranch(outcome), RESET_COMMAND);

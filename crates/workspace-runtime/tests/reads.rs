@@ -132,6 +132,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         },
         ReadOperation::Tags {},
         ReadOperation::ResolveRevision { revision: "HEAD".into() },
+        ReadOperation::ResolveHeadState {},
         ReadOperation::ResolveHeadCommit {},
         ReadOperation::ResolveMergeBase {
             base_sha: commit_sha.clone(),
@@ -277,6 +278,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::ConfiguredPushTarget(_)
             | ReadResult::PublishPushTarget(_)
             | ReadResult::PushMappedRemote(_)
+            | ReadResult::Discards(_)
             | ReadResult::LogPage { .. } => panic!("unexpected operation"),
             ReadResult::ConfiguredFetchRefspecs(refspecs) => {
                 assert_eq!(refspecs.len(), 1);
@@ -315,6 +317,10 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             ReadResult::Tags(tags) => assert!(tags.is_empty()),
             ReadResult::ResolveRevision(oid) => {
                 assert_eq!(oid, repo.head().unwrap().target().unwrap().to_string())
+            }
+            ReadResult::ResolveHeadState((oid, branch)) => {
+                assert_eq!(oid, Some(commit_sha.clone()));
+                assert_eq!(branch.as_deref(), Some(repo.head().unwrap().shorthand().unwrap()));
             }
             ReadResult::ResolveHeadCommit(oid) => {
                 assert_eq!(oid, Some(repo.head().unwrap().target().unwrap().to_string()))

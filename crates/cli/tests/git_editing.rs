@@ -104,7 +104,7 @@ fn hunk_discard_uses_digest_and_refuses_stale_selection() {
     assert_eq!(refused_exit, 2);
     let (discard_exit, discarded) = json_in(&fixture.path, ["git", "hunk", "discard", id, "--yes"]);
     assert_eq!(discard_exit, 0, "{discarded}");
-    assert_eq!(discarded["result"], Value::Null);
+    assert!(discarded["result"]["discardId"].is_string(), "{discarded}");
     let (stale_exit, stale) = json_in(&fixture.path, ["git", "hunk", "discard", id, "--yes"]);
     assert_ne!(stale_exit, 0, "{stale}");
     let (remaining_exit, remaining) = json_in(&fixture.path, ["diff", "--hunks"]);
@@ -268,9 +268,11 @@ fn rebase_conflict_resolves_merged_hunk_and_continues_plan() {
     let pause = &entries[0]["value"]["execution"]["pause"];
     assert_eq!(entries[0]["kind"], "available");
     let sequencer = Path::new(pause["sequencerPath"].as_str().unwrap());
+    let listed = git_engine::get_merge_conflicts(sequencer.to_str().unwrap()).unwrap();
     let resolution = json!([{
         "path": TRACKED,
-        "choice": {"kind": "merged", "content": RESOLVED.as_bytes()}
+        "choice": {"kind": "merged", "content": RESOLVED.as_bytes()},
+        "workdirOid": listed[0].workdir_oid
     }])
     .to_string();
     let (resolve_exit, resolved) =

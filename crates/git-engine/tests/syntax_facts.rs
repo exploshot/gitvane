@@ -65,6 +65,13 @@ fn languages_extract_syntax_instead_of_string_and_comment_words() {
             "def broken(:\n    source_value()",
         ),
         (
+            "file.cs",
+            "using External;\npublic class Calculator { public int compute_total() { var local_value = source_value; return 0; } }\nclass Labels { string label = \"phantom_dependency\"; }\n// phantom_dependency\n",
+            None,
+            true,
+            "class Broken { void Parse( }",
+        ),
+        (
             "file.go",
             "package sample\nimport \"source\"\nfunc compute_total() { local_value := source_value; label := \"phantom_dependency\" }\n// phantom_dependency\n",
             None,
@@ -72,7 +79,7 @@ fn languages_extract_syntax_instead_of_string_and_comment_words() {
             "package sample\nfunc broken( {",
         ),
     ];
-    assert_eq!(cases.len(), 7);
+    assert_eq!(cases.len(), 8);
     for (path, source, import, public, broken) in cases {
         let parsed = facts(path, source);
         assert!(!parsed.definitions.is_empty(), "{path}");
@@ -329,4 +336,54 @@ fn readme_apostrophes_and_backticks_preserve_words() {
         .collect::<Vec<_>>();
     assert!(words.contains(&"fetchOrders"));
     assert!(words.contains(&"cart"));
+}
+
+#[test]
+fn csharp_declarations_keep_only_supported_names_and_owners() {
+    let source = r#"using External;
+public class Vessel {
+    public const int Limit = 1, OtherLimit = 2;
+    public static readonly int Shared = 3;
+    public static int Mutable = 0;
+    public readonly int InstanceValue = 0;
+    public Vessel() {}
+    public int Total { get; set; }
+    public void Execute() { const int local_value = 1; }
+}
+public enum Status { Open, Closed }
+public record Position(int Coordinate);
+public struct Point {}
+public interface Shape {}
+public delegate void Handler();
+"#;
+    let parsed = facts("Vessel.cs", source);
+    assert_eq!(parsed.word_scan, None);
+    assert!(!parsed.references.is_empty());
+    let actual = parsed
+        .definitions
+        .iter()
+        .map(|definition| (definition.name.as_str(), definition.owner.as_deref()))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        actual,
+        BTreeSet::from([
+            ("Vessel", None),
+            ("Limit", Some("Vessel")),
+            ("OtherLimit", Some("Vessel")),
+            ("Shared", Some("Vessel")),
+            ("Total", None),
+            ("Execute", Some("Vessel")),
+            ("Status", None),
+            ("Open", Some("Status")),
+            ("Closed", Some("Status")),
+            ("Position", None),
+            ("Point", None),
+            ("Shape", None),
+            ("Handler", None),
+        ])
+    );
+    assert_eq!(parsed.definitions.len(), actual.len());
+    assert!(parsed.imports.is_empty());
+    assert!(!parsed.references.iter().any(|name| name.name == "External"));
+    assert!(!parsed.public_lines.is_empty());
 }

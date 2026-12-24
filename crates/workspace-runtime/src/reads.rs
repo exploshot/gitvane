@@ -1,4 +1,3 @@
-use shared_types::StashListing;
 use shared_types::SubtreeListing;
 use shared_types::WorktreeUnavailableReason;
 use shared_types::automatic_fetch::AutomaticFetchStatus;
@@ -17,6 +16,7 @@ use shared_types::{
     CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange,
     HistoryIndexStatus, RemoteEntry,
 };
+use shared_types::{DiscardListing, StashListing};
 use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing};
 use shared_types::{
     SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
@@ -264,6 +264,7 @@ pub enum ReadOperation {
     },
     Subtrees {},
     Stashes {},
+    Discards {},
     HistoryPurges {},
     HistorySize {
         scope: RefScope,
@@ -339,6 +340,7 @@ pub enum ReadOperation {
         stale_after_days: u32,
     },
     Tags {},
+    ResolveHeadState {},
     ResolveHeadCommit {},
     ResolveRevision {
         revision: String,
@@ -536,6 +538,7 @@ pub enum ReadResult {
     SubmoduleInspection(SubmoduleInspection),
     Subtrees(SubtreeListing),
     Stashes(StashListing),
+    Discards(DiscardListing),
     HistoryPurges(Vec<PurgeManifest>),
     HistorySize(HistorySizeOutcome),
     DependencyInventory(DependencyInventoryOutcome),
@@ -563,6 +566,7 @@ pub enum ReadResult {
     PrepareBranchCleanup(crate::branch_hygiene::BranchCleanupPreparation),
     BranchHygiene(shared_types::BranchHygieneReport),
     Tags(Vec<String>),
+    ResolveHeadState((Option<String>, Option<String>)),
     ResolveHeadCommit(Option<String>),
     ResolveRevision(String),
     ResolveMergeBase(String),
@@ -656,6 +660,7 @@ impl ReadOperation {
             Self::SubmoduleHistory { .. } => "get_submodule_history",
             Self::Subtrees { .. } => "list_subtrees",
             Self::Stashes { .. } => "list_stashes",
+            Self::Discards { .. } => "list_discards",
             Self::HistoryPurges { .. } => "list_history_purges",
             Self::HistorySize { .. } => "get_history_size",
             Self::DependencyInventory { .. } => "get_dependency_inventory",
@@ -681,6 +686,7 @@ impl ReadOperation {
             Self::BranchHygiene { .. } => "classify_branch_hygiene",
             Self::PrepareBranchCleanup { .. } => "prepare_branch_cleanup",
             Self::Tags { .. } => "list_tags",
+            Self::ResolveHeadState {} => "resolve_head_state",
             Self::ResolveHeadCommit {} => "resolve_head_commit",
             Self::ResolveRevision { .. } => "resolve_revision",
             Self::ResolveMergeBase { .. } => "resolve_merge_base",
@@ -773,6 +779,7 @@ impl ReadOperation {
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
             Self::Subtrees { .. } => GitOperationKind::BackgroundRead,
             Self::Stashes { .. } => GitOperationKind::Read,
+            Self::Discards { .. } => GitOperationKind::Read,
             Self::HistoryPurges { .. } => GitOperationKind::Read,
             Self::HistorySize { .. }
             | Self::DependencyInventory { .. }
@@ -799,6 +806,7 @@ impl ReadOperation {
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,
+            Self::ResolveHeadState {} => GitOperationKind::Read,
             Self::ResolveHeadCommit {} => GitOperationKind::Read,
             Self::ResolveRevision { .. } => GitOperationKind::Read,
             Self::ResolveMergeBase { .. } => GitOperationKind::Read,
@@ -892,6 +900,7 @@ impl ReadResult {
         into_inspect_submodule => SubmoduleInspection: SubmoduleInspection,
         into_list_subtrees => Subtrees: SubtreeListing,
         into_list_stashes => Stashes: StashListing,
+        into_list_discards => Discards: DiscardListing,
         into_list_history_purges => HistoryPurges: Vec<PurgeManifest>,
         into_history_size => HistorySize: HistorySizeOutcome,
         into_dependency_inventory => DependencyInventory: DependencyInventoryOutcome,
@@ -919,6 +928,7 @@ impl ReadResult {
         into_configured_fetch_refspecs => ConfiguredFetchRefspecs: Vec<String>,
         into_resolve_merge_base => ResolveMergeBase: String,
         into_is_ancestor => IsAncestor: bool,
+        into_resolve_head_state => ResolveHeadState: (Option<String>, Option<String>),
         into_resolve_head_commit => ResolveHeadCommit: Option<String>,
         into_resolve_revision => ResolveRevision: String,
         into_status => Status: RepositoryStatus,
@@ -1038,6 +1048,7 @@ impl ReadResult {
                 | (Self::SubmoduleInspection(_), ReadOperation::SubmoduleInspection { .. })
                 | (Self::Subtrees(_), ReadOperation::Subtrees { .. })
                 | (Self::Stashes(_), ReadOperation::Stashes { .. })
+                | (Self::Discards(_), ReadOperation::Discards { .. })
                 | (Self::HistoryPurges(_), ReadOperation::HistoryPurges { .. })
                 | (Self::HistorySize(_), ReadOperation::HistorySize { .. })
                 | (Self::DependencyInventory(_), ReadOperation::DependencyInventory { .. })
@@ -1068,6 +1079,7 @@ impl ReadResult {
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
                 | (Self::PrepareBranchCleanup(_), ReadOperation::PrepareBranchCleanup { .. })
                 | (Self::Tags(_), ReadOperation::Tags { .. })
+                | (Self::ResolveHeadState(_), ReadOperation::ResolveHeadState {})
                 | (Self::ResolveHeadCommit(_), ReadOperation::ResolveHeadCommit {})
                 | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
                 | (Self::ResolveMergeBase(_), ReadOperation::ResolveMergeBase { .. })
@@ -1874,6 +1886,7 @@ fn dispatch_read(
             git_engine::list_subtrees(path, checkpoint).map(ReadResult::Subtrees)
         }
         ReadOperation::Stashes {} => git_engine::list_stashes(path).map(ReadResult::Stashes),
+        ReadOperation::Discards {} => git_engine::list_discards(path).map(ReadResult::Discards),
         ReadOperation::HistoryPurges {} => {
             git_engine::history_purge::list_history_purges(Path::new(path))
                 .map(ReadResult::HistoryPurges)
@@ -2082,6 +2095,9 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
+        ReadOperation::ResolveHeadState {} => {
+            git_engine::resolve_head_state(path).map(ReadResult::ResolveHeadState)
+        }
         ReadOperation::ResolveHeadCommit {} => {
             git_engine::resolve_head_commit(path).map(ReadResult::ResolveHeadCommit)
         }

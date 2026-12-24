@@ -29,9 +29,9 @@ use workspace_runtime::pull_request_sync_coordinator::DeltaSourceFactory;
 use super::pull_request::unscheduled;
 use super::{
     CompanionHost, MAX_COMMENT_CHARACTERS, MAX_REVIEW_COMMENT_BYTES, Right, Work, rejected,
-    within_budget,
+    sendable, within_budget,
 };
-use crate::provider_adapter::ProviderCommentWrite;
+use crate::provider_adapter::{ProviderCommentWrite, holds_quick_action};
 use crate::provider_commands::{
     get_provider_review_overview_impl, load_provider_review_comments_impl,
     submit_provider_review_impl, write_provider_review_comment_impl,
@@ -94,6 +94,13 @@ pub(super) fn comment_rights(comment: &ProviderReviewComment) -> CommentRights {
 
 fn shown_whole(body: &str) -> bool {
     bounded_passage(body, MAX_COMMENT_CHARACTERS) == body
+}
+
+fn refuse_quick_action(provider: ProviderKind, body: &str) -> Result<()> {
+    if provider == ProviderKind::GitLab && holds_quick_action(body) {
+        return Err(rejected(CompanionRejection::QuickAction));
+    }
+    Ok(())
 }
 
 pub(super) fn written(body: &str) -> Result<String> {
@@ -482,6 +489,7 @@ impl CompanionHost {
             }
             CompanionWrite::AddDraft { anchor, body } => {
                 let body = required(&body)?;
+                refuse_quick_action(provider, &body)?;
                 let lines = self.commented_lines(&held, anchor).await?;
                 if let Some(draft) = self.draft_of(&held.stored, held.number).await? {
                     editable(&draft)?;
@@ -493,6 +501,7 @@ impl CompanionHost {
             }
             CompanionWrite::EditDraft { comment, body, revision } => {
                 let body = required(&body)?;
+                refuse_quick_action(provider, &body)?;
                 let draft = self
                     .draft_of(&held.stored, held.number)
                     .await?
@@ -672,6 +681,11 @@ impl CompanionHost {
         Ok(Box::pin(async move {
             let (number, head) = (held.number, held.head);
             let repository = provider_repository(&environment, &held.source).await?;
+            let mut texts = vec![body.as_str()];
+            let comment_texts = draft.iter().flat_map(|draft| &draft.comments);
+            texts.extend(comment_texts.map(|comment| comment.body.as_str()));
+            let unavailable = CompanionRejection::ReviewActionUnavailable;
+            sendable(&environment, &repository.connection_id, &texts, unavailable).await?;
             let provider = environment.provider();
             let (action, stored_verdict) = match verdict {
                 CompanionVerdict::Comment => {

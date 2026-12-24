@@ -185,14 +185,7 @@ impl Link {
     async fn apply_device(&self, mut device: CompanionDeviceInfo) {
         device.relay = device.relay.filter(|relay| valid_relay_scheme(relay));
         device.addresses = bounded_host_addresses(device.addresses);
-        let mut host = self.host.lock().await;
-        if device.relay.is_some() {
-            host.relay.clone_from(&device.relay);
-        }
-        if !device.addresses.is_empty() {
-            host.addresses.clone_from(&device.addresses);
-        }
-        drop(host);
+        self.host.lock().await.learn(device.relay.as_deref(), &device.addresses);
         if self.address.borrow().as_ref() != Some(&device) {
             self.address.send_replace(Some(device));
         }

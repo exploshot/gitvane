@@ -134,7 +134,7 @@ struct ChangesView: View {
             if !file.untracked {
                 Button {
                     history = FileHistoryReference(
-                        repository: repository.id, revision: nil, file: file.path)
+                        repository: repository.id, revision: nil, file: file.key, path: file.path)
                 } label: {
                     Text(.fileHistoryTitle)
                 }

@@ -35,6 +35,7 @@ const PAIRING_VERSION: &str = "1";
 const PAIRING_QUERY: char = '?';
 const PAIRING_FRAGMENT: char = '#';
 const PAIRING_RELAY_SCHEME: &str = "https";
+const PAIRING_RELAY_PATH: &str = "/";
 
 pub fn companion_frame(message: &impl Serialize, limit: usize) -> Option<Vec<u8>> {
     let mut frame = Vec::with_capacity(MAX_COMPANION_REQUEST_BYTES);
@@ -254,7 +255,14 @@ where
 }
 
 pub fn valid_relay_scheme(relay: &str) -> bool {
-    Url::parse(relay).is_ok_and(|url| url.scheme() == PAIRING_RELAY_SCHEME)
+    Url::parse(relay).is_ok_and(|url| {
+        url.scheme() == PAIRING_RELAY_SCHEME
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.path() == PAIRING_RELAY_PATH
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -706,6 +714,7 @@ pub struct CompanionPullBranches {
     pub names: Vec<String>,
     pub default_target: Option<String>,
     pub may_create: bool,
+    pub cut: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

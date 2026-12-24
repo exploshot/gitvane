@@ -38,6 +38,8 @@ struct PullTextView: View {
     @State private var title = ""
     @State private var text = ""
     @State private var start: Start?
+    @State private var isOutdated = false
+    @State private var isReading = false
     @Environment(\.dismiss) private var dismiss
 
     private struct Start: Equatable {
@@ -49,47 +51,75 @@ struct PullTextView: View {
         List {
             if let start {
                 PullTextFields(title: $title, text: $text)
+                if isOutdated {
+                    Section {
+                        Text(.pullTextMoved).font(.footnote).foregroundStyle(Palette.muted)
+                        Button { Task { await read(keepingText: true) } } label: { Text(.pullTextReload) }
+                            .disabled(isReading || !host.isConnected)
+                    }
+                    .surfaceRow()
+                }
                 Section {
                     WideButton(title: .commentSave, role: .primary, isBusy: host.isActing) {
                         save(start)
                     }
                     .disabled(
-                        !PullLimits.fit(title: title, body: text) || host.isActing || !host.isConnected)
+                        !PullLimits.fit(title: title, body: text) || host.isActing || isReading
+                            || !host.isConnected)
                 }
                 .listRowBackground(Color.clear)
             }
         }
         .page()
-        .overlay {
-            if start == nil {
-                if host.isConnected {
-                    ProgressView()
-                } else {
-                    EmptyNote(title: .nothingLoaded, symbol: "tray", detail: .nothingLoadedDetail)
-                }
-            }
-        }
+        .overlay { if start == nil { unread } }
         .navigationTitle(Text(.pullEditText))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.hidden, for: .tabBar)
-        .task(id: host.isConnected) { await load() }
+        .task(id: host.isConnected) {
+            if start == nil { await read(keepingText: false) }
+        }
     }
 
-    private func load() async {
-        guard start == nil else { return }
-        await host.refreshPull(reference)
-        guard let pull = host.pulls[reference], case .whole(let held, let body, let stamp) = pull.text
+    @ViewBuilder private var unread: some View {
+        if isReading {
+            ProgressView()
+        } else if case .onComputer = host.pulls[reference]?.text {
+            EmptyNote(title: .pullEditText, symbol: "desktopcomputer", detail: .pullTextOnComputer)
+        } else if host.isConnected {
+            ContentUnavailableView {
+                Label { Text(.pullTextUnread) } icon: { Image(systemName: "exclamationmark.triangle") }
+            } actions: {
+                Button { Task { await read(keepingText: false) } } label: { Text(.pullTextReload) }
+            }
+        } else {
+            EmptyNote(title: .nothingLoaded, symbol: "tray", detail: .nothingLoadedDetail)
+        }
+    }
+
+    private func read(keepingText: Bool) async {
+        guard host.isConnected, !isReading else { return }
+        isReading = true
+        defer { isReading = false }
+        guard let pull = await host.refreshPull(reference),
+            case .whole(let held, let body, let stamp) = pull.text
         else { return }
-        title = held
-        text = body
+        if !keepingText {
+            title = held
+            text = body
+        }
         start = Start(head: pull.head, stamp: stamp)
+        isOutdated = false
     }
 
     private func save(_ start: Start) {
         let change = CompanionChange.setText(
             title: ActionText.trimmed(title), body: ActionText.trimmed(text), stamp: start.stamp)
         Task {
-            if await host.change(change, on: reference, head: start.head) { dismiss() }
+            if await host.change(change, on: reference, head: start.head) {
+                dismiss()
+            } else {
+                isOutdated = true
+            }
         }
     }
 }
@@ -147,7 +177,7 @@ struct NewPullRequestView: View {
             branchPicker(.pullNewSource, selection: $source, names: branches.names)
             branchPicker(.pullNewTarget, selection: $target, names: branches.names)
         } footer: {
-            Text(.pullNewHint)
+            Text(branches.cut ? .pullNewCut : .pullNewHint)
         }
         .surfaceRow()
         PullTextFields(title: $title, text: $text)

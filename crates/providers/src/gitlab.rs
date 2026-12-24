@@ -755,9 +755,10 @@ impl GitlabAdapter {
         number: u64,
         body: &str,
     ) -> Result<WriteOutcome<IssueComment>> {
-        let body = comment_body(body, "body")?;
-        let path = self.repository_path(repository)?;
-        let number = positive_number(number)?;
+        let before_send = |error: Error| error.with_dispatch_phase(DispatchPhase::PreSend);
+        let body = comment_body(body, "body").map_err(before_send)?;
+        let path = self.repository_path(repository).map_err(before_send)?;
+        let number = positive_number(number).map_err(before_send)?;
         let outcome = post_comment(&self.client, path, number, "notes", body).await?;
         map_write(outcome, |value| gitlab_comment(value)?.ok_or_else(|| wire::rejected("comment")))
     }
@@ -1550,7 +1551,8 @@ impl GitlabAdapter {
             title,
             description,
             "description",
-        )?;
+        )
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
         let title =
             if draft { format!("{GITLAB_DRAFT_PREFIX}{}", request.title) } else { request.title };
         let mut path = self

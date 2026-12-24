@@ -1912,6 +1912,10 @@ fn normalized_note_body(text: &str) -> String {
         .to_owned()
 }
 
+pub(crate) fn holds_quick_action(text: &str) -> bool {
+    text.lines().any(is_quick_action_line)
+}
+
 fn is_quick_action_line(line: &str) -> bool {
     let mut characters = line.trim_start().chars();
     characters.next() == Some(QUICK_ACTION_PREFIX)

@@ -40,7 +40,7 @@ use shared_types::companion::{
     CompanionWorkBlocker as CoreWorkBlocker, CompanionWorkFile as CoreWorkFile,
     CompanionWorkNote as CoreWorkNote, CompanionWorkspace as CoreWorkspace,
     CompanionWorktree as CoreWorktree, CompanionWrite as CoreWrite,
-    CompanionWriting as CoreWriting,
+    CompanionWriting as CoreWriting, valid_relay_scheme,
 };
 use shared_types::flow::FlowExecutionState as CoreFlowExecutionState;
 use shared_types::provider::ProviderMergeMethod as CoreMergeMethod;
@@ -108,6 +108,8 @@ pub struct ComputerAddress {
     pub node: String,
     pub relay: Option<String>,
     pub addresses: Vec<String>,
+    #[uniffi(default = None)]
+    pub own_relay: Option<String>,
 }
 
 fn to_paired_host(address: ComputerAddress) -> Result<PairedHost, CompanionError> {
@@ -117,7 +119,14 @@ fn to_paired_host(address: ComputerAddress) -> Result<PairedHost, CompanionError
         .map(|address| address.parse::<SocketAddr>())
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| CompanionError::InvalidAddress)?;
-    Ok(PairedHost { node: address.node, relay: address.relay, addresses })
+    let (relay, relay_pinned) = match address.own_relay {
+        Some(own) => (Some(own), true),
+        None => (address.relay, false),
+    };
+    if relay.as_deref().is_some_and(|relay| !valid_relay_scheme(relay)) {
+        return Err(CompanionError::InvalidAddress);
+    }
+    Ok(PairedHost { node: address.node, relay, relay_pinned, addresses })
 }
 
 #[derive(uniffi::Record)]
@@ -1265,12 +1274,13 @@ pub struct CompanionPullBranches {
     pub names: Vec<String>,
     pub default_target: Option<String>,
     pub may_create: bool,
+    pub cut: bool,
 }
 
 impl From<CorePullBranches> for CompanionPullBranches {
     fn from(branches: CorePullBranches) -> Self {
-        let CorePullBranches { names, default_target, may_create } = branches;
-        Self { names, default_target, may_create }
+        let CorePullBranches { names, default_target, may_create, cut } = branches;
+        Self { names, default_target, may_create, cut }
     }
 }
 

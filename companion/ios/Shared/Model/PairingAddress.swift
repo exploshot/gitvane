@@ -74,7 +74,8 @@ enum RelayAddress {
             return false
         }
         return url.scheme == "https" && url.host?.isEmpty == false && url.user == nil
-            && url.password == nil
+            && url.password == nil && ["", "/"].contains(url.path) && url.query == nil
+            && url.fragment == nil
     }
 
     static func problem(of text: String) -> LocalizedStringResource? {

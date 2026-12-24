@@ -26,7 +26,7 @@ use super::refresh::{Claim, Refreshes};
 use super::writing::required;
 use super::{
     CompanionHost, MAX_DIFF_REPLY_BYTES, OpenRepository, Right, Work, description_passage, digest,
-    rejected, text, within_budget,
+    rejected, sendable, text, within_budget,
 };
 use crate::issue_intake::{
     IssueCursor, IssueIntake, IssueScope, PROVIDER_ISSUE_PREFIX, cached_provider_issue_page,
@@ -457,6 +457,13 @@ impl IssueDesk {
         match (found, change) {
             (Found::Forge { repository, number, .. }, CompanionIssueChange::Comment { body }) => {
                 right.require()?;
+                sendable(
+                    &self.providers,
+                    &repository.repository.connection_id,
+                    &[&body],
+                    CompanionRejection::IssueChangeRefused,
+                )
+                .await?;
                 let request =
                     ProviderIssueCommentRequest { repository: repository.repository, number, body };
                 let outcome = post_provider_issue_comment(&self.providers, request)

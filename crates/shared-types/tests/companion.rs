@@ -2,8 +2,9 @@ use std::net::SocketAddr;
 
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::companion::{
-    CompanionCapability, CompanionReply, CompanionRequest, CompanionReviewSummary,
-    MAX_DEVICE_ADDRESSES, MAX_PAIRING_ADDRESSES, bounded_host_addresses, pairing_addresses,
+    CompanionCapability, CompanionPullRequest, CompanionReply, CompanionRequest,
+    CompanionReviewSummary, MAX_DEVICE_ADDRESSES, MAX_PAIRING_ADDRESSES, bounded_host_addresses,
+    pairing_addresses, valid_relay_scheme,
 };
 use shared_types::text_safety::revealed;
 
@@ -123,4 +124,28 @@ fn a_summary_without_a_description_is_still_read() {
     let summary: CompanionReviewSummary = serde_json::from_str(older).unwrap();
     assert_eq!(summary.description, None);
     assert!(!summary.files_loading);
+}
+
+#[test]
+fn a_pull_request_without_its_text_is_still_read() {
+    let older = r#"{"head":"a","state":"open","draft":false,"sourceBranch":"topic",
+        "targetBranch":"main","autoMerge":false,"mayManage":true,"mayMerge":false,
+        "canRerun":false,"checksGreen":true,"checkCount":0,"checks":[],"reviewers":[],
+        "labels":[],"mergeMethods":[],"mergeBlocker":null}"#;
+    let pull_request: CompanionPullRequest = serde_json::from_str(older).unwrap();
+    assert_eq!(pull_request.text, None);
+}
+
+#[test]
+fn only_a_plain_https_relay_is_taken() {
+    assert!(valid_relay_scheme("https://relay.example./"));
+    for relay in [
+        "http://relay.example",
+        "https://user@relay.example",
+        "https://relay.example/path",
+        "https://relay.example/?query",
+        "https://relay.example/#fragment",
+    ] {
+        assert!(!valid_relay_scheme(relay), "{relay}");
+    }
 }

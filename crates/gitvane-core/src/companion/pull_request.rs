@@ -27,7 +27,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 use super::writing::{provider_repository, written};
 use super::{
     CompanionHost, MAX_COMMENT_CHARACTERS, MAX_DIFF_LINE_CHARACTERS, Right, Work, digest, rejected,
-    text, within_budget,
+    sendable, text, within_budget,
 };
 use crate::provider_adapter::NewPullRequest;
 use crate::provider_commands::{
@@ -242,6 +242,7 @@ fn creation_failure(error: Error) -> Error {
         | Error::ProviderResponse { status_code: 400..=499, .. } => {
             CompanionRejection::ReviewActionUnavailable
         }
+        Error::RateLimited { .. } => CompanionRejection::ProviderBusy,
         _ => CompanionRejection::OutcomeUnknown,
     };
     tracing::warn!(code = error.code(), "a pull request was not confirmed");
@@ -476,14 +477,22 @@ impl CompanionHost {
         let may_create =
             self.require(device)?.capabilities.contains(&CompanionCapability::ManagePullRequests);
         let (_, mut names) = self.server_branches(repository).await?;
+        let total = names.len();
         let default_target = DEFAULT_TARGETS
             .iter()
             .find(|wanted| names.iter().any(|name| name == *wanted))
             .map(|name| (*name).to_owned());
         names.truncate(MAX_BRANCH_NAMES);
-        let names = within_budget(names.into_iter(), MAX_BRANCH_NAME_BYTES)?;
+        let mut names = within_budget(names.into_iter(), MAX_BRANCH_NAME_BYTES)?;
+        if let Some(default) = &default_target
+            && !names.contains(default)
+        {
+            names.pop();
+            names.insert(0, default.clone());
+        }
+        let cut = names.len() < total;
         Ok(CompanionReply::PullRequestBranches {
-            branches: CompanionPullBranches { names, default_target, may_create },
+            branches: CompanionPullBranches { names, default_target, may_create, cut },
         })
     }
 
@@ -503,6 +512,8 @@ impl CompanionHost {
         let environment = Arc::clone(&self.providers);
         Ok(Box::pin(async move {
             right.require()?;
+            let unavailable = CompanionRejection::ReviewActionUnavailable;
+            sendable(&environment, &repository.connection_id, &[&new.body], unavailable).await?;
             let provider = environment.provider().as_ref();
             let confirmed = open_pull_request_on_provider(provider, repository, &new)
                 .await
@@ -586,6 +597,9 @@ impl CompanionHost {
                 CompanionChange::SetText { title, body, stamp } => {
                     let title = named(&title)?;
                     let body = written(&body)?;
+                    let unavailable = CompanionRejection::ReviewActionUnavailable;
+                    sendable(&environment, &repository.connection_id, &[&body], unavailable)
+                        .await?;
                     let standing = unscheduled(&environment, &repository, number, &head).await?;
                     if text_stamp(&standing.change) != stamp {
                         return Err(rejected(CompanionRejection::StateChanged));

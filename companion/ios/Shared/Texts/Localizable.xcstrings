@@ -3548,6 +3548,17 @@
         }
       }
     },
+    "pullNewCut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only part of the branches on the server are listed."
+          }
+        }
+      }
+    },
     "pullNewHint" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3724,6 +3735,17 @@
         }
       }
     },
+    "pullTextMoved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The save did not go through. Reload to take the newest state of the pull request. What you typed stays."
+          }
+        }
+      }
+    },
     "pullTextOnComputer" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3731,6 +3753,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This title or text is too long or holds hidden characters. Change it on the computer."
+          }
+        }
+      }
+    },
+    "pullTextReload" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reload"
+          }
+        }
+      }
+    },
+    "pullTextUnread" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The title and text could not be read."
           }
         }
       }
@@ -3988,6 +4032,17 @@
         }
       }
     },
+    "refusedFileHistory" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The history of this file can only be read on the computer."
+          }
+        }
+      }
+    },
     "refusedHookRefused" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4164,6 +4219,17 @@
         }
       }
     },
+    "refusedProviderBusy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The provider takes no more requests for the moment. Nothing was sent. Try again later."
+          }
+        }
+      }
+    },
     "refusedPullConflicts" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4193,6 +4259,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The push was rejected. If you rewrote this branch, use Force push with lease."
+          }
+        }
+      }
+    },
+    "refusedQuickAction" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitLab would run a line that starts with a slash as a command. Change the text."
           }
         }
       }

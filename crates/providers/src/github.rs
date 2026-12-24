@@ -1475,8 +1475,13 @@ impl GithubAdapter {
         body: &str,
         draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let request =
-            wire::OutgoingChangeRequest::new(source_branch, target_branch, title, body, "body")?;
+        let request = pre_send(wire::OutgoingChangeRequest::new(
+            source_branch,
+            target_branch,
+            title,
+            body,
+            "body",
+        ))?;
         let mut path = pre_send(self.repository_path(repository).await)?;
         path.push("pulls".into());
         let outcome = self

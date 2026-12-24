@@ -212,7 +212,7 @@ actor FixtureConnection: CompanionConnection {
     func pullRequestBranches(repository: String) async throws -> CompanionPullBranches {
         CompanionPullBranches(
             names: ["feature/offline-sync", "fix/pairing", "main"], defaultTarget: "main",
-            mayCreate: true)
+            mayCreate: true, cut: false)
     }
 
     func reviewerCandidates(repository: String, query: String) async throws -> [ReviewerCandidate] {

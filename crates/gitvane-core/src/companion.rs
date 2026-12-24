@@ -60,6 +60,7 @@ use workspace_runtime::repository_scope::GrantSource;
 
 use crate::flow_start::{installed_check_guest, live_flow_runner};
 use crate::gitvane_account::GitVaneAccountRelay;
+use crate::provider_adapter::{Adapter, holds_quick_action};
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_patch::parse_provider_patch;
 use crate::pull_requests::map_store_pr_state_to_filter;
@@ -411,6 +412,7 @@ impl CompanionHost {
         relay: Option<String>,
         addresses: Vec<SocketAddr>,
     ) -> Result<PairingLink> {
+        let relay = relay.filter(|relay| valid_relay_scheme(relay));
         let addresses = pairing_addresses(addresses);
         if relay.is_none() && addresses.is_empty() {
             return Err(rejected(CompanionRejection::NoAddress));
@@ -1737,6 +1739,23 @@ fn description_passage(description: &str) -> String {
         return shown;
     }
     shown.chars().take(MAX_DESCRIPTION_CHARACTERS - 1).chain([CUT_MARK]).collect()
+}
+
+async fn sendable(
+    environment: &ProviderEnvironment,
+    connection_id: &str,
+    texts: &[&str],
+    read_only: CompanionRejection,
+) -> Result<()> {
+    let connection = environment.provider().connection(connection_id).await?;
+    if !connection.can_review() {
+        return Err(rejected(read_only));
+    }
+    let gitlab = matches!(connection.adapter, Adapter::GitLab(_));
+    if gitlab && texts.iter().any(|text| holds_quick_action(text)) {
+        return Err(rejected(CompanionRejection::QuickAction));
+    }
+    Ok(())
 }
 
 fn shown_path(path: &str) -> String {

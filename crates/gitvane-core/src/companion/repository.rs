@@ -23,6 +23,7 @@ use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::reads::{ReadOperation, ReadResult, execute_read};
 
 use super::refresh::Refreshes;
+use super::work::listed_entry;
 use super::{
     COMPANION_OPERATION, CompanionHost, MAX_REVIEW_FILE_BYTES, MAX_REVIEW_FILES, OpenRepository,
     description_passage, file_name, paged_diff, rejected, shown_path, text, within_budget,
@@ -561,17 +562,35 @@ impl RepositoryReader {
         Ok(CompanionReply::ReviewFile { file: paged_diff(diff, hunks, from)? })
     }
 
+    async fn listed_path(&self, key: String) -> Result<String> {
+        let path = self.repository.path.clone();
+        run_blocking(COMPANION_OPERATION, move || {
+            let root =
+                path.to_str().ok_or_else(|| rejected(CompanionRejection::RepositoryUnknown))?;
+            let status = git_engine::get_repository_status(root)?;
+            listed_entry(root, &status, &key).map(|entry| entry.path.clone())
+        })
+        .await
+    }
+
     async fn file_history(&self, revision: Option<String>, file: String) -> Result<CompanionReply> {
         let revision = revision.as_deref().map(commit_id).transpose()?.map(str::to_owned);
-        let operation = ReadOperation::FileHistory { path: file, revision };
-        let entries = self
-            .read_repository(operation)
-            .await
-            .map_err(|error| match error {
-                Error::RevisionNotFound { .. } => gone(),
-                other => other,
-            })?
-            .into_file_history()?;
+        let path = match revision {
+            Some(_) => file,
+            None => self.listed_path(file).await?,
+        };
+        let operation = ReadOperation::FileHistory { path, revision };
+        let entries = match self.read_repository(operation).await {
+            Ok(read) => read.into_file_history()?,
+            Err(Error::RevisionFileNotFound { .. }) => Vec::new(),
+            Err(Error::RevisionNotFound { .. }) => {
+                return Err(rejected(CompanionRejection::CommitsMissing));
+            }
+            Err(Error::FileInspectionRefused { .. }) => {
+                return Err(rejected(CompanionRejection::FileHistoryUnavailable));
+            }
+            Err(error) => return Err(error),
+        };
         let cut = entries.len() > HISTORY_FILE_ENTRIES;
         let commits = entries
             .into_iter()

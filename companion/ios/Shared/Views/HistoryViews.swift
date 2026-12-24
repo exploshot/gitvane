@@ -66,7 +66,7 @@ struct FileHistoryView: View {
                     CommitLink(repository: reference.repository, commit: commit, stash: false)
                 }
             } header: {
-                Text(verbatim: HostText.revealed(reference.file)).textCase(nil)
+                Text(verbatim: HostText.revealed(reference.path)).textCase(nil)
             } footer: {
                 if history.cut { Text(.fileHistoryCut) }
             }

@@ -19,7 +19,8 @@ struct Computer: Codable, Hashable, Identifiable {
 
     var dialAddress: ComputerAddress {
         var dialled = address
-        dialled.relay = ownRelay ?? address.relay.flatMap { RelayAddress.isSecure($0) ? $0 : nil }
+        dialled.relay = address.relay.flatMap { RelayAddress.isSecure($0) ? $0 : nil }
+        dialled.ownRelay = ownRelay
         return dialled
     }
 

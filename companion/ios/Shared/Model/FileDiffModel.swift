@@ -11,6 +11,7 @@ struct FileHistoryReference: Hashable {
     let repository: String
     let revision: String?
     let file: String
+    let path: String
 }
 
 enum DiffSource: Hashable {
@@ -116,9 +117,11 @@ final class FileDiffModel {
         let key = file.key.isEmpty ? file.path : file.key
         return switch reference.source {
         case .review(let review, let head):
-            FileHistoryReference(repository: review.repository, revision: head, file: key)
+            FileHistoryReference(
+                repository: review.repository, revision: head, file: key, path: file.path)
         case .changes(let commit):
-            FileHistoryReference(repository: commit.repository, revision: commit.commit, file: key)
+            FileHistoryReference(
+                repository: commit.repository, revision: commit.commit, file: key, path: file.path)
         }
     }
     var hasPrevious: Bool { index > 0 }

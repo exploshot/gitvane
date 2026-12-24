@@ -678,7 +678,7 @@ final class HostModel {
         guard isConnected else { throw CompanionError.NotConnected }
         actions = try await connection.actions()
         let recorded = actions.first { $0.sequence == attempt.sequence }
-        if attempt.isUnknown, recorded?.outcome.isCarriedOut != true {
+        if attempt.isUnknown, recorded?.outcome.isCarriedOut != true, recorded?.outcome != .started {
             forget(attemptFor: key)
             return .none
         }

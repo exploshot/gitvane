@@ -41,6 +41,7 @@ struct CompanionTests {
         (link("&name=a"), .damaged),
         (link("&name=a&addr=evil.example%3A80"), .damaged),
         (link("&name=a&addr=10.0.0.1%3A1&node=\(secret)"), .damaged),
+        (link("&name=a&addr=10.0.0.1%3A1&relay=http%3A%2F%2Frelay.example"), .relayNotSecure),
     ])
     func pairingAddressRefusesTheRest(link: String, reason: PairingRejection) {
         #expect(throws: reason) { try PairingAddress(link) }
@@ -375,14 +376,31 @@ struct CompanionTests {
         #expect(host.unsent[Self.commented] == Unsent(text: "and the tests?"))
     }
 
-    @Test func anActionThatStaysOpenIsCalledUnknownAndTheNextTapSends() async throws {
+    @Test func anOwnRelayWithUserInfoIsRefused() {
+        #expect(RelayAddress.problem(of: "https://user@relay.example") != nil)
+        #expect(RelayAddress.problem(of: "https://relay.example") == nil)
+    }
+
+    @Test func aPullRequestWhoseAnswerWasLostIsNotCreatedTwice() async throws {
+        let connection = FixtureConnection(answers: [.answerAndReadLost])
+        let host = try await writer(connection)
+        func create() async -> Bool {
+            await host.openPullRequest(
+                "fix/pairing", into: "main", title: "Fix", body: "", draft: false, in: "a")
+        }
+        #expect(await !create())
+        #expect(await create())
+        #expect(await connection.acted.count == 1)
+    }
+
+    @Test func anActionThatStaysOpenIsNeverSentASecondTime() async throws {
         let connection = FixtureConnection(answers: [.staysOpen])
         let host = try await writer(connection)
         host.keep("why?", for: Self.commented)
         #expect(await !comment(on: host))
         #expect(host.notice?.text == String(localized: .refusedOutcomeUnknown))
-        #expect(await comment(on: host))
-        #expect(await connection.acted.count == 2)
+        #expect(await !comment(on: host))
+        #expect(await connection.acted.count == 1)
     }
 
     @Test func anActionNoLongerListedIsCalledUnknownOnceBeforeAnotherTextIsSent() async throws {

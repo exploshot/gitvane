@@ -649,3 +649,166 @@ fn branch_totals_count_shared_descendants_once_and_reject_invalid_edges() {
     );
     assert!(state.view(true).tree.is_empty());
 }
+
+fn forest_model(edges: &[&[u32]], roots: Vec<u32>) -> DependencyInsightsModel {
+    let identities: Vec<_> = (0..edges.len())
+        .map(|index| DependencyIdentity {
+            name: format!("package-{index}"),
+            version: Some("1.0.0".to_owned()),
+            ..root_identity()
+        })
+        .collect();
+    let nodes: Vec<_> = identities
+        .iter()
+        .enumerate()
+        .map(|(index, identity)| DependencyNode {
+            identity: identity.clone(),
+            resolved_version: "1.0.0".to_owned(),
+            relation: if roots.contains(&(index as u32)) {
+                DependencyRelation::Direct
+            } else {
+                DependencyRelation::Transitive { depth: 1, parents: vec![identities[0].clone()] }
+            },
+            manifest: MANIFEST.to_owned(),
+            lockfile: Some("Cargo.lock".to_owned()),
+            span: None,
+            license: Some(if index == 0 { "MIT" } else { "Apache-2.0" }.to_owned()),
+        })
+        .collect();
+    let tree_nodes = nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| DependencyTreeNode {
+            identity: node.identity.clone(),
+            version: node.resolved_version.clone(),
+            depth: 0,
+            children: edges[index].to_vec(),
+            status: DependencyInsightStatus::Unknown,
+            advisory_count: 0,
+            license: node.license.clone(),
+        })
+        .collect();
+    let direct = nodes
+        .iter()
+        .map(|node| {
+            matched_insight(
+                node.identity.clone(),
+                &node.resolved_version,
+                DependencyInsightStatus::Clear,
+            )
+        })
+        .collect();
+    let mut model = scoped();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(
+        load.generation,
+        MatchedInventory {
+            outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+                inventory: DependencyInventory {
+                    revision_oid: HEAD.to_owned(),
+                    ecosystems: vec![Ecosystem::CratesIo],
+                    nodes,
+                    truncated: false,
+                },
+                direct,
+                incomplete: None,
+                notices: Vec::new(),
+            }),
+            transitive: Vec::new(),
+            online: false,
+        },
+    );
+    assert!(!model.tree_mode());
+    model.set_tree_mode(true);
+    assert_eq!(model.begin_forest().len(), 1);
+    model.apply_forest(
+        load.generation,
+        MANIFEST.to_owned(),
+        Ok(DependencyTreeView {
+            manifest: MANIFEST.to_owned(),
+            nodes: tree_nodes,
+            roots,
+            truncated: false,
+        }),
+    );
+    project_forest(&mut model);
+    model
+}
+
+fn project_forest(model: &mut DependencyInsightsModel) {
+    let (generation, project) = model.begin_forest_projection().expect("projection");
+    model.apply_forest_projection(generation, project());
+}
+
+fn forest_rows(model: &DependencyInsightsModel) -> Vec<(usize, gitvane_gpui::model::TreeRowView)> {
+    let DependencyInventoryBody::Rows { lines, .. } = model.inventory_view(|total| 0..total).body
+    else {
+        panic!("tree rows");
+    };
+    lines
+        .into_iter()
+        .filter_map(|line| match line {
+            DependencyLineView::Tree { position, tree, .. } => Some((position, *tree)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn inventory_tree_folds_and_filters_keep_matching_ancestors() {
+    use gitvane_gpui::model::{FacetValue, RelationFacet};
+    let mut model = forest_model(&[&[1], &[], &[]], vec![0, 2]);
+    let folded = forest_rows(&model);
+    assert_eq!(folded.len(), 2);
+    assert_eq!(folded[0].1.branch_licenses.as_deref(), Some("Apache-2.0, MIT"));
+    model.toggle_inventory_tree(folded[0].0);
+    project_forest(&mut model);
+    let expanded = forest_rows(&model);
+    assert_eq!(expanded.len(), folded.len() + 1);
+    assert_eq!(expanded[1].1.depth, expanded[0].1.depth + 1);
+    model.toggle_inventory_tree(expanded[0].0);
+    project_forest(&mut model);
+    assert_eq!(forest_rows(&model).len(), folded.len());
+    model.set_query("package-1".to_owned());
+    model.toggle_facet(FacetValue::Relation(RelationFacet::Transitive));
+    project_forest(&mut model);
+    let filtered = forest_rows(&model);
+    assert_eq!(filtered.len(), 2);
+    assert_eq!(filtered[0].1.name, "package-0");
+    assert_eq!(filtered[1].1.name, "package-1");
+    assert!(filtered[0].1.expanded);
+    let selected = model.select_inventory_tree(filtered[1].0).expect("selection");
+    assert_eq!(selected.identity.name, filtered[1].1.name);
+    model.toggle_inventory_tree(filtered[0].0);
+    project_forest(&mut model);
+    assert_eq!(forest_rows(&model).len(), filtered.len() - 1);
+    model.set_tree_mode(false);
+    assert!(!model.tree_mode());
+    model.set_tree_mode(true);
+    assert!(model.tree_mode());
+}
+
+#[test]
+fn inventory_tree_shared_nodes_and_cycles_are_terminal_references() {
+    use gitvane_gpui::model::FacetValue;
+    let mut model = forest_model(&[&[2], &[2], &[0]], vec![0, 1]);
+    model.toggle_facet(FacetValue::Ecosystem(Ecosystem::CratesIo));
+    project_forest(&mut model);
+    let rows = forest_rows(&model);
+    assert_eq!(rows.len(), 5);
+    let references: Vec<_> = rows.iter().filter(|(_, row)| row.reference).collect();
+    assert_eq!(references.len(), 2);
+    assert!(references.iter().all(|(_, row)| !row.expandable && !row.expanded));
+    for (position, _) in references {
+        model.toggle_inventory_tree(*position);
+    }
+    assert!(model.begin_forest_projection().is_none());
+    let DependencyInventoryBody::Rows { lines, total, first, .. } =
+        model.inventory_view(|total| total - 1..total).body
+    else {
+        panic!("windowed tree");
+    };
+    assert_eq!(total, rows.len() + 1);
+    assert_eq!(first, total - 1);
+    assert_eq!(lines.len(), 1);
+}

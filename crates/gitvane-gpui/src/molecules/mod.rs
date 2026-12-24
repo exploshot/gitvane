@@ -159,7 +159,8 @@ pub use dependency_policy_card::dependency_policy_card;
 pub use dependency_policy_row::dependency_policy_row;
 pub use dependency_row::{
     advisory_chips, dependency_delta_header, dependency_delta_row, dependency_group_row,
-    dependency_inventory_row, dependency_table_header,
+    dependency_inventory_row, dependency_inventory_tree_row, dependency_table_header,
+    dependency_tree_fold,
 };
 pub use dependency_status_pills::{dependency_status_pills, severity_badge, update_badge};
 pub use derivation_editor::derivation_editor;

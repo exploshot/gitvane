@@ -1,3 +1,7 @@
+mod forest;
+
+use forest::ForestState;
+
 use std::cell::RefCell;
 use std::cmp::Ordering as Compare;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -92,6 +96,10 @@ pub enum DependencyAction {
     PickRef(usize),
     SwapRefs,
     ToggleSidebar,
+    SetTreeMode(bool),
+    ToggleInventoryTree(usize),
+    SelectInventoryTree(usize),
+    TreeHorizontal(bool),
     ToggleGroupByRisk,
     ScanManifests,
     EnableLookups,
@@ -1425,6 +1433,7 @@ struct TabDetail {
 
 #[derive(Debug, Default)]
 struct InventoryState {
+    forest: ForestState,
     loads: LoadGate,
     matching: bool,
     listed: Option<MatchedInventory>,
@@ -1552,6 +1561,12 @@ pub struct DependencyGroupView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DependencyLineView {
+    Tree {
+        position: usize,
+        row: Box<DependencyInventoryRowView>,
+        tree: Box<super::dependency_explore::TreeRowView>,
+    },
+    Message(String),
     Group(DependencyGroupView),
     Row(Box<DependencyInventoryRowView>),
 }
@@ -1582,6 +1597,7 @@ pub enum DependencyInventoryBody {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DependencyInventoryView {
+    pub tree_mode: bool,
     pub body: DependencyInventoryBody,
     pub facets: Vec<FacetGroupView>,
     pub policies: Vec<DependencyPolicyView>,
@@ -2039,6 +2055,9 @@ impl DependencyInsightsModel {
     }
 
     pub fn step_selection(&mut self, step: DependencyStep) -> Option<(usize, DependencySelection)> {
+        if self.tree_mode() {
+            return self.step_forest(step);
+        }
         let rows = self.row_lines()?;
         let current = self
             .inventory
@@ -2214,6 +2233,7 @@ impl DependencyInsightsModel {
     pub fn begin_inventory(&mut self) -> DependencyInventoryLoad {
         let head = self.head_ref().to_owned();
         let state = &mut self.inventory;
+        state.forest.reset();
         state.facets.retain(|value| !matches!(value, FacetValue::Manifest(_)));
         if state.loaded_head != head || !matches!(state.load, InventoryLoad::Ready(_)) {
             state.load = InventoryLoad::Loading;
@@ -2786,6 +2806,7 @@ impl DependencyInsightsModel {
         let state = &self.inventory;
         let query = state.normalised_query();
         let mut view = DependencyInventoryView {
+            tree_mode: self.tree_mode(),
             filtered: !state.facets.is_empty() || !query.is_empty(),
             sort: state.sort,
             ..DependencyInventoryView::default()
@@ -2809,6 +2830,13 @@ impl DependencyInsightsModel {
                 let shape = self.shape(data);
                 view.facets = shape.facets.clone();
                 data.describe(&mut view, state);
+                if self.tree_mode() {
+                    view.body = self.forest_body(data, &shape, window);
+                    if state.matching {
+                        view.facets.retain(|group| group.group != FacetGroup::Status);
+                    }
+                    return view;
+                }
                 let lines = &shape.lines;
                 view.body = if data.nodes.is_empty() {
                     DependencyInventoryBody::NoManifests

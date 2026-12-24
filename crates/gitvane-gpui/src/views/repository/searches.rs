@@ -164,7 +164,7 @@ pub(super) const SEARCHES: [SearchSpec; 20] = [
         placeholder: Some(copy::DEPENDENCY_SEARCH_PLACEHOLDER),
         read: |view| view.history_deps().query(),
         write: |view, text, _, cx| {
-            view.edit_filters(|model| model.set_query(text));
+            view.edit_filters(|model| model.set_query(text), cx);
             cx.notify();
         },
     },

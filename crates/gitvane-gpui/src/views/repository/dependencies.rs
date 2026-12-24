@@ -271,7 +271,11 @@ impl RepositoryView {
                 self.dependency_config.iter_mut().for_each(|dialog| dialog.pick(tab))
             }
             DependencyAction::WriteConfig => self.write_dependency_config(cx),
-            DependencyAction::ToggleFacet(_)
+            DependencyAction::SetTreeMode(_)
+            | DependencyAction::ToggleInventoryTree(_)
+            | DependencyAction::SelectInventoryTree(_)
+            | DependencyAction::TreeHorizontal(_)
+            | DependencyAction::ToggleFacet(_)
             | DependencyAction::ClearFilters
             | DependencyAction::RevealRow(_)
             | DependencyAction::ToggleCompare

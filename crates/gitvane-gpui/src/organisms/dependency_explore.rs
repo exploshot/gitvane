@@ -4,9 +4,9 @@ use gpui::{AnyElement, Div, SharedString, div, px};
 
 use super::dependency_package_facts::{listed_section, section};
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ChipSize, IconName, IconSize, ScrollRegion, action_click,
-    button, dialog_panel, icon_sized, meta_text, mono_text, muted_text, outline_chip, press,
-    press_if, pressable, skeleton_line, text_action,
+    ActionHandler, BadgeTone, ButtonKind, ChipSize, ScrollRegion, action_click, button,
+    dialog_panel, meta_text, mono_text, muted_text, outline_chip, press, press_if, pressable,
+    skeleton_line, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -28,14 +28,8 @@ fn tree_row(
     on_action: &ActionHandler<DependencyAction>,
 ) -> AnyElement {
     let palette = theme::palette();
-    let chevron = if row.expandable {
-        let name = if row.expanded { IconName::ChevronDown } else { IconName::ChevronRight };
-        icon_sized(name, IconSize::Chip, palette.text_muted).into_any_element()
-    } else {
-        div().size(px(IconSize::Chip.px())).into_any_element()
-    };
     let content = layout::inline(layout::NORMAL)
-        .child(chevron)
+        .child(crate::molecules::dependency_tree_fold(row))
         .child(mono_text(SharedString::from(row.name.clone()), palette.text))
         .child(meta_text(SharedString::from(row.version.clone())))
         .child(dependency_status_pills(row.status, &StatusNote::None, None))

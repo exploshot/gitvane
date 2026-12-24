@@ -191,6 +191,25 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn dependency_tree_projection<T: Send + 'static>(
+        &self,
+        project: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
+    ) -> RuntimeFuture<T> {
+        run_on(&self.handle, async move { run_blocking(DEPENDENCY_OPERATION, project).await })
+    }
+
+    pub fn dependency_tree(
+        &self,
+        path: PathBuf,
+        head: String,
+        manifest: String,
+    ) -> RuntimeFuture<shared_types::DependencyTreeView> {
+        self.on_session_read(move |session| async move {
+            let read = |operation| session.load(path.clone(), operation);
+            fetch_dependency_tree(&read, DependencyRevision::try_new(head)?, manifest).await
+        })
+    }
+
     pub fn dependency_explore(
         &self,
         path: PathBuf,

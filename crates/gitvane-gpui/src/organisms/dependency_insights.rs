@@ -3,8 +3,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, ScrollRegion, action_click, action_press, icon_button,
-    meta_text, muted_text, secondary_button, skeleton_block, virtual_list,
+    ActionHandler, IconButtonKind, IconName, ScrollRegion, action_click, action_press, compact_tab,
+    icon_button, meta_text, muted_text, pressable, secondary_button, skeleton_block, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -18,7 +18,7 @@ use crate::model::{
 };
 use crate::molecules::{
     dependency_delta_header, dependency_delta_row, dependency_group_row, dependency_inventory_row,
-    dependency_status_icon, dependency_table_header, empty_state,
+    dependency_inventory_tree_row, dependency_status_icon, dependency_table_header, empty_state,
 };
 use crate::organisms::dependency_chips;
 use crate::theme;
@@ -45,7 +45,6 @@ pub struct DependencyInventoryPanel<'a> {
 
 fn bar(padding_y: f32) -> Div {
     layout::inline(layout::NORMAL)
-        .flex_wrap()
         .py(px(padding_y))
         .px(px(theme::SPACE_12_PX))
         .border_b_1()
@@ -107,11 +106,21 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
             rows.iter().map(|row| dependency_delta_row(row, on_action).into_any_element()),
         ),
         DependencyInventoryBody::Rows { lines, total, first, .. } => table_body(
-            dependency_table_header(props.view.sort, on_action),
+            dependency_table_header(props.view.sort, props.view.tree_mode, on_action),
             props,
             *total,
             *first..*first + lines.len(),
             lines.iter().map(|line| match line {
+                DependencyLineView::Tree { position, row, tree } => {
+                    dependency_inventory_tree_row(*position, row, tree, on_action)
+                        .into_any_element()
+                }
+                DependencyLineView::Message(text) => div()
+                    .h(px(theme::ROW_H_PX))
+                    .px(px(theme::SPACE_12_PX))
+                    .truncate()
+                    .child(meta_text(SharedString::from(text.clone())))
+                    .into_any_element(),
                 DependencyLineView::Group(group) => {
                     dependency_group_row(group, on_action).into_any_element()
                 }
@@ -192,7 +201,19 @@ pub fn dependency_inventory_panel(
     let rows = list(&props, on_action);
     let DependencyInventoryPanel { view, table, search, sidebar, detail, .. } = props;
     let table = table.flex().flex_col().flex_1().min_h_0().child(rows);
-    let toolbar = toolbar(search, sidebar.is_some(), on_action);
+    let toolbar = toolbar(search, sidebar.is_some(), on_action).child(
+        layout::inline(layout::COMPACT).flex_none().children(
+            [(false, copy::DEPENDENCY_VIEW_TABLE), (true, copy::DEPENDENCY_VIEW_TREE)].map(
+                |(tree, label)| {
+                    pressable(
+                        compact_tab(div().child(label), view.tree_mode == tree),
+                        crate::element_ids::dependencies_part_id("list-mode", tree as usize),
+                        action_press(on_action, DependencyAction::SetTreeMode(tree)),
+                    )
+                },
+            ),
+        ),
+    );
     let detail = match detail {
         Some(detail) => detail.w_full().into_any_element(),
         None => empty_state(

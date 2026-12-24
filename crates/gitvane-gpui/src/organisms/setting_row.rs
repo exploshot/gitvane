@@ -24,8 +24,9 @@ use crate::element_ids::{
 };
 use crate::model::{cli_gate, setting_enabled};
 use crate::molecules::{
-    SettingRowMeta, ShortcutHandler, SyntaxEditorHandlers, SyntaxEditorState, derivation_editor,
-    ecosystem_editor, setting_row_frame, settings_group, shortcut_editor, syntax_colors_editor,
+    SelectState, SettingRowMeta, ShortcutHandler, SyntaxEditorHandlers, SyntaxEditorState,
+    derivation_editor, ecosystem_editor, select_control, setting_row_frame, settings_group,
+    shortcut_editor, syntax_colors_editor,
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme::{self, ThemeStyle};
@@ -97,6 +98,48 @@ fn accent_color(id: Option<SettingId>, option: SettingChoice) -> Option<u32> {
     (id == Some(SettingId::Accent)).then(|| theme::accent_swatch(option.value())).flatten()
 }
 
+#[derive(Clone)]
+enum FetchScopeAction {
+    Open(bool),
+    Choose(SettingChoice),
+}
+
+#[derive(IntoElement)]
+struct FetchScopeDropdown {
+    options: &'static [SettingChoice],
+    current: SettingChoice,
+    edit: ActionHandler<SettingEdit>,
+}
+
+impl RenderOnce for FetchScopeDropdown {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = SettingId::AutomaticFetchScope.key();
+        let state = window.use_keyed_state(key, cx, |_, _| false);
+        let open = *state.read(cx);
+        let on_action: ActionHandler<FetchScopeAction> = Rc::new(move |action, cx| match action {
+            FetchScopeAction::Open(open) => state.write(cx, open),
+            FetchScopeAction::Choose(choice) => {
+                state.write(cx, false);
+                (self.edit)(
+                    SettingEdit { key, change: SettingChange::Set(SettingValue::Choice(choice)) },
+                    cx,
+                );
+            }
+        });
+        select_control(
+            key,
+            copy::choice_label(self.current),
+            SelectState { open, enabled: true },
+            FetchScopeAction::Open,
+            self.options
+                .iter()
+                .map(|&choice| (copy::choice_label(choice), FetchScopeAction::Choose(choice)))
+                .collect(),
+            &on_action,
+        )
+    }
+}
+
 fn choice_control(
     id: Option<SettingId>,
     key: &'static str,
@@ -105,6 +148,13 @@ fn choice_control(
     state: SettingRowState,
     handlers: &SettingRowHandlers,
 ) -> Div {
+    if id == Some(SettingId::AutomaticFetchScope) {
+        return div().child(FetchScopeDropdown {
+            options,
+            current,
+            edit: Rc::clone(&handlers.edit),
+        });
+    }
     let enabled = setting_enabled(id, state.agent_status);
     let shown = match state.editing {
         Some(buffer) => buffer,

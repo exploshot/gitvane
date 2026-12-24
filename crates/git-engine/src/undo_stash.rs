@@ -22,6 +22,9 @@ pub(super) fn plan(
     message: &UndoMessage,
     redo: bool,
 ) -> Result<Option<StashChange>, Error> {
+    if message.track_stash {
+        super::super::read_stash_records(repo)?;
+    }
     if message.kind == UndoKind::StashSave {
         return save_plan(repo, message, redo).map(Some);
     }
@@ -70,16 +73,16 @@ impl StashChange {
     }
 
     pub(super) fn require_current(&self, repo: &Repository) -> Result<(), Error> {
-        if let Some((stash, expected)) = &self.pop_after {
-            if &super::super::pop::fingerprint(repo, *stash)? != expected {
-                let mut paths = expected.paths.clone();
-                if paths.is_empty() {
-                    let index = repo.index().map_err(git_error)?;
-                    let path = index.path().ok_or_else(|| unsupported(POP_REDO_EFFECT))?;
-                    paths.push(path.display().to_string());
-                }
-                return Err(rejected(UndoRejection::LocalChanges { total: paths.len(), paths }));
+        if let Some((stash, expected)) = &self.pop_after
+            && &super::super::pop::fingerprint(repo, *stash)? != expected
+        {
+            let mut paths = expected.paths.clone();
+            if paths.is_empty() {
+                let index = repo.index().map_err(git_error)?;
+                let path = index.path().ok_or_else(|| unsupported(POP_REDO_EFFECT))?;
+                paths.push(path.display().to_string());
             }
+            return Err(rejected(UndoRejection::LocalChanges { total: paths.len(), paths }));
         }
         let reflog = repo.reflog(STASH_REF).map_err(git_error)?;
         let actual: Vec<String> = reflog.iter().map(|entry| entry.id_new().to_string()).collect();

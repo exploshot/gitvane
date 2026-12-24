@@ -88,19 +88,35 @@ pub(crate) fn reach_masks(
     heads: &std::collections::HashSet<Oid>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<HashMap<Oid, Vec<u64>>, Error> {
+    let tips = remotes
+        .iter()
+        .map(|remote| parse_oid(repo, &remote.target_sha))
+        .collect::<Result<Vec<_>, _>>()?;
+    reach_tip_masks(repo, &tips, heads, &[], checkpoint)
+}
+
+fn reach_tip_masks(
+    repo: &Repository,
+    tips: &[Oid],
+    heads: &std::collections::HashSet<Oid>,
+    hidden: &[Oid],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<HashMap<Oid, Vec<u64>>, Error> {
     let mut head_masks = HashMap::new();
-    if remotes.is_empty() || heads.is_empty() {
+    if tips.is_empty() || heads.is_empty() {
         return Ok(head_masks);
     }
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
     walk.set_sorting(Sort::TOPOLOGICAL).map_err(|error| git_err(OPERATION, error))?;
-    let words = remotes.len().div_ceil(WORD_BITS);
+    let words = tips.len().div_ceil(WORD_BITS);
     let mut pending: HashMap<Oid, Vec<u64>> = HashMap::new();
-    for (index, remote) in remotes.iter().enumerate() {
-        let tip = parse_oid(repo, &remote.target_sha)?;
+    for (index, tip) in tips.iter().copied().enumerate() {
         walk.push(tip).map_err(|error| git_err(OPERATION, error))?;
         pending.entry(tip).or_insert_with(|| vec![0; words])[index / WORD_BITS] |=
             1 << (index % WORD_BITS);
+    }
+    for tip in hidden {
+        walk.hide(*tip).map_err(|error| git_err(OPERATION, error))?;
     }
     for (visited, oid) in walk.enumerate() {
         if visited % CHECKPOINT_INTERVAL == 0 {
@@ -159,15 +175,6 @@ pub(crate) fn range_walk<'a>(
     Ok(walk)
 }
 
-const MAX_RANGE_COMMITS: usize = 200_000;
-const MAX_REMOTE_TIPS: usize = 4096;
-const MAX_REMOTE_COUNT: usize = 10_000;
-const RANGE_LIMIT: &str = "published commit check exceeds the bounded history limit";
-
-fn range_limit() -> Error {
-    Error::Validation { reason: RANGE_LIMIT.to_owned() }
-}
-
 pub(crate) fn dropped_commits(
     repo: &Repository,
     heads: &[Oid],
@@ -185,35 +192,9 @@ pub(crate) fn dropped_commits(
     }
     let mut dropped = std::collections::HashSet::new();
     for oid in walk {
-        if dropped.len() >= MAX_RANGE_COMMITS {
-            return Err(range_limit());
-        }
         dropped.insert(oid.map_err(|error| git_err(OPERATION, error))?);
     }
     Ok(dropped)
-}
-
-pub(crate) fn has_published_range(
-    repo: &Repository,
-    head: Oid,
-    target: Oid,
-) -> Result<bool, Error> {
-    let dropped = dropped_commits(repo, &[head], &[target])?;
-    if dropped.is_empty() {
-        return Ok(false);
-    }
-    let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
-    walk.push_glob(REMOTE_REFS_GLOB).map_err(|error| git_err(OPERATION, error))?;
-    walk.hide(target).map_err(|error| git_err(OPERATION, error))?;
-    for (visited, oid) in walk.enumerate() {
-        if visited >= MAX_RANGE_COMMITS {
-            return Err(range_limit());
-        }
-        if dropped.contains(&oid.map_err(|error| git_err(OPERATION, error))?) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 pub(crate) fn published_ranges(
@@ -247,56 +228,22 @@ pub(crate) fn published_ranges(
             }
             Err(error) => return Err(git_err(OPERATION, error)),
         };
-        if remotes.len() >= MAX_REMOTE_TIPS {
-            return Err(range_limit());
-        }
         remotes
             .push((reference.name().map_err(|error| git_err(OPERATION, error))?.to_owned(), tip));
     }
-    if remotes.is_empty() {
-        return Ok(Vec::new());
-    }
-    let words = remotes.len().div_ceil(WORD_BITS);
-    let mut pending: HashMap<Oid, Vec<u64>> = HashMap::new();
-    let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
-    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|error| git_err(OPERATION, error))?;
-    for (index, (_, tip)) in remotes.iter().enumerate() {
-        walk.push(*tip).map_err(|error| git_err(OPERATION, error))?;
-        pending.entry(*tip).or_insert_with(|| vec![0; words])[index / WORD_BITS] |=
-            1 << (index % WORD_BITS);
-    }
-    for tip in hidden {
-        walk.hide(*tip).map_err(|error| git_err(OPERATION, error))?;
-    }
-    let mut counts = vec![0usize; remotes.len()];
-    for (visited, oid) in walk.enumerate() {
-        if visited >= MAX_RANGE_COMMITS {
-            return Err(range_limit());
-        }
-        let oid = oid.map_err(|error| git_err(OPERATION, error))?;
-        let Some(mask) = pending.remove(&oid) else { continue };
-        if dropped.contains(&oid) {
-            for (index, count) in counts.iter_mut().enumerate() {
-                if mask[index / WORD_BITS] >> (index % WORD_BITS) & 1 == 1 {
-                    *count = (*count + 1).min(MAX_REMOTE_COUNT);
-                }
-            }
-        }
-        let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
-        for parent in commit.parent_ids() {
-            let inherited = pending.entry(parent).or_insert_with(|| vec![0; words]);
-            for (word, bits) in inherited.iter_mut().zip(&mask) {
-                *word |= bits;
-            }
-        }
-    }
+    let tips: Vec<_> = remotes.iter().map(|(_, tip)| *tip).collect();
+    let masks = reach_tip_masks(repo, &tips, &dropped, hidden, &|| Ok(()))?;
     Ok(remotes
         .into_iter()
-        .zip(counts)
-        .filter(|(_, count)| *count > 0)
-        .map(|((name, _), count)| {
-            let capped = if count == MAX_REMOTE_COUNT { "+" } else { "" };
-            format!("{name} ({count}{capped})")
+        .enumerate()
+        .map(|(index, (name, _))| {
+            let count = masks
+                .values()
+                .filter(|mask| mask[index / WORD_BITS] >> (index % WORD_BITS) & 1 == 1)
+                .count();
+            (name, count)
         })
+        .filter(|(_, count)| *count > 0)
+        .map(|(name, count)| format!("{name} ({count})"))
         .collect())
 }

@@ -3272,22 +3272,26 @@ async fn a_new_pull_request_takes_two_different_branches_of_the_server() {
 
 #[tokio::test]
 async fn a_lost_answer_leaves_the_outcome_unknown_after_one_request() {
-    for case in 0..3 {
+    for case in ["new pull request", "set text", "issue comment"] {
         let reviewed = reviewed_with(Provided { lost_writes: true, ..PROVIDED }).await;
         on_server(&reviewed);
         may_write(&reviewed, CompanionCapability::ManagePullRequests);
         may_write(&reviewed, CompanionCapability::WriteIssues);
         let action = match case {
-            0 => new_pull(&reviewed, "topic", "main", ""),
-            1 => set_text(&reviewed, &text_stamp(&reviewed).await, "text"),
+            "new pull request" => new_pull(&reviewed, "topic", "main", ""),
+            "set text" => set_text(&reviewed, &text_stamp(&reviewed).await, "text"),
             _ => {
                 let comment = CompanionIssueChange::Comment { body: "done".to_owned() };
                 issue_change(&reviewed.repository, None, "#9", comment)
             }
         };
         let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(1, action)).await;
-        refused(outcome, CompanionRejection::OutcomeUnknown);
-        assert_eq!(writes_sent(&reviewed), 1, "case {case}");
+        let unknown = matches!(
+            &outcome,
+            Err(Error::Companion { reason: CompanionRejection::OutcomeUnknown })
+        );
+        assert!(unknown, "{case}: {outcome:?}");
+        assert_eq!(writes_sent(&reviewed), 1, "{case}");
     }
 }
 

@@ -3068,7 +3068,7 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
         let name = worktree_name(name)?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         #[cfg(unix)]
-        if recovery.reserves_checkout(worktree.path()) {
+        if recovery.reserves_checkout(worktree.path())? {
             continue;
         }
         if registration_prunable(&worktree)? {

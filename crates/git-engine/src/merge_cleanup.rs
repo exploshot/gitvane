@@ -2300,10 +2300,18 @@ impl MergeCleanupRecovery {
         }
     }
 
-    pub(crate) fn reserves_checkout(&self, checkout: &Path) -> bool {
-        self.pending
-            .iter()
-            .any(|(scope, _)| scope.names_only() || scope.checkout.as_deref() == Some(checkout))
+    pub(crate) fn reserves_checkout(&self, checkout: &Path) -> Result<bool, Error> {
+        for (scope, _) in &self.pending {
+            if scope.names_only() {
+                return Ok(true);
+            }
+            if let Some(reserved) = &scope.checkout
+                && (reserved == checkout || names_same_checkout(reserved, checkout)?)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(crate) fn permits_unrelated_missing_detached_checkout(
@@ -3011,7 +3019,10 @@ fn sweep_prune_snapshot(
         CleanupCheck::Gitlink,
     )?;
     let checkout = target.parent().ok_or_else(|| invalid_cleanup(&gitdir, CleanupCheck::Parent))?;
-    validate_cleanup(!recovery.reserves_checkout(checkout), checkout, CleanupCheck::Replay)?;
+    let reserved = recovery
+        .reserves_checkout(checkout)
+        .map_err(|error| cleanup_step(checkout, CleanupCheck::Replay, io::Error::other(error)))?;
+    validate_cleanup(!reserved, checkout, CleanupCheck::Replay)?;
     validate_cleanup(
         merge_cleanup_metadata(checkout)?.is_none(),
         checkout,

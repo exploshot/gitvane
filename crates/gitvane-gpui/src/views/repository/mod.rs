@@ -6653,7 +6653,7 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return Some(Empty.into_any_element());
         };
-        let width = f32::from(window.viewport_size().width) - self.sidebar.rendered_width();
+        let width = crate::views::stage_width(window) - self.sidebar.rendered_width();
         let panel = self.issues_panel(&data.branches, width, cx).flex_1().min_h_0();
         Some(Self::fixed_subview_body(self.subview, panel).size_full().into_any_element())
     }
@@ -6951,7 +6951,7 @@ impl Render for RepositoryView {
             self.keep_selection_in_view();
             self.graph_columns.set_lane_count(self.graph.lane_count());
             self.graph_columns.set_available(
-                f32::from(window.viewport_size().width)
+                crate::views::stage_width(window)
                     - self.sidebar.rendered_width()
                     - self.inspector.rendered_width(),
             );

@@ -758,7 +758,16 @@ impl PullRequestRowView {
             (Some(index), None) => {
                 self.pills.remove(index);
             }
-            (None, Some(ci)) => self.pills.push(ci.pill.clone()),
+            (None, Some(ci)) => {
+                let size = self.detail.change.and_then(|change| {
+                    let size = change_pill(change.additions, change.deletions);
+                    self.pills.iter().position(|pill| *pill == size)
+                });
+                match size {
+                    Some(index) => self.pills.insert(index, ci.pill.clone()),
+                    None => self.pills.push(ci.pill.clone()),
+                }
+            }
             (None, None) => {}
         }
         self.detail.ci = ci;

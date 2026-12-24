@@ -45,7 +45,7 @@ use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
 };
 use crate::jobs::{
-    BackgroundJobs, JobCanceller, JobOutcome, settle, track, track_cancellable, track_routine,
+    BackgroundJobs, JobCanceller, JobOutcome, settle, track, track_lfs_download, track_routine,
     tracked_view,
 };
 use crate::messages::{

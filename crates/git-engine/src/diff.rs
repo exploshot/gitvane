@@ -1486,15 +1486,14 @@ pub(crate) fn augment_lfs_status(
 
 const MAX_LFS_TEXT_REWRITES_PER_DIFF: usize = 50;
 
-fn augment_lfs_metadata(
+pub(crate) fn augment_lfs_metadata(
     repo: &Repository,
     files: &mut [DiffFile],
     working: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     augment_lfs_status(repo, files, checkpoint)?;
-    let root = crate::working_file::working_root_or_none(repo)?;
-    let Some(root) = root.as_deref() else { return Ok(()) };
+    let root = if working { crate::working_file::working_root_or_none(repo)? } else { None };
     let mut rewritten = 0;
     for file in files.iter_mut() {
         checkpoint()?;
@@ -1504,7 +1503,7 @@ fn augment_lfs_metadata(
         if lfs_text_eligible(file) {
             rewritten += 1;
         }
-        rewrite_lfs_text_hunks_for(repo, root, file, working, checkpoint)?;
+        rewrite_lfs_text_hunks_for(repo, root.as_deref(), file, working, checkpoint)?;
     }
     Ok(())
 }
@@ -1573,7 +1572,7 @@ fn committed_lfs_text(repo: &Repository, blob: &mut DiffBlob) -> Result<Option<V
 
 fn rewrite_lfs_text_hunks_for(
     repo: &Repository,
-    root: &Path,
+    root: Option<&Path>,
     file: &mut DiffFile,
     working: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
@@ -1593,6 +1592,7 @@ fn rewrite_lfs_text_hunks_for(
     let new_bytes = match (&mut file.new_blob, new_path) {
         (Some(blob), Some(path)) => {
             let content = if working {
+                let Some(root) = root else { return Ok(()) };
                 working_lfs_text(root, &path)?
             } else {
                 committed_lfs_text(repo, blob)?

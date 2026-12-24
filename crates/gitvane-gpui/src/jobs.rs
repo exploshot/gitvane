@@ -2,6 +2,10 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::{Duration, Instant};
 
 use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
@@ -17,6 +21,7 @@ pub use workspace_runtime::jobs::{is_live_duplicate, is_scheduler_shutdown, is_s
 pub const SUPERSEDED_RETRY_LIMIT: u32 = 4;
 
 const PERCENT_SCALE: u64 = 100;
+const BYTE_PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobStage {
@@ -40,6 +45,7 @@ pub struct ActiveJob {
     pub stage: JobStage,
     pub completed: u32,
     pub total: Option<u32>,
+    pub bytes: Option<(u64, u64)>,
     pub started_at: Instant,
     pub routine: bool,
 }
@@ -54,8 +60,14 @@ impl ActiveJob {
     }
 
     pub fn percent(&self) -> Option<u8> {
-        let total = self.total.filter(|total| *total > 0)?;
-        let scaled = u64::from(self.completed) * PERCENT_SCALE / u64::from(total);
+        let (completed, total) = match self.bytes {
+            Some(bytes) => bytes,
+            None => (u64::from(self.completed), u64::from(self.total?)),
+        };
+        if total == 0 {
+            return None;
+        }
+        let scaled = completed.saturating_mul(PERCENT_SCALE) / total;
         u8::try_from(scaled.min(PERCENT_SCALE)).ok()
     }
 }
@@ -238,6 +250,7 @@ impl BackgroundJobs {
             stage,
             completed: 0,
             total: None,
+            bytes: None,
             started_at: Instant::now(),
             routine,
         });
@@ -622,4 +635,42 @@ pub async fn retry_superseded<T>(mut read: impl FnMut() -> RuntimeFuture<T>) -> 
             result => return result,
         }
     }
+}
+
+pub async fn track_lfs_download<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    canceller: JobCanceller,
+    work: impl Future<Output = Result<T>>,
+    progress: (Arc<AtomicU64>, u64),
+    cx: &mut AsyncApp,
+) -> Result<T> {
+    let id = jobs.update(cx, |jobs, cx| {
+        let id = jobs.start_cancellable(copy::LFS_DOWNLOAD_JOB_LABEL, canceller, cx);
+        jobs.job_mut(id)?.bytes = Some((0, progress.1));
+        Ok::<u64, Error>(id)
+    })?;
+    let mut work = std::pin::pin!(work);
+    let mut shown = 0;
+    let result = loop {
+        let timer = cx.background_executor().timer(BYTE_PROGRESS_INTERVAL);
+        tokio::select! {
+            biased;
+            result = &mut work => break result,
+            () = timer => {
+                let bytes = progress.0.load(Ordering::Relaxed).min(progress.1);
+                if bytes != shown {
+                    let reported = jobs.update(cx, |jobs, cx| {
+                        jobs.job_mut(id)?.bytes = Some((bytes, progress.1));
+                        cx.notify();
+                        Ok(())
+                    });
+                    report_untracked(messages, reported, cx);
+                    shown = bytes;
+                }
+            }
+        }
+    };
+    settle_result(jobs, messages, id, &result, |_| JobOutcome::Finished, cx);
+    result
 }

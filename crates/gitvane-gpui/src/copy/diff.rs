@@ -154,3 +154,6 @@ pub fn image_size_change(bytes: i64) -> String {
 pub fn image_dimension_change(width: i64, height: i64) -> String {
     format!("Dimensions \u{394} {} \u{d7} {} px", signed(width), signed(height))
 }
+
+pub const LFS_FILE_COMMENTS_ONLY: &str =
+    "LFS line numbers differ; add file comments at the provider.";

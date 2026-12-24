@@ -200,6 +200,8 @@ mod review_anchor;
 mod review_commits;
 #[path = "../review_diff_evidence.rs"]
 mod review_diff_evidence;
+#[path = "../review_diff_lfs.rs"]
+mod review_diff_lfs;
 #[path = "../revision.rs"]
 mod revision;
 #[path = "../revision_tree_listing.rs"]

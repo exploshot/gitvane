@@ -135,6 +135,7 @@ pub struct FileHeader {
     pub title: SharedString,
     pub status: &'static str,
     pub encoding: Option<&'static str>,
+    pub comment_hint: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -631,7 +632,12 @@ fn binary_block_rows(file: &DiffFile) -> usize {
 }
 
 fn binary_row(file: &DiffFile) -> BinaryNotice {
-    let line = match lfs_status(file) {
+    let unavailable = [&file.new_blob, &file.old_blob]
+        .into_iter()
+        .flatten()
+        .filter_map(|blob| blob.lfs)
+        .find(|status| !matches!(status, LfsBlobStatus::Found { .. }));
+    let line = match unavailable.or_else(|| lfs_status(file)) {
         Some(LfsBlobStatus::NotDownloaded { .. }) => copy::IMAGE_LFS_NOT_DOWNLOADED,
         Some(LfsBlobStatus::Damaged { .. }) => copy::IMAGE_LFS_DAMAGED,
         Some(LfsBlobStatus::Found { .. }) | None => copy::DIFF_BINARY,
@@ -925,6 +931,10 @@ pub fn flatten(
             title: SharedString::from(file_title(entry)),
             status: StatusCode::from(entry.status).label(),
             encoding: entry.encoding.map(encoding_label),
+            comment_hint: (anchoring == Anchoring::Commenting
+                && lfs_status(entry).is_some()
+                && !entry.binary)
+                .then_some(copy::LFS_FILE_COMMENTS_ONLY),
         }));
         if entry.content_unchanged {
             rows.push(DiffRow::ContentUnchanged);
@@ -967,7 +977,11 @@ pub fn flatten(
                 hunk,
                 header: SharedString::from(body.header.trim_end().to_owned()),
             });
-            let anchors = anchors(file, hunk, body, anchoring);
+            let anchors = if lfs_status(entry).is_some() {
+                vec![None; body.lines.len()]
+            } else {
+                anchors(file, hunk, body, anchoring)
+            };
             match layout {
                 DiffLayout::Unified => rows.extend(
                     body.lines.iter().zip(&anchors).zip(emphases).map(|((line, anchor), shown)| {
@@ -1110,6 +1124,9 @@ impl Default for DiffModel {
 impl RangeSource for DiffModel {
     fn range_lines(&self, anchor: LineAnchor) -> Option<(&str, Cow<'_, [DiffLine]>)> {
         let file = self.files.get(anchor.file)?;
+        if lfs_status(file).is_some() {
+            return None;
+        }
         let path = file.new_path.as_ref().or(file.old_path.as_ref())?;
         Some((path.as_str(), Cow::Borrowed(file.hunks.get(anchor.hunk)?.lines.as_slice())))
     }
@@ -1146,6 +1163,9 @@ impl DiffModel {
         hunk: usize,
     ) -> Option<MutationOperation> {
         let entry = self.files.get(file)?;
+        if lfs_status(entry).is_some() {
+            return None;
+        }
         let path = entry.new_path.as_ref().or(entry.old_path.as_ref())?.clone();
         let range = entry.hunks.get(hunk)?;
         Some(MutationOperation::RevertHunk {

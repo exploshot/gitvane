@@ -10,8 +10,6 @@ pub const OPS_CONFLICTS: &str = "Conflicts";
 pub const OPS_CLOSE: &str = "Close";
 pub const OPS_CONFIRM: &str = "Confirm";
 pub const OPS_UNDO: &str = "Undo";
-pub const UNDO_PREVIEW_TITLE: &str = "Undo integration";
-pub const UNDO_PREVIEW_WARNING: &str = "The branch returns to its state before the integration";
 
 pub const REFUSAL_NO_BRANCH: &str = "Select a local branch in the sidebar first";
 pub const REFUSAL_NO_CURRENT_BRANCH: &str = "Check out a branch first";
@@ -46,7 +44,6 @@ pub const JOB_SKIPPING: &str = "Skipping step";
 pub const JOB_ABORTING: &str = "Aborting operation";
 pub const JOB_FORGETTING: &str = "Forgetting the sequence";
 pub const JOB_LOADING_RECOVERIES: &str = "Loading paused rebases";
-pub const JOB_UNDOING_INTEGRATION: &str = "Undoing integration";
 pub const JOB_LOADING_CONFLICTS: &str = "Loading conflicts";
 pub const JOB_RESOLVING_CONFLICTS: &str = "Resolving conflicts";
 
@@ -65,7 +62,6 @@ pub const FORGET_FAILED: &str = "Could not forget the sequence";
 pub const ABORT_KEPT_HEAD: &str =
     "The sequence is ended, but the branch was not reset: it had moved since the last step";
 pub const RECOVERIES_LOAD_FAILED: &str = "Could not load paused rebases";
-pub const INTEGRATION_UNDO_FAILED: &str = "Could not undo the integration";
 pub const CONFLICTS_LOAD_FAILED: &str = "Could not load the conflicts";
 pub const CONFLICTS_RESOLVE_FAILED: &str = "Could not resolve the conflicts";
 pub const REBASE_PAUSED: &str = "Rebase paused; resolve it from the rebase recoveries";
@@ -227,22 +223,8 @@ pub fn checked_out_at(path: &str) -> String {
     format!("{BLOCK_CHECKED_OUT}: {path}")
 }
 
-pub const UNDO_MOVED_SINGULAR: &str = "commit";
-pub const UNDO_MOVED_PLURAL: &str = "commits";
-pub const UNDO_MOVES_SINGULAR: &str = "moves";
-pub const UNDO_MOVES_PLURAL: &str = "move";
-
 pub fn integration_leftover(path: &str) -> String {
     format!("Integration done, but its working files at {path} were not cleaned up")
-}
-
-pub fn undo_summary(branch: &str, moved: u32, commits: &str, undo_ref: &str) -> String {
-    let (noun, verb) = if moved == 1 {
-        (UNDO_MOVED_SINGULAR, UNDO_MOVES_SINGULAR)
-    } else {
-        (UNDO_MOVED_PLURAL, UNDO_MOVES_PLURAL)
-    };
-    format!("{branch}: {moved} {noun} ({commits}) {verb} back, undo ref {undo_ref}")
 }
 
 pub fn rebase_page(page: usize, pages: usize) -> String {

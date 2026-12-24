@@ -5,6 +5,8 @@ pub const FOCUS_SEARCH_ID: &str = "navigation-focus-search";
 pub const FETCH_REPOSITORY_ID: &str = "repo-fetch";
 pub const PULL_REPOSITORY_ID: &str = "repo-pull";
 pub const PUSH_REPOSITORY_ID: &str = "repo-push";
+pub const UNDO_REPOSITORY_ID: &str = "repo-undo";
+pub const REDO_REPOSITORY_ID: &str = "repo-redo";
 pub const COMMIT_STAGED_ID: &str = "repo-commit";
 pub const CONFIRM_DIALOG_ID: &str = "workspace-confirm-dialog";
 pub const CANCEL_DIALOG_ID: &str = "workspace-cancel-dialog";
@@ -49,7 +51,7 @@ pub const PULL_REQUEST_APPROVE_ID: &str = "pull-requests-approve";
 pub const ISSUE_START_WORK_ID: &str = "issues-start-work";
 pub const ISSUE_OPEN_IN_PROVIDER_ID: &str = "issues-open-in-provider";
 
-pub const SHORTCUT_IDS: [&str; 50] = [
+pub const SHORTCUT_IDS: [&str; 52] = [
     OPEN_SHORTCUTS_ID,
     OPEN_COMMAND_PALETTE_ID,
     REFRESH_REPOSITORY_ID,
@@ -58,6 +60,8 @@ pub const SHORTCUT_IDS: [&str; 50] = [
     PULL_REPOSITORY_ID,
     PUSH_REPOSITORY_ID,
     COMMIT_STAGED_ID,
+    UNDO_REPOSITORY_ID,
+    REDO_REPOSITORY_ID,
     CONFIRM_DIALOG_ID,
     CANCEL_DIALOG_ID,
     STAGE_SELECTED_ID,

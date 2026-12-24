@@ -36,7 +36,6 @@ use crate::{
 
 const OPERATION: &str = "branch_integration";
 const REFLOG_MESSAGE: &str = "gitvane: branch integration";
-const LEGACY_REFLOG_MESSAGE: &str = "GitVane branch integration [NGG-366]";
 const MAX_TARGETS: usize = 1024;
 const MAX_BRANCH_REF_BYTES: usize = 1024;
 const MAX_WORKTREES: usize = 1024;
@@ -97,8 +96,6 @@ const MERGE_STATE_REQUIRED: &str = "worktree is not in merge state";
 const MERGE_TARGET_CHANGED: &str = "merge target branch changed";
 const MERGE_SOURCE_CHANGED: &str = "merge source changed";
 const UNRESOLVED_MERGE_CONFLICTS: &str = "merge conflicts remain unresolved";
-const INTEGRATION_REFLOG_MISSING: &str = "integration reflog entry is unavailable";
-const INTEGRATION_REFLOG_MISMATCH: &str = "latest reflog entry is not this integration";
 const INVALID_CONFLICT_SESSION: &str = "invalid integration conflict session";
 
 fn refusal(reason: BranchIntegrationRejection) -> Error {
@@ -859,7 +856,6 @@ fn applied(
         result_oid: result.to_string(),
         moved_commits,
         moved_commit_ids,
-        undo_ref: format!("{branch_ref}@{{1}}"),
         leftover: None,
     }
 }
@@ -1600,80 +1596,6 @@ pub fn abort_branch_integration_merge(
             remove_session(&worktree)
         }
     }
-}
-
-fn require_undo_branch_integration(
-    repo: &Repository,
-    repo_path: &str,
-    branch_ref: &str,
-    expected_result_oid: &str,
-    previous_oid: &str,
-) -> Result<(Oid, Oid), Error> {
-    branch_name(branch_ref)?;
-    let current = validated_oid(expected_result_oid)?;
-    let previous = validated_oid(previous_oid)?;
-    if tip(repo, branch_ref)? != current {
-        return Err(refusal(BranchIntegrationRejection::Stale {
-            branch_ref: branch_ref.to_owned(),
-        }));
-    }
-    repo.find_commit(previous).map_err(|error| git_err(OPERATION, error))?;
-    let reflog = repo.reflog(branch_ref).map_err(|error| git_err(OPERATION, error))?;
-    let entry = reflog
-        .get(0)
-        .ok_or_else(|| Error::Validation { reason: INTEGRATION_REFLOG_MISSING.to_owned() })?;
-    let message = entry.message().map_err(|error| git_err(OPERATION, error))?;
-    let authorized = matches!(message, Some(REFLOG_MESSAGE | LEGACY_REFLOG_MESSAGE));
-    if !authorized || entry.id_new() != current || entry.id_old() != previous {
-        return Err(Error::Validation { reason: INTEGRATION_REFLOG_MISMATCH.to_owned() });
-    }
-    require_available_branch(repo, branch_ref)?;
-    if let Some(path) = checked_out_path(&list_worktrees(repo_path)?, branch_ref)?
-        && let Some((paths, omitted)) = blocking_dirty_paths(path, DirtyScope::Any)?
-    {
-        return Err(refusal(BranchIntegrationRejection::DirtyTarget { paths, omitted }));
-    }
-    Ok((current, previous))
-}
-
-pub fn preview_undo_branch_integration(
-    repo_path: &str,
-    branch_ref: &str,
-    expected_result_oid: &str,
-    previous_oid: &str,
-) -> Result<(), Error> {
-    let repo = open_repository(repo_path)?;
-    require_undo_branch_integration(
-        &repo,
-        repo_path,
-        branch_ref,
-        expected_result_oid,
-        previous_oid,
-    )?;
-    Ok(())
-}
-
-pub fn undo_branch_integration(
-    repo_path: &str,
-    branch_ref: &str,
-    expected_result_oid: &str,
-    previous_oid: &str,
-) -> Result<BranchIntegrationOutcome, Error> {
-    let repo = open_repository(repo_path)?;
-    let (current, previous) = require_undo_branch_integration(
-        &repo,
-        repo_path,
-        branch_ref,
-        expected_result_oid,
-        previous_oid,
-    )?;
-    let environment = crate::GitEnvironmentPolicy::ScrubInherited;
-    publish_result(&repo, repo_path, branch_ref, current, previous, environment)?;
-    Ok(BranchIntegrationOutcome::Undone {
-        branch_ref: branch_ref.to_owned(),
-        previous_oid: current.to_string(),
-        result_oid: previous.to_string(),
-    })
 }
 
 fn require_active_rebase_conflict(

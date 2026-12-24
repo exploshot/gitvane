@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use gitvane_core::remote_routing::is_outcome_unknown;
-use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
+use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
 use shared_errors::{Error, Result, StackRejection};
 use shared_types::{FetchRequest, JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
 use workspace_runtime::jobs::named_job_for_scope;
@@ -235,7 +235,7 @@ impl RepositoryView {
 
     pub(super) fn warn(
         &self,
-        summary: &'static str,
+        summary: impl Into<SharedString>,
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {

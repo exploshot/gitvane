@@ -12,20 +12,6 @@ pub fn preview_branch_integration_scoped_impl(
     git_engine::preview_branch_integration_scoped(repo_path, source_ref, target_ref)
 }
 
-pub fn preview_branch_integration_undo_impl(
-    repo_path: &str,
-    branch_ref: &str,
-    expected_current_oid: &str,
-    previous_oid: &str,
-) -> Result<(), Error> {
-    git_engine::preview_undo_branch_integration(
-        repo_path,
-        branch_ref,
-        expected_current_oid,
-        previous_oid,
-    )
-}
-
 pub fn list_branch_integration_sessions_impl(
     repo_path: &str,
 ) -> Result<Vec<BranchIntegrationSession>, Error> {
@@ -144,13 +130,4 @@ pub fn abort_branch_integration_rebase_impl(
         pause,
         environment,
     )
-}
-
-pub fn undo_branch_integration_impl(
-    repo_path: &str,
-    branch_ref: &str,
-    expected_current_oid: &str,
-    previous_oid: &str,
-) -> Result<BranchIntegrationOutcome, Error> {
-    git_engine::undo_branch_integration(repo_path, branch_ref, expected_current_oid, previous_oid)
 }

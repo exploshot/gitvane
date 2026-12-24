@@ -9,6 +9,7 @@ use crate::repository::{git_err, open_repository};
 use crate::revision::resolve_revision;
 
 const OPERATION: &str = "branch_containment";
+const REMOTE_REFS_GLOB: &str = "refs/remotes/*";
 pub(crate) const WORD_BITS: usize = u64::BITS as usize;
 const CHECKPOINT_INTERVAL: usize = 4096;
 
@@ -87,19 +88,35 @@ pub(crate) fn reach_masks(
     heads: &std::collections::HashSet<Oid>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<HashMap<Oid, Vec<u64>>, Error> {
+    let tips = remotes
+        .iter()
+        .map(|remote| parse_oid(repo, &remote.target_sha))
+        .collect::<Result<Vec<_>, _>>()?;
+    reach_tip_masks(repo, &tips, heads, &[], checkpoint)
+}
+
+fn reach_tip_masks(
+    repo: &Repository,
+    tips: &[Oid],
+    heads: &std::collections::HashSet<Oid>,
+    hidden: &[Oid],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<HashMap<Oid, Vec<u64>>, Error> {
     let mut head_masks = HashMap::new();
-    if remotes.is_empty() || heads.is_empty() {
+    if tips.is_empty() || heads.is_empty() {
         return Ok(head_masks);
     }
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
     walk.set_sorting(Sort::TOPOLOGICAL).map_err(|error| git_err(OPERATION, error))?;
-    let words = remotes.len().div_ceil(WORD_BITS);
+    let words = tips.len().div_ceil(WORD_BITS);
     let mut pending: HashMap<Oid, Vec<u64>> = HashMap::new();
-    for (index, remote) in remotes.iter().enumerate() {
-        let tip = parse_oid(repo, &remote.target_sha)?;
+    for (index, tip) in tips.iter().copied().enumerate() {
         walk.push(tip).map_err(|error| git_err(OPERATION, error))?;
         pending.entry(tip).or_insert_with(|| vec![0; words])[index / WORD_BITS] |=
             1 << (index % WORD_BITS);
+    }
+    for tip in hidden {
+        walk.hide(*tip).map_err(|error| git_err(OPERATION, error))?;
     }
     for (visited, oid) in walk.enumerate() {
         if visited % CHECKPOINT_INTERVAL == 0 {
@@ -156,4 +173,77 @@ pub(crate) fn range_walk<'a>(
         walk.hide(*tip).map_err(|error| git_err(operation, error))?;
     }
     Ok(walk)
+}
+
+pub(crate) fn dropped_commits(
+    repo: &Repository,
+    heads: &[Oid],
+    hidden: &[Oid],
+) -> Result<std::collections::HashSet<Oid>, Error> {
+    if heads.is_empty() || heads.iter().all(|head| hidden.contains(head)) {
+        return Ok(std::collections::HashSet::new());
+    }
+    let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+    for head in heads {
+        walk.push(*head).map_err(|error| git_err(OPERATION, error))?;
+    }
+    for tip in hidden {
+        walk.hide(*tip).map_err(|error| git_err(OPERATION, error))?;
+    }
+    let mut dropped = std::collections::HashSet::new();
+    for oid in walk {
+        dropped.insert(oid.map_err(|error| git_err(OPERATION, error))?);
+    }
+    Ok(dropped)
+}
+
+pub(crate) fn published_ranges(
+    repo: &Repository,
+    heads: &[Oid],
+    hidden: &[Oid],
+) -> Result<Vec<String>, Error> {
+    let dropped = dropped_commits(repo, heads, hidden)?;
+    if dropped.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut remotes = Vec::new();
+    for reference in
+        repo.references_glob(REMOTE_REFS_GLOB).map_err(|error| git_err(OPERATION, error))?
+    {
+        let reference = reference.map_err(|error| git_err(OPERATION, error))?;
+        if reference.symbolic_target().map_err(|error| git_err(OPERATION, error))?.is_some() {
+            continue;
+        }
+        let tip = match reference.peel_to_commit() {
+            Ok(commit) => commit.id(),
+            Err(error)
+                if matches!(
+                    error.code(),
+                    git2::ErrorCode::NotFound
+                        | git2::ErrorCode::InvalidSpec
+                        | git2::ErrorCode::Peel
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        remotes
+            .push((reference.name().map_err(|error| git_err(OPERATION, error))?.to_owned(), tip));
+    }
+    let tips: Vec<_> = remotes.iter().map(|(_, tip)| *tip).collect();
+    let masks = reach_tip_masks(repo, &tips, &dropped, hidden, &|| Ok(()))?;
+    Ok(remotes
+        .into_iter()
+        .enumerate()
+        .map(|(index, (name, _))| {
+            let count = masks
+                .values()
+                .filter(|mask| mask[index / WORD_BITS] >> (index % WORD_BITS) & 1 == 1)
+                .count();
+            (name, count)
+        })
+        .filter(|(_, count)| *count > 0)
+        .map(|(name, count)| format!("{name} ({count})"))
+        .collect())
 }

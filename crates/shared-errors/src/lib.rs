@@ -1,3 +1,5 @@
+mod undo;
+pub use undo::UndoRejection;
 mod merge_cleanup;
 pub use merge_cleanup::MergeCleanupCheck;
 
@@ -608,6 +610,8 @@ pub enum Error {
     HistoryPurgeMalformedRemoteRef { ref_name: String },
     #[error("branch integration refused: {reason}")]
     BranchIntegration { reason: BranchIntegrationRejection },
+    #[error("undo refused: {reason}")]
+    Undo { reason: UndoRejection },
     #[error("{source}")]
     Dispatch {
         phase: DispatchPhase,

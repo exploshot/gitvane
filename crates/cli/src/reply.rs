@@ -332,6 +332,17 @@ impl Failure {
     }
 
     fn from_rpc_failure(error: RpcFailure) -> Self {
+        if let Some(IpcRefusal::Undo {
+            reason: shared_types::ipc_refusal::IpcUndoRefusal::NeedsConfirmation,
+            remotes,
+        }) = error.typed.as_deref().and_then(|typed| typed.refusal())
+        {
+            return Self::Local(Error::Undo {
+                reason: shared_errors::UndoRejection::NeedsConfirmation {
+                    remotes: remotes.clone(),
+                },
+            });
+        }
         if let (RpcFailureCode::GitExit, Some(git_exit)) = (error.code, &error.git_exit) {
             return Self::from(Error::GitExit {
                 operation: REMOTE_GIT_OPERATION,

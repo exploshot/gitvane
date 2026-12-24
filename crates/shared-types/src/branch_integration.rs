@@ -92,8 +92,6 @@ pub enum BranchIntegrationOutcome {
         moved_commits: u32,
         #[serde(rename = "movedCommitIds")]
         moved_commit_ids: Vec<String>,
-        #[serde(rename = "undoRef")]
-        undo_ref: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         leftover: Option<IntegrationLeftover>,
     },
@@ -106,21 +104,13 @@ pub enum BranchIntegrationOutcome {
         pause: Option<crate::RebasePause>,
         paths: Vec<String>,
     },
-    Undone {
-        #[serde(rename = "branchRef")]
-        branch_ref: String,
-        #[serde(rename = "previousOid")]
-        previous_oid: String,
-        #[serde(rename = "resultOid")]
-        result_oid: String,
-    },
 }
 
 impl BranchIntegrationOutcome {
     pub fn leftover(&self) -> Option<&IntegrationLeftover> {
         match self {
             Self::Applied { leftover, .. } => leftover.as_ref(),
-            Self::Conflicted { .. } | Self::Undone { .. } => None,
+            Self::Conflicted { .. } => None,
         }
     }
 }

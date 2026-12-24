@@ -43,7 +43,9 @@ impl<'repo> RefTransaction<'repo> {
         self.inner.lock_ref(name).map_err(|error| git_err(self.operation, error))?;
         let old = match self.repo.refname_to_id(name) {
             Ok(oid) => oid,
-            Err(error) if error.code() == ErrorCode::NotFound => self.zero,
+            Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {
+                self.zero
+            }
             Err(error) => return Err(git_err(self.operation, error)),
         };
         self.changes.insert(name.to_owned(), (old, None));
@@ -61,6 +63,31 @@ impl<'repo> RefTransaction<'repo> {
             .set_target(name, target, signature, message)
             .map_err(|error| git_err(self.operation, error))?;
         self.stage(name, target)
+    }
+
+    pub(crate) fn set_symbolic_target(
+        &mut self,
+        name: &str,
+        target: &str,
+        signature: Option<&Signature<'_>>,
+        message: &str,
+    ) -> Result<(), SharedError> {
+        self.inner
+            .set_symbolic_target(name, target, signature, message)
+            .map_err(|error| git_err(self.operation, error))?;
+        let oid = match self.changes.get(target).and_then(|(_, new)| *new) {
+            Some(oid) => oid,
+            None => match self.repo.refname_to_id(target) {
+                Ok(oid) => oid,
+                Err(error)
+                    if matches!(error.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) =>
+                {
+                    self.zero
+                }
+                Err(error) => return Err(git_err(self.operation, error)),
+            },
+        };
+        self.stage(name, oid)
     }
 
     pub(crate) fn remove(&mut self, name: &str) -> Result<(), SharedError> {

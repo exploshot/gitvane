@@ -104,6 +104,8 @@ fn plain_key_actions_are_scoped_outside_text_fields() {
         .collect();
     let mut expected = [
         STAGE_SELECTED_ID,
+        gitvane_gpui::shortcuts::UNDO_REPOSITORY_ID,
+        gitvane_gpui::shortcuts::REDO_REPOSITORY_ID,
         UNSTAGE_SELECTED_ID,
         MOVE_COMMIT_UP_ID,
         MOVE_COMMIT_DOWN_ID,

@@ -1,0 +1,29 @@
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum UndoRejection {
+    #[error("nothing to undo")]
+    NothingToUndo,
+    #[error("nothing to redo")]
+    NothingToRedo,
+    #[error("reference {name} moved: expected {expected:?}, found {actual:?}")]
+    RefMoved { name: String, expected: Option<String>, actual: Option<String> },
+    #[error("repository has an operation in progress")]
+    OperationInProgress,
+    #[error("local changes would be overwritten ({total} paths): {paths:?}")]
+    LocalChanges { paths: Vec<String>, total: usize },
+    #[error("branch {branch} is checked out in {worktree_path}")]
+    CheckedOutElsewhere { branch: String, worktree_path: String },
+    #[error("interrupted undo entry {entry_id} blocks this operation")]
+    Interrupted { entry_id: String },
+    #[error("objects required by this step are missing")]
+    ObjectsMissing,
+    #[error("unsupported undo format {version}")]
+    UnsupportedFormat { version: u32 },
+    #[error("undo entry changed or is unavailable in this worktree")]
+    EntryChanged,
+    #[error(
+        "commits are on remote-tracking refs from the last fetch: {remotes:?}; they stay there; this does not push; confirm with --yes"
+    )]
+    NeedsConfirmation { remotes: Vec<String> },
+    #[error("this step cannot be reversed exactly: {effect}")]
+    UnsupportedEffect { effect: String },
+}

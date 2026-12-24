@@ -109,7 +109,7 @@ fn session_command(fixture: &Fixture, verb: &str, session: &str) -> (i32, Value)
 }
 
 #[test]
-fn branch_integration_preview_moved_fast_forward_and_undo_have_typed_receipts() {
+fn branch_integration_preview_moved_fast_forward_and_general_undo_have_typed_receipts() {
     let fixture = Fixture::new();
     let (preview_exit, preview) =
         json_in(&fixture.path, ["branch", "integrate", "preview", FEATURE]);
@@ -145,49 +145,18 @@ fn branch_integration_preview_moved_fast_forward_and_undo_have_typed_receipts() 
     assert_eq!(applied["result"]["kind"], "applied");
     assert_eq!(applied["result"]["resultOid"], fixture.source.to_string());
     assert_eq!(fixture.repository.refname_to_id(MAIN).expect("main tip"), fixture.source);
-    let (missing_undo_exit, missing_undo) = json_in(
-        &fixture.path,
-        [
-            "branch",
-            "integrate",
-            "undo",
-            MAIN,
-            &fixture.source.to_string(),
-            &fixture.base.to_string(),
-        ],
-    );
-    assert_eq!(missing_undo_exit, 2, "{missing_undo}");
-    assert_eq!(fixture.repository.refname_to_id(MAIN).expect("unchanged main"), fixture.source);
-    let (undo_exit, undone) = json_in(
-        &fixture.path,
-        [
-            "branch",
-            "integrate",
-            "undo",
-            MAIN,
-            &fixture.source.to_string(),
-            &fixture.base.to_string(),
-            "--confirm",
-        ],
-    );
+    let (undo_exit, undone) = json_in(&fixture.path, ["undo"]);
     assert_eq!(undo_exit, 0, "{undone}");
-    assert_eq!(undone["result"]["kind"], "undone");
+    assert_eq!(undone["result"]["data"]["step"]["status"], "undone");
     assert_eq!(fixture.repository.refname_to_id(MAIN).expect("restored main"), fixture.base);
-    let (stale_exit, stale) = json_in(
-        &fixture.path,
-        [
-            "branch",
-            "integrate",
-            "undo",
-            MAIN,
-            &fixture.source.to_string(),
-            &fixture.base.to_string(),
-            "--confirm",
-        ],
-    );
+    let id = undone["result"]["data"]["step"]["entryId"].as_str().expect("entry id");
+    let (stale_exit, stale) = json_in(&fixture.path, ["undo", id]);
     assert_eq!(stale_exit, 4, "{stale}");
-    assert_eq!(stale["code"], "branch_integration");
+    assert_eq!(stale["code"], "undo_refused");
     assert_eq!(stale["class"], "refused");
+    let (redo_exit, redone) = json_in(&fixture.path, ["redo", id]);
+    assert_eq!(redo_exit, 0, "{redone}");
+    assert_eq!(fixture.repository.refname_to_id(MAIN).expect("redone main"), fixture.source);
 }
 
 #[test]
@@ -215,32 +184,6 @@ fn branch_integration_run_requires_confirmation_and_refuses_stale_preview() {
     assert_eq!(stale_exit, 4, "{stale}");
     assert_eq!(stale["code"], "branch_integration");
     assert_eq!(fixture.repository.refname_to_id(MAIN).expect("target tip"), new_target);
-}
-
-#[test]
-fn branch_integration_undo_preview_rejects_invalid_previous_commit() {
-    let fixture = Fixture::new();
-    let (run_exit, run) = fixture.run("fast-forward", fixture.base);
-    assert_eq!(run_exit, 0, "{run}");
-    let missing = "0000000000000000000000000000000000000000";
-    let (preview_exit, preview) = json_in(
-        &fixture.path,
-        ["branch", "integrate", "undo-preview", MAIN, &fixture.source.to_string(), missing],
-    );
-    assert_ne!(preview_exit, 0, "{preview}");
-    assert_ne!(preview["code"], "success");
-    let (unrelated_exit, unrelated) = json_in(
-        &fixture.path,
-        [
-            "branch",
-            "integrate",
-            "undo-preview",
-            MAIN,
-            &fixture.source.to_string(),
-            &fixture.source.to_string(),
-        ],
-    );
-    assert_ne!(unrelated_exit, 0, "{unrelated}");
 }
 
 #[test]

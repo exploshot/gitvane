@@ -74,6 +74,15 @@ pub fn mount<'a>(
     tokio: &Runtime,
     root: &Path,
 ) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext) {
+    let (shell, dashboard, window, _) = mount_with_messages(cx, tokio, root);
+    (shell, dashboard, window)
+}
+
+pub fn mount_with_messages<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    root: &Path,
+) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext, Entity<MessageCentre>) {
     let data = root.join(STATE_DIRECTORY);
     let (database, session, canonical) = open_store_session(tokio, root);
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
@@ -94,8 +103,9 @@ pub fn mount<'a>(
     let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
     let shell_dashboard = dashboard.clone();
     cx.update(gpui_component::init);
+    let shell_messages = messages.clone();
     let (shell, window) = cx.add_window_view(move |_, cx| {
-        AppShell::new(shell_dashboard, messages, cx)
+        AppShell::new(shell_dashboard, shell_messages, cx)
             .with_repository(runtime, cx)
             .with_settings(database, backend, cx)
     });
@@ -105,5 +115,5 @@ pub fn mount<'a>(
             shell.repository_view().is_some_and(|view| !view.read(cx).palette_refs().is_empty())
         })
     });
-    (shell, dashboard, window)
+    (shell, dashboard, window, messages)
 }

@@ -178,7 +178,13 @@ const BUNDLE_ABOUT: &str = "Create, verify and fetch from bundle files";
 const REF_ABOUT: &str = "Create, update and delete arbitrary references";
 const STASH_ABOUT: &str = "Inspect and manage stashes";
 const DISCARD_ABOUT: &str = "List, restore or delete recoverable discarded changes";
-const UNDO_ABOUT: &str = "Inspect the undo journal for everyday Git operations; amended, reset and deleted content it kept stays reachable for 30 days";
+const UNDO_ABOUT: &str =
+    "Undo an everyday Git operation; recovery content stays reachable for 30 days";
+const REDO_ABOUT: &str = "Redo the last undone operation, or one undo journal entry";
+const UNDO_ID_HELP: &str =
+    "Undo journal entry id; defaults to the newest eligible step in this worktree";
+const UNDO_YES_HELP: &str =
+    "Confirm commits on remote-tracking refs from the last fetch; this does not push";
 const UNDO_LIST_HELP: &str = "List this worktree's undo journal steps";
 const STAGE_ABOUT: &str = "Stage one or more paths";
 const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
@@ -640,8 +646,19 @@ pub enum Command {
     },
     #[command(about = UNDO_ABOUT)]
     Undo {
-        #[arg(long, help = UNDO_LIST_HELP)]
+        #[arg(help = UNDO_ID_HELP, conflicts_with = "list")]
+        id: Option<String>,
+        #[arg(long, help = UNDO_LIST_HELP, conflicts_with = "yes")]
         list: bool,
+        #[arg(long, help = UNDO_YES_HELP)]
+        yes: bool,
+    },
+    #[command(about = REDO_ABOUT)]
+    Redo {
+        #[arg(help = UNDO_ID_HELP)]
+        id: Option<String>,
+        #[arg(long, help = UNDO_YES_HELP)]
+        yes: bool,
     },
     #[command(about = STAGE_ABOUT, visible_alias = "add")]
     Stage {
@@ -1262,7 +1279,8 @@ async fn dispatch(
         Command::Ref { command } => Box::pin(refs::run(command, target)).await,
         Command::Stash { command } => Box::pin(stash::run(command, target)).await,
         Command::Discard { command } => Box::pin(discard::run(command, target)).await,
-        Command::Undo { list } => Box::pin(undo::run(target, list)).await,
+        Command::Undo { id, list, yes } => Box::pin(undo::run(target, id, list, yes, false)).await,
+        Command::Redo { id, yes } => Box::pin(undo::run(target, id, false, yes, true)).await,
         Command::Stage { args, all, update, exact, force, intent_to_add } => {
             Box::pin(stage::stage(args, all, update, exact, force, intent_to_add, target)).await
         }

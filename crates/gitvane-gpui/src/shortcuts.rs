@@ -21,6 +21,8 @@ actions!(
         PullRepository,
         PushRepository,
         CommitStaged,
+        UndoRepository,
+        RedoRepository,
         ConfirmDialog,
         CancelDialog,
         StageSelected,
@@ -89,6 +91,8 @@ pub const ISSUES_LIST_CONTEXT: &str = "IssuesList";
 const ISSUES_LIST_SCOPE: &str = "IssuesList && !TextField";
 const OUTSIDE_TEXT_FIELD: &str = "!TextField";
 const OUTSIDE_CODE_EDITOR: &str = "!CodeEditor";
+const GIT_UNDO_SCOPE: &str = "!TextField && !CodeEditor && !Input && !Modal";
+pub const MODAL_CONTEXT: &str = "Modal";
 pub const CODE_EDITOR_CONTEXT: &str = "CodeEditor";
 const FOCUS_TRAVERSAL_SCOPE: &str = "AppShell && !TabOwner";
 const TEXT_FIELD_SAFE_KEYS: [&str; 2] = ["f8", "shift-f8"];
@@ -444,6 +448,10 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             alt("down"),
         )
         .outside_text(),
+        repo::<UndoRepository>(UNDO_REPOSITORY_ID, copy::UNDO_LABEL, primary("z"))
+            .scoped(GIT_UNDO_SCOPE),
+        repo::<RedoRepository>(REDO_REPOSITORY_ID, copy::REDO_LABEL, primary_shift("z"))
+            .scoped(GIT_UNDO_SCOPE),
         repo::<CommitStaged>(COMMIT_STAGED_ID, copy::SHORTCUT_COMMIT_LABEL, primary("enter"))
             .scoped(OUTSIDE_DIALOG),
         workspace::<ConfirmDialog>(

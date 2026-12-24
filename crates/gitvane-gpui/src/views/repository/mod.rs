@@ -209,6 +209,7 @@ mod submodule_modal;
 mod switch_dialog;
 mod tracked;
 mod triage;
+mod undo;
 mod worktrees_modal;
 use tracked::LoadKind;
 mod workers;
@@ -507,6 +508,8 @@ pub struct RepositoryView {
     drag: Option<SplitDrag>,
     commands: CommandsModel,
     operations: OperationsModel,
+    undo: crate::model::UndoModel,
+    undo_modal: modal_focus::ModalFocus,
     management: ManagementModel,
     insights: InsightsModel,
     insights_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
@@ -749,6 +752,8 @@ impl RepositoryView {
             drag: None,
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
+            undo: crate::model::UndoModel::default(),
+            undo_modal: modal_focus::ModalFocus::new(cx),
             management: ManagementModel::default(),
             insights: InsightsModel::default(),
             insights_subscription: None,
@@ -807,6 +812,7 @@ impl RepositoryView {
         view.finish_operation_job_on_release(cx);
         Self::stop_previews_on_release(cx);
         view.stop_code_index_on_release(cx);
+        view.load_undo_steps(cx);
         view.load_workers(cx);
         view.load_host(cx);
         view.restore_pane_layout(cx);
@@ -843,6 +849,7 @@ impl RepositoryView {
     }
 
     fn start_reload(&mut self, cx: &mut Context<Self>) {
+        self.load_undo_steps(cx);
         if self.coalesced(LoadKind::Repository) {
             return;
         }
@@ -1625,6 +1632,8 @@ impl RepositoryView {
         } else if let Some(index) = self.operations.rebase.as_ref().and_then(RebaseDraft::open_menu)
         {
             self.operation_action(OperationAction::ToggleStepMenu(index), cx);
+        } else if self.undo.confirmation.is_some() {
+            self.cancel_undo(cx);
         } else if self.graph_menu.is_some() {
             self.close_ref_menu(cx);
         } else if self.toolbar_menu.is_some() || self.management.branch_form_open() {
@@ -4099,6 +4108,7 @@ impl RepositoryView {
         let retry_operations = operations.clone();
         let running = self.runtime.mutate_all(path.clone(), operations);
         self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
+            view.load_undo_steps(cx);
             let current = target == WorkingTarget::Current || view.inspects(&path);
             if current {
                 view.working_model_mut(target).finish();
@@ -4611,6 +4621,7 @@ impl RepositoryView {
     }
 
     fn refresh_working(&mut self, cx: &mut Context<Self>) {
+        self.load_undo_steps(cx);
         self.load_working(self.working_target(), cx);
         if let Some(side) = self.working_side
             && !self.coalesced(LoadKind::Diff { review: false })
@@ -6231,7 +6242,12 @@ impl RepositoryView {
             .child(repository)
             .child(branch)
             .child(toolbar_divider())
-            .child(self.view_tabs(compact, cx));
+            .child(self.view_tabs(compact, cx))
+            .child(crate::organisms::undo_controls(
+                &self.undo,
+                self.undo_unavailable_reason(),
+                &self.operation_handler(cx),
+            ));
         surface(SurfaceVariant::Island)
             .debug_selector(|| REPOSITORY_TOOLBAR_SELECTOR.to_owned())
             .flex_row()
@@ -6970,6 +6986,10 @@ impl Render for RepositoryView {
         self.submodule_modal.take_focus(window, cx);
         self.revision_browser.take_focus(window, cx);
         self.rebase_modal.take_focus(window, cx);
+        self.undo_modal.take_focus(window, cx);
+        if self.undo.confirmation.is_none() && self.undo_modal.focus.contains_focused(window, cx) {
+            window.focus(&self.root_focus, cx);
+        }
         let surface_open = self.surface_open();
         if surface_open && !self.surface_was_open {
             window.focus(&self.root_focus, cx);
@@ -6999,6 +7019,12 @@ impl Render for RepositoryView {
             .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
             .key_context(self.key_context(window, cx))
             .track_focus(&self.root_focus)
+            .on_action(cx.listener(|this, _: &crate::shortcuts::UndoRepository, _, cx| {
+                this.start_undo(false, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::shortcuts::RedoRepository, _, cx| {
+                this.start_undo(true, cx)
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let handled = if event.keystroke.key == KEY_ESCAPE {
                     this.close_topmost_surface(cx)
@@ -7036,6 +7062,7 @@ impl Render for RepositoryView {
             .children(self.operations_toolbar(cx))
             .children(self.management_toolbar(cx))
             .child(body)
+            .children(self.git_undo_modal(cx))
             .children(self.rejected_push_modal(cx))
             .children(self.discard_modal(cx))
             .children(self.dependency_config_modal(cx))

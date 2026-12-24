@@ -75,15 +75,25 @@ fn tag_scope(kind: UndoKind, label: &str, name: String) -> UndoScope {
 }
 
 fn stash_scope(kind: UndoKind, label: &str) -> UndoScope {
-    UndoScope { stash: true, ..scope(kind, label) }
+    UndoScope { stash: true, head: true, ..scope(kind, label) }
 }
 
 fn continuation_scope() -> UndoScope {
     UndoScope { continuation: true, ..scope(UndoKind::Rebase, "Continue") }
 }
 
-pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
-    match operation {
+pub(crate) fn undo_scope(path: &str, operation: &MutationOperation) -> Option<UndoScope> {
+    match try_undo_scope(path, operation) {
+        Ok(scope) => scope,
+        Err(error) => {
+            tracing::warn!(%error, "undo journal scope failed");
+            None
+        }
+    }
+}
+
+fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<UndoScope>, Error> {
+    Ok(match operation {
         MutationOperation::CreateCommit { .. } => Some(head_scope(UndoKind::Commit, "Commit")),
         MutationOperation::AmendCommit { .. } => Some(head_scope(UndoKind::Amend, "Amend commit")),
         MutationOperation::ResetBranch { request } => {
@@ -98,9 +108,13 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
         MutationOperation::ContinueMerge { .. } | MutationOperation::AbortMerge { .. } => {
             Some(continuation_scope())
         }
-        MutationOperation::ExecuteRebase { .. }
-        | MutationOperation::ContinueRebase { .. }
-        | MutationOperation::RunNativeRebase { .. } => Some(head_scope(UndoKind::Rebase, "Rebase")),
+        MutationOperation::ExecuteRebase { .. } | MutationOperation::ContinueRebase { .. } => {
+            Some(head_scope(UndoKind::Rebase, "Rebase"))
+        }
+        MutationOperation::RunNativeRebase { upstream_oid, .. } => Some(UndoScope {
+            branches: git_engine::undo_rebase_branches(path, Some(upstream_oid))?,
+            ..head_scope(UndoKind::Rebase, "Rebase")
+        }),
         MutationOperation::ContinueNativeRebase {}
         | MutationOperation::SkipNativeRebase {}
         | MutationOperation::AbortNativeRebase {}
@@ -137,7 +151,7 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
         MutationOperation::PopStash { .. } => Some(stash_scope(UndoKind::StashPop, "Pop stash")),
         MutationOperation::DropStash { .. } => Some(stash_scope(UndoKind::StashDrop, "Drop stash")),
         MutationOperation::SwitchWithChanges { .. } => {
-            Some(head_scope(UndoKind::Checkout, "Checkout"))
+            Some(UndoScope { stash: true, ..head_scope(UndoKind::Checkout, "Checkout") })
         }
         MutationOperation::CleanupBranch { candidate, .. } => Some(branch_scope(
             UndoKind::DeleteBranch,
@@ -168,7 +182,23 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
         MutationOperation::HistoryEdit { .. } => {
             Some(head_scope(UndoKind::HistoryEdit, "Edit history"))
         }
-        MutationOperation::SaveWorkingFile { .. }
+        MutationOperation::IntegrateBranches { request }
+        | MutationOperation::ContinueBranchIntegrationMerge { request, .. }
+        | MutationOperation::ContinueBranchIntegrationRebase { request, .. } => {
+            let rebase = request.operation == shared_types::BranchIntegrationOperation::Rebase;
+            let branch = if rebase { &request.source_ref } else { &request.target_ref };
+            Some(UndoScope {
+                head: true,
+                ..branch_scope(
+                    if rebase { UndoKind::Rebase } else { UndoKind::Merge },
+                    branch,
+                    vec![branch.trim_start_matches(LOCAL_BRANCH_PREFIX).to_owned()],
+                )
+            })
+        }
+        MutationOperation::Undo { .. }
+        | MutationOperation::Redo { .. }
+        | MutationOperation::SaveWorkingFile { .. }
         | MutationOperation::ApplySuggestion { .. }
         | MutationOperation::IgnoreFile { .. }
         | MutationOperation::WriteProjectConfig { .. }
@@ -179,13 +209,9 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
         | MutationOperation::DeleteDiscard { .. }
         | MutationOperation::ApplyPatch { .. }
         | MutationOperation::RevertHunk { .. }
-        | MutationOperation::IntegrateBranches { .. }
         | MutationOperation::ResolveBranchIntegrationConflicts { .. }
-        | MutationOperation::ContinueBranchIntegrationMerge { .. }
         | MutationOperation::AbortBranchIntegrationMerge { .. }
-        | MutationOperation::ContinueBranchIntegrationRebase { .. }
         | MutationOperation::AbortBranchIntegrationRebase { .. }
-        | MutationOperation::UndoBranchIntegration { .. }
         | MutationOperation::UndoBranchRemoval { .. }
         | MutationOperation::AddWorktree { .. }
         | MutationOperation::AddWorktreeFromStart { .. }
@@ -222,13 +248,48 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
         | MutationOperation::CheckoutSubmoduleCommit { .. }
         | MutationOperation::AddSubtree { .. }
         | MutationOperation::PullSubtree { .. } => None,
+    })
+}
+
+pub(crate) fn transport_undo_scope(
+    path: &str,
+    operation: &TransportOperation,
+    environment: GitEnvironmentPolicy,
+) -> Option<UndoScope> {
+    match try_transport_undo_scope(path, operation, environment) {
+        Ok(scope) => scope,
+        Err(error) => {
+            tracing::warn!(%error, "undo journal scope failed");
+            None
+        }
     }
 }
 
-pub(crate) fn transport_undo_scope(operation: &TransportOperation) -> Option<UndoScope> {
-    match operation {
-        TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. } => {
-            Some(head_scope(UndoKind::Merge, "Pull"))
+fn try_transport_undo_scope(
+    path: &str,
+    operation: &TransportOperation,
+    environment: GitEnvironmentPolicy,
+) -> Result<Option<UndoScope>, Error> {
+    Ok(match operation {
+        TransportOperation::Pull { request }
+        | TransportOperation::PullAbortingConflicts { request } => {
+            let policy = if request.target.is_some() {
+                match git_engine::configured_pull_policy(path, None, environment)? {
+                    Some(policy) => policy,
+                    None => request.policy,
+                }
+            } else {
+                request.policy
+            };
+            let mut scope = head_scope(UndoKind::Merge, "Pull");
+            if policy == shared_types::PullPolicy::Rebase {
+                let upstream = request.target.as_ref().map(|target| {
+                    format!("refs/remotes/{}/{}", target.remote_name, target.branch_name)
+                });
+                scope.kind = UndoKind::Rebase;
+                scope.branches = git_engine::undo_rebase_branches(path, upstream.as_deref())?;
+            }
+            Some(scope)
         }
         TransportOperation::Fetch { .. }
         | TransportOperation::UpdateSubmodule { .. }
@@ -238,5 +299,5 @@ pub(crate) fn transport_undo_scope(operation: &TransportOperation) -> Option<Und
         | TransportOperation::DeleteRemoteBranch { .. }
         | TransportOperation::RemoteTip { .. }
         | TransportOperation::TeamDocumentSync { .. } => None,
-    }
+    })
 }

@@ -7,20 +7,20 @@ use gitvane_gpui::model::{
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
     OperationRefusal, OperationsModel, RebaseDraft, ReorderOutcome, ReorderReason, RepositoryData,
     StepMove, classify_results, ends_conflicts, finish_plan, mutation_unavailable_reason,
-    recovery_plan, submit_plan, undo_offer,
+    recovery_plan, submit_plan,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_reorder::{
     HistoryReorderPreflight, HistoryReorderRefusal, HistoryReorderRow, HistoryReorderRowRefusal,
 };
 use shared_types::{
-    BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationRequest,
-    BranchIntegrationSession, CherryPickOutcome, CommitOutcome, ConflictBlob, ConflictEditor,
-    ConflictEditorHunk, ConflictHunk, ConflictResolutionChoice, MergeCleanup, MergeConflict,
-    MergeOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution, RebasePause,
-    RebasePlan, RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase,
-    RebaseRecoveryUnavailable, RebaseRecoveryUnavailableReason, RebaseStep,
-    RepositoryUnavailableReason, WorktreeUnavailableReason,
+    BranchIntegrationOperation, BranchIntegrationRequest, BranchIntegrationSession,
+    CherryPickOutcome, CommitOutcome, ConflictBlob, ConflictEditor, ConflictEditorHunk,
+    ConflictHunk, ConflictResolutionChoice, MergeCleanup, MergeConflict, MergeOutcome,
+    MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution, RebasePause, RebasePlan,
+    RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase, RebaseRecoveryUnavailable,
+    RebaseRecoveryUnavailableReason, RebaseStep, RepositoryUnavailableReason,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -527,36 +527,6 @@ fn paused_rebase_recovery_refuses_unavailable_and_disallowed_actions() {
     assert!(recovery_plan(&entries, 0, OperationAction::Abort).is_ok());
 }
 
-fn applied_outcome() -> BranchIntegrationOutcome {
-    BranchIntegrationOutcome::Applied {
-        operation: BranchIntegrationOperation::Merge,
-        branch_ref: "refs/heads/main".to_owned(),
-        previous_oid: HEAD_OID.to_owned(),
-        result_oid: FEATURE_OID.to_owned(),
-        moved_commits: 2,
-        moved_commit_ids: vec![HEAD_OID.to_owned(), FEATURE_OID.to_owned()],
-        undo_ref: "refs/heads/main@{1}".to_owned(),
-        leftover: None,
-    }
-}
-
-#[test]
-fn confirming_the_undo_dispatches_the_recorded_oids_once() {
-    let mut offer = undo_offer(&applied_outcome()).expect("undo offer");
-    offer.request_confirmation();
-    let plan = offer.confirm().expect("confirmed plan");
-    assert_eq!(plan.operations.len(), 1);
-    assert!(matches!(
-        &plan.operations[0],
-        MutationOperation::UndoBranchIntegration { branch_ref, expected_current_oid, previous_oid }
-            if branch_ref == "refs/heads/main"
-                && expected_current_oid == FEATURE_OID
-                && previous_oid == HEAD_OID
-    ));
-    assert_eq!(plan.job, copy::JOB_UNDOING_INTEGRATION);
-    assert!(offer.confirm().is_none());
-}
-
 fn pick_result(conflict: Option<&str>) -> MutationResult {
     MutationResult::CherryPickCommits(CherryPickOutcome {
         commit: CommitOutcome { commit_oid: HEAD_OID.to_owned(), stdout: None, stderr: None },
@@ -819,4 +789,291 @@ fn opening_another_surface_closes_a_conflict_panel_without_choices() {
         ConflictScope::Repository,
         &[editable_conflict()]
     ));
+}
+
+fn undo_fixture() -> (tempfile::TempDir, tokio::runtime::Runtime, std::path::PathBuf) {
+    let root = tempfile::tempdir().expect("directory");
+    let repository = crate::repository_mount::init_repository(root.path());
+    crate::git_fixture::git(&repository, &["config", "user.name", "Ada"]);
+    crate::git_fixture::git(&repository, &["config", "user.email", "ada@example.com"]);
+    crate::repository_mount::commit_files(
+        &repository,
+        &[("tracked.txt".into(), "one\n".into())],
+        "base",
+    );
+    (root, tokio::runtime::Runtime::new().expect("runtime"), repository)
+}
+
+fn record_undo_git(repository: &Path, kind: shared_types::UndoKind, args: &[&str]) {
+    let path = repository.to_str().expect("path");
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    let scope = git_engine::UndoScope {
+        kind,
+        label: "test step".into(),
+        head: true,
+        branches: Vec::new(),
+        tags: Vec::new(),
+        stash: false,
+        continuation: false,
+    };
+    let pending =
+        git_engine::begin_undo(path, scope, environment).expect("begin").expect("pending");
+    crate::git_fixture::git(repository, args);
+    git_engine::finish_undo(path, pending, environment).expect("finish");
+}
+
+fn undo_jobs_idle(
+    window: &mut gpui::VisualTestContext,
+    dashboard: &gpui::Entity<gitvane_gpui::views::DashboardView>,
+) {
+    let jobs = dashboard.read_with(&*window, |view, _| view.jobs().clone());
+    crate::repository_mount::wait_until(window, "undo data never settled", |window| {
+        jobs.read_with(&*window, |jobs, _| jobs.active_count() == 0)
+    });
+}
+
+#[test]
+fn app_commit_undo_stages_content_and_message_redo_restores_commit() {
+    use crate::{click_support::click, git_fixture::git, repository_mount, support};
+    use gitvane_gpui::element_ids::*;
+    let (root, tokio, repository) = undo_fixture();
+    let base = git(&repository, &["rev-parse", "HEAD"]);
+    std::fs::write(repository.join("tracked.txt"), "two\n").expect("file");
+    git(&repository, &["add", "tracked.txt"]);
+    let mut cx = gpui::TestAppContext::single();
+    let (_, dashboard, window, messages) =
+        repository_mount::mount_with_messages(&mut cx, &tokio, root.path());
+    undo_jobs_idle(window, &dashboard);
+    click(window, COMPOSER_SUMMARY_ID.into());
+    window.simulate_input("second");
+    support::redraw(window);
+    click(window, COMPOSER_COMMIT_ID.into());
+    repository_mount::wait_until(window, "app did not commit", |_| {
+        git(&repository, &["rev-parse", "HEAD"]) != base
+    });
+    undo_jobs_idle(window, &dashboard);
+    let committed = git(&repository, &["rev-parse", "HEAD"]);
+    click(window, REPOSITORY_UNDO_ID.into());
+    repository_mount::wait_until(window, "undo did not move HEAD", |_| {
+        git(&repository, &["rev-parse", "HEAD"]) == base
+    });
+    undo_jobs_idle(window, &dashboard);
+    assert_eq!(git(&repository, &["diff", "--cached", "--name-only"]), "tracked.txt");
+    assert_eq!(std::fs::read_to_string(repository.join("tracked.txt")).expect("file"), "two\n");
+    assert!(git(&repository, &["diff", "--name-only"]).is_empty());
+    assert!(support::bounds(window, GIT_UNDO_MODAL_SELECTOR.into()).is_none());
+    let id = messages.read_with(&*window, |messages, _| {
+        messages
+            .entries()
+            .iter()
+            .find(|message| {
+                message.action.as_ref().is_some_and(|action| action.label() == copy::REDO_LABEL)
+            })
+            .expect("Redo offered in the message")
+            .id
+    });
+    click(window, toast_action_selector(id));
+    repository_mount::wait_until(window, "message Redo did not restore commit", |_| {
+        git(&repository, &["rev-parse", "HEAD"]) == committed
+    });
+    assert!(git(&repository, &["diff", "--cached", "--name-only"]).is_empty());
+}
+
+#[test]
+fn app_checkout_undo_modal_cancel_keeps_files_and_confirm_restores_them() {
+    use crate::{click_support::click, git_fixture::git, repository_mount, support};
+    use gitvane_gpui::element_ids::*;
+    let (root, tokio, repository) = undo_fixture();
+    let base = git(&repository, &["rev-parse", "HEAD"]);
+    git(&repository, &["checkout", "-b", "topic"]);
+    repository_mount::commit_files(
+        &repository,
+        &[("tracked.txt".into(), "topic\n".into())],
+        "topic",
+    );
+    let topic = git(&repository, &["rev-parse", "HEAD"]);
+    record_undo_git(&repository, shared_types::UndoKind::Checkout, &["checkout", "main"]);
+    let mut cx = gpui::TestAppContext::single();
+    let (_, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    undo_jobs_idle(window, &dashboard);
+    click(window, REPOSITORY_UNDO_ID.into());
+    support::redraw(window);
+    let bounds = support::bounds(window, GIT_UNDO_MODAL_SELECTOR.into()).expect("fixed modal");
+    click(window, GIT_UNDO_CANCEL_ID.into());
+    support::redraw(window);
+    assert_eq!(git(&repository, &["rev-parse", "HEAD"]), base);
+    assert_eq!(std::fs::read_to_string(repository.join("tracked.txt")).expect("file"), "one\n");
+    click(window, REPOSITORY_UNDO_ID.into());
+    support::redraw(window);
+    assert_eq!(
+        support::bounds(window, GIT_UNDO_MODAL_SELECTOR.into()).expect("modal again"),
+        bounds
+    );
+    click(window, GIT_UNDO_CONFIRM_ID.into());
+    repository_mount::wait_until(window, "checkout undo did not finish", |_| {
+        git(&repository, &["rev-parse", "HEAD"]) == topic
+    });
+    assert_eq!(git(&repository, &["branch", "--show-current"]), "topic");
+    assert_eq!(std::fs::read_to_string(repository.join("tracked.txt")).expect("file"), "topic\n");
+}
+
+#[test]
+fn undo_toolbar_bounds_stay_fixed_while_loading_disabled_and_enabled() {
+    use crate::{repository_mount, support};
+    use gitvane_gpui::element_ids::{REPOSITORY_REDO_ID, REPOSITORY_UNDO_ID};
+    use gitvane_gpui::model::UndoModel;
+    use gpui::prelude::*;
+    use gpui::{Context, Render, Window};
+    struct Toolbar(UndoModel);
+    impl Render for Toolbar {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let handler: gitvane_gpui::atoms::ActionHandler<OperationAction> =
+                std::rc::Rc::new(|_, _| {});
+            gitvane_gpui::organisms::undo_controls(&self.0, None, &handler)
+        }
+    }
+    let (_root, _tokio, repository) = undo_fixture();
+    let mut cx = gpui::TestAppContext::single();
+    cx.update(gpui_component::init);
+    let (view, window) = cx.add_window_view(|_, _| Toolbar(UndoModel::default()));
+    support::redraw(window);
+    let bounds = |window: &mut gpui::VisualTestContext| {
+        [REPOSITORY_UNDO_ID, REPOSITORY_REDO_ID]
+            .map(|id| support::bounds(window, id.into()).expect("always drawn"))
+    };
+    let loading = bounds(window);
+    assert_eq!(view.read_with(&*window, |view, _| view.0.tooltip(false)), copy::UNDO_LOADING);
+    let empty =
+        git_engine::list_undo_steps(repository.to_str().expect("path")).expect("empty listing");
+    assert!(empty.entries.is_empty());
+    view.update(window, |view, cx| {
+        view.0.listing = Some(Ok(empty));
+        assert!(view.0.step(false).is_err());
+        assert_eq!(
+            view.0.tooltip(false),
+            copy::undo_rejection(&shared_errors::UndoRejection::NothingToUndo)
+        );
+        cx.notify();
+    });
+    support::redraw(window);
+    assert_eq!(bounds(window), loading);
+    repository_mount::commit_files(
+        &repository,
+        &[("tracked.txt".into(), "two\n".into())],
+        "second",
+    );
+    record_undo_git(&repository, shared_types::UndoKind::ResetSoft, &["reset", "--soft", "HEAD^"]);
+    let listing = git_engine::list_undo_steps(repository.to_str().expect("path")).expect("listing");
+    assert_eq!(listing.entries.len(), 1);
+    view.update(window, |view, cx| {
+        view.0.listing = Some(Ok(listing));
+        assert!(view.0.step(false).is_ok());
+        cx.notify();
+    });
+    support::redraw(window);
+    assert_eq!(bounds(window), loading);
+}
+
+#[test]
+fn git_undo_redo_keys_work_outside_inputs_and_leave_inputs_and_modals_alone() {
+    use crate::{click_support::click, git_fixture::git, repository_mount, support};
+    use gitvane_gpui::{
+        element_ids::*,
+        shortcuts::{CODE_EDITOR_CONTEXT, Chord, MODAL_CONTEXT, Platform, TEXT_FIELD_CONTEXT},
+    };
+    let (root, tokio, repository) = undo_fixture();
+    repository_mount::commit_files(
+        &repository,
+        &[("tracked.txt".into(), "two\n".into())],
+        "second",
+    );
+    let second = git(&repository, &["rev-parse", "HEAD"]);
+    record_undo_git(&repository, shared_types::UndoKind::ResetSoft, &["reset", "--soft", "HEAD^"]);
+    let before = git(&repository, &["rev-parse", "HEAD"]);
+    let mut cx = gpui::TestAppContext::single();
+    support::install_shortcuts(&mut cx);
+    let (shell, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    undo_jobs_idle(window, &dashboard);
+    for (chord, current, expected) in
+        [("Mod+KeyZ", &before, &second), ("Mod+Shift+KeyZ", &second, &before)]
+    {
+        let key = Chord::parse(chord).expect("chord").keystroke(Platform::current());
+        let steps = git_engine::list_undo_steps(repository.to_str().expect("path"))
+            .expect("steps before key");
+        assert_eq!(steps.entries.len(), 1);
+        for (field, context) in
+            [(COMPOSER_SUMMARY_ID, TEXT_FIELD_CONTEXT), (SIDEBAR_FILTER_ID, "Input")]
+        {
+            click(window, field.into());
+            support::redraw(window);
+            assert!(window.update(|window, _| {
+                window.context_stack().iter().any(|entry| entry.contains(context))
+            }));
+            window.simulate_keystrokes(&key);
+            undo_jobs_idle(window, &dashboard);
+            assert_eq!(git(&repository, &["rev-parse", "HEAD"]), *current);
+            assert_eq!(
+                git_engine::list_undo_steps(repository.to_str().expect("path")).expect("steps"),
+                steps
+            );
+        }
+        click(window, commit_row_selector(current));
+        repository_mount::wait_until(window, "source edit action missing", |window| {
+            support::bounds(window, DIFF_EDIT_ID.into()).is_some()
+        });
+        click(window, DIFF_EDIT_ID.into());
+        repository_mount::wait_until(window, "source editor never focused", |window| {
+            window.update(|window, _| {
+                window.context_stack().iter().any(|entry| entry.contains(CODE_EDITOR_CONTEXT))
+            })
+        });
+        window.simulate_keystrokes(&key);
+        undo_jobs_idle(window, &dashboard);
+        assert_eq!(git(&repository, &["rev-parse", "HEAD"]), *current);
+        assert_eq!(
+            git_engine::list_undo_steps(repository.to_str().expect("path")).expect("steps"),
+            steps
+        );
+        click(window, SOURCE_CANCEL_ID.into());
+        let repository_view = shell
+            .read_with(&*window, |shell, _| shell.repository_view().cloned())
+            .expect("repository view");
+        repository_view.update(window, |view, cx| {
+            view.open_surface(gitvane_gpui::model::RepositorySurface::Discards, cx)
+        });
+        support::redraw(window);
+        assert!(window.update(|window, _| {
+            let contexts = window.context_stack();
+            contexts.iter().any(|entry| entry.contains(MODAL_CONTEXT))
+                && !contexts.iter().any(|entry| {
+                    entry.contains(TEXT_FIELD_CONTEXT)
+                        || entry.contains(CODE_EDITOR_CONTEXT)
+                        || entry.contains("Input")
+                })
+        }));
+        window.simulate_keystrokes(&key);
+        window.update(|window, cx| {
+            let action: Box<dyn gpui::Action> = if chord == "Mod+KeyZ" {
+                Box::new(gitvane_gpui::shortcuts::UndoRepository)
+            } else {
+                Box::new(gitvane_gpui::shortcuts::RedoRepository)
+            };
+            window.dispatch_action(action, cx);
+        });
+        undo_jobs_idle(window, &dashboard);
+        assert_eq!(git(&repository, &["rev-parse", "HEAD"]), *current);
+        assert_eq!(
+            git_engine::list_undo_steps(repository.to_str().expect("path")).expect("steps"),
+            steps
+        );
+        click(window, DISCARDS_CLOSE_ID.into());
+        support::redraw(window);
+        click(window, commit_row_selector(current));
+        support::redraw(window);
+        window.simulate_keystrokes(&key);
+        repository_mount::wait_until(window, "Git shortcut did not run outside inputs", |_| {
+            git(&repository, &["rev-parse", "HEAD"]) == *expected
+        });
+        undo_jobs_idle(window, &dashboard);
+    }
 }

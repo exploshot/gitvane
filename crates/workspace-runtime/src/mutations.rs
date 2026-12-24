@@ -63,6 +63,12 @@ const REVERT_TARGET_UNSUPPORTED: &str = "a hunk can be reverted only from a comm
     deny_unknown_fields
 )]
 pub enum MutationOperation {
+    Undo {
+        request: shared_types::UndoRequest,
+    },
+    Redo {
+        request: shared_types::UndoRequest,
+    },
     SaveWorkingFile {
         request: WorkingFileSaveRequest,
     },
@@ -179,11 +185,6 @@ pub enum MutationOperation {
         source_worktree_path: String,
         request: BranchIntegrationRequest,
         pause: RebasePause,
-    },
-    UndoBranchIntegration {
-        branch_ref: String,
-        expected_current_oid: String,
-        previous_oid: String,
     },
     CleanupBranch {
         candidate: git_engine::MergeCleanupCandidate,
@@ -406,6 +407,8 @@ pub enum MutationOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum MutationResult {
+    Undo(shared_types::UndoOutcome),
+    Redo(shared_types::UndoOutcome),
     SaveWorkingFile(WorkingFileSave),
     ApplySuggestion(WorkingFileSave),
     IgnoreFile(()),
@@ -433,7 +436,6 @@ pub enum MutationResult {
     AbortBranchIntegrationMerge(()),
     ContinueBranchIntegrationRebase(BranchIntegrationOutcome),
     AbortBranchIntegrationRebase(()),
-    UndoBranchIntegration(BranchIntegrationOutcome),
     CleanupBranch(shared_types::MergeCleanup),
     RemoveBranchAndWorktree(BranchRemovalOutcome),
     UndoBranchRemoval(BranchRemovalUndo),
@@ -521,6 +523,7 @@ pub(crate) enum MutationLeaseScope {
 impl MutationOperation {
     pub(crate) fn lease_scope(&self) -> MutationLeaseScope {
         match self {
+            Self::Undo { .. } | Self::Redo { .. } => MutationLeaseScope::Repository,
             Self::SaveWorkingFile { .. }
             | Self::ApplySuggestion { .. }
             | Self::ApplyPatch { .. }
@@ -550,6 +553,8 @@ impl MutationOperation {
 
     pub fn command_name(&self) -> &'static str {
         match self {
+            Self::Undo { .. } => "undo",
+            Self::Redo { .. } => "redo",
             Self::SaveWorkingFile { .. } => "save_working_file",
             Self::ApplySuggestion { .. } => "apply_suggestion",
             Self::IgnoreFile { .. } => "ignore_file",
@@ -580,7 +585,6 @@ impl MutationOperation {
             Self::AbortBranchIntegrationMerge { .. } => "abort_branch_integration_merge",
             Self::ContinueBranchIntegrationRebase { .. } => "continue_branch_integration_rebase",
             Self::AbortBranchIntegrationRebase { .. } => "abort_branch_integration_rebase",
-            Self::UndoBranchIntegration { .. } => "undo_branch_integration",
             Self::CleanupBranch { .. } => "cleanup_branch",
             Self::RemoveBranchAndWorktree { .. } => "remove_branch_and_worktree",
             Self::UndoBranchRemoval { .. } => "undo_branch_removal",
@@ -683,6 +687,8 @@ impl MutationResult {
         into_write_dependency_bump => WriteDependencyBump: usize,
         into_discard_hunk => DiscardHunk: DiscardCaptureOutcome,
         into_restore_paths => RestorePaths: DiscardCaptureOutcome,
+        into_undo => Undo: shared_types::UndoOutcome,
+        into_redo => Redo: shared_types::UndoOutcome,
         into_restore_discard => RestoreDiscard: DiscardRestoreOutcome,
         into_delete_discard => DeleteDiscard: (),
         into_apply_patch => ApplyPatch: PatchApplyOutcome,
@@ -702,7 +708,6 @@ impl MutationResult {
         into_abort_branch_integration_merge => AbortBranchIntegrationMerge: (),
         into_continue_branch_integration_rebase => ContinueBranchIntegrationRebase: BranchIntegrationOutcome,
         into_abort_branch_integration_rebase => AbortBranchIntegrationRebase: (),
-        into_undo_branch_integration => UndoBranchIntegration: BranchIntegrationOutcome,
         into_add_worktree => AddWorktree: WorktreeState,
         into_add_detached_worktree => AddDetachedWorktree: WorktreeState,
         into_remove_worktree => RemoveWorktree: WorktreeState,
@@ -774,6 +779,8 @@ impl MutationResult {
                 | (Self::WriteDependencyBump(_), MutationOperation::WriteDependencyBump { .. })
                 | (Self::DiscardHunk(_), MutationOperation::DiscardHunk { .. })
                 | (Self::RestorePaths(_), MutationOperation::RestorePaths { .. })
+                | (Self::Undo(_), MutationOperation::Undo { .. })
+                | (Self::Redo(_), MutationOperation::Redo { .. })
                 | (Self::RestoreDiscard(_), MutationOperation::RestoreDiscard { .. })
                 | (Self::DeleteDiscard(_), MutationOperation::DeleteDiscard { .. })
                 | (
@@ -812,7 +819,6 @@ impl MutationResult {
                     Self::AbortBranchIntegrationRebase(_),
                     MutationOperation::AbortBranchIntegrationRebase { .. }
                 )
-                | (Self::UndoBranchIntegration(_), MutationOperation::UndoBranchIntegration { .. })
                 | (Self::CleanupBranch(_), MutationOperation::CleanupBranch { .. })
                 | (
                     Self::RemoveBranchAndWorktree(_),
@@ -1091,7 +1097,6 @@ where
                 if let Some(check) = before_effect.take() {
                     admission.with_binding(check)?;
                 }
-                let scope = crate::undo::undo_scope(&operation);
                 let dispatch = || {
                     git_engine::with_process_limit(process_limit, || {
                         dispatch_mutation(
@@ -1110,6 +1115,7 @@ where
                     })
                 };
                 result = Some(admission.with_binding(|| {
+                    let scope = crate::undo::undo_scope(path, &operation);
                     crate::undo::journalled(path, scope, environment, dispatch)
                 })?);
                 Ok(())
@@ -1158,6 +1164,12 @@ fn dispatch_mutation(
     let MutationSettings { environment, submodule_source, data_dir } = settings;
     checkpoint()?;
     match operation {
+        MutationOperation::Undo { request } => {
+            git_engine::apply_undo(path, &request, environment).map(MutationResult::Undo)
+        }
+        MutationOperation::Redo { request } => {
+            git_engine::apply_redo(path, &request, environment).map(MutationResult::Redo)
+        }
         MutationOperation::SaveWorkingFile { request } => {
             git_engine::save_working_file(path, &request).map(MutationResult::SaveWorkingFile)
         }
@@ -1455,17 +1467,6 @@ fn dispatch_mutation(
             environment,
         )
         .map(MutationResult::AbortBranchIntegrationRebase),
-        MutationOperation::UndoBranchIntegration {
-            branch_ref,
-            expected_current_oid,
-            previous_oid,
-        } => crate::branch_integration::undo_branch_integration_impl(
-            path,
-            &branch_ref,
-            &expected_current_oid,
-            &previous_oid,
-        )
-        .map(MutationResult::UndoBranchIntegration),
         MutationOperation::CleanupBranch { candidate, condition } => {
             git_engine::stage_branch_cleanup(path, &candidate, &condition, environment, staged)
                 .map(MutationResult::CleanupBranch)

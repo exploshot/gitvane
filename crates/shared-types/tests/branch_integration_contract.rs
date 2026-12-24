@@ -44,7 +44,6 @@ fn outcome_variants_round_trip_with_explicit_kind() {
         result_oid: SOURCE_OID.to_owned(),
         moved_commits: 1,
         moved_commit_ids: vec![SOURCE_OID.to_owned()],
-        undo_ref: "refs/heads/main@{1}".to_owned(),
         leftover: Some(IntegrationLeftover {
             worktree_path: "/temporary".to_owned(),
             reason: "busy".to_owned(),
@@ -60,10 +59,4 @@ fn outcome_variants_round_trip_with_explicit_kind() {
         paths: vec!["src/file.rs".to_owned()],
     });
     assert_eq!(conflicted["kind"], "conflicted");
-    let undone = round_trip(BranchIntegrationOutcome::Undone {
-        branch_ref: "refs/heads/main".to_owned(),
-        previous_oid: SOURCE_OID.to_owned(),
-        result_oid: TARGET_OID.to_owned(),
-    });
-    assert_eq!(undone["kind"], "undone");
 }

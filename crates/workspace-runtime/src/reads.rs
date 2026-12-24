@@ -224,11 +224,6 @@ pub enum ReadOperation {
         source_ref: String,
         target_ref: Option<String>,
     },
-    PreviewBranchIntegrationUndo {
-        branch_ref: String,
-        expected_current_oid: String,
-        previous_oid: String,
-    },
     BranchIntegrationSessions {},
     BranchIntegrationMovedCommits {
         source_oid: String,
@@ -527,7 +522,6 @@ pub enum ReadResult {
     RebaseRecoveries(RebaseRecoveryListing),
     InProgressOperations(git_engine::InProgressOperations),
     PreviewBranchIntegration(BranchIntegrationPreview),
-    PreviewBranchIntegrationUndo(()),
     BranchIntegrationSessions(Vec<BranchIntegrationSession>),
     BranchIntegrationMovedCommits(Vec<String>),
     BranchIntegrationConflicts(Vec<MergeConflict>),
@@ -650,7 +644,6 @@ impl ReadOperation {
             Self::RebaseRecoveries { .. } => "list_rebase_recoveries",
             Self::InProgressOperations {} => "cherry_pick_in_progress",
             Self::PreviewBranchIntegration { .. } => "preview_branch_integration",
-            Self::PreviewBranchIntegrationUndo { .. } => "preview_branch_integration_undo",
             Self::BranchIntegrationSessions { .. } => "list_branch_integration_sessions",
             Self::BranchIntegrationMovedCommits { .. } => "list_branch_integration_moved_commits",
             Self::BranchIntegrationConflicts { .. } => "get_branch_integration_conflicts",
@@ -771,7 +764,6 @@ impl ReadOperation {
             Self::RebaseRecoveries { .. } => GitOperationKind::Read,
             Self::InProgressOperations {} => GitOperationKind::Read,
             Self::PreviewBranchIntegration { .. }
-            | Self::PreviewBranchIntegrationUndo { .. }
             | Self::BranchIntegrationSessions { .. }
             | Self::BranchIntegrationMovedCommits { .. }
             | Self::BranchIntegrationConflicts { .. } => GitOperationKind::Read,
@@ -892,7 +884,6 @@ impl ReadResult {
         into_list_rebase_recoveries => RebaseRecoveries: RebaseRecoveryListing,
         into_in_progress_operations => InProgressOperations: git_engine::InProgressOperations,
         into_preview_branch_integration => PreviewBranchIntegration: BranchIntegrationPreview,
-        into_preview_branch_integration_undo => PreviewBranchIntegrationUndo: (),
         into_branch_integration_sessions => BranchIntegrationSessions: Vec<BranchIntegrationSession>,
         into_branch_integration_moved_commits => BranchIntegrationMovedCommits: Vec<String>,
         into_branch_integration_conflicts => BranchIntegrationConflicts: Vec<MergeConflict>,
@@ -1032,10 +1023,6 @@ impl ReadResult {
                 | (
                     Self::PreviewBranchIntegration(_),
                     ReadOperation::PreviewBranchIntegration { .. }
-                )
-                | (
-                    Self::PreviewBranchIntegrationUndo(_),
-                    ReadOperation::PreviewBranchIntegrationUndo { .. }
                 )
                 | (Self::BranchIntegrationSessions(_), ReadOperation::BranchIntegrationSessions {})
                 | (
@@ -1771,17 +1758,6 @@ fn dispatch_read(
             )
             .map(ReadResult::PreviewBranchIntegration)
         }
-        ReadOperation::PreviewBranchIntegrationUndo {
-            branch_ref,
-            expected_current_oid,
-            previous_oid,
-        } => crate::branch_integration::preview_branch_integration_undo_impl(
-            path,
-            &branch_ref,
-            &expected_current_oid,
-            &previous_oid,
-        )
-        .map(ReadResult::PreviewBranchIntegrationUndo),
         ReadOperation::BranchIntegrationSessions {} => {
             crate::branch_integration::list_branch_integration_sessions_impl(path)
                 .map(ReadResult::BranchIntegrationSessions)

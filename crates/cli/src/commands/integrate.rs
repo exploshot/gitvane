@@ -23,8 +23,6 @@ const CONTINUE_MERGE_COMMAND: &str = "branch.integrate.continue-merge";
 const ABORT_MERGE_COMMAND: &str = "branch.integrate.abort-merge";
 const CONTINUE_REBASE_COMMAND: &str = "branch.integrate.continue-rebase";
 const ABORT_REBASE_COMMAND: &str = "branch.integrate.abort-rebase";
-const UNDO_COMMAND: &str = "branch.integrate.undo";
-const UNDO_PREVIEW_COMMAND: &str = "branch.integrate.undo-preview";
 const INVALID_SESSION: &str = "invalid branch integration session JSON";
 const INVALID_RESOLUTIONS: &str = "invalid conflict resolutions JSON";
 const REBASE_SESSION_REQUIRED: &str = "a paused rebase session is required";
@@ -115,26 +113,6 @@ pub enum IntegrateCommand {
         #[arg(long, value_parser = parse_text, help = "JSON description of the paused integration session")]
         session_json: String,
     },
-    #[command(about = "Undo an applied branch integration using its receipt")]
-    Undo {
-        #[arg(value_parser = parse_text, help = "Branch ref to change")]
-        branch_ref: String,
-        #[arg(value_parser = parse_text, help = "Current commit expected at the branch ref")]
-        expected_current_oid: String,
-        #[arg(value_parser = parse_text, help = "Previous commit to restore")]
-        previous_oid: String,
-        #[arg(long, required = true, help = "Confirm moving the branch back to its previous tip")]
-        confirm: bool,
-    },
-    #[command(about = "Preview moving an integrated branch back to its previous tip")]
-    UndoPreview {
-        #[arg(value_parser = parse_text, help = "Branch ref to change")]
-        branch_ref: String,
-        #[arg(value_parser = parse_text, help = "Current commit expected at the branch ref")]
-        expected_current_oid: String,
-        #[arg(value_parser = parse_text, help = "Previous commit to restore")]
-        previous_oid: String,
-    },
 }
 
 #[derive(Serialize)]
@@ -165,14 +143,6 @@ struct ListedSession {
 struct ResolutionReceipt {
     session: BranchIntegrationSession,
     resolved_paths: Vec<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UndoPreview {
-    branch_ref: String,
-    expected_current_oid: String,
-    previous_oid: String,
 }
 
 pub async fn run(command: IntegrateCommand, target: &Target) -> Result<Output, Failure> {
@@ -224,15 +194,6 @@ pub async fn run(command: IntegrateCommand, target: &Target) -> Result<Output, F
         }
         IntegrateCommand::AbortRebase { session_json } => {
             abort_rebase(target, current_session(target, &session_json).await?).await
-        }
-        IntegrateCommand::Undo { branch_ref, expected_current_oid, previous_oid, confirm } => {
-            if !confirm {
-                return Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into());
-            }
-            undo(target, branch_ref, expected_current_oid, previous_oid).await
-        }
-        IntegrateCommand::UndoPreview { branch_ref, expected_current_oid, previous_oid } => {
-            undo_preview(target, branch_ref, expected_current_oid, previous_oid).await
         }
     }
 }
@@ -453,33 +414,6 @@ async fn resolve(
     Output::new(RESOLVE_COMMAND, &receipt, text)
 }
 
-async fn undo_preview(
-    target: &Target,
-    branch_ref: String,
-    expected_current_oid: String,
-    previous_oid: String,
-) -> Result<Output, Failure> {
-    let result = target
-        .read(ReadOperation::PreviewBranchIntegrationUndo {
-            branch_ref: branch_ref.clone(),
-            expected_current_oid: expected_current_oid.clone(),
-            previous_oid: previous_oid.clone(),
-        })
-        .await?;
-    expect_read!(result, PreviewBranchIntegrationUndo(()), UNDO_PREVIEW_COMMAND);
-    let text = format!(
-        "Undo integration on {}: {} -> {}\n",
-        views::sanitize(&branch_ref),
-        views::sanitize(&expected_current_oid),
-        views::sanitize(&previous_oid)
-    );
-    Output::new(
-        UNDO_PREVIEW_COMMAND,
-        &UndoPreview { branch_ref, expected_current_oid, previous_oid },
-        text,
-    )
-}
-
 async fn continue_merge(
     target: &Target,
     session: BranchIntegrationSession,
@@ -557,23 +491,6 @@ async fn abort_rebase(
     )
 }
 
-async fn undo(
-    target: &Target,
-    branch_ref: String,
-    expected_current_oid: String,
-    previous_oid: String,
-) -> Result<Output, Failure> {
-    let result = target
-        .mutate(MutationOperation::UndoBranchIntegration {
-            branch_ref,
-            expected_current_oid,
-            previous_oid,
-        })
-        .await?;
-    expect_mutation!(result, UndoBranchIntegration(outcome), UNDO_COMMAND);
-    outcome_output(UNDO_COMMAND, outcome)
-}
-
 fn outcome_output(
     command: &'static str,
     outcome: BranchIntegrationOutcome,
@@ -597,12 +514,6 @@ fn outcome_output(
             views::sanitize(worktree_path),
             paths.len(),
             if pause.is_some() { " (rebase paused)" } else { " (merge paused)" }
-        ),
-        BranchIntegrationOutcome::Undone { branch_ref, previous_oid, result_oid } => format!(
-            "Restored {}: {} -> {}\n",
-            views::sanitize(branch_ref),
-            views::sanitize(previous_oid),
-            views::sanitize(result_oid)
         ),
     };
     if let Some(leftover) = outcome.leftover() {

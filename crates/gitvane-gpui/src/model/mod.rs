@@ -199,6 +199,7 @@ mod thread_ui;
 pub mod times;
 mod tooltip;
 pub mod triage;
+mod undo;
 mod working_tree;
 mod worktree_health;
 mod worktree_modal;
@@ -507,13 +508,15 @@ pub use node_canvas::{
     SceneFrame, UNIT_SCALE, Viewport, ZOOM_STEP_FACTOR, canvas_centre, dashed, hit_test,
     minimap_frame, minimap_shown, route_bounds, step_target, visible_indices,
 };
+pub use undo::{UndoConfirmation, UndoModel, undo_request};
+
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
     OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,
-    OperationsModel, RebaseTyped, RecoveryRow, SessionRow, UndoOffer, block_line, classify_results,
+    OperationsModel, RebaseTyped, RecoveryRow, SessionRow, block_line, classify_results,
     ends_conflicts, finish_plan, integration_commits_line, integration_label, integration_leftover,
     integration_slug, recovery_plan, recovery_rows, session_from_outcome, session_rows,
-    submit_plan, undo_offer,
+    submit_plan,
 };
 pub use outbox_conflicts::{OutboxConflictView, OutboxKey, OutboxList};
 pub use ownership_gaps::{

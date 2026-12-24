@@ -1,3 +1,9 @@
+#[path = "undo_apply.rs"]
+mod apply;
+pub use apply::{apply_redo, apply_undo};
+#[path = "undo_pop.rs"]
+mod pop;
+
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -12,10 +18,13 @@ use crate::repository::{git_err, open_repository};
 use crate::sequence_state::{SEQUENCE_START_PATH, pending_sequence, sequence_file_start};
 
 const HEAD_REF: &str = "HEAD";
+const CONFIG_TRUE: &str = "true";
+const CONFIG_FILE: &str = "config";
 const REBASE_START_PATHS: [&str; 2] = ["rebase-merge/orig-head", "rebase-apply/orig-head"];
 const UNDO_FAMILY: &str = "undo";
 const OPERATION: &str = "undo";
 const UNDO_MESSAGE_VERSION: u32 = 1;
+const RECORDING_VERSION: u32 = 2;
 const UNDO_MAX_STEPS: usize = 200;
 const UNDO_RETENTION_DAYS: i64 = 30;
 const UNDO_RETENTION_SECONDS: i64 = UNDO_RETENTION_DAYS * 24 * 60 * 60;
@@ -46,11 +55,27 @@ struct TrackedRef {
 enum UndoMessageStatus {
     Pending,
     Applied,
+    Undone,
+    Superseded,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UndoMessage {
+    #[serde(default)]
+    recording_version: u32,
+    #[serde(default)]
+    pop_after: Option<pop::PopSnapshot>,
+    #[serde(default)]
+    stash_records: Vec<StashRecord>,
+    #[serde(default)]
+    stash_entry: Option<StashRecord>,
+    #[serde(default)]
+    changed_at_ms: i64,
+    #[serde(default)]
+    branch_config_before: Option<Vec<BranchConfig>>,
+    #[serde(default)]
+    branch_config_after: Option<Vec<BranchConfig>>,
     version: u32,
     kind: UndoKind,
     label: String,
@@ -67,6 +92,7 @@ struct UndoMessage {
 
 struct UndoEntry {
     id: String,
+    oid: Oid,
     message: UndoMessage,
 }
 
@@ -89,6 +115,7 @@ pub struct UndoScope {
 
 // NGG-4364
 pub struct PendingUndo {
+    recording_version: u32,
     ref_name: String,
     entry_id: String,
     kind: UndoKind,
@@ -98,7 +125,9 @@ pub struct PendingUndo {
     refs: Vec<ResolvedRef>,
     track_stash: bool,
     stash_before: Vec<String>,
+    stash_records: Vec<StashRecord>,
     stays_open_while_paused: bool,
+    branch_config_before: Option<Vec<BranchConfig>>,
 }
 
 fn git_error(error: git2::Error) -> Error {
@@ -165,16 +194,21 @@ fn read_entry(repo: &Repository, reference: &Reference<'_>) -> Result<Option<Und
         return Ok(None);
     }
     let commit = reference.peel_to_commit().map_err(git_error)?;
-    if commit.id().to_string() != id {
-        return Err(invalid(MALFORMED_MANIFEST));
+    let original = Oid::from_str(&id).map_err(git_error)?;
+    if commit.id() != original
+        && !repo.graph_descendant_of(commit.id(), original).map_err(git_error)?
+    {
+        return Err(Error::Undo { reason: shared_errors::UndoRejection::EntryChanged });
     }
     let text = commit.message().map_err(git_error)?;
     let message: UndoMessage =
         serde_json::from_str(text).map_err(|_| invalid(MALFORMED_MANIFEST))?;
     if message.version != UNDO_MESSAGE_VERSION {
-        return Err(invalid(MALFORMED_MANIFEST));
+        return Err(Error::Undo {
+            reason: shared_errors::UndoRejection::UnsupportedFormat { version: message.version },
+        });
     }
-    Ok(Some(UndoEntry { id, message }))
+    Ok(Some(UndoEntry { id, oid: commit.id(), message }))
 }
 
 fn read_entry_tolerant(repo: &Repository, reference: &Reference<'_>) -> Option<UndoEntry> {
@@ -563,6 +597,7 @@ pub fn begin_undo(
             None => return Err(invalid(MALFORMED_MANIFEST)),
         };
         return Ok(Some(PendingUndo {
+            recording_version: message.recording_version,
             ref_name,
             entry_id,
             kind: message.kind,
@@ -579,9 +614,16 @@ pub fn begin_undo(
                 .collect(),
             track_stash: message.track_stash,
             stash_before: message.stash_before,
+            stash_records: message.stash_records,
             stays_open_while_paused: true,
+            branch_config_before: message.branch_config_before,
         }));
     }
+    let kind = if scope.kind == UndoKind::Commit && repo.state() == RepositoryState::Merge {
+        UndoKind::MergeCommit
+    } else {
+        scope.kind
+    };
     let refs = resolve_refs(&repo, &scope)?;
     if refs.is_empty() && !scope.stash {
         return Ok(None);
@@ -590,10 +632,19 @@ pub fn begin_undo(
         true => stash_oids(&mut repo)?,
         false => Vec::new(),
     };
-    let created_at_ms = crate::ref_ledger::unix_now_ms()?;
+    let stash_records = if scope.stash { read_stash_records(&repo)? } else { Vec::new() };
+    let branch_config_before = Some(branch_configs(&repo, refs.iter().map(|r| r.name.as_str()))?);
+    let created_at_ms = next_timestamp(&repo)?;
     let message = UndoMessage {
+        recording_version: RECORDING_VERSION,
+        pop_after: None,
+        stash_records: stash_records.clone(),
+        stash_entry: None,
+        changed_at_ms: created_at_ms,
+        branch_config_before: branch_config_before.clone(),
+        branch_config_after: None,
         version: UNDO_MESSAGE_VERSION,
-        kind: scope.kind,
+        kind,
         label: scope.label.clone(),
         worktree: identity.clone(),
         created_at_ms,
@@ -614,28 +665,41 @@ pub fn begin_undo(
     let entry_id = oid.to_string();
     tidy_and_evict(&mut repo, &identity, environment, &BTreeSet::from([entry_id.clone()]));
     Ok(Some(PendingUndo {
+        recording_version: RECORDING_VERSION,
         ref_name,
         entry_id,
-        kind: scope.kind,
+        kind,
         label: scope.label,
         worktree: identity,
         created_at_ms,
         refs,
         track_stash: scope.stash,
         stash_before,
+        stash_records,
         stays_open_while_paused: !open_operation,
+        branch_config_before,
     }))
 }
 
 // NGG-4364: a failure here never changes the mutation's own result.
 pub fn finish_undo(
     repo_path: &str,
-    pending: PendingUndo,
+    mut pending: PendingUndo,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let mut repo = open_repository(repo_path)?;
     if pending.stays_open_while_paused && paused(&repo)? {
         return Ok(());
+    }
+    if pending.refs.iter().any(|reference| reference.name == HEAD_REF) {
+        for name in symbolic_chain(&repo, HEAD_REF)? {
+            if !pending.refs.iter().any(|reference| reference.name == name) {
+                if let Some(config) = &mut pending.branch_config_before {
+                    config.extend(branch_configs(&repo, std::iter::once(name.as_str()))?);
+                }
+                pending.refs.push(ResolvedRef { value: read_ref_value(&repo, &name)?, name });
+            }
+        }
     }
     let after_refs: Vec<ResolvedRef> = pending
         .refs
@@ -660,7 +724,37 @@ pub fn finish_undo(
     if refs_unchanged && stash_unchanged {
         return drop_pending(&repo, &pending.ref_name, &pending.entry_id, environment);
     }
+    let pop_after = if pending.kind == UndoKind::StashPop {
+        let after = stash_after.as_ref().ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
+        match removed_stash(&pending.stash_before, after) {
+            Some(oid) => Some(pop::fingerprint(&repo, Oid::from_str(oid).map_err(git_error)?)?),
+            None => None,
+        }
+    } else {
+        None
+    };
+    let stash_entry = if pending.track_stash {
+        let after = read_stash_records(&repo)?;
+        let (before, after) = if pending.kind == UndoKind::StashSave {
+            (after.as_slice(), pending.stash_records.as_slice())
+        } else {
+            (pending.stash_records.as_slice(), after.as_slice())
+        };
+        removed_stash_record(before, after)
+    } else {
+        None
+    };
     let message = UndoMessage {
+        recording_version: pending.recording_version,
+        stash_records: Vec::new(),
+        stash_entry,
+        pop_after,
+        changed_at_ms: next_timestamp(&repo)?,
+        branch_config_before: pending.branch_config_before.clone(),
+        branch_config_after: Some(branch_configs(
+            &repo,
+            pending.refs.iter().map(|r| r.name.as_str()),
+        )?),
         version: UNDO_MESSAGE_VERSION,
         kind: pending.kind,
         label: pending.label.clone(),
@@ -689,6 +783,7 @@ pub fn finish_undo(
     }
     let (new_oid, _) = write_entry_commit(&repo, &message, &all_refs, &stash_union)?;
     drop_pending(&repo, &pending.ref_name, &pending.entry_id, environment)?;
+    apply::supersede(&repo, environment)?;
     let identity = crate::ref_ledger::worktree_identity(&repo);
     tidy_and_evict(&mut repo, &identity, environment, &BTreeSet::from([new_oid.to_string()]));
     Ok(())
@@ -718,6 +813,8 @@ pub fn list_undo_steps(repo_path: &str) -> Result<UndoStepsListing, Error> {
         }
         let status = match entry.message.status {
             UndoMessageStatus::Applied => UndoStepStatus::Applied,
+            UndoMessageStatus::Undone => UndoStepStatus::Undone,
+            UndoMessageStatus::Superseded => UndoStepStatus::Superseded,
             UndoMessageStatus::Pending => {
                 if pending_matches_current(&mut repo, &entry.message)? {
                     continue;
@@ -728,14 +825,39 @@ pub fn list_undo_steps(repo_path: &str) -> Result<UndoStepsListing, Error> {
                 }
             }
         };
+        let moves_files = match apply::moves_files(&repo, &entry.message) {
+            Ok(moves_files) => moves_files,
+            Err(error) => {
+                tracing::warn!(%error, "undo entry unreadable");
+                unreadable_entries.push(entry.id);
+                continue;
+            }
+        };
         entries.push(UndoStep {
+            moves_files,
+            expected_entry_oid: entry.oid.to_string(),
             entry_id: entry.id,
             kind: entry.message.kind,
             label: entry.message.label,
             worktree_path: entry.message.worktree,
             created_at_ms: entry.message.created_at_ms,
+            changed_at_ms: entry.message.changed_at_ms,
             status,
         });
+    }
+    let newest_applied = entries
+        .iter()
+        .filter(|step| {
+            !matches!(step.status, UndoStepStatus::Pending | UndoStepStatus::Interrupted)
+        })
+        .map(|step| step.created_at_ms)
+        .max();
+    for step in &mut entries {
+        if step.status == UndoStepStatus::Undone
+            && newest_applied.is_some_and(|created| created > step.changed_at_ms)
+        {
+            step.status = UndoStepStatus::Superseded;
+        }
     }
     entries.sort_by_key(|step| Reverse(step.created_at_ms));
     Ok(UndoStepsListing { entries, unreadable_entries })
@@ -756,4 +878,194 @@ pub(crate) fn delete_all_undo_steps(
         crate::ref_transaction::delete_reference_no_hook(repo, &reference, environment)?;
     }
     Ok(removed)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BranchConfig {
+    reference: String,
+    values: Vec<(String, String)>,
+    #[serde(default)]
+    inherited: bool,
+}
+
+fn branch_configs<'a>(
+    repo: &Repository,
+    names: impl Iterator<Item = &'a str>,
+) -> Result<Vec<BranchConfig>, Error> {
+    let config = git2::Config::open(&repo.commondir().join(CONFIG_FILE)).map_err(git_error)?;
+    branch_configs_from(&config, names)
+}
+
+fn branch_configs_from<'a>(
+    config: &git2::Config,
+    names: impl Iterator<Item = &'a str>,
+) -> Result<Vec<BranchConfig>, Error> {
+    let mut result = Vec::new();
+    for reference in names {
+        let Some(branch) = reference.strip_prefix(crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX)
+        else {
+            continue;
+        };
+        let section = format!("branch.{branch}");
+        let mut entries = config.entries(None).map_err(git_error)?;
+        let mut values = Vec::new();
+        let mut inherited = false;
+        while let Some(entry) = entries.next() {
+            let entry = entry.map_err(git_error)?;
+            let name = entry.name().map_err(git_error)?;
+            if name.rsplit_once('.').is_some_and(|(prefix, _)| prefix == section) {
+                inherited |= entry.include_depth() > 0;
+                let value = if entry.has_value() {
+                    entry.value().map_err(git_error)?.to_owned()
+                } else {
+                    CONFIG_TRUE.to_owned()
+                };
+                values.push((name.to_owned(), value));
+            }
+        }
+        result.push(BranchConfig { reference: reference.to_owned(), values, inherited });
+    }
+    Ok(result)
+}
+
+fn next_timestamp(repo: &Repository) -> Result<i64, Error> {
+    let mut timestamp = crate::ref_ledger::unix_now_ms()?;
+    for reference in crate::ref_ledger::refs_glob(OPERATION, repo, UNDO_REF_PREFIX)? {
+        if let Some(entry) = read_entry_tolerant(repo, &reference) {
+            let previous = entry.message.changed_at_ms.max(entry.message.created_at_ms);
+            let next = previous.checked_add(1).ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
+            timestamp = timestamp.max(next);
+        }
+    }
+    Ok(timestamp)
+}
+
+pub fn undo_rebase_branches(repo_path: &str, upstream: Option<&str>) -> Result<Vec<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let head = repo.head().map_err(git_error)?.peel_to_commit().map_err(git_error)?.id();
+    let base = match upstream {
+        Some(upstream) => repo
+            .revparse_single(upstream)
+            .and_then(|object| object.peel_to_commit())
+            .map_err(git_error)?
+            .id(),
+        None => {
+            let head = repo.head().map_err(git_error)?;
+            let name = head.shorthand().map_err(git_error)?;
+            repo.find_branch(name, git2::BranchType::Local)
+                .and_then(|branch| branch.upstream())
+                .and_then(|branch| branch.get().peel_to_commit())
+                .map_err(git_error)?
+                .id()
+        }
+    };
+    let replayed = crate::branch_containment::dropped_commits(&repo, &[head], &[base])?;
+    let worktrees = crate::worktrees::list_worktrees(repo_path)?;
+    let mut names = Vec::new();
+    for branch in repo.branches(Some(git2::BranchType::Local)).map_err(git_error)? {
+        let (branch, _) = branch.map_err(git_error)?;
+        let name = branch.name().map_err(git_error)?;
+        if worktrees
+            .iter()
+            .any(|worktree| !worktree.is_current && worktree.branch_name.as_deref() == Some(name))
+        {
+            continue;
+        }
+        let tip = branch.get().peel_to_commit().map_err(git_error)?.id();
+        if replayed.contains(&tip) {
+            names.push(name.to_owned());
+        }
+    }
+    Ok(names)
+}
+
+fn removed_stash<'a>(before: &'a [String], after: &[String]) -> Option<&'a str> {
+    if before.len() != after.len() + 1 {
+        return None;
+    }
+    before
+        .iter()
+        .enumerate()
+        .find(|(index, _)| {
+            before[..*index] == after[..*index] && before[*index + 1..] == after[*index..]
+        })
+        .map(|(_, oid)| oid.as_str())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StashRecord {
+    oid: String,
+    name: String,
+    email: String,
+    seconds: i64,
+    offset: i32,
+    message: Option<String>,
+}
+
+fn stash_record(
+    oid: Oid,
+    signature: &Signature<'_>,
+    message: Option<&str>,
+) -> Result<StashRecord, Error> {
+    let changed = |_| apply::rejected(shared_errors::UndoRejection::EntryChanged);
+    let name = signature.name().map_err(changed)?;
+    let email = signature.email().map_err(changed)?;
+    let recreated = Signature::new(name, email, &signature.when()).map_err(changed)?;
+    if recreated.name().map_err(changed)? != name || recreated.email().map_err(changed)? != email {
+        return Err(apply::rejected(shared_errors::UndoRejection::EntryChanged));
+    }
+    Ok(StashRecord {
+        oid: oid.to_string(),
+        name: name.to_owned(),
+        email: email.to_owned(),
+        seconds: signature.when().seconds(),
+        offset: signature.when().offset_minutes(),
+        message: message.map(str::to_owned),
+    })
+}
+
+fn read_stash_records(repo: &Repository) -> Result<Vec<StashRecord>, Error> {
+    let reflog = match repo.reflog("refs/stash") {
+        Ok(reflog) => reflog,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(git_error(error)),
+    };
+    reflog
+        .iter()
+        .map(|entry| {
+            let message = entry
+                .message()
+                .map_err(|_| apply::rejected(shared_errors::UndoRejection::EntryChanged))?;
+            stash_record(entry.id_new(), &entry.committer(), message)
+        })
+        .collect()
+}
+
+fn recorded_stash(
+    repo: &Repository,
+    message: &UndoMessage,
+    oid: Oid,
+) -> Result<StashRecord, Error> {
+    if let Some(record) =
+        message.stash_entry.as_ref().filter(|record| record.oid == oid.to_string())
+    {
+        return Ok(record.clone());
+    }
+    let commit = repo.find_commit(oid).map_err(apply::object_error)?;
+    stash_record(oid, &commit.committer(), Some(commit.message().map_err(git_error)?))
+}
+
+fn removed_stash_record(before: &[StashRecord], after: &[StashRecord]) -> Option<StashRecord> {
+    if before.len() != after.len() + 1 {
+        return None;
+    }
+    before
+        .iter()
+        .enumerate()
+        .find(|(index, _)| {
+            before[..*index] == after[..*index] && before[*index + 1..] == after[*index..]
+        })
+        .map(|(_, record)| record.clone())
 }

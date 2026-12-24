@@ -159,8 +159,7 @@ pub use branch_integration::{
     continue_branch_integration_merge, continue_branch_integration_rebase,
     get_branch_integration_conflicts, integrate_branches, list_branch_integration_moved_commits,
     list_branch_integration_sessions, preview_branch_integration,
-    preview_branch_integration_scoped, preview_undo_branch_integration,
-    resolve_branch_integration_conflicts, undo_branch_integration,
+    preview_branch_integration_scoped, resolve_branch_integration_conflicts,
 };
 pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
@@ -412,7 +411,10 @@ pub use tree_search::{
     list_tree, scan_tree,
 };
 pub use uasset::{MAX_UASSET_BLOB_BYTES, read_uasset_summary};
-pub use undo::{PendingUndo, UndoScope, begin_undo, finish_undo, list_undo_steps};
+pub use undo::{
+    PendingUndo, UndoScope, apply_redo, apply_undo, begin_undo, finish_undo, list_undo_steps,
+    undo_rebase_branches,
+};
 pub use validation::{
     MAX_OID_HEX_LEN, PATHSPEC_MAGIC_MARKER, SHA1_OID_HEX_LEN, SHA256_OID_HEX_LEN,
     STACK_RESTACK_WORKTREE_DIR_NAME, is_canonical_oid, is_full_oid_hex, is_oid_hex_len,

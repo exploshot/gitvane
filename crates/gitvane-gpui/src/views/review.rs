@@ -98,7 +98,7 @@ use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::provider::{
     ProviderCheck, ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
-    ProviderReviewStatus, ProviderReviewSubmit,
+    ProviderReviewSubmit,
 };
 use shared_types::{
     AgentRunId, DiffLine, DiffSide, DiffTarget, LfsDownloadRequest, LfsPreviewUse,

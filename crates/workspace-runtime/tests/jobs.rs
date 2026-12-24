@@ -1,5 +1,5 @@
 use std::future::{Future, poll_fn};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::task::Poll;
@@ -12,7 +12,6 @@ use shared_types::{
 use workspace_runtime::jobs::{
     GitOperationKind, GitScheduler, INTERACTIVE_READ_BUDGET, MutationInterruption,
     RUNNING_MUTATION_NOT_INTERRUPTIBLE, SchedulerLimits, issue_job_sequence, named_job,
-    named_job_for_scope,
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);

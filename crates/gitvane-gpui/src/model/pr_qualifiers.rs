@@ -154,7 +154,7 @@ impl Qualifier {
     }
 
     pub(super) fn build_checked(&self, value: &str) -> Built {
-        if self.values.is_empty() || self.values.contains(&value) {
+        if !value.is_empty() && (self.values.is_empty() || self.values.contains(&value)) {
             (self.build)(value)
         } else {
             Built::Invalid

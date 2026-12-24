@@ -159,19 +159,73 @@ pub(crate) fn range_walk<'a>(
     Ok(walk)
 }
 
-pub(crate) fn published_range(
+const MAX_RANGE_COMMITS: usize = 200_000;
+const MAX_REMOTE_TIPS: usize = 4096;
+const MAX_REMOTE_COUNT: usize = 10_000;
+const RANGE_LIMIT: &str = "published commit check exceeds the bounded history limit";
+
+fn range_limit() -> Error {
+    Error::Validation { reason: RANGE_LIMIT.to_owned() }
+}
+
+pub(crate) fn dropped_commits(
+    repo: &Repository,
+    heads: &[Oid],
+    hidden: &[Oid],
+) -> Result<std::collections::HashSet<Oid>, Error> {
+    if heads.is_empty() || heads.iter().all(|head| hidden.contains(head)) {
+        return Ok(std::collections::HashSet::new());
+    }
+    let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+    for head in heads {
+        walk.push(*head).map_err(|error| git_err(OPERATION, error))?;
+    }
+    for tip in hidden {
+        walk.hide(*tip).map_err(|error| git_err(OPERATION, error))?;
+    }
+    let mut dropped = std::collections::HashSet::new();
+    for oid in walk {
+        if dropped.len() >= MAX_RANGE_COMMITS {
+            return Err(range_limit());
+        }
+        dropped.insert(oid.map_err(|error| git_err(OPERATION, error))?);
+    }
+    Ok(dropped)
+}
+
+pub(crate) fn has_published_range(
     repo: &Repository,
     head: Oid,
-    target: Option<Oid>,
-) -> Result<Vec<String>, Error> {
-    let base: Vec<Oid> = target.into_iter().collect();
-    let dropped: std::collections::HashSet<Oid> = range_walk(repo, head, &base, &[], OPERATION)?
-        .collect::<Result<_, _>>()
-        .map_err(|error| git_err(OPERATION, error))?;
-    let mut remotes = Vec::new();
+    target: Oid,
+) -> Result<bool, Error> {
+    let dropped = dropped_commits(repo, &[head], &[target])?;
     if dropped.is_empty() {
-        return Ok(remotes);
+        return Ok(false);
     }
+    let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+    walk.push_glob(REMOTE_REFS_GLOB).map_err(|error| git_err(OPERATION, error))?;
+    walk.hide(target).map_err(|error| git_err(OPERATION, error))?;
+    for (visited, oid) in walk.enumerate() {
+        if visited >= MAX_RANGE_COMMITS {
+            return Err(range_limit());
+        }
+        if dropped.contains(&oid.map_err(|error| git_err(OPERATION, error))?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(crate) fn published_ranges(
+    repo: &Repository,
+    heads: &[Oid],
+    hidden: &[Oid],
+) -> Result<Vec<String>, Error> {
+    let dropped = dropped_commits(repo, heads, hidden)?;
+    if dropped.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut remotes = Vec::new();
     for reference in
         repo.references_glob(REMOTE_REFS_GLOB).map_err(|error| git_err(OPERATION, error))?
     {
@@ -179,19 +233,70 @@ pub(crate) fn published_range(
         if reference.symbolic_target().map_err(|error| git_err(OPERATION, error))?.is_some() {
             continue;
         }
-        let tip = reference.peel_to_commit().map_err(|error| git_err(OPERATION, error))?.id();
-        let mut count = 0usize;
-        for commit in range_walk(repo, tip, &base, &[], OPERATION)? {
-            if dropped.contains(&commit.map_err(|error| git_err(OPERATION, error))?) {
-                count += 1;
+        let tip = match reference.peel_to_commit() {
+            Ok(commit) => commit.id(),
+            Err(error)
+                if matches!(
+                    error.code(),
+                    git2::ErrorCode::NotFound
+                        | git2::ErrorCode::InvalidSpec
+                        | git2::ErrorCode::Peel
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        if remotes.len() >= MAX_REMOTE_TIPS {
+            return Err(range_limit());
+        }
+        remotes
+            .push((reference.name().map_err(|error| git_err(OPERATION, error))?.to_owned(), tip));
+    }
+    if remotes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let words = remotes.len().div_ceil(WORD_BITS);
+    let mut pending: HashMap<Oid, Vec<u64>> = HashMap::new();
+    let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|error| git_err(OPERATION, error))?;
+    for (index, (_, tip)) in remotes.iter().enumerate() {
+        walk.push(*tip).map_err(|error| git_err(OPERATION, error))?;
+        pending.entry(*tip).or_insert_with(|| vec![0; words])[index / WORD_BITS] |=
+            1 << (index % WORD_BITS);
+    }
+    for tip in hidden {
+        walk.hide(*tip).map_err(|error| git_err(OPERATION, error))?;
+    }
+    let mut counts = vec![0usize; remotes.len()];
+    for (visited, oid) in walk.enumerate() {
+        if visited >= MAX_RANGE_COMMITS {
+            return Err(range_limit());
+        }
+        let oid = oid.map_err(|error| git_err(OPERATION, error))?;
+        let Some(mask) = pending.remove(&oid) else { continue };
+        if dropped.contains(&oid) {
+            for (index, count) in counts.iter_mut().enumerate() {
+                if mask[index / WORD_BITS] >> (index % WORD_BITS) & 1 == 1 {
+                    *count = (*count + 1).min(MAX_REMOTE_COUNT);
+                }
             }
         }
-        if count > 0 {
-            remotes.push(format!(
-                "{} ({count})",
-                reference.name().map_err(|error| git_err(OPERATION, error))?
-            ));
+        let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
+        for parent in commit.parent_ids() {
+            let inherited = pending.entry(parent).or_insert_with(|| vec![0; words]);
+            for (word, bits) in inherited.iter_mut().zip(&mask) {
+                *word |= bits;
+            }
         }
     }
-    Ok(remotes)
+    Ok(remotes
+        .into_iter()
+        .zip(counts)
+        .filter(|(_, count)| *count > 0)
+        .map(|((name, _), count)| {
+            let capped = if count == MAX_REMOTE_COUNT { "+" } else { "" };
+            format!("{name} ({count}{capped})")
+        })
+        .collect())
 }

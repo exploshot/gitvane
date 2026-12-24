@@ -3,7 +3,7 @@ use shared_errors::{Error, UndoRejection};
 use shared_types::UndoKind;
 
 use super::super::{UndoMessage, git_error, stash_oids};
-use super::{RefTransaction, rejected, unsupported};
+use super::{RefTransaction, object_error, rejected, unsupported};
 
 pub(super) const STASH_REF: &str = "refs/stash";
 const STASH_EFFECT: &str = "the saved stash list does not describe exactly one removed stash";
@@ -14,6 +14,7 @@ pub(super) struct StashChange {
     pub(super) destination: Vec<String>,
     pub(super) saved: Option<Oid>,
     pop_after: Option<(Oid, super::super::pop::PopSnapshot)>,
+    restored: Option<super::super::StashRecord>,
 }
 
 pub(super) fn plan(
@@ -43,7 +44,7 @@ pub(super) fn plan(
         std::iter::once(removed.to_owned()).chain(after.iter().cloned()).collect()
     };
     for oid in &destination {
-        repo.find_commit(Oid::from_str(oid).map_err(git_error)?).map_err(git_error)?;
+        repo.find_commit(Oid::from_str(oid).map_err(git_error)?).map_err(object_error)?;
     }
     let pop_after = if redo && message.kind == UndoKind::StashPop {
         let fingerprint = message.pop_after.clone().ok_or_else(|| unsupported(POP_REDO_EFFECT))?;
@@ -51,10 +52,23 @@ pub(super) fn plan(
     } else {
         None
     };
-    Ok(Some(StashChange { expected, destination, saved: None, pop_after }))
+    let restored = if redo {
+        None
+    } else {
+        Some(super::super::recorded_stash(
+            repo,
+            message,
+            Oid::from_str(removed).map_err(git_error)?,
+        )?)
+    };
+    Ok(Some(StashChange { expected, destination, saved: None, pop_after, restored }))
 }
 
 impl StashChange {
+    pub(super) fn restored_record(&self) -> Option<super::super::StashRecord> {
+        self.restored.clone()
+    }
+
     pub(super) fn require_current(&self, repo: &Repository) -> Result<(), Error> {
         if let Some((stash, expected)) = &self.pop_after {
             if &super::super::pop::fingerprint(repo, *stash)? != expected {
@@ -87,13 +101,32 @@ impl StashChange {
         signature: &Signature<'_>,
         message: &str,
     ) -> Result<(), Error> {
+        let mut destination = super::super::read_stash_records(repo)?;
+        if let Some(record) = &self.restored {
+            destination.insert(0, record.clone());
+        } else {
+            if destination.is_empty() {
+                return Err(unsupported(STASH_EFFECT));
+            }
+            destination.remove(0);
+        }
+        if destination.iter().map(|record| &record.oid).ne(self.destination.iter()) {
+            return Err(unsupported(STASH_EFFECT));
+        }
         let mut reflog = repo.reflog(STASH_REF).map_err(git_error)?;
         while !reflog.is_empty() {
             reflog.remove(0, true).map_err(git_error)?;
         }
-        for oid in self.destination.iter().rev() {
+        for record in destination.iter().rev() {
+            let time = git2::Time::new(record.seconds, record.offset);
+            let committer =
+                Signature::new(&record.name, &record.email, &time).map_err(git_error)?;
             reflog
-                .append(Oid::from_str(oid).map_err(git_error)?, signature, Some(message))
+                .append(
+                    Oid::from_str(&record.oid).map_err(git_error)?,
+                    &committer,
+                    record.message.as_deref(),
+                )
                 .map_err(git_error)?;
         }
         transaction.set_reflog(STASH_REF, reflog)?;
@@ -128,7 +161,7 @@ fn save_plan(
         return Err(unsupported(STASH_EFFECT));
     }
     let oid = Oid::from_str(saved).map_err(git_error)?;
-    let stash = repo.find_commit(oid).map_err(git_error)?;
+    let stash = repo.find_commit(oid).map_err(object_error)?;
     if !(STASH_MIN_PARENTS..=STASH_MAX_PARENTS).contains(&stash.parent_count()) {
         return Err(unsupported(STASH_EFFECT));
     }
@@ -171,5 +204,12 @@ fn save_plan(
     if stash_oids(repo)? != expected {
         return Err(rejected(UndoRejection::EntryChanged));
     }
-    Ok(StashChange { expected, destination, saved: Some(oid), pop_after: None })
+    let restored = if redo {
+        let mut record = super::super::recorded_stash(repo, message, oid)?;
+        record.oid = new_stash.to_string();
+        Some(record)
+    } else {
+        None
+    };
+    Ok(StashChange { expected, destination, saved: Some(oid), pop_after: None, restored })
 }

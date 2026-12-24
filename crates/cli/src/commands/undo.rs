@@ -31,9 +31,6 @@ pub async fn run(
     let command = if redo { REDO_COMMAND } else { UNDO_COMMAND };
     let listing = target.read(ReadOperation::ListUndoSteps {}).await?;
     expect_read!(&listing, ListUndoSteps(steps), LIST_COMMAND);
-    if !steps.unreadable_entries.is_empty() {
-        return Err(Error::Undo { reason: UndoRejection::EntryChanged }.into());
-    }
     let chosen = match &id {
         Some(id) => steps.entries.iter().find(|step| &step.entry_id == id),
         None if redo => steps
@@ -53,19 +50,19 @@ pub async fn run(
                 )
             })
             .max_by_key(|step| step.created_at_ms),
+    };
+    if chosen.is_none() && id.is_none() {
+        return Err(Error::Undo {
+            reason: if redo { UndoRejection::NothingToRedo } else { UndoRejection::NothingToUndo },
+        }
+        .into());
     }
-    .ok_or_else(|| Error::Undo {
-        reason: if id.is_some() {
-            UndoRejection::EntryChanged
-        } else if redo {
-            UndoRejection::NothingToRedo
-        } else {
-            UndoRejection::NothingToUndo
-        },
-    })?;
     let mut request = UndoRequest {
-        entry_id: Some(chosen.entry_id.clone()),
-        expected_entry_oid: Some(chosen.expected_entry_oid.clone()),
+        entry_id: match chosen {
+            Some(step) => Some(step.entry_id.clone()),
+            None => id,
+        },
+        expected_entry_oid: chosen.map(|step| step.expected_entry_oid.clone()),
         confirm_published: yes,
     };
     let result = match mutate(target, request.clone(), redo).await {

@@ -248,7 +248,7 @@ fn require_dropped_commits_unpushed(
     target: Oid,
 ) -> Result<(), Error> {
     let head = repo.refname_to_id(HEAD_REF).map_err(|error| git_err(RESET, error))?;
-    if crate::branch_containment::published_range(repo, head, Some(target))?.is_empty() {
+    if !crate::branch_containment::has_published_range(repo, head, target)? {
         return Ok(());
     }
     Err(refused(&request.branch_name, &request.target_oid, PUSHED_COMMIT.to_string()))

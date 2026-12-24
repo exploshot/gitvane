@@ -82,10 +82,17 @@ fn continuation_scope() -> UndoScope {
     UndoScope { continuation: true, ..scope(UndoKind::Rebase, "Continue") }
 }
 
-pub(crate) fn undo_scope(
-    path: &str,
-    operation: &MutationOperation,
-) -> Result<Option<UndoScope>, Error> {
+pub(crate) fn undo_scope(path: &str, operation: &MutationOperation) -> Option<UndoScope> {
+    match try_undo_scope(path, operation) {
+        Ok(scope) => scope,
+        Err(error) => {
+            tracing::warn!(%error, "undo journal scope failed");
+            None
+        }
+    }
+}
+
+fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<UndoScope>, Error> {
     Ok(match operation {
         MutationOperation::CreateCommit { .. } => Some(head_scope(UndoKind::Commit, "Commit")),
         MutationOperation::AmendCommit { .. } => Some(head_scope(UndoKind::Amend, "Amend commit")),
@@ -245,6 +252,20 @@ pub(crate) fn undo_scope(
 }
 
 pub(crate) fn transport_undo_scope(
+    path: &str,
+    operation: &TransportOperation,
+    environment: GitEnvironmentPolicy,
+) -> Option<UndoScope> {
+    match try_transport_undo_scope(path, operation, environment) {
+        Ok(scope) => scope,
+        Err(error) => {
+            tracing::warn!(%error, "undo journal scope failed");
+            None
+        }
+    }
+}
+
+fn try_transport_undo_scope(
     path: &str,
     operation: &TransportOperation,
     environment: GitEnvironmentPolicy,

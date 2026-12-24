@@ -37,6 +37,7 @@ pub enum UndoStepStatus {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UndoStep {
+    pub moves_files: bool,
     pub entry_id: String,
     pub expected_entry_oid: String,
     pub kind: UndoKind,

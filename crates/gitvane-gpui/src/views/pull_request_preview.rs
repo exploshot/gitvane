@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, AsyncApp, Context, WeakEntity, WebViewDocument, WebViewEvent, WebViewHandle,
-    WebViewMessage, WebViewScript, WebViewUnavailable,
+    AnyElement, App, AsyncApp, Context, EntityId, WeakEntity, WebViewDocument, WebViewEvent,
+    WebViewHandle, WebViewMessage, WebViewScript, WebViewUnavailable,
 };
 use shared_errors::Result;
 use shared_types::preview::{
@@ -27,6 +27,8 @@ use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 
 const PREVIEW_SIDES: [PreviewSide; 2] = [PreviewSide::Head, PreviewSide::Base];
+const PREVIEW_LINE_GROUPS: [&str; 3] =
+    [copy::PREVIEW_COMPONENTS_GROUP, copy::PREVIEW_PAGE_GROUP, copy::PREVIEW_UNAVAILABLE_GROUP];
 
 type PageKey = (PreviewIdentity, u64);
 
@@ -373,9 +375,16 @@ impl PullRequestPreviewHost {
     }
 
     pub(super) fn stop_previews_on_release(cx: &mut Context<Self>) {
-        cx.on_release(|view, cx| {
+        let host = cx.entity_id();
+        cx.on_release(move |view, cx| {
             view.close_preview(PreviewSide::Head);
             view.stop_abandoned_previews(cx);
+            for side in PREVIEW_SIDES {
+                for group in PREVIEW_LINE_GROUPS {
+                    let group = view.preview_line_group(group, side, host);
+                    view.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
+                }
+            }
         })
         .detach();
     }
@@ -771,6 +780,10 @@ impl PullRequestPreviewHost {
         self.sync_preview_line(copy::PREVIEW_UNAVAILABLE_GROUP, side, line, cx);
     }
 
+    fn preview_line_group(&self, group: &str, side: PreviewSide, host: EntityId) -> String {
+        format!("{group}:{host:?}:{}:{side:?}", self.path.display())
+    }
+
     fn sync_preview_line(
         &mut self,
         group: &str,
@@ -778,7 +791,7 @@ impl PullRequestPreviewHost {
         line: Option<(&'static str, Option<String>)>,
         cx: &mut Context<Self>,
     ) {
-        let group = format!("{group}:{:?}:{}:{side:?}", cx.entity_id(), self.path.display());
+        let group = self.preview_line_group(group, side, cx.entity_id());
         self.messages.update(cx, |messages, cx| match line {
             Some((line, detail)) => {
                 messages.dismiss_group_except(&group, &[line], cx);

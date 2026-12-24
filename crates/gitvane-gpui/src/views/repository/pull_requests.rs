@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use gitvane_core::pull_request_sync::SyncProgress;
 use gitvane_core::repository_pull_requests::FIRST_PAGE;
 use gpui::{
-    AnyElement, App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
+    AnyElement, App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
 use shared_errors::Error;

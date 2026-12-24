@@ -2359,7 +2359,7 @@ impl PreviewService {
             Err(error) => return Err(error),
         };
         if current.generation != generation {
-            return Err(invalid());
+            return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session));
         }
         let Some(entry) = live.get_mut(&identity) else {
             drop(live);

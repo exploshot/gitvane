@@ -270,7 +270,7 @@ ADDED_TEST_NAMES = {
         'engine_safety::a_commit_from_another_handle_advances_the_subscribed_counter',
         'legacy_state_notice::a_present_file_yields_one_notice_then_none',
         'legacy_state_notice::the_legacy_file_is_left_untouched',
-        'settings_file::app_settings_record_migrates_into_the_file_once',
+        'settings_file::old_isolation_backend_settings_preserve_other_values_in_json_and_files',
         'settings_file::repository_records_migrate_to_files_and_a_vanished_repository_is_skipped',
         'settings_file::invalid_settings_files_are_rejected_with_the_offending_line',
         'settings_file::put_preserves_user_comments_and_table_order',

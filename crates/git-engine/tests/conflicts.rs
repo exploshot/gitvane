@@ -273,6 +273,7 @@ fn get_merge_conflicts_exposes_all_three_stages_and_hunks() {
     let conflict = single_conflict(&fixture);
 
     assert_eq!(conflict.path, CONFLICT_FILE);
+    assert_eq!(conflict.side_labels[1].as_deref(), Some("theirs"));
     assert_eq!(conflict.ancestor.expect("ancestor must exist").content, INITIAL_CONTENT.as_bytes());
     assert_eq!(conflict.ours.expect("ours must exist").content, OURS_CONTENT.as_bytes());
     assert_eq!(conflict.theirs.expect("theirs must exist").content, THEIRS_CONTENT.as_bytes());

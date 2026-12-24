@@ -12,8 +12,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use git2::{
-    DiffOptions, ErrorCode, Index, IndexConflict, IndexEntry, ObjectType, Oid, Patch, Repository,
-    RepositoryState,
+    BranchType, DiffOptions, ErrorCode, Index, IndexConflict, IndexEntry, ObjectType, Oid, Patch,
+    Repository, RepositoryState,
 };
 use rustix::fs::{
     AtFlags, FileType, Mode, OFlags, RawMode, mkdirat, open, openat, readlinkat, renameat, statat,
@@ -51,20 +51,32 @@ const REBASE_HEAD_REF: &str = "REBASE_HEAD";
 const CHERRY_PICK_HEAD_REF: &str = "CHERRY_PICK_HEAD";
 const REVERT_PARENT_REF: &str = "REVERT_HEAD^";
 
+const CONFLICT_REVISION_LEN: usize = 7;
+
 fn conflict_revision(repo: &Repository, revision: &str) -> Result<Option<String>, Error> {
-    match repo.revparse_single(revision) {
-        Ok(object) => Ok(Some(
-            object
-                .peel_to_commit()
-                .map_err(|error| git_err(LIST_CONFLICTS, error))?
-                .id()
-                .to_string(),
-        )),
+    let commit = match repo.revparse_single(revision) {
+        Ok(object) => object.peel_to_commit().map_err(|error| git_err(LIST_CONFLICTS, error))?,
         Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {
-            Ok(None)
+            return Ok(None);
         }
-        Err(error) => Err(git_err(LIST_CONFLICTS, error)),
+        Err(error) => return Err(git_err(LIST_CONFLICTS, error)),
+    };
+    for kind in [BranchType::Local, BranchType::Remote] {
+        for branch in repo.branches(Some(kind)).map_err(|error| git_err(LIST_CONFLICTS, error))? {
+            let (branch, _) = branch.map_err(|error| git_err(LIST_CONFLICTS, error))?;
+            if branch.get().target() == Some(commit.id()) {
+                let name = branch.name_bytes().map_err(|error| git_err(LIST_CONFLICTS, error))?;
+                return Ok(Some(String::from_utf8_lossy(name).into_owned()));
+            }
+        }
     }
+    let mut label = commit.id().to_string();
+    label.truncate(CONFLICT_REVISION_LEN);
+    if let Some(subject) = commit.summary_bytes() {
+        label.push(' ');
+        label.push_str(&String::from_utf8_lossy(subject));
+    }
+    Ok(Some(label))
 }
 
 fn conflict_side_labels(repo: &Repository) -> Result<[Option<String>; 2], Error> {

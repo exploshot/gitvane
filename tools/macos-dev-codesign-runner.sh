@@ -16,7 +16,7 @@ shift
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/.." && pwd)"
-entitlements="$repo_root/tools/macos-dev-entitlements.plist"
+entitlements="$repo_root/tools/macos-entitlements.plist"
 if [[ -n "$entitlements_override" ]]; then
   entitlements="$entitlements_override"
 fi

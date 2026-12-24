@@ -17,7 +17,8 @@ on the configured self-hosted runner and can draft a release (tag ref, `publish`
   The signer needs a linux/arm64 or linux/amd64 engine (the pinned rcodesign builds).
   Without them the app is ad-hoc signed. `signing.txt` is `adhoc`, `signed` or
   `notarized`; the release job requires `notarized`. The validator checks
-  `Info.plist` fields, executable, `gv`, icon and signature seal.
+  `Info.plist` fields, executable, `gv`, icon and signature seal. The app, `gv` and the
+  macOS daemon are signed with `tools/macos-entitlements.plist`; without it no microVM starts.
   `gv` and `gitvane-structural-helper` lie next to the app executable in
   `Contents/MacOS`; link `gv` from a directory on `PATH` to use it.
 - The `.deb` carries neither `gv` nor the daemon bundles: Debian already has a

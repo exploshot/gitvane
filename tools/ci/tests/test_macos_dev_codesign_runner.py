@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / 'tools/macos-dev-codesign-runner.sh'
-ENTITLEMENTS = ROOT / 'tools/macos-dev-entitlements.plist'
+ENTITLEMENTS = ROOT / 'tools/macos-entitlements.plist'
 VIRTUALIZATION_KEY = 'com.apple.security.virtualization'
 
 
@@ -21,7 +21,7 @@ class MacosDevCodesignRunnerTests(unittest.TestCase):
         (self.root / 'tools').mkdir()
         (self.root / 'bin').mkdir()
         self.script = self.root / 'tools/macos-dev-codesign-runner.sh'
-        self.entitlements = self.root / 'tools/macos-dev-entitlements.plist'
+        self.entitlements = self.root / 'tools/macos-entitlements.plist'
         self.binary = self.root / 'binary'
         self.sign_log = self.root / 'sign.log'
         self.run_log = self.root / 'run.log'

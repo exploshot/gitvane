@@ -550,8 +550,8 @@ fn prune_evicts_by_count_and_by_age_but_never_past_the_cap() {
     let repo = &scratch.repo;
 
     let fresh_ms = now_ms();
-    for _ in 0..UNDO_MAX_STEPS {
-        craft_undo_entry(repo, root, fresh_ms, "applied", true);
+    for (_, age_ms) in (0..UNDO_MAX_STEPS).zip(0_i64..) {
+        craft_undo_entry(repo, root, fresh_ms - age_ms, "applied", true);
     }
     let old_id = craft_undo_entry(repo, root, 0, "applied", true);
     let old_ref = format!("{UNDO_REF_PREFIX}{old_id}");

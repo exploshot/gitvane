@@ -116,6 +116,7 @@ fn paused(repo: &Repository) -> Result<bool, Error> {
 fn pause_origin(repo: &Repository) -> Result<Option<Oid>, Error> {
     let recorded: &[&str] = match repo.state() {
         RepositoryState::Bisect => return Ok(None),
+        RepositoryState::Merge => &[],
         RepositoryState::Rebase
         | RepositoryState::RebaseInteractive
         | RepositoryState::RebaseMerge

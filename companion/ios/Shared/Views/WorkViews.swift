@@ -197,8 +197,10 @@ struct SyncBar: View {
                     }
                     .disabled(!host.isConnected || host.isActing || workspace.blocker != nil)
                 }
-                button(.syncFetch, .fetch, in: workspace)
-                button(pullTitle(workspace), .pull, in: workspace)
+                HStack(spacing: Spacing.small) {
+                    button(.syncFetch, .fetch, in: workspace)
+                    button(pullTitle(workspace), .pull, in: workspace)
+                }
                 button(
                     pushTitle(workspace),
                     .push(publish: workspace.upstream == nil, seen: workspace.pushTarget?.seen ?? ""),

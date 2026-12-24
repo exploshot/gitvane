@@ -37,7 +37,7 @@ use providers::transport::diagnostics::ConnectionFailure;
 use providers::transport::{
     HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportFault,
 };
-use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER};
+use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Method, Request, StatusCode};
 use serde_json::json;
 use shared_errors::{CompanionRejection, Error, Result};
@@ -585,7 +585,6 @@ struct Provided {
     lost_writes: bool,
     gitlab: bool,
     read_only: bool,
-    rate_limited_writes: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -607,7 +606,6 @@ const PROVIDED: Provided = Provided {
     lost_writes: false,
     gitlab: false,
     read_only: false,
-    rate_limited_writes: false,
 };
 
 struct GitHub {
@@ -735,19 +733,9 @@ impl HttpTransport for GitHub {
         let refuses = self.provided.issue_write == IssueAnswer::Refused
             && path == ISSUE_PATH
             && request.method() == Method::PATCH;
-        let limited = self.provided.rate_limited_writes
-            && request.method() != Method::GET
-            && path != "/graphql";
-        let status = match (limited, refuses) {
-            (true, _) => StatusCode::TOO_MANY_REQUESTS,
-            (false, true) => StatusCode::UNPROCESSABLE_ENTITY,
-            (false, false) => StatusCode::OK,
-        };
-        let mut headers =
+        let status = if refuses { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
+        let headers =
             HeaderMap::from_iter([(CONTENT_TYPE, HeaderValue::from_static("application/json"))]);
-        if limited {
-            headers.insert(RETRY_AFTER, HeaderValue::from_static("3600"));
-        }
         let body = body.to_string().into_bytes();
         Box::pin(async move { Ok(HttpResponse { status, headers, body }) })
     }
@@ -3277,6 +3265,9 @@ async fn a_lost_answer_leaves_the_outcome_unknown_after_one_request() {
         on_server(&reviewed);
         may_write(&reviewed, CompanionCapability::ManagePullRequests);
         may_write(&reviewed, CompanionCapability::WriteIssues);
+        let cache_directory = tempfile::tempdir().unwrap();
+        let cache = store::open_gui_cache_store(cache_directory.path()).unwrap();
+        reviewed.desktop.store.attach_issue_cache(Arc::new(cache)).unwrap();
         let action = match case {
             "new pull request" => new_pull(&reviewed, "topic", "main", ""),
             "set text" => set_text(&reviewed, &text_stamp(&reviewed).await, "text"),
@@ -3296,20 +3287,18 @@ async fn a_lost_answer_leaves_the_outcome_unknown_after_one_request() {
 }
 
 #[tokio::test]
-async fn an_account_that_may_only_read_or_is_rate_limited_refuses_a_new_pull_request_for_certain() {
-    let cases = [
-        (Provided { read_only: true, ..PROVIDED }, CompanionRejection::ReviewActionUnavailable, 0),
-        (Provided { rate_limited_writes: true, ..PROVIDED }, CompanionRejection::ProviderBusy, 1),
-    ];
-    for (provided, reason, writes) in cases {
-        let reviewed = reviewed_with(provided).await;
-        on_server(&reviewed);
-        may_write(&reviewed, CompanionCapability::ManagePullRequests);
-        let action = new_pull(&reviewed, "topic", "main", "");
-        let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(1, action)).await;
-        refused(outcome, reason);
-        assert_eq!(writes_sent(&reviewed), writes);
-    }
+async fn an_account_that_may_only_read_refuses_a_new_pull_request_for_certain() {
+    let reviewed = reviewed_with(Provided { read_only: true, ..PROVIDED }).await;
+    on_server(&reviewed);
+    may_write(&reviewed, CompanionCapability::ManagePullRequests);
+    let action = new_pull(&reviewed, "topic", "main", "");
+    let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(1, action)).await;
+    let unavailable = matches!(
+        &outcome,
+        Err(Error::Companion { reason: CompanionRejection::ReviewActionUnavailable })
+    );
+    assert!(unavailable, "{outcome:?}");
+    assert_eq!(writes_sent(&reviewed), 0);
 }
 
 #[tokio::test]

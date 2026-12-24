@@ -36,7 +36,7 @@ const LFS_FILTER_DRIVER: &str = "lfs";
 const ENCODING_ATTRIBUTE: &str = "working-tree-encoding";
 const STAGING_PREFIX: &str = ".gitvane-revert-";
 const STAGING_IGNORE_FILE: &str = ".gitignore";
-const STAGING_IGNORE_ALL: &str = "*\n";
+const STAGING_IGNORE_ALL: &[u8] = b"*\n";
 const STAGED_NAME: &str = "content";
 
 type Entry = (Oid, u32);
@@ -208,6 +208,11 @@ pub fn revert_file(
         }
         Ok(())
     };
+    if old.is_some_and(|(_, mode)| mode != LINK_MODE) {
+        for path in &paths {
+            check_filters(&repo, path)?;
+        }
+    }
     preflight()?;
     let prepared = match old {
         Some((oid, mode)) => {
@@ -218,9 +223,6 @@ pub fn revert_file(
             let bytes = if mode == LINK_MODE {
                 blob.content().to_vec()
             } else {
-                for path in &paths {
-                    check_filters(&repo, path)?;
-                }
                 match resolve_pointer_content(&repo, blob.content(), MAX_REVERT_FILE_BYTES)? {
                     PointerContent::Found { bytes } => bytes,
                     PointerContent::NotAPointer if !is_lfs_pointer(blob.content()) => {
@@ -253,13 +255,13 @@ pub fn revert_file(
     let workdir = working_root(&repo)?;
     let directory =
         tempfile::Builder::new().prefix(STAGING_PREFIX).tempdir_in(&workdir).map_err(io)?;
-    std::fs::write(directory.path().join(STAGING_IGNORE_FILE), STAGING_IGNORE_ALL).map_err(io)?;
     let root = open(
         directory.path(),
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
     .map_err(|error| io(error.into()))?;
+    stage_worktree_content(&repo, &root, STAGING_IGNORE_FILE, FILE_MODE, STAGING_IGNORE_ALL)?;
     let mut after = Files::new();
     if let Some((mode, bytes)) = &prepared {
         stage_worktree_content(&repo, &root, STAGED_NAME, *mode, bytes)?;

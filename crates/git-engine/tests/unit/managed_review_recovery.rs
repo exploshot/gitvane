@@ -409,7 +409,7 @@ fn no_link_fixture_analysis_succeeds_via_bare_sandbox() {
             &next.head.to_string(),
             "file.txt",
             None,
-            git_engine::ReviewDiffContent::Committed,
+            crate::ReviewDiffContent::Committed,
             &|| Ok(()),
         )
         .unwrap()

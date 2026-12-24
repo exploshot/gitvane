@@ -68,7 +68,10 @@ impl ReviewView {
                     messages.push(copy::REVIEW_DIFF_FAILED, Some(detail), cx)
                 }),
                 Ok(_) => {}
-                Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
+                Err(error) => {
+                    view.apply_pending_jump();
+                    view.report(copy::REVIEW_DIFF_FAILED, &error, cx)
+                }
             }
         });
     }

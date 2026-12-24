@@ -121,7 +121,8 @@ fn spot_of(
         ThreadSlot::Line { side, line, .. } => {
             match index.get(&(file, side == DiffSide::Old, line)) {
                 Some(row) => Spot::Row(*row),
-                None => Spot::Outdated(file),
+                None if files[file].has_provider_line_numbers() => Spot::Outdated(file),
+                None => Spot::Top(file),
             }
         }
     };
@@ -167,7 +168,10 @@ fn place_threads(
         let Some(spot) = spot_of(&index, files, anchor) else {
             continue;
         };
-        let grouped = matches!(spot, Spot::Outdated(_));
+        let grouped = matches!(
+            (spot, anchor.slot),
+            (Spot::Outdated(_), _) | (Spot::Top(_), ThreadSlot::Line { .. })
+        );
         let placed = block(id, thread, grouped, theme::INLINE_THREAD_WRAP_CHARS, ui);
         placement.entry(spot).or_default().push(placed);
     }

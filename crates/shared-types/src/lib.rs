@@ -704,7 +704,9 @@ pub struct DiffFile {
 
 impl DiffFile {
     pub fn has_provider_line_numbers(&self) -> bool {
-        [&self.old_blob, &self.new_blob].into_iter().flatten().all(|blob| blob.lfs.is_none())
+        let pointer_lines = self.binary && !self.hunks.is_empty();
+        pointer_lines
+            || [&self.old_blob, &self.new_blob].into_iter().flatten().all(|blob| blob.lfs.is_none())
     }
 }
 

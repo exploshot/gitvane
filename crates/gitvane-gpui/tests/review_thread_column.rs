@@ -182,11 +182,7 @@ fn resolved_lfs_lines_have_no_anchors_marks_or_inline_threads() {
         let DiffRow::Thread { block, .. } = &rows[thread_row] else { panic!("thread row") };
         assert!(block.grouped);
         assert_eq!(block.column(layout), ThreadColumn::Full);
-        assert!(
-            rows[..thread_row]
-                .iter()
-                .any(|row| matches!(row, DiffRow::OutdatedHeading { count: 1 }))
-        );
+        assert!(!rows.iter().any(|row| matches!(row, DiffRow::OutdatedHeading { .. })));
         assert!(model.range_lines(LineAnchor { file: 0, hunk: 0, index: 2 }).is_none());
         assert!(model.revert_operation(&DiffTarget::WorkdirToIndex, 0, 0).is_none());
         assert!(model.new_side_lines("a.rs", 2, 2).is_none());

@@ -6,7 +6,7 @@ const OSC_INTRODUCER: char = ']';
 const BELL: char = '\u{7}';
 const STRING_TERMINATOR: char = '\\';
 const CSI_FINAL_BYTES: std::ops::RangeInclusive<char> = '@'..='~';
-const HOOK_OUTPUT_LIMIT_BYTES: u64 = 2048;
+pub(crate) const HOOK_OUTPUT_LIMIT_BYTES: usize = 2048;
 
 pub(crate) fn printable(text: &str) -> String {
     let mut characters = text.chars();
@@ -46,21 +46,6 @@ fn skip_escape_sequence(characters: &mut std::str::Chars<'_>) {
         }
         _ => {}
     }
-}
-
-pub(crate) fn bounded_hook_output(mut output: &std::fs::File) -> std::io::Result<String> {
-    use std::io::{Read as _, Seek as _, SeekFrom};
-    const HALF: u64 = HOOK_OUTPUT_LIMIT_BYTES / 2;
-    let length = output.seek(SeekFrom::End(0))?;
-    output.rewind()?;
-    let mut captured = Vec::new();
-    output.take(HALF).read_to_end(&mut captured)?;
-    if length > HOOK_OUTPUT_LIMIT_BYTES {
-        captured.push(b'\n');
-        output.seek(SeekFrom::Start(length - HALF))?;
-    }
-    output.take(HALF).read_to_end(&mut captured)?;
-    Ok(printable(&String::from_utf8_lossy(&captured)).trim().to_owned())
 }
 
 pub(crate) fn full_failure_detail(stdout: &[u8], stderr: &[u8]) -> String {

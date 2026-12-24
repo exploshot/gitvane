@@ -18,7 +18,7 @@ on the configured self-hosted runner and can draft a release (tag ref, `publish`
   Without them the app is ad-hoc signed. `signing.txt` is `adhoc`, `signed` or
   `notarized`. The release job (`release_draft.py`) requires `notarized` for a tag
   without a suffix; a `-beta.N` or `-rc.N` tag takes any of them and becomes a
-  pre-release. The tag must equal the version in `Cargo.toml`. The validator checks
+  pre-release. The tag without `v` and suffix must be the version in `Cargo.toml`. The validator checks
   `Info.plist` fields, executable, `gv`, icon and signature seal. The app, `gv` and the
   macOS daemon are signed with `tools/macos-entitlements.plist`; without it no microVM starts.
   `gv` and `gitvane-structural-helper` lie next to the app executable in

@@ -228,7 +228,7 @@ impl SequencerRepository {
         Ok(Self { repository, directory })
     }
 
-    fn retain_for_pause(self, source: &Repository) -> Result<PathBuf, Error> {
+    pub(super) fn retain_for_pause(self, source: &Repository) -> Result<PathBuf, Error> {
         let Self { repository, directory } = self;
         drop(repository);
         let path = directory;

@@ -294,7 +294,7 @@ pub(crate) fn ensure_no_active_rebase_in(source: &Repository) -> Result<(), Erro
     Ok(())
 }
 
-fn is_pending_registration(path: &Path) -> bool {
+pub(super) fn is_pending_registration(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| name.as_encoded_bytes().starts_with(JOURNAL_TEMP_PREFIX.as_bytes()))
 }
@@ -732,7 +732,7 @@ fn read_journal_entry(
     Ok(registration)
 }
 
-fn journal_record(source: &Repository, path: PathBuf) -> RecoveryRecord {
+pub(super) fn journal_record(source: &Repository, path: PathBuf) -> RecoveryRecord {
     if is_completed_registration(&path) {
         return match read_completed_registration(source, &path) {
             Ok(registration) => RecoveryRecord::Completed { path, registration },

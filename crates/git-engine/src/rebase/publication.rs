@@ -201,7 +201,7 @@ fn checkout_matches(repository: &Repository, tree: &git2::Tree<'_>) -> Result<bo
     Ok(index_diff.deltas().len() == 0 && workdir_diff.deltas().len() == 0)
 }
 
-fn sequencer_recovery_ref(directory: &Path, suffix: &str) -> Result<String, Error> {
+pub(super) fn sequencer_recovery_ref(directory: &Path, suffix: &str) -> Result<String, Error> {
     let name =
         directory.file_name().and_then(|name| name.to_str()).ok_or_else(invalid_sequencer_path)?;
     Ok(format!("{RECOVERY_REF_PREFIX}/{name}/{suffix}"))

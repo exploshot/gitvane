@@ -28,7 +28,7 @@ use crate::molecules::{
     DetailColumns, DetailHeader, DraftEditor, DropdownAlign, IssueOpen, SwitcherChoice,
     assignee_stack, choice_row, control_button, detail_columns, detail_header, draft_editor,
     dropdown_host, empty_state, issue_key_links, outbox_conflict_row, pr_person_row,
-    pr_state_badges, pr_title, pull_request_action_bar, section_frame,
+    pr_state_badges, pull_request_action_bar, section_frame,
 };
 use crate::organisms::conversation_comment_row;
 use crate::organisms::{
@@ -451,7 +451,7 @@ pub fn pull_request_detail(
         div()
             .child(detail_header(DetailHeader {
                 key: Some(meta_text(copy::pr_number(row.number)).into_any_element()),
-                title: pr_title(row).into_any_element(),
+                title: SharedString::from(row.title.clone()),
                 state: Some(
                     layout::inline(layout::COMPACT)
                         .flex_wrap()
@@ -466,6 +466,7 @@ pub fn pull_request_detail(
                 )
                 .into_any_element(),
                 close: None,
+                page: false,
             }))
             .children(pr_person_row(row)),
         detail_columns(DetailColumns { read, side, late: None }, true),

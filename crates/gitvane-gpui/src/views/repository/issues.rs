@@ -1160,7 +1160,7 @@ impl RepositoryView {
                             &self.issues_handler(cx),
                         )
                     });
-                let sections = self.triage_detail(detail_issue, composer, cx);
+                let sections = self.triage_detail(detail_issue, composer, stacked, cx);
                 let rich = crate::molecules::detail_columns(sections, stacked);
                 IssueDetail {
                     index: *index,

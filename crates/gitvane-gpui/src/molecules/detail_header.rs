@@ -1,18 +1,35 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div};
+use gpui::{AnyElement, Div, FontWeight, SharedString, div, px};
 use gpui_base::h_flex;
+
+use crate::theme;
 
 pub struct DetailHeader {
     pub key: Option<AnyElement>,
-    pub title: AnyElement,
+    pub title: SharedString,
     pub state: Option<AnyElement>,
     pub actions: AnyElement,
     pub close: Option<AnyElement>,
+    pub page: bool,
 }
 
 pub fn detail_header(header: DetailHeader) -> Div {
-    let DetailHeader { key, title, state, actions, close } = header;
+    let DetailHeader { key, title, state, actions, close, page } = header;
+    let title = div()
+        .min_w_0()
+        .text_size(px(if page { theme::TYPE_PAGE_TITLE_PX } else { theme::TYPE_PANE_TITLE_PX }))
+        .line_height(gpui::relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(title);
+    if page {
+        return h_flex()
+            .items_start()
+            .gap_2()
+            .child(h_flex().flex_1().min_w_0().gap_2().children(key).child(title).children(state))
+            .child(actions)
+            .children(close);
+    }
     layout::column(layout::COMPACT)
         .child(
             h_flex()

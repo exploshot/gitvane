@@ -1855,10 +1855,8 @@ impl IssuesModel {
         else {
             return;
         };
-        if added.is_empty() || added.starts_with(char::is_whitespace) {
-            let added = added.trim_start().to_owned();
-            self.comments.insert(target.clone(), added);
-        }
+        let added = added.trim_start().to_owned();
+        self.comments.insert(target.clone(), added);
     }
 
     pub fn settle_pull_request(&mut self, target: &IssueTarget) {

@@ -17,7 +17,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     CardTarget, CardValue, CardView, CommentOrder, IssuesAction, initials, is_parent_for_relation,
-    is_subtask_of_relation, triage::story_points,
+    is_subtask_of_relation,
 };
 use crate::molecules::{
     CommentCard, CommentFold, CommentTime, DetailColumns, comment_card, hovercard_frame,
@@ -134,15 +134,20 @@ pub fn issue_hovercard_loading() -> impl IntoElement + use<> {
     )
 }
 
-fn property(label: &'static str, value: impl Into<SharedString>) -> Div {
+fn property(label: &'static str, value: impl Into<SharedString>, compact: bool) -> Div {
     let value: SharedString = value.into();
     let selector = format!("{label}:{value}");
     h_flex()
         .debug_selector(move || selector.clone())
+        .min_w_0()
         .items_start()
         .gap_2()
-        .child(muted_text(label).w(gpui::relative(theme::ISSUE_PROPERTY_LABEL_FRACTION)))
-        .child(div().min_w_0().flex_1().child(value))
+        .child(
+            muted_text(label).when(!compact, |label| {
+                label.w(gpui::relative(theme::ISSUE_PROPERTY_LABEL_FRACTION))
+            }),
+        )
+        .child(div().min_w_0().when(!compact, |value| value.flex_1()).child(value))
 }
 
 fn progress_bar(resolved: u32, total: u32) -> Div {
@@ -158,7 +163,8 @@ fn progress_bar(resolved: u32, total: u32) -> Div {
 
 struct RelationRow<'a> {
     key: &'a str,
-    label: String,
+    shown_key: SharedString,
+    title: &'a str,
     state: Option<&'a str>,
     resolved: bool,
 }
@@ -172,24 +178,22 @@ fn web_reference(url: &str) -> Option<String> {
     Some(format!("{}#{number}", repository.trim_end_matches("/-")))
 }
 
-fn relation_title(link: &IssueRelation) -> String {
-    match web_reference(&link.id) {
-        Some(reference) => copy::issue_linked_item(&reference, &link.title),
-        None => copy::issue_linked_item(&link.id, &link.title),
-    }
-}
-
 fn tracker_row(link: &TrackerLinkedIssue) -> RelationRow<'_> {
     RelationRow {
         key: &link.issue_id,
-        label: copy::issue_linked_item(&link.issue_id, &link.summary),
+        shown_key: link.issue_id.clone().into(),
+        title: &link.summary,
         state: link.state.as_ref().map(|field| field.name.as_str()),
         resolved: link.resolved_at_millis.is_some(),
     }
 }
 
 fn provider_row(link: &IssueRelation) -> RelationRow<'_> {
-    RelationRow { key: &link.id, label: relation_title(link), state: None, resolved: false }
+    let shown_key = match web_reference(&link.id) {
+        Some(reference) => reference.into(),
+        None => link.id.clone().into(),
+    };
+    RelationRow { key: &link.id, shown_key, title: &link.title, state: None, resolved: false }
 }
 
 fn relation_line(
@@ -197,9 +201,12 @@ fn relation_line(
     row: &RelationRow<'_>,
     on_open: Option<&LinkedIssueOpen>,
 ) -> AnyElement {
-    let line = layout::inline(layout::COMPACT)
+    let line = layout::inline(layout::NORMAL)
         .min_w_0()
-        .child(layout::flexible().truncate().child(row.label.clone()))
+        .child(
+            div().flex_none().text_color(rgb(theme::palette().accent)).child(row.shown_key.clone()),
+        )
+        .child(layout::flexible().truncate().child(SharedString::from(row.title.to_owned())))
         .children(
             row.state.map(|state| badge(SharedString::from(state.to_owned()), BadgeTone::Neutral)),
         );
@@ -282,11 +289,15 @@ fn linked_issues_section(
     }
     let mut block = layout::column(layout::NORMAL);
     for (group_index, (relation, rows)) in groups.into_iter().enumerate() {
-        let (active, resolved): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| !row.resolved);
+        let total = rows.len();
+        let (active, resolved): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|row| !row.resolved || total < theme::DETAIL_LINKED_FOLD_FROM_ROWS);
         let group_key = relation_key(&relation);
         let expanded = resolved_expanded.contains(&group_key);
         let group_id = format!("linked-group-{group_index}");
-        let mut group = layout::column(layout::COMPACT).child(muted_text(relation));
+        let mut group = layout::column(layout::COMPACT)
+            .child(muted_text(copy::issue_relation(&relation, total)));
         for (index, row) in active.iter().enumerate() {
             group = group.child(relation_line(
                 (SharedString::from(format!("{group_id}-row")), index),
@@ -327,23 +338,24 @@ fn comments_section(
     composer: Option<Div>,
     markdown: &mut impl FnMut(SharedString, SharedString) -> AnyElement,
     on_action: &ActionHandler<IssuesAction>,
-) -> Option<Div> {
+) -> Option<(Option<AnyElement>, Div)> {
     let comments = issue
         .details
         .as_ref()
         .and_then(|details| details.comments.as_ref())
         .filter(|comments| !comments.is_empty());
-    let Some(comments) = comments else { return composer };
+    let Some(comments) = comments else { return composer.map(|composer| (None, composer)) };
     let mut ordered: Vec<(usize, &shared_types::IssueComment)> =
         comments.iter().enumerate().collect();
     if order == CommentOrder::Newest {
         ordered.reverse();
     }
-    let mut block = layout::column(layout::LOOSE).children(composer).child(text_action(
+    let switch = text_action(
         "comment-order",
         order.label(),
         press(action_click(on_action, IssuesAction::ToggleCommentOrder)),
-    ));
+    );
+    let mut block = layout::column(layout::LOOSE).children(composer);
     for (index, comment) in ordered {
         let long = comment.body.chars().count() > theme::COMMENT_LONG_CHARS_THRESHOLD;
         let folded = long && !expanded.contains(&index);
@@ -360,7 +372,7 @@ fn comments_section(
             }),
         }));
     }
-    Some(block)
+    Some((Some(switch.into_any_element()), block))
 }
 
 pub struct IssueDetailProps<'a> {
@@ -369,7 +381,8 @@ pub struct IssueDetailProps<'a> {
     pub attachments: Option<Div>,
     pub composer: Option<Div>,
     pub pull_requests: Option<Div>,
-    pub development: Div,
+    pub development: Option<Div>,
+    pub compact: bool,
     pub on_issue: Option<&'a LinkedIssueOpen>,
     pub on_pull_request: Option<&'a LinkedIssueOpen>,
     pub comment_order: CommentOrder,
@@ -382,7 +395,7 @@ pub struct IssueDetailProps<'a> {
 pub fn issue_detail_content(
     props: IssueDetailProps,
     mut markdown: impl FnMut(SharedString, SharedString) -> AnyElement,
-    mut section: impl FnMut(&'static str, Div) -> Div,
+    mut section: impl FnMut(&'static str, Option<AnyElement>, Div) -> Div,
     on_action: &ActionHandler<IssuesAction>,
 ) -> DetailColumns {
     let IssueDetailProps {
@@ -392,6 +405,7 @@ pub fn issue_detail_content(
         composer,
         pull_requests,
         development,
+        compact,
         on_issue,
         on_pull_request,
         comment_order,
@@ -404,29 +418,25 @@ pub fn issue_detail_content(
     let jira = details.and_then(|details| details.jira.as_ref());
     let people =
         issue.assignees.iter().map(crate::model::assignee_label).collect::<Vec<_>>().join(", ");
-    let mut fields = layout::column(layout::NORMAL).children(
+    let people = if people.is_empty() { copy::ISSUE_UNASSIGNED.to_owned() } else { people };
+    let reporter =
+        issue.reporter.as_ref().map(|person| crate::model::assignee_label(person).to_owned());
+    let fields = if compact {
+        layout::wrap(layout::WIDE).gap_y(layout::COMPACT)
+    } else {
+        layout::column(layout::NORMAL)
+    }
+    .children(
         [
-            (
-                copy::ISSUES_COLUMN_ASSIGNEE,
-                if people.is_empty() { copy::ISSUE_UNASSIGNED.to_owned() } else { people },
-            ),
-            (
-                copy::ISSUE_FIELD_REPORTER,
-                issue
-                    .reporter
-                    .as_ref()
-                    .map_or(copy::ISSUE_NO_REPORTER, crate::model::assignee_label)
-                    .to_owned(),
-            ),
-            (copy::ISSUES_COLUMN_PRIORITY, crate::model::triage::field(&issue.priority).to_owned()),
-            (copy::TRIAGE_POINTS, story_points(issue).to_owned()),
+            (copy::ISSUES_COLUMN_ASSIGNEE, Some(people)),
+            (copy::ISSUE_FIELD_REPORTER, reporter),
+            (copy::ISSUES_COLUMN_PRIORITY, issue.priority.as_ref().map(|field| field.name.clone())),
+            (copy::TRIAGE_POINTS, jira.and_then(|jira| jira.story_points.clone())),
+            (copy::ISSUE_LABELS, (!issue.labels.is_empty()).then(|| issue.labels.join(", "))),
         ]
         .into_iter()
-        .map(|(label, value)| property(label, value)),
+        .filter_map(|(label, value)| Some(property(label, value?, compact))),
     );
-    if !issue.labels.is_empty() {
-        fields = fields.child(property(copy::ISSUE_LABELS, issue.labels.join(", ")));
-    }
     let description = details
         .and_then(|details| details.description.as_ref())
         .or(issue.description_excerpt.as_ref());
@@ -442,10 +452,12 @@ pub fn issue_detail_content(
     let description_section = match description {
         Some(text) => Some(section(
             copy::TRIAGE_DESCRIPTION,
+            None,
             div().child(markdown("detail-description".into(), text.clone().into())),
         )),
         None if description_loading => Some(section(
             copy::TRIAGE_DESCRIPTION,
+            None,
             skeleton_block(&[
                 theme::ISSUE_CARD_SKELETON_LONG,
                 theme::ISSUE_CARD_SKELETON_LONG,
@@ -464,7 +476,11 @@ pub fn issue_detail_content(
     let read = layout::column(layout::NORMAL)
         .debug_selector(|| ISSUE_RICH_CONTENT_SELECTOR.to_owned())
         .children(description_section)
-        .children(attachments.map(|body| section(copy::TRIAGE_FILES, body)))
+        .children(attachments.map(|body| section(copy::TRIAGE_FILES, None, body)))
+        .children(
+            subtasks_section(issue, on_issue, subtasks_show_all, on_action)
+                .map(|body| section(copy::TRIAGE_SUBTASKS, None, body)),
+        )
         .children(
             comments_section(
                 issue,
@@ -474,24 +490,22 @@ pub fn issue_detail_content(
                 &mut markdown,
                 on_action,
             )
-            .map(|body| section(copy::TRIAGE_COMMENTS, body)),
+            .map(|(switch, body)| section(copy::TRIAGE_COMMENTS, switch, body)),
         )
         .children(details.filter(|details| details.partial).map(|_| {
             muted_text(copy::TRIAGE_PARTIAL).debug_selector(|| ISSUE_PARTIAL_SELECTOR.to_owned())
         }));
     let side = layout::column(layout::NORMAL)
-        .child(section(copy::TRIAGE_DETAILS, fields))
-        .child(section(copy::JIRA_DEVELOPMENT, development));
+        .child(section(copy::TRIAGE_DETAILS, None, fields))
+        .children(development.map(|body| section(copy::JIRA_DEVELOPMENT, None, body)));
     let late = layout::column(layout::NORMAL)
         .children(
-            subtasks_section(issue, on_issue, subtasks_show_all, on_action)
-                .map(|body| section(copy::TRIAGE_SUBTASKS, body)),
+            linked_issues_section(issue, on_issue, linked_resolved_expanded, on_action)
+                .map(|body| section(copy::ISSUE_LINKED_ISSUES, None, body)),
         )
         .children(
-            linked_issues_section(issue, on_issue, linked_resolved_expanded, on_action)
-                .map(|body| section(copy::ISSUE_LINKED_ISSUES, body)),
+            merged_pull_requests.map(|body| section(copy::ISSUE_LINKED_PULL_REQUESTS, None, body)),
         )
-        .children(merged_pull_requests.map(|body| section(copy::ISSUE_LINKED_PULL_REQUESTS, body)))
         .children({
             let more_fields: Vec<_> = match jira {
                 Some(data) => data
@@ -504,8 +518,11 @@ pub fn issue_detail_content(
             (!more_fields.is_empty()).then(|| {
                 section(
                     copy::TRIAGE_MORE,
+                    None,
                     layout::column(layout::NORMAL).children(more_fields.into_iter().map(
-                        |(kind, value)| property(copy::jira_field_label(*kind), value.clone()),
+                        |(kind, value)| {
+                            property(copy::jira_field_label(*kind), value.clone(), compact)
+                        },
                     )),
                 )
             })

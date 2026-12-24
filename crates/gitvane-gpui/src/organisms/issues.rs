@@ -35,7 +35,7 @@ use crate::molecules::{
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 pub type IssuesHandler = ActionHandler<IssuesAction>;
 pub type IssueContext = IssueMenu;
@@ -250,11 +250,21 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
         parent,
     } = detail;
     let palette = theme::palette();
+    let dates = [
+        (copy::TRIAGE_CREATED, issue.created_at_millis),
+        (copy::TRIAGE_UPDATED, issue.updated_at_millis),
+    ]
+    .into_iter()
+    .filter_map(|(label, stamp)| Some(format!("{label} {}", absolute_label(stamp?)?)));
+    let meta: Vec<String> =
+        issue.issue_type.iter().map(|kind| kind.name.clone()).chain(dates).collect();
     let header = v_flex()
-        .flex_none()
+        .flex_1()
+        .min_w_0()
+        .max_w(px(theme::DETAIL_PAGE_WIDTH_PX))
         .gap_1()
         .children((back_to.is_some() || parent.is_some()).then(|| {
-            layout::inline(layout::COMPACT)
+            layout::wrap(layout::WIDE)
                 .items_center()
                 .children(back_to.map(|label| {
                     text_action(
@@ -279,7 +289,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
                     .child(SharedString::from(view.id.clone()))
                     .into_any_element(),
             ),
-            title: section_title(view.summary.clone()).into_any_element(),
+            title: SharedString::from(view.summary.clone()),
             state: Some(state_pill(issue).into_any_element()),
             actions: layout::inline(layout::NORMAL)
                 .child(button(
@@ -318,22 +328,9 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
                 )
                 .into_any_element(),
             ),
+            page: expanded,
         }))
-        .child(
-            layout::wrap(layout::COMPACT)
-                .items_center()
-                .child(muted_text(crate::model::triage::field(&issue.issue_type).to_owned()))
-                .children(
-                    [
-                        (copy::TRIAGE_CREATED, issue.created_at_millis),
-                        (copy::TRIAGE_UPDATED, issue.updated_at_millis),
-                    ]
-                    .into_iter()
-                    .filter_map(|(label, stamp)| {
-                        Some(muted_text(format!("{label} {}", absolute_label(stamp?)?)))
-                    }),
-                ),
-        );
+        .child(muted_text(meta.join(copy::DETAIL_SEPARATOR)));
     let scroll_id = ElementId::from(ISSUE_DETAIL_SCROLL_ID);
     let content = scrollbar_frame(
         (scroll_id.clone(), SCROLL_FRAME_SUFFIX),
@@ -351,7 +348,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
         .pl_2()
         .border_l_1()
         .border_color(rgb(palette.border))
-        .child(header)
+        .child(h_flex().flex_none().justify_center().child(header))
         .child(content)
 }
 

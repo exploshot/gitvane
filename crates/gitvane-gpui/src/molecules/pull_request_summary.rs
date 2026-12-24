@@ -25,7 +25,7 @@ pub fn pr_state_badges(row: &PullRequestRowView) -> Vec<AnyElement> {
         .collect()
 }
 
-pub fn pr_title(row: &PullRequestRowView) -> Div {
+fn pr_title(row: &PullRequestRowView) -> Div {
     div()
         .min_w_0()
         .text_size(px(theme::TYPE_TITLE_PX))

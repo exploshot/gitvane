@@ -175,8 +175,10 @@ pub fn issue_linked_line(link_type: &str, id: &str, summary: &str) -> String {
     format!("{link_type} {id}{}{summary}", super::DETAIL_SEPARATOR)
 }
 
-pub fn issue_linked_item(id: &str, summary: &str) -> String {
-    format!("{id}{}{summary}", super::DETAIL_SEPARATOR)
+pub fn issue_relation(relation: &str, count: usize) -> String {
+    let mut letters = relation.chars();
+    let first: String = letters.next().into_iter().flat_map(char::to_uppercase).collect();
+    format!("{first}{} {count}", letters.as_str())
 }
 
 pub fn provider_card_checks(
@@ -365,7 +367,6 @@ pub const MEDIA_SHOW: &str = "Show image";
 pub const MEDIA_FULLSCREEN: &str = "Fullscreen";
 pub const MEDIA_CLOSE: &str = "Close · Esc";
 
-pub const ISSUE_NO_REPORTER: &str = "–";
 pub const ISSUE_BACK_TO_SAVED_QUERY: &str = "Back to saved query";
 
 pub fn issue_back_to(key: &str) -> String {

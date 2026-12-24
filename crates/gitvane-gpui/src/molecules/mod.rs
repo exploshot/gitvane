@@ -252,7 +252,7 @@ pub use pull_request_people::{assignee_stack, label_badges, reviewer_stack};
 pub use pull_request_row::{
     PullRequestRowOptions, StackDisclosure, author_chip, ci_status, pull_request_row,
 };
-pub use pull_request_summary::{pr_person_row, pr_state_badges, pr_title, pull_request_summary};
+pub use pull_request_summary::{pr_person_row, pr_state_badges, pull_request_summary};
 pub use radio_row::{disabled_radio_row, radio_row};
 pub use rebase_step_row::{
     DragPreview, DropHandler, RebaseStepHandlers, rebase_preview_row, rebase_step_row,

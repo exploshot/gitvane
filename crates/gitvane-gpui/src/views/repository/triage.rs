@@ -836,7 +836,7 @@ impl RepositoryView {
                         "triage-detail-{}",
                         issue.issue_id
                     )))
-                    .child(self.triage_detail(issue, None, cx).stacked()),
+                    .child(self.triage_detail(issue, None, true, cx).stacked()),
                 ),
             );
         }
@@ -975,7 +975,13 @@ impl RepositoryView {
         });
     }
 
-    fn triage_section(&self, label: &'static str, content: Div, cx: &mut Context<Self>) -> Div {
+    fn triage_section(
+        &self,
+        label: &'static str,
+        action: Option<gpui::AnyElement>,
+        content: Div,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let closed = self.triage.collapsed.contains(label);
         let glyph = if closed { IconName::ChevronRight } else { IconName::ChevronDown };
         let title = h_flex()
@@ -996,13 +1002,14 @@ impl RepositoryView {
             .py_2()
             .border_t_1()
             .border_color(rgb(theme::palette().border))
-            .child(section_frame(title, None, (!closed).then(|| content.into_any_element())))
+            .child(section_frame(title, action, (!closed).then(|| content.into_any_element())))
     }
 
     pub(super) fn triage_detail(
         &self,
         issue: &TrackerIssuePreview,
         composer: Option<Div>,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> crate::molecules::DetailColumns {
         let images = self
@@ -1077,43 +1084,48 @@ impl RepositoryView {
         } else {
             None
         };
-        let mut development = layout::column(layout::COMPACT)
-            .children(self.issues.branches_mentioning(&issue.issue_id).into_iter().map(muted_text));
-        development = development.when(self.triage.open, |development| {
-            development.child(
-                layout::inline(layout::COMPACT)
-                    .flex_wrap()
-                    .child(secondary_button(
-                        "jira-start",
-                        copy::ISSUE_START_WORK,
-                        cx.listener(|this, _, _, cx| {
-                            if this.issues.write_busy() {
-                                return;
-                            }
-                            let Some(issue) = this.triage.inbox.current() else { return };
-                            match crate::model::IssuesModel::branch_for(issue) {
-                                Ok(operation) => this.start_issue_work(operation, cx),
-                                Err(error) => this.report_operation_error(
-                                    copy::ISSUE_BRANCH_FAILED,
-                                    &error,
-                                    cx,
-                                ),
-                            }
-                        }),
-                    ))
-                    .child(secondary_button(
-                        "jira-flow",
-                        copy::JIRA_PREPARE_FLOW,
-                        cx.listener(|this, _, _, cx| {
-                            if let Some(issue) = this.triage.inbox.current() {
-                                cx.emit(RepositoryEvent::PrepareAgentFlow(
-                                    crate::model::IssuesModel::flow_for(issue, this.path.clone()),
-                                ));
-                            }
-                        }),
-                    )),
-            )
-        });
+        let branches = self.issues.branches_mentioning(&issue.issue_id);
+        let has_development = self.triage.open || !branches.is_empty();
+        let development = layout::column(layout::COMPACT)
+            .children(branches.into_iter().map(muted_text))
+            .when(self.triage.open, |development| {
+                development.child(
+                    layout::inline(layout::COMPACT)
+                        .flex_wrap()
+                        .child(secondary_button(
+                            "jira-start",
+                            copy::ISSUE_START_WORK,
+                            cx.listener(|this, _, _, cx| {
+                                if this.issues.write_busy() {
+                                    return;
+                                }
+                                let Some(issue) = this.triage.inbox.current() else { return };
+                                match crate::model::IssuesModel::branch_for(issue) {
+                                    Ok(operation) => this.start_issue_work(operation, cx),
+                                    Err(error) => this.report_operation_error(
+                                        copy::ISSUE_BRANCH_FAILED,
+                                        &error,
+                                        cx,
+                                    ),
+                                }
+                            }),
+                        ))
+                        .child(secondary_button(
+                            "jira-flow",
+                            copy::JIRA_PREPARE_FLOW,
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(issue) = this.triage.inbox.current() {
+                                    cx.emit(RepositoryEvent::PrepareAgentFlow(
+                                        crate::model::IssuesModel::flow_for(
+                                            issue,
+                                            this.path.clone(),
+                                        ),
+                                    ));
+                                }
+                            }),
+                        )),
+                )
+            });
         let binding = self.settings.issue_binding();
         let connection_id = issue.connection_id.clone();
         let entity = cx.entity();
@@ -1153,7 +1165,8 @@ impl RepositoryView {
             attachments,
             composer,
             pull_requests,
-            development,
+            development: has_development.then_some(development),
+            compact,
             on_issue: Some(&on_linked),
             on_pull_request: Some(&on_pull_request),
             comment_order,
@@ -1170,7 +1183,7 @@ impl RepositoryView {
                 let text = issues.linkify(&id, &text, binding);
                 images.clone().wrap(id, text).into_any_element()
             },
-            |label, content| self.triage_section(label, content, cx),
+            |label, action, content| self.triage_section(label, action, content, cx),
             &handler,
         )
     }

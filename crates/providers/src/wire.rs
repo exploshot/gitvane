@@ -6,6 +6,7 @@ use shared_types::text_safety::is_bidi_control;
 
 pub const MAX_TEXT_BYTES: usize = 8_192;
 const MAX_FILE_MODE_DIGITS: usize = 6;
+const LABEL_COLOR_DIGITS: usize = 6;
 pub const MAX_PROSE_BYTES: usize = 262_144;
 pub const MAX_PATCH_BYTES: usize = 1_048_576;
 pub const MAX_LIST_ITEMS: usize = 1_000;
@@ -87,6 +88,12 @@ pub fn bounded_text(raw: &str, field: &str) -> Result<String> {
         return Err(rejected(field));
     }
     Ok(raw.to_owned())
+}
+
+pub fn label_color(color: &str) -> Option<String> {
+    let digits = color.trim_start_matches('#');
+    (digits.len() == LABEL_COLOR_DIGITS && digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| format!("#{digits}"))
 }
 
 pub fn file_mode(raw: &str, field: &str) -> Result<String> {

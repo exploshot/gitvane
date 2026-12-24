@@ -681,10 +681,7 @@ fn collect_labels(
     let display = nodes
         .into_iter()
         .map(|label| {
-            let color = label
-                .color
-                .map(|color| wire::bounded_text(&color, "color").map(|color| format!("#{color}")))
-                .transpose()?;
+            let color = label.color.as_deref().and_then(wire::label_color);
             Ok(PullRequestLabelDisplay { name: wire::bounded_text(&label.name, "name")?, color })
         })
         .collect::<Result<Vec<_>>>()?;

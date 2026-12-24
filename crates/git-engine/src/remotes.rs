@@ -170,6 +170,7 @@ struct PushTarget<'a> {
     expected_oid: Option<Oid>,
     expected_local_oid: Option<Oid>,
     allow_non_branch_source: bool,
+    skip_lfs_push: bool,
     no_verify: bool,
 }
 
@@ -1516,6 +1517,7 @@ pub fn push_branch_with_checkpoint(
             expected_oid: None,
             expected_local_oid: None,
             allow_non_branch_source: false,
+            skip_lfs_push: false,
             no_verify: false,
         },
         source,
@@ -1553,6 +1555,7 @@ pub fn push_refspec_with_checkpoint(
             expected_oid: expected,
             expected_local_oid: expected_remote_oid(request.expected_local_oid.as_deref())?,
             allow_non_branch_source: true,
+            skip_lfs_push: request.skip_lfs_push,
             no_verify: request.no_verify,
         },
         source,
@@ -1672,6 +1675,7 @@ fn push_named_branch_with_checkpoint(
             &remote_name,
             &session.url,
             pre_push_hook::PushRefs {
+                skip_lfs_push: target.skip_lfs_push,
                 local_ref: Some(&hook_ref),
                 local_oid: Some(local_oid),
                 remote_ref: &destination_ref,
@@ -2149,6 +2153,7 @@ pub fn delete_remote_branch_with_checkpoint(
         &remote_name,
         &session.url,
         pre_push_hook::PushRefs {
+            skip_lfs_push: false,
             local_ref: None,
             local_oid: None,
             remote_ref: &branch_ref,

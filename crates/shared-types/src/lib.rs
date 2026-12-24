@@ -1704,6 +1704,8 @@ pub fn branch_push_ref(branch_name: &str) -> String {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PushRefspecRequest {
     #[serde(default)]
+    pub skip_lfs_push: bool,
+    #[serde(default)]
     pub expected_local_oid: Option<String>,
     pub remote_name: String,
     pub source_branch: String,

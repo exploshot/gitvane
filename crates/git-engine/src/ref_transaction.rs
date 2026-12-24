@@ -95,7 +95,7 @@ impl<'repo> RefTransaction<'repo> {
             if input.is_empty() {
                 return Ok(None);
             }
-            run_hook(repo, environment, HOOK, &[state], &input, |stderr| {
+            run_hook(repo, environment, HOOK, &[state], &input, false, |stderr| {
                 SharedError::ReferenceTransactionHookRejected { stderr }
             })
         }

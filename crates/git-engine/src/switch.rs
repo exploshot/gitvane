@@ -208,7 +208,11 @@ fn tracked_carry_available(
         {
             return Ok(false);
         }
-        index.add_path(path).map_err(|error| git_err(SWITCH, error))?;
+        match index.add_path(path) {
+            Ok(()) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(false),
+            Err(error) => return Err(git_err(SWITCH, error)),
+        }
         let theirs = index
             .get_path(path, INDEX_STAGE)
             .ok_or_else(|| Error::Validation { reason: MISSING_DELTA_PATH.to_owned() })?;
@@ -574,11 +578,20 @@ pub(crate) fn check_integration_changes(
 }
 
 pub(crate) fn check_rebase_changes(repo: &Repository, to: Oid) -> Result<(), Error> {
+    let before = head_state(repo)?;
+    let base = before
+        .0
+        .map(|from| repo.merge_base(from, to))
+        .transpose()
+        .map_err(|error| git_err(SWITCH, error))?;
+    if blockers(repo, base, to)?.is_empty() {
+        return Ok(());
+    }
     let found = integration_blockers(repo, to, IntegrationChangesMode::Rebase)?;
     if found.is_empty() || found.carry_available {
         return Ok(());
     }
-    Err(found.refusal(&head_state(repo)?, &to.to_string()))
+    Err(found.refusal(&before, &to.to_string()))
 }
 
 pub fn with_integration_changes<T>(

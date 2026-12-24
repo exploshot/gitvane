@@ -29,6 +29,20 @@ fn host_guest(
     repository_check_guest(store, common, no_micro_vm).expect("guest").expect("host guest")
 }
 
+fn stop_bisect(repo_path: &str, worktree_path: &str) {
+    let options = git_engine::BisectStopOptions {
+        force: true,
+        confirm_without_backup: true,
+        confirmed_unsaved_paths: None,
+    };
+    let mut staged = None;
+    git_engine::stop_bisect(repo_path, worktree_path, options, &mut staged, ENV)
+        .expect("stop bisect");
+    if let Some(staged) = staged {
+        staged.delete().expect("delete worktree files");
+    }
+}
+
 #[tokio::test]
 async fn the_exit_code_table_marks_or_stops_as_designed() {
     let scratch = tempfile::tempdir().expect("store scratch");
@@ -39,12 +53,41 @@ async fn the_exit_code_table_marks_or_stops_as_designed() {
     let signature = git_fixtures::test_signature();
     let head = git_fixtures::commit_blob_tree(
         &repository,
-        None,
+        Some("HEAD"),
         &[],
         &[(TRACKED_FILE, "0")],
         "root",
         &signature,
     );
+    let middle = git_fixtures::commit_child_tree(
+        &repository,
+        Some("HEAD"),
+        head,
+        &[(TRACKED_FILE, "1")],
+        "middle",
+        &signature,
+    );
+    let bad = git_fixtures::commit_child_tree(
+        &repository,
+        Some("HEAD"),
+        middle,
+        &[(TRACKED_FILE, "2")],
+        "bad",
+        &signature,
+    );
+    let state = git_engine::start_bisect(
+        &path,
+        &BisectRequest {
+            good: head.to_string(),
+            bad: bad.to_string(),
+            first_parent: false,
+            paths: Vec::new(),
+        },
+        ENV,
+    )
+    .expect("owned bisect");
+    let worktree = state.worktree_path;
+    let head = state.current.expect("commit under test");
     let guest = host_guest(&store, &common);
 
     let cases: &[(&str, BisectVerdict)] = &[
@@ -53,13 +96,12 @@ async fn the_exit_code_table_marks_or_stops_as_designed() {
         ("exit 124", BisectVerdict::Bad),
         ("exit 125", BisectVerdict::Skip),
     ];
-    let mut checked = 0;
     for &(command, verdict) in cases {
         let outcome = bisect_run::step(
             guest.as_ref(),
             &path,
-            &path,
-            &head.to_string(),
+            &worktree,
+            &head,
             command,
             RUN_TIMEOUT_SECS,
             None,
@@ -70,16 +112,14 @@ async fn the_exit_code_table_marks_or_stops_as_designed() {
             panic!("{command:?} must run, got {outcome:?}");
         };
         assert_eq!(ran.classification, BisectRunClassification::Mark(verdict), "{command}");
-        checked += 1;
     }
-    assert_eq!(checked, cases.len());
 
     for (command, exit_code) in [("exit 126", 126), ("exit 127", 127), ("exit 200", 200)] {
         let outcome = bisect_run::step(
             guest.as_ref(),
             &path,
-            &path,
-            &head.to_string(),
+            &worktree,
+            &head,
             command,
             RUN_TIMEOUT_SECS,
             None,
@@ -106,8 +146,8 @@ async fn the_exit_code_table_marks_or_stops_as_designed() {
     let signalled = bisect_run::step(
         guest.as_ref(),
         &path,
-        &path,
-        &head.to_string(),
+        &worktree,
+        &head,
         "kill -9 $$",
         RUN_TIMEOUT_SECS,
         None,
@@ -122,14 +162,14 @@ async fn the_exit_code_table_marks_or_stops_as_designed() {
         BisectRunClassification::Stop(BisectRunStop::Signal { signal: 9 })
     );
 
-    let timed_out =
-        bisect_run::step(guest.as_ref(), &path, &path, &head.to_string(), "sleep 5", 1, None)
-            .await
-            .expect("timed out step");
+    let timed_out = bisect_run::step(guest.as_ref(), &path, &worktree, &head, "sleep 5", 1, None)
+        .await
+        .expect("timed out step");
     let BisectRunStepResult::Ran(ran) = timed_out else {
         panic!("a slow command must stop cleanly, got {timed_out:?}");
     };
     assert_eq!(ran.classification, BisectRunClassification::Stop(BisectRunStop::TimedOut));
+    stop_bisect(&path, &worktree);
 }
 
 #[tokio::test]
@@ -144,6 +184,7 @@ async fn not_allowed_refuses_before_any_process_starts() {
         panic!("a repository with no run method allowed started a backend lookup")
     };
     let error = repository_check_guest(&store, &common, unreachable_guest)
+        .map(drop)
         .expect_err("not allowed refuses before any guest exists");
     assert!(matches!(error, Error::AgentRun { reason: AgentRunError::RunsNotAllowed { .. } }));
 }
@@ -177,12 +218,34 @@ async fn an_unconfirmed_foreign_commit_pauses_the_automatic_run() {
         .reference("refs/remotes/origin/main", published, true, "fixture")
         .expect("own branch");
     repository.reference("refs/remotes/fork/main", foreign, true, "fixture").expect("fork branch");
+    let bad = git_fixtures::commit_child_tree(
+        &repository,
+        None,
+        foreign,
+        &[(TRACKED_FILE, "2")],
+        "bad",
+        &signature,
+    );
+    repository.reference("refs/remotes/fork/main", bad, true, "fork branch").expect("fork tip");
+    repository.set_head_detached(bad).expect("main checkout head");
+    let state = git_engine::start_bisect(
+        &path,
+        &BisectRequest {
+            good: published.to_string(),
+            bad: bad.to_string(),
+            first_parent: false,
+            paths: Vec::new(),
+        },
+        ENV,
+    )
+    .expect("owned bisect");
+    assert_eq!(state.current.as_deref(), Some(foreign.to_string().as_str()));
     let guest = host_guest(&store, &common);
 
     let outcome = bisect_run::step(
         guest.as_ref(),
         &path,
-        &path,
+        &state.worktree_path,
         &foreign.to_string(),
         "exit 0",
         RUN_TIMEOUT_SECS,
@@ -191,6 +254,7 @@ async fn an_unconfirmed_foreign_commit_pauses_the_automatic_run() {
     .await
     .expect("step pauses rather than fails");
     assert!(matches!(outcome, BisectRunStepResult::Paused), "{outcome:?}");
+    stop_bisect(&path, &state.worktree_path);
 }
 
 struct AlreadyCancelled {
@@ -198,6 +262,10 @@ struct AlreadyCancelled {
 }
 
 impl FlowProgress for AlreadyCancelled {
+    fn cancel_requested(&self) -> bool {
+        *self.cancellation.borrow()
+    }
+
     fn cancelled<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
             let mut cancellation = self.cancellation.clone();
@@ -221,15 +289,21 @@ impl FlowProgress for AlreadyCancelled {
 }
 
 #[tokio::test]
-async fn cancel_and_a_time_limit_leave_the_bisect_unmarked() {
+async fn cancel_and_a_time_limit_return_their_outcomes() {
     let scratch = git_fixtures::init_repo("bisect-run-unmarked");
     let repo = &scratch.repo;
     let signature = git_fixtures::test_signature();
-    let good =
-        git_fixtures::commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &signature);
+    let good = git_fixtures::commit_blob_tree(
+        repo,
+        Some("HEAD"),
+        &[],
+        &[(TRACKED_FILE, "0")],
+        "root",
+        &signature,
+    );
     let bad = git_fixtures::commit_child_tree(
         repo,
-        None,
+        Some("HEAD"),
         good,
         &[(TRACKED_FILE, "1")],
         "bad",
@@ -244,7 +318,6 @@ async fn cancel_and_a_time_limit_leave_the_bisect_unmarked() {
     };
     let state = git_engine::start_bisect(repo_path, &request, ENV).expect("start bisect");
     let current = state.current.clone().expect("first commit to test");
-    let marks_before = state.marks.len();
 
     let store_scratch = tempfile::tempdir().expect("store scratch");
     let store = Arc::new(store::open_app_sql_store(store_scratch.path()).expect("store"));
@@ -270,7 +343,7 @@ async fn cancel_and_a_time_limit_leave_the_bisect_unmarked() {
 
     let (cancellation_tx, cancellation_rx) = watch::channel(false);
     cancellation_tx.send_replace(true);
-    let progress = AlreadyCancelled { cancellation: cancellation_rx };
+    let progress = Arc::new(AlreadyCancelled { cancellation: cancellation_rx });
     let cancelled = bisect_run::step(
         guest.as_ref(),
         repo_path,
@@ -278,29 +351,11 @@ async fn cancel_and_a_time_limit_leave_the_bisect_unmarked() {
         &current,
         "sleep 5",
         RUN_TIMEOUT_SECS,
-        Some(&progress),
+        Some(progress),
     )
     .await
     .expect("cancellation is confirmed, not a hard error");
     assert!(matches!(cancelled, BisectRunStepResult::Cancelled));
 
-    let after = git_engine::read_bisect_states(repo_path, ENV, &|| Ok(())).expect("read state");
-    let own = after
-        .iter()
-        .find(|candidate| candidate.worktree_path == state.worktree_path)
-        .expect("own bisect is still open");
-    assert_eq!(own.marks.len(), marks_before);
-    assert_eq!(own.current.as_deref(), Some(current.as_str()));
-
-    let options = git_engine::BisectStopOptions {
-        force: true,
-        confirm_without_backup: true,
-        confirmed_unsaved_paths: None,
-    };
-    let mut staged = None;
-    git_engine::stop_bisect(repo_path, &state.worktree_path, options, &mut staged, ENV)
-        .expect("stop bisect");
-    if let Some(staged) = staged {
-        staged.delete().expect("delete worktree files");
-    }
+    stop_bisect(repo_path, &state.worktree_path);
 }

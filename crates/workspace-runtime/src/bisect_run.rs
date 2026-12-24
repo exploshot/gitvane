@@ -1,11 +1,25 @@
+use std::future::poll_fn;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::task::Poll;
 
-use shared_errors::{AgentRunError, BisectRejection, Error};
+use agents::{
+    ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerSession, GuestTask,
+    RepositoryLeaseBackend,
+};
+
+use shared_errors::{AgentRunError, BisectRejection, Error, MicroVmSessionId, WorkerResult};
 use shared_types::bisect::BisectVerdict;
+use shared_types::microvm::{SessionEvent, TeardownReport};
 use shared_types::{LocalCheckDefinition, LocalCheckResult, LocalCheckStatus};
 
 use crate::flow_execution::FlowProgress;
-use crate::local_checks::{LocalCheckGuest, WorktreeDirectoryIdentity, execute_in_worktree};
+use crate::lease_gate::{lease_error, repository_lease_request};
+use crate::local_checks::{
+    BackendGuest, LocalCheckGuest, WorktreeDirectoryIdentity, execute_in_worktree,
+};
+use crate::repository_leases::{RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit};
+use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_from_directory};
 
 pub const BISECT_RUN_CHECK_NAME: &str = "bisect-run";
 const BISECT_RUN_PROGRAM: &str = "sh";
@@ -77,8 +91,28 @@ pub async fn step(
     current_commit_oid: &str,
     command: &str,
     timeout_secs: u64,
-    progress: Option<&dyn FlowProgress>,
+    progress: Option<Arc<dyn FlowProgress>>,
 ) -> Result<BisectRunStepResult, Error> {
+    git_engine::validate_bisect_run_worktree(repository_path, worktree_path, None)?;
+    if progress.as_ref().is_some_and(|progress| progress.cancel_requested()) {
+        return Ok(BisectRunStepResult::Cancelled);
+    }
+    let scope = Arc::new(RepositoryScope::default());
+    let canonical = std::fs::canonicalize(repository_path).map_err(|error| Error::Repo {
+        operation: STEP_OPERATION,
+        path: Some(repository_path.into()),
+        detail: error.to_string(),
+    })?;
+    scope.grant_repository_identity(
+        repository_identity_from_directory(&canonical)?,
+        &canonical,
+        GrantSource::HostConfiguration,
+    )?;
+    let admission = Arc::new(scope.admit(&canonical)?);
+    let backend = RepositoryLocalLeaseBackend::new(Arc::clone(&scope), Arc::clone(&admission))?;
+    let permit = backend
+        .try_acquire(repository_lease_request(&admission, BISECT_RUN_CHECK_NAME, STEP_OPERATION)?)
+        .map_err(lease_error(&admission))?;
     if let BisectRunAdmission::Paused =
         admit_run_commit(guest, repository_path, current_commit_oid)?
     {
@@ -107,8 +141,28 @@ pub async fn step(
                 detail: error.to_string(),
             },
         })?;
-    let (result, safe) =
-        execute_in_worktree(&definition, program, guest, path, &common, identity, progress).await;
+    let launch = Arc::new(RunLaunch {
+        repository_path: repository_path.to_owned(),
+        worktree_path: worktree_path.to_owned(),
+        commit_oid: current_commit_oid.to_owned(),
+        permit: Mutex::new(Some(permit)),
+        admission,
+        progress,
+    });
+    let guest = BackendGuest::new(Arc::new(RunBackend {
+        backend: guest.backend(identity.directory())?,
+        launch: Arc::clone(&launch),
+    }));
+    let (result, safe) = execute_in_worktree(
+        &definition,
+        program,
+        &guest,
+        path,
+        &common,
+        identity,
+        launch.progress.as_deref(),
+    )
+    .await;
     if !safe {
         return Err(run_unconfirmed());
     }
@@ -117,13 +171,119 @@ pub async fn step(
         Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged }) => {
             return Ok(BisectRunStepResult::Cancelled);
         }
-        Err(_) => return Err(run_unconfirmed()),
+        Err(error) => return Err(error),
     };
     let LocalCheckResult { status, output_excerpt, .. } = result;
     Ok(BisectRunStepResult::Ran(BisectRunOutcome {
         classification: classify(status),
         output_excerpt: shared_types::text_safety::sanitize(&output_excerpt),
     }))
+}
+
+struct RunLaunch {
+    repository_path: String,
+    worktree_path: String,
+    commit_oid: String,
+    permit: Mutex<Option<RepositoryLocalLeasePermit>>,
+    admission: Arc<crate::repository_scope::RepositoryAdmission>,
+    progress: Option<Arc<dyn FlowProgress>>,
+}
+
+impl RunLaunch {
+    fn validate(&self) -> Result<(), Error> {
+        if self.progress.as_ref().is_some_and(|progress| progress.cancel_requested()) {
+            return Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged });
+        }
+        self.admission.with_binding(|| {
+            git_engine::validate_bisect_run_worktree(
+                &self.repository_path,
+                &self.worktree_path,
+                Some(&self.commit_oid),
+            )
+        })
+    }
+
+    fn release(&self) -> Result<(), Error> {
+        let permit = self.permit.lock().map_err(|_| Error::RepositoryLeaseStateUnavailable)?.take();
+        if let Some(permit) = permit {
+            agents::RepositoryLeasePermit::release(permit).map_err(lease_error(&self.admission))?;
+        }
+        Ok(())
+    }
+}
+
+struct RunBackend {
+    backend: Arc<dyn ContainedWorkerBackend>,
+    launch: Arc<RunLaunch>,
+}
+
+impl ContainedWorkerBackend for RunBackend {
+    fn preflight(&self, task: &GuestTask) -> WorkerResult<()> {
+        self.backend.preflight(task)
+    }
+
+    fn session_id(&self) -> Result<MicroVmSessionId, Error> {
+        self.backend.session_id()
+    }
+
+    fn start(
+        &self,
+        id: MicroVmSessionId,
+        launch: ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        Box::pin(async move {
+            self.launch.validate()?;
+            let session = self.backend.start(id, launch).await?;
+            Ok(Box::new(RunSession { session, launch: Arc::clone(&self.launch) })
+                as Box<dyn ContainedWorkerSession>)
+        })
+    }
+
+    fn stop_start(&self, id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
+        self.backend.stop_start(id)
+    }
+
+    fn force_stop(&self, id: &MicroVmSessionId) -> Result<(), Error> {
+        self.backend.force_stop(id)
+    }
+}
+
+struct RunSession {
+    session: Box<dyn ContainedWorkerSession>,
+    launch: Arc<RunLaunch>,
+}
+
+impl ContainedWorkerSession for RunSession {
+    fn session_id(&self) -> MicroVmSessionId {
+        self.session.session_id()
+    }
+
+    fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
+        let launch = Arc::clone(&self.launch);
+        let mut acknowledgement = self.session.acknowledge(task);
+        Box::pin(poll_fn(move |context| {
+            if let Err(error) = launch.validate() {
+                return Poll::Ready(Err(error));
+            }
+            match acknowledgement.as_mut().poll(context) {
+                Poll::Pending => Poll::Pending,
+                Poll::Ready(Err(error)) => Poll::Ready(Err(error)),
+                Poll::Ready(Ok(())) => Poll::Ready(launch.release()),
+            }
+        }))
+    }
+
+    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        self.session.next_event()
+    }
+
+    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async move {
+            let report = self.session.stop().await?;
+            self.launch.release()?;
+            Ok(report)
+        })
+    }
 }
 
 fn classify(status: LocalCheckStatus) -> BisectRunClassification {
@@ -147,15 +307,13 @@ fn classify(status: LocalCheckStatus) -> BisectRunClassification {
             BisectRunClassification::Stop(BisectRunStop::ExitCode { exit_code })
         }
         LocalCheckStatus::TimedOut => BisectRunClassification::Stop(BisectRunStop::TimedOut),
-        LocalCheckStatus::LaunchFailed { reason } => {
+        LocalCheckStatus::LaunchFailed { reason } | LocalCheckStatus::Unavailable { reason } => {
             BisectRunClassification::Stop(BisectRunStop::StartFailed { reason })
         }
-        LocalCheckStatus::TeardownFailed { .. } | LocalCheckStatus::Unavailable { .. } => {
-            BisectRunClassification::Stop(BisectRunStop::StartFailed { reason: status_reason() })
+        LocalCheckStatus::TeardownFailed { session_id, residue, .. } => {
+            BisectRunClassification::Stop(BisectRunStop::StartFailed {
+                reason: Error::MicroVmTeardown { session_id, residue }.to_string(),
+            })
         }
     }
-}
-
-fn status_reason() -> String {
-    "the run worktree could not confirm the command outcome".to_owned()
 }

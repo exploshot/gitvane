@@ -99,6 +99,34 @@ pub fn is_own_bisect_worktree_path(repo_path: &str, worktree_path: &str) -> Resu
     is_own_bisect_worktree(&linked, OWNERSHIP_OPERATION)
 }
 
+pub fn validate_bisect_run_worktree(
+    repo_path: &str,
+    worktree_path: &str,
+    expected_commit_oid: Option<&str>,
+) -> Result<(), Error> {
+    let linked = crate::repository::open_admitted_linked_worktree(
+        Path::new(worktree_path),
+        OWNERSHIP_OPERATION,
+    )?;
+    require_same_repository(repo_path, &linked, OWNERSHIP_OPERATION)?;
+    if !linked.is_worktree() || !is_own_bisect_worktree(&linked, OWNERSHIP_OPERATION)? {
+        return Err(Error::Bisect { reason: BisectRejection::RunRequiresOwnWorktree });
+    }
+    if !read::bisect_is_running(&linked)? {
+        return Err(Error::Bisect { reason: BisectRejection::NotRunning });
+    }
+    if read::bisect_without_checkout(&linked)? {
+        return Err(Error::Bisect { reason: BisectRejection::WithoutCheckout });
+    }
+    if let Some(expected) = expected_commit_oid {
+        let expected = validated_oid(expected)?.to_string();
+        if read::current_head_oid(&linked)?.as_deref() != Some(expected.as_str()) {
+            return Err(Error::Bisect { reason: BisectRejection::CommitMoved });
+        }
+    }
+    Ok(())
+}
+
 fn require_same_repository(
     repo_path: &str,
     linked: &Repository,

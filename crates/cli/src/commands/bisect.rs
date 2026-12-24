@@ -27,6 +27,7 @@ const SELECT_WORKTREE: &str = "Select a bisect with --worktree";
 const STOP_CONSENT: &str = "Stopping a bisect requires --yes";
 const RUN_CONSENT: &str = "Running a command for each tested commit requires --yes";
 const RUN_AGENTS_REFUSED: &str = "bisect.run is withheld from agents";
+const RUN_CANCELLED_EXIT_CODE: u8 = 130;
 const RUN_COMMAND_REQUIRED: &str = "a command is required after --";
 const RUN_GUEST_UNAVAILABLE: &str = "the repository's run method is unavailable";
 const RUN_PAUSED_TEXT: &str = "Paused: the commit under test needs confirmation before an automatic run continues; confirm it, then run again.\n";
@@ -79,7 +80,7 @@ pub enum BisectCommand {
         timeout_secs: u64,
         #[arg(long, help = RUN_CONSENT)]
         yes: bool,
-        #[arg(last = true, num_args = 1.., value_parser = crate::parse_text, help = "Shell command words, typed here and run for each tested commit")]
+        #[arg(last = true, num_args = 1.., help = "One word is a shell line; several words are literal, separate arguments with no expansion or splitting")]
         command: Vec<String>,
     },
 }
@@ -331,6 +332,10 @@ struct RunProgress {
 }
 
 impl FlowProgress for RunProgress {
+    fn cancel_requested(&self) -> bool {
+        *self.cancellation.borrow() || self.cancellation.has_changed().is_err()
+    }
+
     fn cancelled<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
             let mut cancellation = self.cancellation.clone();
@@ -371,7 +376,15 @@ async fn run_automatic(
             message: RUN_CONSENT.to_owned(),
         });
     }
-    let command = command.join(" ");
+    let command = match command.as_slice() {
+        [] => String::new(),
+        [line] => line.clone(),
+        words => words
+            .iter()
+            .map(|word| format!("'{}'", word.replace('\'', "'\"'\"'")))
+            .collect::<Vec<_>>()
+            .join(" "),
+    };
     if command.trim().is_empty() {
         return Err(Error::Validation { reason: RUN_COMMAND_REQUIRED.to_owned() }.into());
     }
@@ -380,6 +393,7 @@ async fn run_automatic(
     let mut state = select(target, &states, selection)?.clone();
     readable(&state)?;
     let repository_path = target.repository_path()?.to_owned();
+    git_engine::validate_bisect_run_worktree(&repository_path, &state.worktree_path, None)?;
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let common = local.common_directory().to_path_buf();
     let guest =
@@ -396,11 +410,14 @@ async fn run_automatic(
     }
     let mut signal = Box::pin(tokio::signal::ctrl_c());
     while matches!(state.phase, BisectPhase::Testing) {
+        if cancellation_received(&mut signal).await? {
+            return cancelled_output(&state);
+        }
         let Some(current) = state.current.clone() else {
             return Err(Error::Bisect { reason: BisectRejection::CommitMoved }.into());
         };
         let (cancellation_tx, cancellation_rx) = watch::channel(false);
-        let progress = RunProgress { cancellation: cancellation_rx };
+        let progress = Arc::new(RunProgress { cancellation: cancellation_rx });
         let mut step_future = Box::pin(bisect_run::step(
             guest.as_ref(),
             &repository_path,
@@ -408,7 +425,7 @@ async fn run_automatic(
             &current,
             &command,
             timeout_secs,
-            Some(&progress),
+            Some(progress),
         ));
         let mut cancelled = false;
         let outcome = tokio::select! {
@@ -421,6 +438,10 @@ async fn run_automatic(
             }
             outcome = &mut step_future => outcome?,
         };
+        drop(step_future);
+        if cancelled || cancellation_received(&mut signal).await? {
+            return cancelled_output(&state);
+        }
         match outcome {
             BisectRunStepResult::Paused => return paused_output(&state),
             BisectRunStepResult::Cancelled => return cancelled_output(&state),
@@ -437,14 +458,28 @@ async fn run_automatic(
                         })
                         .await?
                         .into_step_bisect()?;
-                    if cancelled {
-                        return cancelled_output(&state);
-                    }
                 }
             },
         }
     }
+    if cancellation_received(&mut signal).await? {
+        return cancelled_output(&state);
+    }
     state_output(RUN, &state)
+}
+
+async fn cancellation_received<F>(signal: &mut Pin<Box<F>>) -> Result<bool, Error>
+where
+    F: Future<Output = std::io::Result<()>>,
+{
+    tokio::select! {
+        biased;
+        result = signal => {
+            result.map_err(|error| Error::Ipc { detail: error.to_string() })?;
+            Ok(true)
+        }
+        () = std::future::ready(()) => Ok(false),
+    }
 }
 
 fn paused_output(state: &BisectState) -> Result<Output, Failure> {
@@ -453,7 +488,12 @@ fn paused_output(state: &BisectState) -> Result<Output, Failure> {
 }
 
 fn cancelled_output(state: &BisectState) -> Result<Output, Failure> {
-    Output::new(RUN, state, format!("{}\n{RUN_CANCELLED_TEXT}", sanitize(&state.worktree_path)))
+    Ok(Output::new(
+        RUN,
+        state,
+        format!("{}\n{RUN_CANCELLED_TEXT}", sanitize(&state.worktree_path)),
+    )?
+    .with_exit_status(RUN_CANCELLED_EXIT_CODE))
 }
 
 #[derive(serde::Serialize)]

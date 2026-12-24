@@ -24,4 +24,8 @@ pub enum BisectRejection {
     Git { detail: String },
     #[error("the automatic run could not confirm the command ended; nothing was marked")]
     RunUnconfirmed,
+    #[error(
+        "automatic runs require a bisect started by GitVane in its own worktree; use gv bisect start, or use git bisect run for a bisect started elsewhere or in the main checkout"
+    )]
+    RunRequiresOwnWorktree,
 }

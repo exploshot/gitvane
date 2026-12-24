@@ -179,14 +179,18 @@ fn target_key(path: &str, target: &PushRefspecRequest) -> Result<String> {
     Ok(encode_hex(&digest(spelled.as_bytes())))
 }
 
+fn short_branch(branch: &str) -> &str {
+    match branch.strip_prefix(LOCAL_BRANCH_PREFIX) {
+        Some(name) => name,
+        None => branch,
+    }
+}
+
 fn shown_target(check: PushCheck, target: &PushRefspecRequest) -> CompanionPushTarget {
     let branch = &target.destination_branch;
     CompanionPushTarget {
         remote: text(&target.remote_name),
-        branch: text(match branch.strip_prefix(LOCAL_BRANCH_PREFIX) {
-            Some(name) => name,
-            None => branch,
-        }),
+        branch: text(short_branch(branch)),
         seen: check.seen,
     }
 }
@@ -575,9 +579,7 @@ impl RepositoryJob {
     }
 
     async fn follow(&self, branch: String, remote: String, destination: &str) -> Result<()> {
-        let name = destination
-            .strip_prefix(LOCAL_BRANCH_PREFIX)
-            .ok_or_else(|| rejected(CompanionRejection::NoPushTarget))?;
+        let name = short_branch(destination);
         let upstream_ref = format!("{REMOTE_BRANCH_PREFIX}{remote}/{name}");
         let request = shared_types::BranchUpstreamRequest { branch_name: branch, upstream_ref };
         self.mutate(MutationOperation::SetBranchUpstream { request }, |_| Ok(())).await?;

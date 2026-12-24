@@ -70,6 +70,7 @@ pub enum Capability {
     LocalChanges,
     RemoteSync,
     DeleteRewrite,
+    StartAgents,
 }
 
 impl From<Capability> for CompanionCapability {
@@ -88,6 +89,7 @@ impl From<Capability> for CompanionCapability {
             Capability::LocalChanges => Self::ChangeRepository,
             Capability::RemoteSync => Self::SyncRepository,
             Capability::DeleteRewrite => Self::RewriteRepository,
+            Capability::StartAgents => Self::StartAgents,
         }
     }
 }
@@ -196,6 +198,7 @@ fn capability_name(capability: CompanionCapability) -> &'static str {
         CompanionCapability::ChangeRepository => "local-changes",
         CompanionCapability::SyncRepository => "remote-sync",
         CompanionCapability::RewriteRepository => "delete-rewrite",
+        CompanionCapability::StartAgents => "start-agents",
     }
 }
 
@@ -210,6 +213,9 @@ fn action_line(action: &CompanionActionRecord) -> String {
         CompanionOutcome::Done => "done",
         CompanionOutcome::Failed { code } => code.as_str(),
         CompanionOutcome::Noted { .. } => "done with a note",
+        CompanionOutcome::RunStarted { .. } | CompanionOutcome::FlowStarted { .. } => {
+            "started agent"
+        }
     };
     format!(
         "action {} {} {:?} {}{decision} {} {outcome}\n",

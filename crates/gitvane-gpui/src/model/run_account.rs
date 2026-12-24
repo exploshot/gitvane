@@ -1,8 +1,6 @@
+use gitvane_core::agent_run_setup::run_account_profiles;
 use gitvane_core::antigravity::AntigravityAvailability;
-use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
-};
-use workspace_runtime::agent_run_accounts::account_usable;
+use shared_types::account_registry::{AccountId, AccountRegistry, AccountToolKind};
 use workspace_runtime::flows::FlowAgent;
 
 use crate::copy;
@@ -26,14 +24,7 @@ pub fn run_accounts(
     registry: &AccountRegistry,
     antigravity: AntigravityAvailability,
 ) -> Vec<RunAccount> {
-    registry
-        .accounts()
-        .iter()
-        .filter(|account| {
-            account.enabled
-                && account_usable(account)
-                && !matches!(account.credential, AccountCredentialReference::Endpoint { .. })
-        })
+    run_account_profiles(registry)
         .map(|account| {
             let missing = (account.tool == AccountToolKind::Antigravity)
                 .then(|| unavailable(antigravity))

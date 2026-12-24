@@ -9,11 +9,11 @@ use parking_lot::Mutex as SyncMutex;
 use shared_errors::{CompanionRejection, Error, Result, TransportCause};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::companion::{
-    CompanionAction, CompanionActionRecord, CompanionApproval, CompanionCapability,
-    CompanionChanges, CompanionDashboard, CompanionDeviceInfo, CompanionFileDiff, CompanionHistory,
-    CompanionHistoryCursor, CompanionInbox, CompanionIssue, CompanionIssueList,
-    CompanionIssueQuery, CompanionJobLog, CompanionPullRequest, CompanionRefs, CompanionReply,
-    CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewSummary,
+    CompanionAction, CompanionActionRecord, CompanionAgentOptions, CompanionApproval,
+    CompanionCapability, CompanionChanges, CompanionDashboard, CompanionDeviceInfo,
+    CompanionFileDiff, CompanionHistory, CompanionHistoryCursor, CompanionInbox, CompanionIssue,
+    CompanionIssueList, CompanionIssueQuery, CompanionJobLog, CompanionPullRequest, CompanionRefs,
+    CompanionReply, CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewSummary,
     CompanionRewrite, CompanionRewritePreview, CompanionRun, CompanionStashes, CompanionStatus,
     CompanionToolCall, CompanionWorkspace, CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS,
     bounded_host_addresses, valid_relay_scheme,
@@ -727,6 +727,13 @@ impl CompanionClient {
     ) -> Result<CompanionRewritePreview> {
         match self.request(CompanionRequest::RewritePreview { repository, rewrite }).await? {
             CompanionReply::RewritePreview { preview } => Ok(preview),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn agent_options(&self, repository: String) -> Result<CompanionAgentOptions> {
+        match self.request(CompanionRequest::AgentOptions { repository }).await? {
+            CompanionReply::AgentOptions { options } => Ok(options),
             _ => self.unexpected(),
         }
     }

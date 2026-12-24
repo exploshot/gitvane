@@ -16,6 +16,7 @@ use shared_types::{
 };
 use team_docs::DeviceId;
 use tokio::sync::{Mutex as AsyncMutex, OnceCell, OwnedMutexGuard};
+use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::commit_diff::{commit_diff_target, stash_diff_targets};
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -81,6 +82,7 @@ pub(super) enum RepositoryRead {
     Stashes,
     Workspace { may_change: bool, may_sync: bool, may_rewrite: bool },
     Rewrite(CompanionRewrite),
+    Agents(Arc<RunServices>),
 }
 
 pub(super) struct RepositoryReader {
@@ -282,6 +284,7 @@ impl RepositoryReader {
                 self.workspace(may_change, may_sync, may_rewrite).await
             }
             RepositoryRead::Rewrite(rewrite) => self.rewrite_preview(rewrite).await,
+            RepositoryRead::Agents(services) => self.agent_options(services).await,
         }
     }
 

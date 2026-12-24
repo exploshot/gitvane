@@ -69,10 +69,11 @@ pub enum CompanionCapability {
     ChangeRepository,
     SyncRepository,
     RewriteRepository,
+    StartAgents,
 }
 
 impl CompanionCapability {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::DecideApprovals,
         Self::CancelRuns,
         Self::SteerRuns,
@@ -86,6 +87,7 @@ impl CompanionCapability {
         Self::ChangeRepository,
         Self::SyncRepository,
         Self::RewriteRepository,
+        Self::StartAgents,
     ];
     pub const UNANNOUNCED: [Self; 6] = [
         Self::DecideApprovals,
@@ -355,6 +357,9 @@ pub enum CompanionRequest {
         repository: String,
         rewrite: CompanionRewrite,
     },
+    AgentOptions {
+        repository: String,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -368,6 +373,7 @@ pub enum CompanionAction {
     PullRequest(CompanionPullRequestWrite),
     Issue(CompanionIssueWrite),
     Repository(CompanionRepositoryWrite),
+    Agent(CompanionAgentWrite),
 }
 
 impl CompanionAction {
@@ -400,6 +406,7 @@ impl CompanionAction {
                 ..
             }) => CompanionCapability::RewriteRepository,
             Self::Repository(_) => CompanionCapability::ChangeRepository,
+            Self::Agent(_) => CompanionCapability::StartAgents,
         }
     }
 
@@ -415,10 +422,97 @@ impl CompanionAction {
             | Self::Review(_)
             | Self::PullRequest(_)
             | Self::Issue(_)
-            | Self::Repository(_) => None,
+            | Self::Repository(_)
+            | Self::Agent(_) => None,
         }
     }
 }
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionAgentWrite {
+    pub repository: String,
+    pub work: CompanionAgentWork,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum CompanionAgentWork {
+    StartRun { task: CompanionAgentTask, review: bool, account: Option<String> },
+    StartFlow { task: CompanionAgentTask, flow: String, version: u32 },
+    PauseRun { run_id: AgentRunId, revision: u64 },
+    ResumeRun { run_id: AgentRunId, revision: u64 },
+    StopFlow { execution: String, revision: u64 },
+    ResumeFlow { execution: String, revision: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionAgentTask {
+    pub title: String,
+    pub instructions: String,
+    pub branch: String,
+    pub branch_head: String,
+    pub stamp: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionAgentPlace {
+    NotAllowed,
+    NotChosen,
+    Computer,
+    MicroVm,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionAgentOptions {
+    pub place: CompanionAgentPlace,
+    pub ready: bool,
+    pub accounts: Vec<CompanionAgentAccount>,
+    pub branches: Vec<CompanionAgentBranch>,
+    pub flows: Vec<CompanionAgentFlow>,
+    pub executions: Vec<CompanionFlowExecution>,
+    pub stamp: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionAgentAccount {
+    pub key: String,
+    pub name: String,
+    pub paid_by_key: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionAgentBranch {
+    pub name: String,
+    pub head: String,
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionAgentFlow {
+    pub id: String,
+    pub name: String,
+    pub version: u32,
+    pub on_computer: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionFlowExecution {
+    pub execution: String,
+    pub revision: u64,
+    pub interrupted: bool,
+    pub flow: String,
+    pub title: String,
+}
+
+pub const COMPANION_AGENT_START_TARGET: &str = "start agent:";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -744,6 +838,8 @@ pub enum CompanionOutcome {
     Done,
     Failed { code: String },
     Noted { note: CompanionWorkNote },
+    RunStarted { run_id: AgentRunId },
+    FlowStarted { execution: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -843,6 +939,9 @@ pub enum CompanionReply {
     },
     RewritePreview {
         preview: CompanionRewritePreview,
+    },
+    AgentOptions {
+        options: CompanionAgentOptions,
     },
 }
 

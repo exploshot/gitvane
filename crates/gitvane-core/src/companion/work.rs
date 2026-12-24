@@ -10,9 +10,9 @@ use shared_errors::{
     CommitCause, CompanionRejection, Error, Result, StashMutationRefusal, SwitchMutationRefusal,
 };
 use shared_types::companion::{
-    CompanionPushTarget, CompanionReply, CompanionRepositoryWork, CompanionRepositoryWrite,
-    CompanionSwitchChoice, CompanionWorkBlocker, CompanionWorkFile, CompanionWorkNote,
-    CompanionWorkspace, MAX_COMPANION_TEXT_CHARACTERS,
+    CompanionOutcome, CompanionPushTarget, CompanionReply, CompanionRepositoryWork,
+    CompanionRepositoryWrite, CompanionSwitchChoice, CompanionWorkBlocker, CompanionWorkFile,
+    CompanionWorkNote, CompanionWorkspace, MAX_COMPANION_TEXT_CHARACTERS,
 };
 use shared_types::{
     BranchRef, CommitRequest, FetchRequest, PullRefusalReason, PullRequest, PullStatus,
@@ -43,7 +43,7 @@ pub(super) const PHONE_COMMAND_LIMIT: Duration = Duration::from_secs(5 * 60);
 const SIGNING_ENABLED: &str = "true";
 const UNEXPECTED_PUSH_TARGET: &str = "the push target read returned another result";
 
-pub(super) type Noted = Arc<OnceLock<CompanionWorkNote>>;
+pub(super) type Noted = Arc<OnceLock<CompanionOutcome>>;
 
 #[derive(Clone)]
 pub(super) struct Seen {
@@ -254,7 +254,7 @@ impl RepositoryJob {
     }
 
     fn note(&self, note: CompanionWorkNote) {
-        if self.noted.set(note).is_err() {
+        if self.noted.set(CompanionOutcome::Noted { note }).is_err() {
             tracing::debug!(?note, "a second note of one phone action is not kept");
         }
     }

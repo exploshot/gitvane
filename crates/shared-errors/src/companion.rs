@@ -152,4 +152,12 @@ pub enum CompanionRejection {
     WorktreeHoldsFiles,
     #[error("the range contains merges; rebase on the computer")]
     RebaseOverMerge,
+    #[error("choose on the computer first whether agents may start in this repository")]
+    AgentChoiceNeeded,
+    #[error("agents are not set up on the computer; set them up there")]
+    AgentSetupNeeded,
+    #[error("too many agent starts from this phone; wait ten minutes")]
+    AgentStartLimit,
+    #[error("this commit comes from outside the repository; start it on the computer")]
+    AgentConfirmationNeeded,
 }

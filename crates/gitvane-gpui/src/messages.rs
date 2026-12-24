@@ -105,7 +105,9 @@ pub fn follow_companion_actions(
                         CompanionOutcome::Failed { .. } => MessageSeverity::Warning,
                         CompanionOutcome::Started
                         | CompanionOutcome::Done
-                        | CompanionOutcome::Noted { .. } => MessageSeverity::Info,
+                        | CompanionOutcome::Noted { .. }
+                        | CompanionOutcome::RunStarted { .. }
+                        | CompanionOutcome::FlowStarted { .. } => MessageSeverity::Info,
                     };
                     let title = copy::companion_action_title(action.capability, action.approve);
                     let detail = Some(companion_action_line(&action));

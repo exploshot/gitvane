@@ -3735,6 +3735,17 @@
         }
       }
     },
+    "pullTextKeepMine" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep mine"
+          }
+        }
+      }
+    },
     "pullTextMoved" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3768,6 +3779,17 @@
         }
       }
     },
+    "pullTextTheirs" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The title or text changed since you opened it. This is what it says now."
+          }
+        }
+      }
+    },
     "pullTextUnread" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3779,6 +3801,17 @@
         }
       }
     },
+    "pullTextUnsettled" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It is not known whether your change was saved. Reload to see what the pull request says now. What you typed stays."
+          }
+        }
+      }
+    },
     "pullTextUpdate" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3786,6 +3819,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Update GitVane on the computer to change the title and text here."
+          }
+        }
+      }
+    },
+    "pullTextUseTheirs" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use the server's"
           }
         }
       }

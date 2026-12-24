@@ -35,91 +35,107 @@ struct PullTextSection: View {
 struct PullTextView: View {
     let host: HostModel
     let reference: ReviewReference
-    @State private var title = ""
-    @State private var text = ""
-    @State private var start: Start?
-    @State private var isOutdated = false
+    @State private var draft = PullTextDraft()
     @State private var isReading = false
     @Environment(\.dismiss) private var dismiss
 
-    private struct Start: Equatable {
-        let head: String
-        let stamp: String
-    }
-
     var body: some View {
         List {
-            if let start {
-                PullTextFields(title: $title, text: $text)
-                if isOutdated {
-                    Section {
-                        Text(.pullTextMoved).font(.footnote).foregroundStyle(Palette.muted)
-                        Button { Task { await read(keepingText: true) } } label: { Text(.pullTextReload) }
-                            .disabled(isReading || !host.isConnected)
-                    }
-                    .surfaceRow()
-                }
+            if let start = draft.start {
+                PullTextFields(title: $draft.title, text: $draft.body)
+                if let notice = draft.notice { section(notice) }
                 Section {
                     WideButton(title: .commentSave, role: .primary, isBusy: host.isActing) {
                         save(start)
                     }
                     .disabled(
-                        !PullLimits.fit(title: title, body: text) || host.isActing || isReading
-                            || !host.isConnected)
+                        !draft.isSavable || !PullLimits.fit(title: draft.title, body: draft.body)
+                            || host.isActing || isReading || !host.isConnected)
                 }
                 .listRowBackground(Color.clear)
             }
         }
         .page()
-        .overlay { if start == nil { unread } }
+        .overlay { if draft.start == nil { unread } }
         .navigationTitle(Text(.pullEditText))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.hidden, for: .tabBar)
         .task(id: host.isConnected) {
-            if start == nil { await read(keepingText: false) }
+            if draft.start == nil { await read() }
         }
+    }
+
+    @ViewBuilder private func section(_ notice: PullTextDraft.Notice) -> some View {
+        Section {
+            switch notice {
+            case .moved:
+                note(.pullTextMoved)
+                reload
+            case .unsettled:
+                note(.pullTextUnsettled)
+                reload
+            case .closed(.onComputer):
+                note(.pullTextOnComputer)
+                reload
+            case .closed(.oldComputer):
+                note(.pullTextUpdate)
+                reload
+            case .theirs(let version):
+                note(.pullTextTheirs)
+                Text(verbatim: HostText.revealed(version.title)).font(.headline)
+                Text(verbatim: HostText.passage(version.body)).font(.callout)
+                Button { draft.keepMine() } label: { Text(.pullTextKeepMine) }
+                Button { draft.useTheirs() } label: { Text(.pullTextUseTheirs) }
+            }
+        }
+        .surfaceRow()
+    }
+
+    private func note(_ text: LocalizedStringResource) -> some View {
+        Text(text).font(.footnote).foregroundStyle(Palette.muted)
+    }
+
+    private var reload: some View {
+        Button { Task { await read() } } label: { Text(.pullTextReload) }
+            .disabled(isReading || !host.isConnected)
     }
 
     @ViewBuilder private var unread: some View {
-        if isReading {
-            ProgressView()
-        } else if case .onComputer = host.pulls[reference]?.text {
+        switch draft.source {
+        case .closed(.onComputer):
             EmptyNote(title: .pullEditText, symbol: "desktopcomputer", detail: .pullTextOnComputer)
-        } else if host.isConnected {
+        case .closed(.oldComputer):
+            EmptyNote(title: .pullEditText, symbol: "desktopcomputer", detail: .pullTextUpdate)
+        case .notRead where host.isConnected:
+            ProgressView()
+        case .unreadable where isReading:
+            ProgressView()
+        case .unreadable where host.isConnected:
             ContentUnavailableView {
                 Label { Text(.pullTextUnread) } icon: { Image(systemName: "exclamationmark.triangle") }
             } actions: {
-                Button { Task { await read(keepingText: false) } } label: { Text(.pullTextReload) }
+                reload
             }
-        } else {
+        case .notRead, .unreadable:
             EmptyNote(title: .nothingLoaded, symbol: "tray", detail: .nothingLoadedDetail)
+        case .open:
+            EmptyView()
         }
     }
 
-    private func read(keepingText: Bool) async {
+    private func read() async {
         guard host.isConnected, !isReading else { return }
         isReading = true
         defer { isReading = false }
-        guard let pull = await host.refreshPull(reference),
-            case .whole(let held, let body, let stamp) = pull.text
-        else { return }
-        if !keepingText {
-            title = held
-            text = body
-        }
-        start = Start(head: pull.head, stamp: stamp)
-        isOutdated = false
+        draft.read(await host.refreshPull(reference))
     }
 
-    private func save(_ start: Start) {
-        let change = CompanionChange.setText(
-            title: ActionText.trimmed(title), body: ActionText.trimmed(text), stamp: start.stamp)
+    private func save(_ start: PullTextDraft.Version) {
+        let title = ActionText.trimmed(draft.title)
+        let body = ActionText.trimmed(draft.body)
         Task {
-            if await host.change(change, on: reference, head: start.head) {
-                dismiss()
-            } else {
-                isOutdated = true
-            }
+            let delivery = await host.saveText(title: title, body: body, over: start, on: reference)
+            if draft.saved(delivery) { dismiss() }
         }
     }
 }

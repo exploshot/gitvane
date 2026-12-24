@@ -112,21 +112,25 @@ pub struct ComputerAddress {
     pub own_relay: Option<String>,
 }
 
-fn to_paired_host(address: ComputerAddress) -> Result<PairedHost, CompanionError> {
-    let addresses = address
-        .addresses
-        .iter()
-        .map(|address| address.parse::<SocketAddr>())
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| CompanionError::InvalidAddress)?;
-    let (relay, relay_pinned) = match address.own_relay {
-        Some(own) => (Some(own), true),
-        None => (address.relay, false),
-    };
-    if relay.as_deref().is_some_and(|relay| !valid_relay_scheme(relay)) {
-        return Err(CompanionError::InvalidAddress);
+impl TryFrom<ComputerAddress> for PairedHost {
+    type Error = CompanionError;
+
+    fn try_from(address: ComputerAddress) -> Result<Self, Self::Error> {
+        let addresses = address
+            .addresses
+            .iter()
+            .map(|address| address.parse::<SocketAddr>())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| CompanionError::InvalidAddress)?;
+        let (relay, relay_pinned) = match address.own_relay {
+            Some(own) => (Some(own), true),
+            None => (address.relay, false),
+        };
+        if relay.as_deref().is_some_and(|relay| !valid_relay_scheme(relay)) {
+            return Err(CompanionError::InvalidAddress);
+        }
+        Ok(PairedHost { node: address.node, relay, relay_pinned, addresses })
     }
-    Ok(PairedHost { node: address.node, relay, relay_pinned, addresses })
 }
 
 #[derive(uniffi::Record)]
@@ -2086,7 +2090,7 @@ impl CompanionClient {
         let phone_key = Zeroizing::new(phone_key);
         let key: &[u8; 32] =
             phone_key.as_slice().try_into().map_err(|_| CompanionError::InvalidKey)?;
-        let host = to_paired_host(address)?;
+        let host = PairedHost::try_from(address)?;
         let core = CoreClient::new(key, host).map_err(map_error)?;
         Ok(Arc::new(Self { core }))
     }

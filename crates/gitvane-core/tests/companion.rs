@@ -30,12 +30,14 @@ use providers::contract::time::SystemClock;
 use providers::gitvane_account::{
     DeviceCredential, OsGitVaneAccountStore, RelayClient, RelayOrigin,
 };
-use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore, OAuthSecret};
+use providers::oauth::secret::{
+    OAuthCredentialBinding, OAuthCredentialEnvelope, OAuthCredentialStore, OAuthSecret,
+};
 use providers::transport::diagnostics::ConnectionFailure;
 use providers::transport::{
     HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportFault,
 };
-use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
+use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::{Method, Request, StatusCode};
 use serde_json::json;
 use shared_errors::{CompanionRejection, Error, Result};
@@ -60,8 +62,9 @@ use shared_types::companion::{
     CompanionWorkNote, CompanionWorkspace, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
-    ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions, ProviderConnectRequest,
-    ProviderDeployment, ProviderKind, ProviderMergeMethod, ProviderProfile, ProviderRepository,
+    ProviderAccount, ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions,
+    ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderMergeMethod,
+    ProviderOAuthGrant, ProviderOAuthGrantRecord, ProviderProfile, ProviderRepository,
     ProviderReviewComment, ProviderTokenKind,
 };
 use shared_types::pull_request_snapshot::{
@@ -93,6 +96,8 @@ mod memory_keychain;
 use memory_keychain::MemoryKeychain;
 
 const REPLIES: usize = 4;
+const FAR_EXPIRY: i64 = 4_000_000_000;
+const SIGN_IN_CLIENT: &str = "test-client";
 const TOO_LONG_TO_SHOW: usize = 4001;
 const LEFT_AFTER: Duration = Duration::from_millis(20);
 const WATCH_ENDS_WITHIN: Duration = Duration::from_secs(20);
@@ -579,6 +584,8 @@ struct Provided {
     issue_write: IssueAnswer,
     lost_writes: bool,
     gitlab: bool,
+    read_only: bool,
+    rate_limited_writes: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -599,6 +606,8 @@ const PROVIDED: Provided = Provided {
     issue_write: IssueAnswer::Taken,
     lost_writes: false,
     gitlab: false,
+    read_only: false,
+    rate_limited_writes: false,
 };
 
 struct GitHub {
@@ -726,9 +735,19 @@ impl HttpTransport for GitHub {
         let refuses = self.provided.issue_write == IssueAnswer::Refused
             && path == ISSUE_PATH
             && request.method() == Method::PATCH;
-        let status = if refuses { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
-        let headers =
+        let limited = self.provided.rate_limited_writes
+            && request.method() != Method::GET
+            && path != "/graphql";
+        let status = match (limited, refuses) {
+            (true, _) => StatusCode::TOO_MANY_REQUESTS,
+            (false, true) => StatusCode::UNPROCESSABLE_ENTITY,
+            (false, false) => StatusCode::OK,
+        };
+        let mut headers =
             HeaderMap::from_iter([(CONTENT_TYPE, HeaderValue::from_static("application/json"))]);
+        if limited {
+            headers.insert(RETRY_AFTER, HeaderValue::from_static("3600"));
+        }
         let body = body.to_string().into_bytes();
         Box::pin(async move { Ok(HttpResponse { status, headers, body }) })
     }
@@ -772,6 +791,57 @@ impl OAuthCredentialStore for Credentials {
     }
 }
 
+struct ReadOnlySignIn;
+
+impl OAuthCredentialStore for ReadOnlySignIn {
+    fn load(&self, scope: &AccountScope) -> Result<OAuthCredentialEnvelope> {
+        Ok(OAuthCredentialEnvelope::new(
+            OAuthSecret::new("fixture-access")?,
+            None,
+            0,
+            Some(FAR_EXPIRY),
+            OAuthCredentialBinding {
+                scope_id: scope.id(),
+                client_id: SIGN_IN_CLIENT.to_owned(),
+                grant: ProviderOAuthGrant::DeviceCode,
+            },
+        ))
+    }
+
+    fn save(&self, _: &AccountScope, _: &OAuthCredentialEnvelope) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _: &AccountScope) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn read_only_profile() -> ProviderProfile {
+    ProviderProfile {
+        account: ProviderAccount {
+            connection_id: "github|https://api.github.com:443|1".to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "viewer".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::OAuth,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: Some(ProviderOAuthGrantRecord {
+            grant: ProviderOAuthGrant::DeviceCode,
+            client_id: SIGN_IN_CLIENT.to_owned(),
+            scopes: vec!["read:user".to_owned()],
+            expires_at: Some(FAR_EXPIRY),
+            refreshable: false,
+        }),
+    }
+}
+
 async fn hold_pull_request(
     store: &SqlStore,
     provider: &ProviderService,
@@ -792,7 +862,9 @@ async fn hold_pull_request(
         proxy: None,
         trusted_root_pem: None,
     };
-    provider.connect_with_transport(request, github).await.unwrap();
+    if !github.provided.read_only {
+        provider.connect_with_transport(request, github).await.unwrap();
+    }
     let account = provider.accounts().await.unwrap().accounts.remove(0).provider_account_id;
     let id = RecordId::generate().unwrap();
     let repository = ProviderRepositoryRecord {
@@ -893,12 +965,18 @@ async fn reviewed_with(provided: Provided) -> Reviewed {
             phone: None,
             sent: Mutex::new(Vec::new()),
         });
+        let sign_ins: Arc<dyn OAuthCredentialStore> = if provided.read_only {
+            store::put_provider_profile(&store, &read_only_profile()).unwrap();
+            Arc::new(ReadOnlySignIn)
+        } else {
+            Arc::new(Credentials)
+        };
         let provider = Arc::new(
             ProviderService::with_dependencies(
                 Arc::clone(&store),
                 Arc::clone(&store),
                 Arc::new(Credentials),
-                Arc::new(Credentials),
+                sign_ins,
                 Arc::new(Transports(Arc::clone(&github))),
                 SpendCaller::ManualRefresh,
             )
@@ -3210,6 +3288,23 @@ async fn a_lost_answer_leaves_the_outcome_unknown_after_one_request() {
         let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(1, action)).await;
         refused(outcome, CompanionRejection::OutcomeUnknown);
         assert_eq!(writes_sent(&reviewed), 1, "case {case}");
+    }
+}
+
+#[tokio::test]
+async fn an_account_that_may_only_read_or_is_rate_limited_refuses_a_new_pull_request_for_certain() {
+    let cases = [
+        (Provided { read_only: true, ..PROVIDED }, CompanionRejection::ReviewActionUnavailable, 0),
+        (Provided { rate_limited_writes: true, ..PROVIDED }, CompanionRejection::ProviderBusy, 1),
+    ];
+    for (provided, reason, writes) in cases {
+        let reviewed = reviewed_with(provided).await;
+        on_server(&reviewed);
+        may_write(&reviewed, CompanionCapability::ManagePullRequests);
+        let action = new_pull(&reviewed, "topic", "main", "");
+        let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(1, action)).await;
+        refused(outcome, reason);
+        assert_eq!(writes_sent(&reviewed), writes);
     }
 }
 

@@ -393,6 +393,91 @@ struct CompanionTests {
         #expect(await connection.acted.count == 1)
     }
 
+    private static let held = PullTextDraft.Version(
+        head: "8c41f0be2277", stamp: "stamp", title: "Page the commit graph",
+        body: "Loads the graph in pages of 500 commits.")
+
+    private func saveText(on host: HostModel) async -> Delivery {
+        await host.saveText(title: "Mine", body: "", over: Self.held, on: Self.reviewed)
+    }
+
+    @Test func onlyADefiniteStaleRefusalSaysTheSaveDidNotGoThrough() async throws {
+        let cases: [(FixtureConnection.Answer, PullTextDraft.Notice?)] = [
+            (.refused(Refusal.stateChanged), .moved),
+            (.failed(Refusal.stateChanged), .moved),
+            (.refused(Refusal.outcomeUnknown), .unsettled),
+            (.failed(Refusal.outcomeUnknown), .unsettled),
+            (.answerAndReadLost, .unsettled),
+            (.staysOpen, .unsettled),
+            (.refused(Refusal.repositoryBusy), nil),
+        ]
+        for (answer, expected) in cases {
+            let host = try await merger(
+                FixtureConnection(answers: [answer]), owner: CountingOwner())
+            var draft = PullTextDraft()
+            draft.read(FixtureWorld.openPull)
+            let delivery = await saveText(on: host)
+            let dismisses = draft.saved(delivery)
+            #expect(!dismisses)
+            #expect(draft.notice == expected)
+        }
+    }
+
+    @Test func aCancelledOwnerCheckShowsNothingAfterASave() async throws {
+        let connection = FixtureConnection()
+        let files = SnapshotFiles(folder: .temporaryDirectory.appending(path: UUID().uuidString))
+        let host = HostModel(
+            PreviewHost.computer, connection: connection, owner: FixtureOwner(answer: .declined),
+            sequences: SequenceBook(FixtureSecrets()), files: files)
+        host.start()
+        while host.snapshot.takenAt == nil { try await Task.sleep(for: .milliseconds(5)) }
+        await host.refreshPull(Self.reviewed)
+        var draft = PullTextDraft()
+        draft.read(FixtureWorld.openPull)
+        let delivery = await saveText(on: host)
+        #expect(delivery == .notSent)
+        let dismisses = draft.saved(delivery)
+        #expect(!dismisses)
+        #expect(draft.notice == nil)
+        #expect(await connection.acted.isEmpty)
+    }
+
+    @Test func aTextChangedElsewhereIsShownBeforeItsStampIsTaken() {
+        var changed = FixtureWorld.openPull
+        changed.text = .whole(title: "Theirs", body: "Their text", stamp: "newer")
+        var draft = PullTextDraft()
+        draft.read(FixtureWorld.openPull)
+        draft.title = "Mine"
+        _ = draft.saved(.refused(code: Refusal.stateChanged))
+        draft.read(changed)
+        #expect(draft.title == "Mine")
+        #expect(draft.start?.stamp == "stamp")
+        #expect(!draft.isSavable)
+        var kept = draft
+        kept.keepMine()
+        #expect(kept.title == "Mine")
+        #expect(kept.start?.stamp == "newer")
+        #expect(kept.isSavable)
+        draft.useTheirs()
+        #expect(draft.title == "Theirs")
+        #expect(draft.body == "Their text")
+        #expect(draft.start?.stamp == "newer")
+    }
+
+    @Test func aTextThatLeftThePhoneCannotBeSaved() {
+        var moved = FixtureWorld.openPull
+        moved.text = .onComputer
+        var draft = PullTextDraft()
+        draft.read(FixtureWorld.openPull)
+        draft.read(moved)
+        #expect(draft.notice == .closed(.onComputer))
+        #expect(!draft.isSavable)
+        var unread = PullTextDraft()
+        #expect(unread.source == .notRead)
+        unread.read(nil)
+        #expect(unread.source == .unreadable)
+    }
+
     @Test func anActionThatStaysOpenIsNeverSentASecondTime() async throws {
         let connection = FixtureConnection(answers: [.staysOpen])
         let host = try await writer(connection)

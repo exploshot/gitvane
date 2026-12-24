@@ -731,6 +731,16 @@ final class HostModel {
             reason: change.ownerReason)
     }
 
+    func saveText(
+        title: String, body: String, over version: PullTextDraft.Version, on review: ReviewReference
+    ) async -> Delivery {
+        let change = CompanionChange.setText(title: title, body: body, stamp: version.stamp)
+        let action = CompanionAction.pullRequest(
+            repository: review.repository, number: review.number, head: version.head, change: change)
+        return await deliver(
+            action, keeping: UnsentKey(review, .change(change)), reason: change.ownerReason)
+    }
+
     func openPullRequest(
         _ source: String, into target: String, title: String, body: String, draft: Bool,
         in repository: String
@@ -745,9 +755,16 @@ final class HostModel {
     private func send(
         _ action: CompanionAction, keeping key: UnsentKey?, reason: LocalizedStringResource?
     ) async -> Bool {
-        guard !isActing else { return false }
+        await deliver(action, keeping: key, reason: reason) == .delivered
+    }
+
+    private func deliver(
+        _ action: CompanionAction, keeping key: UnsentKey?, reason: LocalizedStringResource?
+    ) async -> Delivery {
+        guard !isActing else { return .notSent }
         isActing = true
         defer { isActing = false }
+        var delivery = Delivery.notSent
         do {
             var earlierSequence: UInt64?
             switch try await earlier(key, before: action) {
@@ -756,17 +773,18 @@ final class HostModel {
             case .sent(let isSameRequest):
                 say(.earlierSent)
                 await readAgain(action)
-                return isSameRequest
+                return isSameRequest ? .delivered : .unsettled
             }
             try require(action)
             if let reason {
-                guard await confirmed(reason, byBiometry: needsFace(action)) else { return false }
+                guard await confirmed(reason, byBiometry: needsFace(action)) else { return .notSent }
                 try require(action)
             }
             let sequence = try earlierSequence ?? sequences.take()
             let attempt = Unsent.Attempt(
                 sequence: sequence, action: action, text: key.flatMap { unsent[$0]?.text } ?? "")
             remember(attempt, for: key)
+            delivery = .unsettled
             do {
                 try await connection.act(sequence: sequence, action: action)
             } catch CompanionError.Refused(code: Refusal.actionReplayed) {
@@ -775,10 +793,11 @@ final class HostModel {
                 remember(unknown, for: key)
                 report(CompanionError.Refused(code: Refusal.actionReplayed))
                 await readAgain(action)
-                return false
+                return .unsettled
             } catch CompanionError.Refused(let code) {
                 if code == Refusal.actionLimit { try sequences.giveBack(sequence) }
                 forget(attemptFor: key)
+                delivery = .refusing(code)
                 throw CompanionError.Refused(code: code)
             } catch CompanionError.Unanswered {
             }
@@ -792,18 +811,19 @@ final class HostModel {
             case .flowStarted: carried = .agentFlowStarted
             case .failed(let code):
                 forget(attemptFor: key)
+                delivery = .refusing(code)
                 throw CompanionError.Refused(code: code)
             case .running where action.isRepositoryWork || action.isAgentWork:
                 say(.stillWorking)
                 await readAgain(action)
-                return false
+                return .unsettled
             case .unknown, .running: throw unknownOutcome(of: attempt, for: key)
             case .missing: throw CompanionError.Unanswered
             }
             if let key { delivered(attempt, for: key) }
             say(carried)
             await readAgain(action)
-            return true
+            return .delivered
         } catch {
             if case .repository(let repository, _, _, .push) = action,
                 case CompanionError.Refused(code: Refusal.pushRefused) = error
@@ -818,7 +838,7 @@ final class HostModel {
             if case CompanionError.Refused(let code) = error, code != Refusal.actionLimit {
                 await readAgain(action)
             }
-            return false
+            return delivery
         }
     }
 

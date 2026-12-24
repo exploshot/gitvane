@@ -91,6 +91,10 @@ enum Refusal {
         "companion_nothing_to_do": .refusedNothingToDo,
         "companion_worktree_holds_files": .refusedWorktreeHoldsFiles,
         "companion_rebase_over_merge": .refusedRebaseOverMerge,
+        "companion_agent_choice_needed": .refusedAgentChoiceNeeded,
+        "companion_agent_setup_needed": .refusedAgentSetupNeeded,
+        "companion_agent_start_limit": .refusedAgentStartLimit,
+        "companion_agent_confirmation_needed": .refusedAgentConfirmationNeeded,
     ]
 
     static func text(for code: String) -> String {

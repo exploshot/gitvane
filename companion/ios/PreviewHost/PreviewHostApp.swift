@@ -48,7 +48,7 @@ enum PreviewHost {
                 capabilities: [
                     .decideApprovals, .steerRuns, .decideToolCalls, .writeIssues, .changeRepository,
                     .syncRepository,
-                    .rewriteRepository,
+                    .rewriteRepository, .startAgents,
                 ]))
     }()
 
@@ -71,6 +71,7 @@ enum PreviewHost {
         var world = isQuiet ? FixtureWorld.quiet : .busy
         world.draft = drafts[settings.string(forKey: "draft") ?? ""] ?? []
         if screen == "failing" { world.pull = FixtureWorld.failingPull }
+        if screen == "agentStartNotAllowed" { world.agentPlace = .notAllowed }
         if let pull = pulls[settings.string(forKey: "pull") ?? ""] { world.pull = pull }
         let made = world
         let fileRefusal = settings.string(forKey: "fileRefusal")
@@ -193,6 +194,14 @@ enum PreviewHost {
         case "repository":
             app.tab = .repositories
             app.paths[.repositories] = [.repository(world.repositories[0])]
+        case "agentStart", "agentStartFlow", "agentStartNotAllowed":
+            app.tab = .repositories
+            app.paths[.repositories] = [.repository(world.repositories[0])]
+            Task {
+                try await Task.sleep(for: .seconds(1))
+                app.host?.starting = AgentStartRequest(
+                    repository: world.repositories[0], startsFlow: screen == "agentStartFlow")
+            }
         case "changes", "commitMessage":
             app.tab = .repositories
             app.paths[.repositories] = [.repository(world.repositories[0]), .changes(world.repositories[0])]

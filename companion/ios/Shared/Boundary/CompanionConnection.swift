@@ -32,6 +32,7 @@ protocol CompanionConnection: AnyObject, Sendable {
     func rewritePreview(repository: String, rewrite: CompanionRewrite) async throws
         -> CompanionRewritePreview
     func workspace(repository: String) async throws -> CompanionWorkspace
+    func agentOptions(repository: String) async throws -> CompanionAgentOptions
     func pullRequest(repository: String, number: UInt64) async throws -> CompanionPullRequest
     func jobLog(repository: String, check: String) async throws -> CompanionJobLog
     func reviewerCandidates(repository: String, query: String) async throws -> [ReviewerCandidate]

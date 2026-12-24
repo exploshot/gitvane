@@ -254,6 +254,7 @@ extension CompanionCapability {
         case .changeRepository: .rightChangeRepository
         case .syncRepository: .rightSyncRepository
         case .rewriteRepository: .rightRewriteRepository
+        case .startAgents: .rightStartAgents
         }
     }
 }
@@ -277,6 +278,7 @@ extension CompanionActionRecord {
         case (.changeRepository, _): .didChangeRepository
         case (.syncRepository, _): .didSyncRepository
         case (.rewriteRepository, _): .didRewriteRepository
+        case (.startAgents, _): .didControlAgents
         }
     }
 }
@@ -285,7 +287,7 @@ extension CompanionOutcome {
     var label: LocalizedStringResource {
         switch self {
         case .started: .outcomeStarted
-        case .done, .noted: .outcomeDone
+        case .done, .noted, .runStarted, .flowStarted: .outcomeDone
         case .failed: .outcomeFailed
         }
     }
@@ -293,14 +295,14 @@ extension CompanionOutcome {
     var tone: Color {
         switch self {
         case .started: Palette.warning
-        case .done, .noted: Palette.success
+        case .done, .noted, .runStarted, .flowStarted: Palette.success
         case .failed: Palette.danger
         }
     }
 
     var isCarriedOut: Bool {
         switch self {
-        case .done, .noted: true
+        case .done, .noted, .runStarted, .flowStarted: true
         case .started, .failed: false
         }
     }

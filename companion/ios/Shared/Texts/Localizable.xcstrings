@@ -34,6 +34,303 @@
         }
       }
     },
+    "agentAccount" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Account"
+          }
+        }
+      }
+    },
+    "agentAccountAutomatic" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic"
+          }
+        }
+      }
+    },
+    "agentAccountPaidByKey" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This account is paid by key: each use costs money."
+          }
+        }
+      }
+    },
+    "agentBaseBranch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Base branch"
+          }
+        }
+      }
+    },
+    "agentChooseOnComputer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose on the computer first whether agents may start in this repository."
+          }
+        }
+      }
+    },
+    "agentFlow" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flow"
+          }
+        }
+      }
+    },
+    "agentFlowStarted" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The flow is started."
+          }
+        }
+      }
+    },
+    "agentFlowsOnComputer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start on the computer"
+          }
+        }
+      }
+    },
+    "agentKind" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kind"
+          }
+        }
+      }
+    },
+    "agentKindFeature" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Feature"
+          }
+        }
+      }
+    },
+    "agentKindReviewer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reviewer"
+          }
+        }
+      }
+    },
+    "agentPause" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause"
+          }
+        }
+      }
+    },
+    "agentResume" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resume"
+          }
+        }
+      }
+    },
+    "agentRunsAsYou" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Runs on %@ as you, with your files and keys"
+          }
+        }
+      }
+    },
+    "agentRunsInMicroVm" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Runs in a microVM"
+          }
+        }
+      }
+    },
+    "agentSavedFlow" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved flow"
+          }
+        }
+      }
+    },
+    "agentSetupOnComputer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agents are not set up yet. Set them up on the computer."
+          }
+        }
+      }
+    },
+    "agentStart" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start"
+          }
+        }
+      }
+    },
+    "agentStartAnAgent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start an agent"
+          }
+        }
+      }
+    },
+    "agentStarted" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent is started."
+          }
+        }
+      }
+    },
+    "agentStop" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop"
+          }
+        }
+      }
+    },
+    "agentTask" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Task"
+          }
+        }
+      }
+    },
+    "agentTaskPrompt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What should the agent do?"
+          }
+        }
+      }
+    },
+    "agentTitlePrompt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Title"
+          }
+        }
+      }
+    },
+    "agentUpdateComputer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update GitVane on the computer to start agents from here."
+          }
+        }
+      }
+    },
+    "agentWhat" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What to start"
+          }
+        }
+      }
+    },
+    "agentsTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agents"
+          }
+        }
+      }
+    },
     "aheadBehind" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -945,6 +1242,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Changed the repository"
+          }
+        }
+      }
+    },
+    "didControlAgents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Started or stopped an agent"
           }
         }
       }
@@ -2536,6 +2844,17 @@
         }
       }
     },
+    "ownerControlAgent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Control an agent on your computer"
+          }
+        }
+      }
+    },
     "ownerDeny" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2631,6 +2950,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Confirm to delete or rewrite on your computer"
+          }
+        }
+      }
+    },
+    "ownerStartAgent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start an agent on your computer"
           }
         }
       }
@@ -3280,6 +3610,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The computer already received this request, so its outcome is not known here. Check the pull request before you send it again."
+          }
+        }
+      }
+    },
+    "refusedAgentChoiceNeeded" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose on the computer first whether agents may start in this repository."
+          }
+        }
+      }
+    },
+    "refusedAgentConfirmationNeeded" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This commit comes from outside the repository. Start it on the computer."
+          }
+        }
+      }
+    },
+    "refusedAgentSetupNeeded" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agents are not set up on the computer. Set them up there."
+          }
+        }
+      }
+    },
+    "refusedAgentStartLimit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many agent starts from this phone. Wait ten minutes."
           }
         }
       }
@@ -4305,6 +4679,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Delete and rewrite"
+          }
+        }
+      }
+    },
+    "rightStartAgents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start agents"
           }
         }
       }

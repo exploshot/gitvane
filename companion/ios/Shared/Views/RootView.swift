@@ -23,6 +23,15 @@ struct RootView: View {
         ) { request in
             if let host = app.host { RewriteSheet(host: host, request: request) }
         }
+        .sheet(
+            item: Binding(get: { app.host?.starting }, set: { app.host?.starting = $0 })
+        ) { request in
+            if let host = app.host {
+                AgentStartSheet(host: host, request: request) {
+                    app.paths[app.tab, default: []].append(.run($0))
+                }
+            }
+        }
         .alert(
             Text(.problemTitle),
             isPresented: Binding(get: { app.problem != nil }, set: { if !$0 { app.clearProblem() } })

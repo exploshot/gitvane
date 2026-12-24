@@ -17,6 +17,19 @@ struct FixtureWorld: Sendable {
     var resolved: Set<String> = ["t1"]
     var replies: [CompanionReviewComment] = []
     var pull = FixtureWorld.openPull
+    var agentPlace = CompanionAgentPlace.computer
+
+    var agentOptions: CompanionAgentOptions {
+        CompanionAgentOptions(
+            place: agentPlace, ready: agentPlace == .computer,
+            accounts: [CompanionAgentAccount(key: "one", name: "Work plan", paidByKey: false)],
+            branches: [CompanionAgentBranch(name: "main", head: "8c41f0be2277", current: true)],
+            flows: [
+                CompanionAgentFlow(id: "review", name: "Implement and review", version: 1, onComputer: false),
+                CompanionAgentFlow(id: "release", name: "Release train", version: 2, onComputer: true),
+            ],
+            executions: [], stamp: "shown")
+    }
 
     var isBusy: Bool { repositories.count > 1 }
 

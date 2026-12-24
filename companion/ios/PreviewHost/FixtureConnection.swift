@@ -183,6 +183,10 @@ actor FixtureConnection: CompanionConnection {
         CompanionStashes(stashes: FixtureWorld.stashed, count: UInt64(FixtureWorld.stashed.count))
     }
 
+    func agentOptions(repository: String) async throws -> CompanionAgentOptions {
+        world.agentOptions
+    }
+
     func rewritePreview(repository: String, rewrite: CompanionRewrite) async throws
         -> CompanionRewritePreview
     {
@@ -259,6 +263,9 @@ actor FixtureConnection: CompanionConnection {
         case .issue:
             number = 0
             capability = .writeIssues
+        case .agent:
+            number = 0
+            capability = .startAgents
         case .repository(_, _, _, let work):
             number = 0
             capability = work.capability

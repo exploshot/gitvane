@@ -12,11 +12,15 @@ struct UnsentKey: Hashable, Codable {
         case issueMove(tracker: String?, key: String, id: String)
         case commit
         case work(CompanionRepositoryWork)
+        case agentTitle
+        case agentTask
 
         var keepsText: Bool {
             switch self {
             case .change, .issueMove, .work: false
-            case .lines, .reply, .edit, .draft, .summary, .issueComment, .commit: true
+            case .lines, .reply, .edit, .draft, .summary, .issueComment, .commit, .agentTitle,
+                .agentTask:
+                true
             }
         }
 
@@ -37,6 +41,18 @@ struct UnsentKey: Hashable, Codable {
         self.repository = repository
         number = 0
         target = if case .commit = work { .commit } else { .work(work) }
+    }
+
+    init(agentTitleIn repository: String) {
+        self.repository = repository
+        number = 0
+        target = .agentTitle
+    }
+
+    init(agentTaskIn repository: String) {
+        self.repository = repository
+        number = 0
+        target = .agentTask
     }
 
     init(commitIn repository: String) {
@@ -170,6 +186,11 @@ extension CompanionWorkspace {
 extension CompanionAction {
     var isRepositoryWork: Bool {
         if case .repository = self { return true }
+        return false
+    }
+
+    var isAgentWork: Bool {
+        if case .agent = self { return true }
         return false
     }
 

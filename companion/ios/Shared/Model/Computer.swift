@@ -51,7 +51,7 @@ extension CompanionCapability: CaseIterable {
         [
             .decideApprovals, .cancelRuns, .steerRuns, .writeReviews, .submitReviews, .readToolOutput,
             .decideToolCalls, .managePullRequests, .mergePullRequests, .writeIssues, .changeRepository,
-            .syncRepository,
+            .syncRepository, .rewriteRepository, .startAgents,
         ]
     }
 }

@@ -24,17 +24,6 @@ impl OverlapIndex {
         worktrees: &[Worktree],
         stacks: &[Stack],
     ) -> Result<WorktreeOverlapReport, Error> {
-        self.assess_overlaps_with_checkpoint(repo_path, worktrees, stacks, || Ok(()))
-    }
-
-    pub fn assess_overlaps_with_checkpoint(
-        &mut self,
-        repo_path: &str,
-        worktrees: &[Worktree],
-        stacks: &[Stack],
-        mut checkpoint: impl FnMut() -> Result<(), Error>,
-    ) -> Result<WorktreeOverlapReport, Error> {
-        checkpoint()?;
         if worktrees.len() > MAX_ACTIVE_WORKTREES {
             return Err(Error::Validation {
                 reason: "active worktree count exceeds the overlap bound".to_owned(),
@@ -44,7 +33,6 @@ impl OverlapIndex {
             .into_iter()
             .map(|worktree| (worktree.path.clone(), worktree))
             .collect();
-        checkpoint()?;
         for worktree in worktrees {
             if !registered
                 .get(&worktree.path)
@@ -58,7 +46,6 @@ impl OverlapIndex {
         let mut unavailable = Vec::new();
         let mut branch_heads = BTreeMap::new();
         for owner in worktrees {
-            checkpoint()?;
             let reason = if let Some(reason) = worktree_unavailable_reason(&owner.path)? {
                 Some(reason)
             } else if owner.unavailable_reason.is_some() {
@@ -94,9 +81,7 @@ impl OverlapIndex {
         let mut ordered: Vec<_> = worktrees.iter().collect();
         ordered.sort_by(|left, right| left.path.cmp(&right.path));
         for (position, left) in ordered.iter().enumerate() {
-            checkpoint()?;
             for right in ordered.iter().skip(position + 1) {
-                checkpoint()?;
                 if left.path == right.path {
                     continue;
                 }
@@ -119,7 +104,6 @@ impl OverlapIndex {
                     &mut unavailable,
                     &mut truncated,
                 )?;
-                checkpoint()?;
                 let right_files = load_changed_ranges(
                     pair.1,
                     &base,
@@ -128,7 +112,6 @@ impl OverlapIndex {
                     &mut unavailable,
                     &mut truncated,
                 )?;
-                checkpoint()?;
                 let (Some((left_files, left_bytes)), Some((right_files, right_bytes))) =
                     (left_files, right_files)
                 else {
@@ -177,7 +160,6 @@ impl OverlapIndex {
         let bytes = serde_json::to_vec(&(&entries, &overlaps, &unavailable, &truncated))
             .map_err(|_| Error::Validation { reason: GENERATION_ENCODING.to_owned() })?;
         let generation = format!("{:x}", Sha256::digest(bytes));
-        checkpoint()?;
         if let Some(previous) = &self.previous
             && previous.generation == generation
         {

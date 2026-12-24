@@ -5,9 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{LocalCommitOid, LocalPullRequestId};
 
 pub const MAX_LOCAL_CHECK_DEFINITIONS: usize = 32;
-pub const BUILTIN_LOCAL_CHECK_RESULTS: usize = 4;
-pub const MAX_LOCAL_CHECK_RUN_RESULTS: usize =
-    MAX_LOCAL_CHECK_DEFINITIONS + BUILTIN_LOCAL_CHECK_RESULTS;
+pub const MAX_LOCAL_CHECK_RUN_RESULTS: usize = 36;
 pub const MAX_LOCAL_CHECK_NAME_BYTES: usize = 128;
 pub const MAX_LOCAL_CHECK_PROGRAM_BYTES: usize = 256;
 pub const MAX_LOCAL_CHECK_ARGUMENTS: usize = 64;

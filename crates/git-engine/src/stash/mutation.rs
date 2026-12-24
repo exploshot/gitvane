@@ -8,7 +8,7 @@ use std::time::UNIX_EPOCH;
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    CheckoutNotificationType, Delta, ErrorCode, Index, IndexEntryFlag, ObjectType, Repository,
+    CheckoutNotificationType, Delta, ErrorCode, Index, IndexEntryFlag, Repository,
     StashApplyOptions, StashFlags, Status, StatusOptions,
 };
 use shared_errors::{Error, IndexMark, StashMutationRefusal};

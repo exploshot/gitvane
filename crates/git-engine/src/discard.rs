@@ -18,7 +18,7 @@ use shared_types::{
     DiscardOperation, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary,
 };
 
-use crate::atomic_write::{publish, publish_if_matches};
+use crate::atomic_write::{publish, publish_if_matches, sync_file};
 use crate::checkout_filters::{command, recovery_path};
 use crate::commit::is_intent_to_add;
 use crate::external_filter::with_clean_filters;

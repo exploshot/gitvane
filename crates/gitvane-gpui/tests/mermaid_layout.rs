@@ -4,6 +4,15 @@ use gitvane_gpui::model::{
 };
 use gitvane_gpui::theme;
 
+const NEUTRAL_FLOWCHART: &str = "flowchart LR
+  A[Browser] --> B[Gateway] -->|first request| C[Worker manager]
+  C -->|check package| D[Check] -->|start process| E[Worker with runtime]
+  E -->|ready: version and features| C
+  C <-->|long messages in several parts, up to 4 MiB| E
+  E -.->|nothing to do for a while| F[Stopped]
+  C -->|wake up| E
+  F --> E";
+
 const STATE_SOURCE: &str = "stateDiagram-v2
   [*] --> Idle
   Idle --> Waiting : Update available
@@ -59,13 +68,10 @@ fn flowchart_directions_preserve_bounds_and_edge_routing() {
         assert_eq!(layout.edges.iter().filter(|edge| edge.arrow).count(), 3);
         for edge in &layout.edges {
             assert!(layout.nodes.iter().all(|node| !crosses(node_rect(node), edge.tail, edge.tip)));
-            if let Some(label) = &edge.label {
+            if let Some((label, center)) = &edge.label {
                 let (w, h) = label_size(label);
                 assert!(inside(
-                    label_rect(
-                        (edge.label_center.0 - w / 2.0, edge.label_center.1 - h / 2.0),
-                        label
-                    ),
+                    label_rect((center.0 - w / 2.0, center.1 - h / 2.0), label),
                     layout.size
                 ));
             }
@@ -211,12 +217,9 @@ fn diagram_layouts_never_overlap_clip_or_cross_nodes() {
             .edges
             .iter()
             .filter_map(|edge| {
-                let text = edge.label.as_deref()?;
+                let (text, center) = edge.label.as_ref()?;
                 let (width, height) = label_size(text);
-                Some(label_rect(
-                    (edge.label_center.0 - width / 2.0, edge.label_center.1 - height / 2.0),
-                    text,
-                ))
+                Some(label_rect((center.0 - width / 2.0, center.1 - height / 2.0), text))
             })
             .collect();
         assert_eq!(labels.len(), layout.edges.iter().filter(|edge| edge.label.is_some()).count());
@@ -264,7 +267,10 @@ fn hostile_flowcharts_never_panic_and_stay_bounded() {
     let markers = format!("graph TD\nA -- {}", "--o".repeat(5_000));
     assert_eq!(Flowchart::parse(&markers).err(), Some(MermaidError::Unsupported));
     let circle = Flowchart::parse("graph TD\nA -- text--only --o B").expect("circle edge");
-    assert_eq!(circle.layout().edges[0].label.as_deref(), Some("text--only"));
+    assert_eq!(
+        circle.layout().edges[0].label.as_ref().map(|(label, _)| label.as_str()),
+        Some("text--only")
+    );
 
     let chain: String = (0..63).map(|at| format!("N{at} -.-> N{}\n", at + 1)).collect();
     let long: String = (0..65).map(|_| "N0 -.-> N63\n").collect();
@@ -315,13 +321,13 @@ fn back_edges_never_share_an_overlapping_collinear_segment() {
                         assert!(point.0 <= layout.size.0 - inset + EPS);
                         assert!(point.1 <= layout.size.1 - inset + EPS);
                     }
-                    if let Some(label) = &edge.label {
+                    if let Some((label, center)) = &edge.label {
                         let (w, h) = label_size(label);
                         let margin = theme::DIAGRAM_MARGIN_PX - EPS;
                         assert!(inside(
                             (
-                                edge.label_center.0 - w / 2.0 - margin,
-                                edge.label_center.1 - h / 2.0 - margin,
+                                center.0 - w / 2.0 - margin,
+                                center.1 - h / 2.0 - margin,
                                 w + margin * 2.0,
                                 h + margin * 2.0
                             ),
@@ -390,18 +396,15 @@ fn many_edges_on_one_node_keep_a_minimum_port_distance() {
 
 #[test]
 fn no_two_edges_share_the_same_end_point_on_a_node() {
-    let source = "flowchart LR
-  A[Browser] --> B[Gateway] -->|first request| C[Worker manager]
-  C -->|check package| D[Check] -->|start process| E[Worker with runtime]
-  E -->|ready: version and features| C
-  C <-->|long messages in several parts, up to 4 MiB| E
-  E -.->|nothing to do for a while| F[Stopped]
-  C -->|wake up| E
-  F --> E";
-    for source in [
-        source,
-        "flowchart LR\n A{Decision} --> B((Circle))\n A --> C(Rounded)\n B --> C\n C --> A",
-        "flowchart LR\n A{Decision} --> B((Circle))\n A --> C(Rounded)\n A --> D\n B --> C\n B --> D\n B --> A",
+    let mut diamond_tips = 0;
+    for (source, has_returning_edges) in [
+        (NEUTRAL_FLOWCHART, true),
+        ("flowchart LR\n A{Decision} --> B((Circle))\n A --> C(Rounded)\n B --> C", false),
+        ("flowchart LR\n A{Decision} --> B((Circle))\n A --> C(Rounded)\n B --> C\n C --> A", true),
+        (
+            "flowchart LR\n A{Decision} --> B((Circle))\n A --> C(Rounded)\n A --> D\n B --> C\n B --> D\n B --> A",
+            true,
+        ),
     ] {
         for direction in ["LR", "TB", "RL", "BT"] {
             let layout = Flowchart::parse(&source.replacen("LR", direction, 1))
@@ -441,18 +444,20 @@ fn no_two_edges_share_the_same_end_point_on_a_node() {
                         "{}: {at:?}",
                         node.label
                     );
-                    if at == start && node.shape == DiagramShape::Decision {
+                    if at == start && node.shape == DiagramShape::Decision && !has_returning_edges {
                         assert!(
                             (at.0 - node.center.0).abs() < 0.01
                                 || (at.1 - node.center.1).abs() < 0.01,
                             "small diamond fan-out uses tips"
                         );
+                        diamond_tips += 1;
                     }
                 }
             }
             assert_eq!(ports.len(), layout.edges.iter().filter(|edge| edge.arrow).count() * 2);
         }
     }
+    assert!(diamond_tips > 0);
 }
 
 #[test]
@@ -465,11 +470,11 @@ fn long_loop_labels_clear_nodes_and_back_labels_keep_the_first_gap() {
         let labels: Vec<_> = layout.edges.iter().filter(|edge| edge.label.is_some()).collect();
         assert_eq!(labels.len(), 1);
         let edge = labels[0];
-        let text = edge.label.as_deref().expect("loop label");
+        let (text, center) = edge.label.as_ref().expect("loop label");
         let (w, h) = label_size(text);
         assert!(
             !overlaps(
-                label_rect((edge.label_center.0 - w / 2.0, edge.label_center.1 - h / 2.0), text),
+                label_rect((center.0 - w / 2.0, center.1 - h / 2.0), text),
                 node_rect(&layout.nodes[0])
             ),
             "{direction}"
@@ -490,4 +495,100 @@ fn long_loop_labels_clear_nodes_and_back_labels_keep_the_first_gap() {
         checked += 1;
     }
     assert_eq!(checked, 4);
+}
+
+#[test]
+fn returning_edges_use_ports_on_the_side_facing_their_lane() {
+    for direction in ["LR", "RL", "TB", "BT"] {
+        let layout = Flowchart::parse(&NEUTRAL_FLOWCHART.replacen("LR", direction, 1))
+            .expect("neutral diagram")
+            .layout();
+        assert_eq!(layout.nodes.len(), 6);
+        let worker =
+            layout.nodes.iter().find(|node| node.label == "Worker with runtime").expect("worker");
+        let manager =
+            layout.nodes.iter().find(|node| node.label == "Worker manager").expect("manager");
+        let routes: Vec<_> = layout.edges.split_inclusive(|edge| edge.arrow).collect();
+        assert_eq!(routes.len(), 9);
+        let returning = routes
+            .iter()
+            .find(|route| {
+                route.iter().any(|edge| {
+                    edge.label.as_ref().is_some_and(|(label, _)| label.starts_with("ready:"))
+                })
+            })
+            .expect("returning edge");
+        let start = returning.first().expect("start").tail;
+        let end = returning.last().expect("end").tip;
+        for (port, node) in [(start, worker), (end, manager)] {
+            let distance = if matches!(direction, "LR" | "RL") {
+                (port.1 - (node.center.1 - node.size.1 / 2.0)).abs()
+            } else {
+                (port.0 - (node.center.0 - node.size.0 / 2.0)).abs()
+            };
+            assert!(distance < 0.01, "{direction}: {port:?}");
+        }
+    }
+}
+
+#[test]
+fn neutral_flowchart_labels_fit_straight_spans_and_clear_other_lines() {
+    use gitvane_gpui::model::Rect;
+    for direction in ["LR", "RL", "TB", "BT"] {
+        let layout = Flowchart::parse(&NEUTRAL_FLOWCHART.replacen("LR", direction, 1))
+            .expect("neutral diagram")
+            .layout();
+        let routes: Vec<_> = layout.edges.split_inclusive(|edge| edge.arrow).collect();
+        assert_eq!(routes.len(), 9);
+        let mut labels = 0;
+        for (owner, route) in routes.iter().enumerate() {
+            for label in route.iter().filter(|edge| edge.label.is_some()) {
+                labels += 1;
+                let (text, center) = label.label.as_ref().expect("label");
+                let size = label_size(text);
+                let rect =
+                    Rect::new(center.0 - size.0 / 2.0, center.1 - size.1 / 2.0, size.0, size.1);
+                assert!(
+                    route.iter().any(|span| {
+                        (span.tail.1 == span.tip.1
+                            && (span.tail.1 - center.1).abs() < 0.01
+                            && span.tail.0.min(span.tip.0) < rect.x
+                            && span.tail.0.max(span.tip.0) > rect.right())
+                            || (span.tail.0 == span.tip.0
+                                && (span.tail.0 - center.0).abs() < 0.01
+                                && span.tail.1.min(span.tip.1) < rect.y
+                                && span.tail.1.max(span.tip.1) > rect.bottom())
+                    }),
+                    "{direction}: label has no straight span"
+                );
+                for (other, path) in routes.iter().enumerate() {
+                    for span in *path {
+                        for node in &layout.nodes {
+                            assert!(
+                                !crosses(node_rect(node), span.tail, span.tip),
+                                "{direction}: line crosses a node"
+                            );
+                        }
+                        if other == owner
+                            && ((span.tail.0 == span.tip.0
+                                && (span.tail.0 - center.0).abs() < 0.01)
+                                || (span.tail.1 == span.tip.1
+                                    && (span.tail.1 - center.1).abs() < 0.01))
+                        {
+                            continue;
+                        }
+                        let wire = Rect::new(
+                            span.tail.0.min(span.tip.0),
+                            span.tail.1.min(span.tip.1),
+                            (span.tail.0 - span.tip.0).abs(),
+                            (span.tail.1 - span.tip.1).abs(),
+                        )
+                        .inflated(theme::CANVAS_EDGE_WIDTH_PX / 2.0);
+                        assert!(!rect.intersects(&wire), "{direction}: label crosses a line");
+                    }
+                }
+            }
+        }
+        assert_eq!(labels, 7);
+    }
 }

@@ -46,3 +46,45 @@ pub fn spawn_conversation<V: 'static>(
     })
     .detach();
 }
+
+pub fn spawn_review_stack<V: 'static>(
+    runtime: Result<crate::runtime::RepositoryRuntime>,
+    row: &crate::model::PullRequestRowView,
+    jobs: Entity<BackgroundJobs>,
+    messages: Entity<MessageCentre>,
+    slot: impl Fn(&mut V) -> Option<&mut crate::model::ReviewStackNav> + 'static,
+    cx: &mut Context<V>,
+) {
+    let target = crate::model::ReviewTarget::from_row(row);
+    let loading = async move {
+        let runtime = runtime?;
+        let Some(repository) = runtime.review_repository_path(target.workspace_review()).await?
+        else {
+            return Ok(crate::model::ReviewStackNav::Unlinked);
+        };
+        let listing = runtime.read_stack_listing(repository.path).await?;
+        Ok(crate::model::ReviewStackNav::from_stacks(
+            &listing.stacks,
+            &target,
+            &crate::model::ReviewStackNav::Pending,
+        ))
+    };
+    cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
+        let outcome = track(&jobs, &messages, copy::JOB_LOADING_REVIEW_STACK, loading, cx).await;
+        let Some(view) = this.upgrade() else { return };
+        view.update(cx, |view, cx| {
+            let Some(stack) = slot(view) else { return };
+            match outcome {
+                Ok(nav) => *stack = nav,
+                Err(error) => {
+                    *stack = crate::model::ReviewStackNav::Failed;
+                    messages.update(cx, |messages, cx| {
+                        messages.push_error(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
+                    });
+                }
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}

@@ -41,7 +41,7 @@ fn stack(nodes: Vec<StackNode>, edges: Vec<StackEdge>) -> Stack {
     }
 }
 
-fn sections(stack: Stack) -> Box<StackSections> {
+fn model(stack: Stack) -> StackModel {
     let mut model = StackModel::default();
     model.set_data(
         StackPanelData {
@@ -62,7 +62,11 @@ fn sections(stack: Stack) -> Box<StackSections> {
         },
         0,
     );
-    match model.body(0, &[], false, Some(TRUNK)) {
+    model
+}
+
+fn sections(stack: Stack) -> Box<StackSections> {
+    match model(stack).body(0, &[], false, Some(TRUNK)) {
         StackBody::Sections(sections) => sections,
         other => panic!("expected sections, got {other:?}"),
     }
@@ -112,4 +116,34 @@ fn a_fork_only_shows_a_fold_arrow_at_the_branch_point() {
 
     let trunk = sections.trunk.as_ref().expect("a trunk row");
     assert!(!trunk.rail.segments.is_empty(), "the trunk row never receives the base row's line");
+}
+
+#[test]
+fn folding_a_fork_preserves_every_visible_layer_number() {
+    let mut model = model(stack(
+        vec![node("base"), node("fork"), node("left"), node("right"), node("other")],
+        vec![
+            edge("fork", "base"),
+            edge("left", "fork"),
+            edge("right", "fork"),
+            edge("other", "base"),
+        ],
+    ));
+    let StackBody::Sections(before) = model.body(0, &[], false, Some(TRUNK)) else {
+        panic!("stack sections");
+    };
+    assert_eq!(before.table.len(), 5);
+    model.toggle_lane(1).expect("fold the fork");
+    let StackBody::Sections(after) = model.body(0, &[], false, Some(TRUNK)) else {
+        panic!("folded sections");
+    };
+    assert_eq!(after.table.len(), before.table.len() - 2);
+    for row in &after.table {
+        let original = before
+            .table
+            .iter()
+            .find(|original| original.branch == row.branch)
+            .expect("visible layer in full stack");
+        assert_eq!(row.number, original.number, "{}", row.branch);
+    }
 }

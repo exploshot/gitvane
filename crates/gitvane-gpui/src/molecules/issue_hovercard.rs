@@ -4,7 +4,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, SharedString, div, px, rgb};
+use gpui::{AnyElement, App, Div, ElementId, MouseButton, SharedString, Window, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ClickHandler, action_click, avatar, badge, muted_text, press,
@@ -20,8 +20,8 @@ use crate::model::{
     is_subtask_of_relation,
 };
 use crate::molecules::{
-    CommentCard, CommentFold, CommentTime, DetailColumns, comment_card, hovercard_frame,
-    hovercard_header, menu_row,
+    CommentCard, CommentFold, CommentTime, DetailColumns, DropdownAlign, comment_card,
+    dropdown_host, hovercard_frame, hovercard_header, menu_row,
 };
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
@@ -200,6 +200,7 @@ fn relation_line(
     id: impl Into<gpui::ElementId>,
     row: &RelationRow<'_>,
     on_open: Option<&LinkedIssueOpen>,
+    on_browser: Option<&LinkedIssueOpen>,
 ) -> AnyElement {
     let line = layout::inline(layout::NORMAL)
         .min_w_0()
@@ -210,19 +211,84 @@ fn relation_line(
         .children(
             row.state.map(|state| badge(SharedString::from(state.to_owned()), BadgeTone::Neutral)),
         );
-    match on_open {
-        Some(on_open) => {
-            let key = row.key.to_owned();
-            let on_open = Rc::clone(on_open);
-            pressable(line, id, press(move |_, _, cx| on_open(&key, cx))).into_any_element()
-        }
-        None => line.into_any_element(),
+    RelationLine {
+        id: id.into(),
+        line,
+        key: row.key.to_owned(),
+        on_open: on_open.cloned(),
+        on_browser: on_browser.cloned(),
+    }
+    .into_any_element()
+}
+
+#[derive(IntoElement)]
+struct RelationLine {
+    id: ElementId,
+    line: Div,
+    key: String,
+    on_open: Option<LinkedIssueOpen>,
+    on_browser: Option<LinkedIssueOpen>,
+}
+
+impl RenderOnce for RelationLine {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = format!("{}-{}-browser-menu", self.id, self.key);
+        let state = window.use_keyed_state(key, cx, |_, _| false);
+        let show = state.clone();
+        let close = state.clone();
+        let pick = state.clone();
+        let key = self.key.clone();
+        let trigger = pressable(
+            self.line,
+            self.id.clone(),
+            self.on_open.map(|open| {
+                Box::new(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| open(&key, cx))
+                    as ClickHandler
+            }),
+        )
+        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            show.update(cx, |open, cx| {
+                *open = true;
+                cx.notify();
+            });
+            cx.stop_propagation();
+        });
+        let menu = self.on_browser.filter(|_| *state.read(cx)).map(|browser| {
+            menu_row(
+                (self.id.clone(), "browser"),
+                copy::REPO_PR_OPEN_BROWSER,
+                false,
+                press(move |_, _, cx| {
+                    pick.update(cx, |open, cx| {
+                        *open = false;
+                        cx.notify();
+                    });
+                    browser(&self.key, cx);
+                }),
+            )
+            .into_any_element()
+        });
+        dropdown_host(
+            (self.id, "menu"),
+            trigger,
+            menu,
+            theme::TAB_MENU_WIDTH_PX,
+            DropdownAlign::Start,
+            move |_, _, cx| {
+                close.update(cx, |open, cx| {
+                    *open = false;
+                    cx.notify();
+                });
+            },
+        )
+        .w_full()
     }
 }
 
 fn subtasks_section(
     issue: &TrackerIssuePreview,
     on_issue: Option<&LinkedIssueOpen>,
+    on_browser: Option<&LinkedIssueOpen>,
     show_all: bool,
     on_action: &ActionHandler<IssuesAction>,
 ) -> Option<Div> {
@@ -242,7 +308,12 @@ fn subtasks_section(
             }))
             .children(progress.map(|count| progress_bar(count.resolved, count.total)));
     for (index, link) in rows.iter().take(visible).enumerate() {
-        block = block.child(relation_line(("subtask-row", index), &tracker_row(link), on_issue));
+        block = block.child(relation_line(
+            ("subtask-row", index),
+            &tracker_row(link),
+            on_issue,
+            on_browser,
+        ));
     }
     if rows.len() > visible {
         block = block.child(text_action(
@@ -280,6 +351,7 @@ fn relation_groups(issue: &TrackerIssuePreview) -> BTreeMap<String, Vec<Relation
 fn linked_issues_section(
     issue: &TrackerIssuePreview,
     on_issue: Option<&LinkedIssueOpen>,
+    on_browser: Option<&LinkedIssueOpen>,
     resolved_expanded: &BTreeSet<u64>,
     on_action: &ActionHandler<IssuesAction>,
 ) -> Option<Div> {
@@ -290,9 +362,7 @@ fn linked_issues_section(
     let mut block = layout::column(layout::NORMAL);
     for (group_index, (relation, rows)) in groups.into_iter().enumerate() {
         let total = rows.len();
-        let (active, resolved): (Vec<_>, Vec<_>) = rows
-            .into_iter()
-            .partition(|row| !row.resolved || total < theme::DETAIL_LINKED_FOLD_FROM_ROWS);
+        let (active, resolved): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| !row.resolved);
         let group_key = relation_key(&relation);
         let expanded = resolved_expanded.contains(&group_key);
         let group_id = format!("linked-group-{group_index}");
@@ -303,6 +373,7 @@ fn linked_issues_section(
                 (SharedString::from(format!("{group_id}-row")), index),
                 row,
                 on_issue,
+                on_browser,
             ));
         }
         if !resolved.is_empty() {
@@ -312,13 +383,14 @@ fn linked_issues_section(
                         (SharedString::from(format!("{group_id}-resolved-row")), index),
                         row,
                         on_issue,
+                        on_browser,
                     ));
                 }
             }
             let label = if expanded {
                 copy::SHOW_FEWER.to_owned()
             } else {
-                copy::issue_linked_folded(resolved.len(), copy::ISSUE_LINKED_RESOLVED)
+                copy::issue_linked_folded(resolved.len())
             };
             group = group.child(text_action(
                 SharedString::from(format!("{group_id}-toggle")),
@@ -385,6 +457,7 @@ pub struct IssueDetailProps<'a> {
     pub compact: bool,
     pub shows_points: bool,
     pub on_issue: Option<&'a LinkedIssueOpen>,
+    pub on_browser: Option<&'a LinkedIssueOpen>,
     pub on_pull_request: Option<&'a LinkedIssueOpen>,
     pub comment_order: CommentOrder,
     pub comment_expanded: &'a BTreeSet<usize>,
@@ -409,6 +482,7 @@ pub fn issue_detail_content(
         compact,
         shows_points,
         on_issue,
+        on_browser,
         on_pull_request,
         comment_order,
         comment_expanded,
@@ -455,7 +529,22 @@ pub fn issue_detail_content(
         (None, None) => None,
         (prs, relations) => Some(layout::column(layout::COMPACT).children(prs).children(
             relations.into_iter().flatten().enumerate().map(|(index, link)| {
-                relation_line(("issue-pr", index), &provider_row(link), on_pull_request)
+                let browser = link
+                    .web_url
+                    .as_ref()
+                    .filter(|url| crate::model::is_browsable(url))
+                    .and_then(|url| {
+                        on_browser.map(|open| {
+                            let (url, open) = (url.clone(), Rc::clone(open));
+                            Rc::new(move |_: &str, cx: &mut App| open(&url, cx)) as LinkedIssueOpen
+                        })
+                    });
+                relation_line(
+                    ("issue-pr", index),
+                    &provider_row(link),
+                    on_pull_request,
+                    browser.as_ref(),
+                )
             }),
         )),
     };
@@ -488,7 +577,7 @@ pub fn issue_detail_content(
         .children(description_section)
         .children(attachments.map(|body| section(copy::TRIAGE_FILES, None, body)))
         .children(
-            subtasks_section(issue, on_issue, subtasks_show_all, on_action)
+            subtasks_section(issue, on_issue, on_browser, subtasks_show_all, on_action)
                 .map(|body| section(copy::TRIAGE_SUBTASKS, None, body)),
         )
         .children(
@@ -510,7 +599,7 @@ pub fn issue_detail_content(
         .children(development.map(|body| section(copy::JIRA_DEVELOPMENT, None, body)));
     let late = layout::column(layout::NORMAL)
         .children(
-            linked_issues_section(issue, on_issue, linked_resolved_expanded, on_action)
+            linked_issues_section(issue, on_issue, on_browser, linked_resolved_expanded, on_action)
                 .map(|body| section(copy::ISSUE_LINKED_ISSUES, None, body)),
         )
         .children(

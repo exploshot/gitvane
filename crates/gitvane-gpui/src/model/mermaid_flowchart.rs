@@ -144,6 +144,7 @@ const OPEN_LINK_MIN: usize = 3;
 const MAX_EDGE_LANES: usize = 1024;
 const WIDE_RATIO: f32 = 3.0;
 const WIDE_WRAP_CHARS: usize = 24;
+const EXTERIOR_LABEL_CLEARANCE_FACTOR: f32 = 4.0;
 pub(super) const QUOTE: char = '"';
 
 fn title_statement(line: &str) -> Option<&str> {
@@ -650,13 +651,19 @@ impl Flowchart {
             |(width, height): Axes| if horizontal { (width, height) } else { (height, width) };
         let drawn = |edge: &Edge| edge.spec.line != LineStyle::Hidden;
         let rank = self.ranks();
+        let is_rail_candidate =
+            |edge: &Edge| drawn(edge) && edge.from != edge.to && rank[edge.from] >= rank[edge.to];
         let mut sizes: Vec<Axes> = self.nodes.iter().map(|node| node.size(horizontal)).collect();
         let mut entry_ports = vec![0usize; self.nodes.len()];
         let mut exit_ports = vec![0usize; self.nodes.len()];
         let mut loop_ports = vec![0usize; self.nodes.len()];
+        let mut return_ports = vec![0usize; self.nodes.len()];
         for edge in self.edges.iter().filter(|edge| drawn(edge)) {
             if edge.from == edge.to {
                 loop_ports[edge.from] += 2;
+            } else if is_rail_candidate(edge) {
+                return_ports[edge.from] += 1;
+                return_ports[edge.to] += 1;
             } else {
                 exit_ports[edge.from] += 1;
                 entry_ports[edge.to] += 1;
@@ -664,13 +671,18 @@ impl Flowchart {
         }
         for (index, size) in sizes.iter_mut().enumerate() {
             let (main, cross) = axes(*size);
-            let cross_min = (entry_ports[index].max(exit_ports[index]) + 1) as f32
-                * theme::DIAGRAM_MIN_PORT_GAP_PX;
-            let main_min = if loop_ports[index] == 0 || self.nodes[index].shape == DiagramShape::Bar
+            let port_spacing = if loop_ports[index].max(return_ports[index]) > 0 {
+                theme::DIAGRAM_MIN_PORT_GAP_PX * 2.0
+            } else {
+                theme::DIAGRAM_MIN_PORT_GAP_PX
+            };
+            let cross_min = (entry_ports[index].max(exit_ports[index]) + 1) as f32 * port_spacing;
+            let main_min = if loop_ports[index].max(return_ports[index]) == 0
+                || self.nodes[index].shape == DiagramShape::Bar
             {
                 main
             } else {
-                (loop_ports[index] + 1) as f32 * theme::DIAGRAM_MIN_PORT_GAP_PX
+                (loop_ports[index].max(return_ports[index]) + 1) as f32 * port_spacing
             };
             let (main, cross) = (main.max(main_min), cross.max(cross_min));
             *size = if self.nodes[index].shape == DiagramShape::Circle {
@@ -711,7 +723,6 @@ impl Flowchart {
             let label_step = between.len().saturating_sub(1) / 2;
             let owner = self.groups.common(items.owner[upper], items.owner[lower]);
             let mut path = vec![upper];
-            let mut label_item = None;
             for (step, level) in between.enumerate() {
                 let carries = step == label_step && label.is_some();
                 let (main, cross) = match label {
@@ -719,13 +730,10 @@ impl Flowchart {
                     _ => (theme::DIAGRAM_EDGE_LANE_PX, theme::DIAGRAM_EDGE_LANE_PX),
                 };
                 let dummy = items.push(level, main, cross, owner);
-                if carries {
-                    label_item = Some(dummy);
-                }
                 path.push(dummy);
             }
             path.push(lower);
-            chains.push(Chain { edge: index, path, label: label_item });
+            chains.push(Chain { edge: index, path });
         }
         let count = items.rank.len();
         let (mut up, mut down) = (vec![Vec::new(); count], vec![Vec::new(); count]);
@@ -756,8 +764,6 @@ impl Flowchart {
             }
         }
         groups.arrange(&items, depth, &mut center);
-        let is_rail_candidate =
-            |edge: &Edge| drawn(edge) && edge.from != edge.to && rank[edge.from] >= rank[edge.to];
         let next_gap = |level: usize| {
             let mut next = level + 1;
             while next < depth && layers[next].is_empty() {
@@ -839,7 +845,15 @@ impl Flowchart {
                 Some(PlacedNode { style: self.styles.group(id), ..placed_group(title, a, b) })
             })
             .collect();
-        let side = |edge: &Edge, tail: bool| (edge.from == edge.to, tail && edge.from != edge.to);
+        let side = |edge: &Edge, tail: bool| {
+            if edge.from == edge.to {
+                (true, true)
+            } else if is_rail_candidate(edge) {
+                (true, false)
+            } else {
+                (false, tail)
+            }
+        };
         let port = |index: usize, tail: bool| {
             let edge = &self.edges[index];
             let node = if tail { edge.from } else { edge.to };
@@ -858,8 +872,17 @@ impl Flowchart {
             let before = peers.filter(|(other, _, end)| (*other, !*end) < (index, !tail)).count();
             let mut fraction = (before + 1) as f32 / (count + 1) as f32 - 0.5;
             let shape = self.nodes[node].shape;
-            if shape == DiagramShape::Decision && tail && count <= 3 && loop_ports[node] == 0 {
+            if shape == DiagramShape::Decision
+                && !node_side.0
+                && tail
+                && count <= 3
+                && loop_ports[node] == 0
+                && return_ports[node] == 0
+            {
                 fraction = if count == 1 { 0.0 } else { before as f32 / (count - 1) as f32 - 0.5 };
+            }
+            if loop_ports[node].max(return_ports[node]) > 0 {
+                fraction *= 0.5;
             }
             let (main, cross) = axes(sizes[node]);
             let (along, across) = if node_side.0 { (cross, main) } else { (main, cross) };
@@ -880,37 +903,30 @@ impl Flowchart {
             match node_side {
                 (false, false) => (middle(node) - reach, center[node] + offset),
                 (false, true) => (middle(node) + reach, center[node] + offset),
-                (true, _) => (middle(node) + offset, center[node] + reach),
+                (true, true) => (middle(node) + offset, center[node] + reach),
+                (true, false) => (middle(node) + offset, center[node] - reach),
             }
         };
-        let mut edges = Vec::new();
-        let mut route = |edge: &Edge, points: &[Axes], label: Option<Axes>| {
-            let points: Vec<_> = points.iter().map(|&(main, cross)| screen(main, cross)).collect();
-            let smooth = crate::model::rounded_polyline(&points, crate::model::CORNER_RADIUS_PX);
-            for (step, pair) in smooth.windows(2).enumerate() {
-                let tail = pair[0];
-                edges.push(PlacedEdge {
-                    tail,
-                    tip: pair[1],
-                    label: (step == 0 && label.is_some())
-                        .then(|| edge.spec.label.clone())
-                        .flatten(),
-                    label_center: label.map_or(tail, |at| screen(at.0, at.1)),
-                    arrow: edge.spec.arrow && step + 2 == smooth.len(),
-                    back: edge.spec.back && step == 0,
-                    dashed: edge.spec.line == LineStyle::Dashed,
-                });
-            }
-        };
+        let mut routes = Vec::new();
         for chain in &chains {
             let edge = &self.edges[chain.edge];
             let (start, end) = (port(chain.edge, true), port(chain.edge, false));
             let mut points = Vec::new();
-            let label = if let Some(rail) = rails[chain.edge] {
+            if let Some(rail) = rails[chain.edge] {
                 let from = lanes[chain.edge][next_gap(items.rank[edge.from])];
                 let to = lanes[chain.edge][items.rank[edge.to]];
-                points.extend([start, (from, start.1), (from, rail), (to, rail), (to, end.1), end]);
-                Some(((from + to) / 2.0, rail))
+                let leave = (start.0, start.1 - theme::DIAGRAM_EDGE_LANE_PX);
+                let enter = (end.0, end.1 - theme::DIAGRAM_EDGE_LANE_PX);
+                points.extend([
+                    start,
+                    leave,
+                    (from, leave.1),
+                    (from, rail),
+                    (to, rail),
+                    (to, enter.1),
+                    enter,
+                    end,
+                ]);
             } else {
                 let at = |item: usize| (middle(item), center[item]);
                 for pair in chain.path.windows(2) {
@@ -919,8 +935,7 @@ impl Flowchart {
                     let lane = lanes[chain.edge][items.rank[pair[1]]];
                     points.extend([a, (lane, a.1), (lane, b.1), b]);
                 }
-                chain.label.map(|item| (middle(item), center[item]))
-            };
+            }
             let border = |group: Option<usize>| group.and_then(|group| frames[group]);
             if let Some(frame) = border(edge.to_group) {
                 frame.stop(&mut points);
@@ -930,17 +945,41 @@ impl Flowchart {
                 frame.stop(&mut points);
                 points.reverse();
             }
-            route(edge, &crate::model::edge_router::simplified(points), label);
+            routes.push((chain.edge, crate::model::edge_router::simplified(points)));
         }
-        for &(index, offset, label_cross) in &loops {
+        for &(index, offset, _) in &loops {
             let edge = &self.edges[index];
             let (_, cross_size) = axes(sizes[edge.from]);
             let base = center[edge.from] + cross_size / 2.0;
             let rail = base + offset + theme::DIAGRAM_SELF_LOOP_PX;
             let (start, end) = (port(index, true), port(index, false));
-            let corners = [start, (start.0, rail), (end.0, rail), end];
-            let label = rail + (theme::CANVAS_EDGE_WIDTH_PX + label_cross) / 2.0;
-            route(edge, &corners, Some(((start.0 + end.0) / 2.0, label)));
+            routes.push((index, vec![start, (start.0, rail), (end.0, rail), end]));
+        }
+        let mut routes: Vec<_> = routes
+            .into_iter()
+            .map(|(index, points)| {
+                (
+                    index,
+                    points.into_iter().map(|(main, cross)| screen(main, cross)).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        let labels = place_labels(&mut routes, &self.edges, &nodes, &placed_groups, horizontal);
+        let mut edges = Vec::new();
+        for ((index, points), label) in routes.into_iter().zip(labels) {
+            let edge = &self.edges[index];
+            let smooth = crate::model::rounded_polyline(&points, crate::model::CORNER_RADIUS_PX);
+            for (step, pair) in smooth.windows(2).enumerate() {
+                let tail = pair[0];
+                edges.push(PlacedEdge {
+                    tail,
+                    tip: pair[1],
+                    label: edge.spec.label.clone().zip(label.filter(|_| step == 0)),
+                    arrow: edge.spec.arrow && step + 2 == smooth.len(),
+                    back: edge.spec.back && step == 0,
+                    dashed: edge.spec.line == LineStyle::Dashed,
+                });
+            }
         }
         let bounds = nodes.iter().chain(&placed_groups).map(|node| (node.center, node.size)).chain(
             edges.iter().flat_map(|edge| {
@@ -964,7 +1003,7 @@ impl Flowchart {
                             (base, (dy.abs() * width, dx.abs() * width))
                         }),
                 )
-                .chain(edge.label.as_deref().map(|label| (edge.label_center, label_size(label))))
+                .chain(edge.label.as_ref().map(|(label, center)| (*center, label_size(label))))
             }),
         );
         let (low, high) =
@@ -984,7 +1023,9 @@ impl Flowchart {
         for edge in &mut edges {
             shift(&mut edge.tail);
             shift(&mut edge.tip);
-            shift(&mut edge.label_center);
+            if let Some((_, center)) = &mut edge.label {
+                shift(center);
+            }
         }
         FlowchartLayout {
             size: (high.0 - low.0 + margin * 2.0, high.1 - low.1 + margin * 2.0),
@@ -993,6 +1034,128 @@ impl Flowchart {
             edges,
         }
     }
+}
+
+fn label_rect(center: Vertex, size: Vertex) -> crate::model::Rect {
+    crate::model::Rect::new(center.0 - size.0 / 2.0, center.1 - size.1 / 2.0, size.0, size.1)
+}
+
+fn segment_rect(a: Vertex, b: Vertex) -> crate::model::Rect {
+    crate::model::Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs())
+        .inflated(theme::CANVAS_EDGE_WIDTH_PX / 2.0)
+}
+
+fn place_labels(
+    routes: &mut [(usize, Vec<Vertex>)],
+    edges: &[Edge],
+    nodes: &[PlacedNode],
+    groups: &[PlacedNode],
+    horizontal: bool,
+) -> Vec<Option<Vertex>> {
+    let clearance = crate::model::CORNER_RADIUS_PX + theme::CANVAS_EDGE_WIDTH_PX;
+    let obstacles: Vec<_> = nodes
+        .iter()
+        .map(|node| label_rect(node.center, node.size))
+        .chain(groups.iter().map(|group| {
+            let size = label_size(&group.label);
+            label_rect((group.center.0, group.center.1 - group.size.1 / 2.0 + size.1 / 2.0), size)
+        }))
+        .collect();
+    let original = routes.to_vec();
+    let mut labels = vec![None; routes.len()];
+    let mut occupied = Vec::new();
+    for (index, (edge, points)) in original.iter().enumerate() {
+        let Some(text) = edges[*edge].spec.label.as_deref() else { continue };
+        let size = label_size(text);
+        let candidate = points.windows(2).enumerate().find_map(|(segment, pair)| {
+            let (a, b) = (pair[0], pair[1]);
+            let fits = (a.1 == b.1 && (a.0 - b.0).abs() >= size.0 + clearance * 2.0)
+                || (a.0 == b.0 && (a.1 - b.1).abs() >= size.1 + clearance * 2.0);
+            if !fits {
+                return None;
+            }
+            let center = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            let rect = label_rect(center, size).inflated(clearance);
+            let blocked =
+                obstacles.iter().chain(&occupied).any(|obstacle| rect.intersects(obstacle))
+                    || original.iter().enumerate().chain(routes.iter().enumerate()).any(
+                        |(other, (_, path))| {
+                            path.windows(2).enumerate().any(|(step, pair)| {
+                                (other != index || step != segment)
+                                    && rect.intersects(&segment_rect(pair[0], pair[1]))
+                            })
+                        },
+                    );
+            (!blocked).then_some(center)
+        });
+        if let Some(center) = candidate {
+            labels[index] = Some(center);
+            occupied.push(label_rect(center, size).inflated(clearance));
+            continue;
+        }
+        let axes = |(x, y): Vertex| if horizontal { (x, y) } else { (y, x) };
+        let (right, low, high) = routes
+            .iter()
+            .flat_map(|(_, path)| path.iter().copied())
+            .chain(
+                obstacles
+                    .iter()
+                    .chain(&occupied)
+                    .flat_map(|rect| [(rect.x, rect.y), (rect.right(), rect.bottom())]),
+            )
+            .map(axes)
+            .fold((f32::MIN, f32::MAX, f32::MIN), |(right, low, high), point| {
+                (right.max(point.0), low.min(point.1), high.max(point.1))
+            });
+        let size = axes(size);
+        let start = axes(points[0]);
+        let end = axes(points[points.len() - 1]);
+        let cross_port = start.0 == axes(points[1]).0;
+        let self_loop = edges[*edge].from == edges[*edge].to;
+        let keep = if cross_port && !self_loop && points.len() > 4 { 2 } else { 1 };
+        let last = points.len() - keep - 1;
+        let (mut a, mut b) = if points.len() > keep * 2 {
+            (axes(points[keep]), axes(points[last]))
+        } else {
+            let middle = ((start.0 + end.0) / 2.0, (start.1 + end.1) / 2.0);
+            (
+                ((start.0 + middle.0) / 2.0, (start.1 + middle.1) / 2.0),
+                ((end.0 + middle.0) / 2.0, (end.1 + middle.1) / 2.0),
+            )
+        };
+        let side = if self_loop { 1.0 } else { -1.0 };
+        let cross = if self_loop { high } else { low } + side * (size.1 + clearance * 2.0);
+        let outer = right + size.0 + clearance * EXTERIOR_LABEL_CLEARANCE_FACTOR;
+        let farther = cross + side * (size.1 + clearance * 2.0);
+        let mut detour = points[..keep].to_vec();
+        let loop_end = b;
+        if self_loop {
+            let source = &nodes[edges[*edge].from];
+            let main = axes(source.center).0;
+            let band_end = nodes
+                .iter()
+                .filter(|node| axes(node.center).0 == main)
+                .map(|node| main + axes(node.size).0 / 2.0)
+                .fold(main, f32::max);
+            detour.push(axes(a));
+            a.0 = band_end + clearance;
+            b.0 = band_end + clearance * 2.0;
+        }
+        detour.extend(
+            [a, (a.0, cross), (outer, cross), (outer, farther), (b.0, farther), b]
+                .into_iter()
+                .map(axes),
+        );
+        if self_loop {
+            detour.push(axes(loop_end));
+        }
+        detour.extend_from_slice(&points[points.len() - keep..]);
+        let center = axes((outer - size.0 / 2.0 - clearance * 2.0, cross));
+        labels[index] = Some(center);
+        occupied.push(label_rect(center, axes(size)).inflated(clearance));
+        routes[index].1 = detour;
+    }
+    labels
 }
 
 pub(super) type Axes = (f32, f32);
@@ -1020,7 +1183,6 @@ impl Items {
 struct Chain {
     edge: usize,
     path: Vec<usize>,
-    label: Option<usize>,
 }
 
 fn mean_or(values: impl Iterator<Item = f32>, fallback: f32) -> f32 {
@@ -1094,8 +1256,7 @@ impl PlacedNode {
 pub struct PlacedEdge {
     pub tail: Vertex,
     pub tip: Vertex,
-    pub label: Option<String>,
-    pub label_center: Vertex,
+    pub label: Option<(String, Vertex)>,
     pub arrow: bool,
     pub back: bool,
     pub dashed: bool,
@@ -1127,9 +1288,8 @@ impl From<FlowchartLayout> for DiagramLayout {
             if edge.back {
                 diagram.arrows.push((edge.tip, edge.tail));
             }
-            if let Some(label) = edge.label {
+            if let Some((label, (x, y))) = edge.label {
                 let (width, height) = label_size(&label);
-                let (x, y) = edge.label_center;
                 diagram.labels.push(((x - width / 2.0, y - height / 2.0), label));
             }
         }

@@ -93,6 +93,7 @@ pub const STACK_REPOSITORY_UNAVAILABLE: &str =
     "Repository unavailable. Refresh or reopen it to see stacks.";
 pub const STACK_ACTION_ADOPT: &str = "Adopt stack";
 pub const STACK_ACTION_ADOPT_INTO: &str = "Update saved stack";
+pub const STACK_ACTION_ADD: &str = "Add to stack";
 pub const STACK_CANDIDATE_MAX_ADOPT_OVERLAPS: usize = 1;
 pub const STACK_ACTION_CHECKOUT: &str = "Check out";
 pub const STACK_ACTION_CHECKOUT_REMOTE: &str = "Check out tip";
@@ -855,4 +856,8 @@ pub fn stack_plan_base_label(base: &str) -> String {
 
 pub fn stack_anchor_next(explanation: &str, next: &str) -> String {
     format!("{explanation} {next}")
+}
+
+pub fn stack_candidate_addition(parent: &str) -> String {
+    format!("Adds 1 branch on {parent}")
 }

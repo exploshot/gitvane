@@ -1,4 +1,5 @@
 use crate::common;
+use test_support::commit_child_tree;
 
 use common::{assert_failure, assert_success, create_contained_branch, json_in};
 use git2::BranchType;
@@ -302,16 +303,14 @@ fn branch_delete_refuses_a_branch_checked_out_in_a_linked_worktree_like_git() {
 }
 
 fn create_unmerged_branch(fixture: &common::Fixture, name: &str) {
-    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
-    let mut builder = fixture.repo.treebuilder(Some(&head_commit.tree().unwrap())).unwrap();
-    let blob = fixture.repo.blob(b"unmerged\n").unwrap();
-    builder.insert("unmerged.txt", blob, 0o100_644).unwrap();
-    let tree = fixture.repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    let tip = fixture
-        .repo
-        .commit(None, &signature, &signature, "diverged", &tree, &[&head_commit])
-        .unwrap();
+    let tip = commit_child_tree(
+        &fixture.repo,
+        None,
+        fixture.head,
+        &[("unmerged.txt", "unmerged\n")],
+        "diverged",
+        &common::signature(),
+    );
     let tip_commit = fixture.repo.find_commit(tip).unwrap();
     fixture.repo.branch(name, &tip_commit, false).unwrap();
 }
@@ -541,7 +540,7 @@ fn branch_hygiene_remove_refuses_fresh_report_after_branch_tip_moves() {
     let linked_repo = git2::Repository::open(&worktree_path).unwrap();
     let parent = linked_repo.head().unwrap().peel_to_commit().unwrap();
     let tree = parent.tree().unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let moved_tip = linked_repo
         .commit(Some("HEAD"), &signature, &signature, FRESH_ADVANCED_MESSAGE, &tree, &[&parent])
         .unwrap();

@@ -33,7 +33,7 @@ fn tag_list_matches_git_for_lightweight_and_annotated_tags() {
     let fixture = common::repository();
     let commit = fixture.repo.find_object(fixture.head, None).unwrap();
     fixture.repo.tag_lightweight("v0.9", &commit, false).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     fixture.repo.tag("v1.0", &commit, &signature, "release", false).unwrap();
     let git = Command::new("git").arg("tag").current_dir(&fixture.path).output().unwrap();
     let gv = common::gv_in(&fixture.path, ["tag", "list"]);
@@ -49,7 +49,7 @@ fn tag_delete_matches_git_for_lightweight_and_annotated_tags() {
         for fixture in [&stock, &gv] {
             let commit = fixture.repo.find_object(fixture.head, None).unwrap();
             if annotated {
-                let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+                let signature = crate::common::signature();
                 fixture.repo.tag("v1.0", &commit, &signature, "release", false).unwrap();
             } else {
                 fixture.repo.tag_lightweight("v1.0", &commit, false).unwrap();

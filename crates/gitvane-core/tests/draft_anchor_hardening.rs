@@ -1,3 +1,4 @@
+use test_support::commit_blob_tree;
 #[path = "../../store/tests/support/record_seed.rs"]
 mod record_seed;
 use record_seed::SeedStore;
@@ -448,12 +449,9 @@ async fn refused_stack_deletion_preserves_restore_ref() {
     let root = tempfile::tempdir().expect("fixture root");
     let repo_path = root.path().join("repo");
     let repository = git2::Repository::init(&repo_path).expect("repository initialized");
-    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree id");
-    let tree = repository.find_tree(tree_id).expect("tree");
-    let signature = git2::Signature::now("fixture", "fixture@example.test").expect("signature");
-    let commit_id = repository
-        .commit(Some("refs/heads/main"), &signature, &signature, "Fixture", &tree, &[])
-        .expect("commit");
+    let signature = test_support::signature("fixture", "fixture@example.test");
+    let commit_id =
+        commit_blob_tree(&repository, Some("refs/heads/main"), &[], &[], "Fixture", &signature);
     let sql =
         Arc::new(store::open_app_sql_store(&root.path().join("state")).expect("fixture store"));
     let repository_identity =
@@ -535,12 +533,9 @@ async fn failed_restore_ref_deletion_keeps_stack_available_for_retry() {
     let root = tempfile::tempdir().expect("fixture root");
     let repo_path = root.path().join("repo");
     let repository = git2::Repository::init(&repo_path).expect("repository initialized");
-    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree id");
-    let tree = repository.find_tree(tree_id).expect("tree");
-    let signature = git2::Signature::now("fixture", "fixture@example.test").expect("signature");
-    let commit_id = repository
-        .commit(Some("refs/heads/main"), &signature, &signature, "Fixture", &tree, &[])
-        .expect("commit");
+    let signature = test_support::signature("fixture", "fixture@example.test");
+    let commit_id =
+        commit_blob_tree(&repository, Some("refs/heads/main"), &[], &[], "Fixture", &signature);
     let sql =
         Arc::new(store::open_app_sql_store(&root.path().join("state")).expect("fixture store"));
     let repository_identity =

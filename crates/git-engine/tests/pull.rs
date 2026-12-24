@@ -1,4 +1,5 @@
 use crate::common;
+use test_support::commit_child_tree;
 
 use common::{
     bare_remote::{BareRemoteFixture, MAIN_REF, REMOTE_CONTENT, TRACKED_FILE, TRACKING_REF},
@@ -167,10 +168,7 @@ fn configured_merge_policy_merges_diverged_branches_like_git() {
         config.set_bool("pull.rebase", false).unwrap();
         test_support::configure_identity(repository, COMMITTER_NAME, COMMITTER_EMAIL);
         let parent = repository.head().unwrap().target().unwrap();
-        write_file(repository.workdir().unwrap(), LOCAL_FILE, LOCAL_CONTENT);
-        let mut index = repository.index().unwrap();
-        index.add_path(Path::new(LOCAL_FILE)).unwrap();
-        index.write().unwrap();
+        test_support::write_and_stage(repository, LOCAL_FILE, LOCAL_CONTENT);
         commit_all(repository, LOCAL_MESSAGE, Some(parent));
     }
     let advanced = fixture.advance_remote();
@@ -724,7 +722,7 @@ fn rejected_push_pull_integrates_origin_feature_instead_of_configured_origin_mai
         let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
         let main = fixture.advance_remote();
         let feature_ref = "refs/heads/feature";
-        let feature = test_support::commit_child_tree(
+        let feature = commit_child_tree(
             &fixture.remote,
             Some(feature_ref),
             base,

@@ -1,4 +1,4 @@
-use crate::common::ScratchRepo as Fixture;
+use test_support::ScratchRepo as Fixture;
 
 use std::path::PathBuf;
 use std::process;

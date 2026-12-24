@@ -3,6 +3,7 @@ use agents::{
     LeaseService, RepositoryLeaseFence, RepositoryLeasePermit, RunTransition, SystemLeaseClock,
     apply_run_transition,
 };
+use git_fixtures::commit_blob_tree;
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
@@ -104,10 +105,8 @@ async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
     let main = root.join(MAIN_DIRECTORY);
     let linked = root.join(LINKED_DIRECTORY);
     let repository = git2::Repository::init(&main).expect("main repository");
-    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
-    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree ID");
-    let tree = repository.find_tree(tree_id).expect("tree");
-    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).expect("commit");
+    let signature = git_fixtures::signature("Fixture", "fixture@example.invalid");
+    commit_blob_tree(&repository, Some("HEAD"), &[], &[], "fixture", &signature);
     repository.worktree(WORKTREE_NAME, &linked, None).expect("linked worktree");
     let scope = Arc::new(RepositoryScope::default());
     scope

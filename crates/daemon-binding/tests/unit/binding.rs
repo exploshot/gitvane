@@ -1,6 +1,7 @@
 use super::*;
 use shared_types::flow::FlowPackage;
 use shared_types::remote_workers::WorkerProfileLabel;
+use test_support::commit_blob_tree;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const SUBTREE_PREFIX: &str = "vendor/imported";
@@ -1249,12 +1250,8 @@ async fn repository_transport_uses_exact_session_grant_and_real_fetch() {
         binding.with_transport_credentials(Arc::new(providers_remote::HostSshAgent::disabled()));
     let remote_root = tempfile::tempdir().unwrap();
     let remote = git2::Repository::init_bare(remote_root.path()).unwrap();
-    let tree_id = remote.treebuilder(None).unwrap().write().unwrap();
-    let tree = remote.find_tree(tree_id).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    let tip = remote
-        .commit(Some("refs/heads/main"), &signature, &signature, "fixture", &tree, &[])
-        .unwrap();
+    let signature = test_support::signature("Fixture", "fixture@example.test");
+    let tip = commit_blob_tree(&remote, Some("refs/heads/main"), &[], &[], "fixture", &signature);
     let local = git2::Repository::open(root.path()).unwrap();
     local.remote("origin", remote_root.path().to_str().unwrap()).unwrap();
     let first = welcome("transport-session-first");

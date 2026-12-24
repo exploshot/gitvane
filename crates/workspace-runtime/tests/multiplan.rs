@@ -1,5 +1,6 @@
 use crate::multiplan_fixture::{local_pr, snapshot as plan_snapshot};
 use crate::record_seed::SeedStore;
+use git_fixtures::commit_blob_tree;
 
 use std::sync::Arc;
 
@@ -648,31 +649,22 @@ async fn cancellation_during_multiplan_merge_preparation_preserves_refs() {
     config.set_str("user.name", "Multiplan fixture").expect("name");
     config.set_str("user.email", "multiplan@example.test").expect("email");
     let signature = repository.signature().expect("signature");
-    let empty_tree = repository.treebuilder(None).expect("tree builder").write().expect("tree");
-    let base = repository
-        .commit(
-            Some(&execution.package.target_branch),
-            &signature,
-            &signature,
-            "base",
-            &repository.find_tree(empty_tree).expect("tree"),
-            &[],
-        )
-        .expect("base");
-    let mut tree = repository.treebuilder(None).expect("head tree");
-    let blob = repository.blob(b"approved work\n").expect("blob");
-    tree.insert("work.txt", blob, 0o100644).expect("entry");
-    let head_tree = repository.find_tree(tree.write().expect("tree")).expect("head tree");
-    let head = repository
-        .commit(
-            None,
-            &signature,
-            &signature,
-            "work",
-            &head_tree,
-            &[&repository.find_commit(base).expect("base commit")],
-        )
-        .expect("head");
+    let base = commit_blob_tree(
+        &repository,
+        Some(&execution.package.target_branch),
+        &[],
+        &[],
+        "base",
+        &signature,
+    );
+    let head = commit_blob_tree(
+        &repository,
+        None,
+        &[base],
+        &[("work.txt", "approved work\n")],
+        "work",
+        &signature,
+    );
     repository.set_head_detached(base).expect("detach");
     let engine_id = git_engine::LocalPullRequestId::parse(&id).expect("id");
     assert!(matches!(

@@ -1,5 +1,6 @@
 #![cfg(unix)]
 
+use git_fixtures::commit_blob_tree;
 use std::cell::Cell;
 use std::path::Path;
 use std::sync::Arc;
@@ -34,12 +35,8 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
     let checkout = root.path().join("checkout");
     let linked = root.path().join("linked");
     let repository = Repository::init(&checkout).expect("repository");
-    let signature = Signature::now("Fixture", "fixture@example.test").expect("signature");
-    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree");
-    let tree = repository.find_tree(tree_id).expect("tree lookup");
-    let initial = repository
-        .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
-        .expect("initial commit");
+    let signature = git_fixtures::signature("Fixture", "fixture@example.test");
+    let initial = commit_blob_tree(&repository, Some("HEAD"), &[], &[], "initial", &signature);
     let parent = repository.find_commit(initial).expect("initial lookup");
     let branch = repository.branch("linked", &parent, false).expect("linked branch");
     let mut options = WorktreeAddOptions::new();

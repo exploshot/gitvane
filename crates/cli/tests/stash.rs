@@ -56,7 +56,7 @@ fn racily_clean_fixture() -> common::Fixture {
     index.add_path(std::path::Path::new(TRACKED)).unwrap();
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     fixture
         .repo
@@ -187,8 +187,8 @@ fn stash_mutations_accept_numbered_refs_like_stock_git() {
 }
 
 fn stock_show(fixture: &common::Fixture, args: &[&str]) -> String {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(&fixture.path).args(["stash", "show"]);
+    let mut command = test_support::git_command(&fixture.path);
+    command.args(["stash", "show"]);
     let output = command.args(args).output().unwrap();
     assert_eq!(output.status.code(), Some(0));
     String::from_utf8(output.stdout).unwrap()
@@ -251,7 +251,7 @@ fn stash_apply_and_pop_refuse_local_changes_the_stash_would_overwrite() {
         index.add_path(std::path::Path::new(TRACKED)).unwrap();
         index.write().unwrap();
         let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-        let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+        let signature = crate::common::signature();
         let parent = fixture.repo.find_commit(fixture.head).unwrap();
         fixture
             .repo

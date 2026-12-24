@@ -21,7 +21,7 @@ fn local_review_create_list_show_and_comment_are_isolated() {
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let head = fixture
         .repo
         .commit(Some("HEAD"), &signature, &signature, "change", &tree, &[&parent])
@@ -113,7 +113,7 @@ fn local_review_text_escapes_stored_terminal_controls() {
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     fixture.repo.commit(Some("HEAD"), &signature, &signature, "change", &tree, &[&parent]).unwrap();
     let title = "Review \u{202e}hidden\u{2069}";
     let escaped_title = "Review \\u{202e}hidden\\u{2069}";

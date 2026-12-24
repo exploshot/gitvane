@@ -1,6 +1,12 @@
-use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::Once;
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+    process,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use git2::{ConfigLevel, Index, IndexAddOption, Oid, Repository, Signature, Time, Tree};
 
@@ -34,6 +40,11 @@ const ISOLATED_GIT_CONFIG: [&str; 8] = [
 pub const TEST_AUTHOR_NAME: &str = "Test Author";
 pub const TEST_AUTHOR_EMAIL: &str = "author@example.test";
 
+const SCRATCH_PREFIX: &str = "ngg-git-engine-test";
+const INITIAL_SEQUENCE: u64 = 0;
+const SEQUENCE_INCREMENT: u64 = 1;
+static NEXT_SCRATCH_ID: AtomicU64 = AtomicU64::new(INITIAL_SEQUENCE);
+
 static ISOLATE_CONFIG: Once = Once::new();
 
 pub fn isolate_ambient_git_config() {
@@ -44,6 +55,38 @@ pub fn isolate_ambient_git_config() {
             }
         }
     });
+}
+
+pub fn scratch_repo_path(name: &str) -> PathBuf {
+    assert_eq!(Path::new(name).file_name(), Some(OsStr::new(name)));
+    let sequence = NEXT_SCRATCH_ID.fetch_add(SEQUENCE_INCREMENT, Ordering::Relaxed);
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().canonicalize().unwrap();
+    root.join(format!("{SCRATCH_PREFIX}-{name}-{}-{timestamp}-{sequence}", process::id()))
+}
+
+pub struct ScratchRepo {
+    pub repo: Repository,
+    pub path: PathBuf,
+}
+
+impl ScratchRepo {
+    pub fn path(&self) -> &str {
+        self.path.to_str().unwrap()
+    }
+}
+
+impl Drop for ScratchRepo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+pub fn init_repo(name: &str) -> ScratchRepo {
+    let path = scratch_repo_path(name);
+    std::fs::create_dir_all(&path).unwrap();
+    let repo = Repository::init(&path).unwrap();
+    ScratchRepo { repo, path }
 }
 
 pub fn repository() -> (tempfile::TempDir, Repository) {

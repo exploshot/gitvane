@@ -1,15 +1,10 @@
 use git_fixtures::commit_staged_to;
+use git_fixtures::write_and_stage as add;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
 use shared_types::repository_insights::{HistorySizeOutcome, HistorySizeUnavailable};
 use std::path::Path;
 use workspace_runtime::history_size::audit;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
-
-fn add(repo: &git2::Repository, path: &str, bytes: &[u8]) {
-    let file = repo.workdir().unwrap().join(path);
-    std::fs::write(&file, bytes).unwrap();
-    git_fixtures::stage(repo, path);
-}
 
 fn remove(repo: &git2::Repository, path: &str) {
     std::fs::remove_file(repo.workdir().unwrap().join(path)).unwrap();

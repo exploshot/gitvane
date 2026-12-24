@@ -104,7 +104,7 @@ fn integration_repository() -> (common::Fixture, git2::Oid) {
     fixture.repo.set_head("refs/heads/main").unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     let tree = parent.tree().unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let source = fixture
         .repo
         .commit(Some("refs/heads/feature"), &signature, &signature, "feature", &tree, &[&parent])
@@ -1639,7 +1639,7 @@ fn merge_conflict_tool_call_reports_typed_error() {
     let fixture = common::repository();
     let base = fixture.repo.find_commit(fixture.head).unwrap();
     let tree = base.tree().unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let other_blob = fixture.repo.blob(b"other\n").unwrap();
     let mut other_builder = fixture.repo.treebuilder(Some(&tree)).unwrap();
     other_builder.insert(common::TRACKED, other_blob, 0o100644).unwrap();
@@ -1657,8 +1657,7 @@ fn merge_conflict_tool_call_reports_typed_error() {
         .repo
         .commit(Some("HEAD"), &signature, &signature, "ours", &ours_tree, &[&base])
         .unwrap();
-    fixture.repo.config().unwrap().set_str("user.name", common::AUTHOR).unwrap();
-    fixture.repo.config().unwrap().set_str("user.email", common::EMAIL).unwrap();
+    test_support::configure_identity(&fixture.repo, common::AUTHOR, common::EMAIL);
 
     let mut server = Server::start(&fixture.path);
     let response = server.send(&json!({

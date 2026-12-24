@@ -1054,9 +1054,7 @@ fn checkout_submodule_commit_rejects_invalid_targets_and_preserves_dirty_work() 
     .unwrap();
     assert_eq!(child.head().unwrap().target(), Some(original));
     write_file(&child_root, CHILD_FILE, CHILD_BODY_LONGER);
-    let mut index = child.index().unwrap();
-    index.add_path(Path::new(CHILD_FILE)).unwrap();
-    index.write().unwrap();
+    test_support::stage(&child, CHILD_FILE);
     let target = commit(&child, CHILD_COMMIT);
     let original_commit = child.find_commit(original).unwrap();
     child

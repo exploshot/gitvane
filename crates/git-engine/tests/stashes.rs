@@ -47,9 +47,7 @@ impl Fixture {
         let (directory, repository) = test_support::repository();
         configure_identity(&repository, AUTHOR_NAME, AUTHOR_EMAIL);
         write_file(directory.path(), README_FILE, README_BODY);
-        let mut index = repository.index().unwrap();
-        index.add_path(Path::new(README_FILE)).unwrap();
-        index.write().unwrap();
+        test_support::stage(&repository, README_FILE);
         let fixture = Self { directory, repository };
         commit(&fixture.repository, "root commit");
         fixture

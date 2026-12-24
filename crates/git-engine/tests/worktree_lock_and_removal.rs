@@ -1,4 +1,5 @@
-use crate::common::ScratchRepo as Fixture;
+use test_support::ScratchRepo as Fixture;
+use test_support::commit_child_tree;
 
 use std::{
     path::{Path, PathBuf},
@@ -59,18 +60,7 @@ fn build_fixture(name: &str) -> Fixture {
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
     let repo = Repository::init(&path).expect("repository must be initializable");
-    std::fs::write(path.join(README_FILE), "fixture\n").expect("fixture file must be writable");
-
-    let mut index = repo.index().expect("index must be readable");
-    index.add_path(Path::new(README_FILE)).expect("fixture file must be stageable");
-    index.write().expect("index must be writable");
-    let tree_oid = index.write_tree().expect("tree must be writable from index");
-    let tree = repo.find_tree(tree_oid).expect("written tree must be findable");
-    let signature = test_signature();
-    repo.commit(Some("HEAD"), &signature, &signature, "initial commit", &tree, &[])
-        .expect("initial commit must succeed");
-    drop(tree);
-    drop(index);
+    test_support::commit_path(&repo, README_FILE, "fixture\n", "initial commit", &test_signature());
 
     let path = path.canonicalize().expect("fixture path must be canonicalizable");
     Fixture { path, repo }
@@ -127,7 +117,7 @@ fn commit_divergent_branch(
     contents: &str,
 ) -> git2::Oid {
     let full_ref = format!("refs/heads/{branch_name}");
-    test_support::commit_child_tree(
+    commit_child_tree(
         repo,
         Some(&full_ref),
         base.id(),

@@ -145,11 +145,8 @@ impl Fixture {
         let runtime = root.join("runtime");
         let path = root.join("repository");
         let repo = git2::Repository::init(&path).unwrap();
-        fs::write(path.join("tracked.txt"), b"owned daemon fixture\n").unwrap();
-        let mut index = repo.index().unwrap();
-        index.add_path(Path::new("tracked.txt")).unwrap();
-        index.write().unwrap();
-        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        test_support::write_and_stage(&repo, "tracked.txt", b"owned daemon fixture\n");
+        let tree = repo.find_tree(repo.index().unwrap().write_tree().unwrap()).unwrap();
         assert_eq!(tree.len(), 1);
         let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
         let sha = repo

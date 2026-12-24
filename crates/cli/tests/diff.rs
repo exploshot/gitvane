@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, gv_in, json_in};
+use common::{TRACKED, assert_failure, assert_success, gv_in, json_in};
 use std::path::Path;
 
 const ABBREV_LEN: usize = 8;
@@ -56,7 +56,7 @@ fn commit_diff_compares_the_working_tree_against_the_given_commit() {
     std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
     stage_tracked(&fixture.repo);
     let tree = fixture.repo.find_tree(fixture.repo.index().unwrap().write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
     std::fs::write(fixture.path.join(TRACKED), "three\n").unwrap();
@@ -125,7 +125,7 @@ fn path_with_two_dots_is_not_misclassified_as_a_revision_range() {
     index.add_path(Path::new(path)).unwrap();
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
     std::fs::write(fixture.path.join(path), "changed\n").unwrap();
@@ -144,7 +144,7 @@ fn revision_and_existing_path_ambiguity_requires_separator() {
     index.add_path(Path::new(path)).unwrap();
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
     std::fs::write(fixture.path.join(path), "changed\n").unwrap();
@@ -170,7 +170,7 @@ fn every_argument_after_separator_is_a_path() {
     }
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     fixture
         .repo
@@ -201,7 +201,7 @@ fn range_path_validation_uses_both_trees_after_deletion() {
     index.remove_path(Path::new(TRACKED)).unwrap();
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     fixture
         .repo
@@ -303,7 +303,7 @@ fn abbreviated_range_resolves_and_whole_range_stat_lists_every_file() {
     }
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     let new_oid = fixture
         .repo

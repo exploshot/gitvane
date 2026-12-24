@@ -194,7 +194,7 @@ fn owners_json_reports_uncovered_hotspot_files_without_people() {
     index.write().expect("index written");
     let tree = fixture.repo.find_tree(index.write_tree().expect("tree written")).expect("tree");
     let parent = fixture.repo.find_commit(fixture.head).expect("parent");
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).expect("signature");
+    let signature = crate::common::signature();
     fixture
         .repo
         .commit(Some("HEAD"), &signature, &signature, "hotspot", &tree, &[&parent])

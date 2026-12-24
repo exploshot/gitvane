@@ -1,4 +1,5 @@
 use crate::record_seed::SeedStore;
+use git_fixtures::commit_blob_tree;
 
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::multiplan::{
@@ -425,12 +426,8 @@ async fn provider_pr_starts_only_on_the_derived_target_branch() {
         cached_provider_fixture(Some("success"), true).await;
     let path = repository.canonical_git_dir.as_str().to_owned();
     let git = git2::Repository::open(&path).expect("open");
-    let tree = git.treebuilder(None).expect("builder").write().expect("tree");
-    let tree = git.find_tree(tree).expect("find tree");
-    let author = git2::Signature::now("Author", "author@example.com").expect("signature");
-    let head = git
-        .commit(Some("refs/heads/parent"), &author, &author, "parent", &tree, &[])
-        .expect("commit");
+    let author = git_fixtures::signature("Author", "author@example.com");
+    let head = commit_blob_tree(&git, Some("refs/heads/parent"), &[], &[], "parent", &author);
     let cached = store
         .find_pull_request_by_provider_repository_and_number(provider_repository.id, 1)
         .await

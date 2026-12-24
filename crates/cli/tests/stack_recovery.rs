@@ -5,6 +5,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use shared_types::NewDroppedEntityChange;
 use std::path::Path;
+use test_support::commit_child_tree;
 
 const STACK_ID: &str = "recovery-stack";
 const FEATURE_BRANCH: &str = "feature";
@@ -28,17 +29,14 @@ fn fixture() -> StackFixture {
     common::close_gui_owner(&store, data_dir.path());
     drop(store);
     let trunk = repository.repo.head().unwrap().shorthand().unwrap().to_owned();
-    let parent = repository.repo.find_commit(repository.head).unwrap();
-    let head_tree = parent.tree().unwrap();
-    let blob = repository.repo.blob(b"feature\n").unwrap();
-    let mut builder = repository.repo.treebuilder(Some(&head_tree)).unwrap();
-    builder.insert("feature.txt", blob, 0o100644).unwrap();
-    let tree = repository.repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    let feature_tip = repository
-        .repo
-        .commit(Some("refs/heads/feature"), &signature, &signature, "feature", &tree, &[&parent])
-        .unwrap();
+    let feature_tip = commit_child_tree(
+        &repository.repo,
+        Some("refs/heads/feature"),
+        repository.head,
+        &[("feature.txt", "feature\n")],
+        "feature",
+        &common::signature(),
+    );
     let identity = git_engine::repository_identity(repository.path.to_str().unwrap()).unwrap();
     let payload = json!({
         "id": STACK_ID,
@@ -54,10 +52,6 @@ fn fixture() -> StackFixture {
     let (exit, result) =
         invoke(data_dir.path(), &repository.path, &["stack", "create", "--payload", &payload]);
     assert_eq!(exit, 0, "{result}");
-    drop(tree);
-    drop(builder);
-    drop(head_tree);
-    drop(parent);
     StackFixture { repository, data_dir, trunk, feature_tip }
 }
 
@@ -193,17 +187,14 @@ fn reparent_preview_refuses_unmerged_parent_before_issuing_token() {
     let repo = &fixture.repository.path;
     let parent = fixture.repository.repo.find_commit(fixture.repository.head).unwrap();
     fixture.repository.repo.branch("upstream", &parent, false).unwrap();
-    let parent_tree = parent.tree().unwrap();
-    let blob = fixture.repository.repo.blob(b"upstream is behind\n").unwrap();
-    let mut builder = fixture.repository.repo.treebuilder(Some(&parent_tree)).unwrap();
-    builder.insert("upstream-gap.txt", blob, 0o100644).unwrap();
-    let tree = fixture.repository.repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    let advanced = fixture
-        .repository
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "advance trunk", &tree, &[&parent])
-        .unwrap();
+    let advanced = commit_child_tree(
+        &fixture.repository.repo,
+        Some("HEAD"),
+        fixture.repository.head,
+        &[("upstream-gap.txt", "upstream is behind\n")],
+        "advance trunk",
+        &common::signature(),
+    );
     let fork = fixture.repository.head.to_string();
     let parent_tip = advanced.to_string();
     let edge = json!({
@@ -245,7 +236,7 @@ fn import_preview_confirmation_and_stale_snapshot_are_enforced() {
     let trunk = repository.repo.head().unwrap().shorthand().unwrap().to_owned();
     let parent = repository.repo.find_commit(repository.head).unwrap();
     let tree = parent.tree().unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     repository
         .repo
         .commit(Some("refs/heads/feature"), &signature, &signature, "feature", &tree, &[&parent])
@@ -287,7 +278,7 @@ fn operation_recovery_and_backup_restore_use_the_same_journal() {
     index.add_path(Path::new(common::TRACKED)).unwrap();
     index.write().unwrap();
     let tree = fixture.repository.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repository.repo.find_commit(fixture.repository.head).unwrap();
     fixture
         .repository

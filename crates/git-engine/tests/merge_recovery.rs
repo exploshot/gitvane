@@ -1,5 +1,5 @@
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use git_engine::{GitEnvironmentPolicy, StructuralPolicy};
 use git2::{Oid, Repository, RepositoryState, WorktreeAddOptions, build::CheckoutBuilder};
@@ -60,8 +60,7 @@ impl Fixture {
     }
 
     fn stage(&self, path: &str) {
-        std::fs::write(self.path.join(path), USER_EDIT).unwrap();
-        test_support::stage(&self.repo, path);
+        test_support::write_and_stage(&self.repo, path, USER_EDIT);
     }
 }
 
@@ -118,16 +117,9 @@ fn start_lane_merge(
 }
 
 fn commit_merge(repo: &Repository, path: &str, parents: [Oid; 2]) -> Oid {
-    std::fs::write(repo.workdir().unwrap().join(path), path).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("Recovery Fixture", "recovery@example.invalid").unwrap();
-    let first = repo.find_commit(parents[0]).unwrap();
-    let second = repo.find_commit(parents[1]).unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, "criss-cross", &tree, &[&first, &second])
-        .unwrap()
+    test_support::write_and_stage(repo, path, path);
+    let signature = test_support::signature("Recovery Fixture", "recovery@example.invalid");
+    test_support::commit_staged_to(repo, Some("HEAD"), &parents, "criss-cross", &signature)
 }
 
 fn criss_cross_fixture() -> Fixture {

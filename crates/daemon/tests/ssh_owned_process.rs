@@ -238,11 +238,8 @@ impl Fixture {
             fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o700)).unwrap();
         }
         let repo = git2::Repository::init(root.join("repository")).unwrap();
-        fs::write(root.join("repository/tracked.txt"), b"composed repository fixture\n").unwrap();
-        let mut index = repo.index().unwrap();
-        index.add_path(Path::new("tracked.txt")).unwrap();
-        index.write().unwrap();
-        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        test_support::write_and_stage(&repo, "tracked.txt", b"composed repository fixture\n");
+        let tree = repo.find_tree(repo.index().unwrap().write_tree().unwrap()).unwrap();
         assert_eq!(tree.len(), 1);
         let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
         let sha = repo
@@ -515,11 +512,8 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
     assert_eq!(original_inodes.len(), 2);
     assert!(!home.join(".gitvane").exists());
     let repository = git2::Repository::init(root.join("repository")).unwrap();
-    fs::write(root.join("repository/tracked"), b"automatic native coordinator fixture").unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new("tracked")).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    test_support::write_and_stage(&repository, "tracked", b"automatic native coordinator fixture");
+    let tree = repository.find_tree(repository.index().unwrap().write_tree().unwrap()).unwrap();
     assert_eq!(tree.len(), 1);
     let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
     let sha = repository

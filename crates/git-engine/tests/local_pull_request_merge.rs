@@ -1,9 +1,9 @@
 use crate::common;
 use crate::common::local_pull_request_signature as signature;
+use test_support::commit_blob_tree;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use git_engine::{
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, LocalCheckVerdict,
@@ -248,14 +248,7 @@ fn commit_named(
     content: &str,
     message: &str,
 ) -> Oid {
-    test_support::commit_blob_tree(
-        repository,
-        reference,
-        parents,
-        &[(path, content)],
-        message,
-        &signature(),
-    )
+    commit_blob_tree(repository, reference, parents, &[(path, content)], message, &signature())
 }
 
 #[test]
@@ -551,9 +544,7 @@ fn squash_creates_one_commit_with_requested_message_and_pr_tree() {
 
 fn leftover_detached_worktree(fixture: &Fixture) -> PathBuf {
     let path = fixture._directory.path().join("leftover-merge-worktree");
-    let status = Command::new("git")
-        .arg("-C")
-        .arg(fixture.path())
+    let status = test_support::git_command(fixture.path())
         .args(["worktree", "add", "--detach", "--"])
         .arg(&path)
         .arg(fixture.base.to_string())
@@ -565,8 +556,7 @@ fn leftover_detached_worktree(fixture: &Fixture) -> PathBuf {
 
 fn commit_in_leftover_worktree(path: &Path, reflog_action: Option<&str>) -> Oid {
     fs::write(path.join(FILE_NAME), "stray squash output\n").expect("write stray content");
-    let mut command = Command::new("git");
-    command.arg("-C").arg(path);
+    let mut command = test_support::git_command(path);
     if let Some(action) = reflog_action {
         command.env("GIT_REFLOG_ACTION", action);
     }

@@ -117,14 +117,8 @@ impl Fixture {
         let root_path = root.path().canonicalize().expect("canonical root");
         let checkout = root_path.join("checkout");
         let repo = Repository::init(&checkout).expect("repository");
-        fs::write(checkout.join(INITIAL_FILE), INITIAL_FILE_BYTES).expect("initial file");
-        let mut index = repo.index().expect("index");
-        index.add_path(Path::new(INITIAL_FILE)).expect("stage");
-        index.write().expect("index write");
-        let tree_id = index.write_tree().expect("tree id");
-        let tree = repo.find_tree(tree_id).expect("tree");
-        let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("author");
-        repo.commit(Some("HEAD"), &author, &author, INITIAL_COMMIT, &tree, &[]).expect("commit");
+        let author = git_fixtures::signature(AUTHOR_NAME, AUTHOR_EMAIL);
+        git_fixtures::commit_path(&repo, INITIAL_FILE, INITIAL_FILE_BYTES, INITIAL_COMMIT, &author);
         let identity = git_engine::create_agent_worktree(
             checkout.to_str().expect("checkout path"),
             AgentRunId::from_bytes(RUN_BYTES),

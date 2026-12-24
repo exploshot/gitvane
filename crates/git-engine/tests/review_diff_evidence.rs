@@ -43,8 +43,7 @@ impl Fixture {
     }
 
     fn write_and_stage(&self, path: &str, bytes: &[u8]) {
-        std::fs::write(self.directory.join(path), bytes).unwrap();
-        test_support::stage(&self.repository, path);
+        test_support::write_and_stage(&self.repository, path, bytes);
     }
 
     fn remove_from_index(&self, path: &str) {

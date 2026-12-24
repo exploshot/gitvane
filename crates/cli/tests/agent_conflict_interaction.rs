@@ -15,6 +15,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::Arc;
 use store::AgentRunRecord;
+use test_support::commit_child_tree;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::conflict_agent::verified_paused_node;
@@ -76,24 +77,15 @@ async fn paused_fixture() -> (common::Fixture, String, ConflictAgentBundle) {
     let trunk_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     let trunk_commit = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch(FEATURE_BRANCH, &trunk_commit, false).unwrap();
-    let base_tree = trunk_commit.tree().unwrap();
-    let feature_blob = fixture.repo.blob(NODE_CONTENT.as_bytes()).unwrap();
-    let mut builder = fixture.repo.treebuilder(Some(&base_tree)).unwrap();
-    builder.insert(common::TRACKED, feature_blob, 0o100644).unwrap();
-    let feature_tree = fixture.repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
     let feature_ref = format!("refs/heads/{FEATURE_BRANCH}");
-    let feature_tip = fixture
-        .repo
-        .commit(
-            Some(&feature_ref),
-            &signature,
-            &signature,
-            RUN_TASK,
-            &feature_tree,
-            &[&trunk_commit],
-        )
-        .unwrap();
+    let feature_tip = commit_child_tree(
+        &fixture.repo,
+        Some(&feature_ref),
+        fixture.head,
+        &[(common::TRACKED, NODE_CONTENT)],
+        RUN_TASK,
+        &common::signature(),
+    );
     let identity = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
     let payload = serde_json::json!({
         "id": STACK_ID,
@@ -115,9 +107,6 @@ async fn paused_fixture() -> (common::Fixture, String, ConflictAgentBundle) {
         "nativeChainOverrides": [],
     })
     .to_string();
-    drop(feature_tree);
-    drop(builder);
-    drop(base_tree);
     drop(trunk_commit);
     let created = stack_command(&fixture, &["create", "--payload", &payload]);
     assert!(created.status.success(), "{}", reply(&created));

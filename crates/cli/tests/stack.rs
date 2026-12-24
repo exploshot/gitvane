@@ -1,5 +1,6 @@
 use crate::common;
 use providers::transport::SpendCaller;
+use test_support::commit_child_tree;
 
 use clap::CommandFactory;
 use common::{assert_failure, assert_success, close_and_wait, spawn_take};
@@ -146,7 +147,7 @@ fn commit_on_branch(
 ) -> git2::Oid {
     let parent = fixture.repo.find_commit(parent_oid).unwrap();
     let tree = parent.tree().unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let branch_ref = format!("refs/heads/{branch_name}");
     let tip =
         fixture.repo.commit(None, &signature, &signature, message, &tree, &[&parent]).unwrap();
@@ -172,17 +173,15 @@ fn stacked_fixture_with_node_edit(path: &str, content: &str) -> StackedFixture {
     let node_branch = "feature".to_owned();
     fixture.repo.branch(&node_branch, &trunk_commit, false).unwrap();
 
-    let head_tree = trunk_commit.tree().unwrap();
-    let blob = fixture.repo.blob(content.as_bytes()).unwrap();
-    let mut builder = fixture.repo.treebuilder(Some(&head_tree)).unwrap();
-    builder.insert(path, blob, 0o100644).unwrap();
-    let tree = fixture.repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
     let node_ref = format!("refs/heads/{node_branch}");
-    let feature_tip = fixture
-        .repo
-        .commit(Some(&node_ref), &signature, &signature, "feature work", &tree, &[&trunk_commit])
-        .unwrap();
+    let feature_tip = commit_child_tree(
+        &fixture.repo,
+        Some(&node_ref),
+        fixture.head,
+        &[(path, content)],
+        "feature work",
+        &common::signature(),
+    );
 
     let repo_path = fixture.path.to_str().unwrap().to_owned();
     let identity_path = git_engine::repository_identity(&repo_path).unwrap();
@@ -216,9 +215,6 @@ fn stacked_fixture_with_node_edit(path: &str, content: &str) -> StackedFixture {
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "stack.create", "create");
     assert_eq!(reply["result"]["data"]["id"], stack_id);
-    drop(tree);
-    drop(builder);
-    drop(head_tree);
     drop(trunk_commit);
 
     StackedFixture { fixture, data_dir, stack_id, trunk_branch, node_branch, payload }
@@ -1873,7 +1869,7 @@ fn create_remote_commit(
 ) -> git2::Oid {
     let parent = fixture.repo.find_commit(parent_oid).unwrap();
     let tree = parent.tree().unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let tip =
         fixture.repo.commit(None, &signature, &signature, message, &tree, &[&parent]).unwrap();
     fixture.repo.reference(remote_ref, tip, true, message).unwrap();

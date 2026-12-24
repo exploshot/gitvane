@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use test_support::commit_blob_tree;
 
 use futures_util::{SinkExt, StreamExt};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
@@ -291,13 +292,10 @@ impl Profile {
 
 fn remote_repository(directory: &tempfile::TempDir) -> String {
     let remote = git2::Repository::init_bare(directory.path()).unwrap();
-    let mut files = remote.treebuilder(None).unwrap();
-    files.insert("src.txt", remote.blob(b"one\n").unwrap(), 0o100_644).unwrap();
-    let tree = remote.find_tree(files.write().unwrap()).unwrap();
-    let author = git2::Signature::new("author", "author@example.com", &git2::Time::new(1, 0));
-    let author = author.unwrap();
+    let author =
+        git2::Signature::new("author", "author@example.com", &git2::Time::new(1, 0)).unwrap();
     let branch = format!("refs/heads/{BRANCH}");
-    remote.commit(Some(&branch), &author, &author, "first", &tree, &[]).unwrap();
+    commit_blob_tree(&remote, Some(&branch), &[], &[("src.txt", "one\n")], "first", &author);
     remote.set_head(&branch).unwrap();
     remote.path().to_str().unwrap().to_owned()
 }

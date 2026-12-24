@@ -81,13 +81,9 @@ fn setup() -> tempfile::TempDir {
     std::fs::create_dir(root_path.join(RESOURCE_DIRECTORY)).unwrap();
     let repo = root_path.join("repository");
     let git = git2::Repository::init(&repo).unwrap();
-    let tree = git.index().unwrap().write_tree().unwrap();
-    let tree = git.find_tree(tree).unwrap();
-    let signature = git2::Signature::now(FIXTURE_AUTHOR_NAME, FIXTURE_AUTHOR_EMAIL).unwrap();
-    git.commit(Some("HEAD"), &signature, &signature, "Fixture commit", &tree, &[]).unwrap();
-    let mut git_config = git.config().unwrap();
-    git_config.set_str("user.name", FIXTURE_AUTHOR_NAME).unwrap();
-    git_config.set_str("user.email", FIXTURE_AUTHOR_EMAIL).unwrap();
+    let signature = test_support::signature(FIXTURE_AUTHOR_NAME, FIXTURE_AUTHOR_EMAIL);
+    test_support::commit_staged_to(&git, Some("HEAD"), &[], "Fixture commit", &signature);
+    test_support::configure_identity(&git, FIXTURE_AUTHOR_NAME, FIXTURE_AUTHOR_EMAIL);
     let config = serde_json::json!({"version":1,"repositories":[{"label":"Fixture repository","path":repo}]});
     std::fs::write(root_path.join("config.json"), serde_json::to_vec(&config).unwrap()).unwrap();
     std::fs::write(root_path.join("token"), TOKEN).unwrap();

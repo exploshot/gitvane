@@ -270,8 +270,8 @@ fn desktop_graph_pages_follow_stock_topological_order_with_clock_skew() {
 }
 
 fn stock_graph_shas(path: &str) -> Vec<String> {
-    let output = Command::new("git")
-        .args(["-C", path, "log", "--topo-order", "--format=%H", "--all"])
+    let output = test_support::git_command(path)
+        .args(["log", "--topo-order", "--format=%H", "--all"])
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -360,8 +360,8 @@ fn desktop_graph_order_cache_detects_unshallow_without_moving_the_tip() {
     let mut store = GraphPageStore::new(test_limits()).unwrap();
     let shallow_shas = desktop_graph_shas_at(&mut store, clone_path, 10);
     assert_eq!(shallow_shas, vec![tip.to_string()]);
-    let unshallow_status = Command::new("git")
-        .args(["-C", clone_path, "fetch", "--quiet", "--unshallow", "origin"])
+    let unshallow_status = test_support::git_command(clone_path)
+        .args(["fetch", "--quiet", "--unshallow", "origin"])
         .status()
         .unwrap();
     assert!(unshallow_status.success());
@@ -809,8 +809,8 @@ fn log_of_a_linked_worktree_ends_at_the_shallow_boundary() {
     std::fs::remove_file(main.repo.path().join("objects").join(&cut[..2]).join(&cut[2..])).unwrap();
     std::fs::write(main.repo.path().join("shallow"), format!("{}\n", commits[1])).unwrap();
     let directory = tempfile::tempdir().unwrap();
-    let status = Command::new("git")
-        .args(["-C", main.path(), "worktree", "add", "-q", "--detach"])
+    let status = test_support::git_command(main.path())
+        .args(["worktree", "add", "-q", "--detach"])
         .arg(directory.path())
         .status()
         .unwrap();
@@ -821,8 +821,8 @@ fn log_of_a_linked_worktree_ends_at_the_shallow_boundary() {
 }
 
 fn write_commit_graph(fixture: &Fixture) {
-    let status = Command::new("git")
-        .args(["-C", fixture.path(), "commit-graph", "write", "--reachable"])
+    let status = test_support::git_command(fixture.path())
+        .args(["commit-graph", "write", "--reachable"])
         .status()
         .unwrap();
     assert!(status.success());

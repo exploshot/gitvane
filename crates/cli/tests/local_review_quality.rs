@@ -1046,7 +1046,7 @@ fn dependency_fixture() -> (common::Fixture, std::path::PathBuf, String, String)
     index.write().expect("index written");
     let tree =
         fixture.repo.find_tree(index.write_tree().expect("base tree")).expect("base tree found");
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).expect("signature");
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).expect("parent");
     let base = fixture
         .repo

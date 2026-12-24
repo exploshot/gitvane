@@ -176,12 +176,8 @@ mod supported {
                 fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o700)).unwrap();
             }
             let repo = git2::Repository::init(root.join("repository")).unwrap();
-            fs::write(root.join("repository/source.txt"), b"populated preparation fixture\n")
-                .unwrap();
-            let mut index = repo.index().unwrap();
-            index.add_path(Path::new("source.txt")).unwrap();
-            index.write().unwrap();
-            let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+            test_support::write_and_stage(&repo, "source.txt", b"populated preparation fixture\n");
+            let tree = repo.find_tree(repo.index().unwrap().write_tree().unwrap()).unwrap();
             let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
             repo.commit(Some("HEAD"), &signature, &signature, "prepared repository", &tree, &[])
                 .unwrap();

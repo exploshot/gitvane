@@ -42,7 +42,7 @@ async fn remote_open_registers_a_grant_that_later_commands_target() {
     let tree = extra_repository
         .find_tree(extra_repository.index().unwrap().write_tree().unwrap())
         .unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     extra_repository.commit(Some("HEAD"), &signature, &signature, "smoke", &tree, &[]).unwrap();
     drop(tree);
     let runtime_base = fixture.temp.path().join("runtime-base");

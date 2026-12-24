@@ -20,6 +20,7 @@ use shared_types::{
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use test_support::commit_blob_tree;
 
 const TRUNK: &str = "main";
 const REMOTE: &str = "origin";
@@ -47,27 +48,25 @@ struct Fixture {
 fn fixture() -> Fixture {
     let (directory, repository) = test_support::repository();
     repository.remote(REMOTE, "https://example.invalid/repo.git").unwrap();
-    let signature = git2::Signature::now("fixture", "fixture@example.invalid").unwrap();
-    let tree_oid = repository.treebuilder(None).unwrap().write().unwrap();
-    let tree = repository.find_tree(tree_oid).unwrap();
-    let root_oid = repository
-        .commit(Some("refs/heads/main"), &signature, &signature, "root", &tree, &[])
-        .unwrap();
-    let root = repository.find_commit(root_oid).unwrap();
-    let first_oid = repository
-        .commit(Some("refs/heads/feature/first"), &signature, &signature, "first", &tree, &[&root])
-        .unwrap();
-    let first = repository.find_commit(first_oid).unwrap();
-    let second_oid = repository
-        .commit(
-            Some("refs/heads/feature/second"),
-            &signature,
-            &signature,
-            "second",
-            &tree,
-            &[&first],
-        )
-        .unwrap();
+    let signature = test_support::signature("fixture", "fixture@example.invalid");
+    let root_oid =
+        commit_blob_tree(&repository, Some("refs/heads/main"), &[], &[], "root", &signature);
+    let first_oid = commit_blob_tree(
+        &repository,
+        Some("refs/heads/feature/first"),
+        &[root_oid],
+        &[],
+        "first",
+        &signature,
+    );
+    let second_oid = commit_blob_tree(
+        &repository,
+        Some("refs/heads/feature/second"),
+        &[first_oid],
+        &[],
+        "second",
+        &signature,
+    );
     repository.reference("refs/remotes/origin/main", second_oid, true, "fixture trunk").unwrap();
     let stack = Stack {
         id: StackId::new("stack-land-fixture".to_owned()),
@@ -105,9 +104,6 @@ fn fixture() -> Fixture {
         native_chain_overrides: Vec::new(),
         frozen_branches: Vec::new(),
     };
-    drop(first);
-    drop(root);
-    drop(tree);
     Fixture { directory, repository, stack, first_oid }
 }
 

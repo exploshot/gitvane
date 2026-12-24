@@ -37,9 +37,7 @@ impl Fixture {
         isolate_ambient_git_config();
         let (directory, repository) = test_support::repository();
         write_file(directory.path(), README_FILE, README_BODY);
-        let mut index = repository.index().unwrap();
-        index.add_path(Path::new(README_FILE)).unwrap();
-        index.write().unwrap();
+        test_support::stage(&repository, README_FILE);
         Self { directory, repository }
     }
 

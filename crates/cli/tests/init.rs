@@ -1,4 +1,4 @@
-use crate::common::{self, AUTHOR, EMAIL, assert_success};
+use crate::common::{self, assert_success};
 use git2::{ObjectFormat, Repository};
 use std::path::Path;
 use std::process::{Command, Output};
@@ -64,7 +64,7 @@ fn init_preserves_options_and_logs_unborn_and_populated_repositories() {
             if populated {
                 let mut index = repo.index().expect("index");
                 let tree = repo.find_tree(index.write_tree().expect("write tree")).expect("tree");
-                let signature = git2::Signature::now(AUTHOR, EMAIL).expect("signature");
+                let signature = crate::common::signature();
                 let oid = repo
                     .commit(Some("HEAD"), &signature, &signature, SUMMARY, &tree, &[])
                     .expect("commit");

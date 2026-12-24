@@ -477,7 +477,7 @@ fn linked_comparison_pair(
     let base = fixture.head.to_string();
     let parent = fixture.repo.find_commit(fixture.head).expect("parent");
     let tree = parent.tree().expect("tree");
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).expect("signature");
+    let signature = crate::common::signature();
     let head = fixture
         .repo
         .commit(Some("HEAD"), &signature, &signature, "head", &tree, &[&parent])

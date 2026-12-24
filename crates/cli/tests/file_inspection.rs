@@ -1,22 +1,18 @@
 use crate::common::{TRACKED, assert_success, json_in, repository};
-use std::path::Path;
 
 const EXPECTED_HISTORY: usize = 2;
 
 #[test]
 fn gv_log_follow_and_path_alias_emit_file_history_json() {
     let fixture = repository();
-    std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let signature = git2::Signature::now(crate::common::AUTHOR, crate::common::EMAIL).unwrap();
-    let changed = fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "changed", &tree, &[&parent])
-        .unwrap();
+    test_support::write_and_stage(&fixture.repo, TRACKED, "two\n");
+    let changed = test_support::commit_staged_to(
+        &fixture.repo,
+        Some("HEAD"),
+        &[fixture.head],
+        "changed",
+        &crate::common::signature(),
+    );
     for flag in ["--follow", "--path"] {
         let (code, reply) = json_in(&fixture.path, ["log", flag, TRACKED]);
         assert_eq!(code, 0, "{flag}: {reply}");

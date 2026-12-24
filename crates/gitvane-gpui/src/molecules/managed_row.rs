@@ -15,7 +15,7 @@ use crate::molecules::{DropdownAlign, dropdown_host, reason_menu_row, settings_r
 use crate::theme;
 use gpui_base::v_flex;
 
-pub(crate) fn detail_text(row: &ManagedRow) -> String {
+pub fn detail_text(row: &ManagedRow) -> String {
     match &row.detail {
         ManagedDetail::Text(text) => text.clone(),
         ManagedDetail::Unset => copy::VALUE_UNSET.to_owned(),

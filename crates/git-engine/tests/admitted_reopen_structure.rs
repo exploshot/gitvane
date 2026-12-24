@@ -10,7 +10,7 @@ const CHECKOUT_GATE_MODULE: &str = "checkout_filters.rs";
 const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 13] = [
     ("init.rs", 1),
     ("repository.rs", 12),
-    ("rebase.rs", 1),
+    ("rebase/sequencer.rs", 1),
     ("submodules/mod.rs", 1),
     ("clone_process.rs", 1),
     ("managed_review.rs", 1),

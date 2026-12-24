@@ -328,6 +328,10 @@ fn member_reference(
                     | "foreach_statement"
                     | "using_statement"
                     | "catch_clause"
+                    | "while_statement"
+                    | "switch_section"
+                    | "switch_expression_arm"
+                    | "query_expression"
             )
         {
             scope = node.byte_range();
@@ -347,6 +351,7 @@ fn member_reference(
             | "catch_declaration" => node.child_by_field_name("name"),
             "foreach_statement" => node.child_by_field_name("left"),
             "implicit_parameter" => Some(node),
+            "let_clause" | "join_into_clause" => node.named_child(0),
             _ => None,
         };
         let variable = node.kind() == "variable_declarator";

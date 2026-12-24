@@ -9,8 +9,10 @@ use shared_types::{UndoKind, UndoStep, UndoStepStatus, UndoStepsListing};
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::ref_ledger::{UNDO_REF_PREFIX, UNDO_TAG_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
-use crate::sequence_state::pending_sequence;
+use crate::sequence_state::{SEQUENCE_START_PATH, pending_sequence, sequence_file_start};
 
+const HEAD_REF: &str = "HEAD";
+const REBASE_START_PATHS: [&str; 2] = ["rebase-merge/orig-head", "rebase-apply/orig-head"];
 const UNDO_FAMILY: &str = "undo";
 const OPERATION: &str = "undo";
 const UNDO_MESSAGE_VERSION: u32 = 1;
@@ -111,6 +113,43 @@ fn paused(repo: &Repository) -> Result<bool, Error> {
     Ok(repo.state() != RepositoryState::Clean || pending_sequence(repo)?.is_some())
 }
 
+fn pause_origin(repo: &Repository) -> Result<Option<Oid>, Error> {
+    let recorded: &[&str] = match repo.state() {
+        RepositoryState::Bisect => return Ok(None),
+        RepositoryState::Rebase
+        | RepositoryState::RebaseInteractive
+        | RepositoryState::RebaseMerge
+        | RepositoryState::ApplyMailbox
+        | RepositoryState::ApplyMailboxOrRebase => &REBASE_START_PATHS,
+        _ => &[SEQUENCE_START_PATH],
+    };
+    for name in recorded {
+        if let Some(start) = sequence_file_start(repo, name)? {
+            return Oid::from_str(start.trim()).map(Some).map_err(git_error);
+        }
+    }
+    match repo.refname_to_id(HEAD_REF) {
+        Ok(head) => Ok(Some(head)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_error(error)),
+    }
+}
+
+fn starts_at(message: &UndoMessage, origin: Oid) -> bool {
+    let mut name = HEAD_REF;
+    for _ in &message.refs {
+        let Some(tracked) = message.refs.iter().find(|tracked| tracked.name == name) else {
+            return false;
+        };
+        match &tracked.before {
+            Some(RefValueRecord::Symbolic { target }) => name = target,
+            Some(RefValueRecord::Object { oid }) => return *oid == origin.to_string(),
+            None => return false,
+        }
+    }
+    false
+}
+
 fn entry_id(reference: &Reference<'_>) -> Result<String, Error> {
     let name = reference.name().map_err(git_error)?;
     match name.strip_prefix(UNDO_REF_PREFIX) {
@@ -174,13 +213,18 @@ fn symbolic_chain(repo: &Repository, start: &str) -> Result<Vec<String>, Error> 
 fn tracked_ref_names(repo: &Repository, scope: &UndoScope) -> Result<Vec<String>, Error> {
     let mut names = BTreeSet::new();
     if scope.head {
-        names.insert("HEAD".to_owned());
-        for name in symbolic_chain(repo, "HEAD")? {
+        names.insert(HEAD_REF.to_owned());
+        for name in symbolic_chain(repo, HEAD_REF)? {
             names.insert(name);
         }
     }
     for branch in &scope.branches {
         names.insert(format!("{}{branch}", crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX));
+    }
+    if scope.kind == UndoKind::RenameBranch
+        && symbolic_chain(repo, HEAD_REF)?.iter().any(|name| names.contains(name))
+    {
+        names.insert(HEAD_REF.to_owned());
     }
     for tag in &scope.tags {
         names.insert(format!("refs/tags/{tag}"));
@@ -201,7 +245,9 @@ fn ref_value(reference: &Reference<'_>) -> Result<RefValueRecord, Error> {
 fn read_ref_value(repo: &Repository, name: &str) -> Result<Option<RefValueRecord>, Error> {
     match repo.find_reference(name) {
         Ok(reference) => Ok(Some(ref_value(&reference)?)),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::InvalidSpec) => {
+            Ok(None)
+        }
         Err(error) => Err(git_error(error)),
     }
 }
@@ -278,7 +324,7 @@ fn tag_protection_oids(repo: &Repository, refs: &[ResolvedRef]) -> Result<Vec<Oi
             let oid = Oid::from_str(oid).map_err(git_error)?;
             match repo.find_object(oid, None) {
                 Ok(object) => {
-                    if object.kind() == Some(ObjectType::Tag) {
+                    if object.kind() != Some(ObjectType::Commit) {
                         oids.insert(oid);
                     }
                 }
@@ -392,16 +438,21 @@ fn pending_matches_current(repo: &mut Repository, message: &UndoMessage) -> Resu
     Ok(true)
 }
 
-fn find_latest_pending(
+fn find_paused_entry(
     repo: &Repository,
     identity: &str,
 ) -> Result<Option<(String, UndoMessage)>, Error> {
+    let Some(origin) = pause_origin(repo)? else {
+        return Ok(None);
+    };
     let mut best: Option<(String, UndoMessage)> = None;
     for reference in crate::ref_ledger::refs_glob(OPERATION, repo, UNDO_REF_PREFIX)? {
         let Some(entry) = read_entry_tolerant(repo, &reference) else {
             continue;
         };
-        if entry.message.worktree != identity || entry.message.status != UndoMessageStatus::Pending
+        if entry.message.worktree != identity
+            || entry.message.status != UndoMessageStatus::Pending
+            || !starts_at(&entry.message, origin)
         {
             continue;
         }
@@ -423,13 +474,17 @@ fn tidy_and_evict(
     environment: GitEnvironmentPolicy,
     keep: &BTreeSet<String>,
 ) {
-    let references = match crate::ref_ledger::refs_glob(OPERATION, repo, UNDO_REF_PREFIX) {
-        Ok(references) => references,
-        Err(error) => {
-            tracing::warn!(%error, "undo ledger listing failed during tidy");
-            return;
-        }
-    };
+    let entries: Vec<UndoEntry> =
+        match crate::ref_ledger::refs_glob(OPERATION, repo, UNDO_REF_PREFIX) {
+            Ok(references) => references
+                .iter()
+                .filter_map(|reference| read_entry_tolerant(repo, reference))
+                .collect(),
+            Err(error) => {
+                tracing::warn!(%error, "undo ledger listing failed during tidy");
+                return;
+            }
+        };
     let now = match crate::ref_ledger::unix_now() {
         Ok(now) => now,
         Err(error) => {
@@ -437,12 +492,6 @@ fn tidy_and_evict(
             return;
         }
     };
-    let mut entries = Vec::new();
-    for reference in &references {
-        if let Some(entry) = read_entry_tolerant(repo, reference) {
-            entries.push(entry);
-        }
-    }
     let open_operation = match paused(repo) {
         Ok(open) => open,
         Err(error) => {
@@ -501,7 +550,7 @@ pub fn begin_undo(
         return Ok(None);
     }
     let resumed = match open_operation && (scope.continuation || scope.head) {
-        true => find_latest_pending(&repo, &identity)?,
+        true => find_paused_entry(&repo, &identity)?,
         false => None,
     };
     if resumed.is_none() && scope.continuation {
@@ -698,10 +747,12 @@ pub(crate) fn delete_all_undo_steps(
     let mut removed = 0usize;
     for reference in crate::ref_ledger::refs_glob(OPERATION, repo, UNDO_REF_PREFIX)? {
         let id = entry_id(&reference)?;
-        drop_tag_protection(repo, &id, environment);
         crate::ref_transaction::delete_reference_no_hook(repo, &reference, environment)?;
         crate::ref_ledger::remove_marker(OPERATION, repo, UNDO_FAMILY, &id)?;
         removed += 1;
+    }
+    for reference in crate::ref_ledger::refs_glob(OPERATION, repo, UNDO_TAG_REF_PREFIX)? {
+        crate::ref_transaction::delete_reference_no_hook(repo, &reference, environment)?;
     }
     Ok(removed)
 }

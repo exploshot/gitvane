@@ -256,7 +256,7 @@ where
                     admission.canonical(),
                     admission.metadata(),
                     || {
-                        dispatch_transport(
+                        let dispatched = dispatch_transport(
                             path,
                             operation.clone(),
                             credentials.as_ref(),
@@ -264,15 +264,14 @@ where
                             environment,
                             DispatchScope { data_dir: &data_dir, team_peer, vault: vault.as_ref() },
                             &checkpoint,
-                        )
+                        );
+                        if let Some(pending) = pending.take() {
+                            crate::undo::finish(path, pending, environment);
+                        }
+                        dispatched
                     },
                 )
             });
-            if let Some(pending) = pending.into_inner()
-                && let Err(error) = git_engine::finish_undo(path, pending, environment)
-            {
-                tracing::warn!(%error, "undo journal finish failed");
-            }
             match (dispatched, publication.finish()) {
                 (Ok(result), Ok(())) => Ok(result),
                 (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),

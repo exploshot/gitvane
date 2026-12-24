@@ -1,8 +1,36 @@
-use git_engine::UndoScope;
+use git_engine::{GitEnvironmentPolicy, PendingUndo, UndoScope};
+use shared_errors::Error;
 use shared_types::{ResetMode, UndoKind};
 
 use crate::mutations::MutationOperation;
 use crate::transport::TransportOperation;
+
+pub(crate) fn finish(path: &str, pending: PendingUndo, environment: GitEnvironmentPolicy) {
+    if let Err(error) = git_engine::finish_undo(path, pending, environment) {
+        tracing::warn!(%error, "undo journal finish failed");
+    }
+}
+
+pub(crate) fn journalled<T>(
+    path: &str,
+    scope: Option<UndoScope>,
+    environment: GitEnvironmentPolicy,
+    run: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let Some(scope) = scope else {
+        return run();
+    };
+    let pending = git_engine::begin_undo(path, scope, environment)?;
+    let outcome = run();
+    if let Some(pending) = pending {
+        finish(path, pending, environment);
+    }
+    outcome
+}
+
+pub(crate) fn local_merge_scope(target_branch: &str) -> UndoScope {
+    branch_scope(UndoKind::Merge, "Merge pull request", vec![target_branch.to_owned()])
+}
 
 fn scope(kind: UndoKind, label: &str) -> UndoScope {
     UndoScope {
@@ -107,17 +135,13 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
         MutationOperation::FastForwardBranch { request } => {
             Some(branch_scope(UndoKind::Merge, "Fast-forward", vec![request.branch_name.clone()]))
         }
-        MutationOperation::MergeLocalPullRequest { request, .. } => Some(branch_scope(
-            UndoKind::Merge,
-            "Merge pull request",
-            vec![request.target_branch.clone()],
-        )),
         MutationOperation::CherryPickCommits { .. } => {
             Some(head_scope(UndoKind::CherryPick, "Cherry-pick"))
         }
         MutationOperation::ContinueCherryPick {}
         | MutationOperation::AbortCherryPick {}
-        | MutationOperation::SkipCherryPick {} => Some(continuation_scope()),
+        | MutationOperation::SkipCherryPick {}
+        | MutationOperation::ForgetSequence {} => Some(continuation_scope()),
         MutationOperation::RevertCommit { .. }
         | MutationOperation::RevertCommitRecoverable { .. }
         | MutationOperation::RevertNoCommit { .. } => Some(head_scope(UndoKind::Revert, "Revert")),
@@ -159,7 +183,7 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
         | MutationOperation::BundleFetch { .. }
         | MutationOperation::SetRef { .. }
         | MutationOperation::DeleteRef { .. }
-        | MutationOperation::ForgetSequence {}
+        | MutationOperation::MergeLocalPullRequest { .. }
         | MutationOperation::PurgeHistory { .. }
         | MutationOperation::UndoHistoryPurge { .. }
         | MutationOperation::FinalizeHistoryPurge { .. }

@@ -135,60 +135,6 @@ fn a_crash_between_begin_and_finish_is_classified_pending_then_interrupted() {
 }
 
 #[test]
-fn a_continuation_reuses_the_open_pending_entry() {
-    let (scratch, root) = init_checked_out_repo("undo-continuation", MAIN, &[("a.txt", "one\n")]);
-    let path = scratch.path();
-    let environment = GitEnvironmentPolicy::ScrubInherited;
-
-    let first =
-        begin_undo(path, head_scope(UndoKind::Rebase, "Rebase"), environment).unwrap().unwrap();
-    let next = test_support::commit_child_tree(
-        &scratch.repo,
-        None,
-        root,
-        &[("a.txt", "two\n")],
-        "next",
-        &test_support::test_signature(),
-    );
-    set_branch(&scratch.repo, MAIN, next);
-    let first_ref = scratch
-        .repo
-        .references_glob(&format!("{UNDO_REF_PREFIX}*"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .name()
-        .unwrap()
-        .to_owned();
-    drop(first);
-
-    write_merge_head(&scratch.repo, next);
-    let second = begin_undo(path, continuation_scope(), environment).unwrap().unwrap();
-    let second_ref = scratch
-        .repo
-        .references_glob(&format!("{UNDO_REF_PREFIX}*"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .name()
-        .unwrap()
-        .to_owned();
-    assert_eq!(
-        first_ref, second_ref,
-        "a continuation must reuse the open entry, not create a new one"
-    );
-
-    remove_merge_head(&scratch.repo);
-    finish_undo(path, second, environment).unwrap();
-    let listing = list_undo_steps(path).unwrap();
-    assert_eq!(listing.entries.len(), 1);
-    assert_eq!(listing.entries[0].status, UndoStepStatus::Applied);
-    assert_eq!(listing.entries[0].kind, UndoKind::Rebase);
-}
-
-#[test]
 fn only_named_refs_are_compared_so_another_branchs_commit_is_not_recorded() {
     let (scratch, root) = init_checked_out_repo("undo-other-branch", MAIN, &[("a.txt", "one\n")]);
     let path = scratch.path();
@@ -364,7 +310,9 @@ fn a_premature_finish_during_a_pause_leaves_the_entry_untouched_until_continue()
         &test_support::test_signature(),
     );
     set_branch(&scratch.repo, MAIN, next);
-    write_merge_head(&scratch.repo, next);
+    let rebase = scratch.repo.path().join("rebase-merge");
+    std::fs::create_dir(&rebase).unwrap();
+    std::fs::write(rebase.join("orig-head"), format!("{root}\n")).unwrap();
 
     finish_undo(path, pending, environment).unwrap();
     let paused_listing = list_undo_steps(path).unwrap();
@@ -378,12 +326,45 @@ fn a_premature_finish_during_a_pause_leaves_the_entry_untouched_until_continue()
     let continuation = begin_undo(path, continuation_scope(), environment).unwrap();
     assert!(continuation.is_some(), "the paused entry must still be open for a continuation");
 
-    remove_merge_head(&scratch.repo);
+    std::fs::remove_dir_all(&rebase).unwrap();
     finish_undo(path, continuation.unwrap(), environment).unwrap();
     let final_listing = list_undo_steps(path).unwrap();
     assert_eq!(final_listing.entries.len(), 1);
     assert_eq!(final_listing.entries[0].status, UndoStepStatus::Applied);
     assert_eq!(final_listing.entries[0].kind, UndoKind::Rebase);
+}
+
+#[test]
+fn a_leftover_entry_is_not_continued_by_a_later_pause() {
+    let (scratch, root) = init_checked_out_repo("undo-leftover", MAIN, &[("a.txt", "one\n")]);
+    let path = scratch.path();
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let signature = test_support::test_signature();
+    let commit = |parent, text: &str| {
+        let files = [("a.txt", text)];
+        test_support::commit_child_tree(&scratch.repo, None, parent, &files, text, &signature)
+    };
+    let second = commit(root, "two\n");
+    let third = commit(second, "three\n");
+
+    drop(begin_undo(path, head_scope(UndoKind::CherryPick, "Cherry-pick"), environment).unwrap());
+    set_branch(&scratch.repo, MAIN, second);
+
+    write_merge_head(&scratch.repo, third);
+    let amend =
+        begin_undo(path, head_scope(UndoKind::Amend, "Amend"), environment).unwrap().unwrap();
+    set_branch(&scratch.repo, MAIN, third);
+    finish_undo(path, amend, environment).unwrap();
+    remove_merge_head(&scratch.repo);
+
+    let listing = list_undo_steps(path).unwrap();
+    let recorded: Vec<_> = listing.entries.iter().map(|step| (step.kind, step.status)).collect();
+    assert_eq!(recorded.len(), 2, "{recorded:?}");
+    assert!(recorded.contains(&(UndoKind::Amend, UndoStepStatus::Applied)), "{recorded:?}");
+    assert!(
+        recorded.contains(&(UndoKind::CherryPick, UndoStepStatus::Interrupted)),
+        "{recorded:?}"
+    );
 }
 
 #[test]

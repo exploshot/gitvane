@@ -4189,6 +4189,7 @@ impl Render for ReviewView {
                 }
                 RepositoryPullRequestsAction::Comparison(_)
                 | RepositoryPullRequestsAction::Sync
+                | RepositoryPullRequestsAction::ContinueSearch
                 | RepositoryPullRequestsAction::Select(_)
                 | RepositoryPullRequestsAction::PlanStack
                 | RepositoryPullRequestsAction::ToggleMark(_)

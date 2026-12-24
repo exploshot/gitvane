@@ -73,6 +73,7 @@ pub const PR_NOTICE_REASON_STALLED: &str = "The last sync did not finish; it wil
 pub const PR_NOTICE_REASON_INVALID_PAGE: &str =
     "The pull request list could not be read; a sync will retry.";
 pub const PR_NOTICE_REASON_PAGE_LIMIT: &str = "More pull requests exist than this sync checked.";
+pub const PR_NOTICE_LINE_SEPARATOR: &str = " · ";
 pub const PR_NOTICE_DETAIL_SEPARATOR: &str = ": ";
 pub const PR_NOTICE_TRUNCATED: &str = "More pull requests exist than are shown.";
 pub const PR_NOTICE_TEAM_UNAVAILABLE: &str = "Team review requests could not be checked.";

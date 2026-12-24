@@ -23,15 +23,14 @@ use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
 };
 use crate::jobs::{is_superseded, retry_superseded};
-use crate::messages::{MessageKey, MessageKind, MessageSeverity};
+use crate::messages::{MessageKey, MessageKind, MessageSeverity, failure_detail};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     EscapeStep, HighlightStep, LinkedIssueKeys, OutboxKey, PrDensity, PrFacet, PreviewAction,
     PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
     PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewTarget,
-    ReviewVerdict, ReviewerPool, escape_step, local_listing_error, mutation_unavailable_reason,
-    near_end, provider_failure_detail as failure_detail, sync_outcome,
+    ReviewVerdict, ReviewerPool, escape_step, local_listing_error, near_end, sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
@@ -52,22 +51,6 @@ use providers::avatar::AvatarOrigin;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 impl RepositoryView {
-    fn report_pull_request_error(
-        &mut self,
-        summary: &'static str,
-        error: &Error,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(reason) = mutation_unavailable_reason(error) {
-            self.mark_unavailable(reason, cx);
-        }
-        if !is_superseded(error) {
-            self.messages
-                .update(cx, |messages, cx| messages.push(summary, Some(failure_detail(error)), cx));
-        }
-        cx.notify();
-    }
-
     pub(super) fn pull_requests_action(
         &mut self,
         action: RepositoryPullRequestsAction,
@@ -456,7 +439,7 @@ impl RepositoryView {
                         Ok(stored) => view.repository_pull_requests.set_viewer_teams(stored),
                         Err(error) => {
                             view.repository_pull_requests.set_viewer_teams(Vec::new());
-                            view.report_pull_request_error(
+                            view.report_operation_error(
                                 copy::REPO_PR_TEAMS_UNAVAILABLE,
                                 &error,
                                 cx,
@@ -468,7 +451,7 @@ impl RepositoryView {
                     Ok(viewers) => {
                         view.repository_pull_requests.set_viewers(&viewers.accounts);
                         for failure in &viewers.unavailable {
-                            view.report_pull_request_error(
+                            view.report_operation_error(
                                 copy::REPO_PR_VIEWER_UNAVAILABLE,
                                 &failure.error,
                                 cx,
@@ -477,7 +460,7 @@ impl RepositoryView {
                     }
                     Err(error) => {
                         view.repository_pull_requests.set_viewers(&[]);
-                        view.report_pull_request_error(copy::REPO_PR_VIEWER_UNAVAILABLE, error, cx);
+                        view.report_operation_error(copy::REPO_PR_VIEWER_UNAVAILABLE, error, cx);
                     }
                 }
                 view.repository_pull_requests.apply_loaded(generation, &loaded, now)?;
@@ -487,7 +470,7 @@ impl RepositoryView {
                 Err(error) => {
                     if view.repository_pull_requests.fail_load(generation) {
                         view.repository_pull_requests.preview_mut().cancel_request();
-                        view.report_pull_request_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+                        view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
                     }
                 }
                 Ok(_) if !view.repository_pull_requests.admits(generation) => {}
@@ -575,7 +558,7 @@ impl RepositoryView {
             if let Err(error) = applied
                 && view.repository_pull_requests.fail_open_backfill(generation)
             {
-                view.report_pull_request_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+                view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
             }
             cx.notify();
         });
@@ -756,7 +739,7 @@ impl RepositoryView {
                 }
                 Err(error) => {
                     view.repository_pull_requests.fail_page(generation);
-                    view.report_pull_request_error(copy::REPO_PR_LOAD_MORE_FAILED, &error, cx);
+                    view.report_operation_error(copy::REPO_PR_LOAD_MORE_FAILED, &error, cx);
                 }
             }
         });
@@ -848,7 +831,7 @@ impl RepositoryView {
                 }
                 Err(error) => {
                     view.repository_pull_requests.record_sync(true);
-                    view.report_pull_request_error(copy::REPO_PR_SYNC_FAILED, &error, cx);
+                    view.report_operation_error(copy::REPO_PR_SYNC_FAILED, &error, cx);
                     if job.is_some() && view.subview == RepositorySubview::PullRequests {
                         view.load_repository_pull_requests(false, cx);
                     }
@@ -910,7 +893,7 @@ impl RepositoryView {
                 }
                 Err(error) => {
                     if view.repository_pull_requests.first_sync_refresh_failure(generation) {
-                        view.report_pull_request_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+                        view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
                     }
                 }
             }

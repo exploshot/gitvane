@@ -33,6 +33,7 @@ use crate::element_ids::{PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, PR_SWEEP_GROUP, deliver_from_task,
+    failure_detail,
 };
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ContextItem, ConversationComment,
@@ -44,8 +45,8 @@ use crate::model::{
     Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
     ReviewVerdict, ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide,
     StackKey, check_items, cursor_target, escape_step, filter_chips, has_review_targets,
-    local_pull_request_count, provider_failure_detail as failure_detail, pull_request_notices,
-    review_targets, row_has_conflicts, stack_lead_of, sync_failure_detail, unix_millis,
+    local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
+    stack_lead_of, sync_failure_detail, unix_millis,
 };
 use crate::molecules::{IssueClick, IssueOpen};
 use crate::organisms::{
@@ -431,7 +432,7 @@ impl PullRequestPanel {
                 self.poll_multiplan(cx);
                 return;
             }
-            PrFactRefreshOutcome::SyncFailed { error_code, reset_at, repository, .. } => {
+            PrFactRefreshOutcome::SyncFailed { error_code, reset_at, repository } => {
                 (MessageKind::SyncFailed, error_code, reset_at, repository, copy::PR_SYNC_FAILED)
             }
             PrFactRefreshOutcome::TargetListingFailed => {
@@ -444,6 +445,7 @@ impl PullRequestPanel {
             repository.as_deref(),
             code.as_deref(),
             reset_at,
+            crate::model::times::epoch_seconds(std::time::SystemTime::now()),
         );
         let key = MessageKey { group: refresh_group(&account, repository.as_deref()), kind, code };
         self.messages.update(cx, |messages, cx| {

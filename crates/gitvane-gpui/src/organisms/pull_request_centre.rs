@@ -6,8 +6,8 @@ use gpui::{AnyElement, Div, Entity, ScrollHandle, SharedString, div, px, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, ScrollRegion, action_click, button, input_field, muted_text,
-    press_if, scrollbar_frame, secondary_button,
+    ButtonKind, ClickHandler, TooltipExt, action_click, button, input_field, muted_text, press_if,
+    scrollbar_frame, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -123,17 +123,22 @@ pub fn pull_request_list(
 }
 
 fn ready(view: &PullRequestCardView, rows: AnyElement, on_action: &SavedHandler) -> Div {
+    let notices = view.team_lines.join(copy::PR_NOTICE_LINE_SEPARATOR);
     v_flex()
         .flex_1()
         .min_h_0()
+        .min_w_0()
         .gap_3()
         .children(view.has_filter_line().then(|| chips(view, on_action)))
         .child(
-            v_flex()
+            muted_text(notices.clone())
+                .id(PR_NOTICES_ID)
                 .h(px(theme::PR_NOTICES_HEIGHT_PX))
+                .line_height(px(theme::PR_NOTICES_HEIGHT_PX))
                 .flex_shrink_0()
-                .scroll_y(PR_NOTICES_ID)
-                .children(view.team_lines.iter().map(muted_text)),
+                .min_w_0()
+                .truncate()
+                .hint(notices),
         )
         .child(rows)
 }

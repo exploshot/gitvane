@@ -18,29 +18,6 @@ const INVALID_RETRY_TIME: &str = "conflict retry deadline is not representable";
 pub const TARGET_LISTING_RETRY_SECONDS: u64 = 30;
 const INITIAL_SYNC_FAILURE_RETRY_SECONDS: u64 = 60;
 const MAX_SYNC_FAILURE_RETRY_SECONDS: u64 = 900;
-pub const MAX_FAILURE_REASON_CHARS: usize = 200;
-const REDACTED_REASON_CHARACTER: char = '?';
-
-fn bounded_reason(text: &str) -> String {
-    text.chars()
-        .take(MAX_FAILURE_REASON_CHARS)
-        .map(|character| if character.is_control() { REDACTED_REASON_CHARACTER } else { character })
-        .collect()
-}
-
-pub fn validation_reason(error: &Error) -> Option<String> {
-    match error {
-        Error::Dispatch { source, .. } => validation_reason(source),
-        Error::ProviderReconnectRequired { .. } => {
-            Some(bounded_reason(shared_errors::PROVIDER_RECONNECT_REASON))
-        }
-        Error::Provider { detail, .. }
-        | Error::FeedbackDeliveryUncertain { detail }
-        | Error::RateLimited { detail, .. } => Some(bounded_reason(detail)),
-        error => error.validation_reason().map(bounded_reason),
-    }
-}
-
 pub type FactRefreshEmitter = Arc<dyn Fn(PrFactRefreshEvent) -> Result<()> + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -53,16 +30,8 @@ pub struct PrFactRefreshEvent {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PrFactRefreshOutcome {
-    Succeeded {
-        skipped: usize,
-        repository: Option<String>,
-    },
-    SyncFailed {
-        error_code: Option<String>,
-        reason: Option<String>,
-        reset_at: Option<i64>,
-        repository: Option<String>,
-    },
+    Succeeded { skipped: usize, repository: Option<String> },
+    SyncFailed { error_code: Option<String>, reset_at: Option<i64>, repository: Option<String> },
     TargetListingFailed,
 }
 
@@ -88,7 +57,6 @@ impl PrFactRefreshOutcome {
             | Error::DiscardInterrupted { primary: source, .. } => Self::from_error(source),
             _ => Self::SyncFailed {
                 error_code: Some(error.code().to_owned()),
-                reason: validation_reason(error),
                 reset_at: match error {
                     Error::RateLimited { reset_at, .. } => *reset_at,
                     _ => None,
@@ -103,19 +71,16 @@ impl PrFactRefreshOutcome {
             PrSyncSummary::Synced { status: PrSyncStatus::Complete, skipped, .. } => {
                 Self::Succeeded { skipped: *skipped, repository: None }
             }
-            PrSyncSummary::Synced { .. } | PrSyncSummary::Unsupported => Self::SyncFailed {
-                error_code: None,
-                reason: None,
-                reset_at: None,
-                repository: None,
-            },
+            PrSyncSummary::Synced { .. } | PrSyncSummary::Unsupported => {
+                Self::SyncFailed { error_code: None, reset_at: None, repository: None }
+            }
         }
     }
 
     pub fn with_repository(self, repository: String) -> Self {
         match self {
-            Self::SyncFailed { error_code, reason, reset_at, .. } => {
-                Self::SyncFailed { error_code, reason, reset_at, repository: Some(repository) }
+            Self::SyncFailed { error_code, reset_at, .. } => {
+                Self::SyncFailed { error_code, reset_at, repository: Some(repository) }
             }
             Self::Succeeded { skipped, .. } => {
                 Self::Succeeded { skipped, repository: Some(repository) }

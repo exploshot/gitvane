@@ -47,7 +47,6 @@ const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account r
 const PROVIDER_PROFILE_LIST_TASK_FAILED: &str = "Provider profile listing task failed";
 const PROVIDER_RESTORE_TASK_FAILED: &str = "Provider restoration task failed";
 const PROVIDER_RESTORE_MUTATIONS_MISSING: &str = "Provider restoration mutation log is missing";
-pub const PROVIDER_ACCOUNT_NOT_CONNECTED: &str = "Provider account is not connected";
 pub const OAUTH_TOKEN_OVERRIDE_UNSUPPORTED: &str =
     "token flags cannot override a connected OAuth provider account";
 pub const MAX_REMOTE_BRANCH_REVIEW_PAGES: usize = 20;
@@ -262,10 +261,9 @@ pub struct ProviderConnections {
     restore_mutations: Option<BTreeSet<String>>,
 }
 
-fn emit_sync_failed(emit: &FactRefreshEmitter, account: &str, reason: &str, code: &str) {
+fn emit_sync_failed(emit: &FactRefreshEmitter, account: &str, code: &str) {
     let outcome = PrFactRefreshOutcome::SyncFailed {
         repository: None,
-        reason: Some(reason.to_owned()),
         reset_at: None,
         error_code: Some(code.to_owned()),
     };
@@ -564,7 +562,7 @@ impl ProviderService {
             .await;
         }
         for account in &listing.unavailable {
-            emit_sync_failed(&emit, dismissal_group(account), &account.detail, &account.error_code);
+            emit_sync_failed(&emit, dismissal_group(account), &account.error_code);
         }
     }
 
@@ -738,7 +736,7 @@ impl ProviderService {
             }
             None => {
                 let code = Error::ProviderAccountNotConnected.code();
-                emit_sync_failed(&emit, &provider_account_id, PROVIDER_ACCOUNT_NOT_CONNECTED, code);
+                emit_sync_failed(&emit, &provider_account_id, code);
             }
         }
     }

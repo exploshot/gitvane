@@ -335,8 +335,22 @@ fn member_reference(
                 continue;
             }
         }
-        if matches!(node.kind(), "variable_declarator" | "property_declaration" | "parameter")
-            && let Some(binding) = node.child_by_field_name("name")
+        let binding = match node.kind() {
+            "variable_declarator"
+            | "property_declaration"
+            | "parameter"
+            | "declaration_expression"
+            | "declaration_pattern"
+            | "recursive_pattern"
+            | "var_pattern"
+            | "from_clause"
+            | "catch_declaration" => node.child_by_field_name("name"),
+            "foreach_statement" => node.child_by_field_name("left"),
+            "implicit_parameter" => Some(node),
+            _ => None,
+        };
+        let variable = node.kind() == "variable_declarator";
+        if let Some(binding) = binding
             && text(binding, source)? == text(receiver, source)?
             && (!field
                 || node.kind() == "property_declaration"
@@ -345,10 +359,10 @@ fn member_reference(
                     .and_then(|parent| parent.parent())
                     .is_some_and(|parent| parent.kind() == "field_declaration"))
         {
-            let declared = node
-                .child_by_field_name("type")
-                .or_else(|| node.parent().and_then(|parent| parent.child_by_field_name("type")));
+            let typed = if variable { node.parent() } else { Some(node) };
+            let declared = typed.and_then(|typed| typed.child_by_field_name("type"));
             let declared = match declared {
+                Some(declared) if !variable && declared.kind() == "implicit_type" => None,
                 Some(declared) if declared.kind() == "implicit_type" => syntax_children(node)
                     .map(|(child, _)| child)
                     .find(|child| child.kind() == "object_creation_expression")

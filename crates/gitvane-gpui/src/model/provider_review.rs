@@ -1089,6 +1089,13 @@ impl ProviderReviewModel {
         &self.target
     }
 
+    pub fn refresh_cached_target(&mut self, target: ReviewTarget) {
+        if target.source.is_some() {
+            self.target = target;
+            self.row = self.build_pull_request_row();
+        }
+    }
+
     pub fn request(&self) -> Option<&ProviderChangeRequest> {
         self.request.as_ref()
     }

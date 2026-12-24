@@ -2927,7 +2927,12 @@ fn snapshot_text(path: &Path, limit: u64) -> io::Result<String> {
 }
 
 #[cfg(unix)]
-fn sweep_prune_snapshot(repo: &Repository, common: &Path, snapshot: &Path) -> io::Result<()> {
+fn sweep_prune_snapshot(
+    repo: &Repository,
+    common: &Path,
+    snapshot: &Path,
+    recovery: &MergeCleanupRecovery,
+) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
 
     let Some(metadata) = merge_cleanup_metadata(snapshot)? else {
@@ -3006,6 +3011,7 @@ fn sweep_prune_snapshot(repo: &Repository, common: &Path, snapshot: &Path) -> io
         CleanupCheck::Gitlink,
     )?;
     let checkout = target.parent().ok_or_else(|| invalid_cleanup(&gitdir, CleanupCheck::Parent))?;
+    validate_cleanup(!recovery.reserves_checkout(checkout), checkout, CleanupCheck::Replay)?;
     validate_cleanup(
         merge_cleanup_metadata(checkout)?.is_none(),
         checkout,
@@ -3353,7 +3359,7 @@ pub(crate) fn collect_merge_cleanup_recovery(
     }
     for snapshot in stale_snapshots {
         let swept = if replay_records {
-            sweep_prune_snapshot(repo, &common, &snapshot).map(|()| true)
+            sweep_prune_snapshot(repo, &common, &snapshot, &recovery).map(|()| true)
         } else {
             Err(invalid_cleanup(&snapshot, CleanupCheck::Replay))
         };

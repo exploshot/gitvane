@@ -450,6 +450,10 @@ impl RepositoryView {
             },
             move |_, _, cx| {
                 escape.update(cx, |view, cx| {
+                    if std::mem::take(&mut view.rejected_push.confirming) {
+                        cx.notify();
+                        return;
+                    }
                     view.rejected_push.pending = None;
                     cx.notify();
                 })

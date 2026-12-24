@@ -358,6 +358,15 @@ fn rejected_push_overwrite_confirms_and_replaces_the_remote_branch() {
     repository_mount::wait_until(window, "overwrite confirmation shown", |window| {
         support::bounds(window, "rejected-push-overwrite-confirm".into()).is_some()
     });
+    window.simulate_keystrokes("escape");
+    repository_mount::wait_until(window, "Escape goes back to the commit list", |window| {
+        support::bounds(window, "rejected-push-overwrite-confirm".into()).is_none()
+            && support::bounds(window, "rejected-push-modal".into()).is_some()
+    });
+    click(window, "rejected-push-overwrite".into());
+    repository_mount::wait_until(window, "overwrite confirmation shown again", |window| {
+        support::bounds(window, "rejected-push-overwrite-confirm".into()).is_some()
+    });
     click(window, "rejected-push-overwrite-confirm".into());
     repository_mount::wait_until(window, "remote branch was overwritten", |_| {
         git(&root.path().join("remote.git"), &["rev-parse", "refs/heads/feature"]) == local_head

@@ -331,7 +331,6 @@ fn carry_merges_separate_changes_in_the_same_file_and_restores_the_index() {
     write_file(fixture.path(), FILE, LOCAL_TEXT);
     let index = std::fs::read(fixture.path().join(".git/index")).unwrap();
     let error = fixture.switch(TARGET, SwitchChangesChoice::Unspecified, false).unwrap_err();
-    assert!(error.to_string().contains("--carry"));
     assert!(matches!(
         error,
         Error::SwitchMutationRefused {

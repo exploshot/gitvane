@@ -25,6 +25,7 @@ const DIRECTORY_FLAG: &str = "-C";
 const REBASE_COMMAND: &str = "rebase";
 const AUTOSTASH_FLAG: &str = "--autostash";
 const ONTO_FLAG: &str = "--onto";
+const NO_UPDATE_REFS_FLAG: &str = "--no-update-refs";
 const CONTINUE_FLAG: &str = "--continue";
 const SKIP_FLAG: &str = "--skip";
 const ABORT_FLAG: &str = "--abort";
@@ -88,6 +89,7 @@ fn start_entry_action(message: &str) -> Option<&str> {
 struct RebaseMode {
     autostash: bool,
     origin: RebaseOrigin,
+    alone: bool,
 }
 
 struct StagedChanges {
@@ -107,7 +109,25 @@ pub fn run_native_rebase(
         upstream_oid,
         None,
         expected_head_oid,
-        RebaseMode { autostash: false, origin: RebaseOrigin::Direct },
+        RebaseMode { autostash: false, origin: RebaseOrigin::Direct, alone: false },
+        environment,
+        policy,
+    )
+}
+
+pub fn run_native_rebase_alone(
+    repo_path: &str,
+    upstream_oid: &str,
+    expected_head_oid: &str,
+    environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
+) -> Result<RebaseExecution, Error> {
+    run_native_rebase_with_autostash(
+        repo_path,
+        upstream_oid,
+        None,
+        expected_head_oid,
+        RebaseMode { autostash: false, origin: RebaseOrigin::Direct, alone: true },
         environment,
         policy,
     )
@@ -126,7 +146,7 @@ pub fn run_native_rebase_onto(
         upstream_oid,
         Some(newbase_oid),
         expected_head_oid,
-        RebaseMode { autostash: false, origin: RebaseOrigin::Direct },
+        RebaseMode { autostash: false, origin: RebaseOrigin::Direct, alone: false },
         environment,
         policy,
     )
@@ -145,7 +165,7 @@ pub(crate) fn run_native_pull_rebase(
         upstream_oid,
         None,
         expected_head_oid,
-        RebaseMode { autostash, origin: RebaseOrigin::Pull },
+        RebaseMode { autostash, origin: RebaseOrigin::Pull, alone: false },
         environment,
         policy,
     )
@@ -160,7 +180,7 @@ fn run_native_rebase_with_autostash(
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
-    let RebaseMode { autostash, origin } = mode;
+    let RebaseMode { autostash, origin, alone } = mode;
     let upstream = validated_oid(upstream_oid)?;
     let newbase = newbase_oid.map(validated_oid).transpose()?;
     let expected_head = validated_oid(expected_head_oid)?;
@@ -200,10 +220,13 @@ fn run_native_rebase_with_autostash(
     if !replay_base_in_history {
         preflight_untracked_collision(&repo, expected_head, replay_base)?;
     }
-    let arguments = match &newbase_text {
+    let mut arguments = match &newbase_text {
         Some(newbase) => vec![ONTO_FLAG, newbase.as_str(), upstream_oid],
         None => vec![upstream_oid],
     };
+    if alone {
+        arguments.insert(0, NO_UPDATE_REFS_FLAG);
+    }
     match run_with_policy(&repo, repo_path, &arguments, autostash, origin, environment, policy) {
         Err(left @ (Error::RebaseConflict { .. } | Error::OperationTimedOut { .. })) => {
             return Err(left);

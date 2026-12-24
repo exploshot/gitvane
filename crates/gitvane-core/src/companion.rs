@@ -496,6 +496,19 @@ impl CompanionHost {
         });
     }
 
+    fn withdraw_unclaimed(&self, device: &str) -> bool {
+        self.pairing.send_if_modified(|held| {
+            let unclaimed = held.as_ref().is_some_and(|held| {
+                held.confirm.is_some()
+                    && matches!(&held.stage, PairingStage::Confirm(phone) if phone.id == device)
+            });
+            if unclaimed {
+                *held = None;
+            }
+            unclaimed
+        })
+    }
+
     fn take_offer(
         &self,
         secret: [u8; 32],
@@ -544,10 +557,13 @@ impl CompanionHost {
         let (expires, host) =
             self.take_offer(digest(secret.as_bytes()), phone, confirm).ok_or_else(refused)?;
         deliver(replies, CompanionReply::Waiting).await?;
-        let mut capabilities = tokio::time::timeout_at(expires, confirmed)
-            .await
-            .map_err(|_| refused())?
-            .map_err(|_| refused())?;
+        let mut confirmed = confirmed;
+        let answer = match tokio::time::timeout_at(expires, &mut confirmed).await {
+            Ok(answer) => answer,
+            Err(_) if self.withdraw_unclaimed(&device.to_hex()) => return Err(refused()),
+            Err(_) => confirmed.await,
+        };
+        let mut capabilities = answer.map_err(|_| refused())?;
         capabilities.retain(|held| CompanionCapability::UNANNOUNCED.contains(held));
         deliver(replies, CompanionReply::Paired { host, capabilities }).await
     }

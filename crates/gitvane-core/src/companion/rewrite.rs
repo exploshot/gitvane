@@ -1,19 +1,22 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use git_engine::{
-    BoundedCommitWalk, GitEnvironmentPolicy, STACK_MERGE_DETECTION_MAX_COMMITS, StackMergeDetector,
+    BoundedCommitWalk, STACK_MERGE_DETECTION_MAX_COMMITS, StackMergeDetector, TagTarget,
 };
 use providers::git_config_credentials::GitConfigCredentialSource;
-use shared_errors::{CompanionRejection, DiscardRejection, Error, Result};
+use shared_errors::{CompanionRejection, DiscardRejection, Error, Result, StackRejection};
 use shared_types::companion::{
     CompanionReply, CompanionRewrite, CompanionRewriteCommit, CompanionRewritePreview,
 };
 use shared_types::{
     BranchDeleteRequest, BranchRef, JobId, PushRefspecRequest, RefKind, RemoteCommitLoss, Stack,
-    StackOperationState, StackPreview, StashDropRequest, StatusEntry, WorkingTreeStatus, Worktree,
+    StackNodePreviewVerdict, StackOperationState, StackPreview, StashDropRequest, StatusEntry,
+    WorkingTreeStatus, Worktree,
 };
 use team_docs::encode_hex;
+use tokio::runtime::Handle;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::commit_diff::stash_diff_targets;
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -24,8 +27,8 @@ use workspace_runtime::transport::TransportOperation;
 
 use super::repository::RepositoryReader;
 use super::work::{
-    PHONE_COMMAND_LIMIT, PushCheck, RepositoryJob, Seen, changed_files, file_key, head_of, list_id,
-    listed_entry, operation_in_progress, push_target, shown_target,
+    PHONE_COMMAND_LIMIT, PushCheck, RepositoryJob, Seen, file_key, head_of, listed_entry,
+    operation_in_progress, push_target, shown_target,
 };
 use super::{COMPANION_OPERATION, digest, is_unstaged, rejected, shown_path, text};
 use crate::stack_commands::{
@@ -40,6 +43,7 @@ const BRANCH_PREFIX: &str = "refs/heads/";
 const TAG_PREFIX: &str = "refs/tags/";
 const RESTACK_JOB_KEY: &str = "companion-restack";
 const RUN_PAGE: u32 = 100;
+const REMOTE_PREVIEW_LIMIT: Duration = Duration::from_secs(20);
 
 enum Effect {
     Mutation(Box<MutationOperation>),
@@ -116,6 +120,18 @@ fn branch_refs(path: &str) -> Result<Vec<BranchRef>> {
     Ok(held)
 }
 
+fn in_the_way(error: Error) -> Error {
+    match error {
+        Error::Stack {
+            reason:
+                StackRejection::CheckedOutBranchDirty { .. }
+                | StackRejection::CheckedOutBranchMarkedChanges { .. }
+                | StackRejection::StackCheckoutRefreshUntrackedCollision { .. },
+        } => rejected(CompanionRejection::LocalChangesInTheWay),
+        error => error,
+    }
+}
+
 fn require_no_tracked_changes(path: &str) -> Result<()> {
     if git_engine::has_tracked_changes(path)? {
         return Err(rejected(CompanionRejection::LocalChangesInTheWay));
@@ -146,6 +162,26 @@ fn commits_between(
     })
 }
 
+fn held_commits(
+    branches: &[BranchRef],
+    worktrees: Vec<Worktree>,
+    tags: &[TagTarget],
+    removed: &str,
+) -> Vec<String> {
+    let mut held: Vec<String> = branches
+        .iter()
+        .filter(|held| held.full_name != removed)
+        .map(|held| held.target_sha.clone())
+        .collect();
+    held.extend(worktrees.into_iter().filter_map(|held| held.head_oid));
+    held.extend(
+        tags.iter()
+            .filter(|tag| format!("{TAG_PREFIX}{}", tag.name) != removed)
+            .filter_map(|tag| tag.commit.clone()),
+    );
+    held
+}
+
 fn delete_branch(path: &str, rewrite: &CompanionRewrite, reference: &str) -> Result<Planned> {
     let branches = branch_refs(path)?;
     let branch = branches
@@ -158,22 +194,22 @@ fn delete_branch(path: &str, rewrite: &CompanionRewrite, reference: &str) -> Res
     {
         return Err(rejected(CompanionRejection::BranchElsewhere));
     }
-    let mut excluded: Vec<String> = branches
-        .iter()
-        .filter(|held| held.full_name != reference)
-        .map(|held| held.target_sha.clone())
-        .collect();
-    excluded.extend(worktrees.into_iter().filter_map(|held| held.head_oid));
-    for tag in git_engine::list_tags(path, GitEnvironmentPolicy::ScrubInherited)? {
-        excluded.extend(git_engine::reference_commit(path, &format!("{TAG_PREFIX}{tag}"))?);
-    }
+    let tags = git_engine::tag_targets(path)?;
+    let excluded = held_commits(&branches, worktrees, &tags, reference);
     let name = branch.name.clone();
     let merged =
         git_engine::unmerged_branches(path, std::slice::from_ref(&name), &|| Ok(()))?.is_empty();
     let tip = branch.target_sha.clone();
     let (count, more, commits) = commits_between(path, &tip, &excluded)?;
-    let shown =
-        Shown { name: text(&name), merged: Some(merged), count, more, commits, ..Shown::default() };
+    let shown = Shown {
+        name: text(&name),
+        merged: Some(merged),
+        default_branch: git_engine::is_default_branch(path, &name)?,
+        count,
+        more,
+        commits,
+        ..Shown::default()
+    };
     let request = BranchDeleteRequest {
         branch_name: name,
         force: !merged,
@@ -184,12 +220,28 @@ fn delete_branch(path: &str, rewrite: &CompanionRewrite, reference: &str) -> Res
 }
 
 fn delete_tag(path: &str, rewrite: &CompanionRewrite, name: &str) -> Result<Planned> {
-    let tags = git_engine::list_tags(path, GitEnvironmentPolicy::ScrubInherited)?;
-    let tag = tags.into_iter().find(|held| held == name).ok_or_else(gone)?;
-    let commit = git_engine::reference_commit(path, &format!("{TAG_PREFIX}{tag}"))?;
-    let shown = Shown { name: text(&tag), target: commit.clone(), ..Shown::default() };
-    let exact: Vec<String> = [Some(tag.clone()), commit].into_iter().flatten().collect();
-    shown.planned(path, rewrite, &exact, mutation(MutationOperation::DeleteTag { name: tag }))
+    let tags = git_engine::tag_targets(path)?;
+    let tag = tags.iter().find(|held| held.name == name).ok_or_else(gone)?;
+    let (count, more, commits) = match &tag.commit {
+        Some(commit) => {
+            let worktrees = git_engine::list_worktrees(path)?;
+            let removed = format!("{TAG_PREFIX}{name}");
+            let excluded = held_commits(&branch_refs(path)?, worktrees, &tags, &removed);
+            commits_between(path, commit, &excluded)?
+        }
+        None => (0, false, Vec::new()),
+    };
+    let shown = Shown {
+        name: text(&tag.name),
+        target: tag.commit.clone(),
+        count,
+        more,
+        commits,
+        ..Shown::default()
+    };
+    let exact = [tag.name.clone(), tag.object.clone()];
+    let operation = MutationOperation::DeleteTag { name: tag.name.clone() };
+    shown.planned(path, rewrite, &exact, mutation(operation))
 }
 
 fn delete_stash(path: &str, rewrite: &CompanionRewrite, stash: &str) -> Result<Planned> {
@@ -232,26 +284,54 @@ fn delete_worktree(path: &str, rewrite: &CompanionRewrite, key: &str) -> Result<
     {
         return Err(rejected(CompanionRejection::WorktreeProtected));
     }
-    let status = git_engine::get_repository_status(&held.path)?;
-    let state = list_id(&held.path, &status)?;
-    let files: Vec<String> = status.entries.into_iter().map(|entry| entry.path).collect();
-    let force = u8::from(!files.is_empty());
+    if operation_in_progress(&held.path)? {
+        return Err(rejected(CompanionRejection::OperationInProgress));
+    }
+    let only_here = || rejected(CompanionRejection::WorktreeHoldsFiles);
+    let branch = held.branch_name.ok_or_else(only_here)?;
+    let folders = git_engine::disposable_worktree_folders(&held.path)?.ok_or_else(only_here)?;
     let directory = Path::new(&held.path)
         .file_name()
         .map_or_else(String::new, |name| text(&name.to_string_lossy()));
-    let shown =
-        Shown { target: held.branch_name.as_deref().map(text), ..Shown::files(directory, files) };
-    let exact: Vec<String> =
-        [Some(held.path.clone()), held.head_oid, held.branch_name, Some(state)]
-            .into_iter()
-            .flatten()
-            .collect();
-    let operation = MutationOperation::RemoveWorktree { worktree_path: held.path, force };
+    let exact: Vec<String> = [Some(held.path.clone()), held.head_oid, Some(branch.clone())]
+        .into_iter()
+        .flatten()
+        .chain(folders.iter().cloned())
+        .collect();
+    let shown = Shown { target: Some(text(&branch)), ..Shown::files(directory, folders) };
+    let operation = MutationOperation::RemoveWorktree { worktree_path: held.path, force: 0 };
     shown.planned(path, rewrite, &exact, mutation(operation))
 }
 
+async fn require_no_run(
+    store: Arc<store::SqlStore>,
+    repository: PathBuf,
+    worktree: PathBuf,
+) -> Result<()> {
+    let id = repository.to_str().ok_or_else(|| rejected(CompanionRejection::RepositoryUnknown))?;
+    let unreadable = || rejected(CompanionRejection::WorktreeProtected);
+    let worktree = std::fs::canonicalize(worktree).map_err(|_| unreadable())?;
+    let mut cursor = None;
+    loop {
+        let page = store.list_agent_runs(id.to_owned(), cursor, RUN_PAGE).await?;
+        let (runs, next) = page.into_parts();
+        let used = runs
+            .iter()
+            .filter_map(|run| run.worktree_path.as_deref())
+            .any(|held| matches!(std::fs::canonicalize(held), Ok(held) if held == worktree));
+        if used {
+            return Err(rejected(CompanionRejection::WorktreeProtected));
+        }
+        match next {
+            Some(next) => cursor = Some(next),
+            None => return Ok(()),
+        }
+    }
+}
+
 fn is_discardable(entry: &StatusEntry) -> bool {
-    is_unstaged(entry) && !matches!(entry.worktree_status, WorkingTreeStatus::Untracked)
+    is_unstaged(entry)
+        && !matches!(entry.worktree_status, WorkingTreeStatus::Untracked | WorkingTreeStatus::Added)
 }
 
 fn discard(path: &str, rewrite: &CompanionRewrite, file: Option<&str>) -> Result<Planned> {
@@ -292,6 +372,10 @@ fn rebase(path: &str, rewrite: &CompanionRewrite, onto: &str) -> Result<Planned>
         .ok_or_else(gone)?;
     require_no_tracked_changes(path)?;
     let tip = target.target_sha;
+    if git_engine::range_has_merge(path, &head, &tip)? {
+        return Err(rejected(CompanionRejection::RebaseOverMerge));
+    }
+    git_engine::require_no_ignored_collision(path, &branch, &tip).map_err(in_the_way)?;
     let (missing, more, _) = commits_between(path, &tip, std::slice::from_ref(&head))?;
     if missing == 0 && !more {
         return Err(nothing());
@@ -310,6 +394,7 @@ fn rebase(path: &str, rewrite: &CompanionRewrite, onto: &str) -> Result<Planned>
         upstream_oid: tip,
         newbase_oid: None,
         expected_head_oid: head,
+        keep_other_branches: true,
     };
     shown.planned(path, rewrite, &exact, mutation(operation))
 }
@@ -343,6 +428,13 @@ struct RestackSource {
 }
 
 impl RestackSource {
+    fn unchanged_since(&self, path: &str, stamp: &str) -> Result<()> {
+        if self.plan(path)?.0.preview.stamp != stamp {
+            return Err(gone());
+        }
+        Ok(())
+    }
+
     fn plan(&self, path: &str) -> Result<(Planned, StackPreview)> {
         require_no_tracked_changes(path)?;
         let preview = preview_stack_subtree_restack_impl(
@@ -353,6 +445,17 @@ impl RestackSource {
             &self.data_dir,
             None,
         )?;
+        let conflicts = preview.nodes.iter().any(|node| {
+            matches!(
+                node.verdict,
+                StackNodePreviewVerdict::NeedsResolution
+                    | StackNodePreviewVerdict::JoinTreeDiverged
+                    | StackNodePreviewVerdict::BlockedByUpstreamConflict
+            )
+        });
+        if conflicts {
+            return Err(rejected(CompanionRejection::RebaseConflicts));
+        }
         let moved: Vec<_> = preview
             .affected_refs
             .iter()
@@ -419,30 +522,10 @@ impl Source {
                     && let MutationOperation::RemoveWorktree { worktree_path, .. } =
                         operation.as_ref()
                 {
-                    self.require_no_run(Path::new(worktree_path)).await?;
+                    let worktree = PathBuf::from(worktree_path);
+                    require_no_run(self.session.store(), self.common.clone(), worktree).await?;
                 }
                 Ok(planned)
-            }
-        }
-    }
-
-    async fn require_no_run(&self, worktree: &Path) -> Result<()> {
-        let id =
-            self.common.to_str().ok_or_else(|| rejected(CompanionRejection::RepositoryUnknown))?;
-        let store = self.session.store();
-        let mut cursor = None;
-        loop {
-            let page = store.list_agent_runs(id.to_owned(), cursor, RUN_PAGE).await?;
-            let (runs, next) = page.into_parts();
-            let used = runs.iter().any(|run| {
-                run.worktree_path.as_deref().is_some_and(|held| Path::new(held) == worktree)
-            });
-            if used {
-                return Err(rejected(CompanionRejection::WorktreeProtected));
-            }
-            match next {
-                Some(next) => cursor = Some(next),
-                None => return Ok(()),
             }
         }
     }
@@ -480,17 +563,20 @@ impl Source {
             Some(Arc::new(GitConfigCredentialSource::unattended(self.path.clone())));
         let operation =
             ReadOperation::RejectedPush { request: request.clone(), list_limit: MAX_SHOWN_COMMITS };
-        let remote = execute_read(
+        let scheduler = self.session.scheduler();
+        let read = execute_read(
             self.session.repository_scope(),
-            &self.session.scheduler(),
+            &scheduler,
             services,
             self.path.clone(),
             operation,
             None,
-            GitEnvironmentPolicy::HonourCaller,
-        )
-        .await?
-        .into_rejected_push()?;
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+        );
+        let remote = tokio::time::timeout(REMOTE_PREVIEW_LIMIT, read)
+            .await
+            .map_err(|_| rejected(CompanionRejection::CommandTimedOut))??
+            .into_rejected_push()?;
         let tip = remote.remote_oid.ok_or_else(nothing)?;
         let RemoteCommitLoss::Known { commits, total, .. } = remote.comparison else {
             return Err(rejected(CompanionRejection::PushRefused));
@@ -503,7 +589,7 @@ impl Source {
         let exact = [head, tip, check.seen().to_owned()];
         let shown = Shown {
             name: format!("{}/{}", destination.remote, destination.branch),
-            default_branch: remote.is_default_branch == Some(true),
+            default_branch: remote.is_default_branch != Some(false),
             count: total as u64,
             commits: commits
                 .into_iter()
@@ -571,9 +657,25 @@ impl RepositoryJob {
         stamp: String,
     ) -> Result<()> {
         let rebasing = matches!(rewrite, CompanionRewrite::Rebase { .. });
-        let before = changed_files(&self.seen.path)?;
-        let outcome =
-            self.mutate(operation, move |path| unchanged_since(path, &rewrite, &stamp)).await;
+        let removed = match &operation {
+            MutationOperation::RemoveWorktree { worktree_path, .. } => {
+                Some(PathBuf::from(worktree_path))
+            }
+            _ => None,
+        };
+        let store = self.session.store();
+        let repository = self.common.clone();
+        let runtime = Handle::current();
+        let (again, shown) = (rewrite.clone(), stamp.clone());
+        let outcome = self
+            .mutate(operation, move |path| {
+                unchanged_since(path, &rewrite, &stamp)?;
+                match removed {
+                    Some(worktree) => runtime.block_on(require_no_run(store, repository, worktree)),
+                    None => Ok(()),
+                }
+            })
+            .await;
         match outcome {
             Ok(MutationResult::RunNativeRebase(execution)) if execution.pause.is_some() => {
                 Err(rejected(CompanionRejection::EndedMidway))
@@ -589,11 +691,36 @@ impl RepositoryJob {
             }
             Err(Error::DiscardInterrupted { .. }) => Err(rejected(CompanionRejection::EndedMidway)),
             Err(Error::RebaseConflict { .. }) if rebasing => self.undo_rebase().await,
-            Err(error) if rebasing => self.interrupted(&before, error),
-            Err(error) => Err(error),
+            Err(error) => {
+                let path = self.seen.path.clone();
+                let same = move || unchanged_since(&path, &again, &shown);
+                Err(self.stopped(error, same).await)
+            }
         }
     }
 
+    async fn stopped(
+        &self,
+        error: Error,
+        same: impl FnOnce() -> Result<()> + Send + 'static,
+    ) -> Error {
+        if !self.seen.passed() {
+            return error;
+        }
+        tracing::warn!(code = error.code(), "a phone rewrite stopped");
+        let error = in_the_way(error);
+        if matches!(error, Error::Companion { .. }) {
+            return error;
+        }
+        rejected(match operation_in_progress(&self.seen.path) {
+            Ok(true) => CompanionRejection::OperationInProgress,
+            Ok(false) => match run_blocking(COMPANION_OPERATION, same).await {
+                Ok(()) => CompanionRejection::HostRefused,
+                Err(_) => CompanionRejection::EndedMidway,
+            },
+            Err(unreadable) => return unreadable,
+        })
+    }
     async fn undo_rebase(&self) -> Result<()> {
         let undone = self
             .session
@@ -621,6 +748,7 @@ impl RepositoryJob {
         let seen: Seen = self.seen.clone();
         let job = JobId { query_key: RESTACK_JOB_KEY.to_owned(), sequence: 0 };
         let interruption = MutationInterruption::ResumableAtSafePoint;
+        let (again, shown) = (source.clone(), stamp.clone());
         let applied = self
             .session
             .stack_mutation(self.path.clone(), interruption, move |canonical, context| {
@@ -643,28 +771,20 @@ impl RepositoryJob {
             .await;
         let operation = match applied {
             Ok(operation) => operation,
-            Err(error) if !self.seen.passed() => return Err(error),
             Err(error) => {
-                tracing::warn!(code = error.code(), "a phone restack stopped");
-                return Err(rejected(if operation_in_progress(&self.seen.path)? {
-                    CompanionRejection::OperationInProgress
-                } else {
-                    CompanionRejection::RepositoryOutcomeUnknown
-                }));
+                let path = self.seen.path.clone();
+                let same = move || again.unchanged_since(&path, &shown);
+                return Err(self.stopped(error, same).await);
             }
         };
         match operation.state {
             StackOperationState::Completed => Ok(()),
             StackOperationState::Paused { .. } => {
                 let id = operation.id.as_str().to_owned();
-                let undone = abort_restack(&self.session, self.path.clone(), id).await?;
-                Err(rejected(match undone.state {
-                    StackOperationState::Aborted => CompanionRejection::RebaseConflicts,
-                    StackOperationState::Planned
-                    | StackOperationState::Running
-                    | StackOperationState::Paused { .. }
-                    | StackOperationState::Completed
-                    | StackOperationState::Failed { .. } => CompanionRejection::EndedMidway,
+                let undone = abort_restack(&self.session, self.path.clone(), id).await;
+                Err(rejected(match undone.map(|undone| undone.state) {
+                    Ok(StackOperationState::Aborted) => CompanionRejection::RebaseConflicts,
+                    Ok(_) | Err(_) => CompanionRejection::EndedMidway,
                 }))
             }
             StackOperationState::Planned

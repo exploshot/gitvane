@@ -25,6 +25,7 @@ fn native_recovery_mutations_and_results_round_trip_for_remote_targets() {
             upstream_oid: oid.clone(),
             newbase_oid: Some(oid.clone()),
             expected_head_oid: oid,
+            keep_other_branches: false,
         },
         MutationResult::RunNativeRebase(execution),
     );

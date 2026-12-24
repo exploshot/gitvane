@@ -22,6 +22,7 @@ use gitvane_core::review_drafts::{
     DraftChange, DraftPlace, change_review_draft_impl, load_review_draft_impl,
     remove_review_draft_comment_impl,
 };
+use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, create_stack_impl};
 use providers::companion_iroh::{CompanionAdmission, CompanionService};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
@@ -63,6 +64,7 @@ use shared_types::pull_request_snapshot::{
 };
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::review_draft_ipc::{ReviewDraftDto, ReviewDraftVerdictDto};
+use shared_types::{STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackProvenance};
 use shared_types::{SwitchChangesChoice, SwitchWithChangesRequest};
 use store::{
     AgentRunRecord, CommitOid, LocalDirectoryPath, OutboxState, ProviderRepositoryRecord,
@@ -2621,9 +2623,6 @@ async fn nothing_is_deleted_without_the_right_or_the_shown_preview() {
 #[tokio::test]
 async fn a_change_after_the_preview_refuses_every_kind_of_rewrite() {
     let worked = rewriting().await;
-    let directory = tempfile::tempdir().unwrap();
-    let tree = directory.path().join("tree");
-    worked.repository.worktree("tree", &tree, None).unwrap();
     worked.commit_on_side("side\n");
     let head = worked.commit("two\n");
     let commit = worked.repository.find_object(head, None).unwrap();
@@ -2633,18 +2632,10 @@ async fn a_change_after_the_preview_refuses_every_kind_of_rewrite() {
     let author = git2::Signature::now("a", "a@example.com").unwrap();
     let stash = stashing.stash_save(&author, "kept", None).unwrap().to_string();
     worked.write("local\n");
-    let listed = CompanionRequest::Worktrees { repository: worked.browsed.repository.clone() };
-    let worktree = match worked.browsed.ask(listed).await {
-        Ok(CompanionReply::Worktrees { worktrees }) => {
-            worktrees.into_iter().find(|held| held.name == "tree").unwrap().key
-        }
-        reply => panic!("no worktrees: {reply:?}"),
-    };
     let rewrites = [
         delete_side(),
         CompanionRewrite::DeleteTag { name: "mark".to_owned() },
         CompanionRewrite::DeleteStash { stash },
-        CompanionRewrite::DeleteWorktree { worktree },
         CompanionRewrite::Discard { file: None },
     ];
     let mut shown = Vec::new();
@@ -2657,7 +2648,6 @@ async fn a_change_after_the_preview_refuses_every_kind_of_rewrite() {
     worked.repository.branch(SIDE, first.as_commit().unwrap(), true).unwrap();
     worked.repository.tag_lightweight("mark", &first, true).unwrap();
     stashing.stash_drop(0).unwrap();
-    std::fs::write(tree.join("new.txt"), "new\n").unwrap();
     worked.write("local, then more\n");
 
     assert_eq!(rewrites.len(), shown.len());
@@ -2665,7 +2655,6 @@ async fn a_change_after_the_preview_refuses_every_kind_of_rewrite() {
         let ran = worked.run(sequence, head, confirmed(rewrite, &shown)).await;
         refused(ran, CompanionRejection::StateChanged);
     }
-    assert!(tree.join("new.txt").is_file());
     assert_eq!(worked.content(), "local, then more\n");
     assert!(worked.repository.find_reference("refs/tags/mark").is_ok());
 }
@@ -2745,4 +2734,152 @@ async fn a_forced_push_is_refused_when_the_remote_moved_after_the_preview() {
 
     refused(ran, CompanionRejection::StateChanged);
     assert_eq!(bare.refname_to_id(&head).unwrap(), theirs);
+}
+
+struct Linked {
+    _directory: tempfile::TempDir,
+    tree: std::path::PathBuf,
+    rewrite: CompanionRewrite,
+}
+
+async fn linked(worked: &Worked) -> Linked {
+    let directory = tempfile::tempdir().unwrap();
+    let tree = directory.path().join("tree");
+    worked.repository.worktree("tree", &tree, None).unwrap();
+    let listed = CompanionRequest::Worktrees { repository: worked.browsed.repository.clone() };
+    let worktree = match worked.browsed.ask(listed).await {
+        Ok(CompanionReply::Worktrees { worktrees }) => {
+            worktrees.into_iter().find(|held| held.name == "tree").unwrap().key
+        }
+        reply => panic!("no worktrees: {reply:?}"),
+    };
+    let rewrite = CompanionRewrite::DeleteWorktree { worktree };
+    Linked { _directory: directory, tree, rewrite }
+}
+
+impl Worked {
+    async fn refuses_to_show(&self, rewrite: CompanionRewrite, reason: CompanionRejection) {
+        let repository = self.browsed.repository.clone();
+        let request = CompanionRequest::RewritePreview { repository, rewrite };
+        refused(self.browsed.ask(request).await.map(drop), reason);
+    }
+}
+
+#[tokio::test]
+async fn a_worktree_with_a_commit_only_it_holds_is_not_deleted() {
+    let worked = rewriting().await;
+    let linked = linked(&worked).await;
+    let held = git2::Repository::open(&linked.tree).unwrap();
+    held.set_head_detached(worked.head()).unwrap();
+
+    worked.refuses_to_show(linked.rewrite, CompanionRejection::WorktreeHoldsFiles).await;
+
+    assert!(linked.tree.is_dir());
+}
+
+#[tokio::test]
+async fn a_worktree_with_an_ignored_file_is_not_deleted() {
+    let worked = rewriting().await;
+    let linked = linked(&worked).await;
+    let info = worked.repository.path().join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("exclude"), ".env\n").unwrap();
+    std::fs::write(linked.tree.join(".env"), "secret\n").unwrap();
+
+    worked.refuses_to_show(linked.rewrite, CompanionRejection::WorktreeHoldsFiles).await;
+
+    assert!(linked.tree.join(".env").is_file());
+}
+
+#[tokio::test]
+async fn an_annotated_tag_written_again_after_the_preview_stays() {
+    let worked = rewriting().await;
+    let commit = worked.repository.find_object(worked.head(), None).unwrap();
+    let author = git2::Signature::now("a", "a@example.com").unwrap();
+    worked.repository.tag("mark", &commit, &author, "first", false).unwrap();
+    let rewrite = CompanionRewrite::DeleteTag { name: "mark".to_owned() };
+    let shown = worked.preview(rewrite.clone()).await;
+
+    worked.repository.tag("mark", &commit, &author, "second", true).unwrap();
+    let ran = worked.run(1, worked.head(), confirmed(rewrite, &shown)).await;
+
+    refused(ran, CompanionRejection::StateChanged);
+    assert!(worked.repository.find_reference("refs/tags/mark").is_ok());
+}
+
+#[tokio::test]
+async fn a_rebase_over_a_merge_is_left_to_the_computer() {
+    let worked = rewriting().await;
+    let side = worked.commit_on_side("side\n");
+    let head = worked.repository.find_commit(worked.head()).unwrap();
+    let side = worked.repository.find_commit(side).unwrap();
+    let author = git2::Signature::now("a", "a@example.com").unwrap();
+    let tree = head.tree().unwrap();
+    worked
+        .repository
+        .commit(Some("HEAD"), &author, &author, "merge", &tree, &[&head, &side])
+        .unwrap();
+    worked.commit_on_side("more\n");
+
+    let rewrite = CompanionRewrite::Rebase { onto: format!("refs/heads/{SIDE}") };
+    worked.refuses_to_show(rewrite, CompanionRejection::RebaseOverMerge).await;
+}
+
+struct Running;
+
+impl StackJobContext for Running {
+    fn cancellation_requested(&self) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn complete_safe_point_cancellation(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restack_that_would_conflict_is_not_offered_and_moves_nothing() {
+    let worked = rewriting().await;
+    let trunk = worked.branch();
+    let fork = worked.head();
+    let feature = worked.commit_on_side("feature\n");
+    let moved = worked.commit("trunk\n");
+    worked.repository.set_head(&format!("refs/heads/{SIDE}")).unwrap();
+    worked.checkout();
+    let path = worked.browsed.directory.path().canonicalize().unwrap();
+    let identity = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let stack = Stack {
+        id: StackId::new("phone".to_owned()),
+        repository_identity: identity.to_str().unwrap().to_owned(),
+        trunk_branch: trunk.clone(),
+        display_name: None,
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![StackNode {
+            branch_name: SIDE.to_owned(),
+            tip_oid: feature.to_string(),
+            provider_binding: None,
+        }],
+        edges: vec![StackEdge {
+            child_branch: SIDE.to_owned(),
+            parent_branch: trunk.clone(),
+            fork_oid: fork.to_string(),
+            primary: true,
+        }],
+        native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
+    };
+    let store = Arc::clone(&worked.browsed.desktop.store);
+    let repository = path.to_str().unwrap().to_owned();
+    tokio::task::spawn_blocking(move || {
+        create_stack_impl(&STACK_SERVICES, store, repository, stack, path, &Running)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+
+    worked.refuses_to_show(CompanionRewrite::Restack, CompanionRejection::RebaseConflicts).await;
+
+    assert_eq!(worked.repository.refname_to_id(&format!("refs/heads/{SIDE}")).unwrap(), feature);
+    assert_eq!(worked.repository.refname_to_id(&format!("refs/heads/{trunk}")).unwrap(), moved);
 }

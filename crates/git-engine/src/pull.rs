@@ -1,4 +1,6 @@
-use git2::{Config, ErrorCode, Oid, Repository, StatusOptions, build::CheckoutBuilder};
+use std::path::Path;
+
+use git2::{Config, ErrorCode, Oid, Repository, Status, StatusOptions, build::CheckoutBuilder};
 use shared_errors::Error;
 use shared_types::{
     FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus,
@@ -17,6 +19,8 @@ use crate::{
     remotes::{TransportCheckpointPhase, configured_fetch_refspecs, fetch_remote_cancellable},
     repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
+    validation::validated_oid,
+    worktrees::nested_repository_at,
 };
 
 const PULL: &str = "pull";
@@ -500,6 +504,45 @@ fn dirty(repo: &Repository) -> Result<bool, Error> {
 
 pub fn has_tracked_changes(repo_path: &str) -> Result<bool, Error> {
     tracked_changes(&open_repository(repo_path)?)
+}
+
+pub fn disposable_worktree_folders(worktree_path: &str) -> Result<Option<Vec<String>>, Error> {
+    let repo = open_repository(worktree_path)?;
+    let submodules = repo.submodules().map_err(|err| git_err(PULL, err))?;
+    if !submodules.is_empty() || tracked_changes(&repo)? {
+        return Ok(None);
+    }
+    let mut options = StatusOptions::new();
+    options.include_untracked(true).include_ignored(true).update_index(false);
+    let listed = repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?;
+    let mut folders = Vec::new();
+    for entry in listed.iter() {
+        let path = std::str::from_utf8(entry.path_bytes())
+            .map_err(|error| Error::Git { operation: PULL, detail: error.to_string() })?;
+        let Some(folder) = path.strip_suffix('/').filter(|_| entry.status() == Status::IGNORED)
+        else {
+            return Ok(None);
+        };
+        if nested_repository_at(&Path::new(worktree_path).join(folder))? {
+            return Ok(None);
+        }
+        folders.push(folder.to_owned());
+    }
+    Ok(Some(folders))
+}
+
+pub fn range_has_merge(repo_path: &str, tip: &str, hidden: &str) -> Result<bool, Error> {
+    let repo = open_repository(repo_path)?;
+    let failed = |err| git_err(PULL, err);
+    let mut walk = repo.revwalk().map_err(failed)?;
+    walk.push(validated_oid(tip)?).map_err(failed)?;
+    walk.hide(validated_oid(hidden)?).map_err(failed)?;
+    for oid in walk {
+        if repo.find_commit(oid.map_err(failed)?).map_err(failed)?.parent_count() > 1 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn tracked_changes(repo: &Repository) -> Result<bool, Error> {

@@ -163,7 +163,7 @@ pub use branch_integration::{
 pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
 pub use branches::{
-    count_branch_divergence, list_branch_refs, list_branch_refs_bounded,
+    count_branch_divergence, is_default_branch, list_branch_refs, list_branch_refs_bounded,
     list_branches_with_checkpoint, reference_commit,
 };
 pub use bundle::{bundle_create, bundle_fetch, bundle_verify};
@@ -280,8 +280,8 @@ pub use merge_recovery::{
     abort_merge_recovery, discard_merge_recovery, merge_recovery_state, resume_merge,
 };
 pub use native_rebase::{
-    abort_native_rebase, continue_native_rebase, run_native_rebase, run_native_rebase_onto,
-    skip_native_rebase,
+    abort_native_rebase, continue_native_rebase, run_native_rebase, run_native_rebase_alone,
+    run_native_rebase_onto, skip_native_rebase,
 };
 pub use object_inspection::{ObjectRead, read_object};
 pub use overlap::{
@@ -300,8 +300,9 @@ pub use preview_snapshot::{
 };
 pub use project_config::{read_project_file, write_project_files};
 pub use pull::{
-    PullCheckpoint, configured_pull_policy, has_tracked_changes, pull_branch,
-    pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_checkpoint, pull_remote_name,
+    PullCheckpoint, configured_pull_policy, disposable_worktree_folders, has_tracked_changes,
+    pull_branch, pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_checkpoint,
+    pull_remote_name, range_has_merge,
 };
 pub use push_target::{
     configured_push_target, publish_push_target, push_address_digest, reject_push_mapped_remote,
@@ -396,7 +397,7 @@ pub use subtrees::{
     push_subtree_with_remote, subtree_push_credential_identity, subtree_source,
 };
 pub use switch::{resolve_head_state, switch_with_changes, unborn_branch};
-pub use tags::{create_tag, delete_tag, list_tags};
+pub use tags::{TagTarget, create_tag, delete_tag, list_tags, tag_targets};
 pub use team_document_refs::{
     Converged, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef, TeamDocumentReads,
     TeamDocumentUpdate, fetch_team_documents, publish_team_document, push_team_document,

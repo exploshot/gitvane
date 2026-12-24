@@ -489,6 +489,8 @@ define_error_codes! {
     Error::Companion { reason: CompanionRejection::DiscardNotSaved } => "companion_discard_not_saved", Conflict,
     Error::Companion { reason: CompanionRejection::RebaseConflicts } => "companion_rebase_conflicts", Conflict,
     Error::Companion { reason: CompanionRejection::NothingToDo } => "companion_nothing_to_do", Conflict,
+    Error::Companion { reason: CompanionRejection::WorktreeHoldsFiles } => "companion_worktree_holds_files", Conflict,
+    Error::Companion { reason: CompanionRejection::RebaseOverMerge } => "companion_rebase_over_merge", Conflict,
     Error::Companion { reason: CompanionRejection::SubmoduleChanged } => "companion_submodule_changed", Conflict,
     Error::Companion { reason: CompanionRejection::DraftLocked } => "companion_draft_locked", Conflict,
     Error::Companion { reason: CompanionRejection::DraftOutdated } => "companion_draft_outdated", Conflict,

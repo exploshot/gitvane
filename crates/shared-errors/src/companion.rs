@@ -144,8 +144,12 @@ pub enum CompanionRejection {
     WorktreeProtected,
     #[error("a copy of the changes cannot be saved; discard on the computer")]
     DiscardNotSaved,
-    #[error("the rebase met conflicts and was undone")]
+    #[error("conflicts; nothing was changed, do it on the computer")]
     RebaseConflicts,
     #[error("there is nothing to do here")]
     NothingToDo,
+    #[error("this worktree has files that are only here; delete it on the computer")]
+    WorktreeHoldsFiles,
+    #[error("the range contains merges; rebase on the computer")]
+    RebaseOverMerge,
 }

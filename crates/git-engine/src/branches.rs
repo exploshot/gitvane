@@ -7,6 +7,10 @@ use shared_types::{BranchRef, RefKind};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 
+const DEFAULT_BRANCH: &str = "default_branch";
+const REMOTE_HEAD_GLOB: &str = "refs/remotes/*/HEAD";
+const HEAD_SUFFIX: &str = "HEAD";
+const CONVENTIONAL_DEFAULT_BRANCHES: [&str; 2] = ["main", "master"];
 const LOCAL_REMOTE_MARKER: &str = ".";
 const GLOB_SUFFIX: char = '*';
 const BRANCH_CONFIG_SECTION: &str = "branch";
@@ -256,6 +260,24 @@ pub fn count_branch_divergence(
         (branch.ahead, branch.behind) = divergence(&repo, local, upstream)?;
     }
     Ok(uncounted)
+}
+
+pub fn is_default_branch(repo_path: &str, name: &str) -> Result<bool, Error> {
+    let repo = open_repository(repo_path)?;
+    let failed = |err| git_err(DEFAULT_BRANCH, err);
+    let mut known = false;
+    for head in repo.references_glob(REMOTE_HEAD_GLOB).map_err(failed)? {
+        let head = head.map_err(failed)?;
+        let remote = head.name().map_err(failed)?.strip_suffix(HEAD_SUFFIX);
+        let target = head.symbolic_target().map_err(failed)?;
+        if let (Some(remote), Some(target)) = (remote, target) {
+            known = true;
+            if target.strip_prefix(remote) == Some(name) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(!known && CONVENTIONAL_DEFAULT_BRANCHES.contains(&name))
 }
 
 pub fn reference_commit(repo_path: &str, full_name: &str) -> Result<Option<String>, Error> {

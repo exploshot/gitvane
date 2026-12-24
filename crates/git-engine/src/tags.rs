@@ -1,7 +1,7 @@
 use crate::ref_transaction::transaction;
 use std::process::{Command, Output, Stdio};
 
-use git2::{ErrorCode, Object, Oid, Repository, Tag};
+use git2::{ErrorCode, Object, ObjectType, Oid, Repository, Tag};
 use shared_errors::Error;
 use shared_types::{Signature, TagCreateOutcome, TagCreateRequest};
 
@@ -9,7 +9,7 @@ use crate::commit::signature_fields_are_valid;
 use crate::git_environment::{
     GitEnvironmentPolicy, optional_config, select_repository_location, spawn_error,
 };
-use crate::repository::git_err;
+use crate::repository::{git_err, open_repository};
 use crate::tag_sort::TagSort;
 use crate::validation::validated_oid;
 
@@ -73,6 +73,47 @@ pub fn list_tags(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<V
     let config = repo.config().map_err(|error| git_err(LIST_TAGS, error))?;
     TagSort::configured(&config)?.sort(&mut tags);
     Ok(tags)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagTarget {
+    pub name: String,
+    pub object: String,
+    pub commit: Option<String>,
+}
+
+pub fn tag_targets(repo_path: &str) -> Result<Vec<TagTarget>, Error> {
+    let repo = open_repository(repo_path)?;
+    let failed = |err| git_err(LIST_TAGS, err);
+    let mut targets = Vec::new();
+    for reference in repo.references_glob(TAG_REFERENCE_GLOB).map_err(failed)? {
+        let reference = reference.map_err(failed)?;
+        let name = std::str::from_utf8(reference.name_bytes())
+            .ok()
+            .and_then(|full| full.strip_prefix(TAG_REFERENCE_PREFIX))
+            .ok_or_else(|| Error::Git {
+                operation: LIST_TAGS,
+                detail: UNEXPECTED_TAG_REFERENCE.to_owned(),
+            })?;
+        let object = reference.resolve().map_err(failed)?.target().ok_or_else(|| Error::Git {
+            operation: LIST_TAGS,
+            detail: UNEXPECTED_TAG_REFERENCE.to_owned(),
+        })?;
+        let peeled = repo.find_object(object, None).map_err(failed)?.peel(ObjectType::Commit);
+        let commit = match peeled {
+            Ok(commit) => Some(commit.id().to_string()),
+            Err(err) if matches!(err.code(), ErrorCode::InvalidSpec | ErrorCode::Peel) => None,
+            Err(err) => return Err(failed(err)),
+        };
+        if targets.len() == MAX_LIST_TAG_COUNT {
+            return Err(Error::TagCountLimitExceeded {
+                operation: LIST_TAGS,
+                limit: MAX_LIST_TAG_COUNT,
+            });
+        }
+        targets.push(TagTarget { name: name.to_owned(), object: object.to_string(), commit });
+    }
+    Ok(targets)
 }
 
 pub fn delete_tag(

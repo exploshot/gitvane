@@ -568,7 +568,6 @@ fn apply(
         return Err(rejected(UndoRejection::EntryChanged));
     }
     require_objects(&repo, &entry.message)?;
-    let moves_files = moves_files(&repo, &entry.message)?;
     for tracked in &entry.message.refs {
         require_ref(&repo, &tracked.name, expected(tracked, redo))?;
     }
@@ -609,6 +608,7 @@ fn apply(
             })?;
         }
     }
+    let moves_files = moves_files(&repo, &entry.message)?;
     if let Some(stash) = &stash {
         stash.require_current(&repo)?;
     }

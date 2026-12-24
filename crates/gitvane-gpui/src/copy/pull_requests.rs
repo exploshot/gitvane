@@ -96,6 +96,8 @@ pub const AGO_HOURS: &str = "h ago";
 pub const AGO_DAYS: &str = "d ago";
 
 pub const SAVED_FILTER_SLUG: &str = "filter";
+pub const SAVED_REJECTION_GROUP: &str = "saved-pull-request-rejection";
+pub const SAVED_MATCH_UNAVAILABLE: &str = "Count unavailable";
 pub const SAVED_VIEW_SLUG: &str = "view";
 pub const SAVED_INCLUDE_DRAFTS: &str = "Include drafts";
 pub const SAVED_CLEAR_FILTER: &str = "Clear filter";

@@ -451,6 +451,92 @@ fn whitespace_only_qualifiers_show_a_hint_and_cannot_be_saved() {
 }
 
 #[test]
+fn one_unavailable_saved_count_preserves_the_other_rows_and_counts() {
+    use gitvane_gpui::model::{SavedKind, SavedSnapshot, SavedViewEntry};
+    use shared_types::saved_pr_view_ipc::SavedPrViewMatchPreview;
+
+    let mut saved = SavedPullRequests::default();
+    saved.apply_snapshot(SavedSnapshot {
+        views: vec![
+            SavedViewEntry {
+                view: repository_view("available", FULL_PATH),
+                matches: Ok(SavedPrViewMatchPreview { matched: 7, truncated: false, limit: 50 }),
+            },
+            SavedViewEntry {
+                view: repository_view("unavailable", FULL_PATH),
+                matches: Err(shared_errors::Error::Validation {
+                    reason: "count failed".to_owned(),
+                }),
+            },
+            SavedViewEntry {
+                view: repository_view("bounded", FULL_PATH),
+                matches: Ok(SavedPrViewMatchPreview { matched: 50, truncated: true, limit: 50 }),
+            },
+        ],
+        ..SavedSnapshot::default()
+    });
+    let rows = saved.rows(SavedKind::View);
+    assert_eq!(rows.len(), 3);
+    for (name, count) in
+        [("available", "7"), ("unavailable", copy::SAVED_MATCH_UNAVAILABLE), ("bounded", "50+")]
+    {
+        let row = rows.iter().find(|row| row.name == name).expect("saved row retained");
+        assert_eq!(row.count.as_deref(), Some(count));
+        assert!(row.applicable && row.editable);
+    }
+}
+
+#[test]
+fn a_typed_term_beyond_the_cap_is_ignored_with_a_hint() {
+    use gitvane_gpui::model::{HintProblem, MAX_QUERY_TERMS, PrListQuery};
+
+    let capped = std::iter::repeat_n("is:open", MAX_QUERY_TERMS).collect::<Vec<_>>().join(" ");
+    assert!(PrListQuery::parse(&capped).hint(&capped).is_none());
+    let trailing = format!("{capped}   ");
+    assert!(PrListQuery::parse(&trailing).hint(&trailing).is_none());
+    let overflow = format!("{capped} is:closed");
+    let parsed = PrListQuery::parse(&overflow);
+    assert_eq!(parsed.terms.len(), MAX_QUERY_TERMS);
+    let hint = parsed.hint(&overflow).expect("overflow hint");
+    assert_eq!(hint.problem, HintProblem::TermLimit);
+    assert!(hint.fix.is_none());
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    model.set_query(overflow);
+    assert_eq!(model.matched_count(), EXPECTED_ROWS);
+}
+
+#[test]
+fn scrolling_at_a_fixed_bottom_renews_only_one_bounded_search_round() {
+    use gitvane_gpui::model::SEARCH_WALK_MAX_PAGES;
+
+    let RepositoryPullRequests::Linked(mut listing) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    listing.page.has_more = true;
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Linked(listing.clone()));
+    model.set_query("author:missing-viewer".to_owned());
+    assert_eq!(model.matched_count(), 0);
+    for round in 0..2 {
+        if round > 0 {
+            model.rearm_search_on_scroll();
+        }
+        for _ in 0..SEARCH_WALK_MAX_PAGES {
+            let (generation, _, next) = model.begin_search_walk().expect("bounded page");
+            model.rearm_search_on_scroll();
+            let mut page = listing.page.clone();
+            page.page = next;
+            page.items.clear();
+            page.returned = 0;
+            model.apply_page(generation, &page, NOW).expect("page applies");
+        }
+        assert!(model.begin_search_walk().is_none());
+        assert!(model.begin_scroll_page().is_none());
+    }
+}
+
+#[test]
 fn saved_views_translate_draft_filters_and_render_them_back() {
     assert_eq!(saved_filter_for("is:draft"), PrQuery::IsDraft(true));
     assert_eq!(saved_filter_for("-is:draft"), PrQuery::Not(Box::new(PrQuery::IsDraft(true))));

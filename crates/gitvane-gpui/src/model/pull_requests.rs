@@ -1125,7 +1125,7 @@ impl PullRequestCardState {
     }
 }
 
-fn sync_failure_reason(code: &str) -> Option<&'static str> {
+pub fn sync_failure_reason(code: &str) -> Option<&'static str> {
     if code == RATE_LIMITED_CODE {
         return Some(copy::PR_SYNC_REASON_RATE_LIMITED);
     }

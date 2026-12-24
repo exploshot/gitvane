@@ -794,6 +794,28 @@ impl MessageCentre {
         );
     }
 
+    pub fn report_saved_rejections(
+        &mut self,
+        notices: &[(String, String, String)],
+        cx: &mut Context<Self>,
+    ) {
+        let codes: Vec<&str> = notices.iter().map(|(code, _, _)| code.as_str()).collect();
+        self.dismiss_group_except(copy::SAVED_REJECTION_GROUP, &codes, cx);
+        for (code, summary, detail) in notices {
+            let key = MessageKey {
+                code: Some(code.clone()),
+                ..MessageKey::bare(copy::SAVED_REJECTION_GROUP, MessageKind::PullRequestNotice)
+            };
+            self.push_keyed_severity(
+                key,
+                MessageSeverity::Warning,
+                summary.clone(),
+                Some(detail.clone()),
+                cx,
+            );
+        }
+    }
+
     pub fn dismiss_group(&mut self, group: &str, cx: &mut Context<Self>) {
         self.dismiss_matching(|key| key.group == group, cx);
     }

@@ -473,6 +473,7 @@ fn validity_of(row: &Qualifier, values: &[String], built: &[Built]) -> Validity 
 pub enum HintProblem {
     UnknownQualifier(String),
     InvalidValue(String),
+    TermLimit,
 }
 
 pub fn open_only_query() -> String {
@@ -735,6 +736,12 @@ impl PrListQuery {
     }
 
     pub fn hint(&self, input: &str) -> Option<QueryHint> {
+        let spans = token_spans(input);
+        if spans.len() == MAX_QUERY_TERMS
+            && spans.last().is_some_and(|span| !input[span.end..].trim().is_empty())
+        {
+            return Some(QueryHint { problem: HintProblem::TermLimit, fix: None });
+        }
         let term = self.terms.iter().find(|term| term.validity != Validity::Valid)?;
         term.hint(input)
     }

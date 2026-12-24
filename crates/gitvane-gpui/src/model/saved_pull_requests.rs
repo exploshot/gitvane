@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use gitvane_core::dashboard_pull_requests::{DashboardPullRequestFilter, dashboard_default_filter};
 use serde_json::Value;
@@ -27,10 +27,10 @@ pub const SAVED_NAME_MAX_CHARS: usize = 120;
 const OR_KEY: &str = "or";
 const AND_KEY: &str = "and";
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct SavedViewEntry {
     pub view: SavedPrViewDto,
-    pub matches: SavedPrViewMatchPreview,
+    pub matches: Result<SavedPrViewMatchPreview>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -685,13 +685,12 @@ pub struct SavedPullRequests {
     editor: Option<ViewEditor>,
     draft: Option<ViewEditor>,
     draft_includes_drafts: bool,
-    reported: HashSet<String>,
     applied: Option<(SavedKind, String)>,
     active: usize,
 }
 
 impl SavedPullRequests {
-    pub fn apply_snapshot(&mut self, snapshot: SavedSnapshot) -> Vec<(String, String)> {
+    pub fn apply_snapshot(&mut self, snapshot: SavedSnapshot) -> Vec<(String, String, String)> {
         let filters = snapshot
             .rejected_filters
             .iter()
@@ -700,19 +699,15 @@ impl SavedPullRequests {
             .rejected_views
             .iter()
             .map(|rejected| (SavedKind::View, &rejected.id, &rejected.name, &rejected.reason));
-        let mut fresh = Vec::new();
-        let mut current = HashSet::new();
-        for (kind, id, name, reason) in filters.chain(views) {
-            let key = format!("{}-{id}", kind.slug());
-            if !self.reported.contains(&key) {
-                fresh.push((kind.rejected(name), rejection_detail(reason)));
-            }
-            current.insert(key);
-        }
-        self.reported = current;
+        let notices = filters
+            .chain(views)
+            .map(|(kind, id, name, reason)| {
+                (format!("{}-{id}", kind.slug()), kind.rejected(name), rejection_detail(reason))
+            })
+            .collect();
         self.snapshot = snapshot;
         self.active = 0;
-        fresh
+        notices
     }
 
     pub fn drop_stale_confirmation(&mut self) -> bool {
@@ -830,7 +825,10 @@ impl SavedPullRequests {
 
     fn view_rows(&self) -> Vec<SavedRow> {
         let evaluable = self.snapshot.views.iter().map(|entry| {
-            let count = copy::saved_match_count(entry.matches.matched, entry.matches.truncated);
+            let count = match &entry.matches {
+                Ok(matches) => copy::saved_match_count(matches.matched, matches.truncated),
+                Err(_) => copy::SAVED_MATCH_UNAVAILABLE.to_owned(),
+            };
             let row = SavedRow {
                 count: Some(count),
                 ..SavedRow::listed(&entry.view.id, &entry.view.name, String::new(), true)

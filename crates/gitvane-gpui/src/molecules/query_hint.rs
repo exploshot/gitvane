@@ -28,6 +28,8 @@ pub fn query_hint<A: Clone + 'static>(
         HintProblem::InvalidValue(value) => layout::inline(px(theme::SPACE_6_PX))
             .child(mono_text(value.clone(), token_color))
             .child(hint_text(copy::PR_QUERY_HINT_INVALID)),
+        HintProblem::TermLimit => layout::inline(px(theme::SPACE_6_PX))
+            .child(muted_text(copy::pr_query_term_limit(crate::model::MAX_QUERY_TERMS))),
     };
     let suggestion = hint.fix.as_ref().map(|fix| {
         layout::inline(px(theme::SPACE_6_PX))
@@ -53,5 +55,7 @@ pub fn query_hint<A: Clone + 'static>(
         .text_color(rgb(theme::query_invalid_color()))
         .child(problem)
         .children(suggestion)
-        .child(muted_text(copy::PR_QUERY_HINT_IGNORED))
+        .when(hint.problem != HintProblem::TermLimit, |this| {
+            this.child(muted_text(copy::PR_QUERY_HINT_IGNORED))
+        })
 }

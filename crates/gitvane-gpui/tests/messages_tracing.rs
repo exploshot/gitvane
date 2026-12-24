@@ -2,6 +2,43 @@ use gitvane_gpui::messages::MessageCentre;
 use gpui::{AppContext, TestAppContext};
 
 #[gpui::test]
+fn resolved_saved_rejections_dismiss_their_keyed_toast(cx: &mut TestAppContext) {
+    use gitvane_gpui::model::{SavedPullRequests, SavedSnapshot};
+    use shared_types::pull_request_inbox::SavedPrInboxFilterRejectionDto;
+    use shared_types::saved_pr_view_ipc::{SavedPrViewOrigin, SavedPrViewRejectionReason};
+
+    let mut saved = SavedPullRequests::default();
+    let rejected = SavedSnapshot {
+        rejected_filters: vec![SavedPrInboxFilterRejectionDto {
+            id: "filter".to_owned(),
+            name: "broken".to_owned(),
+            sort_order: 0,
+            origin: SavedPrViewOrigin::Custom,
+            reason: SavedPrViewRejectionReason::Undecodable { detail: "invalid JSON".to_owned() },
+        }],
+        ..SavedSnapshot::default()
+    };
+    cx.update(gpui_component::init);
+    let (messages, window) = cx.add_window_view(|_, _| MessageCentre::new());
+    for (snapshot, expected) in
+        [(rejected.clone(), 1), (rejected.clone(), 1), (SavedSnapshot::default(), 0), (rejected, 1)]
+    {
+        let notices = saved.apply_snapshot(snapshot);
+        messages.update(window, |messages, cx| messages.report_saved_rejections(&notices, cx));
+        assert_eq!(messages.read_with(window, |messages, _| messages.entries().len()), expected);
+        crate::support::redraw(window);
+        assert_eq!(
+            crate::support::bounds(
+                window,
+                gitvane_gpui::element_ids::MESSAGE_TOAST_SELECTOR.to_owned()
+            )
+            .is_some(),
+            expected > 0
+        );
+    }
+}
+
+#[gpui::test]
 fn team_sync_failures_dismiss_resolved_peers_and_bound_changing_details(cx: &mut TestAppContext) {
     use gitvane_core::team_document_endpoint::TeamDocumentFailure;
     use gitvane_gpui::messages::MessageKind;

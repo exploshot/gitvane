@@ -64,6 +64,10 @@ impl RepositoryView {
             self.repository_pull_requests.set_facet_menu(None);
         }
         match action {
+            RepositoryPullRequestsAction::ContinueSearch => {
+                self.repository_pull_requests.rearm_search_on_scroll();
+                self.load_more_pull_requests_when_scrolled(cx);
+            }
             RepositoryPullRequestsAction::Sync => {
                 if self.repository_pull_requests.syncing() {
                     return;
@@ -651,8 +655,6 @@ impl RepositoryView {
     }
 
     pub(super) fn load_more_pull_requests_when_scrolled(&mut self, cx: &mut Context<Self>) {
-        let offset = f32::from(self.pull_requests_scroll.offset().y);
-        self.repository_pull_requests.rearm_search_on_scroll(offset);
         let total = self.repository_pull_requests.matched_count();
         let row_height_px = PrDensity::current().row_height_px();
         let window = scrolled_rows(&self.pull_requests_scroll, total, row_height_px);

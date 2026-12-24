@@ -377,6 +377,8 @@ pub struct RepositoryView {
     open_probe: RepositoryOpenProbe,
     divergence_loads: LoadGate,
     divergence_requested: Vec<DivergenceKey<String>>,
+    branch_protection: Option<((shared_types::RemoteEntry, String), Option<bool>)>,
+    branch_protection_loads: LoadGate,
     selection_checks: SelectionChecks,
     filter: String,
     selected: Option<String>,
@@ -638,6 +640,8 @@ impl RepositoryView {
             open_probe: RepositoryOpenProbe::start(),
             divergence_loads: LoadGate::default(),
             divergence_requested: Vec::new(),
+            branch_protection: None,
+            branch_protection_loads: LoadGate::default(),
             selection_checks: SelectionChecks::default(),
             filter: String::new(),
             selected: None,
@@ -1202,6 +1206,7 @@ impl RepositoryView {
         match action {
             ToolbarAction::Refresh => {
                 self.status_request = StatusRequest::Explicit;
+                self.branch_protection = None;
                 self.reload(cx);
                 self.load_attached_tracker_bindings(true, cx);
                 self.resolve_picture_origin(cx);

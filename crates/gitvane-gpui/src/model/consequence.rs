@@ -17,6 +17,7 @@ pub struct ConsequenceView {
     pub blockers: Vec<SharedString>,
     pub confirmable: bool,
     pub prefer_revert: bool,
+    pub rewrites_published: bool,
     pub reserves_space: bool,
 }
 
@@ -27,12 +28,18 @@ impl ConsequenceView {
             blockers: Vec::new(),
             confirmable: true,
             prefer_revert: false,
+            rewrites_published: false,
             reserves_space: false,
         }
     }
 
     pub fn unconfirmed() -> Self {
         Self { confirmable: false, reserves_space: true, ..Self::none() }
+    }
+
+    pub fn with_branch_protection(mut self, protected: Option<bool>) -> Self {
+        self.prefer_revert |= self.rewrites_published && protected == Some(true);
+        self
     }
 
     pub fn of(read: &ConsequenceRead) -> Self {
@@ -53,6 +60,10 @@ impl ConsequenceView {
                 prefer_revert: consequence.remote_rewrite.as_ref().is_some_and(|warning| {
                     warning.touches_default_branch == Some(true) && warning.published_commits > 0
                 }),
+                rewrites_published: consequence
+                    .remote_rewrite
+                    .as_ref()
+                    .is_some_and(|warning| warning.published_commits > 0),
                 lines: consequence_lines(consequence),
                 blockers: consequence
                     .blockers

@@ -39,6 +39,36 @@ impl RepositoryView {
         );
     }
 
+    fn load_branch_protection(&mut self, cx: &mut Context<Self>) {
+        let upstream = match &self.state {
+            RepositoryState::Ready(data) => data.head_upstream(),
+            _ => None,
+        };
+        let Some(upstream) = upstream else {
+            self.branch_protection = None;
+            return;
+        };
+        if self.branch_protection.as_ref().is_some_and(|(loaded, _)| loaded == &upstream) {
+            return;
+        }
+        let generation = self.branch_protection_loads.begin();
+        let (remote, branch) = upstream.clone();
+        self.branch_protection = Some((upstream, None));
+        let reading = self.runtime.branch_protection(remote, branch);
+        self.spawn_restore(reading, cx, move |view, outcome, cx| {
+            if !view.branch_protection_loads.admits(generation) {
+                return;
+            }
+            if let Some((_, protection)) = &mut view.branch_protection {
+                match outcome {
+                    Ok(value) => *protection = Some(value),
+                    Err(error) => tracing::debug!(%error, "branch protection unavailable"),
+                }
+                cx.notify();
+            }
+        });
+    }
+
     fn load_divergence(&mut self, cx: &mut Context<Self>) {
         let pending = match &self.state {
             RepositoryState::Ready(data) => data.pending_divergence(),
@@ -228,6 +258,7 @@ impl RepositoryView {
             self.finish_first_page(cx);
         }
         if !self.open_deferred {
+            self.load_branch_protection(cx);
             self.load_divergence(cx);
         }
         cx.notify();
@@ -411,6 +442,7 @@ impl RepositoryView {
     }
 
     fn load_deferred_open(&mut self, cx: &mut Context<Self>) {
+        self.load_branch_protection(cx);
         self.load_identity(cx);
         self.load_commit_prefix(cx);
         self.load_command_options(cx);

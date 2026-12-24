@@ -874,7 +874,9 @@ impl RepositoryView {
         }
         let handler: ContextHandler = Self::bind(&cx.entity(), Self::context_action);
         if let Some(confirmation) = self.context.confirmation() {
-            let consequence = self.context.consequence_view();
+            let consequence = self.context.consequence_view().with_branch_protection(
+                self.branch_protection.as_ref().and_then(|(_, protected)| *protected),
+            );
             let may_prefer_revert = self.context.confirmation_may_prefer_revert();
             let focus = &self.context.focus;
             return Some(confirmation_modal(
@@ -918,9 +920,14 @@ impl RepositoryView {
             )
         });
         match field {
-            Some(field) if multiline => {
-                Some(reword_modal(label?, field, &self.context.consequence_view(), &handler))
-            }
+            Some(field) if multiline => Some(reword_modal(
+                label?,
+                field,
+                &self.context.consequence_view().with_branch_protection(
+                    self.branch_protection.as_ref().and_then(|(_, protected)| *protected),
+                ),
+                &handler,
+            )),
             field => Some(context_menu(&self.context, &items, window, field, &handler)),
         }
     }

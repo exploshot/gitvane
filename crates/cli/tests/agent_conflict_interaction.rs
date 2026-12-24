@@ -116,6 +116,7 @@ async fn paused_fixture() -> (common::Fixture, String, ConflictAgentBundle) {
     index.write().unwrap();
     let trunk_tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = common::signature();
     fixture
         .repo
         .commit(Some("HEAD"), &signature, &signature, RUN_TASK, &trunk_tree, &[&parent])

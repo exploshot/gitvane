@@ -3,7 +3,7 @@ use test_support::ScratchRepo as Fixture;
 use std::path::PathBuf;
 
 use git2::{Oid, Repository};
-use test_support::{commit_staged_to, test_signature, write_and_stage};
+use test_support::{commit_staged_to, scratch_repo_path, test_signature, write_and_stage};
 
 #[cfg(unix)]
 const UNREADABLE_DIRECTORY_MODE: u32 = 0o000;

@@ -333,6 +333,11 @@ pub enum CompanionRequest {
         file: String,
         from: u64,
     },
+    FileHistory {
+        repository: String,
+        revision: Option<String>,
+        file: String,
+    },
     Refs {
         repository: String,
     },

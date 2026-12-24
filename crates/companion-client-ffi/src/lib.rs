@@ -2227,6 +2227,19 @@ impl CompanionClient {
             .map_err(map_error)
     }
 
+    pub async fn file_history(
+        &self,
+        repository: String,
+        revision: Option<String>,
+        file: String,
+    ) -> Result<CompanionHistory, CompanionError> {
+        self.core
+            .file_history(repository, revision, file)
+            .await
+            .map(CompanionHistory::from)
+            .map_err(map_error)
+    }
+
     pub async fn refs(&self, repository: String) -> Result<CompanionRefs, CompanionError> {
         self.core.refs(repository).await.map(CompanionRefs::from).map_err(map_error)
     }

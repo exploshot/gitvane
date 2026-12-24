@@ -173,6 +173,12 @@ actor FixtureConnection: CompanionConnection {
         return diff
     }
 
+    func fileHistory(repository: String, revision: String?, file: String) async throws
+        -> CompanionHistory
+    {
+        CompanionHistory(branch: nil, commits: FixtureWorld.commits, next: nil, cut: false)
+    }
+
     func refs(repository: String) async throws -> CompanionRefs {
         CompanionRefs(
             branches: FixtureWorld.branches, branchCount: UInt64(FixtureWorld.branches.count),

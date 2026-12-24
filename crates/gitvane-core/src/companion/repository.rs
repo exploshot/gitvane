@@ -28,6 +28,7 @@ use super::{
     description_passage, file_name, paged_diff, rejected, shown_path, text, within_budget,
 };
 
+const HISTORY_FILE_ENTRIES: usize = 100;
 const HISTORY_PAGE: u32 = 50;
 const READ_LIMIT: Duration = Duration::from_secs(25);
 const DIVERGENCE_BUDGET: Duration = Duration::from_secs(5);
@@ -78,6 +79,7 @@ pub(super) enum RepositoryRead {
     History { reference: Option<String>, after: Option<CompanionHistoryCursor> },
     Changes { commit: String, stash: bool },
     ChangeFile { commit: String, stash: bool, key: String, from: u64 },
+    FileHistory { revision: Option<String>, file: String },
     Refs,
     Stashes,
     Workspace { may_change: bool, may_sync: bool, may_rewrite: bool },
@@ -277,6 +279,9 @@ impl RepositoryReader {
             RepositoryRead::Changes { commit, stash } => self.changes(&commit, stash).await,
             RepositoryRead::ChangeFile { commit, stash, key, from } => {
                 self.change_file(&commit, stash, &key, from).await
+            }
+            RepositoryRead::FileHistory { revision, file } => {
+                self.file_history(revision, file).await
             }
             RepositoryRead::Refs => self.refs().await,
             RepositoryRead::Stashes => self.stashes().await,
@@ -554,6 +559,33 @@ impl RepositoryReader {
             comments: Vec::new(),
         };
         Ok(CompanionReply::ReviewFile { file: paged_diff(diff, hunks, from)? })
+    }
+
+    async fn file_history(&self, revision: Option<String>, file: String) -> Result<CompanionReply> {
+        let revision = revision.as_deref().map(commit_id).transpose()?.map(str::to_owned);
+        let operation = ReadOperation::FileHistory { path: file, revision };
+        let entries = self
+            .read_repository(operation)
+            .await
+            .map_err(|error| match error {
+                Error::RevisionNotFound { .. } => gone(),
+                other => other,
+            })?
+            .into_file_history()?;
+        let cut = entries.len() > HISTORY_FILE_ENTRIES;
+        let commits = entries
+            .into_iter()
+            .take(HISTORY_FILE_ENTRIES)
+            .map(|entry| CompanionCommit {
+                id: entry.sha,
+                subject: text(&entry.summary),
+                author: text(&entry.author),
+                at_seconds: Some(entry.timestamp),
+                names: Vec::new(),
+            })
+            .collect();
+        let history = CompanionHistory { branch: None, commits, next: None, cut };
+        Ok(CompanionReply::History { history })
     }
 
     async fn refs(&self) -> Result<CompanionReply> {

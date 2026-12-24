@@ -1456,6 +1456,10 @@ impl CompanionHost {
                 let read = RepositoryRead::ChangeFile { commit, stash, key: file, from };
                 self.repository_read(&device, &repository, read).await?
             }
+            CompanionRequest::FileHistory { repository, revision, file } => {
+                let read = RepositoryRead::FileHistory { revision, file };
+                self.repository_read(&device, &repository, read).await?
+            }
             CompanionRequest::Refs { repository } => {
                 self.repository_read(&device, &repository, RepositoryRead::Refs).await?
             }

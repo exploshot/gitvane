@@ -215,6 +215,13 @@ enum PreviewHost {
             app.tab = .repositories
             app.paths[.repositories] =
                 [.repository(world.repositories[0])] + browsing(screen, in: world.repositories[0])
+        case "fileHistory":
+            app.tab = .repositories
+            app.paths[.repositories] = [
+                .repository(world.repositories[0]),
+                .fileHistory(
+                    FileHistoryReference(repository: "a", revision: nil, file: "src/graph/pages.rs")),
+            ]
         case "newPull":
             app.tab = .repositories
             app.paths[.repositories] = [

@@ -53,6 +53,46 @@ struct HistoryView: View {
     }
 }
 
+struct FileHistoryView: View {
+    let host: HostModel
+    let reference: FileHistoryReference
+    @State private var reading = Reading<CompanionHistory>()
+    @State private var isOldComputer = false
+
+    var body: some View {
+        ReadingList(host: host, reading: reading) { history in
+            Section {
+                ForEach(history.commits, id: \.id) { commit in
+                    CommitLink(repository: reference.repository, commit: commit, stash: false)
+                }
+            } header: {
+                Text(verbatim: HostText.revealed(reference.file)).textCase(nil)
+            } footer: {
+                if history.cut { Text(.fileHistoryCut) }
+            }
+            .surfaceRow()
+        } read: {
+            do {
+                return try await host.connection.fileHistory(
+                    repository: reference.repository, revision: reference.revision,
+                    file: reference.file)
+            } catch CompanionError.Refused(code: Refusal.malformedRequest) {
+                isOldComputer = true
+                throw CancellationError()
+            }
+        }
+        .overlay {
+            if isOldComputer {
+                EmptyNote(title: .fileHistoryTitle, symbol: "arrow.up.circle", detail: .fileHistoryUpdate)
+            } else if let history = reading.value, history.commits.isEmpty {
+                EmptyNote(title: .historyEmpty, symbol: "clock", detail: .fileHistoryEmptyDetail)
+            }
+        }
+        .navigationTitle(Text(.fileHistoryTitle))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct CommitView: View {
     let host: HostModel
     let reference: CommitReference
@@ -243,7 +283,7 @@ private struct ReadingList<Value: Sendable, Content: View>: View {
                         }
                     }
                 } else if host.isConnected {
-                    ProgressView()
+                    if reading.isLoading { ProgressView() }
                 } else {
                     EmptyNote(title: .nothingLoaded, symbol: "tray", detail: .nothingLoadedDetail)
                 }

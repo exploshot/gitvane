@@ -5,6 +5,7 @@ struct ChangesView: View {
     let repository: CompanionRepository
     @State private var asksStash = false
     @State private var stashMessage = ""
+    @State private var history: FileHistoryReference?
 
     var body: some View {
         List {
@@ -30,6 +31,9 @@ struct ChangesView: View {
             } else if workspace?.files.isEmpty == true {
                 EmptyNote(title: .changesEmpty, symbol: "checkmark.circle", detail: .changesEmptyDetail)
             }
+        }
+        .navigationDestination(item: $history) { file in
+            FileHistoryView(host: host, reference: file)
         }
         .navigationTitle(Text(.changesTitle))
         .navigationBarTitleDisplayMode(.inline)
@@ -127,6 +131,14 @@ struct ChangesView: View {
         .disabled(!mayAct || !isIdle)
         .accessibilityHint(Text(file.unstaged ? .stage : .unstage))
         .contextMenu {
+            if !file.untracked {
+                Button {
+                    history = FileHistoryReference(
+                        repository: repository.id, revision: nil, file: file.path)
+                } label: {
+                    Text(.fileHistoryTitle)
+                }
+            }
             if workspace.mayRewrite && discards(file) { discardButton(file.key) }
         }
         .swipeActions {

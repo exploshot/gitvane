@@ -706,6 +706,18 @@ impl CompanionClient {
         }
     }
 
+    pub async fn file_history(
+        &self,
+        repository: String,
+        revision: Option<String>,
+        file: String,
+    ) -> Result<CompanionHistory> {
+        match self.request(CompanionRequest::FileHistory { repository, revision, file }).await? {
+            CompanionReply::History { history } => Ok(history),
+            _ => self.unexpected(),
+        }
+    }
+
     pub async fn refs(&self, repository: String) -> Result<CompanionRefs> {
         match self.request(CompanionRequest::Refs { repository }).await? {
             CompanionReply::Refs { refs } => Ok(refs),

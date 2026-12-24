@@ -27,6 +27,8 @@ protocol CompanionConnection: AnyObject, Sendable {
     func changes(repository: String, commit: String, stash: Bool) async throws -> CompanionChanges
     func changeFile(repository: String, commit: String, stash: Bool, file: String, from: UInt64)
         async throws -> CompanionFileDiff
+    func fileHistory(repository: String, revision: String?, file: String) async throws
+        -> CompanionHistory
     func refs(repository: String) async throws -> CompanionRefs
     func stashes(repository: String) async throws -> CompanionStashes
     func rewritePreview(repository: String, rewrite: CompanionRewrite) async throws

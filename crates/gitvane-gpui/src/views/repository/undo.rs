@@ -35,7 +35,7 @@ impl RepositoryView {
                 let request = undo_request(&step);
                 self.request_undo(step, request, redo, cx);
             }
-            Err(reason) => self.warn(&copy::undo_rejection(&reason), None, cx),
+            Err(reason) => self.warn(copy::undo_rejection(&reason), None, cx),
         }
     }
 
@@ -115,7 +115,7 @@ impl RepositoryView {
                 view.undo.busy = false;
                 match result {
                     Ok(outcome) => {
-                        let opposite = outcome.opposite.clone();
+                        let opposite = UndoRequest { entry_id: None, ..outcome.opposite.clone() };
                         let step = outcome.step.clone();
                         let action = view.retry_action(
                             if redo { copy::UNDO_LABEL } else { copy::REDO_LABEL },
@@ -148,7 +148,7 @@ impl RepositoryView {
                         view.load_undo_steps(cx);
                     }
                     Err(Error::Undo { reason }) => {
-                        view.warn(&copy::undo_rejection(&reason), None, cx);
+                        view.warn(copy::undo_rejection(&reason), None, cx);
                         view.load_undo_steps(cx);
                     }
                     Err(error) => {

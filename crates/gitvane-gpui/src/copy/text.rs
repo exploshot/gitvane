@@ -3,6 +3,12 @@ use std::sync::LazyLock;
 const HOME_VARIABLE: &str = "HOME";
 const HOME_MARK: char = '~';
 
+pub const MARKDOWN_NOTE: &str = "Note";
+pub const MARKDOWN_TIP: &str = "Tip";
+pub const MARKDOWN_IMPORTANT: &str = "Important";
+pub const MARKDOWN_WARNING: &str = "Warning";
+pub const MARKDOWN_CAUTION: &str = "Caution";
+
 static HOME: LazyLock<Option<std::path::PathBuf>> =
     LazyLock::new(|| std::env::var_os(HOME_VARIABLE).map(std::path::PathBuf::from));
 

@@ -69,7 +69,7 @@ pub use lane_canvas::{
     lane_tail,
 };
 pub use log_row::log_row;
-pub use markdown_text::{OpenMarkdownLink, markdown_text, written_markdown};
+pub use markdown_text::{OpenMarkdownLink, markdown_extensions, markdown_text, written_markdown};
 pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, FocusWire, HoverHandler, MouseDownHandler, MoveHandler,
     SharedClickHandler, action_click, action_press, action_press_if, control_chrome, focus_ring,

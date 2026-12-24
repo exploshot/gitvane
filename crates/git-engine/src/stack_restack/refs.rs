@@ -506,7 +506,7 @@ pub(super) fn require_clean_checkouts(
         }
         for moved in moves.iter().filter(|moved| moved.branch_name == checkout.branch_name) {
             let head = head_commit(&repository)?;
-            if let Some(path) = added_path_collision(&repository, head, moved.target)? {
+            if let Some(path) = added_path_collision(&repository, head, &[moved.target])? {
                 return Err(rejected(StackRejection::StackCheckoutRefreshUntrackedCollision {
                     branch_name: checkout.branch_name.clone(),
                     worktree_path: checkout.worktree_path.display().to_string(),

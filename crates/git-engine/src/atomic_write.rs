@@ -9,6 +9,21 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
 #[cfg(unix)]
 const NEW_FILE_MODE: u32 = 0o666;
+const FULL_SYNC_UNSUPPORTED: [i32; 3] = [libc::ENOTSUP, libc::EINVAL, libc::ENOTTY];
+
+pub(crate) fn sync_file(file: &fs::File) -> io::Result<()> {
+    match file.sync_all() {
+        Err(error)
+            if cfg!(target_os = "macos")
+                && error
+                    .raw_os_error()
+                    .is_some_and(|code| FULL_SYNC_UNSUPPORTED.contains(&code)) =>
+        {
+            rustix::fs::fsync(file).map_err(io::Error::from)
+        }
+        synced => synced,
+    }
+}
 
 pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result<()> {
     publish_inner_with_prefix(path, bytes, create_new, None, None, None).map(|_| ())
@@ -78,7 +93,7 @@ fn publish_inner_with_prefix(
     if let Some(original) = original {
         copy_metadata(&original, temporary.as_file())?;
     }
-    temporary.as_file().sync_all()?;
+    sync_file(temporary.as_file())?;
     if let Some(permissions) = permissions {
         fs::set_permissions(temporary.path(), permissions)?;
     }
@@ -118,7 +133,7 @@ fn publish_inner_with_prefix(
         temporary.persist(path).map_err(|error| error.error)?;
     }
     #[cfg(unix)]
-    fs::File::open(parent)?.sync_all()?;
+    sync_file(&fs::File::open(parent)?)?;
     Ok(true)
 }
 

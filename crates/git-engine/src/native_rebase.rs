@@ -229,9 +229,7 @@ fn run_native_rebase_with_autostash(
     if !replay_base_in_history {
         preflight_untracked_collision(&repo, expected_head, replay_base)?;
     }
-    if (newbase.is_some() || !replay_base_in_history)
-        && let Some(path) = added_path_collision(&repo, expected_head, replay_base)?
-    {
+    if let Some(path) = replay_collision(&repo, expected_head, upstream, newbase)? {
         return Err(collision(&path));
     }
     let arguments = match &newbase_text {
@@ -288,7 +286,7 @@ pub fn require_no_ignored_collision(repo_path: &str, target_oid: &str) -> Result
     let target = validated_oid(target_oid)?;
     let head = head_oid(&repo)?;
     let head = validated_oid(&head)?;
-    match added_path_collision(&repo, head, target)? {
+    match replay_collision(&repo, head, target, None)? {
         Some(path) => Err(collision(&path)),
         None => Ok(()),
     }
@@ -298,16 +296,39 @@ fn collision(path: &Path) -> Error {
     checkout_collision_error(COLLISION_STEP, format!("{COLLISION_DETAIL}: {}", path.display()))
 }
 
+fn replay_collision(
+    repo: &Repository,
+    head: Oid,
+    upstream: Oid,
+    newbase: Option<Oid>,
+) -> Result<Option<PathBuf>, Error> {
+    let failed = |error: git2::Error| rebase_error(error.to_string());
+    let base = newbase.unwrap_or(upstream);
+    let mut walk = repo.revwalk().map_err(failed)?;
+    walk.push(head).map_err(failed)?;
+    walk.hide(upstream).map_err(failed)?;
+    let mut targets = vec![base];
+    let mut merges = false;
+    for oid in walk {
+        let oid = oid.map_err(failed)?;
+        merges |= repo.find_commit(oid).map_err(failed)?.parent_count() > 1;
+        targets.push(oid);
+    }
+    let in_history = base == head || repo.graph_descendant_of(head, base).map_err(failed)?;
+    if newbase.is_none() && in_history && !merges {
+        return Ok(None);
+    }
+    added_path_collision(repo, head, &targets)
+}
+
 pub(crate) fn added_path_collision(
     repo: &Repository,
     head: Oid,
-    target: Oid,
+    targets: &[Oid],
 ) -> Result<Option<PathBuf>, Error> {
     let failed = |error: git2::Error| rebase_error(error.to_string());
     let tree = |oid| repo.find_commit(oid).and_then(|commit| commit.tree()).map_err(failed);
     let workdir = repo.workdir().ok_or_else(|| rebase_error(COLLISION_DETAIL.to_owned()))?;
-    let diff =
-        repo.diff_tree_to_tree(Some(&tree(head)?), Some(&tree(target)?), None).map_err(failed)?;
     let folded = match repo.config().map_err(failed)?.get_bool(IGNORE_CASE_CONFIG) {
         Ok(folded) => folded,
         Err(error) if error.code() == ErrorCode::NotFound => false,
@@ -316,46 +337,61 @@ pub(crate) fn added_path_collision(
     let key = |path: &[u8]| if folded { path.to_ascii_lowercase() } else { path.to_vec() };
     let index = repo.index().map_err(failed)?;
     let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| key(&entry.path)).collect();
-    for delta in diff.deltas().filter(|delta| delta.status() == Delta::Added) {
-        let added = delta
-            .new_file()
-            .path()
-            .ok_or_else(|| rebase_error(MISSING_CONFLICT_PATH.to_owned()))?;
-        let submodule = delta.new_file().mode() == FileMode::Commit;
-        for candidate in added.ancestors().filter(|held| !held.as_os_str().is_empty()) {
-            let found = match std::fs::symlink_metadata(workdir.join(candidate)) {
-                Ok(found) => found,
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) =>
-                {
-                    continue;
-                }
-                Err(error) => return Err(rebase_error(error.to_string())),
-            };
-            if !found.is_dir() {
-                if !tracked.contains(&key(candidate.as_os_str().as_bytes())) {
-                    return Ok(Some(candidate.to_path_buf()));
-                }
-            } else if candidate == added && !submodule {
-                let mut folders = vec![candidate.to_path_buf()];
-                while let Some(folder) = folders.pop() {
-                    let read = std::fs::read_dir(workdir.join(&folder))
-                        .map_err(|error| rebase_error(error.to_string()))?;
-                    for entry in read {
-                        let entry = entry.map_err(|error| rebase_error(error.to_string()))?;
-                        let held = folder.join(entry.file_name());
-                        let kind =
-                            entry.file_type().map_err(|error| rebase_error(error.to_string()))?;
-                        if kind.is_dir() {
-                            folders.push(held);
-                        } else if !tracked.contains(&key(held.as_os_str().as_bytes())) {
-                            return Ok(Some(held));
-                        }
-                    }
-                }
+    let current = tree(head)?;
+    let mut checked = BTreeSet::new();
+    for target in targets {
+        let diff =
+            repo.diff_tree_to_tree(Some(&current), Some(&tree(*target)?), None).map_err(failed)?;
+        for delta in diff.deltas().filter(|delta| delta.status() == Delta::Added) {
+            let added = delta
+                .new_file()
+                .path()
+                .ok_or_else(|| rebase_error(MISSING_CONFLICT_PATH.to_owned()))?;
+            let submodule = delta.new_file().mode() == FileMode::Commit;
+            if !checked.insert((added.to_path_buf(), submodule)) {
+                continue;
+            }
+            if let Some(path) = occupant(workdir, added, submodule, &|path: &Path| {
+                tracked.contains(&key(path.as_os_str().as_bytes()))
+            })? {
+                return Ok(Some(path));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn occupant(
+    workdir: &Path,
+    added: &Path,
+    submodule: bool,
+    tracked: &dyn Fn(&Path) -> bool,
+) -> Result<Option<PathBuf>, Error> {
+    let mut candidate = PathBuf::new();
+    for component in added.components() {
+        candidate.push(component);
+        match std::fs::symlink_metadata(workdir.join(&candidate)) {
+            Ok(found) if found.is_dir() => {}
+            Ok(_) => return Ok((!tracked(&candidate)).then_some(candidate)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(rebase_error(error.to_string())),
+        }
+    }
+    if submodule {
+        return Ok(None);
+    }
+    let mut folders = vec![candidate];
+    while let Some(folder) = folders.pop() {
+        let read = std::fs::read_dir(workdir.join(&folder))
+            .map_err(|error| rebase_error(error.to_string()))?;
+        for entry in read {
+            let entry = entry.map_err(|error| rebase_error(error.to_string()))?;
+            let held = folder.join(entry.file_name());
+            let kind = entry.file_type().map_err(|error| rebase_error(error.to_string()))?;
+            if kind.is_dir() {
+                folders.push(held);
+            } else if !tracked(&held) {
+                return Ok(Some(held));
             }
         }
     }

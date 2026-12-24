@@ -10,6 +10,7 @@ use shared_types::{
     SwitchWithChangesRequest,
 };
 
+use crate::discard::replaced_by_decomposed_name;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 
@@ -121,6 +122,16 @@ fn blockers(repo: &Repository, from: Option<Oid>, to: Oid) -> Result<Blockers, E
                 &mut blockers.tracked
             };
             paths.push(path.to_owned());
+        }
+    }
+    for file in replaced_by_decomposed_name(repo, &diff)? {
+        let file = String::from_utf8(file)
+            .map_err(|error| Error::Validation { reason: format!("{NON_UTF8_PATH}: {error}") })?;
+        let ignored =
+            repo.status_should_ignore(Path::new(&file)).map_err(|error| git_err(SWITCH, error))?;
+        let paths = if ignored { &mut blockers.ignored } else { &mut blockers.untracked };
+        if !paths.contains(&file) {
+            paths.push(file);
         }
     }
     blockers.carry_available = blockers.untracked.is_empty()

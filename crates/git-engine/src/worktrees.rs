@@ -1774,7 +1774,7 @@ pub(crate) fn registered_worktree_below(
     Ok(None)
 }
 
-fn refuse_nested_worktree(repo: &Repository, checkout: &Path) -> Result<(), Error> {
+pub(crate) fn refuse_nested_worktree(repo: &Repository, checkout: &Path) -> Result<(), Error> {
     match registered_worktree_below(repo, checkout)? {
         Some(nested) => Err(Error::WorktreeRemoveNested {
             worktree_path: path_as_string(checkout, REMOVE_OPERATION)?,

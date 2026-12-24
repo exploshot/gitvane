@@ -166,3 +166,64 @@ fn a_native_rebase_never_overwrites_an_ignored_file() {
     assert_eq!(fs::read_to_string(path).unwrap(), LOCAL_CONTENT);
     assert_eq!(fixture.repository.head().unwrap().target(), Some(fixture.topic));
 }
+
+const ENV_PATH: &str = "local.env";
+const ENV_EXCLUDE: &str = "*.env\n";
+const OTHER_PATH: &str = "other.txt";
+
+#[test]
+fn a_native_rebase_never_overwrites_a_file_an_earlier_commit_added() {
+    let fixture = Fixture::new(Some(OTHER_PATH), ENV_EXCLUDE);
+    test_support::write_and_stage(&fixture.repository, ENV_PATH, TOPIC_CONTENT);
+    let author = signature(COMMITTER_NAME, COMMITTER_EMAIL);
+    test_support::commit_index(&fixture.repository, "adds", &author);
+    let mut index = fixture.repository.index().unwrap();
+    index.remove_path(Path::new(ENV_PATH)).unwrap();
+    index.write().unwrap();
+    let head = test_support::commit_index(&fixture.repository, "removes", &author);
+    let path = fixture.directory.path().join(ENV_PATH);
+    fs::write(&path, LOCAL_CONTENT).unwrap();
+
+    let error = git_engine::run_native_rebase(
+        fixture.path(),
+        &fixture.upstream.to_string(),
+        &head.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap_err();
+
+    assert!(matches!(
+        error,
+        Error::Rebase { cause: shared_errors::RebaseCause::CheckoutCollision, .. }
+    ));
+    assert_eq!(fs::read_to_string(path).unwrap(), LOCAL_CONTENT);
+    assert_eq!(fixture.repository.head().unwrap().target(), Some(head));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tracked_link_that_becomes_a_folder_is_not_a_collision() {
+    let fixture = Fixture::new(None, EXCLUDE_CONTENT);
+    let root = fixture.directory.path();
+    let author = signature(COMMITTER_NAME, COMMITTER_EMAIL);
+    fs::create_dir(root.join("real")).unwrap();
+    fs::write(root.join("real/x"), LOCAL_CONTENT).unwrap();
+    std::os::unix::fs::symlink("real", root.join("link")).unwrap();
+    let mut index = fixture.repository.index().unwrap();
+    index.add_path(Path::new("link")).unwrap();
+    index.write().unwrap();
+    test_support::commit_index(&fixture.repository, "link", &author);
+    let base = fixture.repository.find_commit(fixture.topic).unwrap();
+    let blob = fixture.repository.blob(UPSTREAM_CONTENT.as_bytes()).unwrap();
+    let mut folder = fixture.repository.treebuilder(None).unwrap();
+    folder.insert("x", blob, git2::FileMode::Blob.into()).unwrap();
+    let folder = folder.write().unwrap();
+    let mut top = fixture.repository.treebuilder(Some(&base.tree().unwrap())).unwrap();
+    top.insert("link", folder, git2::FileMode::Tree.into()).unwrap();
+    let tree = fixture.repository.find_tree(top.write().unwrap()).unwrap();
+    let target =
+        fixture.repository.commit(None, &author, &author, "folder", &tree, &[&base]).unwrap();
+
+    git_engine::require_no_ignored_collision(fixture.path(), &target.to_string()).unwrap();
+}

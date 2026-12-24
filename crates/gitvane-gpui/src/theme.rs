@@ -685,7 +685,7 @@ pub const FORGE_DATE_CHARACTERS: usize = 10;
 pub const FORGE_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const FORM_DIALOG_WIDTH_PX: f32 = 520.0;
 pub const FORM_DIALOG_BODY_MAX_HEIGHT_PX: f32 = 560.0;
-pub const MODEL_KEY_FORM_HEIGHT_PX: f32 = 480.0;
+pub const MODEL_KEY_FORM_HEIGHT_PX: f32 = 512.0;
 pub const SPACE_FINGERPRINT_PX: f32 = 18.0;
 pub const SECRET_FIELD_CLIPBOARD_CLEAR_DELAY: std::time::Duration =
     std::time::Duration::from_secs(60);

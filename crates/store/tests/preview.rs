@@ -1,3 +1,6 @@
+#[path = "support/preview_workspace_seed.rs"]
+mod preview_workspace_seed;
+
 #[path = "support/preview_seed.rs"]
 mod preview_seed;
 
@@ -447,15 +450,13 @@ fn interrupted_session_keeps_worktree_identity_until_cleanup_is_recorded() {
         .begin_preview_session_for_pull_request_with_owner(identity.clone(), None)
         .expect("begin")
         .expect("current pull request");
-    store
-        .record_preview_workspace(
-            identity.clone(),
-            session.generation,
-            "/tmp/source/.git".to_owned(),
-            "check-0123456789abcdef0123456789abcdef".to_owned(),
-            "/tmp/gitvane-local-checks-v1/check-0123456789abcdef0123456789abcdef".to_owned(),
-        )
-        .expect("record workspace");
+    preview_workspace_seed::workspace(
+        &store,
+        &identity,
+        "/tmp/source/.git",
+        "check-0123456789abcdef0123456789abcdef",
+        "/tmp/gitvane-local-checks-v1/check-0123456789abcdef0123456789abcdef",
+    );
     let pending = store.list_preview_recovery_workspaces().expect("pending recovery");
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].identity, identity);

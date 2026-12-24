@@ -718,31 +718,6 @@ impl McpServerDefinition {
     fn digest_with_resources(&self, resources: &mut RepositoryResources) -> Result<String> {
         self.digest_with_content(None, resources.executable.as_mut())
     }
-
-    pub fn activated_resources(
-        &self,
-        activation: &crate::agent_tooling::McpServerActivation,
-        repository_identity: &str,
-        root: &Path,
-    ) -> Result<Option<RepositoryResources>> {
-        if self.transport == McpServerTransport::GuestStreamableHttp
-            || repository_executable_path(&self.executable).is_none()
-        {
-            return Ok(None);
-        }
-        if !activation.active()
-            || activation.repository_identity() != repository_identity
-            || activation.server_id() != self.id
-        {
-            return Ok(None);
-        }
-        let mut resources = self.open_repository_resources(root)?;
-        let digest = self.digest_with_resources(&mut resources)?;
-        if activation.definition_digest() != digest {
-            return Ok(None);
-        }
-        Ok(Some(resources))
-    }
 }
 
 fn validate_bounded_collection<T>(

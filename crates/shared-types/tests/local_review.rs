@@ -47,11 +47,6 @@ fn requests_records_and_sources_round_trip_every_payload() {
         expected_revision_oid: rev("expected"),
         head: LocalPullRequestSource::Commit { oid: oid("head") },
     });
-    round_trip(OpenLocalPullRequestRequest {
-        repository_path: "/tmp/repo".into(),
-        id: LocalPullRequestId::new("pr"),
-    });
-    round_trip(ListLocalPullRequestsRequest { repository_path: "/tmp/repo".into() });
     round_trip(ReadLocalPullRequestDiffRequest {
         repository_path: "/tmp/repo".into(),
         id: LocalPullRequestId::new("pr"),

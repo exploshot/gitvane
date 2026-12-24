@@ -2,9 +2,12 @@
 
 // Live-host acceptance against a prepared guest.
 
+#[path = "support/discovery.rs"]
+mod discovery;
+
 use providers_remote::{
     RemoteClient, RemoteConnectionParts, SshConnectConfig, SshStagingConfig, TransportLimits,
-    VerifiedDaemonArtifact, connect_owned_remote, discover_ssh_host, verify_daemon_artifact_bundle,
+    VerifiedDaemonArtifact, connect_owned_remote, verify_daemon_artifact_bundle,
 };
 use shared_errors::DaemonArtifactError;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -298,33 +301,6 @@ impl providers_remote::DaemonDeploymentConsent for FixtureDeploymentConsent {
     }
 }
 
-fn live_consent_token(
-    intent: &RemoteConnectIntent,
-    artifact: &Arc<VerifiedDaemonArtifact>,
-) -> providers_remote::DeploymentConsentToken {
-    live_consent_token_for_host(intent, artifact, intent.host())
-}
-
-fn live_consent_token_for_host(
-    intent: &RemoteConnectIntent,
-    artifact: &Arc<VerifiedDaemonArtifact>,
-    host: &str,
-) -> providers_remote::DeploymentConsentToken {
-    let target = shared_types::remote_consent::RemoteDeploymentTarget::new(
-        host.to_owned(),
-        intent.user().map(str::to_owned),
-        intent.port(),
-    )
-    .unwrap_or_else(|error| panic!("live_remote: fixture consent target rejected: {error}"));
-    let request =
-        providers_remote::daemon_deployment_consent_request(target, std::slice::from_ref(artifact))
-            .unwrap_or_else(|error| {
-                panic!("live_remote: fixture consent request rejected: {error}")
-            });
-    providers_remote::DaemonDeploymentConsent::authorize(&FixtureDeploymentConsent, &request)
-        .unwrap_or_else(|error| panic!("live_remote: fixture consent must authorize: {error}"))
-}
-
 fn connect_config(
     env: &LiveEnv,
     ssh_binary: &Path,
@@ -463,14 +439,11 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
         ssh_binary: ssh_binary.clone(),
         known_hosts: env.known_hosts.clone(),
         intent: intent.clone(),
-        pinned_host: None,
+        pinned_host: Some(intent.host().to_owned()),
         pinned_proxy_command: None,
         pinned_proxy_jump: None,
     };
-    let consent_artifact = artifacts
-        .first()
-        .unwrap_or_else(|| panic!("live_remote: {DAEMON_BUNDLE} has no verified artifacts"));
-    let capabilities = discover_ssh_host(&staging, &live_consent_token(&intent, consent_artifact))
+    let capabilities = discovery::discover(&staging)
         .await
         .unwrap_or_else(|error| panic!("live_remote: discover_ssh_host failed: {error:?}"));
     assert!(

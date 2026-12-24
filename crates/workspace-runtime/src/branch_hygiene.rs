@@ -573,14 +573,6 @@ where
     run
 }
 
-pub fn cleanup_plan(
-    report: &BranchHygieneReport,
-    include_ignored: bool,
-) -> Vec<BranchCleanupDecision> {
-    let no_leases = HashSet::new();
-    cleanup_plan_guarded(report, include_ignored, Duration::ZERO, Some(&no_leases))
-}
-
 pub fn cleanup_plan_guarded(
     report: &BranchHygieneReport,
     include_ignored: bool,
@@ -621,35 +613,6 @@ fn cleanup_plan_with_protected(
         });
     }
     decisions
-}
-
-pub async fn execute_cleanup<F, Fut, E, M>(
-    report: &BranchHygieneReport,
-    dry_run: bool,
-    include_ignored: bool,
-    measure: M,
-    mutate: F,
-) -> BranchCleanupRun<E>
-where
-    F: FnMut(MutationOperation) -> Fut,
-    Fut: Future<Output = std::result::Result<MergeCleanup, E>>,
-    M: FnMut(&Path) -> SharedResult<u64>,
-{
-    let no_leases = HashSet::new();
-    let no_protected = HashSet::new();
-    execute_cleanup_guarded(
-        report,
-        dry_run,
-        include_ignored,
-        CleanupGuard {
-            fresh_grace: Duration::ZERO,
-            leased_paths: Some(&no_leases),
-            protected_branches: &no_protected,
-        },
-        measure,
-        mutate,
-    )
-    .await
 }
 
 #[derive(Clone, Copy)]

@@ -367,13 +367,8 @@ async fn local_review_agent_settle_refuses_git_swap_during_settlement_before_mut
     let store = Arc::new(
         store::open_app_sql_store(&fixture.temp.path().join("data")).expect("review store"),
     );
-    let reviewed = workspace_runtime::local_agent_review::start_local_agent_review(
-        &FakeReviewer,
-        store.as_ref(),
-        start.clone(),
-    )
-    .await
-    .expect("saved review");
+    let reviewed =
+        review_fixture(&FakeReviewer, store.as_ref(), start.clone()).await.expect("saved review");
     let shared_types::local_agent_review::LocalAgentReviewOutcome::Available(report) = reviewed
     else {
         panic!("review unavailable")
@@ -924,7 +919,7 @@ async fn concurrent_cli_settlements_hold_one_app_data_lock_through_git_and_store
     let git_engine::CreateLocalPullRequestOutcome::Created(record) = created else {
         panic!("local review refused")
     };
-    let review = workspace_runtime::local_agent_review::start_local_agent_review(
+    let review = review_fixture(
         &FakeReviewer,
         &sql,
         shared_types::local_agent_review::StartLocalAgentReviewRequest {
@@ -1162,4 +1157,23 @@ fn dependency_list_diff_corpus_and_online_refusal_have_typed_json_and_human_repo
     let human = command(&fixture.path, &data, &["dependency", "list", "--rev", &head], false);
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
     assert!(String::from_utf8_lossy(&human.stdout).contains("unicode-width"));
+}
+
+async fn review_fixture(
+    reviewer: &dyn LocalReviewer,
+    store: &store::SqlStore,
+    request: shared_types::local_agent_review::StartLocalAgentReviewRequest,
+) -> shared_errors::Result<shared_types::local_agent_review::LocalAgentReviewOutcome> {
+    let prepared = match workspace_runtime::local_agent_review::prepare_local_agent_review(request)?
+    {
+        Ok(prepared) => prepared,
+        Err(reason) => {
+            return Ok(shared_types::local_agent_review::LocalAgentReviewOutcome::Unavailable(
+                reason,
+            ));
+        }
+    };
+    let reviewed = reviewer.review(prepared.run_request()).await;
+    workspace_runtime::local_agent_review::complete_local_agent_review(store, prepared, reviewed)
+        .await
 }

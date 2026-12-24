@@ -571,19 +571,6 @@ async fn complete_local_agent_review_inner(
     Ok(LocalAgentReviewOutcome::Available(report))
 }
 
-pub async fn start_local_agent_review(
-    reviewer: &dyn LocalReviewer,
-    store: &store::SqlStore,
-    request: StartLocalAgentReviewRequest,
-) -> Result<LocalAgentReviewOutcome> {
-    let prepared = match prepare_local_agent_review(request)? {
-        Ok(prepared) => prepared,
-        Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
-    };
-    let reviewed = reviewer.review(prepared.run_request()).await;
-    complete_local_agent_review(store, prepared, reviewed).await
-}
-
 pub fn review_unavailability(error: Error) -> Result<LocalAgentReviewAvailability> {
     match error {
         Error::LeaseSettlement { primary, cleanup, .. } => {

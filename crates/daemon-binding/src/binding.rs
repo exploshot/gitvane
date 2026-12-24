@@ -1326,14 +1326,6 @@ impl DaemonReadBinding {
         index_stopped
     }
 
-    pub async fn grant_repository(
-        &self,
-        session_id: &RemoteSessionId,
-        path: &Path,
-    ) -> Result<RemoteGrantId> {
-        self.grant_labelled(session_id, path, None).await
-    }
-
     async fn grant_labelled(
         &self,
         session_id: &RemoteSessionId,

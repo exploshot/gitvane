@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use daemon_binding::{
     DaemonReadBinding, RepositoryOperation, RepositoryResult, watch_binding::DaemonWatchHub,
 };
-use providers_remote::{AuthSecret, ReadHandler, RemoteClient, RemoteServer, TransportLimits};
+use providers_remote::{
+    AuthSecret, Cancellation, ReadHandler, RemoteClient, RemoteServer, TransportLimits,
+};
 use shared_types::remote_events::{InvalidationKind, InvalidationOrder};
 use shared_types::remote_protocol::*;
 use workspace_runtime::jobs::GitScheduler;
@@ -64,7 +66,34 @@ async fn dynamic_grant_starts_watch_and_delivers_repository_changes() -> TestRes
     let initial_event = tokio::time::timeout(WAIT, events.next()).await??;
     assert_eq!(catalog.repositories.len(), 1);
     assert_eq!(initial_event.grant_id, catalog.repositories[0].grant_id);
-    let grant = binding.grant_repository(&welcome.session_id, dynamic.path()).await?;
+    let result = binding
+        .execute(
+            RpcRequest {
+                jsonrpc: JsonRpcVersion::V2,
+                protocol_version: REMOTE_PROTOCOL_VERSION,
+                session_id: welcome.session_id.clone(),
+                incarnation: welcome.incarnation.clone(),
+                id: RequestId::new(1)?,
+                grant_id: binding.host_grant(&welcome.session_id)?,
+                method: RpcMethod::HostLiveControl,
+                params: RepositoryOperation::LiveControl(
+                    workspace_runtime::live_control::LiveOperation::RegisterRepository {
+                        label: ProtocolText::try_from("Dynamic".to_owned())?,
+                        label_policy: workspace_runtime::repository_registry::LabelPolicy::Exact,
+                        repository_path: dynamic.path().to_str().ok_or("dynamic path")?.to_owned(),
+                    },
+                ),
+            },
+            Cancellation::default(),
+        )
+        .await?;
+    let RepositoryResult::LiveControl(
+        workspace_runtime::live_control::LiveResult::RepositoryRegistered(registered),
+    ) = result
+    else {
+        return Err("unexpected registration result".into());
+    };
+    let grant = registered.grant_id.ok_or("missing dynamic grant")?;
     let bootstrap = tokio::time::timeout(WAIT, events.next()).await??;
     assert_eq!(bootstrap.grant_id, grant);
     std::fs::write(dynamic.path().join("source.txt"), "dynamic change\n")?;

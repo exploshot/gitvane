@@ -43,7 +43,6 @@ use tokio::sync::{Mutex, mpsc, watch};
 use workspace_runtime::agent_tooling::{HOST_TOOL_SERVER, RunTooling, ToolingSource};
 use workspace_runtime::waiting_tool_calls::{CallAnswer, ToolCallPermit, WaitingToolCalls};
 
-pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 pub const MCP_SERVER_NAME: &str = "gitvane";
 pub const MCP_SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UNKNOWN_TOOL: &str = "unknown_tool";

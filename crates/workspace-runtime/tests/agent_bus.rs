@@ -41,6 +41,7 @@ const ACKED_AT_MS: i64 = 2;
 struct Fixture {
     _directory: TempDir,
     connection: BusSeed,
+    store: Arc<store::SqlStore>,
     service: BusService,
 }
 
@@ -75,7 +76,7 @@ fn fixture() -> Fixture {
     let store = Arc::new(open_app_sql_store(directory.path()).expect("GUI store"));
     let bus = store.bus().expect("bus handle");
     let service = BusService::new(bus);
-    Fixture { _directory: directory, connection, service }
+    Fixture { _directory: directory, connection, store, service }
 }
 
 fn request(recipient: &str, key: &str) -> SendBusMessageRequest {
@@ -354,10 +355,6 @@ async fn recipient_subscription_signals_committed_send_without_body() {
     changes.changed().await.expect("signal");
     assert_eq!(*changes.borrow_and_update(), 1);
     assert!(!other_changes.has_changed().expect("other signal state"));
-    let event = serde_json::to_value(shared_types::agent_bus::BusChanged { revision: 1 })
-        .expect("serialize revision");
-    assert_eq!(event.as_object().expect("event object").len(), 1);
-    assert_eq!(event["revision"].as_u64(), Some(1));
     fixture.service.unsubscribe(subscription.subscription_id).expect("unsubscribe");
     fixture.service.unsubscribe(other_subscription.subscription_id).expect("unsubscribe other");
     assert!(*stopped.borrow());
@@ -373,13 +370,9 @@ async fn injected_message_body_never_enters_doorbell_revision() {
     let hostile_body = outbound.body.clone();
     fixture.service.send(principal(SENDER), outbound).await.expect("send");
     changes.changed().await.expect("doorbell");
-    let notice = serde_json::to_string(&shared_types::agent_bus::BusChanged {
-        revision: *changes.borrow_and_update(),
-    })
-    .expect("notice");
+    let notice = serde_json::to_string(&*changes.borrow_and_update()).expect("notice");
     assert!(!notice.contains(&hostile_body));
-    assert!(notice.contains("revision"));
-    assert_eq!(notice.matches("revision").count(), 1);
+    assert_eq!(notice, "1");
 }
 
 #[tokio::test]
@@ -444,29 +437,35 @@ async fn human_release_cannot_release_agent_inbox_delivery() {
         .expect("recipient page");
     assert!(recipient_page.rows.is_empty());
     let denied_page = fixture
-        .service
-        .held_page_by_human(
-            principal(SENDER),
-            BusPageRequest { recipient: principal(OTHER), after_seq: 0, limit: 1 },
-        )
+        .store
+        .bus()
+        .expect("bus handle")
+        .held_bus_page(SENDER.to_owned(), OTHER.to_owned(), 0, 1)
         .await;
     assert!(matches!(denied_page, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
     let page = fixture
-        .service
-        .held_page_by_human(
-            principal(HUMAN),
-            BusPageRequest { recipient: principal(OTHER), after_seq: 0, limit: 1 },
-        )
+        .store
+        .bus()
+        .expect("bus handle")
+        .held_bus_page(HUMAN.to_owned(), OTHER.to_owned(), 0, 1)
         .await
         .expect("human held page");
-    assert_eq!(page.rows.len(), EXPECTED_ONE as usize);
-    let denied =
-        fixture.service.release_held_by_human(principal(SENDER), page.rows[0].id.clone()).await;
+    assert_eq!(page.len(), EXPECTED_ONE as usize);
+    let denied = fixture
+        .service
+        .release_held_by_human(
+            principal(SENDER),
+            shared_types::agent_bus::BusDeliveryId(page[0].delivery_id.clone()),
+        )
+        .await;
     assert!(matches!(denied, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
     assert!(
         !fixture
             .service
-            .release_held_by_human(principal(HUMAN), page.rows[0].id.clone())
+            .release_held_by_human(
+                principal(HUMAN),
+                shared_types::agent_bus::BusDeliveryId(page[0].delivery_id.clone())
+            )
             .await
             .expect("human cannot release agent delivery")
     );
@@ -486,12 +485,14 @@ async fn missing_grant_denies_cross_group_sender() {
 async fn explicit_grant_allows_cross_group_hold() {
     let fixture = fixture();
     fixture
-        .service
-        .grant_thread_by_human(
-            principal(HUMAN),
-            principal(SENDER),
-            principal(OTHER),
-            BusThreadId(THREAD.to_owned()),
+        .store
+        .bus()
+        .expect("bus handle")
+        .grant_bus_thread(
+            HUMAN.to_owned(),
+            SENDER.to_owned(),
+            OTHER.to_owned(),
+            THREAD.to_owned(),
             None,
         )
         .await

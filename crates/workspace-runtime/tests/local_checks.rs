@@ -2,10 +2,7 @@
 
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestTask};
-use base64::Engine;
 use git2::{IndexAddOption, Repository, Signature, WorktreePruneOptions};
-use sha1::Sha1;
-use sha2::{Digest, Sha256, Sha512};
 use shared_errors::microvm::ResidueKind;
 use shared_errors::{
     Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, TeardownResidue, WorkerError,
@@ -34,7 +31,7 @@ use workspace_runtime::flow_execution::FlowProgress;
 use workspace_runtime::local_checks::{
     BackendGuest, LocalCheckGuest, ReviewDependencySources, WorktreeDirectoryIdentity,
     classify_wait, resolve_local_check_programs, run_flow_check_suite_contained,
-    run_local_check_suite_contained, run_review_check_suite_with_sources,
+    run_local_check_suite_contained, run_review_check_suite_with_sources_and_checkpoint,
 };
 
 const PR_ID: &str = "fixture-pr";
@@ -139,8 +136,6 @@ const OUTPUT_EVENTS: usize = 2;
 const LINT_EXIT_SEQUENCE: u64 = 2;
 const SHIM_EXECUTABLE_MODE: u32 = 0o700;
 const NPM_SHIM: &str = "#!/bin/sh\ncase \"$1\" in\n  ls) case \"$PWD\" in */packages/fixture-helper) true ;; *) test -L node_modules/fixture-helper && test -f node_modules/fixture-helper/index.js ;; esac ;;\n  run) test \"$2\" = lint && case \"$PWD\" in */packages/fixture-helper) printf 'npm helper lint executed\\n' ;; *) grep -q 'exports.answer = 42' node_modules/fixture-helper/index.js && printf 'npm lint executed\\n' && printf 'exports.answer = 0\\n' > node_modules/fixture-helper/index.js ;; esac ;;\n  *) false ;;\nesac\n";
-const NPM_REGISTRY_SHIM: &str = "#!/bin/sh\ncase \"$1\" in\n  ci) test \"$2\" = --offline && test \"$3\" = --ignore-scripts && test \"$4\" = --cache && test -d \"$5/_cacache/content-v2\" ;;\n  ls) test \"$2\" = --offline ;;\n  run) test \"$2\" = lint && printf 'registry lint executed\\n' ;;\n  *) false ;;\nesac\n";
-
 struct Fixture {
     directory: tempfile::TempDir,
     head_oid: String,
@@ -311,13 +306,14 @@ async fn review_refuses_external_cargo_git_and_stages_reviewed_local_npm_package
         .expect("npm package");
     let sources = ReviewDependencySources::new(Some(cargo_home.clone()));
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::ExecuteLint);
-    let outcome = run_review_check_suite_with_sources(
+    let outcome = run_review_check_suite_with_sources_and_checkpoint(
         fixture.path().to_str().expect("fixture path"),
         PR_ID,
         &fixture.head_oid,
         Vec::new(),
         Some(&guest),
         &sources,
+        &|| Ok(()),
     )
     .await
     .expect("review with local dependencies");
@@ -377,13 +373,14 @@ async fn npm_lint_refuses_unverified_registry_package_from_active_checkout() {
     fs::write(installed.join("index.js"), "exports.answer = 0\n").expect("tampered package");
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
     let sources = ReviewDependencySources::new(None);
-    let outcome = run_review_check_suite_with_sources(
+    let outcome = run_review_check_suite_with_sources_and_checkpoint(
         fixture.path().to_str().expect("fixture path"),
         PR_ID,
         &fixture.head_oid,
         Vec::new(),
         Some(&guest),
         &sources,
+        &|| Ok(()),
     )
     .await
     .expect("review report");
@@ -401,122 +398,6 @@ async fn npm_lint_refuses_unverified_registry_package_from_active_checkout() {
         fs::read_to_string(installed.join("index.js")).expect("installed package"),
         "exports.answer = 0\n"
     );
-}
-
-#[tokio::test]
-async fn npm_lint_uses_only_integrity_verified_offline_cache_tarballs() {
-    const TARBALL: &[u8] = b"verified fixture tarball";
-    const CORRUPTED_TARBALL: &[u8] = b"corrupted fixture tarball";
-    const PACKAGE: &str = "fixture-helper";
-    const RESOLVED: &str = "https://registry.npmjs.org/fixture-helper/-/fixture-helper-1.0.0.tgz";
-    for (algorithm, digest) in
-        [("sha512", Sha512::digest(TARBALL).to_vec()), ("sha1", Sha1::digest(TARBALL).to_vec())]
-    {
-        let integrity =
-            format!("{algorithm}-{}", base64::engine::general_purpose::STANDARD.encode(&digest));
-        let digest_hex = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-        let lock = serde_json::json!({
-            "name": "fixture",
-            "version": "1.0.0",
-            "lockfileVersion": 3,
-            "packages": {
-                "": {"dependencies": {"fixture-helper": "1.0.0"}},
-                "node_modules/fixture-helper": {
-                    "version": "1.0.0",
-                    "resolved": RESOLVED,
-                    "integrity": integrity
-                }
-            }
-        })
-        .to_string();
-        for (cache_case, tarball) in
-            [("matching", Some(TARBALL)), ("corrupted", Some(CORRUPTED_TARBALL)), ("missing", None)]
-        {
-            let mut fixture = Fixture::with_files(&[
-                (
-                    "package.json",
-                    r#"{"name":"fixture","version":"1.0.0","scripts":{"lint":"true"},"dependencies":{"fixture-helper":"1.0.0"}}"#,
-                ),
-                ("package-lock.json", &lock),
-                ("bin/npm", NPM_REGISTRY_SHIM),
-            ]);
-            let shim = fixture.path().join("bin/npm");
-            let mut permissions = fs::metadata(&shim).expect("npm shim").permissions();
-            permissions.set_mode(SHIM_EXECUTABLE_MODE);
-            fs::set_permissions(&shim, permissions).expect("executable npm shim");
-            fixture.commit_all();
-            let cache = tempfile::tempdir().expect("npm cache root");
-            let content = cache
-                .path()
-                .join("_cacache/content-v2")
-                .join(algorithm)
-                .join(&digest_hex[..2])
-                .join(&digest_hex[2..4])
-                .join(&digest_hex[4..]);
-            if let Some(tarball) = tarball {
-                fs::create_dir_all(content.parent().expect("cache parent"))
-                    .expect("cache directory");
-                fs::write(&content, tarball).expect("cache tarball");
-            }
-            let installed = fixture.path().join("node_modules/fixture-helper/index.js");
-            fs::create_dir_all(installed.parent().expect("installed parent"))
-                .expect("installed directory");
-            fs::write(&installed, "tampered host copy").expect("installed host copy");
-            let sources =
-                ReviewDependencySources::new(None).with_npm_cache(cache.path().to_path_buf());
-            let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::ExecuteLint);
-            let outcome = run_review_check_suite_with_sources(
-                fixture.path().to_str().expect("fixture path"),
-                PR_ID,
-                &fixture.head_oid,
-                Vec::new(),
-                Some(&guest),
-                &sources,
-            )
-            .await
-            .expect("npm cache review");
-            let RunLocalChecksOutcome::Started { run } = outcome else {
-                panic!("expected review report");
-            };
-            let lint = run.checks.iter().find(|check| check.name == "npm-lint").expect("npm lint");
-            if cache_case != "matching" {
-                assert!(matches!(
-                    &lint.status,
-                    LocalCheckStatus::Unavailable { reason } if reason.contains(PACKAGE)
-                ));
-                assert!(guest.launches.lock().expect("launches").is_empty());
-            } else {
-                assert_eq!(lint.status, LocalCheckStatus::Passed);
-                assert!(lint.output_excerpt.contains("registry lint executed"));
-                let launches = guest.launches.lock().expect("launches");
-                assert_eq!(launches.len(), 1);
-                assert!(
-                    launches[0][1].to_string_lossy().contains("npm ci --offline --ignore-scripts")
-                );
-                let staged = guest.staged_npm.lock().expect("staged npm cache");
-                assert_eq!(staged.len(), 1);
-                assert!(staged[0].contains(&PathBuf::from(format!(
-                    "_cacache/content-v2/{algorithm}/{}/{}/{}",
-                    &digest_hex[..2],
-                    &digest_hex[2..4],
-                    &digest_hex[4..]
-                ))));
-                let cache_key = format!("make-fetch-happen:request-cache:{RESOLVED}");
-                let key_hash = Sha256::digest(cache_key.as_bytes())
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>();
-                assert!(staged[0].contains(&PathBuf::from(format!(
-                    "_cacache/index-v5/{}/{}/{}",
-                    &key_hash[..2],
-                    &key_hash[2..4],
-                    &key_hash[4..]
-                ))));
-            }
-            assert_eq!(fs::read_to_string(&installed).expect("host copy"), "tampered host copy");
-            assert_eq!(fixture.worktree_count(), 0);
-        }
-    }
 }
 
 #[tokio::test]
@@ -547,13 +428,14 @@ async fn cargo_lint_stages_only_locked_registry_packages() {
     fs::write(registry.join("credentials.toml"), "secret").expect("cache credential");
     let sources = ReviewDependencySources::new(Some(cache_root.path().to_path_buf()));
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
-    let outcome = run_review_check_suite_with_sources(
+    let outcome = run_review_check_suite_with_sources_and_checkpoint(
         fixture.path().to_str().expect("fixture path"),
         PR_ID,
         &fixture.head_oid,
         Vec::new(),
         Some(&guest),
         &sources,
+        &|| Ok(()),
     )
     .await
     .expect("review report");

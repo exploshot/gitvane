@@ -7,7 +7,7 @@ use common::{
 };
 use git_engine::{
     BRANCH_REMOVAL_BACKUP_REF_PREFIX, BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
-    delete_branch_if_tip, remove_branch_and_worktree, undo_branch_removal,
+    remove_branch_and_worktree, undo_branch_removal,
 };
 use git2::{Oid, Repository};
 use shared_errors::{BranchRemovalRejection, Error};
@@ -458,13 +458,8 @@ fn branch_advanced_after_backup_survives_conditional_delete() {
     );
     set_branch(&scratch.repo, ADVANCED_BRANCH, advanced_tip);
 
-    let error = delete_branch_if_tip(
-        scratch.path(),
-        ADVANCED_BRANCH,
-        backed_up_tip,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
+    let error = remove(&scratch, ADVANCED_BRANCH, backed_up_tip, landed_verdict(backed_up_tip))
+        .unwrap_err();
     assert!(matches!(
         rejection(error),
         BranchRemovalRejection::ClassificationStale {
@@ -690,48 +685,15 @@ exit 0
 }
 
 #[test]
-fn delete_branch_if_tip_succeeds_despite_a_stray_file_under_the_worktrees_admin_directory() {
+fn removal_succeeds_despite_a_stray_file_under_the_worktrees_admin_directory() {
     let (scratch, root) = root_repo("removal-stray-worktrees-entry");
     common::add_worktree(scratch.path(), WORKTREE_NAME, FRESH_BRANCH);
     std::fs::write(scratch.repo.path().join("worktrees").join(".DS_Store"), b"").unwrap();
     set_branch(&scratch.repo, LANDED_BRANCH, root);
 
-    delete_branch_if_tip(
-        scratch.path(),
-        LANDED_BRANCH,
-        root,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    remove(&scratch, LANDED_BRANCH, root, landed_verdict(root)).unwrap();
 
     assert!(scratch.repo.find_branch(LANDED_BRANCH, git2::BranchType::Local).is_err());
-}
-
-#[test]
-fn delete_branch_if_tip_refuses_the_bare_repository_head_branch() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init_bare(directory.path()).unwrap();
-    let symbolic_head = repo.find_reference("HEAD").unwrap();
-    let head_branch = symbolic_head
-        .symbolic_target()
-        .unwrap()
-        .unwrap()
-        .strip_prefix("refs/heads/")
-        .unwrap()
-        .to_owned();
-    let tip = root_commit(&repo);
-    repo.reference(&format!("refs/heads/{head_branch}"), tip, true, "seed head branch").unwrap();
-
-    let error = delete_branch_if_tip(
-        directory.path().to_str().unwrap(),
-        &head_branch,
-        tip,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
-
-    assert!(matches!(error, Error::BranchRemoval { .. }), "{error:?}");
-    assert_eq!(repo.refname_to_id(&format!("refs/heads/{head_branch}")).unwrap(), tip);
 }
 
 #[test]

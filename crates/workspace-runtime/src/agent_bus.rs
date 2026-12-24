@@ -452,22 +452,6 @@ impl BusService {
         self.notify_with_run(&principal.0).await
     }
 
-    pub async fn grant_thread_by_human(
-        &self,
-        human: BusPrincipalId,
-        sender: BusPrincipalId,
-        recipient: BusPrincipalId,
-        thread: BusThreadId,
-        expires_at_ms: Option<i64>,
-    ) -> Result<()> {
-        if let Some(expires_at_ms) = expires_at_ms
-            && expires_at_ms <= SystemBusClock.now_ms()?
-        {
-            return Err(reject(AgentBusRejection::InvalidReference));
-        }
-        self.store.grant_bus_thread(human.0, sender.0, recipient.0, thread.0, expires_at_ms).await
-    }
-
     pub async fn page(
         &self,
         authenticated_recipient: BusPrincipalId,
@@ -534,19 +518,6 @@ impl BusService {
             )
             .await?;
         recent_page(rows, BUS_MAX_PAGE, &human)
-    }
-
-    pub async fn held_page_by_human(
-        &self,
-        human: BusPrincipalId,
-        request: BusPageRequest,
-    ) -> Result<BusPage> {
-        validate_page(&request)?;
-        let rows = self
-            .store
-            .held_bus_page(human.0, request.recipient.0, request.after_seq, request.limit + 1)
-            .await?;
-        page_from_rows(rows, request.after_seq, request.limit)
     }
 
     pub async fn held_run_page(

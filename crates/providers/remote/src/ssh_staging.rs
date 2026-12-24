@@ -360,15 +360,6 @@ impl Drop for StagedDaemon {
     }
 }
 
-pub async fn discover_ssh_host(
-    config: &SshStagingConfig,
-    consent: &DeploymentConsentToken,
-) -> Result<SshHostCapabilities> {
-    let trust = validate(config)?;
-    ensure_consent_target(consent, &trust)?;
-    discover_with_trust(trust, Vec::new()).await
-}
-
 pub async fn discover_ssh_host_for_consent(
     target: &RemoteDeploymentTarget,
     resolved: &RemoteDeploymentTarget,
@@ -607,13 +598,6 @@ async fn cleanup_lease_inner(lease: Lease) -> Result<()> {
         return Err(uncertain("unexpected_cleanup_output"));
     }
     Ok(())
-}
-
-pub fn decode_host_capabilities(
-    bytes: &[u8],
-    config: &SshStagingConfig,
-) -> Result<SshHostCapabilities> {
-    decode_capabilities(bytes, validate(config)?)
 }
 
 fn decode_capabilities(bytes: &[u8], trust: Trust) -> Result<SshHostCapabilities> {

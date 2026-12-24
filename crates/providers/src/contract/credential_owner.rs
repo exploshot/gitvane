@@ -8,7 +8,6 @@ pub const OAUTH_KEYCHAIN_SERVICE: &str = "com.gitvane.provider.oauth-credential.
 pub const CREDENTIAL_OWNER_REFERENCE_PREFIX: &str = "keychain:owner-v1-";
 pub const CREDENTIAL_OWNER_DOMAIN_TAG: &[u8] = b"com.gitvane.provider.credential-owner.v1";
 pub const CREDENTIAL_OWNER_REFERENCE_LEN: usize = 82;
-pub const CREDENTIAL_OWNER_PREFIX_LEN: usize = 18;
 pub const CREDENTIAL_OWNER_HASH_HEX_LEN: usize = 64;
 
 const INVALID_OWNER_LENGTH: &str = "credential owner field length overflow";

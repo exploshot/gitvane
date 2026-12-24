@@ -1,11 +1,8 @@
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 
-use crate::WorkspaceReview;
-
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
 pub const DEPENDENCY_RESOLVER_VERSION: u32 = 4;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
-pub const PACKAGE_SOURCE_COUNT: usize = 5;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
 pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;
 pub const MAX_ADVISORY_CORPUS_BYTES: u64 = 8_589_934_592;
@@ -35,13 +32,6 @@ pub const MAX_ADVISORY_AFFECTED_VERSIONS: usize = 4_096;
 pub const ADVISORY_BUNDLE_DIGEST_HEX_LENGTH: usize = 64;
 pub const DEPENDENCY_CLEAR_STATUS_COPY: &str = "No known vulnerabilities found";
 pub const OSV_BULK_EXPORT_SOURCE_NAME: &str = "osvBulkExport";
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DependencyRepositoryTarget {
-    pub repo_path: Option<String>,
-    pub review: Option<WorkspaceReview>,
-}
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -92,14 +82,6 @@ pub enum PackageSource {
     PrivateRegistry,
     Unsupported,
 }
-
-pub const PACKAGE_SOURCES: [PackageSource; PACKAGE_SOURCE_COUNT] = [
-    PackageSource::Registry,
-    PackageSource::Git,
-    PackageSource::Path,
-    PackageSource::PrivateRegistry,
-    PackageSource::Unsupported,
-];
 
 impl PackageSource {
     pub fn name(self) -> &'static str {

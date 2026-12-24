@@ -11,7 +11,6 @@ use shared_types::agent_runtime::AgentRunId;
 use store::{AGENT_RETENTION_BATCH_MAX, AGENT_RUN_PAGE_LIMIT, SqlStore};
 use tokio::sync::watch;
 
-pub const AGENT_HISTORY_RETENTION_INTERVAL: Duration = Duration::from_secs(60 * 60);
 pub const AGENT_HISTORY_SWEEP_BATCHES_PER_TICK: u32 = 8;
 const AGENT_HISTORY_RETENTION_CONTINUATION_DELAY: Duration = Duration::from_millis(100);
 const RUN_OUTPUT_ARTIFACT_PREFIX: &str = "run-output-";

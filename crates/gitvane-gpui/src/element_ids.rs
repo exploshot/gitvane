@@ -2258,6 +2258,7 @@ pub const FLOW_LIST_ID: &str = "flow-list";
 
 formatted_id!(flow_row_selector(id: &str) -> String, "{FLOW_ROW_PREFIX}{id}");
 prefixed_id!(flow_step_id, FLOW_STEP_PREFIX = "flow-step-", &str);
+formatted_id!(flow_node_label_id(selector: &str) -> SharedString, "{selector}-label");
 prefixed_id!(flow_rail_run_id, FLOW_RAIL_RUN_PREFIX = "flow-rail-run-", &str);
 formatted_id!(flow_action_id(id: &str, action: &str) -> SharedString, "{FLOW_ACTION_PREFIX}{action}-{id}");
 pub const SWITCHER_SEARCH_ID: &str = "switcher-search";

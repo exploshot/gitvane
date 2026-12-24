@@ -4,7 +4,7 @@ use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::atoms::{BadgeTone, TooltipExt, badge_scaled, status_dot};
 use crate::copy;
-use crate::element_ids::flow_step_id;
+use crate::element_ids::{flow_node_label_id, flow_step_id};
 use crate::model::{Rect, StepCard};
 use crate::theme;
 use shared_types::flow::FlowNodeType;
@@ -87,12 +87,14 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
         row(theme::FLOW_NODE_LABEL_ROW_PX * props.label_lines as f32, theme::TYPE_TITLE_PX)
             .child(
                 div()
+                    .id(flow_node_label_id(&props.selector))
                     .w_full()
                     .when(props.label_lines > 1, |label| {
                         label.line_clamp(props.label_lines).text_ellipsis()
                     })
                     .when(props.label_lines <= 1, |label| label.truncate())
-                    .child(SharedString::from(props.label.to_owned())),
+                    .child(SharedString::from(props.label.to_owned()))
+                    .hint(props.label.to_owned()),
             )
             .children(props.state.filter(|_| props.compact).map(|(tone, state)| {
                 status_dot(tone.color())

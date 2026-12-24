@@ -3,18 +3,15 @@ use std::process::Command;
 
 use shared_errors::Error;
 use shared_types::{LocalCheckDefinition, LocalRepositoryIdentity};
-use store::{JobSequenceLedger, SqlStore, durable_engine_path, open_peer_sql_store};
+use store::{SqlStore, durable_engine_path, open_peer_sql_store};
 
 const CHILD_ROOT: &str = "GITVANE_TEST_CHILD_ROOT";
-const LEDGER_FILE: &str = "job-sequences/sequences.redb";
 const TEST_NAME: &str = "durable_engine_reopen::engine_reopens_after_a_disk_full_write_failure";
 const FSIZE_SLACK_BYTES: u64 = 4096;
 const HEALED_FSIZE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 const OVERSIZED_ARGUMENT_COUNT: usize = 64;
 const OVERSIZED_ARGUMENT_BYTES: usize = 4096;
 const MAX_OVERSIZED_ATTEMPTS: usize = 20;
-const MAX_LEDGER_ATTEMPTS: usize = 2048;
-const LEDGER_WARMUP_ATTEMPTS: usize = 8;
 
 fn definition(name: &str, argument_count: usize, argument_bytes: usize) -> LocalCheckDefinition {
     LocalCheckDefinition {
@@ -84,53 +81,6 @@ fn child_main(root: &Path) {
         .block_on(reopened.list_local_check_definitions(healed_identity))
         .expect("read after a fresh process-level reopen");
     assert_eq!(persisted, vec![healed_definition]);
-
-    let mut ledger = JobSequenceLedger::open(root).expect("open job sequence ledger");
-    for warmup in 0..LEDGER_WARMUP_ATTEMPTS {
-        let sequence = ledger.reserve_next(0).expect("warmup reserve_next");
-        ledger.accept(&format!("job-key-warmup-{warmup}"), sequence).expect("warmup accept");
-    }
-    let ledger_file_size = std::fs::metadata(root.join(LEDGER_FILE))
-        .expect("ledger file metadata before the limit")
-        .len();
-    set_fsize_limit(ledger_file_size + FSIZE_SLACK_BYTES);
-    let mut ledger_failed = false;
-    for attempt in 0..MAX_LEDGER_ATTEMPTS {
-        let sequence = match ledger.reserve_next(0) {
-            Ok(sequence) => sequence,
-            Err(Error::Store { .. }) => {
-                ledger_failed = true;
-                break;
-            }
-            Err(other) => {
-                panic!("expected a store I/O failure under the fsize limit, got {other:?}")
-            }
-        };
-        match ledger.accept(&format!("job-key-{attempt}"), sequence) {
-            Ok(_) => {}
-            Err(Error::Store { .. }) => {
-                ledger_failed = true;
-                break;
-            }
-            Err(other) => {
-                panic!("expected a store I/O failure under the fsize limit, got {other:?}")
-            }
-        }
-    }
-    assert!(ledger_failed, "expected a job ledger write to fail under the fsize limit");
-
-    set_fsize_limit(HEALED_FSIZE_LIMIT_BYTES);
-    let healed_sequence =
-        ledger.reserve_next(0).expect("reserve through the same handle after heal");
-    assert!(
-        ledger
-            .accept("job-key-healed", healed_sequence)
-            .expect("accept through the same handle after heal")
-    );
-    assert_eq!(
-        ledger.last_sequence("job-key-healed").expect("read through the same handle after heal"),
-        Some(healed_sequence)
-    );
 }
 
 #[test]

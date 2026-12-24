@@ -31,7 +31,8 @@ use shared_types::IssueComment;
 use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
 
 use crate::provider_issues::{
-    IssueReport, RowsReport, comments_of, gitlab_comment, report_comments,
+    IssueReport, RowsReport, comments_of, gitlab_comment, post_issue_comment as post_comment,
+    report_comments,
 };
 use crate::token_scope::TokenWriteAccess;
 use crate::transport::{
@@ -452,7 +453,6 @@ impl GitlabAdapter {
     pub fn capabilities(&self) -> CapabilitySet {
         gitlab_capabilities()
     }
-    // GitLab reviewers carry no team-request shape.
     pub async fn viewer_teams(&self) -> Result<shared_types::ViewerTeamsOutcome> {
         Ok(shared_types::ViewerTeamsOutcome::Unavailable(
             shared_types::PrTeamMembershipUnavailableReason::UnsupportedProvider,
@@ -754,9 +754,9 @@ impl GitlabAdapter {
         body: &str,
     ) -> Result<WriteOutcome<IssueComment>> {
         let body = comment_body(body, "body")?;
-        let mut path = self.repository_path(repository)?;
-        path.extend(["issues".into(), positive_number(number)?, "notes".into()]);
-        let outcome = self.client.post(&borrow_path(&path), json!({ "body": body })).await?;
+        let path = self.repository_path(repository)?;
+        let number = positive_number(number)?;
+        let outcome = post_comment(&self.client, path, number, "notes", body).await?;
         map_write(outcome, |value| gitlab_comment(value)?.ok_or_else(|| wire::rejected("comment")))
     }
 
@@ -869,9 +869,6 @@ impl GitlabAdapter {
         })
     }
 
-    // The source branch tip is authoritative; sha and diff_refs
-    // refresh asynchronously after a push and only gate the diff positions.
-    // A fork source may be unreadable, so a fork reads the MR's own sha.
     pub async fn verified_review_head(
         &self,
         repository: &RepositoryIdentity,
@@ -1498,7 +1495,6 @@ impl GitlabAdapter {
             |value| parse_approval_confirmation(value, self.scope().account()),
         )
     }
-    // PUT target_branch; re-read the MR and compare, no retry.
     pub async fn retarget_target_branch(
         &self,
         repository: &RepositoryIdentity,
@@ -1565,7 +1561,6 @@ impl GitlabAdapter {
         ).await?;
         map_write(outcome, |value| parse_change_request(value, self.scope().instance(), repository))
     }
-    // PUT description; re-read the MR and compare, no retry.
     pub async fn update_description(
         &self,
         repository: &RepositoryIdentity,

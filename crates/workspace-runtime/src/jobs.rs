@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -143,16 +143,7 @@ const RUNTIME_UNAVAILABLE: &str = "Git command requires an active Tokio runtime"
 const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
 const STALE_MUTATION_SEQUENCE: &str = "Git mutation sequence is stale";
 static JOB_SEQUENCE: AtomicU32 = AtomicU32::new(0);
-static JOB_SEQUENCE_LEDGER: OnceLock<Mutex<Option<Arc<Mutex<JobSequenceLedger>>>>> =
-    OnceLock::new();
-
 pub fn issue_job_sequence() -> Result<u32, Error> {
-    let ledger = lock(JOB_SEQUENCE_LEDGER.get_or_init(|| Mutex::new(None)))?;
-    if let Some(ledger) = ledger.as_ref() {
-        let issued = lock(ledger)?.reserve_next(JOB_SEQUENCE.load(Ordering::SeqCst))?;
-        JOB_SEQUENCE.store(issued, Ordering::SeqCst);
-        return Ok(issued);
-    }
     JOB_SEQUENCE
         .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |sequence| sequence.checked_add(1))
         .map(|sequence| sequence + 1)
@@ -317,8 +308,6 @@ pub enum MutationCancellation {
     AlreadyRunningOrFinished,
 }
 
-// A mutation that stops between whole units of work, leaving a
-// resumable journal, may be flagged for cancellation while it runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MutationInterruption {
     Unsupported,
@@ -448,17 +437,6 @@ impl GitScheduler {
             return Err(invalid("invalid job scheduler limits"));
         }
         Self::with_limits(limits)
-    }
-
-    pub fn new_persistent(limits: SchedulerLimits, app_data_dir: &Path) -> Result<Self, Error> {
-        let scheduler = Self::new(limits)?;
-        let ledger = JobSequenceLedger::open(app_data_dir)?;
-        let mut issuer = lock(JOB_SEQUENCE_LEDGER.get_or_init(|| Mutex::new(None)))?;
-        JOB_SEQUENCE.fetch_max(ledger.max_sequence()?, Ordering::SeqCst);
-        let ledger = Arc::new(Mutex::new(ledger));
-        lock(&scheduler.inner.state)?.sequence_ledger = Some(Arc::clone(&ledger));
-        *issuer = Some(ledger);
-        Ok(scheduler)
     }
 
     fn with_limits(limits: SchedulerLimits) -> Result<Self, Error> {
@@ -1248,7 +1226,6 @@ impl GitScheduler {
             .sequence_ledger
             .as_ref()
             .ok_or_else(|| invalid("job sequence ledger is missing"))?;
-        lock(ledger)?.validate_issued(job.sequence)?;
         if lock(ledger)?.last_sequence(&key)?.is_some_and(|sequence| sequence >= job.sequence) {
             return Err(stale_submission(kind, &job));
         }

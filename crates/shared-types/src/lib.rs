@@ -402,10 +402,10 @@ pub use durable::{
     AfterReviewSubmit, AgentCli, AgentNetworkPolicy, AgentSettingsStatus, AgentsSettings,
     AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
     BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout, DiffScope,
-    FeedbackSettings, GeneralSettings, GraphHoverLineage, IsolationBackendPreference,
-    KeyboardSettings, PerformanceSettings, PointerSharing, PresenceSettings, SandboxingSettings,
-    StoreIdentity, SurfaceDensity, SyntaxScheme, TeamRelay, WorkspaceReview, WorkspaceSession,
-    WorkspaceTab, WorktreeSettings, ascii_relay_url, team_relay_url_valid,
+    FeedbackSettings, GeneralSettings, GraphHoverLineage, KeyboardSettings, PerformanceSettings,
+    PointerSharing, PresenceSettings, SandboxingSettings, StoreIdentity, SurfaceDensity,
+    SyntaxScheme, TeamRelay, WorkspaceReview, WorkspaceSession, WorkspaceTab, WorktreeSettings,
+    ascii_relay_url, team_relay_url_valid,
 };
 
 pub use signing::{

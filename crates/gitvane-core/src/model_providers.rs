@@ -17,7 +17,7 @@ use shared_types::account_registry::{
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::model_pool_history::ModelPoolObservability;
-use shared_types::{AgentSettingsStatus, IsolationBackendPreference, RepositoryAgentChoice};
+use shared_types::{AgentSettingsStatus, RepositoryAgentChoice};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
@@ -40,7 +40,6 @@ pub use workspace_runtime::agent_run_launch::{
 use workspace_runtime::guest_layers::{
     CLAUDE_CODE_LAYER_NAME, CODEX_LAYER_NAME, GuestLayerStatus, status as guest_layer_status,
 };
-use workspace_runtime::operational_settings;
 
 use crate::antigravity::{self, AntigravityAvailability, SignIn, SignInControls};
 
@@ -687,17 +686,13 @@ fn cli_availability_for_settings() -> Result<(Option<bool>, Option<bool>)> {
 }
 
 pub async fn agent_settings_status(
-    store: &SqlStore,
+    _store: &SqlStore,
     data_dir: &Path,
 ) -> Result<AgentSettingsStatus> {
-    let preference = operational_settings::app_settings(store)?.sandboxing.isolation_backend;
-    let preferred = match preference {
-        IsolationBackendPreference::MicroVm => IsolationClass::MicroVm,
-    };
     let (effective_backend, fallback_reason, layers) = match guest_layer_status(data_dir).await {
         Ok(layers) => match scratch_root_refusal(data_dir).await? {
             Some(reason) => (None, Some(reason), Vec::new()),
-            None => (Some(preferred), None, layers),
+            None => (Some(IsolationClass::MicroVm), None, layers),
         },
         Err(error) => (None, Some(recoverable_guest_refusal(error)?), Vec::new()),
     };

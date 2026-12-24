@@ -500,13 +500,6 @@ impl Default for AgentsSettings {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum IsolationBackendPreference {
-    #[default]
-    MicroVm,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub enum AgentNetworkPolicy {
     Off,
     #[default]
@@ -516,7 +509,6 @@ pub enum AgentNetworkPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct SandboxingSettings {
-    pub isolation_backend: IsolationBackendPreference,
     pub network_policy: AgentNetworkPolicy,
     pub cpu_count: u8,
     pub memory_bytes: u64,
@@ -541,7 +533,6 @@ pub struct AgentSettingsStatus {
 impl Default for SandboxingSettings {
     fn default() -> Self {
         Self {
-            isolation_backend: IsolationBackendPreference::MicroVm,
             network_policy: AgentNetworkPolicy::Allowlist,
             cpu_count: DEFAULT_AGENT_VCPUS,
             memory_bytes: DEFAULT_AGENT_MEMORY_BYTES,

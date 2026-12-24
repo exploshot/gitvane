@@ -44,12 +44,6 @@ pub struct WorktreeViewStateRead {
     pub recovery: Option<Error>,
 }
 
-#[derive(Debug)]
-pub struct WorktreeViewStateLoad {
-    pub states: Vec<WorktreeViewState>,
-    pub recoveries: Vec<Error>,
-}
-
 enum DecodedViewState {
     Available(Box<WorktreeViewState>, Option<Error>, u64),
     Unavailable(Error),
@@ -274,37 +268,6 @@ pub fn get_worktree_view_state(
                 }
             };
             Ok((writes, read))
-        })
-    })
-}
-
-pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLoad, Error> {
-    let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&())?, move || {
-        durable.update(|snapshot, writes| {
-            let mut states = Vec::new();
-            let mut recoveries = Vec::new();
-            for record in read_view_state_rows(snapshot)? {
-                let key = record.key;
-                match decode_view_state(&key, &record.payload) {
-                    Ok(DecodedViewState::Available(state, recovery, stamp)) => {
-                        if let Some(reason) = recovery {
-                            let encoded = encode_view_state(stamp, &key, &state)?;
-                            durable_blob::put_plain(writes, &WORKTREE_VIEW_STATE, &key, &encoded)?;
-                            eprintln!("worktree view state recovered: {reason}");
-                            recoveries.push(reason);
-                        }
-                        states.push(*state)
-                    }
-                    Ok(DecodedViewState::Unavailable(recovery)) => recoveries.push(recovery),
-                    Err(recovery) => {
-                        writes.delete(&WORKTREE_VIEW_STATE, &plain_key(&key))?;
-                        eprintln!("worktree view state removed: {recovery}");
-                        recoveries.push(recovery);
-                    }
-                }
-            }
-            Ok(WorktreeViewStateLoad { states, recoveries })
         })
     })
 }

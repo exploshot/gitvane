@@ -64,7 +64,6 @@ EXPECTED_IGNORED_TESTS = {
     'providers-remote/ssh_launcher': ('ssh_launcher_process_helper',),
     'providers-remote/ssh_bootstrap': ('bootstrap_process_helper',),
     'providers-remote/ssh_tunnel': ('ssh_process_helper',),
-    'providers-remote/ssh_probe': ('ssh_probe_helper',),
     'providers-remote/ssh_connect': ('connect_process_helper',),
 }
 SERIAL_BUDGET_TESTS = {

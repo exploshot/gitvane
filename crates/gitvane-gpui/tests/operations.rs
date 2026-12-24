@@ -994,17 +994,17 @@ fn git_undo_redo_keys_work_outside_inputs_and_leave_inputs_and_modals_alone() {
     support::install_shortcuts(&mut cx);
     let (shell, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
     undo_jobs_idle(window, &dashboard);
-    for (chord, current, expected) in
-        [("Mod+KeyZ", &before, &second), ("Mod+Shift+KeyZ", &second, &before)]
-    {
+    let fields = [(SIDEBAR_FILTER_ID, "Input"), (COMPOSER_SUMMARY_ID, TEXT_FIELD_CONTEXT)];
+    for (chord, current, expected, fields) in [
+        ("Mod+KeyZ", &before, &second, &fields[..]),
+        ("Mod+Shift+KeyZ", &second, &before, &fields[..1]),
+    ] {
         let key = Chord::parse(chord).expect("chord").keystroke(Platform::current());
         let steps = git_engine::list_undo_steps(repository.to_str().expect("path"))
             .expect("steps before key");
         assert_eq!(steps.entries.len(), 1);
-        for (field, context) in
-            [(COMPOSER_SUMMARY_ID, TEXT_FIELD_CONTEXT), (SIDEBAR_FILTER_ID, "Input")]
-        {
-            click(window, field.into());
+        for (field, context) in fields {
+            click(window, (*field).into());
             support::redraw(window);
             assert!(window.update(|window, _| {
                 window.context_stack().iter().any(|entry| entry.contains(context))

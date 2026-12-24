@@ -89,10 +89,26 @@ fn untouched_merge_paths(repo: &mut Repository) -> Result<PathSet, Error> {
     })
     .map_err(git_error)?;
     let index = repo.index().map_err(git_error)?;
+    let ours = repo.head().and_then(|head| head.peel_to_commit()).map_err(git_error)?;
+    let ours_tree = ours.tree().map_err(git_error)?;
     let mut merged = PathSet::new();
     for head in heads {
+        let bases = match repo.merge_bases(ours.id(), head) {
+            Ok(bases) => bases,
+            Err(error) if error.code() == ErrorCode::NotFound => continue,
+            Err(error) => return Err(git_error(error)),
+        };
+        let mut changed_by_us = PathSet::new();
+        for base in bases.iter() {
+            let base = repo.find_commit(*base).and_then(|base| base.tree()).map_err(git_error)?;
+            let diff = repo.diff_tree_to_tree(Some(&base), Some(&ours_tree), None);
+            changed_by_us.extend(diff_paths(&diff.map_err(git_error)?));
+        }
         let tree = repo.find_commit(head).and_then(|commit| commit.tree()).map_err(git_error)?;
-        for entry in index.iter().filter(|entry| entry.flags & INDEX_STAGE_MASK == 0) {
+        let resolved = index.iter().filter(|entry| {
+            entry.flags & INDEX_STAGE_MASK == 0 && !changed_by_us.contains(&entry.path)
+        });
+        for entry in resolved {
             match tree.get_path(Path::new(OsStr::from_bytes(&entry.path))) {
                 Ok(found) if found.id() == entry.id && found.filemode() as u32 == entry.mode => {
                     merged.insert(entry.path);

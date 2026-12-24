@@ -457,6 +457,21 @@ fn lane_merge_discard_can_be_restored_from_the_ledger() {
 }
 
 #[test]
+fn lane_merge_discard_keeps_a_conflict_resolved_to_the_other_side() {
+    let fixture = fixture();
+    let session = fixture.token();
+    test_support::write_and_stage(&fixture.repo, CONFLICT, "theirs\n");
+    assert!(fixture.repo.index().unwrap().get_path(Path::new(CONFLICT), 0).is_some());
+    let outcome =
+        git_engine::discard_merge_recovery(fixture.path(), &session, ENVIRONMENT, false, &[])
+            .unwrap();
+    assert_eq!(std::fs::read_to_string(fixture.path.join(CONFLICT)).unwrap(), ORIGINAL);
+    let id = outcome.discard.discard_id.expect("the resolution is the user's work");
+    git_engine::restore_discard(fixture.path(), &id).unwrap();
+    assert_eq!(std::fs::read_to_string(fixture.path.join(CONFLICT)).unwrap(), "theirs\n");
+}
+
+#[test]
 fn lane_merge_discard_refusal_leaves_everything_in_place() {
     let fixture = fixture();
     let session = fixture.token();

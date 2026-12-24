@@ -654,7 +654,8 @@ fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
             StashMutationRefusal::IntentToAddEntry { .. }
             | StashMutationRefusal::MarkedFilesChanged { .. }
             | StashMutationRefusal::UnsavedFilesInUntrackedFolder { .. }
-            | StashMutationRefusal::UntrackedFilesReplaced { .. } => Refused::StashRefused,
+            | StashMutationRefusal::UntrackedFilesReplaced { .. }
+            | StashMutationRefusal::RenamedFileChanged { .. } => Refused::StashRefused,
         },
         Error::SwitchMutationRefused { reason, .. } => match reason {
             SwitchMutationRefusal::FilesInTheWay { ref ignored, .. } if !ignored.is_empty() => {

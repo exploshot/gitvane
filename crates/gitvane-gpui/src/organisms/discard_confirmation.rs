@@ -79,7 +79,15 @@ pub fn consequence_confirmation(
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
-    labelled_confirmation(ids, text, consequence, copy::CANCEL, true, on_confirm, on_cancel)
+    labelled_confirmation(
+        ids,
+        text,
+        consequence,
+        (ButtonKind::Secondary, copy::CANCEL),
+        true,
+        on_confirm,
+        on_cancel,
+    )
 }
 
 // NGG-4365: no Ctrl/Cmd+Enter where nothing can be brought back
@@ -90,14 +98,22 @@ pub fn consequence_confirmation_without_shortcut(
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
-    labelled_confirmation(ids, text, consequence, copy::CANCEL, false, on_confirm, on_cancel)
+    labelled_confirmation(
+        ids,
+        text,
+        consequence,
+        (ButtonKind::Secondary, copy::CANCEL),
+        false,
+        on_confirm,
+        on_cancel,
+    )
 }
 
 pub fn labelled_confirmation(
     ids: ConfirmationIds,
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
-    cancel_label: &'static str,
+    (confirm_kind, cancel_label): (ButtonKind, &'static str),
     shortcut_enabled: bool,
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
@@ -142,7 +158,7 @@ pub fn labelled_confirmation(
                 layout::row(layout::NORMAL)
                     .child(
                         button(
-                            ButtonKind::Secondary,
+                            confirm_kind,
                             ids.confirm_id,
                             confirm_label,
                             press_if(confirmable, move |event, window, cx| {

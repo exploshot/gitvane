@@ -9,8 +9,8 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{
-    DiffOptions, ErrorCode, FileMode, Index, IndexEntry, IndexTime, ObjectType, Oid, Reference,
-    Repository, Signature, Tree, TreeWalkMode, TreeWalkResult,
+    Diff, DiffFile, DiffOptions, ErrorCode, FileMode, Index, IndexEntry, IndexTime, ObjectType,
+    Oid, Reference, Repository, Signature, Tree, TreeWalkMode, TreeWalkResult,
 };
 use shared_errors::{DiscardRejection, Error};
 use shared_types::{
@@ -40,7 +40,6 @@ const DISCARD_MESSAGE_VERSION: u32 = 1;
 
 const MARKER_DIRECTORY: &str = "gitvane/discards";
 const OBJECTS_DIRECTORY: &str = "objects";
-const FULL_SYNC_UNSUPPORTED: [i32; 3] = [libc::ENOTSUP, libc::EINVAL, libc::ENOTTY];
 const OBJECT_FOLDER_LENGTH: usize = 2;
 const SYMLINKS_KEY: &str = "core.symlinks";
 const OPERATION: &str = "discard";
@@ -142,20 +141,6 @@ fn mark(repo: &Repository, id: &str) -> Result<(), Error> {
     fs::create_dir_all(&directory).map_err(|error| io_error(&directory, error))?;
     let marker = marker_path(repo, id);
     fs::write(&marker, b"").map_err(|error| io_error(&marker, error))
-}
-
-pub(crate) fn sync_file(file: &File) -> io::Result<()> {
-    match file.sync_all() {
-        Err(error)
-            if cfg!(target_os = "macos")
-                && error
-                    .raw_os_error()
-                    .is_some_and(|code| FULL_SYNC_UNSUPPORTED.contains(&code)) =>
-        {
-            rustix::fs::fsync(file).map_err(io::Error::from)
-        }
-        synced => synced,
-    }
 }
 
 fn sync(path: &Path) -> Result<(), Error> {
@@ -271,6 +256,34 @@ pub(crate) fn standing(repo: &Repository, path: &[u8]) -> Result<BTreeSet<Vec<u8
         }
     }
     Ok(files)
+}
+
+pub(crate) fn replaced_by_decomposed_name(
+    repo: &Repository,
+    diff: &Diff<'_>,
+) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let index = repo.index().map_err(git_error)?;
+    let mut replaced = BTreeSet::new();
+    for added in diff.deltas().map(|delta| delta.new_file()).filter(DiffFile::exists) {
+        let Some(path) = added.path_bytes().filter(|path| !path.is_ascii()) else {
+            continue;
+        };
+        for file in standing(repo, path)? {
+            let relative = Path::new(OsStr::from_bytes(&file));
+            if index.get_path(relative, 0).is_none()
+                && !(file == path && is_unchanged(repo, relative, added.id())?)
+            {
+                replaced.insert(file);
+            }
+        }
+    }
+    Ok(replaced)
+}
+
+fn is_unchanged(repo: &Repository, relative: &Path, oid: Oid) -> Result<bool, Error> {
+    let metadata = fs::symlink_metadata(workdir(repo)?.join(relative))
+        .map_err(|error| io_error(relative, error))?;
+    Ok(metadata.is_file() && has_content(repo, relative, oid)?)
 }
 
 pub(crate) fn marked_changes(repo: &Repository, index: &Index) -> Result<BTreeSet<Vec<u8>>, Error> {
@@ -951,6 +964,10 @@ fn checks_in_as(repo: &Repository, relative: &Path, after: Option<&Entry>) -> Re
     let Some((oid, _)) = after.filter(|(_, mode)| *mode != LINK_MODE) else {
         return Ok(false);
     };
+    has_content(repo, relative, *oid)
+}
+
+pub(crate) fn has_content(repo: &Repository, relative: &Path, oid: Oid) -> Result<bool, Error> {
     let mut attributes_path = OsString::from("--path=");
     attributes_path.push(relative);
     let mut hash = command(repo, GitEnvironmentPolicy::ScrubInherited)?;

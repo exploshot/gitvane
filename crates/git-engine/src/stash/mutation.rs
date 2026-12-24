@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ use shared_types::{
 
 use crate::{
     conflicts::{ConflictPathsError, conflicted_index_paths},
-    discard::{changed_from, index_entry, marked_changes, standing},
+    discard::{changed_from, has_content, index_entry, marked_changes, standing},
     path_identity::encode,
     repository::{git_err, open_repository},
 };
@@ -35,6 +35,7 @@ const SAVED_STASH_MISSING: &str = "saved stash entry is no longer in the stash l
 const STASH_INDEX_PATH_MISSING: &str = "stash index has no on-disk path";
 const STASH_INDEX_TIMESTAMP_INVALID: &str = "stash index timestamp predates the Unix epoch";
 const GITLINK_MODE: u32 = 0o160000;
+const LINK_MODE: u32 = 0o120000;
 const INDEX_MODE_MASK: u32 = 0o170000;
 const INVALID_INTENT_TO_ADD_PATH: &str = "intent-to-add stash path is not valid UTF-8";
 const INVALID_LOCAL_CHANGE_PATH: &str = "locally changed stash path is not valid UTF-8";
@@ -73,8 +74,12 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
         return Err(refused(SAVE_OPERATION, refusal));
     }
     let paths = untracked_files_replaced(&repository, &index, request.include_untracked)?;
+    if paths.iter().any(|path| is_renamed_by_case(&index, path)) {
+        let refusal = StashMutationRefusal::RenamedFileChanged { paths: encoded(&paths) };
+        return Err(refused(SAVE_OPERATION, refusal));
+    }
     if !paths.is_empty() {
-        let refusal = StashMutationRefusal::UntrackedFilesReplaced { paths };
+        let refusal = StashMutationRefusal::UntrackedFilesReplaced { paths: encoded(&paths) };
         return Err(refused(SAVE_OPERATION, refusal));
     }
     let signature = repository
@@ -130,21 +135,32 @@ fn require_marked_files_unchanged(repository: &Repository, index: &Index) -> Res
     Err(refused(SAVE_OPERATION, StashMutationRefusal::MarkedFilesChanged { mark, paths }))
 }
 
+fn encoded(paths: &BTreeSet<Vec<u8>>) -> Vec<String> {
+    paths.iter().map(|path| encode(path)).collect()
+}
+
+fn is_renamed_by_case(index: &Index, path: &[u8]) -> bool {
+    index
+        .get_path(Path::new(OsStr::from_bytes(path)), MERGED_INDEX_STAGE)
+        .is_some_and(|entry| entry.path != path)
+}
+
 fn untracked_files_replaced(
     repository: &Repository,
     index: &Index,
     include_untracked: bool,
-) -> Result<Vec<String>, Error> {
+) -> Result<BTreeSet<Vec<u8>>, Error> {
     let failed = |err| git_err(SAVE_OPERATION, err);
     let mut options = StatusOptions::new();
     options.include_untracked(true).recurse_untracked_dirs(include_untracked).update_index(false);
     let statuses = repository.statuses(Some(&mut options)).map_err(failed)?;
     let mut untracked = BTreeSet::new();
-    let mut missing: Vec<_> = index
+    let assumed: BTreeSet<_> = index
         .iter()
         .filter(|entry| entry.flags & IndexEntryFlag::VALID.bits() != 0)
         .map(|entry| entry.path)
         .collect();
+    let mut missing: Vec<_> = assumed.iter().cloned().collect();
     for entry in statuses.iter() {
         if entry.status().contains(Status::WT_NEW) {
             untracked.insert(entry.path_bytes().to_vec());
@@ -153,36 +169,54 @@ fn untracked_files_replaced(
             missing.push(entry.path_bytes().to_vec());
         }
     }
+    let tracked = |file: &[u8]| {
+        index
+            .get_path(Path::new(OsStr::from_bytes(file)), MERGED_INDEX_STAGE)
+            .filter(|entry| entry.path == file)
+    };
     let mut replaced = BTreeSet::new();
-    let mut ignored = Vec::new();
+    let mut unsaved = Vec::new();
     for path in missing {
         for file in standing(repository, &path)? {
-            let relative = Path::new(OsStr::from_bytes(&file));
-            let saved = index.get_path(relative, MERGED_INDEX_STAGE).is_some()
-                || (untracked.contains(&file) && (include_untracked || file == path));
-            if saved {
-                continue;
-            }
-            match file == path {
-                true => ignored.push(file),
-                false => {
+            let reported = untracked.contains(&file);
+            if file != path {
+                if tracked(&file).is_none() && !(include_untracked && reported) {
                     replaced.insert(file);
                 }
+            } else if !reported && !assumed.contains(&file) {
+                unsaved.push(file);
             }
         }
     }
-    if !ignored.is_empty() {
-        let head = repository.head().and_then(|head| head.peel_to_tree()).map_err(failed)?;
-        let mut committed = Vec::new();
-        for path in ignored {
-            let entry = head.get_path(Path::new(OsStr::from_bytes(&path))).map_err(failed)?;
-            if entry.kind() == Some(ObjectType::Blob) {
-                committed.push(index_entry(path, entry.id(), entry.filemode_raw() as u32));
-            }
-        }
-        replaced.extend(changed_from(repository, committed)?);
+    if unsaved.is_empty() {
+        return Ok(replaced);
     }
-    Ok(replaced.iter().map(|path| encode(path)).collect())
+    let head = repository.head().and_then(|head| head.peel_to_tree()).map_err(failed)?;
+    let mut stored = BTreeMap::new();
+    for path in unsaved {
+        let (id, mode) = match tracked(&path) {
+            Some(entry) => (entry.id, entry.mode),
+            None => {
+                let entry = head.get_path(Path::new(OsStr::from_bytes(&path))).map_err(failed)?;
+                (entry.id(), entry.filemode_raw() as u32)
+            }
+        };
+        if mode & INDEX_MODE_MASK != GITLINK_MODE {
+            stored.insert(path, (id, mode));
+        }
+    }
+    let entries = stored.iter().map(|(path, (id, mode))| index_entry(path.clone(), *id, *mode));
+    for path in changed_from(repository, entries.collect())? {
+        let relative = Path::new(OsStr::from_bytes(&path));
+        let same_content = match stored.get(&path).filter(|_| !path.is_ascii()) {
+            Some((id, mode)) if *mode != LINK_MODE => has_content(repository, relative, *id)?,
+            _ => false,
+        };
+        if !same_content {
+            replaced.insert(path);
+        }
+    }
+    Ok(replaced)
 }
 
 fn unsaved_in_untracked_folders(

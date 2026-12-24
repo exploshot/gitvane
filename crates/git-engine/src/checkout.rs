@@ -14,6 +14,7 @@ use shared_types::{
 };
 
 use crate::{
+    discard::replaced_by_decomposed_name,
     merge_cleanup::{SubmoduleStatus, linked_worktree_has_changes},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
@@ -44,6 +45,7 @@ const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
 const WORKTREE_STATE_UNVERIFIED: &str = "worktree reservation state could not be verified";
 const HEAD_REVISION: &str = "HEAD";
 const HEAD_REVISION_ALIAS: &str = "@";
+const UNTRACKED_FILES_REPLACED: &str = "untracked files would be replaced";
 const DIRTY_WORKTREE: &str = "checkout requires a clean worktree";
 
 pub(crate) fn reason_text(reason: WorktreeUnavailableReason) -> &'static str {
@@ -800,12 +802,37 @@ fn require_available_worktree_branch(
     }
 }
 
+fn require_no_decomposed_names_replaced(
+    repo: &Repository,
+    object: &git2::Object<'_>,
+    target: &str,
+) -> Result<(), Error> {
+    let failed = |err| git_err(CHECKOUT, err);
+    let head = match repo.head() {
+        Ok(head) => Some(head.peel_to_tree().map_err(failed)?),
+        Err(err) if matches!(err.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
+        Err(err) => return Err(failed(err)),
+    };
+    let tree = object.peel_to_tree().map_err(failed)?;
+    let diff = repo.diff_tree_to_tree(head.as_ref(), Some(&tree), None).map_err(failed)?;
+    let replaced = replaced_by_decomposed_name(repo, &diff)?;
+    if replaced.is_empty() {
+        return Ok(());
+    }
+    let paths: Vec<_> = replaced.iter().map(|path| String::from_utf8_lossy(path)).collect();
+    Err(Error::Git {
+        operation: CHECKOUT_REFUSED,
+        detail: format!("{target}: {paths:?}: {UNTRACKED_FILES_REPLACED}"),
+    })
+}
+
 pub(crate) fn safe_checkout(
     repo: &Repository,
     object: &git2::Object<'_>,
     target: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
+    require_no_decomposed_names_replaced(repo, object, target)?;
     let mut paths = Vec::new();
     let mut checkout = CheckoutBuilder::new();
     checkout.safe().overwrite_ignored(false).notify_on(CheckoutNotificationType::CONFLICT);

@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use gitvane_core::dashboard_pull_requests::{
     DashboardInboxFailure, DashboardPullRequestAccount, DashboardPullRequestCounts,
@@ -9,7 +10,7 @@ use gitvane_core::dashboard_pull_requests::{
 use gitvane_core::provider_commands::ReferenceUrls;
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{
-    BACKGROUND_RESERVE_CODE, ErrorClass, RATE_LIMITED_CODE, SECONDARY_RATE_LIMITED_CODE,
+    BACKGROUND_RESERVE_CODE, Error, ErrorClass, RATE_LIMITED_CODE, SECONDARY_RATE_LIMITED_CODE,
     error_class_for_code,
 };
 use shared_types::ViewerTeams;
@@ -34,7 +35,7 @@ use crate::model::pull_request_defer::Deferrals;
 use crate::model::repository_pull_requests::{PullRequestStateFilter, count_text};
 use crate::model::times::{
     MILLIS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, absolute_label,
-    clock_label,
+    epoch_seconds,
 };
 use gitvane_core::pull_request_deferrals::{
     format_defer_minutes, pull_request_key, remaining_minutes,
@@ -131,15 +132,15 @@ impl OfflineMark {
     }
 }
 
-pub fn notice_text(notice: DashboardPullRequestNotice) -> String {
+pub fn notice_text(notice: DashboardPullRequestNotice, now: i64) -> String {
     match notice {
         DashboardPullRequestNotice::Reconnect => copy::PR_NOTICE_RECONNECT.to_owned(),
         DashboardPullRequestNotice::NeverSynced => copy::PR_NOTICE_NEVER_SYNCED.to_owned(),
         DashboardPullRequestNotice::Incomplete(_) => copy::PR_NOTICE_INCOMPLETE.to_owned(),
         DashboardPullRequestNotice::RateLimited { reset_at } => {
-            match reset_at.and_then(clock_label) {
+            match reset_at.and_then(|seconds| reset_label(seconds, now)) {
                 Some(time) => copy::pr_notice_rate_limited_at(&time),
-                None => copy::PR_NOTICE_RATE_LIMITED_SHORTLY.to_owned(),
+                None => copy::PR_NOTICE_RATE_LIMITED_NO_RESET.to_owned(),
             }
         }
         DashboardPullRequestNotice::Truncated => copy::PR_NOTICE_TRUNCATED.to_owned(),
@@ -197,6 +198,7 @@ impl PullRequestNotice {
 fn collect_notices<'a>(
     groups: impl Iterator<Item = &'a DashboardPullRequestGroup>,
     announced: impl Fn(DashboardPullRequestNotice) -> bool,
+    now: i64,
 ) -> Vec<PullRequestNotice> {
     let mut notices = Vec::new();
     for group in groups {
@@ -213,7 +215,7 @@ fn collect_notices<'a>(
             group_notice.into_iter().chain(account_notices).filter(|(notice, _)| announced(*notice))
         {
             let notice = PullRequestNotice {
-                text: notice_text(notice),
+                text: notice_text(notice, now),
                 login,
                 reason: notice_reason(notice),
             };
@@ -230,9 +232,11 @@ pub fn pull_request_notices(
     sweep_starts: bool,
 ) -> Vec<PullRequestNotice> {
     let stalled = DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::RefreshStalled);
-    collect_notices(pull_requests.groups.iter(), |notice| {
-        !(notice.is_informational() || sweep_starts && notice == stalled)
-    })
+    collect_notices(
+        pull_requests.groups.iter(),
+        |notice| !(notice.is_informational() || sweep_starts && notice == stalled),
+        epoch_seconds(SystemTime::now()),
+    )
 }
 
 pub fn filter_label(filter: DashboardPullRequestFilter) -> &'static str {
@@ -1111,6 +1115,7 @@ impl PullRequestCardState {
             team_lines: collect_notices(
                 pull_requests.groups_for(filter),
                 DashboardPullRequestNotice::is_informational,
+                now_seconds,
             )
             .iter()
             .map(PullRequestNotice::identity)
@@ -1168,23 +1173,21 @@ impl PullRequestCardState {
     }
 }
 
-pub fn sync_failure_reason(code: &str) -> Option<&'static str> {
-    if code == RATE_LIMITED_CODE {
-        return Some(copy::PR_SYNC_REASON_RATE_LIMITED);
-    }
-    if code == BACKGROUND_RESERVE_CODE {
-        return Some(copy::PR_SYNC_REASON_BACKGROUND_RESERVE);
-    }
-    if code == SECONDARY_RATE_LIMITED_CODE {
-        return Some(copy::PR_SYNC_REASON_SECONDARY_RATE_LIMITED);
-    }
-    match error_class_for_code(code) {
-        Some(ErrorClass::Credential) => Some(copy::PR_SYNC_REASON_CREDENTIAL),
-        Some(ErrorClass::NotFound) => Some(copy::PR_SYNC_REASON_NOT_FOUND),
-        Some(ErrorClass::Transport) => Some(copy::PR_SYNC_REASON_TRANSPORT),
-        Some(ErrorClass::Refused) => Some(copy::PR_SYNC_REASON_REFUSED),
-        Some(ErrorClass::Busy | ErrorClass::Unavailable) => Some(copy::PR_SYNC_REASON_UNAVAILABLE),
-        Some(ErrorClass::InvalidInput | ErrorClass::Conflict | ErrorClass::Internal) | None => None,
+pub fn sync_failure_reason(code: &str) -> &'static str {
+    match code {
+        RATE_LIMITED_CODE => copy::PR_SYNC_REASON_RATE_LIMITED,
+        BACKGROUND_RESERVE_CODE => copy::PR_SYNC_REASON_BACKGROUND_RESERVE,
+        SECONDARY_RATE_LIMITED_CODE => copy::PR_SYNC_REASON_SECONDARY_RATE_LIMITED,
+        _ => match error_class_for_code(code) {
+            Some(ErrorClass::Credential) => copy::PR_SYNC_REASON_CREDENTIAL,
+            Some(ErrorClass::NotFound) => copy::PR_SYNC_REASON_NOT_FOUND,
+            Some(ErrorClass::Transport) => copy::PR_SYNC_REASON_TRANSPORT,
+            Some(ErrorClass::Refused) => copy::PR_SYNC_REASON_REFUSED,
+            Some(ErrorClass::Busy | ErrorClass::Unavailable) => copy::PR_SYNC_REASON_UNAVAILABLE,
+            Some(ErrorClass::InvalidInput) => copy::PR_SYNC_REASON_INVALID_INPUT,
+            Some(ErrorClass::Conflict) => copy::PR_SYNC_REASON_CONFLICT,
+            Some(ErrorClass::Internal) | None => copy::PR_SYNC_REASON_UNEXPECTED,
+        },
     }
 }
 
@@ -1193,7 +1196,8 @@ pub fn sync_failure_detail(
     provider_account_id: &str,
     repository: Option<&str>,
     code: Option<&str>,
-    cause: Option<&str>,
+    reset_at: Option<i64>,
+    now: i64,
 ) -> String {
     let account =
         match pull_requests.and_then(|loaded| loaded.account_identities.get(provider_account_id)) {
@@ -1207,11 +1211,43 @@ pub fn sync_failure_detail(
     let Some(code) = code else {
         return account;
     };
-    let reason = match (sync_failure_reason(code), cause) {
-        (Some(reason), _) | (None, Some(reason)) => reason,
-        (None, None) => copy::PR_SYNC_REASON_UNEXPECTED,
+    copy::pr_sync_failure_detail(&account, &sync_reason(code, reset_at, now))
+}
+
+fn reset_label(seconds: i64, now: i64) -> Option<String> {
+    if seconds <= now || seconds <= 0 {
+        return None;
+    }
+    seconds.checked_mul(MILLIS_PER_SECOND).and_then(absolute_label)
+}
+
+fn sync_reason(code: &str, reset_at: Option<i64>, now: i64) -> String {
+    let reason = sync_failure_reason(code);
+    let retry = match code {
+        RATE_LIMITED_CODE | SECONDARY_RATE_LIMITED_CODE | BACKGROUND_RESERVE_CODE => {
+            reset_at.and_then(|seconds| reset_label(seconds, now))
+        }
+        _ => None,
     };
-    copy::pr_sync_failure_detail(&account, reason)
+    match retry {
+        Some(time) => copy::pr_sync_retry_at(reason, &time),
+        None => reason.to_owned(),
+    }
+}
+
+pub fn provider_failure_detail(error: &Error, now: i64) -> Option<String> {
+    match error {
+        Error::Dispatch { source, .. } | Error::PrimaryCleanup { primary: source, .. } => {
+            provider_failure_detail(source, now)
+        }
+        Error::RateLimited { reset_at, .. } => Some(sync_reason(error.code(), *reset_at, now)),
+        Error::Provider { .. }
+        | Error::ProviderResponse { .. }
+        | Error::ProviderResponseField { .. }
+        | Error::ProviderRefused { .. }
+        | Error::FeedbackDeliveryUncertain { .. } => Some(sync_reason(error.code(), None, now)),
+        _ => None,
+    }
 }
 
 pub fn state_pill(state: &PrQueryState) -> PillView {

@@ -67,6 +67,12 @@ pub fn report_diagram_failure(source: &str, notice: String, cx: &mut App) {
 }
 
 pub fn failure_detail(error: &Error) -> String {
+    if let Some(detail) = crate::model::provider_failure_detail(
+        error,
+        crate::model::times::epoch_seconds(SystemTime::now()),
+    ) {
+        return detail;
+    }
     if is_endpoint_unsupported(error) {
         copy::REMOTE_REPOSITORY_UNSUPPORTED.to_owned()
     } else if matches!(

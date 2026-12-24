@@ -2,19 +2,19 @@ use std::collections::HashSet;
 
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Entity, ScrollHandle, SharedString, div, rgb};
+use gpui::{AnyElement, Div, Entity, ScrollHandle, SharedString, div, px, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, action_click, button, input_field, muted_text, press_if,
+    ButtonKind, ClickHandler, TooltipExt, action_click, button, input_field, muted_text, press_if,
     scrollbar_frame, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_DEFERRED_TOGGLE_ID, PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HEADER_SAVE_VIEW_ID,
     PR_HEADER_SORT_ID, PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_CONTENT_ID, PR_MULTIPLAN_SCROLL_ID,
-    PR_PLAN_STACK_ID, PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, pull_request_filter_chip_id,
-    pull_request_filter_id, pull_request_sort_option_id,
+    PR_NOTICES_ID, PR_PLAN_STACK_ID, PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID,
+    pull_request_filter_chip_id, pull_request_filter_id, pull_request_sort_option_id,
 };
 use crate::model::{
     PrFacet, PrListQuery, PrListSort, PullRequestCardState, PullRequestCardView,
@@ -123,12 +123,23 @@ pub fn pull_request_list(
 }
 
 fn ready(view: &PullRequestCardView, rows: AnyElement, on_action: &SavedHandler) -> Div {
+    let notices = view.team_lines.join(copy::PR_NOTICE_LINE_SEPARATOR);
     v_flex()
         .flex_1()
         .min_h_0()
+        .min_w_0()
         .gap_3()
         .children(view.has_filter_line().then(|| chips(view, on_action)))
-        .children(view.team_lines.iter().map(muted_text))
+        .child(
+            muted_text(notices.clone())
+                .id(PR_NOTICES_ID)
+                .h(px(theme::PR_NOTICES_HEIGHT_PX))
+                .line_height(px(theme::PR_NOTICES_HEIGHT_PX))
+                .flex_shrink_0()
+                .min_w_0()
+                .truncate()
+                .when(!notices.is_empty(), |row| row.hint(notices)),
+        )
         .child(rows)
 }
 

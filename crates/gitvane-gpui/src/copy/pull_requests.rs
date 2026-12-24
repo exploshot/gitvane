@@ -9,9 +9,9 @@ pub const PR_RESTORE_FAILED: &str = "Could not restore provider accounts";
 pub const PR_SYNC_FAILED: &str = "Could not sync pull requests";
 pub const PR_SYNC_ACCOUNT_UNKNOWN: &str = "A connected provider account";
 pub const PR_SYNC_REASON_RATE_LIMITED: &str =
-    "the provider rate limited the request and it will be retried";
+    "the provider primary rate limit was reached; the request will be retried";
 pub const PR_SYNC_REASON_SECONDARY_RATE_LIMITED: &str =
-    "the provider throttled bursts of requests and it will be retried";
+    "the provider secondary rate limit was reached; the request will be retried";
 pub const PR_SYNC_REASON_BACKGROUND_RESERVE: &str =
     "background syncing is paused to keep request budget for your own actions";
 pub const PR_SYNC_REASON_CREDENTIAL: &str =
@@ -22,6 +22,8 @@ pub const PR_SYNC_REASON_TRANSPORT: &str =
 pub const PR_SYNC_REASON_REFUSED: &str =
     "the provider refused the request; check the account permissions";
 pub const PR_SYNC_REASON_UNAVAILABLE: &str = "the provider is unavailable; try again later";
+pub const PR_SYNC_REASON_INVALID_INPUT: &str = "the provider could not process the request";
+pub const PR_SYNC_REASON_CONFLICT: &str = "the provider state changed; sync and try again";
 pub const PR_SYNC_REASON_UNEXPECTED: &str = "the sync failed unexpectedly";
 pub const PR_TARGET_LISTING_FAILED: &str = "Could not list pull request targets";
 pub const PR_POLL_FAILED: &str = "Pull request updates are failing and will be retried";
@@ -62,8 +64,8 @@ pub const PR_ACCOUNT_UNAVAILABLE: &str = "Account unavailable";
 pub const PR_NOTICE_RECONNECT: &str = "Reconnect this account to see its pull requests.";
 pub const PR_NOTICE_NEVER_SYNCED: &str = "Not synced yet.";
 pub const PR_NOTICE_INCOMPLETE: &str = "Some pull requests could not be loaded.";
-pub const PR_NOTICE_RATE_LIMITED_SHORTLY: &str =
-    "Pull requests: rate limited by the provider, retrying shortly.";
+pub const PR_NOTICE_RATE_LIMITED_NO_RESET: &str =
+    "Pull requests: rate limited by the provider, waiting to retry.";
 pub const PR_NOTICE_REASON_AUTHENTICATION: &str = "The sign-in was rejected.";
 pub const PR_NOTICE_REASON_OFFLINE: &str = "The provider could not be reached.";
 pub const PR_NOTICE_REASON_OTHER: &str = "The provider refused or could not complete the sync.";
@@ -71,6 +73,7 @@ pub const PR_NOTICE_REASON_STALLED: &str = "The last sync did not finish; it wil
 pub const PR_NOTICE_REASON_INVALID_PAGE: &str =
     "The pull request list could not be read; a sync will retry.";
 pub const PR_NOTICE_REASON_PAGE_LIMIT: &str = "More pull requests exist than this sync checked.";
+pub const PR_NOTICE_LINE_SEPARATOR: &str = " · ";
 pub const PR_NOTICE_DETAIL_SEPARATOR: &str = ": ";
 pub const PR_NOTICE_TRUNCATED: &str = "More pull requests exist than are shown.";
 pub const PR_NOTICE_TEAM_UNAVAILABLE: &str = "Team review requests could not be checked.";
@@ -315,4 +318,8 @@ pub fn pr_deferred_show(count: usize) -> String {
 
 pub fn pr_deferred_hide(count: usize) -> String {
     format!("Hide deferred ({count})")
+}
+
+pub fn pr_sync_retry_at(reason: &str, time: &str) -> String {
+    format!("{reason}; retry at {time}")
 }

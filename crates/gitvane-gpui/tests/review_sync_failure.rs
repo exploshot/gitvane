@@ -21,3 +21,127 @@ fn non_network_failure_with_cached_snapshot_is_reported() {
     let error = Error::Validation { reason: "bad".to_owned() };
     assert!(files_failure_reportable(&error, CACHED_FILES));
 }
+
+#[test]
+fn provider_sync_notices_keep_limit_resets_and_never_promote_provider_text() {
+    use gitvane_core::pr_fact_refresh::PrFactRefreshOutcome;
+    use gitvane_gpui::{
+        copy,
+        model::{provider_failure_detail, sync_failure_detail, sync_failure_reason},
+    };
+    use shared_errors::{ERROR_CODES, ErrorClass, RateLimitKind, error_class_for_code};
+
+    let provider_text = "untrusted provider text\nsecret";
+    let reset_at = 1_800_000_000;
+    let now = reset_at - 1;
+    let population = ERROR_CODES.iter().filter_map(|code| error_class_for_code(code)).count();
+    assert!(population >= ErrorClass::ALL.len());
+    for code in ERROR_CODES {
+        assert!(!sync_failure_reason(code).is_empty(), "{code}");
+    }
+    let unknown = Error::RemoteCall {
+        code: "future_provider_error",
+        class: ErrorClass::Internal,
+        message: provider_text.to_owned(),
+    };
+    assert_eq!(provider_failure_detail(&unknown, now), None);
+    assert_eq!(gitvane_gpui::messages::failure_detail(&unknown), unknown.to_string());
+    for kind in [RateLimitKind::Primary, RateLimitKind::Secondary] {
+        let error = Error::RateLimited {
+            provider: provider_text.to_owned(),
+            kind,
+            detail: provider_text.to_owned(),
+            reset_at: Some(reset_at),
+        };
+        let expected = match kind {
+            RateLimitKind::Primary => copy::PR_SYNC_REASON_RATE_LIMITED,
+            RateLimitKind::Secondary => copy::PR_SYNC_REASON_SECONDARY_RATE_LIMITED,
+            RateLimitKind::BackgroundReserve => unreachable!(),
+        };
+        let detail = provider_failure_detail(&error, now).expect("provider failure");
+        assert!(detail.starts_with(expected));
+        assert!(!detail.contains(provider_text));
+        assert!(detail.contains("2027"));
+        let PrFactRefreshOutcome::SyncFailed { error_code, reset_at: emitted_reset, .. } =
+            PrFactRefreshOutcome::from_error(&error)
+        else {
+            panic!("sync failure");
+        };
+        assert_eq!(emitted_reset, Some(reset_at));
+        let event_detail =
+            sync_failure_detail(None, "account", None, error_code.as_deref(), emitted_reset, now);
+        assert!(event_detail.ends_with(&detail));
+        let without_reset = Error::RateLimited {
+            provider: "github".to_owned(),
+            kind,
+            detail: provider_text.to_owned(),
+            reset_at: None,
+        };
+        assert_eq!(provider_failure_detail(&without_reset, now).as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn retry_times_require_a_positive_future_reset() {
+    use gitvane_core::dashboard_pull_requests::DashboardPullRequestNotice;
+    use gitvane_gpui::{
+        copy,
+        model::{notice_text, provider_failure_detail, sync_failure_detail},
+    };
+    use shared_errors::RateLimitKind;
+
+    let now = 1_800_000_000;
+    for reset_at in [None, Some(-1), Some(0), Some(now - 1), Some(now), Some(now + 1)] {
+        let notice = notice_text(DashboardPullRequestNotice::RateLimited { reset_at }, now);
+        let future = reset_at.is_some_and(|reset| reset > now);
+        if future {
+            assert_ne!(notice, copy::PR_NOTICE_RATE_LIMITED_NO_RESET);
+            assert!(notice.contains("2027"));
+        } else {
+            assert_eq!(notice, copy::PR_NOTICE_RATE_LIMITED_NO_RESET);
+        }
+        for kind in
+            [RateLimitKind::Primary, RateLimitKind::Secondary, RateLimitKind::BackgroundReserve]
+        {
+            let error = Error::RateLimited {
+                provider: "github".to_owned(),
+                kind,
+                detail: "untrusted provider text".to_owned(),
+                reset_at,
+            };
+            let reason = match kind {
+                RateLimitKind::Primary => copy::PR_SYNC_REASON_RATE_LIMITED,
+                RateLimitKind::Secondary => copy::PR_SYNC_REASON_SECONDARY_RATE_LIMITED,
+                RateLimitKind::BackgroundReserve => copy::PR_SYNC_REASON_BACKGROUND_RESERVE,
+            };
+            let detail = provider_failure_detail(&error, now).expect("provider failure");
+            let event_detail =
+                sync_failure_detail(None, "account", None, Some(error.code()), reset_at, now);
+            assert!(event_detail.ends_with(&detail));
+            if future {
+                assert!(detail.starts_with(reason));
+                assert_ne!(detail, reason);
+                assert!(detail.contains("2027"));
+            } else {
+                assert_eq!(detail, reason);
+            }
+        }
+    }
+}
+
+#[test]
+fn local_validation_keeps_its_own_failure_detail() {
+    use gitvane_gpui::{copy, messages::failure_detail, model::provider_failure_detail};
+
+    let error = Error::Validation { reason: copy::PR_STATE_NOT_QUERYABLE.to_owned() };
+    assert_eq!(provider_failure_detail(&error, 1_800_000_000), None);
+    assert_eq!(failure_detail(&error), error.to_string());
+    assert!(failure_detail(&error).contains(copy::PR_STATE_NOT_QUERYABLE));
+    let provider = Error::Provider {
+        provider: "untrusted provider identity".to_owned(),
+        detail: "untrusted provider detail".to_owned(),
+    };
+    assert_eq!(failure_detail(&provider), copy::PR_SYNC_REASON_TRANSPORT);
+    let reconnect = Error::ProviderReconnectRequired { provider: "github".to_owned() };
+    assert_eq!(failure_detail(&reconnect), reconnect.to_string());
+}

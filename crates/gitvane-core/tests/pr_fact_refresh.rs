@@ -1,6 +1,4 @@
-use gitvane_core::pr_fact_refresh::{
-    FactRefreshConnection, MAX_FAILURE_REASON_CHARS, validation_reason,
-};
+use gitvane_core::pr_fact_refresh::FactRefreshConnection;
 use gitvane_core::provider_adapter::{
     Adapter, sync_pull_requests_for_adapter, sync_pull_requests_for_adapter_with_progress,
 };
@@ -433,40 +431,4 @@ async fn basic_github_sync_schedules_unknown_and_refreshes_due_mergeability() {
     assert_eq!(resolved.facts.has_conflict, Some(false));
     assert_eq!(resolved.facts.conflict_retry_after, None);
     assert!(transport.replies.lock().unwrap().is_empty());
-}
-
-#[test]
-fn a_validation_reason_reaches_the_failure_outcome_bounded_and_sanitised() {
-    let long = "x".repeat(MAX_FAILURE_REASON_CHARS * 3);
-    let cases = [
-        (
-            Error::Validation { reason: "stored cursor rejected".to_owned() },
-            Some("stored cursor rejected".to_owned()),
-        ),
-        (Error::Validation { reason: "bad\nlabel\u{7}".to_owned() }, Some("bad?label?".to_owned())),
-        (Error::Validation { reason: long }, Some("x".repeat(MAX_FAILURE_REASON_CHARS))),
-        (
-            Error::Validation { reason: "wrapped".to_owned() }
-                .with_dispatch_phase(shared_errors::DispatchPhase::PostSend),
-            Some("wrapped".to_owned()),
-        ),
-        (
-            Error::Provider { provider: "github".to_owned(), detail: "down\n".to_owned() },
-            Some("down?".to_owned()),
-        ),
-        (
-            Error::RateLimited {
-                provider: "github".to_owned(),
-                kind: shared_errors::RateLimitKind::Primary,
-                detail: "slow".to_owned(),
-                reset_at: None,
-            },
-            Some("slow".to_owned()),
-        ),
-    ];
-    let population = cases.len();
-    assert!(population >= 5);
-    for (error, expected) in cases {
-        assert_eq!(validation_reason(&error), expected);
-    }
 }

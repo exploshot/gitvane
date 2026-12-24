@@ -414,16 +414,13 @@ impl PullRequestPanel {
     }
 
     fn report_error(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
-        let detail = match crate::model::sync_failure_reason(error.code()) {
-            Some(reason) => reason.to_owned(),
-            None => failure_detail(error),
-        };
+        let detail = failure_detail(error);
         self.messages.update(cx, |messages, cx| messages.push(summary, Some(detail), cx));
     }
 
     fn on_fact_refresh(&mut self, event: PrFactRefreshEvent, cx: &mut Context<Self>) {
         let account = event.provider_account_id;
-        let (kind, code, reason, repository, summary) = match event.outcome {
+        let (kind, code, reset_at, repository, summary) = match event.outcome {
             PrFactRefreshOutcome::Succeeded { skipped, repository } => {
                 let group = refresh_group(&account, repository.as_deref());
                 self.messages.update(cx, |messages, cx| {
@@ -435,8 +432,8 @@ impl PullRequestPanel {
                 self.poll_multiplan(cx);
                 return;
             }
-            PrFactRefreshOutcome::SyncFailed { error_code, reason, repository } => {
-                (MessageKind::SyncFailed, error_code, reason, repository, copy::PR_SYNC_FAILED)
+            PrFactRefreshOutcome::SyncFailed { error_code, reset_at, repository } => {
+                (MessageKind::SyncFailed, error_code, reset_at, repository, copy::PR_SYNC_FAILED)
             }
             PrFactRefreshOutcome::TargetListingFailed => {
                 (MessageKind::TargetListingFailed, None, None, None, copy::PR_TARGET_LISTING_FAILED)
@@ -447,7 +444,8 @@ impl PullRequestPanel {
             &account,
             repository.as_deref(),
             code.as_deref(),
-            reason.as_deref(),
+            reset_at,
+            crate::model::times::epoch_seconds(std::time::SystemTime::now()),
         );
         let key = MessageKey { group: refresh_group(&account, repository.as_deref()), kind, code };
         self.messages.update(cx, |messages, cx| {

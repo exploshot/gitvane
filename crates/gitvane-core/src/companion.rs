@@ -936,7 +936,7 @@ impl CompanionHost {
                 let live = if self.reads_tool_output(device)? {
                     outside_key_block(&live.text, &mut in_key_block).to_owned()
                 } else {
-                    agents::agent_messages(&live.text)
+                    ::agents::agent_messages(&live.text)
                 };
                 if !live.trim().is_empty() {
                     let text = self.without_private_data(&detail.run, &live)?;
@@ -951,7 +951,7 @@ impl CompanionHost {
                 let raw = self.reads_tool_output(device)?;
                 let output = output.map(|text| match raw {
                     true => text,
-                    false => agents::agent_messages(&text),
+                    false => ::agents::agent_messages(&text),
                 });
                 return match output.filter(|text| !text.trim().is_empty()) {
                     Some(text) => {

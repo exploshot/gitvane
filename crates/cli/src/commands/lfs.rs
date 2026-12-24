@@ -19,8 +19,8 @@ pub enum LfsCommand {
     Download {
         #[arg(value_parser = crate::parse_text, help = "Git blob id of the LFS pointer file")]
         object: String,
-        #[arg(long, value_parser = crate::parse_text, help = "Remote to read the LFS endpoint from")]
-        remote: Option<String>,
+        #[arg(value_name = super::REMOTE_VALUE, value_parser = crate::parse_text, help = "Remote to read the LFS endpoint from")]
+        remote_name: Option<String>,
         #[arg(
             long,
             value_enum,
@@ -43,8 +43,8 @@ impl providers::lfs::LfsProgress for SilentProgress {
 
 pub async fn run(command: LfsCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        LfsCommand::Download { object, remote, preview } => {
-            download(target, object, remote, preview.into()).await
+        LfsCommand::Download { object, remote_name, preview } => {
+            download(target, object, remote_name, preview.into()).await
         }
     }
 }

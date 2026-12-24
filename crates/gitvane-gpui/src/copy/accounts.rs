@@ -102,7 +102,7 @@ pub const ACCOUNT_CREDENTIAL_LOCKED: &str =
     "Keychain access is locked. Unlock the keychain and retry.";
 pub const ACCOUNT_CREDENTIAL_DENIED: &str = "Keychain access was denied. Allow access and retry.";
 pub const ACCOUNT_CREDENTIAL_SERVICE_MISSING: &str = "No credential service is running. \
-    Start a Secret Service provider such as GNOME Keyring or KWallet, then reconnect.";
+    Start a Secret Service provider such as GNOME Keyring or KWallet, then try again.";
 pub const ACCOUNT_CREDENTIAL_UNRECOGNISED: &str =
     "The credential service failed for an unrecognised reason. Retry saved accounts.";
 

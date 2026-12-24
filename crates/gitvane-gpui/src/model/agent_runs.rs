@@ -6,7 +6,7 @@ use gpui::SharedString;
 use shared_errors::{
     AgentRunOutputInvalidCause, AgentStreamRejection, AgentToolingRejection, Error, Result,
 };
-use shared_types::account_registry::{AccountId, KeyAccountUse};
+use shared_types::account_registry::AccountId;
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
@@ -24,6 +24,7 @@ use shared_types::{
 use workspace_runtime::agent_author::AuthorPublishOutcome;
 use workspace_runtime::agent_runs::{AgentRunsUnavailableReason, repository_unavailable_reason};
 
+use super::agent_start_question::StartAnswer;
 use super::agent_task_draft::{TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
 use crate::atoms::BadgeTone;
@@ -466,11 +467,10 @@ pub enum AgentRunAction {
     AnswerToolCall { call_id: String, approve: bool },
     SetTaskAccountMenu(bool),
     PickTaskAccount(Option<AccountId>),
-    ChooseAgentAccess(RepositoryAgentChoice),
-    ConfirmForkRun,
+    PickStartAnswer(StartAnswer),
+    ConfirmStartAnswer,
     CancelStartQuestion,
     OpenAgentAccessQuestion,
-    ChooseAccountPreference(KeyAccountUse),
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {

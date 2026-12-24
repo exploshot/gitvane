@@ -221,6 +221,18 @@ async fn a_phone_reads_only_after_confirmation_until_it_is_revoked() {
 }
 
 #[tokio::test]
+async fn pairing_remaining_reports_the_lifetime_left_on_the_open_code() {
+    let Desktop { host, .. } = desktop();
+    assert_eq!(host.pairing_remaining(), None);
+
+    let (_, scan) = offer(&host);
+    let remaining = host.pairing_remaining().expect("a freshly opened code has time left");
+    assert!(remaining <= Duration::from_secs(120));
+    assert!(remaining > Duration::from_secs(60));
+    assert_eq!(host.pairing(), Some(scan));
+}
+
+#[tokio::test]
 async fn a_phone_that_is_rejected_or_left_before_confirmation_is_never_stored() {
     let Desktop { _directory, store, session: _session, host } = desktop();
     let phone = DeviceId::from_bytes([1; 32]);

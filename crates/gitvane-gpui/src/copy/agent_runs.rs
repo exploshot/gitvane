@@ -211,18 +211,16 @@ pub const AGENT_ACCESS_GROUP: &str = "agent-runs-access";
 pub const JOB_SAVING_AGENT_ACCESS: &str = "Saving";
 pub const AGENT_ACCESS_SAVE_FAILED: &str = "The setting could not be saved";
 
+pub const AGENT_ACCESS_SAVE: &str = "Save";
 pub const AGENT_ACCESS_CHOICE_TITLE: &str = "Agent runs";
-pub const AGENT_ACCESS_CHOICE_CLOSE: &str = "Cancel";
 pub const AGENT_ACCESS_NOT_ALLOWED_LABEL: &str = "Not allowed";
 pub const AGENT_ACCESS_ON_THIS_COMPUTER_LABEL: &str = "On this computer";
 pub const AGENT_ACCESS_IN_MICRO_VM_LABEL: &str = "In a microVM";
 
 pub const AGENT_ACCESS_FORK_TITLE: &str = "Unconfirmed commit";
-pub const AGENT_ACCESS_FORK_CLOSE: &str = "Cancel";
 pub const AGENT_ACCESS_FORK_RUN: &str = "Run";
 
 pub const ACCOUNT_PREFERENCE_TITLE: &str = "Model account";
-pub const ACCOUNT_PREFERENCE_CLOSE: &str = "Cancel";
 pub const ACCOUNT_PREFERENCE_BOTH_BODY: &str = "You have a subscription account and an API key account. Choose how agent runs use them. You can change this in the account settings.";
 pub const ACCOUNT_PREFERENCE_SOLO_BODY: &str = "You have an API key account and no subscription account. May agent runs use it? Its use is charged to the key.";
 pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_LABEL: &str =

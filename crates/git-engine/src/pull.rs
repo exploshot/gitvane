@@ -10,9 +10,7 @@ use crate::{
     credentials::CredentialSource,
     git_environment::optional_config,
     merge::{abort_merge, fast_forward_merge, start_merge, take_back_timed_out_merge},
-    native_rebase::{
-        abort_native_rebase, restore_staged_if_any, run_native_pull_rebase, staged_entries,
-    },
+    native_rebase::{abort_native_rebase, run_native_pull_rebase},
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remotes::{TransportCheckpointPhase, configured_fetch_refspecs, fetch_remote_cancellable},
@@ -405,6 +403,10 @@ fn pull_branch_with_conflict_policy(
         outcome.status = PullStatus::Cancelled;
         return Ok(outcome);
     }
+    let clean = !tracked_changes(&repo)?;
+    if abort_conflicts && !clean {
+        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+    }
     if pull_policy == PullPolicy::Merge {
         if !head_matches(&repo, &branch_ref, previous)? {
             return Ok(refused(outcome, PullRefusalReason::HeadChanged));
@@ -413,6 +415,7 @@ fn pull_branch_with_conflict_policy(
             start_merge(repo_path, &target.id().to_string(), no_ff, None, environment, policy)
                 .or_else(|error| -> Result<_, Error> {
                     if abort_conflicts
+                        && clean
                         && matches!(error, Error::OperationTimedOut { .. })
                         && head_matches(&repo, &branch_ref, previous)?
                     {
@@ -445,12 +448,11 @@ fn pull_branch_with_conflict_policy(
         };
         return Ok(outcome);
     }
-    let staged = if has_local_changes { staged_entries(&repo, previous)? } else { None };
     let execution = match run_native_pull_rebase(
         repo_path,
         &target.id().to_string(),
         &previous.to_string(),
-        has_local_changes,
+        has_local_changes && !abort_conflicts,
         environment,
         policy,
     ) {
@@ -462,7 +464,6 @@ fn pull_branch_with_conflict_policy(
         Err(conflict @ Error::RebaseConflict { .. }) => {
             if abort_conflicts {
                 abort_native_rebase(repo_path, environment)?;
-                restore_staged_if_any(&repo, staged)?;
                 return Err(conflict);
             }
             outcome.status = PullStatus::Paused;
@@ -504,6 +505,12 @@ fn head_matches(repo: &Repository, branch_ref: &str, previous: Oid) -> Result<bo
 fn dirty(repo: &Repository) -> Result<bool, Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
+    Ok(!repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?.is_empty())
+}
+
+fn tracked_changes(repo: &Repository) -> Result<bool, Error> {
+    let mut options = StatusOptions::new();
+    options.include_untracked(false).update_index(false);
     Ok(!repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?.is_empty())
 }
 

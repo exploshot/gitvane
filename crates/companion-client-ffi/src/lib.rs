@@ -222,10 +222,8 @@ pub enum CompanionOutcome {
 pub enum CompanionWorkNote {
     PushedWithoutUpstream,
     SwitchedStashKept,
-    SwitchedStashEntryKept,
     HookReported,
-    PulledStashKept,
-    PulledUnstaged,
+    SwitchedStashEntryKept,
 }
 
 impl From<CoreWorkNote> for CompanionWorkNote {
@@ -235,8 +233,6 @@ impl From<CoreWorkNote> for CompanionWorkNote {
             CoreWorkNote::SwitchedStashKept => Self::SwitchedStashKept,
             CoreWorkNote::SwitchedStashEntryKept => Self::SwitchedStashEntryKept,
             CoreWorkNote::HookReported => Self::HookReported,
-            CoreWorkNote::PulledStashKept => Self::PulledStashKept,
-            CoreWorkNote::PulledUnstaged => Self::PulledUnstaged,
         }
     }
 }

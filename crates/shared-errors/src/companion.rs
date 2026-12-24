@@ -114,6 +114,8 @@ pub enum CompanionRejection {
     RemoteUnreachable,
     #[error("a hook or a signature took too long and was ended")]
     CommandTimedOut,
+    #[error("ended midway; files may be partly updated; look at the computer")]
+    EndedMidway,
     #[error("git does not say where this branch would be pushed to")]
     NoPushTarget,
     #[error("git cannot stash these files")]

@@ -1,8 +1,6 @@
 use std::{
-    io::{self, Read},
     path::PathBuf,
-    process::{Command, Stdio},
-    thread,
+    process::{Command, Output, Stdio},
 };
 
 use git2::{DiffOptions, Oid, Repository, RepositoryState};
@@ -13,8 +11,7 @@ use crate::{
     StructuralPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
     git_environment::{
-        GitEnvironmentPolicy, isolate_limited_process, select_repository_location, spawn_error,
-        wait_within_limit, worktree_git_command,
+        GitEnvironmentPolicy, capture_to_files, select_repository_location, worktree_git_command,
     },
     rebase::{checkout_rebase_tree, ensure_no_active_rebase_in, list_rebase_recoveries},
     repository::open_repository,
@@ -41,9 +38,6 @@ const APPLIED_COUNT_OVERFLOW: &str = "applied rebase commit count exceeds the su
 const NO_STEPS_APPLIED: u32 = 0;
 const MAX_ERROR_CHARS: usize = 4096;
 const MAX_REBASE_STDERR_BYTES: usize = 64 * 1024;
-const REBASE_OUTPUT_READ_BUFFER_BYTES: usize = 8192;
-const REBASE_STDERR_PIPE_UNAVAILABLE: &str = "rebase stderr pipe is unavailable";
-const REBASE_STDERR_READER_FAILED: &str = "rebase stderr reader failed";
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const GIT_REFLOG_ACTION: &str = "GIT_REFLOG_ACTION";
 const PULL_REBASE_REFLOG_ACTION: &str = "pull --rebase";
@@ -96,7 +90,7 @@ struct RebaseMode {
     origin: RebaseOrigin,
 }
 
-pub(crate) struct StagedChanges {
+struct StagedChanges {
     head: Oid,
     tree: Oid,
 }
@@ -216,7 +210,11 @@ fn run_native_rebase_with_autostash(
             if native_rebase_state(&repo) {
                 abort_native_rebase(repo_path, environment)?;
             }
-            restore_staged_if_any(&repo, staged)?;
+            if let Some(staged) = staged
+                && !unmerged_index(&repo)?
+            {
+                restore_staged_entries(&repo, staged)?;
+            }
             return Err(error);
         }
         Ok(()) => {}
@@ -224,7 +222,9 @@ fn run_native_rebase_with_autostash(
     if autostash && unmerged_index(&repo)? {
         return Err(Error::RebasedLocalChanges { left: RebasedLeft::ConflictsKeptInStash });
     }
-    restore_staged_if_any(&repo, staged)?;
+    if let Some(staged) = staged {
+        restore_staged_entries(&repo, staged)?;
+    }
     let after = repo
         .head()
         .map_err(|error| rebase_error(error.to_string()))?
@@ -270,7 +270,7 @@ fn preflight_untracked_collision(repo: &Repository, head: Oid, target: Oid) -> R
     checkout_rebase_tree(repo, &tree, None, false, true)
 }
 
-pub(crate) fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>, Error> {
+fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>, Error> {
     let tree = repo
         .find_commit(head)
         .map_err(|error| rebase_error(error.to_string()))?
@@ -291,16 +291,6 @@ fn unmerged_index(repo: &Repository) -> Result<bool, Error> {
     let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
     index.read(true).map_err(|error| rebase_error(error.to_string()))?;
     Ok(index.has_conflicts())
-}
-
-pub(crate) fn restore_staged_if_any(
-    repo: &Repository,
-    staged: Option<StagedChanges>,
-) -> Result<(), Error> {
-    match staged {
-        Some(staged) => restore_staged_entries(repo, staged),
-        None => Ok(()),
-    }
 }
 
 fn restore_staged_entries(repo: &Repository, staged: StagedChanges) -> Result<(), Error> {
@@ -432,19 +422,9 @@ fn run(
     if autostash {
         command.arg(AUTOSTASH_FLAG);
     }
-    command.args(arguments).stdout(Stdio::null()).stderr(Stdio::piped());
-    isolate_limited_process(&mut command);
-    let mut child = command.spawn().map_err(|error| spawn_error(OPERATION, &error))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| rebase_error(REBASE_STDERR_PIPE_UNAVAILABLE.to_owned()))?;
-    let stderr_reader = thread::spawn(move || read_capped_stderr(stderr));
-    let status = wait_within_limit(&mut child, OPERATION)?;
-    let stderr = stderr_reader
-        .join()
-        .map_err(|_| rebase_error(REBASE_STDERR_READER_FAILED.to_owned()))?
-        .map_err(|error| rebase_error(error.to_string()))?;
+    command.args(arguments).stdout(Stdio::null());
+    let captured = capture_to_files(&mut command, OPERATION, None, MAX_REBASE_STDERR_BYTES)?;
+    let Output { status, stderr, .. } = captured.output;
     if status.success() {
         return Ok(());
     }
@@ -524,20 +504,6 @@ fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<C
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
     command.stdin(Stdio::null());
     Ok(command)
-}
-
-fn read_capped_stderr(mut reader: impl Read) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::with_capacity(MAX_REBASE_STDERR_BYTES);
-    let mut buffer = [0; REBASE_OUTPUT_READ_BUFFER_BYTES];
-    loop {
-        let read = reader.read(&mut buffer)?;
-        if read == 0 {
-            return Ok(bytes);
-        }
-        let remaining = MAX_REBASE_STDERR_BYTES.saturating_sub(bytes.len());
-        let retained = read.min(remaining);
-        bytes.extend_from_slice(&buffer[..retained]);
-    }
 }
 
 fn head_oid(repo: &Repository) -> Result<String, Error> {

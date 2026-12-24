@@ -1005,11 +1005,15 @@ where
         admission,
         gate,
         request,
-        external_checkpoint,
-        None,
-        || Ok(()),
+        MutationChecks { external_checkpoint, process_limit: None, before_effect: || Ok(()) },
     )
     .await
+}
+
+pub struct MutationChecks<F, B> {
+    pub external_checkpoint: F,
+    pub process_limit: Option<std::time::Duration>,
+    pub before_effect: B,
 }
 
 pub async fn execute_checked_guarded_mutation<F, B>(
@@ -1018,9 +1022,7 @@ pub async fn execute_checked_guarded_mutation<F, B>(
     admission: Arc<RepositoryAdmission>,
     gate: Arc<dyn MutationAdmission>,
     request: AdmittedMutationRequest,
-    external_checkpoint: F,
-    process_limit: Option<std::time::Duration>,
-    before_effect: B,
+    checks: MutationChecks<F, B>,
 ) -> Result<MutationResult, Error>
 where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
@@ -1028,6 +1030,7 @@ where
 {
     let AdmittedMutationRequest { operation, job, environment, submodule_source, data_dir } =
         request;
+    let MutationChecks { external_checkpoint, process_limit, before_effect } = checks;
     let job = Some(match job {
         Some(job) => job,
         None => crate::jobs::mutation_submission_job(named_job_for_request(

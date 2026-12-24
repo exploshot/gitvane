@@ -29,8 +29,8 @@ use crate::history_index::HistoryIndexService;
 use crate::jobs::{GitScheduler, JobContext, JobLane, MutationInterruption, cancelled_progress_at};
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::mutations::{
-    AdmittedMutationRequest, GuardedMutationSettings, MutationAdmission, MutationOperation,
-    MutationResult, execute_checked_guarded_mutation, execute_guarded_mutation,
+    AdmittedMutationRequest, GuardedMutationSettings, MutationAdmission, MutationChecks,
+    MutationOperation, MutationResult, execute_checked_guarded_mutation, execute_guarded_mutation,
 };
 use crate::operational_repository::{
     GrantRollbackOutcome, RepositoryGrantList, TrackedOpen, list_repository_grants,
@@ -472,9 +472,7 @@ impl DashboardSession {
             admission,
             Arc::clone(&self.gate),
             request,
-            || Ok(()),
-            process_limit,
-            before_effect,
+            MutationChecks { external_checkpoint: || Ok(()), process_limit, before_effect },
         )
         .await;
         self.statuses.forget()?;

@@ -7,8 +7,7 @@ use std::time::Duration;
 use git_engine::{GitEnvironmentPolicy, TransportCheckpointPhase};
 use providers::git_config_credentials::GitConfigCredentialSource;
 use shared_errors::{
-    CommitCause, CompanionRejection, Error, RebasedLeft, Result, StashMutationRefusal,
-    SwitchMutationRefusal,
+    CommitCause, CompanionRejection, Error, Result, StashMutationRefusal, SwitchMutationRefusal,
 };
 use shared_types::companion::{
     CompanionPushTarget, CompanionReply, CompanionRepositoryWork, CompanionRepositoryWrite,
@@ -90,15 +89,6 @@ impl Seen {
             .1
             .filter(|name| text(name) == *shown)
             .ok_or_else(|| rejected(CompanionRejection::StateChanged))
-    }
-
-    fn untouched(&self) -> Result<bool> {
-        Ok(head_of(&self.path)?.0 == self.head
-            && !operation_in_progress(&self.path)?
-            && !git_engine::get_repository_status(&self.path)?
-                .entries
-                .iter()
-                .any(StatusEntry::is_conflicted))
     }
 
     fn signs_commits(&self) -> Result<bool> {
@@ -421,13 +411,36 @@ impl RepositoryJob {
             },
         };
         let operation = MutationOperation::SwitchWithChanges { request };
-        if let MutationResult::SwitchWithChanges(outcome) =
-            self.mutate(operation, |_| Ok(())).await?
-            && let Some(note) = switch_note(&outcome)
-        {
-            self.note(note);
+        let before = changed_files(&self.seen.path)?;
+        match self.mutate(operation, |_| Ok(())).await {
+            Ok(MutationResult::SwitchWithChanges(outcome)) => {
+                if let Some(note) = switch_note(&outcome) {
+                    self.note(note);
+                }
+                Ok(())
+            }
+            Ok(_) => Ok(()),
+            Err(error) => self.interrupted(&before, error),
         }
-        Ok(())
+    }
+
+    fn interrupted(&self, before: &[String], error: Error) -> Result<()> {
+        if !self.seen.passed() {
+            return Err(error);
+        }
+        if operation_in_progress(&self.seen.path)? {
+            return Err(rejected(CompanionRejection::OperationInProgress));
+        }
+        if changed_files(&self.seen.path)? != before {
+            return Err(rejected(CompanionRejection::EndedMidway));
+        }
+        if matches!(error, Error::OperationTimedOut { .. })
+            && head_of(&self.seen.path)?.0 != self.seen.head
+        {
+            self.note(CompanionWorkNote::HookReported);
+            return Ok(());
+        }
+        Err(error)
     }
 
     async fn transport(
@@ -504,40 +517,23 @@ impl RepositoryJob {
             policy: options.pull_policy,
         };
         let operation = TransportOperation::PullAbortingConflicts { request };
+        let before = changed_files(&self.seen.path)?;
         match self.transport(operation, None).await {
             Ok(TransportResult::Pull(outcome)) => pulled(outcome.status, outcome.refusal_reason),
             Ok(_) => Ok(()),
-            Err(Error::RebasedLocalChanges { left }) => {
-                self.note(match left {
-                    RebasedLeft::ConflictsKeptInStash => CompanionWorkNote::PulledStashKept,
-                    RebasedLeft::StagingNotRestored => CompanionWorkNote::PulledUnstaged,
-                });
-                Ok(())
-            }
-            Err(error @ Error::OperationTimedOut { .. })
-                if head_of(&self.seen.path)?.0 != self.seen.head =>
-            {
-                if operation_in_progress(&self.seen.path)? {
-                    return Err(error);
+            Err(error) => match self.interrupted(&before, error) {
+                Err(error)
+                    if self.seen.passed() && !matches!(error, Error::OperationTimedOut { .. }) =>
+                {
+                    let otherwise = if before.is_empty() && self.seen.signs_commits()? {
+                        CompanionRejection::SigningFailed
+                    } else {
+                        CompanionRejection::HostRefused
+                    };
+                    Err(refusal(error, otherwise))
                 }
-                self.note(CompanionWorkNote::HookReported);
-                Ok(())
-            }
-            Err(error) => {
-                if !self.seen.passed() || !self.seen.untouched()? {
-                    return Err(error);
-                }
-                if matches!(error, Error::OperationTimedOut { .. }) {
-                    return Err(error);
-                }
-                let changed = !self.status().await?.entries.is_empty();
-                let otherwise = match (self.seen.signs_commits()?, changed) {
-                    (true, false) => CompanionRejection::SigningFailed,
-                    (false, true) => CompanionRejection::LocalChangesInTheWay,
-                    (true, true) | (false, false) => CompanionRejection::HostRefused,
-                };
-                Err(refusal(error, otherwise))
-            }
+                settled => settled,
+            },
         }
     }
 
@@ -692,6 +688,17 @@ fn operation_in_progress(path: &str) -> Result<bool> {
         || running.open_sequence.is_some())
 }
 
+fn changed_files(path: &str) -> Result<Vec<String>> {
+    let status = git_engine::get_repository_status(path)?;
+    let mut changed: Vec<String> = status
+        .entries
+        .iter()
+        .map(|entry| format!("{:?}{:?}\0{}", entry.index_status, entry.worktree_status, entry.path))
+        .collect();
+    changed.sort_unstable();
+    Ok(changed)
+}
+
 fn file_stamp(root: &str, path: &str) -> Result<String> {
     let file = Path::new(root).join(path);
     let unreadable = |error: std::io::Error| Error::Repo {
@@ -756,7 +763,7 @@ fn work_file(root: &str, entry: &StatusEntry) -> Result<CompanionWorkFile> {
         path: shown_path(&entry.path),
         staged: is_staged(entry),
         unstaged: is_unstaged(entry),
-        untracked: entry.worktree_status == WorkingTreeStatus::Untracked,
+        untracked: matches!(entry.worktree_status, WorkingTreeStatus::Untracked),
         conflicted: entry.is_conflicted(),
     })
 }

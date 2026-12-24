@@ -474,10 +474,8 @@ pub struct CompanionPushTarget {
 pub enum CompanionWorkNote {
     PushedWithoutUpstream,
     SwitchedStashKept,
-    SwitchedStashEntryKept,
     HookReported,
-    PulledStashKept,
-    PulledUnstaged,
+    SwitchedStashEntryKept,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

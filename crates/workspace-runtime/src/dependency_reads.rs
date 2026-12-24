@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dependency_insights::bump::{plan_bump, transitive_refusal};
 use dependency_insights::inventory::{LockInventory, inventory_with_direct};
-use dependency_insights::locate::{lockfile_location, span_location};
+use dependency_insights::locate::{local_cargo_licenses, lockfile_location, span_location};
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
 };
@@ -41,7 +41,6 @@ const CLOCK_BEFORE_EPOCH: &str = "system clock is before the unix epoch";
 const ORIGIN_TIMESTAMP_INVALID: &str = "dependency origin commit time is negative";
 const DEPENDENCY_INDEX_CAPACITY: usize = 4;
 const SINGLE_ENTRY: usize = 1;
-const TREE_CAPACITY: usize = 8;
 const ORIGIN_WALK_CAPACITY: usize = 8;
 const ORIGIN_STEP_CAPACITY: usize = 4 * ORIGIN_WALK_COMMIT_CAP;
 const USAGE_WAIT_TICK: Duration = Duration::from_millis(25);
@@ -65,7 +64,6 @@ struct RevisionIndex {
     oid: String,
     full: Bounded<(), DependencyInventoryRead>,
     documents: Mutex<Documents>,
-    trees: Bounded<String, DependencyTreeView>,
     usages: (Mutex<UsageState>, Condvar),
     window: Bounded<(), FirstParentWindow>,
 }
@@ -101,19 +99,7 @@ impl DependencyIndex {
         cache: Option<&Engine>,
     ) -> Result<Arc<DependencyInventoryRead>> {
         memo(&entry.full, (), SINGLE_ENTRY, || {
-            let mut read = inventory_of(path, &entry.repository, &entry.oid, cache)?;
-            let cargo_home = std::env::var_os("CARGO_HOME")
-                .filter(|value| !value.is_empty())
-                .map(std::path::PathBuf::from)
-                .or_else(|| {
-                    std::env::var_os("HOME")
-                        .filter(|value| !value.is_empty())
-                        .map(|home| std::path::PathBuf::from(home).join(".cargo"))
-                });
-            if let Some(cargo_home) = cargo_home {
-                dependency_insights::locate::local_cargo_licenses(&mut read.inventory, &cargo_home);
-            }
-            Ok(read)
+            inventory_of(path, &entry.repository, &entry.oid, cache)
         })
     }
 
@@ -222,37 +208,17 @@ fn memo<K: PartialEq, T>(
 }
 
 fn scoped(read: &DependencyInventoryRead, ecosystems: &[Ecosystem]) -> DependencyInventoryRead {
-    let wanted = |ecosystem: &Ecosystem| ecosystems.contains(ecosystem);
     let manifest_in_scope = |manifest: &str| {
-        ecosystems.iter().any(|ecosystem| {
-            let name = ecosystem.manifest_file_name();
-            manifest
-                .strip_suffix(name)
-                .is_some_and(|rest| rest.is_empty() || rest.ends_with(PATH_SEPARATOR))
-        })
+        let name = manifest.rsplit(PATH_SEPARATOR).next();
+        ecosystems.iter().any(|ecosystem| name == Some(ecosystem.manifest_file_name()))
     };
-    DependencyInventoryRead {
-        inventory: DependencyInventory {
-            revision_oid: read.inventory.revision_oid.clone(),
-            ecosystems: ecosystems.iter().copied().collect::<BTreeSet<_>>().into_iter().collect(),
-            nodes: read
-                .inventory
-                .nodes
-                .iter()
-                .filter(|node| wanted(&node.identity.ecosystem))
-                .cloned()
-                .collect(),
-            truncated: read.inventory.truncated,
-        },
-        direct: read.direct.iter().filter(|row| wanted(&row.identity.ecosystem)).cloned().collect(),
-        incomplete: read.incomplete,
-        notices: read
-            .notices
-            .iter()
-            .filter(|notice| manifest_in_scope(notice_manifest(notice)))
-            .cloned()
-            .collect(),
-    }
+    let mut scoped = read.clone();
+    scoped.inventory.ecosystems =
+        ecosystems.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
+    scoped.inventory.nodes.retain(|node| ecosystems.contains(&node.identity.ecosystem));
+    scoped.direct.retain(|row| ecosystems.contains(&row.identity.ecosystem));
+    scoped.notices.retain(|notice| manifest_in_scope(notice_manifest(notice)));
+    scoped
 }
 
 fn notice_manifest(notice: &DependencyNotice) -> &str {
@@ -269,13 +235,28 @@ pub fn read_inventory(
     ecosystems: &[Ecosystem],
     cache: Option<&Engine>,
     index: &DependencyIndex,
+    checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<DependencyInventoryOutcome> {
-    let read =
-        index.revision(path, revision.as_str()).and_then(|entry| index.full(path, &entry, cache));
-    settle(
-        read.map(|read| DependencyInventoryOutcome::Ready(scoped(&read, ecosystems))),
-        |reason| DependencyInventoryOutcome::Unavailable { reason },
-    )
+    let read = (|| {
+        let entry = index.revision(path, revision.as_str())?;
+        let full = index.full(path, &entry, cache)?;
+        let mut read = scoped(&full, ecosystems);
+        read.notices.extend(local_licenses(&mut read.inventory, checkpoint)?);
+        Ok(DependencyInventoryOutcome::Ready(read))
+    })();
+    settle(read, |reason| DependencyInventoryOutcome::Unavailable { reason })
+}
+
+fn local_licenses(
+    inventory: &mut DependencyInventory,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<Option<DependencyNotice>> {
+    let home = match (std::env::var_os("CARGO_HOME"), std::env::var_os("HOME")) {
+        (Some(home), _) if !home.is_empty() => Some(std::path::PathBuf::from(home)),
+        (_, Some(home)) if !home.is_empty() => Some(std::path::PathBuf::from(home).join(".cargo")),
+        _ => None,
+    };
+    home.map_or(Ok(None), |home| local_cargo_licenses(inventory, &home, checkpoint))
 }
 
 pub fn read_origin(
@@ -313,22 +294,21 @@ pub fn read_tree(
     manifest: &str,
     cache: Option<&Engine>,
     index: &DependencyIndex,
+    checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<DependencyTreeView> {
     let entry = index.revision(path, revision.as_str())?;
-    let tree = memo(&entry.trees, manifest.to_owned(), TREE_CAPACITY, || {
-        let read = index.full(path, &entry, cache)?;
-        let lockfiles = index.documents(
-            path,
-            &entry,
-            read.inventory
-                .nodes
-                .iter()
-                .filter(|node| node.manifest == manifest)
-                .filter_map(|node| node.lockfile.clone()),
-        )?;
-        dependency_insights::tree::dependency_tree(&read.inventory, manifest, &lockfiles)
-    })?;
-    Ok(DependencyTreeView::clone(&tree))
+    let full = index.full(path, &entry, cache)?;
+    let mut inventory = full.inventory.clone();
+    inventory.nodes.retain(|node| node.manifest == manifest);
+    if let Some(notice) = local_licenses(&mut inventory, checkpoint)? {
+        tracing::warn!(?notice, "local cargo licenses unavailable");
+    }
+    let lockfiles = index.documents(
+        path,
+        &entry,
+        inventory.nodes.iter().filter_map(|node| node.lockfile.clone()),
+    )?;
+    dependency_insights::tree::dependency_tree(&inventory, manifest, &lockfiles)
 }
 
 pub fn read_paths(
@@ -534,13 +514,18 @@ fn cached_target(
         row.declared.raw.as_str(),
         resolved.version.as_str(),
     ];
-    let releases = store::get_registry_release_cache(
-        database,
-        &parts,
-        now_unix()?,
-        RELEASE_CACHE_MAX_AGE_SECONDS,
-    )?
-    .ok_or_else(unavailable)?;
+    let now = now_unix()?;
+    let releases = [parts[0], shared_types::dependency_insights::NPM_RELEASE_TIMES_CACHE_KEY]
+        .into_iter()
+        .filter(|kind| *kind == parts[0] || row.identity.ecosystem == Ecosystem::Npm)
+        .find_map(|kind| {
+            let mut key = parts;
+            key[0] = kind;
+            store::get_registry_release_cache(database, &key, now, RELEASE_CACHE_MAX_AGE_SECONDS)
+                .transpose()
+        })
+        .transpose()?
+        .ok_or_else(unavailable)?;
     let chosen = match target {
         BumpTarget::Latest => releases.latest_stable_overall,
         BumpTarget::Wanted => releases.latest_within_constraint,

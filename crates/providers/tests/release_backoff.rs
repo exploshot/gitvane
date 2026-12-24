@@ -75,7 +75,8 @@ async fn registry_429_without_retry_after_delays_the_next_request() {
         npm_schedule: tokio::sync::Mutex::new(None),
     });
     let first =
-        lookup_release(&settings, &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport).await;
+        lookup_release(&settings, &identity, TEST_CONSTRAINT, TEST_INSTALLED, false, &transport)
+            .await;
     assert!(matches!(
         first,
         Err(Error::DependencyInsights {
@@ -88,7 +89,7 @@ async fn registry_429_without_retry_after_delays_the_next_request() {
     assert_eq!(requests.load(Ordering::SeqCst), FIRST_REQUEST_COUNT);
     let second = tokio::time::timeout(
         NEXT_REQUEST_OBSERVATION,
-        lookup_release(&settings, &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport),
+        lookup_release(&settings, &identity, TEST_CONSTRAINT, TEST_INSTALLED, false, &transport),
     )
     .await;
     assert!(second.is_err(), "a second registry request escaped the fallback cooldown");

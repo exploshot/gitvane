@@ -91,9 +91,9 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
         Ok(start)
     }
 
-    async fn fetch(&self, request: ReleaseRequest) -> Result<shared_types::ReleaseAvailability> {
+    async fn fetch(&self, request: &ReleaseRequest) -> Result<shared_types::ReleaseAvailability> {
         let ecosystem = request.ecosystem();
-        let url = request_url(&request)?;
+        let url = request_url(request)?;
         let mut headers = HeaderMap::new();
         headers.insert(USER_AGENT, HeaderValue::from_static(RELEASE_USER_AGENT));
         headers.insert(
@@ -133,17 +133,30 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
         if response.content_length.is_some_and(|length| length != bytes.len() as u64) {
             return Err(super::payload::invalid(ecosystem, "response length mismatch"));
         }
-        super::payload::parse(&request, &bytes)
+        super::payload::parse(request, &bytes)
     }
 }
 
 impl<H: ReleaseHttp> ReleaseTransport for RegistryReleaseTransport<H> {
-    fn lookup(&self, request: ReleaseRequest) -> ReleaseFuture<'_> {
+    fn lookup(&self, mut request: ReleaseRequest) -> ReleaseFuture<'_> {
         Box::pin(async move {
             let ecosystem = request.ecosystem();
-            tokio::time::timeout(Duration::from_secs(REQUEST_TIMEOUT_SECONDS), self.fetch(request))
-                .await
-                .map_err(|_| failed(ecosystem, "release request deadline exceeded"))?
+            tokio::time::timeout(Duration::from_secs(REQUEST_TIMEOUT_SECONDS), async {
+                let result = self.fetch(&request).await;
+                if ecosystem == Ecosystem::Npm
+                    && request.include_release_times
+                    && result.as_ref().is_err_and(super::payload::over_limit)
+                {
+                    request.include_release_times = false;
+                    let mut release = self.fetch(&request).await?;
+                    release.latest_release_day = None;
+                    release.release_days.clear();
+                    return Ok(release);
+                }
+                result
+            })
+            .await
+            .map_err(|_| failed(ecosystem, "release request deadline exceeded"))?
         })
     }
 }

@@ -7,6 +7,7 @@ use gitvane_core::dependency_local::{
     matched_dependency_tree, registry_selectors, require_complete, require_readable,
     resolve_identity, routed_read, truncate_listing, unavailable,
 };
+use gitvane_core::dependency_policy;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
@@ -336,12 +337,20 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 let (selectors, capped) = registry_selectors(&dependencies);
                 scan_capped = capped;
                 let state = store::open_peer_sql_store(&directory)?;
+                let include_release_times = match target {
+                    Target::Local(local) => {
+                        let policies = dependency_policy::read(&state, local.common_directory())?;
+                        policies.cooldown.days_for(Ecosystem::Npm) > 0
+                    }
+                    Target::Remote(_) => false,
+                };
                 let scanned = gitvane_core::dependency_local::scan_prepared(
                     scope,
                     dependencies,
                     &selectors,
                     &configured,
                     &state,
+                    include_release_times,
                 )
                 .await?;
                 gitvane_core::dependency_requests::requests().checkpoint(&generation)?;

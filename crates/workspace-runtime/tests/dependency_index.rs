@@ -47,7 +47,8 @@ fn ready(
     index: &DependencyIndex,
 ) -> Vec<DependencyIdentity> {
     let DependencyInventoryOutcome::Ready(read) =
-        read_inventory(path, revision, &DEPENDENCY_ECOSYSTEMS, None, index).expect("inventory")
+        read_inventory(path, revision, &DEPENDENCY_ECOSYSTEMS, None, index, &|| Ok(()))
+            .expect("inventory")
     else {
         panic!("inventory unavailable");
     };
@@ -107,4 +108,78 @@ fn nested_packages_past_the_shared_cap_scan_no_blob_again() {
     assert_eq!(delete_blobs(&path), TRACKED_FILES);
     usages("log");
     usages("serde");
+}
+
+#[test]
+fn a_later_registry_download_updates_the_same_revision() {
+    const CHILD: &str = "GITVANE_LICENSE_REFRESH_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let home = tempfile::tempdir().expect("cargo home");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "dependency_index::a_later_registry_download_updates_the_same_revision",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("CARGO_HOME", home.path())
+            .output()
+            .expect("isolated license test");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"));
+        return;
+    }
+    let (_root, path) = repository_at("", "");
+    let revision = DependencyRevision::try_new("HEAD".to_owned()).expect("revision");
+    let index = DependencyIndex::default();
+    let read = || {
+        let DependencyInventoryOutcome::Ready(read) =
+            read_inventory(&path, &revision, &DEPENDENCY_ECOSYSTEMS, None, &index, &|| Ok(()))
+                .expect("inventory")
+        else {
+            panic!("inventory unavailable");
+        };
+        assert_eq!(read.inventory.nodes.len(), 2);
+        read
+    };
+    let license = |read: &shared_types::DependencyInventoryRead| {
+        read.inventory
+            .nodes
+            .iter()
+            .find(|node| node.identity.name == "serde")
+            .expect("fixture crate")
+            .license
+            .clone()
+    };
+    let tree = || {
+        workspace_runtime::dependency_reads::read_tree(
+            &path,
+            &revision,
+            MANIFEST_PATH,
+            None,
+            &index,
+            &|| Ok(()),
+        )
+        .expect("tree")
+    };
+    let tree_license = |tree: shared_types::DependencyTreeView| {
+        tree.nodes
+            .into_iter()
+            .find(|node| node.identity.name == "serde")
+            .expect("tree crate")
+            .license
+    };
+    let before = read();
+    assert_eq!(tree_license(tree()), None);
+    assert_eq!(license(&before), None);
+    assert_eq!(delete_blobs(&path), TRACKED_FILES);
+    let package = std::path::PathBuf::from(std::env::var_os("CARGO_HOME").expect("cargo home"))
+        .join("registry/src/index.crates.io-fixture/serde-1.0.100");
+    std::fs::create_dir_all(&package).expect("downloaded package");
+    std::fs::write(package.join(MANIFEST_PATH), "[package]\nlicense='MIT'")
+        .expect("downloaded manifest");
+    let after = read();
+    assert_eq!(before.inventory.revision_oid, after.inventory.revision_oid);
+    assert_eq!(license(&after).as_deref(), Some("MIT"));
+    assert_eq!(tree_license(tree()).as_deref(), Some("MIT"));
 }

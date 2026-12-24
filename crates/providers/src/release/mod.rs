@@ -86,16 +86,6 @@ pub async fn lookup_release(
     identity: &DependencyIdentity,
     constraint: &str,
     installed: Option<&str>,
-    transport: &dyn ReleaseTransport,
-) -> Result<ReleaseAvailability> {
-    lookup_release_metadata(settings, identity, constraint, installed, true, transport).await
-}
-
-pub async fn lookup_release_metadata(
-    settings: &DependencyInsightSettings,
-    identity: &DependencyIdentity,
-    constraint: &str,
-    installed: Option<&str>,
     include_release_times: bool,
     transport: &dyn ReleaseTransport,
 ) -> Result<ReleaseAvailability> {

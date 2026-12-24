@@ -13,7 +13,7 @@ const CSHARP_TEST_SUFFIXES: [&str; 3] = [".Tests", "Tests", "Test"];
 pub(crate) struct HunkTokens {
     pub definitions: BTreeMap<String, Option<String>>,
     pub references: BTreeSet<String>,
-    pub member_owners: BTreeMap<String, BTreeSet<Option<String>>>,
+    pub member_owners: BTreeMap<String, BTreeSet<String>>,
     pub import_specifiers: BTreeSet<(String, Vec<String>)>,
     pub script_imports: BTreeMap<String, String>,
     pub module_specifiers: BTreeSet<(String, Vec<String>)>,
@@ -109,11 +109,9 @@ pub(crate) fn tokenize_hunk(
         for member in
             facts.member_references.iter().filter(|member| added_lines.contains(&member.line))
         {
-            tokens
-                .member_owners
-                .entry(member.name.clone())
-                .or_default()
-                .insert(member.owner.clone());
+            if let Some(owner) = &member.owner {
+                tokens.member_owners.entry(member.name.clone()).or_default().insert(owner.clone());
+            }
         }
         tokens.public_surface = facts.public_lines.iter().any(|line| added_lines.contains(line));
         for import in &facts.imports {

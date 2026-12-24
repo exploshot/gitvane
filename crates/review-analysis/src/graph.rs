@@ -512,6 +512,7 @@ fn symbol_relations(
     nodes: &[NodeFacts],
     file_nodes: usize,
     table: &ReviewOrderRuleTable,
+    declared_receivers: bool,
     builder: &mut RelationBuilder,
 ) -> Result<()> {
     let fanout = usize::try_from(table.maximum_symbol_fanout)
@@ -563,10 +564,8 @@ fn symbol_relations(
         let defining_files =
             definers.iter().map(|(index, _)| nodes[*index].file_index).collect::<BTreeSet<_>>();
         let mut owner_counts = BTreeMap::new();
-        for (_, owner) in definers {
-            if let Some(owner) = owner {
-                *owner_counts.entry(*owner).or_insert(0usize) += 1;
-            }
+        for owner in definers.iter().filter_map(|(_, owner)| *owner) {
+            *owner_counts.entry(owner).or_insert(0usize) += 1;
         }
         let mut named_files = defining_files
             .iter()
@@ -584,32 +583,19 @@ fn symbol_relations(
                     .section_index
                     .ok_or_else(|| invalid("review symbol referrer section is unavailable"))?;
                 let tokens = &files[referrer_file].sections[section_index].tokens;
-                let receivers = tokens.member_owners.get(*symbol);
                 let receiver_matches = owner.is_some_and(|owner| {
-                    receivers.is_some_and(|owners| {
-                        owners.len() == 1
-                            && owners.iter().any(|candidate| candidate.as_deref() == Some(owner))
-                    }) && owner_counts.get(owner) == Some(&1)
+                    tokens.member_owners.get(*symbol).is_some_and(|owners| owners.contains(owner))
+                        && owner_counts.get(owner) == Some(&1)
                 });
-                let owner_named = owner.is_none_or(|owner| {
-                    let other_receiver = receivers.is_some_and(|owners| {
-                        owners.iter().flatten().any(|candidate| candidate != owner)
-                    });
-                    !other_receiver
-                        && (tokens.references.contains(owner)
-                            || supported.contains(&(definer_file, referrer_file)))
-                });
-                if definer == referrer
-                    || (named.is_some_and(|named| named != definer_file) && !receiver_matches)
-                    || (defining_files.len() > 1
+                let original_matches = named.is_none_or(|named| named == definer_file)
+                    && !(defining_files.len() > 1
                         && named.is_none()
                         && definer_file != referrer_file
-                        && !receiver_matches
                         && !supported.contains(&(definer_file, referrer_file)))
-                {
-                    continue;
-                }
-                if definer_file != referrer_file && !owner_named && !receiver_matches {
+                    && (definer_file == referrer_file
+                        || owner.is_none_or(|owner| tokens.references.contains(owner)));
+                let matches = if declared_receivers { receiver_matches } else { original_matches };
+                if definer == referrer || !matches {
                     continue;
                 }
                 let evidence =
@@ -907,9 +893,10 @@ pub(crate) fn build(files: &[&FileFacts], table: &ReviewOrderRuleTable) -> Resul
     let mut builder = RelationBuilder::new();
     import_relations(files, &nodes, &mut builder)?;
     let test_subject_directory_lookups = test_relations(files, &nodes, &mut builder);
-    symbol_relations(files, &nodes, file_nodes, table, &mut builder)?;
+    symbol_relations(files, &nodes, file_nodes, table, false, &mut builder)?;
     derivation_relations(files, &nodes, table, &mut builder)?;
     sibling_relations(files, &nodes, &mut builder);
+    symbol_relations(files, &nodes, file_nodes, table, true, &mut builder)?;
 
     let index_of = nodes
         .iter()

@@ -124,11 +124,10 @@ fn csharp_connections_have_exact_definitions_owners_and_test_subjects() {
     assert_eq!(connections(&analysis), expected);
 }
 
-#[test]
-fn csharp_field_receiver_connects_without_its_type_in_the_hunk() {
+fn csharp_field_receiver_analysis(declared_type: &str) -> ReviewAnalysis {
     let gap = "\n".repeat(16);
     let office_base = format!(
-        "class Office {{\n    Timetable timetable;\n{gap}    int Depart() {{ return timetable.Previous(); }}\n}}\n"
+        "class Office {{\n    {declared_type} timetable;\n{gap}    int Depart() {{ return timetable.Previous(); }}\n}}\n"
     );
     let office_head = office_base.replace("timetable.Previous()", "timetable.Next()");
     let analysis = analyze_changes(
@@ -145,6 +144,12 @@ fn csharp_field_receiver_connects_without_its_type_in_the_hunk() {
     for file in &analysis.files {
         assert_eq!(file.section_tree.as_ref().expect("sections").sections.len(), 1);
     }
+    analysis
+}
+
+#[test]
+fn csharp_field_receiver_connects_without_its_type_in_the_hunk() {
+    let analysis = csharp_field_receiver_analysis("Timetable");
     assert_eq!(
         connections(&analysis),
         BTreeSet::from(symbol_edges("schedule/Timetable.cs", "ferry/Office.cs", "Next")),
@@ -153,26 +158,7 @@ fn csharp_field_receiver_connects_without_its_type_in_the_hunk() {
 
 #[test]
 fn csharp_field_receiver_rejects_the_same_member_on_another_type() {
-    let gap = "\n".repeat(16);
-    let office_base = format!(
-        "class Office {{\n    Other timetable;\n{gap}    int Depart() {{ return timetable.Previous(); }}\n}}\n"
-    );
-    let office_head = office_base.replace("timetable.Previous()", "timetable.Next()");
-    let analysis = analyze_changes(
-        &[
-            ("ferry/Office.cs", &office_base),
-            ("schedule/Timetable.cs", "class Timetable { public int Next() { return 1; } }\n"),
-        ],
-        &[
-            ("ferry/Office.cs", &office_head),
-            ("schedule/Timetable.cs", "class Timetable { public int Next() { return 2; } }\n"),
-        ],
-    );
-    assert_eq!(analysis.files.len(), 2);
-    for file in &analysis.files {
-        assert_eq!(file.section_tree.as_ref().expect("sections").sections.len(), 1);
-    }
-    assert_eq!(connections(&analysis), BTreeSet::new());
+    assert_eq!(connections(&csharp_field_receiver_analysis("Other")), BTreeSet::new());
 }
 
 #[test]

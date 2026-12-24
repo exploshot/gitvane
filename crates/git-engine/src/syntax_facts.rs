@@ -1,5 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::ops::{Range, RangeInclusive};
+use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 
 use shared_errors::{CodeIndexSkip, Error, Result};
@@ -12,6 +12,8 @@ use crate::structural_parse::{
     syntax_children,
 };
 
+const MAX_RECEIVER_NODES: usize = 2_048;
+const MAX_RECEIVER_DEPTH: usize = 32;
 const MIN_NAME_BYTES: usize = 3;
 const MAX_NAME_BYTES: usize = 128;
 const MAX_LINE_WORDS: usize = 96;
@@ -173,6 +175,7 @@ struct Budget<'a> {
     review: &'a mut SyntaxBudget,
     visited: [usize; 2],
     declarations: bool,
+    receiver_elapsed: Duration,
 }
 
 impl Budget<'_> {
@@ -283,188 +286,97 @@ fn csharp_type(kind: &str) -> bool {
     )
 }
 
-struct ReceiverBinding<'a> {
-    owner: Option<&'a str>,
-    scope: Range<usize>,
-    class_member: bool,
-}
-
-type ReceiverBindings<'a> = BTreeMap<&'a str, Vec<ReceiverBinding<'a>>>;
-
-fn receiver_bindings<'a>(
+fn member_reference(
+    member: Node<'_>,
     root: Node<'_>,
-    source: &'a str,
-    budget: &mut Budget,
-) -> Result<ReceiverBindings<'a>> {
-    let mut bindings: ReceiverBindings<'a> = BTreeMap::new();
+    source: &str,
+    line: u32,
+    remaining: &mut usize,
+) -> Result<Option<SyntaxDefinition>> {
+    let receiver = member.child_by_field_name("expression");
+    let field = receiver.is_some_and(|receiver| receiver.kind() == "member_access_expression");
+    let receiver = receiver.and_then(|receiver| {
+        if !field {
+            return Some(receiver);
+        }
+        receiver.child_by_field_name("expression").filter(|object| object.kind() == "this")?;
+        receiver.child_by_field_name("name")
+    });
+    let (Some(receiver), Some(name)) = (receiver, member.child_by_field_name("name")) else {
+        return Ok(None);
+    };
+    if !identifier(receiver) || !identifier(name) || member.has_error() {
+        return Ok(None);
+    }
     let mut pending = vec![(root, 0, root.byte_range())];
+    let mut nearest = None;
+    let mut owner = None;
     while let Some((node, depth, mut scope)) = pending.pop() {
-        budget.visit(depth, pending.len())?;
+        if *remaining == 0 || depth > MAX_RECEIVER_DEPTH {
+            return Ok(None);
+        }
+        *remaining -= 1;
         if node.is_error() || node.is_missing() || node.kind().contains("comment") {
             continue;
         }
         if csharp_type(node.kind())
+            || node.child_by_field_name("parameters").is_some()
             || matches!(
                 node.kind(),
-                "class"
-                    | "method_declaration"
-                    | "constructor_declaration"
-                    | "local_function_statement"
-                    | "method_definition"
-                    | "function_declaration"
-                    | "function_expression"
-                    | "arrow_function"
-                    | "lambda_expression"
-                    | "block"
-                    | "statement_block"
+                "block"
+                    | "for_statement"
+                    | "foreach_statement"
+                    | "using_statement"
+                    | "catch_clause"
             )
         {
             scope = node.byte_range();
-        }
-        if matches!(
-            node.kind(),
-            "variable_declarator"
-                | "property_declaration"
-                | "parameter"
-                | "public_field_definition"
-                | "required_parameter"
-                | "optional_parameter"
-        ) && let Some(name) = node
-            .child_by_field_name("name")
-            .or_else(|| node.child_by_field_name("pattern"))
-            .filter(|name| identifier(*name) && !name.has_error())
-        {
-            let name = text(name, source)?;
-            let declared = node.child_by_field_name("type").or_else(|| {
-                node.parent()
-                    .filter(|parent| parent.kind() == "variable_declaration")
-                    .and_then(|parent| parent.child_by_field_name("type"))
-            });
-            let declared = declared.and_then(|declared| {
-                if declared.kind() == "type_annotation" {
-                    declared.named_child(0)
-                } else {
-                    Some(declared)
-                }
-            });
-            let inferred = if declared.is_none_or(|declared| declared.kind() == "implicit_type") {
-                let value = node.child_by_field_name("value").or_else(|| {
-                    syntax_children(node)
-                        .map(|(child, _)| child)
-                        .find(|child| child.kind() == "object_creation_expression")
-                });
-                value.and_then(|value| match value.kind() {
-                    "object_creation_expression" => value.child_by_field_name("type"),
-                    "new_expression" => value.child_by_field_name("constructor"),
-                    _ => None,
-                })
-            } else {
-                declared
-            };
-            let owner = inferred
-                .filter(|owner| identifier(*owner) && !owner.has_error())
-                .map(|owner| text(owner, source))
-                .transpose()?;
-            let class_member =
-                matches!(node.kind(), "property_declaration" | "public_field_definition")
-                    || node
-                        .parent()
-                        .and_then(|parent| parent.parent())
-                        .is_some_and(|parent| parent.kind() == "field_declaration");
-            budget.reserve(std::mem::size_of::<ReceiverBinding<'_>>() + name.len())?;
-            bindings.entry(name).or_default().push(ReceiverBinding {
-                owner,
-                scope: scope.clone(),
-                class_member,
-            });
-        }
-        for (child, _) in syntax_children(node) {
-            budget.check(depth + 1, pending.len())?;
-            if child.is_named() {
-                pending.push((child, depth + 1, scope.clone()));
-            }
-        }
-    }
-    Ok(bindings)
-}
-
-fn member_reference(
-    node: Node<'_>,
-    source: &str,
-    offset: usize,
-    bindings: &ReceiverBindings<'_>,
-    budget: &mut Budget,
-) -> Result<Option<SyntaxDefinition>> {
-    let (receiver, member) = match node.kind() {
-        "member_access_expression" => {
-            (node.child_by_field_name("expression"), node.child_by_field_name("name"))
-        }
-        "member_expression" => {
-            (node.child_by_field_name("object"), node.child_by_field_name("property"))
-        }
-        _ => return Ok(None),
-    };
-    let (Some(mut receiver), Some(member)) = (receiver, member) else {
-        return Ok(None);
-    };
-    let field_receiver =
-        matches!(receiver.kind(), "member_access_expression" | "member_expression");
-    if field_receiver {
-        let object = receiver
-            .child_by_field_name("expression")
-            .or_else(|| receiver.child_by_field_name("object"));
-        let Some(object) = object else {
-            return Ok(None);
-        };
-        if text(object, source)? != "this" {
-            return Ok(None);
-        }
-        let Some(field) = receiver
-            .child_by_field_name("name")
-            .or_else(|| receiver.child_by_field_name("property"))
-        else {
-            return Ok(None);
-        };
-        receiver = field;
-    }
-    if !identifier(receiver) || !identifier(member) || node.has_error() {
-        return Ok(None);
-    }
-    let name = text(receiver, source)?;
-    let mut nearest: Option<&ReceiverBinding<'_>> = None;
-    let mut ambiguous = false;
-    if let Some(candidates) = bindings.get(name) {
-        for binding in candidates {
-            budget.visit(0, 0)?;
-            if !binding.scope.contains(&node.start_byte())
-                || (field_receiver && !binding.class_member)
-            {
+            if !scope.contains(&member.start_byte()) {
                 continue;
             }
-            match nearest {
-                Some(previous) if previous.scope.len() < binding.scope.len() => {}
-                Some(previous) if previous.scope == binding.scope => ambiguous = true,
-                _ => {
-                    nearest = Some(binding);
-                    ambiguous = false;
-                }
+        }
+        if matches!(node.kind(), "variable_declarator" | "property_declaration" | "parameter")
+            && let Some(binding) = node.child_by_field_name("name")
+            && text(binding, source)? == text(receiver, source)?
+            && (!field
+                || node.kind() == "property_declaration"
+                || node
+                    .parent()
+                    .and_then(|parent| parent.parent())
+                    .is_some_and(|parent| parent.kind() == "field_declaration"))
+        {
+            let declared = node
+                .child_by_field_name("type")
+                .or_else(|| node.parent().and_then(|parent| parent.child_by_field_name("type")));
+            let declared = match declared {
+                Some(declared) if declared.kind() == "implicit_type" => syntax_children(node)
+                    .map(|(child, _)| child)
+                    .find(|child| child.kind() == "object_creation_expression")
+                    .and_then(|value| value.child_by_field_name("type")),
+                declared => declared,
+            };
+            if nearest.is_none_or(|size| scope.len() < size) {
+                nearest = Some(scope.len());
+                owner = declared.filter(|declared| identifier(*declared) && !declared.has_error());
+            } else if nearest == Some(scope.len()) {
+                owner = None;
             }
         }
+        for (child, _) in syntax_children(node) {
+            if pending.len() >= *remaining {
+                return Ok(None);
+            }
+            pending.push((child, depth + 1, scope.clone()));
+        }
     }
-    let owner = if ambiguous {
-        None
-    } else if let Some(binding) = nearest {
-        binding.owner
-    } else if !field_receiver && !bindings.contains_key(name) {
-        Some(name)
-    } else {
-        None
-    };
-    budget.reserve(std::mem::size_of::<SyntaxDefinition>())?;
+    let Some(owner) = owner else { return Ok(None) };
+    if !usable(text(owner, source)?) {
+        return Ok(None);
+    }
     Ok(Some(SyntaxDefinition {
-        line: line_number(offset + member.start_position().row)?,
-        name: budget.copy(text(member, source)?)?,
-        owner: owner.map(|owner| budget.copy(owner)).transpose()?,
+        line,
+        name: text(name, source)?.to_owned(),
+        owner: Some(text(owner, source)?.to_owned()),
     }))
 }
 
@@ -668,11 +580,7 @@ fn walk(
         language,
         FactsLanguage::Indexed(StructuralLanguage::TypeScript | StructuralLanguage::Tsx)
     );
-    let bindings = if language == FactsLanguage::CSharp || script {
-        receiver_bindings(tree.root_node(), source, budget)?
-    } else {
-        BTreeMap::new()
-    };
+    let mut members = Vec::new();
     for declarations in [true, false] {
         budget.declarations = declarations;
         let mut scope = Vec::new();
@@ -740,15 +648,13 @@ fn walk(
                             .map(|range| (*range.start()).max(first))
                             .ok_or_else(|| skipped(CodeIndexSkip::TreeInconsistent))?;
                         if usable(name_text) {
-                            let owner = if (language == FactsLanguage::CSharp
+                            let owner = if language == FactsLanguage::CSharp
                                 && matches!(
                                     node.kind(),
                                     "enum_member_declaration"
                                         | "variable_declarator"
                                         | "method_declaration"
-                                ))
-                                || (script && node.kind() == "method_definition")
-                            {
+                                ) {
                                 owners.last().map(|(_, owner)| budget.copy(owner)).transpose()?
                             } else {
                                 None
@@ -798,15 +704,20 @@ fn walk(
                 let name = text(node, source)?;
                 if usable(name) {
                     facts.references.push(SyntaxName { line: first, name: budget.copy(name)? });
+                    if !broken
+                        && language == FactsLanguage::CSharp
+                        && let Some(member) = node.parent().filter(|parent| {
+                            parent.kind() == "member_access_expression"
+                                && parent.child_by_field_name("name") == Some(node)
+                        })
+                        && member.parent().is_some_and(|parent| {
+                            parent.kind() == "invocation_expression"
+                                && parent.child_by_field_name("function") == Some(member)
+                        })
+                    {
+                        members.push((member, first));
+                    }
                 }
-            }
-            if !declarations
-                && !broken
-                && (language == FactsLanguage::CSharp || script)
-                && let Some(member) = member_reference(node, source, offset, &bindings, budget)?
-                && touches(changed, member.line, member.line)
-            {
-                facts.member_references.push(member);
             }
             if matches!(
                 node.kind(),
@@ -832,7 +743,7 @@ fn walk(
                 }
                 scope.push((depth, name));
             }
-            if (language == FactsLanguage::CSharp || script)
+            if language == FactsLanguage::CSharp
                 && csharp_type(node.kind())
                 && let Some(name) = node.child_by_field_name("name")
             {
@@ -871,6 +782,16 @@ fn walk(
             pending[start..].reverse();
         }
     }
+    let started = Instant::now();
+    let mut remaining = MAX_RECEIVER_NODES;
+    for (member, line) in members {
+        if let Some(reference) =
+            member_reference(member, tree.root_node(), source, line, &mut remaining)?
+        {
+            facts.member_references.push(reference);
+        }
+    }
+    budget.receiver_elapsed += started.elapsed();
     Ok(())
 }
 
@@ -958,10 +879,11 @@ pub fn syntax_facts(
             + MAX_STRUCTURAL_PARSE_DURATION.min(MAX_SYNTAX_DURATION.saturating_sub(review.elapsed)),
         visited: [0; 2],
         declarations: false,
+        receiver_elapsed: Duration::ZERO,
         review,
     };
     let result = parse_facts(path, source, lines, &mut budget);
-    budget.review.elapsed += started.elapsed();
+    budget.review.elapsed += started.elapsed().saturating_sub(budget.receiver_elapsed);
     match result {
         Err(Error::CodeIndexSkipped {
             reason: reason @ (CodeIndexSkip::NodeBudget | CodeIndexSkip::ParseTimeout),

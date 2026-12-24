@@ -24,6 +24,10 @@ pub const DIFF_RENAMED_FROM: &str = "renamed from";
 pub const HUNK_STAGE: &str = "Stage hunk";
 pub const HUNK_UNSTAGE: &str = "Unstage hunk";
 pub const HUNK_DISCARD: &str = "Discard hunk";
+pub const FILE_REVERT: &str = "Revert file";
+pub const FILE_REVERT_NOT_DOWNLOADED: &str =
+    "Download the old version from Git LFS before reverting this file";
+pub const FILE_REVERT_TOO_LARGE: &str = "This file is too large to revert";
 pub const HUNK_REVERT: &str = "Revert hunk";
 pub const DIFF_FOCUS: &str = "Expand diff";
 pub const DIFF_CLOSE: &str = "Close diff";
@@ -55,8 +59,6 @@ pub const IMAGE_LFS_DAMAGED: &str = "This Git LFS object is damaged";
 pub const LFS_DOWNLOADING: &str = "Downloading";
 pub const LFS_DOWNLOAD_JOB_LABEL: &str = "Download Git LFS file";
 pub const LFS_DOWNLOAD_FAILED: &str = "Could not download the Git LFS file";
-pub const LFS_DOWNLOAD_REMOTE_WORKSPACE: &str =
-    "Downloading is not available for remote workspaces yet";
 
 pub fn lfs_download_label(bytes: u64) -> String {
     format!("Download {}", image_bytes(bytes))
@@ -171,7 +173,7 @@ pub fn lfs_consent_body(host: &str, storage: bool) -> String {
         )
     } else {
         format!(
-            "The repository's settings file .lfsconfig names {host} for large files. GitVane will send that server the ID and size of this file. No sign-in is sent, including any sign-in stored for that host."
+            "The repository names {host} for large files. GitVane will send that server the ID and size of this file. No sign-in is sent, including any sign-in stored for that host."
         )
     }
 }

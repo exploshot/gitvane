@@ -10,7 +10,7 @@ use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::review_draft_ipc::{
     ReviewDraftDto, ReviewDraftVerdictDto, SubmitReviewDraftRequest,
 };
-use shared_types::{FetchOutcome, FetchRequest, RemoteEntry};
+use shared_types::{FetchOutcome, FetchRequest};
 use store::SqlStore;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
@@ -18,6 +18,7 @@ use workspace_runtime::pull_request_checkout::{
     PullRequestCheckoutInput, PullRequestCheckoutPlan, plan_pull_request_checkout,
 };
 use workspace_runtime::reads::ReadOperation;
+pub use workspace_runtime::reads::default_remote_name;
 use workspace_runtime::transport::TransportOperation;
 
 use crate::cli_provider::require_draft_for_checkout_impl;
@@ -27,26 +28,8 @@ use crate::review_drafts::{
 };
 use crate::stack_journal::block_on;
 
-const DEFAULT_REMOTE: &str = "origin";
 pub const PR_CHECKOUT_NO_REMOTE: &str =
     "This repository has no remote to fetch the pull request from";
-
-pub fn default_remote_name<'a>(
-    remotes: &'a [RemoteEntry],
-    remembered: Option<&str>,
-) -> Option<&'a str> {
-    let named = |name: &str| remotes.iter().find(|remote| remote.name == name);
-    if let Some(remembered) = remembered.and_then(named) {
-        return Some(&remembered.name);
-    }
-    if let Some(origin) = named(DEFAULT_REMOTE) {
-        return Some(&origin.name);
-    }
-    match remotes {
-        [only] => Some(&only.name),
-        _ => None,
-    }
-}
 
 pub async fn fetch_pull_request(
     session: &DashboardSession,

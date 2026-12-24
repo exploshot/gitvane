@@ -121,6 +121,7 @@ mod uncommitted_row;
 mod window_controls;
 mod window_frame;
 mod workspace_tab;
+mod worktree_overlap_mark;
 
 pub use action_row::{action_cells, action_row, action_row_with_label};
 pub use activity_row::activity_row;
@@ -190,7 +191,7 @@ pub use graph_column_header::{
 };
 pub use head_chip::head_chip;
 pub use hovercard_frame::{hovercard_field, hovercard_frame, hovercard_header};
-pub use hunk_actions::hunk_actions;
+pub use hunk_actions::{blocked_hunk_action, hunk_actions};
 pub use hunk_header::{hunk_band, hunk_header};
 pub use hunk_stepper::{HunkStep, HunkStepper, hunk_stepper};
 pub use insight_charts::{
@@ -302,3 +303,4 @@ pub use window_controls::{
 };
 pub use window_frame::{decorations_for, requested_decorations, resize_edges, window_resize_edges};
 pub use workspace_tab::{TabRepository, WorkspaceTab, workspace_tab};
+pub use worktree_overlap_mark::worktree_overlap_mark;

@@ -132,6 +132,7 @@ pub enum FileLocation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileHeader {
+    pub revert_file: Option<(usize, Option<&'static str>)>,
     pub title: SharedString,
     pub status: &'static str,
     pub encoding: Option<&'static str>,
@@ -617,6 +618,25 @@ fn lfs_status(file: &DiffFile) -> Option<LfsBlobStatus> {
     new.lfs.or_else(|| old.map(|_| LfsBlobStatus::Found { size: new.bytes }))
 }
 
+fn reverts_whole(file: &DiffFile) -> bool {
+    file.hunks.is_empty() && !file.content_unchanged && (file.binary || lfs_status(file).is_some())
+}
+
+fn revert_blocked(file: &DiffFile) -> Option<&'static str> {
+    let limit = git_engine::MAX_REVERT_FILE_BYTES as u64;
+    let old = file.old_blob.as_ref().and_then(|blob| blob.lfs);
+    let too_large = [&file.old_blob, &file.new_blob].into_iter().flatten().any(|blob| {
+        blob.bytes > limit
+            || matches!(blob.lfs, Some(LfsBlobStatus::Found { size }) if size > limit)
+    }) || matches!(old, Some(LfsBlobStatus::NotDownloaded { size }) if size > limit);
+    match old {
+        _ if too_large => Some(copy::FILE_REVERT_TOO_LARGE),
+        Some(LfsBlobStatus::NotDownloaded { .. }) => Some(copy::FILE_REVERT_NOT_DOWNLOADED),
+        Some(LfsBlobStatus::Damaged { .. }) => Some(copy::IMAGE_LFS_DAMAGED),
+        Some(LfsBlobStatus::Found { .. }) | None => None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinaryNotice {
     pub line: &'static str,
@@ -928,6 +948,7 @@ pub fn flatten(
             }
         };
         rows.push(DiffRow::File(FileHeader {
+            revert_file: reverts_whole(entry).then(|| (file, revert_blocked(entry))),
             title: SharedString::from(file_title(entry)),
             status: StatusCode::from(entry.status).label(),
             encoding: entry.encoding.map(encoding_label),
@@ -1160,6 +1181,27 @@ impl DiffModel {
             }),
             _ => Some(selection),
         }
+    }
+
+    pub fn revert_change_operation(
+        &self,
+        target: &DiffTarget,
+        file: usize,
+        hunk: Option<usize>,
+    ) -> Option<MutationOperation> {
+        if let Some(hunk) = hunk {
+            return self.revert_operation(target, file, hunk);
+        }
+        let entry = self.files.get(file)?;
+        if !reverts_whole(entry) || revert_blocked(entry).is_some() {
+            return None;
+        }
+        let (path, source_path) = entry.path_and_source()?;
+        Some(MutationOperation::RevertFile {
+            target: target.clone(),
+            path: path.to_owned(),
+            source_path: source_path.to_owned(),
+        })
     }
 
     pub fn revert_operation(

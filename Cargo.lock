@@ -2075,6 +2075,7 @@ dependencies = [
  "glob",
  "node-semver",
  "regex",
+ "rustix",
  "semver",
  "serde",
  "serde_json",

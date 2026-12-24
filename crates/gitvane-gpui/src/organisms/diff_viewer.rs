@@ -25,7 +25,7 @@ use crate::element_ids::{
     DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID,
     FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
     REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id, diff_line_selector,
-    diff_ticket_id, hunk_revert_id, lfs_download_id,
+    diff_ticket_id, file_revert_id, hunk_revert_id, lfs_download_id,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, ContextIntent, DependencyInsightsModel, DiffLayout,
@@ -36,8 +36,9 @@ use crate::model::{
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, LfsDownloadState, Segment,
-    TicketLinks, blame_cell, context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header,
-    hunk_stepper, inspection_row, lfs_download_row, review_mark_toggle, segmented_control,
+    TicketLinks, blame_cell, blocked_hunk_action, context_gap, empty_state, file_stat_cells,
+    hunk_actions, hunk_header, hunk_stepper, inspection_row, lfs_download_row, review_mark_toggle,
+    segmented_control,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
@@ -50,19 +51,22 @@ pub type LayoutAction = ChoiceAction<DiffLayout>;
 pub type ModeAction = ChoiceAction<DiffMode>;
 pub type FocusAction = Rc<dyn Fn(&mut App)>;
 pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
-pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
+pub type HunkAction = Rc<dyn Fn(usize, Option<usize>, usize) -> Option<AnyElement>>;
 pub type LfsDownloadAction = ChoiceAction<LfsDownloadTarget>;
 
 pub fn revert_hunk_action<V: 'static>(
     entity: Entity<V>,
-    revert: fn(&mut V, usize, usize, &mut Context<V>),
+    revert: fn(&mut V, usize, Option<usize>, &mut Context<V>),
 ) -> HunkAction {
-    Rc::new(move |file: usize, hunk: usize, _chosen: usize| {
+    Rc::new(move |file: usize, hunk: Option<usize>, _chosen: usize| {
         let entity = entity.clone();
         Some(
             hunk_actions(
-                hunk_revert_id(file, hunk),
-                copy::HUNK_REVERT,
+                match hunk {
+                    Some(hunk) => hunk_revert_id(file, hunk),
+                    None => file_revert_id(file),
+                },
+                if hunk.is_some() { copy::HUNK_REVERT } else { copy::FILE_REVERT },
                 move |_, _, cx| entity.update(cx, |view, cx| revert(view, file, hunk, cx)),
                 None,
             )
@@ -154,7 +158,6 @@ pub struct DiffViewer<'a> {
     pub review_mark: Option<ReviewMarkControl<'a>>,
     pub relation: Option<&'static str>,
     pub on_lfs_download: &'a LfsDownloadAction,
-    pub lfs_remote: bool,
 }
 
 fn agent_marker(
@@ -220,9 +223,6 @@ fn lfs_download_state(
     model: &DiffModel,
     props: &DiffViewer,
 ) -> LfsDownloadState {
-    if props.lfs_remote {
-        return LfsDownloadState::Unavailable;
-    }
     if crate::model::lfs_download_too_large(target) {
         return LfsDownloadState::TooLarge { bytes: target.bytes };
     }
@@ -445,14 +445,25 @@ fn row(
     leads_window: bool,
 ) -> AnyElement {
     match view {
-        DiffRow::File(file) => file_row(file).into_any_element(),
+        DiffRow::File(file) => file_row(file)
+            .children(file.revert_file.and_then(|(file, blocked)| {
+                let action = props.hunk_action.and_then(|build| build(file, None, 0))?;
+                Some(match blocked {
+                    Some(reason) => {
+                        blocked_hunk_action(file_revert_id(file), copy::FILE_REVERT, reason)
+                            .into_any_element()
+                    }
+                    None => action,
+                })
+            }))
+            .into_any_element(),
         DiffRow::Gap(gap) => context_gap(gap, props.on_context).into_any_element(),
         DiffRow::Hunk { file, hunk, header } => {
             let chosen = model.chosen_count(*file, *hunk);
             let action = props
                 .hunk_action
                 .filter(|_| !model.stored_with_lfs(*file))
-                .and_then(|build| build(*file, *hunk, chosen));
+                .and_then(|build| build(*file, Some(*hunk), chosen));
             hunk_header(Some(fold_toggle(props, *file, *hunk)), header.clone(), action)
                 .debug_selector(|| DIFF_HUNK_SELECTOR.to_owned())
                 .into_any_element()

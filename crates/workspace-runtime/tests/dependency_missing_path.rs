@@ -17,8 +17,15 @@ async fn missing_path_is_the_same_typed_state_locally_and_remotely() {
     let path = root.path().join(MISSING_DIRECTORY).to_string_lossy().into_owned();
     let revision = DependencyRevision::try_new(HEAD.to_owned()).unwrap();
     let ecosystems = [Ecosystem::Npm];
-    let local =
-        read_inventory(&path, &revision, &ecosystems, None, &DependencyIndex::default()).unwrap();
+    let local = read_inventory(
+        &path,
+        &revision,
+        &ecosystems,
+        None,
+        &DependencyIndex::default(),
+        &|| Ok(()),
+    )
+    .unwrap();
     let wire = serde_json::to_string(&ReadResult::DependencyInventory(local.clone())).unwrap();
     let decoded: ReadResult = serde_json::from_str(&wire).unwrap();
     let remote = fetch_dependency_inventory(

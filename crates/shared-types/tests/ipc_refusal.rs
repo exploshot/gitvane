@@ -102,6 +102,7 @@ fn lfs_download_refusal_crosses_ipc_with_its_host_and_no_free_text() {
         LfsDownloadRefusal::TooManyWaiting,
         LfsDownloadRefusal::StoreUnsafe,
         LfsDownloadRefusal::StoreFull,
+        LfsDownloadRefusal::RemoteNeedsConsent,
         LfsDownloadRefusal::RemoteWorkspace,
     ];
     assert!(reasons.len() >= 23);

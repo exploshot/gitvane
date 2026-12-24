@@ -704,6 +704,11 @@ pub struct DiffFile {
 }
 
 impl DiffFile {
+    pub fn path_and_source(&self) -> Option<(&str, &str)> {
+        let (new, old) = (self.new_path.as_deref(), self.old_path.as_deref());
+        new.or(old).zip(old.or(new))
+    }
+
     pub fn has_provider_line_numbers(&self) -> bool {
         let pointer_lines = self.binary && !self.hunks.is_empty();
         pointer_lines
@@ -814,6 +819,14 @@ pub struct LfsDownloadResult {
     pub host: Option<String>,
     pub size: u64,
     pub already_present: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteLfsDownloadInfo {
+    pub oid: String,
+    pub size: u64,
+    pub endpoint_url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

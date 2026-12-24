@@ -31,7 +31,7 @@ use crate::sequence_state::{pending_sequence, repository_operation_in_progress};
 use crate::validation::is_absent;
 
 const DISCARD_MAX_REPO_BYTES: u64 = 500 * 1024 * 1024;
-const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+pub(crate) const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const DISCARD_MAX_PATHS: usize = 5_000;
 const DISCARD_RETENTION_DAYS: u32 = 14;
 const DISCARD_RETENTION_SECONDS: i64 = DISCARD_RETENTION_DAYS as i64 * 24 * 60 * 60;
@@ -50,7 +50,7 @@ const UNMERGED_STAGES: [i32; 3] = [1, 2, 3];
 const LINK_MODE: u32 = 0o120_000;
 const FILE_MODE: u32 = 0o100_644;
 const EXECUTABLE_MODE: u32 = 0o100_755;
-const GITLINK_MODE: u32 = 0o160_000;
+pub(crate) const GITLINK_MODE: u32 = 0o160_000;
 const EXECUTE_BITS: u32 = 0o111;
 const OWNER_EXECUTE_BIT: u32 = 0o100;
 const READ_BITS: u32 = 0o444;
@@ -187,7 +187,7 @@ fn occupant(root: &Path, relative: &Path) -> Result<Option<(PathBuf, Metadata)>,
     Ok(found)
 }
 
-fn holds_repository(directory: &Path) -> Result<bool, Error> {
+pub(crate) fn holds_repository(directory: &Path) -> Result<bool, Error> {
     match fs::symlink_metadata(directory.join(GIT_DIRECTORY_NAME)) {
         Ok(_) => Ok(true),
         Err(error) if is_absent(&error) => Ok(false),

@@ -1,3 +1,5 @@
+mod revert_file;
+pub use revert_file::RevertFileRefusal;
 mod undo;
 pub use undo::UndoRejection;
 mod bisect;
@@ -1334,6 +1336,9 @@ pub enum Error {
 
     #[error("patch rejected: {detail}")]
     PatchRejected { detail: String },
+
+    #[error("cannot revert file '{path}': {reason}")]
+    RevertFileRefused { path: String, reason: RevertFileRefusal },
 
     #[error("patch path '{path}' refused: {detail}")]
     PatchPathRefused { path: String, detail: String },

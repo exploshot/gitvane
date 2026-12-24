@@ -1619,7 +1619,7 @@ async fn cancellable<T>(
         _ = cancellation.cancelled() => {
             let cancellation_result = match method {
                 RpcMethod::RepositoryRead => scheduler.cancel(&JobCancelRequest { job: job.clone(), reason: JobCancellationReason::RequestedByUser }).map(|_| ()),
-                RpcMethod::RepositoryMutation => scheduler.cancel_queued_mutation(job).map(|_| ()),
+                RpcMethod::RepositoryMutation | RpcMethod::RepositoryLfsStore => scheduler.cancel_queued_mutation(job).map(|_| ()),
                 RpcMethod::RepositoryTransport if pull => scheduler.cancel(&JobCancelRequest { job: job.clone(), reason: JobCancellationReason::RequestedByUser }).map(|_| ()),
                 RpcMethod::RepositoryTransport => scheduler.cancel_queued_mutation(job).map(|_| ()),
                 RpcMethod::HostClone

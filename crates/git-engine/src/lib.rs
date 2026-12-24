@@ -73,6 +73,8 @@ mod object_inspection;
 mod overlap;
 mod own_commits;
 mod patch;
+mod revert_file;
+pub use revert_file::{MAX_REVERT_FILE_BYTES, revert_file};
 mod path_identity;
 mod pre_push_hook;
 mod preview_configuration_export;
@@ -237,7 +239,7 @@ pub use image_blob::{
     EXCALIDRAW_MIME, MAX_IMAGE_BLOB_BYTES, is_drawing_path, is_image_path, read_image_blob,
 };
 pub use incremental_graph_layout::IncrementalGraphLayout;
-pub use lfs_endpoint::{LfsEndpointSource, lfs_endpoint_source};
+pub use lfs_endpoint::{LfsEndpointSource, lfs_endpoint_source, remote_workspace_lfs_endpoint};
 pub use lfs_pointer::{LfsObject, lfs_object_is_stored, lfs_object_to_download, store_lfs_object};
 pub use local_check_git_cache::stage_local_check_git_revision;
 pub use local_check_worktree::{

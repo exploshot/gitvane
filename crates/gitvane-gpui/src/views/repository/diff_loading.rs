@@ -547,7 +547,6 @@ impl RepositoryView {
         request: LfsDownloadRequest,
         cx: &mut Context<Self>,
     ) {
-        let generation = self.slot_diff(slot).generation();
         if self.slot_diff(slot).is_downloading_lfs(&target.oid) {
             return;
         }
@@ -578,8 +577,7 @@ impl RepositoryView {
                 return;
             };
             view.update(cx, |view, cx| {
-                if generation != view.slot_diff(slot).generation() {
-                    cx.notify();
+                if !view.slot_diff(slot).is_downloading_lfs(&oid) {
                     return;
                 }
                 view.slot_diff_mut(slot).set_downloading_lfs(oid.clone(), false);
@@ -596,7 +594,6 @@ impl RepositoryView {
                                     entity.update(cx, |view, cx| {
                                         view.lfs_consent = None;
                                         if let Some(request) = request
-                                            && generation == view.slot_diff(slot).generation()
                                             && view.path == retry_path
                                         {
                                             view.start_lfs_download_request(
@@ -784,6 +781,8 @@ impl RepositoryView {
                     && let Some(counts) = self.inspected_working.change_counts()
                 {
                     self.worktree_counts.insert(path_text.clone(), WorktreeReadout::Counts(counts));
+                    self.worktree_touched
+                        .insert(path_text.clone(), self.inspected_working.touched_paths());
                 }
                 if target == WorkingTarget::Inspected {
                     self.select_first_inspected(cx);

@@ -225,3 +225,40 @@ fn chunked_mutation_rejects_aggregate_decoded_payload_above_the_framing_allowanc
         RemoteProtocolRefusal::FrameTooLarge,
     );
 }
+
+#[test]
+fn only_lfs_store_gets_the_larger_decoded_request_budget() {
+    use shared_types::remote_codec::RequestTransferBudget;
+
+    let codec = binding();
+    let mut request = request(3);
+    request.params = FixtureOperation::File { path: "x".repeat(MAX_CHUNKED_REQUEST_BYTES + 1) };
+    request.method = RpcMethod::RepositoryLfsStore;
+    let bytes = codec.encode_transfer_request(&request).unwrap();
+    let mut lfs_budget = RequestTransferBudget::default();
+    for chunk in bytes.chunks(MAX_REQUEST_BYTES - 1) {
+        lfs_budget.accept(chunk).unwrap();
+    }
+    let decoded: RpcRequest<FixtureOperation> = codec.decode_transfer_request(&bytes).unwrap();
+    assert_eq!(decoded.method, RpcMethod::RepositoryLfsStore);
+    request.method = RpcMethod::RepositoryMutation;
+    refuses(codec.encode_transfer_request(&request), RemoteProtocolRefusal::FrameTooLarge);
+    let bytes = serde_json::to_vec(&request).unwrap();
+    refuses(
+        codec.decode_transfer_request::<FixtureOperation>(&bytes),
+        RemoteProtocolRefusal::FrameTooLarge,
+    );
+    let mut ordinary_budget = RequestTransferBudget::default();
+    let mut refused = false;
+    for chunk in bytes.chunks(MAX_REQUEST_BYTES - 1) {
+        if let Err(error) = ordinary_budget.accept(chunk) {
+            assert!(matches!(
+                error,
+                Error::RemoteProtocol { reason: RemoteProtocolRefusal::FrameTooLarge }
+            ));
+            refused = true;
+            break;
+        }
+    }
+    assert!(refused);
+}

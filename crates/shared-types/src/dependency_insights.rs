@@ -12,6 +12,7 @@ pub const ADVISORY_FRESHNESS_HORIZON_HOURS: u32 = 168;
 pub const DEFAULT_ADVISORY_SYNC_CADENCE_HOURS: u32 = 24;
 pub const MIN_ADVISORY_SYNC_CADENCE_HOURS: u32 = 1;
 pub const MAX_ADVISORY_SYNC_CADENCE_HOURS: u32 = 720;
+pub const NPM_RELEASE_TIMES_CACHE_KEY: &str = "npm:release-times";
 pub const MAX_DEPENDENCY_INSIGHTS: usize = 20_000;
 pub const MAX_DEPENDENCY_SELECTION_ID_BYTES: usize = 128;
 pub const MAX_DEPENDENCY_REVISION_BYTES: usize = 256;
@@ -557,6 +558,7 @@ pub enum DependencyNotice {
     AmbiguousLockfiles { manifest: String, lockfiles: Vec<String> },
     UnreadableLockfile { manifest: String, lockfile: String, detail: String },
     UnreadableManifest { manifest: String, detail: String },
+    UnreadableLicenses { packages: usize, detail: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

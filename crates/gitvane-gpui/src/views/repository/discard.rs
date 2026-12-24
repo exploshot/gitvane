@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gpui::{AnyElement, Context, SharedString};
+use gpui::{AnyElement, AppContext, Context, Entity, SharedString};
 use shared_types::DiscardCaptureOutcome;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -9,9 +9,94 @@ use super::guarded_destructive_overlay;
 use super::operations::push_note;
 use crate::copy;
 use crate::element_ids::DISCARD_SAVE_REQUIRED_CONFIRMATION;
-use crate::messages::{MessageSeverity, ToastAction};
+use crate::jobs::BackgroundJobs;
+use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::model::{ConsequenceView, DiscardRetry, DiscardSaveRequired, ManagementConfirmation};
 use crate::organisms::consequence_confirmation_without_shortcut;
+
+pub(crate) fn push_discard<C: AppContext>(
+    messages: &Entity<MessageCentre>,
+    summary: String,
+    outcome: &DiscardCaptureOutcome,
+    action: Option<ToastAction>,
+    cx: &mut C,
+) {
+    let (severity, detail) = match (&outcome.discard_id, outcome.not_saved) {
+        (Some(_), _) => (
+            MessageSeverity::Info,
+            (outcome.evicted > 0).then(|| copy::discard_evicted_detail(outcome.evicted)),
+        ),
+        (None, Some(reason)) => {
+            (MessageSeverity::Warning, Some(copy::discard_not_saved_detail(reason).to_owned()))
+        }
+        (None, None) => (MessageSeverity::Info, None),
+    };
+    messages.update(cx, |messages, cx| {
+        messages.push_severity(severity, summary, detail, action, cx);
+        if !outcome.unsaved_paths.is_empty() {
+            messages.push_lines(
+                MessageSeverity::Warning,
+                copy::DISCARD_UNSAVED_PATHS,
+                &outcome.unsaved_paths,
+                cx,
+            );
+        }
+        if outcome.cleanup_warning.is_some() {
+            messages.push_severity(
+                MessageSeverity::Warning,
+                copy::DISCARD_CLEANUP_WARNING,
+                outcome.cleanup_warning.clone(),
+                None,
+                cx,
+            );
+        }
+    });
+}
+
+pub(crate) fn push_restored<C: AppContext>(
+    messages: &Entity<MessageCentre>,
+    results: Vec<MutationResult>,
+    cx: &mut C,
+) -> bool {
+    let restored = results.into_iter().find_map(|result| match result {
+        MutationResult::RestoreDiscard(outcome) => Some(outcome),
+        _ => None,
+    });
+    let Some(restored) = restored else {
+        push_note(messages, copy::RESTORE_DISCARD_FAILED, None, cx);
+        return false;
+    };
+    let summary = copy::discard_restore_summary(&restored);
+    let lines: Vec<String> =
+        restored.conflicted_paths.iter().map(copy::discard_conflict_line).collect();
+    messages.update(cx, |messages, cx| {
+        if lines.is_empty() {
+            messages.push_severity(MessageSeverity::Info, summary, None, None, cx);
+        } else {
+            messages.push_lines(MessageSeverity::Warning, summary, &lines, cx);
+        }
+    });
+    true
+}
+
+pub(crate) fn restore_discard_action<V: 'static>(
+    messages: Entity<MessageCentre>,
+    jobs: Entity<BackgroundJobs>,
+    id: String,
+    path: PathBuf,
+    restore: fn(&mut V, String, PathBuf, &mut Context<V>),
+    cx: &Context<V>,
+) -> ToastAction {
+    let view = cx.entity().downgrade();
+    let action = ToastAction::new(copy::ACTION_RESTORE, move |_, cx| {
+        let (id, path) = (id.clone(), path.clone());
+        if view.update(cx, |view, cx| restore(view, id, path, cx)).is_err() {
+            let messages = messages.clone();
+            cx.defer(move |cx| push_note(&messages, copy::RETRY_UNAVAILABLE, None, cx));
+        }
+    });
+    action.tracked(jobs, copy::JOB_RESTORING_DISCARD)
+}
 
 impl RepositoryView {
     pub(super) fn open_discard_prompt(
@@ -101,98 +186,21 @@ impl RepositoryView {
         path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        match (&outcome.discard_id, outcome.not_saved) {
-            (Some(id), _) => {
-                let action = self.restore_discard_action(id.clone(), path, cx);
-                let evicted =
-                    (outcome.evicted > 0).then(|| copy::discard_evicted_detail(outcome.evicted));
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_severity(
-                        MessageSeverity::Info,
-                        summary,
-                        evicted,
-                        Some(action),
-                        cx,
-                    )
-                });
-            }
-            (None, Some(reason)) => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_severity(
-                        MessageSeverity::Warning,
-                        summary,
-                        Some(copy::discard_not_saved_detail(reason).to_owned()),
-                        None,
-                        cx,
-                    )
-                });
-            }
-            (None, None) => self.announce(summary, cx),
-        }
-        if !outcome.unsaved_paths.is_empty() {
-            self.messages.update(cx, |messages, cx| {
-                messages.push_lines(
-                    MessageSeverity::Warning,
-                    copy::DISCARD_UNSAVED_PATHS,
-                    &outcome.unsaved_paths,
-                    cx,
-                )
-            });
-        }
-    }
-
-    pub(super) fn restore_discard_action(
-        &self,
-        id: String,
-        path: PathBuf,
-        cx: &Context<Self>,
-    ) -> ToastAction {
-        let view = cx.entity().downgrade();
-        let messages = self.messages.clone();
-        let action = ToastAction::new(copy::ACTION_RESTORE, move |_, cx| {
-            let (id, path) = (id.clone(), path.clone());
-            if view.update(cx, |view, cx| view.restore_discard(id, path, cx)).is_err() {
-                let messages = messages.clone();
-                cx.defer(move |cx| push_note(&messages, copy::RETRY_UNAVAILABLE, None, cx));
-            }
+        let action = outcome.discard_id.clone().map(|id| {
+            let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
+            restore_discard_action(messages, jobs, id, path, Self::restore_discard, cx)
         });
-        action.tracked(self.jobs.clone(), copy::JOB_RESTORING_DISCARD)
+        push_discard(&self.messages, summary, outcome, action, cx);
     }
 
     pub(super) fn restore_discard(&mut self, id: String, path: PathBuf, cx: &mut Context<Self>) {
-        let restoring = self
-            .runtime
-            .mutate_all(path, vec![MutationOperation::RestoreDiscard { id: id.clone() }]);
+        let restoring =
+            self.runtime.mutate_all(path, vec![MutationOperation::RestoreDiscard { id }]);
         self.spawn_tracked(copy::JOB_RESTORING_DISCARD, restoring, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(results) => {
-                    let restored = results.into_iter().find_map(|result| match result {
-                        MutationResult::RestoreDiscard(outcome) => Some(outcome),
-                        _ => None,
-                    });
-                    match restored {
-                        Some(restored) => {
-                            let summary = copy::discard_restore_summary(&restored);
-                            if restored.conflicted_paths.is_empty() {
-                                view.announce(summary, cx);
-                            } else {
-                                let lines: Vec<String> = restored
-                                    .conflicted_paths
-                                    .iter()
-                                    .map(copy::discard_conflict_line)
-                                    .collect();
-                                view.messages.update(cx, |messages, cx| {
-                                    messages.push_lines(
-                                        MessageSeverity::Warning,
-                                        summary,
-                                        &lines,
-                                        cx,
-                                    )
-                                });
-                            }
-                            view.reload(cx);
-                        }
-                        None => push_note(&view.messages, copy::RESTORE_DISCARD_FAILED, None, cx),
+                    if push_restored(&view.messages, results, cx) {
+                        view.reload(cx);
                     }
                 }
                 Err(error) => view.report_operation_error(copy::RESTORE_DISCARD_FAILED, &error, cx),

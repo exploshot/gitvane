@@ -323,6 +323,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::CodeIndexBuild(_)
             | ReadResult::FileBlame(_)
             | ReadResult::Changelog(_)
+            | ReadResult::LfsDownloadInfo(_)
             | ReadResult::ImageBlob(_)
             | ReadResult::UassetSummary(_)
             | ReadResult::ReviewFileDiff(_)

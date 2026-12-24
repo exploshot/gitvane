@@ -52,7 +52,8 @@ impl LfsConsent {
         };
         let mut retry = request.clone();
         let storage = match reason {
-            LfsDownloadRefusal::RepositoryNamesOtherServer => {
+            LfsDownloadRefusal::RepositoryNamesOtherServer
+            | LfsDownloadRefusal::RemoteNeedsConsent => {
                 retry.allow_server = Some(host.clone());
                 false
             }

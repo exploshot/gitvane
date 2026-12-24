@@ -1,5 +1,5 @@
 use shared_errors::UndoRejection;
-use shared_types::{UndoKind, UndoOutcome, UndoStep};
+use shared_types::{UndoKind, UndoOutcome, UndoStep, text_safety::sanitize};
 
 pub const UNDO_LABEL: &str = "Undo";
 pub const REDO_LABEL: &str = "Redo";
@@ -43,12 +43,21 @@ pub fn undo_kind(kind: UndoKind) -> &'static str {
 
 pub fn undo_step(step: &UndoStep, redo: bool) -> String {
     let action = if redo { REDO_LABEL } else { UNDO_LABEL };
-    format!("{action}: {} — {}", undo_kind(step.kind), step.label)
+    described_step(action, step)
+}
+
+fn described_step(action: &str, step: &UndoStep) -> String {
+    let kind = undo_kind(step.kind);
+    if step.label.is_empty() {
+        format!("{action}: {kind}")
+    } else {
+        format!("{action}: {kind} “{}”", sanitize(&step.label))
+    }
 }
 
 pub fn undo_result(outcome: &UndoOutcome, redo: bool) -> String {
     let action = if redo { "Redone" } else { "Undone" };
-    let mut text = format!("{action}: {}.", outcome.step.label);
+    let mut text = format!("{}.", described_step(action, &outcome.step));
     if let Some(stash) = &outcome.kept_stash {
         text.push_str(&format!(" Switch stash kept: {stash}."));
     }
@@ -60,7 +69,7 @@ pub fn undo_result(outcome: &UndoOutcome, redo: bool) -> String {
 }
 
 pub fn undo_rejection(reason: &UndoRejection) -> String {
-    match reason {
+    let text = match reason {
         UndoRejection::NothingToUndo => "There is nothing to undo.".to_owned(),
         UndoRejection::NothingToRedo => "There is nothing to redo.".to_owned(),
         UndoRejection::RefMoved { name, .. } => {
@@ -95,5 +104,6 @@ pub fn undo_rejection(reason: &UndoRejection) -> String {
         UndoRejection::DeletedWithoutUndo { branch, tip } => {
             format!("{branch} was deleted without an undo step. Its last commit is {tip}.")
         }
-    }
+    };
+    sanitize(&text)
 }

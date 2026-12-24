@@ -70,7 +70,12 @@ fn tree(repo: &Repository, oid: Option<Oid>) -> Result<Tree<'_>, Error> {
 }
 
 fn overlaps(left: &Path, right: &Path) -> bool {
-    left.starts_with(right) || right.starts_with(left)
+    left.components().zip(right.components()).all(|(left, right)| {
+        let (left, right) = (left.as_os_str(), right.as_os_str());
+        left.eq_ignore_ascii_case(right)
+            || !(left.is_ascii() && right.is_ascii())
+                && left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
+    })
 }
 
 fn add_delta_paths(paths: &mut BTreeSet<PathBuf>, delta: git2::DiffDelta<'_>) {
@@ -79,6 +84,10 @@ fn add_delta_paths(paths: &mut BTreeSet<PathBuf>, delta: git2::DiffDelta<'_>) {
             paths.insert(path.to_path_buf());
         }
     }
+}
+
+fn unversioned(status: Status) -> bool {
+    status == Status::WT_NEW || status.contains(Status::IGNORED)
 }
 
 fn local_changes(
@@ -112,7 +121,7 @@ fn local_changes(
             add_delta_paths(&mut candidates, delta);
         }
         for path in candidates {
-            if (all && !entry.status().contains(Status::IGNORED))
+            if (all && !unversioned(entry.status()))
                 || mixed
                 || paths.iter().any(|changed| overlaps(changed, &path))
             {
@@ -461,7 +470,7 @@ fn require_snapshot(
                 .map_err(git_error)?
                 .deltas()
             {
-                if delta.status() != git2::Delta::Ignored
+                if !matches!(delta.status(), git2::Delta::Ignored | git2::Delta::Untracked)
                     || [delta.old_file(), delta.new_file()]
                         .iter()
                         .filter_map(|file| file.path())

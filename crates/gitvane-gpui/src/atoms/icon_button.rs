@@ -19,6 +19,17 @@ pub fn icon_button(
     kind: IconButtonKind,
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
+    hinted_icon_button(id, name, label, label, kind, on_click)
+}
+
+pub fn hinted_icon_button(
+    id: impl Into<SharedString>,
+    name: IconName,
+    label: &'static str,
+    hint: impl Into<SharedString>,
+    kind: IconButtonKind,
+    on_click: Option<ClickHandler>,
+) -> Stateful<Div> {
     let id: SharedString = id.into();
     let palette = theme::palette();
     let enabled = on_click.is_some();
@@ -57,6 +68,6 @@ pub fn icon_button(
     )
     .when(enabled, |button| button.focusable().tab_stop(true))
     .debug_selector(move || id.to_string())
-    .hint(label)
+    .hint(hint)
     .when(hoverable, |button| button.hover(|hover| hover.bg(rgb(palette.wash_hover))))
 }

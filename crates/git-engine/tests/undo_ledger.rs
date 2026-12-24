@@ -1525,6 +1525,36 @@ fn unrelated_ignored_directories_do_not_block_hard_reset_redo() {
 }
 
 #[test]
+fn an_untracked_file_whose_name_differs_only_in_case_blocks_the_step() {
+    let (scratch, root) = init_checked_out_repo("undo-case-clash", MAIN, &[("a.txt", "base\n")]);
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let pending = begin_undo(scratch.path(), head_scope(UndoKind::ResetHard, "Hard"), environment)
+        .unwrap()
+        .unwrap();
+    let next = test_support::commit_child_tree(
+        &scratch.repo,
+        None,
+        root,
+        &[("a.txt", "base\n"), ("Foo.txt", "next\n")],
+        "next",
+        &test_support::test_signature(),
+    );
+    set_branch(&scratch.repo, MAIN, next);
+    force_checkout(&scratch.repo);
+    finish_undo(scratch.path(), pending, environment).unwrap();
+    let undone = git_engine::apply_undo(scratch.path(), &undo_request(), environment).unwrap();
+    std::fs::write(scratch.path.join("foo.txt"), b"mine\n").unwrap();
+    let refused = git_engine::apply_redo(scratch.path(), &undone.opposite, environment);
+    assert!(matches!(
+        refused,
+        Err(shared_errors::Error::Undo {
+            reason: shared_errors::UndoRejection::LocalChanges { .. }
+        })
+    ));
+    assert_eq!(std::fs::read(scratch.path.join("foo.txt")).unwrap(), b"mine\n");
+}
+
+#[test]
 fn newer_entries_do_not_block_recording_superseding_or_other_undo() {
     let (scratch, root) = init_checked_out_repo("undo-newer-entry", MAIN, &[("a.txt", "base\n")]);
     recorded_keep(&scratch, root);

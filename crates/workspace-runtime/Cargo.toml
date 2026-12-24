@@ -33,7 +33,7 @@ team-docs = { workspace = true }
 getrandom = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-dbus = { workspace = true }
+dbus = { workspace = true, features = ["vendored"] }
 
 [dev-dependencies]
 git2 = { workspace = true }

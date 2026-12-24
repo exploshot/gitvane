@@ -73,7 +73,7 @@ fn overlaps(left: &Path, right: &Path) -> bool {
     left.components().zip(right.components()).all(|(left, right)| {
         let (left, right) = (left.as_os_str(), right.as_os_str());
         left.eq_ignore_ascii_case(right)
-            || !left.is_ascii()
+            || !(left.is_ascii() && right.is_ascii())
                 && left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
     })
 }

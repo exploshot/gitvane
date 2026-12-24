@@ -69,7 +69,7 @@ pub fn undo_result(outcome: &UndoOutcome, redo: bool) -> String {
 }
 
 pub fn undo_rejection(reason: &UndoRejection) -> String {
-    match reason {
+    let text = match reason {
         UndoRejection::NothingToUndo => "There is nothing to undo.".to_owned(),
         UndoRejection::NothingToRedo => "There is nothing to redo.".to_owned(),
         UndoRejection::RefMoved { name, .. } => {
@@ -104,5 +104,6 @@ pub fn undo_rejection(reason: &UndoRejection) -> String {
         UndoRejection::DeletedWithoutUndo { branch, tip } => {
             format!("{branch} was deleted without an undo step. Its last commit is {tip}.")
         }
-    }
+    };
+    sanitize(&text)
 }

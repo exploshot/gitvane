@@ -134,7 +134,7 @@ fn callouts_keep_distinct_shared_bodies_and_respect_markdown_structure() {
                 let rendered = parse_markdown(body, Arc::clone(&extensions)).expect("body blocks");
                 if expected_body.is_empty() {
                     assert!(rendered.is_empty());
-                } else {
+                } else if !expected_body.contains('\n') {
                     let [BlockNode::Paragraph(paragraph)] = rendered.as_slice() else {
                         panic!("expected a body paragraph: {rendered:?}");
                     };

@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime};
 
 use shared_types::repository_insights::GraphHeatMetric;
@@ -20,8 +22,9 @@ use gpui_component::input::{MoveDown, MoveUp};
 use shared_errors::{Error, Result};
 use shared_types::{
     AgentRunId, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffScope, DiffTarget,
-    GraphPage, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
-    WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead, WorktreeUnavailableReason,
+    GraphPage, LfsDownloadRequest, LfsPreviewUse, MessageInsights, RefKind, RepositoryStatus,
+    RepositoryUnavailableReason, StashEntry, WorkingFileRead, WorkingFileSave, Worktree,
+    WorktreeStateRead, WorktreeUnavailableReason,
 };
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::history_reveal::RevealOutcome;
@@ -65,8 +68,8 @@ use crate::instrumentation::{
     RepositoryOpenProbe,
 };
 use crate::jobs::{
-    BackgroundJobs, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled, is_live_duplicate,
-    is_scheduler_shutdown, is_superseded, track, track_read,
+    BackgroundJobs, JobCanceller, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled,
+    is_live_duplicate, is_scheduler_shutdown, is_superseded, track, track_cancellable, track_read,
 };
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
@@ -83,19 +86,19 @@ use crate::model::{
     DivergenceKey, FileLocation, FileState, FindScope, FindState, GraphColumn, GraphColumns,
     GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus,
     HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill,
-    IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel,
-    LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    MenuHighlight, OperationAction, OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD,
-    PageEffect, PageRequest, PaletteStep, PullRequestKey, PullRequestKeys, PurgeAction,
-    RangeSummary, RebaseDraft, RefRowKind, RefRowView, RefSection, RefSectionKind, ReleaseModel,
-    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
-    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
-    RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft,
-    SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SourceEditModel,
-    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, StackPlanModel,
-    StashCommand, StashDropStep, StashPart, StashPreview, SwitchDialogState, SwitcherMenu,
-    TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    IssuesModel, LfsDownloadTarget, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction,
+    LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction,
+    MenuChoice, MenuHighlight, OperationAction, OperationsModel, OutboxList, OwnershipGapsModel,
+    PRIMARY_FIELD, PageEffect, PageRequest, PaletteStep, PictureId, PullRequestKey,
+    PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft, RefRowKind, RefRowView, RefSection,
+    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView,
+    RunDraft, SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
+    StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitchDialogState,
+    SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
     WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
     current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
     saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
@@ -122,11 +125,11 @@ use crate::organisms::{
     CommitGraph, CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers,
     ConflictScrolls, ContextHost, DependencyLens, DetailIntent, DiffTools, DiffViewer, FileText,
     FocusAction, GraphInsightsProps, HunkAction, HunkStepAction, InsightsClear, LayoutAction,
-    LineAction, MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, SourceActions,
-    SourceEditor, StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
-    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
-    compare_form_panel, consequence_confirmation, diff_viewer, modal_frame,
+    LfsDownloadAction, LineAction, MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice,
+    RefAct, SourceActions, SourceEditor, StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState,
+    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext,
+    WorkingRowHover, WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_graph,
+    commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, modal_frame,
     repository_loading_body, repository_recovery, repository_toolbar_actions, revert_hunk_action,
     source_editor, stash_page, step_hunk, working_tree,
 };
@@ -395,7 +398,7 @@ pub struct RepositoryView {
     reported_pr_search_refusal: Option<String>,
     compare_form: CompareForm,
     compare_ref_menu: Option<CompareField>,
-    compare_subject: Option<String>,
+    shown_compare: Option<ShownCompare>,
     compare_file: Option<usize>,
     compare_files: CompareFiles,
     card: CommitCard,
@@ -636,7 +639,7 @@ impl RepositoryView {
             reported_pr_search_refusal: None,
             compare_form: CompareForm::default(),
             compare_ref_menu: None,
-            compare_subject: None,
+            shown_compare: None,
             compare_file: None,
             compare_files: CompareFiles::default(),
             card: CommitCard::default(),
@@ -2705,7 +2708,7 @@ impl RepositoryView {
         self.compare_file = None;
         let generation = self.compare_files.begin(&subject, path.is_some());
         self.diff.begin(&subject);
-        self.compare_subject = Some(subject);
+        self.shown_compare = Some(ShownCompare { subject, workdir: None });
         let loading = self.runtime.compare_files(self.path.clone(), old, new, path);
         self.spawn_single_flight(
             LoadKind::Diff { review: false },
@@ -3079,7 +3082,7 @@ impl RepositoryView {
         let short = short_oid(sha);
         self.dependencies_mut(DiffSlot::History).set_commit(sha, &parents);
         self.dismiss_dependency_card();
-        self.compare_subject = None;
+        self.shown_compare = None;
         self.compare_files.cancel();
         self.diff.begin(&short);
     }
@@ -3250,6 +3253,156 @@ impl RepositoryView {
             move |view: &mut Self| view.slot_diff_mut(slot),
             cx,
         );
+    }
+
+    fn reload_lfs_image(
+        &mut self,
+        slot: DiffSlot,
+        oid: &str,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let renderer = cx.svg_renderer();
+        let wanted = self.slot_diff(slot).wanted();
+        let matches: Vec<PictureId> = self
+            .slot_diff(slot)
+            .pending_images()
+            .into_iter()
+            .filter(|picture| picture.oid == oid)
+            .collect();
+        for picture in &matches {
+            self.slot_diff_mut(slot).reset_image(picture);
+        }
+        let loads = matches
+            .into_iter()
+            .map(|picture| {
+                let (path, renderer) = (self.path.clone(), renderer.clone());
+                let loading =
+                    self.runtime.image_blob(path, picture.clone(), wanted.clone(), renderer);
+                (picture, loading)
+            })
+            .collect();
+        load_diff_images(
+            &self.jobs,
+            &self.messages,
+            generation,
+            loads,
+            move |view: &mut Self| view.slot_diff_mut(slot),
+            cx,
+        );
+    }
+
+    fn reload_lfs_uasset(
+        &mut self,
+        slot: DiffSlot,
+        oid: &str,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self
+            .slot_diff(slot)
+            .pending_uassets()
+            .into_iter()
+            .find(|(_, blob)| blob.oid.as_deref() == Some(oid));
+        let Some((key, source)) = found else {
+            return;
+        };
+        self.slot_diff_mut(slot).reset_uasset(&key);
+        let loading = self.runtime.uasset_summary(self.path.clone(), source);
+        load_diff_uassets(
+            &self.jobs,
+            &self.messages,
+            generation,
+            vec![(key, loading)],
+            move |view: &mut Self| view.slot_diff_mut(slot),
+            cx,
+        );
+    }
+
+    fn apply_lfs_download(
+        &mut self,
+        slot: DiffSlot,
+        oid: &str,
+        preview: LfsPreviewUse,
+        size: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.slot_diff(slot).generation();
+        match preview {
+            LfsPreviewUse::Image => self.reload_lfs_image(slot, oid, generation, cx),
+            LfsPreviewUse::Uasset => self.reload_lfs_uasset(slot, oid, generation, cx),
+            LfsPreviewUse::Text => {
+                if self.slot_diff_mut(slot).mark_lfs_found(oid, size) {
+                    self.reload_lfs_text(slot, cx);
+                }
+            }
+        }
+    }
+
+    fn start_lfs_download(
+        &mut self,
+        slot: DiffSlot,
+        target: LfsDownloadTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if self.slot_diff(slot).is_downloading_lfs(&target.oid) {
+            return;
+        }
+        self.slot_diff_mut(slot).set_downloading_lfs(target.oid.clone(), true);
+        cx.notify();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let canceller: JobCanceller = {
+            let cancelled = Arc::clone(&cancelled);
+            Rc::new(move |_id: u64, _cx: &mut App| {
+                cancelled.store(true, std::sync::atomic::Ordering::SeqCst)
+            })
+        };
+        let request = LfsDownloadRequest {
+            blob_oid: target.oid.clone(),
+            remote_name: None,
+            preview: target.preview,
+        };
+        let loading = self.runtime.download_lfs_object(self.path.clone(), request, cancelled);
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let oid = target.oid.clone();
+        let preview = target.preview;
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track_cancellable(
+                &jobs,
+                &messages,
+                copy::LFS_DOWNLOAD_JOB_LABEL,
+                canceller,
+                loading,
+                cx,
+            )
+            .await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                view.slot_diff_mut(slot).set_downloading_lfs(oid.clone(), false);
+                match outcome {
+                    Ok(result) => view.apply_lfs_download(slot, &oid, preview, result.size, cx),
+                    Err(error) if crate::jobs::is_cancelled(&error) => {}
+                    Err(error) => {
+                        let key = MessageKey::bare(
+                            format!("lfs-download:{oid}"),
+                            MessageKind::LfsDownloadFailed,
+                        );
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_keyed(
+                                key,
+                                copy::LFS_DOWNLOAD_FAILED,
+                                Some(error.to_string()),
+                                cx,
+                            )
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn show_loaded_file(&mut self, title: &str, cx: &mut Context<Self>) {
@@ -4465,21 +4618,33 @@ impl RepositoryView {
     }
 
     fn reload_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
-        let generation = self.diff.generation();
         let loading = self.scoped_working_diff(side);
+        self.refresh_diff(copy::JOB_LOADING_WORKING_DIFF, loading, DiffSlot::History, cx);
+    }
+
+    fn refresh_diff(
+        &mut self,
+        label: &'static str,
+        loading: RuntimeFuture<Vec<DiffFile>>,
+        slot: DiffSlot,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.slot_diff(slot).generation();
         self.spawn_single_flight(
-            LoadKind::Diff { review: false },
-            copy::JOB_LOADING_WORKING_DIFF,
+            LoadKind::Diff { review: slot == DiffSlot::Review },
+            label,
             loading,
             cx,
             move |view, outcome, cx| {
                 let width = flow_width_px(&view.diff_scroll);
-                let before = view.diff.row_heights(width);
-                match view.diff.refresh(generation, outcome) {
+                let before = view.slot_diff(slot).row_heights(width);
+                match view.slot_diff_mut(slot).refresh(generation, outcome) {
                     DiffEffect::Applied => {
-                        let after = view.diff.row_heights(width);
-                        keep_top(&view.diff_scroll, &before, &after);
-                        view.after_diff_applied(DiffSlot::History, cx);
+                        if slot == view.shown_slot() {
+                            let after = view.slot_diff(slot).row_heights(width);
+                            keep_top(&view.diff_scroll, &before, &after);
+                        }
+                        view.after_diff_applied(slot, cx);
                     }
                     DiffEffect::Failed(detail) => {
                         push_note(&view.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
@@ -4489,6 +4654,34 @@ impl RepositoryView {
                 cx.notify();
             },
         );
+    }
+
+    fn reload_lfs_text(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+        let range = self.range_files().zip(self.compare_file);
+        let loading = if slot == DiffSlot::Review {
+            let Some(record) = self.local_review.record().cloned() else { return };
+            self.runtime.local_review_diff(self.path.clone(), record)
+        } else if let Some((target, file)) = range.and_then(|(range, at)| range.request(at)) {
+            let ignore_whitespace = self.diff.ignore_whitespace();
+            self.runtime.file_diff(self.path.clone(), target, file, ignore_whitespace)
+        } else if self.comparing() {
+            let Some(compare) =
+                self.shown_compare.as_ref().and_then(|shown| shown.workdir.as_ref())
+            else {
+                return;
+            };
+            self.workdir_compare_diff(compare)
+        } else if let Some(preview) = &self.shown_stash {
+            self.runtime.working_diff(self.path.clone(), preview.target())
+        } else if let Some(side) = self.working_side.filter(|_| self.diff.reloads_in_place()) {
+            self.scoped_working_diff(side)
+        } else {
+            let Some((path, sha)) = self.revision_file() else { return };
+            let Some((node, _)) = self.graph.detail(&sha) else { return };
+            let target = commit_diff_target(&sha, &node.parents);
+            self.scoped_diff(self.path.clone(), target, Some(path))
+        };
+        self.refresh_diff(copy::JOB_LOADING_DIFF, loading, slot, cx);
     }
 
     fn fail_mutation(
@@ -5604,6 +5797,14 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.context_intent(file, gap, intent, cx));
             })
         };
+        let on_lfs_download: LfsDownloadAction = {
+            let entity = entity.clone();
+            let slot = self.shown_slot();
+            Rc::new(move |target: LfsDownloadTarget, cx: &mut App| {
+                entity.update(cx, |view, cx| view.start_lfs_download(slot, target, cx));
+            })
+        };
+        let lfs_remote = !self.shows_path();
         let revision_tools = history && !self.comparing() && revision_file.is_some();
         let (file_path, revision) = revision_file.unzip();
         let on_mode: ModeAction = Self::bind(&entity, Self::set_diff_mode);
@@ -5682,6 +5883,8 @@ impl RepositoryView {
                     true => copy::COMPARE_OLD_IS_ANCESTOR,
                     false => copy::COMPARE_OLD_NOT_ANCESTOR,
                 }),
+            on_lfs_download: &on_lfs_download,
+            lfs_remote,
         };
         let diff = diff_viewer(&viewer, &on_layout)
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
@@ -6538,6 +6741,16 @@ fn guarded_destructive_overlay(
     )))
     .with_priority(1)
     .into_any_element()
+}
+
+struct ShownCompare {
+    subject: String,
+    workdir: Option<WorkdirCompare>,
+}
+
+enum WorkdirCompare {
+    Commit(String),
+    Worktree { path: PathBuf, target: String },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

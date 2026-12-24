@@ -13,11 +13,11 @@ EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 5),
     'crates/git-engine': ('git-engine', 147),
     'crates/store': ('store', 112),
-    'crates/providers': ('providers', 60),
+    'crates/providers': ('providers', 61),
     'crates/shared-types': ('shared-types', 59),
     'crates/workspace-runtime': ('workspace-runtime', 128),
     'crates/cli': ('cli', 101),
-    'crates/gitvane-gpui': ('gitvane-gpui', 95),
+    'crates/gitvane-gpui': ('gitvane-gpui', 96),
 }
 STANDALONE_TARGETS = {
     'crates/store': {'tests/owned_remote_data.rs'},

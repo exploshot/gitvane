@@ -50,6 +50,7 @@ mod history_search;
 mod image_blob;
 mod incremental_graph_layout;
 mod init;
+mod lfs_endpoint;
 mod lfs_pointer;
 mod local_check_git_cache;
 mod local_check_worktree;
@@ -197,7 +198,7 @@ pub use consequences::preview_destructive_operation;
 pub use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential,
     MissingCredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme, RepositoryCredentials,
-    SecretBytes, SshTransport, UNSUPPORTED_REMOTE_SCHEME,
+    SecretBytes, SecretHeader, SshTransport, UNSUPPORTED_REMOTE_SCHEME,
 };
 pub use diff::{
     diff_tree_to_tree, get_diff, get_diff_file, get_diff_file_with_checkpoint,
@@ -231,6 +232,8 @@ pub use image_blob::{
     EXCALIDRAW_MIME, MAX_IMAGE_BLOB_BYTES, is_drawing_path, is_image_path, read_image_blob,
 };
 pub use incremental_graph_layout::IncrementalGraphLayout;
+pub use lfs_endpoint::{LfsEndpointSource, lfs_endpoint_source};
+pub use lfs_pointer::{LfsObject, lfs_object_is_stored, lfs_object_to_download, store_lfs_object};
 pub use local_check_git_cache::stage_local_check_git_revision;
 pub use local_check_worktree::{
     LOCAL_CHECK_WORKTREE_ROOT_PREFIX, LocalCheckWorktree, create_local_check_worktree,

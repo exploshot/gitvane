@@ -648,6 +648,7 @@ formatted_id!(graph_ref_row_selector => graph_ref_row_id(full_name: &str), "{GRA
 formatted_id!(graph_ref_action_selector => graph_ref_action_id(full_name: &str), "{GRAPH_REF_ACTION_PREFIX}{full_name}");
 formatted_id!(commit_ref_chip_id(sha: &str, ref_id: &str) -> SharedString, "{COMMIT_REF_CHIP_PREFIX}{sha}-{ref_id}");
 formatted_id!(commit_ref_chip_selector(sha: &str) -> String, "{COMMIT_REF_CHIP_PREFIX}{sha}");
+pub const DIFF_BLOCK_ID: &str = "diff-block";
 pub const DIFF_LIST_ID: &str = "diff-list";
 pub const DIFF_LIST_SELECTOR: &str = "diff-list";
 pub const DIFF_EMPTY_SELECTOR: &str = "diff-empty";
@@ -757,6 +758,8 @@ formatted_id!(diff_agent_marker_id(suggestion: &str) -> SharedString, "diff-agen
 pub const DIFF_TICKET_TEXT_ID: &str = "diff-ticket-text";
 
 formatted_id!(diff_ticket_id(scope: impl Debug, old: Option<u32>, new: Option<u32>) -> SharedString, "diff-ticket-{scope:?}-{old:?}-{new:?}");
+
+prefixed_id!(lfs_download_id, LFS_DOWNLOAD_PREFIX = "lfs-download-", &str);
 
 pub const COMPOSER_SELECTOR: &str = "commit-composer";
 pub const COMPOSER_SUMMARY_ID: &str = "composer-summary";

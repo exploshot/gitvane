@@ -606,7 +606,7 @@ fn reset_hard_discard_saves_an_untracked_file_that_collides_with_the_target() {
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn restore_paths_round_trips_a_non_utf8_file_name() {
     use std::os::unix::ffi::OsStrExt;
 

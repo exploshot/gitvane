@@ -183,6 +183,7 @@ pub enum MessageKind {
     AvatarFetchFailed,
     OwnershipUnavailable,
     StackRemoteNotice,
+    LfsDownloadFailed,
 }
 
 impl MessageKind {

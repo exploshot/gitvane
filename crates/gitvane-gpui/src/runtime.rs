@@ -40,6 +40,7 @@ use gitvane_core::issue_intake::{
     read_tracker_bindings, refresh_provider_issue_page,
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
+use gitvane_core::lfs_download::{LfsDownloads, download_lfs_object as run_lfs_download};
 use gitvane_core::model_providers;
 use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
@@ -94,6 +95,7 @@ use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};
 use providers::github_account_emails::EmailLoginsOutcome;
+use providers::lfs::LfsProgress;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use shared_errors::{Error, JobCancellationCause, Result, RunHostUnavailableReason};
 use shared_types::ContextTargetState;
@@ -140,9 +142,10 @@ use shared_types::{
     CreateLocalPullRequestRequest, DestructiveOperation, DiffContextRequest, DiffFile,
     DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, DiscardListing, GraphPage,
     GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
-    HistorySearchRequest, IssueTransition, JobId, JobProgress, LocalPullRequestCreateOutcome,
-    LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestSource, MergeConflict,
-    MergeRecoveryToken, OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
+    HistorySearchRequest, IssueTransition, JobId, JobProgress, LfsDownloadRequest,
+    LfsDownloadResult, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
+    LocalPullRequestId, LocalPullRequestSource, MergeConflict, MergeRecoveryToken,
+    OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
     RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
     ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
     SubmoduleInspection, SuggestionApplyRequest, SwitchWithChangesOutcome,
@@ -1028,6 +1031,18 @@ struct RunServicesSlot {
     bus: Option<BusService>,
 }
 
+struct RuntimeLfsProgress {
+    cancelled: Arc<AtomicBool>,
+}
+
+impl LfsProgress for RuntimeLfsProgress {
+    fn received(&self, _bytes: u64) {}
+
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
 async fn repository_source(
     session: &Arc<DashboardSession>,
     path: PathBuf,
@@ -1142,6 +1157,7 @@ pub struct RepositoryRuntime {
     preview: Option<Arc<PreviewHost>>,
     run_services: Arc<RunServicesSlot>,
     watches: RepositoryWatchHub,
+    lfs_downloads: Arc<LfsDownloads>,
 }
 
 pub enum CorpusRefreshEvent {
@@ -1266,6 +1282,7 @@ impl RepositoryRuntime {
             dependencies: None,
             preview: None,
             run_services: Arc::new(RunServicesSlot::default()),
+            lfs_downloads: Arc::new(LfsDownloads::new()),
         }
     }
 
@@ -3714,6 +3731,32 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move {
             let read = |operation| session.load(path.clone(), operation);
             unreachable_commits(&read, &shas, seed_filter.as_ref()).await
+        })
+    }
+
+    pub fn download_lfs_object(
+        &self,
+        path: PathBuf,
+        request: LfsDownloadRequest,
+        cancelled: Arc<AtomicBool>,
+    ) -> RuntimeFuture<LfsDownloadResult> {
+        let downloads = Arc::clone(&self.lfs_downloads);
+        self.on_session(move |session| async move {
+            let repo_path = path_text(&path)?.to_owned();
+            let common_directory = session.granted_common(&path)?;
+            let store = session.store();
+            let open_store: gitvane_core::stack_submission_session::StoreOpener =
+                Box::new(move || Ok(Arc::clone(&store)));
+            let progress = RuntimeLfsProgress { cancelled };
+            run_lfs_download(
+                &downloads,
+                open_store,
+                common_directory,
+                &repo_path,
+                &request,
+                &progress,
+            )
+            .await
         })
     }
 

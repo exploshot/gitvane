@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use shared_errors::Error;
@@ -17,6 +18,11 @@ const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_TERMINAL_PROMPT: &str = "GIT_TERMINAL_PROMPT";
 const PROMPT_DISABLED: &str = "0";
 const ARGUMENT_END: &str = "--";
+const CONFIG: &str = "config";
+const CONFIG_FILE_FLAG: &str = "--file";
+const CONFIG_NO_INCLUDES_FLAG: &str = "--no-includes";
+const CONFIG_GET_FLAG: &str = "--get";
+const CONFIG_KEY_ABSENT: i32 = 1;
 pub(super) const REPOSITORY_ENVIRONMENT: [&str; 14] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -63,6 +69,35 @@ pub(super) fn effective_fetch_url(
         Err(error) => return Err(error),
     };
     urls.into_iter().next().ok_or(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })
+}
+
+pub(super) fn rewritten_url(
+    repo_path: &str,
+    environment: crate::GitEnvironmentPolicy,
+    url: &str,
+) -> Result<String, Error> {
+    let mut command = git(repo_path, environment)?;
+    command.arg(LS_REMOTE).arg(GET_URL_FLAG).arg(ARGUMENT_END).arg(url);
+    let output = run_url_lookup(&mut command, LS_REMOTE)?;
+    let urls = parse_urls(output.stdout)?;
+    urls.into_iter().next().ok_or(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })
+}
+
+pub(crate) fn file_config_url(
+    repo_path: &str,
+    environment: crate::GitEnvironmentPolicy,
+    file: &Path,
+    key: &str,
+) -> Result<Option<String>, Error> {
+    let mut command = git(repo_path, environment)?;
+    command.arg(CONFIG).arg(CONFIG_FILE_FLAG).arg(file);
+    command.arg(CONFIG_NO_INCLUDES_FLAG).arg(CONFIG_GET_FLAG).arg(key);
+    let output = command.stdin(Stdio::null()).output().map_err(|_| transport_failed())?;
+    match output.status.code() {
+        Some(0) => Ok(parse_urls(output.stdout)?.into_iter().next()),
+        Some(CONFIG_KEY_ABSENT) => Ok(None),
+        _ => Err(classify_failure(CONFIG, &output.stderr)),
+    }
 }
 
 pub(super) fn effective_push_url(

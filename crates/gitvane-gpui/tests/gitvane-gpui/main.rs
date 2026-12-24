@@ -72,6 +72,8 @@ mod index_wake;
 mod issue_intake;
 #[path = "../issue_text.rs"]
 mod issue_text;
+#[path = "../lfs_download_attribution.rs"]
+mod lfs_download_attribution;
 #[path = "../lru.rs"]
 mod lru;
 #[path = "../managed_settings.rs"]

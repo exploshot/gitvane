@@ -159,8 +159,8 @@ pub use dependency_policy_form::{PolicyHost, PolicyTyped};
 pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
 pub use diff_viewer::{
     AgentMarkers, BlameTools, CloseAction, ComposerBuilder, DependencyLens, DiffTools, DiffViewer,
-    FileText, FocusAction, HunkAction, HunkStepAction, LayoutAction, LineAction, ModeAction,
-    ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
+    FileText, FocusAction, HunkAction, HunkStepAction, LayoutAction, LfsDownloadAction, LineAction,
+    ModeAction, ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
 };
 pub use discard_confirmation::{
     consequence_confirmation, consequence_confirmation_without_shortcut, danger_panel,

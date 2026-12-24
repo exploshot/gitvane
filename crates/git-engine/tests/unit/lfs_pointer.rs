@@ -40,6 +40,19 @@ fn a_bad_oid_is_treated_as_plain_text() {
 }
 
 #[test]
+fn doubled_oid_or_size_lines_are_refused() {
+    let doubled_oid = format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{VALID_OID}\noid sha256:{}\nsize 1\n",
+        "f".repeat(64)
+    );
+    assert!(parse_lfs_pointer(doubled_oid.as_bytes()).is_none());
+    let doubled_size = format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{VALID_OID}\nsize 1\nsize 2\n"
+    );
+    assert!(parse_lfs_pointer(doubled_size.as_bytes()).is_none());
+}
+
+#[test]
 fn found_object_is_read_and_verified() {
     let (_directory, repo) = test_support::repository();
     let content = b"hello lfs object".to_vec();
@@ -126,4 +139,57 @@ fn linked_worktree_finds_the_object_through_the_common_directory() {
         PointerContent::Found { bytes, .. } => assert_eq!(bytes, content),
         _ => panic!("expected Found from the linked worktree"),
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_objects_directory_is_refused() {
+    let (_directory, repo) = test_support::repository();
+    let content = b"symlinked store target content".to_vec();
+    let oid = hash_hex(&content);
+    let object = super::LfsObject { oid: super::LfsOid(oid), size: content.len() as u64 };
+    let storage_root = repo.path().join("lfs");
+    fs::create_dir_all(&storage_root).unwrap();
+    let elsewhere = repo.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, storage_root.join("objects")).unwrap();
+    let repo_path = repo.workdir().unwrap().to_str().unwrap();
+    let error = super::store_lfs_object(repo_path, &object, &content).unwrap_err();
+    assert!(matches!(
+        error,
+        shared_errors::Error::LfsDownload {
+            reason: shared_errors::LfsDownloadRefusal::StoreUnsafe,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn storing_twice_is_idempotent_and_matches_on_disk() {
+    let (_directory, repo) = test_support::repository();
+    let content = b"stored exactly once content".to_vec();
+    let oid = hash_hex(&content);
+    let object = super::LfsObject { oid: super::LfsOid(oid), size: content.len() as u64 };
+    let repo_path = repo.workdir().unwrap().to_str().unwrap();
+    super::store_lfs_object(repo_path, &object, &content).unwrap();
+    assert!(super::lfs_object_is_stored(repo_path, &object).unwrap());
+    super::store_lfs_object(repo_path, &object, &content).unwrap();
+    assert!(super::lfs_object_is_stored(repo_path, &object).unwrap());
+}
+
+#[test]
+fn storing_wrong_bytes_for_the_object_is_refused() {
+    let (_directory, repo) = test_support::repository();
+    let content = b"the real content".to_vec();
+    let oid = hash_hex(&content);
+    let object = super::LfsObject { oid: super::LfsOid(oid), size: content.len() as u64 };
+    let repo_path = repo.workdir().unwrap().to_str().unwrap();
+    let error = super::store_lfs_object(repo_path, &object, b"not the real content").unwrap_err();
+    assert!(matches!(
+        error,
+        shared_errors::Error::LfsDownload {
+            reason: shared_errors::LfsDownloadRefusal::ContentMismatch,
+            ..
+        }
+    ));
 }

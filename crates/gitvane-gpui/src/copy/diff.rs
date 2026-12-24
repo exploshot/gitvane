@@ -52,6 +52,19 @@ pub const IMAGE_UNSUPPORTED: &str = "Preview not supported";
 pub const IMAGE_LFS_NOT_DOWNLOADED: &str =
     "This file is stored with Git LFS and has not been downloaded yet";
 pub const IMAGE_LFS_DAMAGED: &str = "This Git LFS object is damaged";
+pub const LFS_DOWNLOADING: &str = "Downloading";
+pub const LFS_DOWNLOAD_JOB_LABEL: &str = "Download Git LFS file";
+pub const LFS_DOWNLOAD_FAILED: &str = "Could not download the Git LFS file";
+pub const LFS_DOWNLOAD_REMOTE_WORKSPACE: &str =
+    "Downloading is not available for remote workspaces yet";
+
+pub fn lfs_download_label(bytes: u64) -> String {
+    format!("Download {}", image_bytes(bytes))
+}
+
+pub fn lfs_download_too_large_label(bytes: u64) -> String {
+    format!("{} \u{2014} too large to show here", image_bytes(bytes))
+}
 pub const JOB_LOADING_UASSET: &str = "Loading Unreal asset";
 pub const UASSET_LOAD_FAILED: &str = "Could not load the Unreal asset";
 pub const UASSET_ABSENT: &str = "No preview";

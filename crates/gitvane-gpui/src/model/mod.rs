@@ -229,14 +229,17 @@ pub use agent_metrics::{
     throughput_window_start_ms,
 };
 pub use agent_runs::{
-    AgentRunAction, AgentRunsModel, AgentsMode, ConsoleTab, ControlRequest, DETAIL_TAB_CONSOLE,
-    DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunGroup, RunRow, Selection,
-    line_matches, publish_notice, run_controls, run_kind_label, run_state_label, run_state_tone,
-    run_title, tool_call_deadline,
+    AgentRunAction, AgentRunsModel, AgentsMode, ChoiceLoad, ConsoleTab, ControlRequest,
+    DETAIL_TAB_CONSOLE, DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunGroup,
+    RunRow, Selection, line_matches, publish_notice, run_controls, run_kind_label, run_state_label,
+    run_state_tone, run_title, tool_call_deadline,
 };
-pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupStep};
+pub use agent_setup::{
+    AgentSetupAction, AgentSetupModel, SetupKey, SetupStep, SetupStepState, agent_setup_intro,
+};
 pub use agent_start_question::{
     AccountPreferenceQuestion, AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart,
+    StartAnswer,
 };
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,

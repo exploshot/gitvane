@@ -17,7 +17,7 @@ use shared_types::account_registry::{
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::model_pool_history::ModelPoolObservability;
-use shared_types::{AgentSettingsStatus, IsolationBackendPreference};
+use shared_types::{AgentSettingsStatus, IsolationBackendPreference, RepositoryAgentChoice};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
@@ -762,28 +762,67 @@ pub enum AgentSetupGap {
     ModelProvider,
     GuestImage,
     AgentLayer,
+    HostCli,
 }
 
-pub fn agent_setup_gaps(
+async fn host_cli_availability(
+    status: &AgentSettingsStatus,
+) -> Result<(Option<bool>, Option<bool>)> {
+    if status.effective_backend == Some(IsolationClass::MicroVm) {
+        return blocking_account_task(cli_availability_for_settings).await;
+    }
+    Ok((status.claude_code_installed, status.codex_installed))
+}
+
+pub async fn agent_setup_gaps(
     registry: &AccountRegistry,
     status: &AgentSettingsStatus,
-) -> Vec<AgentSetupGap> {
-    let provider = registry.accounts().iter().any(|account| {
-        account.enabled
-            && account_usable(account)
-            && account.tool != AccountToolKind::Antigravity
-            && !matches!(account.credential, AccountCredentialReference::Endpoint { .. })
-    });
-    let guest = status.effective_backend == Some(IsolationClass::MicroVm);
-    let agent = [status.codex_installed, status.claude_code_installed].contains(&Some(true));
-    [
-        (!provider).then_some(AgentSetupGap::ModelProvider),
-        (!guest).then_some(AgentSetupGap::GuestImage),
-        (guest && !agent).then_some(AgentSetupGap::AgentLayer),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    repository_choice: Option<RepositoryAgentChoice>,
+) -> Result<Vec<AgentSetupGap>> {
+    if repository_choice == Some(RepositoryAgentChoice::NotAllowed) {
+        return Ok(Vec::new());
+    }
+    let usable: Vec<&AccountProfile> = registry
+        .accounts()
+        .iter()
+        .filter(|account| {
+            account.enabled
+                && account_usable(account)
+                && account.tool != AccountToolKind::Antigravity
+                && !matches!(account.credential, AccountCredentialReference::Endpoint { .. })
+        })
+        .collect();
+    let mut gaps = Vec::new();
+    if usable.is_empty() {
+        gaps.push(AgentSetupGap::ModelProvider);
+    }
+    match repository_choice {
+        Some(RepositoryAgentChoice::InMicroVm) => {
+            let guest = status.effective_backend == Some(IsolationClass::MicroVm);
+            let agent =
+                [status.codex_installed, status.claude_code_installed].contains(&Some(true));
+            if !guest {
+                gaps.push(AgentSetupGap::GuestImage);
+            } else if !agent {
+                gaps.push(AgentSetupGap::AgentLayer);
+            }
+        }
+        Some(RepositoryAgentChoice::OnThisComputer) => {
+            if !usable.is_empty() {
+                let (claude, codex) = host_cli_availability(status).await?;
+                let installed = |tool: AccountToolKind| match tool {
+                    AccountToolKind::ClaudeCode => claude == Some(true),
+                    AccountToolKind::Codex => codex == Some(true),
+                    AccountToolKind::Antigravity => false,
+                };
+                if !usable.iter().any(|account| installed(account.tool)) {
+                    gaps.push(AgentSetupGap::HostCli);
+                }
+            }
+        }
+        Some(RepositoryAgentChoice::NotAllowed) | None => {}
+    }
+    Ok(gaps)
 }
 
 fn guest_cli_layer_available(name: &str, statuses: &[GuestLayerStatus]) -> Result<bool> {

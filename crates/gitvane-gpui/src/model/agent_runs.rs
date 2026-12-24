@@ -6,7 +6,7 @@ use gpui::SharedString;
 use shared_errors::{
     AgentRunOutputInvalidCause, AgentStreamRejection, AgentToolingRejection, Error, Result,
 };
-use shared_types::account_registry::{AccountId, KeyAccountUse};
+use shared_types::account_registry::AccountId;
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
@@ -24,6 +24,7 @@ use shared_types::{
 use workspace_runtime::agent_author::AuthorPublishOutcome;
 use workspace_runtime::agent_runs::{AgentRunsUnavailableReason, repository_unavailable_reason};
 
+use super::agent_start_question::StartAnswer;
 use super::agent_task_draft::{TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
 use crate::atoms::BadgeTone;
@@ -466,11 +467,10 @@ pub enum AgentRunAction {
     AnswerToolCall { call_id: String, approve: bool },
     SetTaskAccountMenu(bool),
     PickTaskAccount(Option<AccountId>),
-    ChooseAgentAccess(RepositoryAgentChoice),
-    ConfirmForkRun,
+    PickStartAnswer(StartAnswer),
+    ConfirmStartAnswer,
     CancelStartQuestion,
     OpenAgentAccessQuestion,
-    ChooseAccountPreference(KeyAccountUse),
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
@@ -539,6 +539,13 @@ pub struct RunRow {
     pub age: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceLoad {
+    Loading,
+    Failed,
+    Loaded,
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentRunsModel {
     query: String,
@@ -566,7 +573,7 @@ pub struct AgentRunsModel {
     loaded: bool,
     unavailable: Option<AgentRunsUnavailableReason>,
     repository_choice: Option<RepositoryAgentChoice>,
-    repository_choice_loaded: bool,
+    repository_choice_load: ChoiceLoad,
 }
 
 impl Default for AgentRunsModel {
@@ -597,7 +604,7 @@ impl Default for AgentRunsModel {
             loaded: false,
             unavailable: None,
             repository_choice: None,
-            repository_choice_loaded: false,
+            repository_choice_load: ChoiceLoad::Loading,
         }
     }
 }
@@ -694,9 +701,35 @@ impl AgentRunsModel {
         self.unavailable = repository_unavailable_reason(repository);
     }
 
-    pub fn set_repository_choice(&mut self, choice: Option<RepositoryAgentChoice>) {
+    pub fn set_repository_choice(&mut self, choice: Option<RepositoryAgentChoice>) -> bool {
+        let changed = !self.repository_choice_loaded() || self.repository_choice != choice;
         self.repository_choice = choice;
-        self.repository_choice_loaded = true;
+        self.repository_choice_load = ChoiceLoad::Loaded;
+        changed
+    }
+
+    pub fn repository_choice_requested(&mut self) {
+        if self.repository_choice_load == ChoiceLoad::Failed {
+            self.repository_choice_load = ChoiceLoad::Loading;
+        }
+    }
+
+    pub fn repository_choice_failed(&mut self) {
+        if self.repository_choice_load == ChoiceLoad::Loading {
+            self.repository_choice_load = ChoiceLoad::Failed;
+        }
+    }
+
+    pub fn repository_choice_load(&self) -> ChoiceLoad {
+        self.repository_choice_load
+    }
+
+    pub fn repository_choice(&self) -> Option<RepositoryAgentChoice> {
+        self.repository_choice
+    }
+
+    pub fn repository_choice_loaded(&self) -> bool {
+        self.repository_choice_load == ChoiceLoad::Loaded
     }
 
     pub fn agents_allowed(&self) -> bool {
@@ -704,7 +737,7 @@ impl AgentRunsModel {
     }
 
     pub fn repository_choice_unset(&self, state: RunState) -> bool {
-        self.repository_choice_loaded
+        self.repository_choice_loaded()
             && workspace_runtime::agent_runs::is_queued_waiting_for_choice(
                 state,
                 self.repository_choice,

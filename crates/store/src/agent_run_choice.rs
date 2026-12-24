@@ -38,7 +38,7 @@ pub fn set_first_repository_agent_choice(
     repository_identity: &RepositoryIdentity,
     choice: RepositoryAgentChoice,
     set_at_ms: i64,
-) -> Result<bool> {
+) -> Result<()> {
     let key = choice_key(repository_directory);
     let stored = StoredRepositoryAgentChoice {
         choice,
@@ -46,12 +46,11 @@ pub fn set_first_repository_agent_choice(
         set_at_ms,
     };
     store.durable().commit_optimistic(|snapshot| {
-        let first = snapshot.version(&AGENT_RUN_CHOICES, &key)? == RecordVersion::ABSENT;
         let mut writes = WriteSet::new();
-        if first {
+        if snapshot.version(&AGENT_RUN_CHOICES, &key)? == RecordVersion::ABSENT {
             writes.put_if(&AGENT_RUN_CHOICES, &key, RecordVersion::ABSENT, &stored)?;
         }
-        Ok((writes, first))
+        Ok((writes, ()))
     })
 }
 

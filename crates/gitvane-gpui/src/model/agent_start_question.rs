@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use shared_errors::{AgentRunError, Error};
-use shared_types::AgentRunId;
-use shared_types::account_registry::AccountId;
+use shared_types::account_registry::{AccountId, KeyAccountUse};
+use shared_types::{AgentRunId, RepositoryAgentChoice};
 
 use super::agent_task_draft::TaskSubmission;
 
@@ -34,6 +34,12 @@ pub enum AgentStartQuestion {
     AccountPreference(AccountPreferenceQuestion),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartAnswer {
+    Access(RepositoryAgentChoice),
+    Account(KeyAccountUse),
+}
+
 fn question_for(error: &Error) -> Option<AgentStartQuestion> {
     match error {
         Error::AgentRun { reason: AgentRunError::ChoiceRequired { .. } } => {
@@ -49,6 +55,7 @@ fn question_for(error: &Error) -> Option<AgentStartQuestion> {
 #[derive(Debug, Default)]
 pub struct AgentStartQuestionModel {
     pending: Option<(PendingAgentStart, AgentStartQuestion)>,
+    picked: Option<StartAnswer>,
     last_answered: Option<(PathBuf, AgentStartQuestion)>,
 }
 
@@ -65,12 +72,12 @@ impl AgentStartQuestionModel {
             self.last_answered = None;
             return false;
         }
-        self.pending = Some((start, question));
+        self.ask(start, question);
         true
     }
 
     pub fn open_choice(&mut self, path: PathBuf) {
-        self.pending = Some((PendingAgentStart::Inspect { path }, AgentStartQuestion::Choice));
+        self.ask(PendingAgentStart::Inspect { path }, AgentStartQuestion::Choice);
     }
 
     pub fn open_account_preference(
@@ -79,10 +86,23 @@ impl AgentStartQuestionModel {
         submission: TaskSubmission,
         question: AccountPreferenceQuestion,
     ) {
-        self.pending = Some((
+        self.ask(
             PendingAgentStart::Submit { path, submission },
             AgentStartQuestion::AccountPreference(question),
-        ));
+        );
+    }
+
+    fn ask(&mut self, start: PendingAgentStart, question: AgentStartQuestion) {
+        self.pending = Some((start, question));
+        self.picked = None;
+    }
+
+    pub fn pick(&mut self, answer: StartAnswer) {
+        self.picked = Some(answer);
+    }
+
+    pub fn picked(&self) -> Option<StartAnswer> {
+        self.picked
     }
 
     pub fn question(&self) -> Option<&AgentStartQuestion> {

@@ -1080,6 +1080,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "issue.tracker.browse",
         "issue.provider.browse",
         "issue.provider.transition",
+        "issue.provider.comment",
         "issue.comment",
         "issue.set",
         "issue.time",

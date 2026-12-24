@@ -150,6 +150,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "issue.tracker.browse",
     "issue.provider.browse",
     "issue.provider.transition",
+    "issue.provider.comment",
     "issue.comment",
     "issue.set",
     "issue.time",

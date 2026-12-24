@@ -300,7 +300,7 @@ pub use preview_snapshot::{
 };
 pub use project_config::{read_project_file, write_project_files};
 pub use pull::{
-    PullCheckpoint, configured_pull_policy, pull_branch,
+    PullCheckpoint, configured_pull_policy, has_tracked_changes, pull_branch,
     pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_checkpoint, pull_remote_name,
 };
 pub use push_target::{

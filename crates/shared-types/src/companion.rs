@@ -68,10 +68,11 @@ pub enum CompanionCapability {
     WriteIssues,
     ChangeRepository,
     SyncRepository,
+    RewriteRepository,
 }
 
 impl CompanionCapability {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::DecideApprovals,
         Self::CancelRuns,
         Self::SteerRuns,
@@ -84,6 +85,7 @@ impl CompanionCapability {
         Self::WriteIssues,
         Self::ChangeRepository,
         Self::SyncRepository,
+        Self::RewriteRepository,
     ];
     pub const UNANNOUNCED: [Self; 6] = [
         Self::DecideApprovals,
@@ -349,6 +351,10 @@ pub enum CompanionRequest {
         sequence: u64,
         action: CompanionAction,
     },
+    RewritePreview {
+        repository: String,
+        rewrite: CompanionRewrite,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,6 +395,10 @@ impl CompanionAction {
                     | CompanionRepositoryWork::Push { .. },
                 ..
             }) => CompanionCapability::SyncRepository,
+            Self::Repository(CompanionRepositoryWrite {
+                work: CompanionRepositoryWork::Rewrite { .. },
+                ..
+            }) => CompanionCapability::RewriteRepository,
             Self::Repository(_) => CompanionCapability::ChangeRepository,
         }
     }
@@ -432,6 +442,43 @@ pub enum CompanionRepositoryWork {
     Fetch,
     Pull,
     Push { publish: bool, seen: String },
+    Rewrite { rewrite: CompanionRewrite, stamp: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum CompanionRewrite {
+    DeleteBranch { reference: String },
+    DeleteTag { name: String },
+    DeleteStash { stash: String },
+    DeleteWorktree { worktree: String },
+    Discard { file: Option<String> },
+    Rebase { onto: String },
+    Restack,
+    LeasePush,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionRewritePreview {
+    pub stamp: String,
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub name: String,
+    pub target: Option<String>,
+    pub merged: Option<bool>,
+    pub default_branch: bool,
+    pub count: u64,
+    pub more: bool,
+    pub files: Vec<String>,
+    pub commits: Vec<CompanionRewriteCommit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionRewriteCommit {
+    pub subject: String,
+    pub author: Option<String>,
 }
 
 pub const COMPANION_FILE_STAGING_TARGET: &str = "single file:";
@@ -459,6 +506,8 @@ pub struct CompanionWorkspace {
     pub blocker: Option<CompanionWorkBlocker>,
     pub may_change: bool,
     pub may_sync: bool,
+    #[serde(default)]
+    pub may_rewrite: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -792,6 +841,9 @@ pub enum CompanionReply {
     Refused {
         code: String,
     },
+    RewritePreview {
+        preview: CompanionRewritePreview,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1034,6 +1086,8 @@ pub struct CompanionFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompanionWorktree {
+    #[serde(default)]
+    pub key: String,
     pub name: String,
     pub branch: Option<String>,
     pub locked: bool,

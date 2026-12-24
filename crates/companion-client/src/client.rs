@@ -13,9 +13,10 @@ use shared_types::companion::{
     CompanionChanges, CompanionDashboard, CompanionDeviceInfo, CompanionFileDiff, CompanionHistory,
     CompanionHistoryCursor, CompanionInbox, CompanionIssue, CompanionIssueList,
     CompanionIssueQuery, CompanionJobLog, CompanionPullRequest, CompanionRefs, CompanionReply,
-    CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewSummary, CompanionRun,
-    CompanionStashes, CompanionStatus, CompanionToolCall, CompanionWorkspace, CompanionWorktree,
-    MAX_COMPANION_TEXT_CHARACTERS, bounded_host_addresses, valid_relay_scheme,
+    CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewSummary,
+    CompanionRewrite, CompanionRewritePreview, CompanionRun, CompanionStashes, CompanionStatus,
+    CompanionToolCall, CompanionWorkspace, CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS,
+    bounded_host_addresses, valid_relay_scheme,
 };
 use shared_types::provider::ProviderReviewerCandidate;
 use tokio::runtime::Handle;
@@ -715,6 +716,17 @@ impl CompanionClient {
     pub async fn workspace(&self, repository: String) -> Result<CompanionWorkspace> {
         match self.request(CompanionRequest::Workspace { repository }).await? {
             CompanionReply::Workspace { workspace } => Ok(workspace),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn rewrite_preview(
+        &self,
+        repository: String,
+        rewrite: CompanionRewrite,
+    ) -> Result<CompanionRewritePreview> {
+        match self.request(CompanionRequest::RewritePreview { repository, rewrite }).await? {
+            CompanionReply::RewritePreview { preview } => Ok(preview),
             _ => self.unexpected(),
         }
     }

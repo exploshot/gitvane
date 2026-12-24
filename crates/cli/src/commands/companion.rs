@@ -69,6 +69,7 @@ pub enum Capability {
     Issues,
     LocalChanges,
     RemoteSync,
+    DeleteRewrite,
 }
 
 impl From<Capability> for CompanionCapability {
@@ -86,6 +87,7 @@ impl From<Capability> for CompanionCapability {
             Capability::Issues => Self::WriteIssues,
             Capability::LocalChanges => Self::ChangeRepository,
             Capability::RemoteSync => Self::SyncRepository,
+            Capability::DeleteRewrite => Self::RewriteRepository,
         }
     }
 }
@@ -193,6 +195,7 @@ fn capability_name(capability: CompanionCapability) -> &'static str {
         CompanionCapability::WriteIssues => "issues",
         CompanionCapability::ChangeRepository => "local-changes",
         CompanionCapability::SyncRepository => "remote-sync",
+        CompanionCapability::RewriteRepository => "delete-rewrite",
     }
 }
 

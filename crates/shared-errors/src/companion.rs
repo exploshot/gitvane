@@ -140,4 +140,12 @@ pub enum CompanionRejection {
     ActionUnconfirmed,
     #[error("the computer refused the request for a reason this app does not know")]
     HostRefused,
+    #[error("this worktree is kept; remove it on the computer")]
+    WorktreeProtected,
+    #[error("a copy of the changes cannot be saved; discard on the computer")]
+    DiscardNotSaved,
+    #[error("the rebase met conflicts and was undone")]
+    RebaseConflicts,
+    #[error("there is nothing to do here")]
+    NothingToDo,
 }

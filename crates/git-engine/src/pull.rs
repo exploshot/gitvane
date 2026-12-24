@@ -15,7 +15,7 @@ use crate::{
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remotes::{TransportCheckpointPhase, configured_fetch_refspecs, fetch_remote_cancellable},
-    repository::git_err,
+    repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
 };
 
@@ -496,6 +496,10 @@ fn dirty(repo: &Repository) -> Result<bool, Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
     Ok(!repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?.is_empty())
+}
+
+pub fn has_tracked_changes(repo_path: &str) -> Result<bool, Error> {
+    tracked_changes(&open_repository(repo_path)?)
 }
 
 fn tracked_changes(repo: &Repository) -> Result<bool, Error> {

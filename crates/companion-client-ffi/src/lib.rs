@@ -28,7 +28,8 @@ use shared_types::companion::{
     CompanionRepositoryWork as CoreRepositoryWork, CompanionRepositoryWrite as CoreRepositoryWrite,
     CompanionReview as CoreReview, CompanionReviewComment as CoreReviewComment,
     CompanionReviewFile as CoreReviewFile, CompanionReviewSummary as CoreReviewSummary,
-    CompanionReviewWrite as CoreReviewWrite, CompanionRun as CoreRun,
+    CompanionReviewWrite as CoreReviewWrite, CompanionRewrite as CoreRewrite,
+    CompanionRewritePreview as CoreRewritePreview, CompanionRun as CoreRun,
     CompanionRunStep as CoreRunStep, CompanionStashes as CoreStashes,
     CompanionStatus as CoreStatus, CompanionSwitchChoice as CoreSwitchChoice,
     CompanionToolCall as CoreToolCall, CompanionVerdict as CoreVerdict,
@@ -166,6 +167,7 @@ pub enum CompanionCapability {
     WriteIssues,
     ChangeRepository,
     SyncRepository,
+    RewriteRepository,
 }
 
 impl From<CoreCapability> for CompanionCapability {
@@ -183,6 +185,7 @@ impl From<CoreCapability> for CompanionCapability {
             CoreCapability::WriteIssues => Self::WriteIssues,
             CoreCapability::ChangeRepository => Self::ChangeRepository,
             CoreCapability::SyncRepository => Self::SyncRepository,
+            CoreCapability::RewriteRepository => Self::RewriteRepository,
         }
     }
 }
@@ -331,6 +334,7 @@ impl From<CoreStatus> for CompanionStatus {
 
 #[derive(uniffi::Record)]
 pub struct CompanionWorktree {
+    pub key: String,
     pub name: String,
     pub branch: Option<String>,
     pub locked: bool,
@@ -340,6 +344,7 @@ pub struct CompanionWorktree {
 impl From<CoreWorktree> for CompanionWorktree {
     fn from(worktree: CoreWorktree) -> Self {
         Self {
+            key: worktree.key,
             name: worktree.name,
             branch: worktree.branch,
             locked: worktree.locked,
@@ -1571,6 +1576,78 @@ pub enum CompanionRepositoryWork {
     Fetch,
     Pull,
     Push { publish: bool, seen: String },
+    Rewrite { rewrite: CompanionRewrite, stamp: String },
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionRewrite {
+    DeleteBranch { reference: String },
+    DeleteTag { name: String },
+    DeleteStash { stash: String },
+    DeleteWorktree { worktree: String },
+    Discard { file: Option<String> },
+    Rebase { onto: String },
+    Restack,
+    LeasePush,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionRewritePreview {
+    pub stamp: String,
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub name: String,
+    pub target: Option<String>,
+    pub merged: Option<bool>,
+    pub default_branch: bool,
+    pub count: u64,
+    pub more: bool,
+    pub files: Vec<String>,
+    pub commits: Vec<CompanionRewriteCommit>,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionRewriteCommit {
+    pub subject: String,
+    pub author: Option<String>,
+}
+
+impl From<CoreRewritePreview> for CompanionRewritePreview {
+    fn from(preview: CoreRewritePreview) -> Self {
+        Self {
+            stamp: preview.stamp,
+            head: preview.head,
+            branch: preview.branch,
+            name: preview.name,
+            target: preview.target,
+            merged: preview.merged,
+            default_branch: preview.default_branch,
+            count: preview.count,
+            more: preview.more,
+            files: preview.files,
+            commits: preview
+                .commits
+                .into_iter()
+                .map(|commit| CompanionRewriteCommit {
+                    subject: commit.subject,
+                    author: commit.author,
+                })
+                .collect(),
+        }
+    }
+}
+
+fn to_core_rewrite(rewrite: CompanionRewrite) -> CoreRewrite {
+    match rewrite {
+        CompanionRewrite::DeleteBranch { reference } => CoreRewrite::DeleteBranch { reference },
+        CompanionRewrite::DeleteTag { name } => CoreRewrite::DeleteTag { name },
+        CompanionRewrite::DeleteStash { stash } => CoreRewrite::DeleteStash { stash },
+        CompanionRewrite::DeleteWorktree { worktree } => CoreRewrite::DeleteWorktree { worktree },
+        CompanionRewrite::Discard { file } => CoreRewrite::Discard { file },
+        CompanionRewrite::Rebase { onto } => CoreRewrite::Rebase { onto },
+        CompanionRewrite::Restack => CoreRewrite::Restack,
+        CompanionRewrite::LeasePush => CoreRewrite::LeasePush,
+    }
 }
 
 #[derive(uniffi::Enum, Clone, Copy)]
@@ -1605,6 +1682,9 @@ fn to_core_work(work: CompanionRepositoryWork) -> CoreRepositoryWork {
         CompanionRepositoryWork::Push { publish, seen } => {
             CoreRepositoryWork::Push { publish, seen }
         }
+        CompanionRepositoryWork::Rewrite { rewrite, stamp } => {
+            CoreRepositoryWork::Rewrite { rewrite: to_core_rewrite(rewrite), stamp }
+        }
     }
 }
 
@@ -1623,6 +1703,7 @@ pub struct CompanionWorkspace {
     pub blocker: Option<CompanionWorkBlocker>,
     pub may_change: bool,
     pub may_sync: bool,
+    pub may_rewrite: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -1667,6 +1748,7 @@ impl From<CoreWorkspace> for CompanionWorkspace {
             staged_seen: workspace.staged_seen,
             may_change: workspace.may_change,
             may_sync: workspace.may_sync,
+            may_rewrite: workspace.may_rewrite,
             blocker: workspace.blocker.map(|blocker| match blocker {
                 CoreWorkBlocker::OperationInProgress => CompanionWorkBlocker::OperationInProgress,
                 CoreWorkBlocker::DetachedHead => CompanionWorkBlocker::DetachedHead,
@@ -1921,6 +2003,16 @@ impl CompanionClient {
         repository: String,
     ) -> Result<CompanionWorkspace, CompanionError> {
         self.core.workspace(repository).await.map(CompanionWorkspace::from).map_err(map_error)
+    }
+
+    pub async fn rewrite_preview(
+        &self,
+        repository: String,
+        rewrite: CompanionRewrite,
+    ) -> Result<CompanionRewritePreview, CompanionError> {
+        let rewrite = to_core_rewrite(rewrite);
+        let preview = self.core.rewrite_preview(repository, rewrite).await;
+        preview.map(CompanionRewritePreview::from).map_err(map_error)
     }
 
     pub async fn stashes(&self, repository: String) -> Result<CompanionStashes, CompanionError> {

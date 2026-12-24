@@ -48,9 +48,9 @@ use shared_types::companion::{
     CompanionHistory, CompanionHistoryCursor, CompanionIssueChange, CompanionIssueQuery,
     CompanionIssueWrite, CompanionOutcome, CompanionPullRequest, CompanionPullRequestWrite,
     CompanionReply, CompanionRepositoryWork, CompanionRepositoryWrite, CompanionRequest,
-    CompanionReviewSummary, CompanionReviewWrite, CompanionSwitchChoice, CompanionToolCall,
-    CompanionVerdict, CompanionWorkNote, CompanionWorkspace, CompanionWrite,
-    MAX_COMPANION_REPLY_BYTES, PairingLink,
+    CompanionReviewSummary, CompanionReviewWrite, CompanionRewrite, CompanionRewritePreview,
+    CompanionSwitchChoice, CompanionToolCall, CompanionVerdict, CompanionWorkNote,
+    CompanionWorkspace, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions, ProviderConnectRequest,
@@ -2532,4 +2532,205 @@ async fn a_stash_that_would_conflict_is_refused_before_any_file_is_written() {
     let held = std::fs::read_to_string(worked.browsed.directory.path().join(WORKED)).unwrap();
     assert_eq!(held, "three\n");
     assert!(!worked.repository.index().unwrap().has_conflicts());
+}
+
+impl Worked {
+    async fn preview(&self, rewrite: CompanionRewrite) -> CompanionRewritePreview {
+        let repository = self.browsed.repository.clone();
+        match self.browsed.ask(CompanionRequest::RewritePreview { repository, rewrite }).await {
+            Ok(CompanionReply::RewritePreview { preview }) => preview,
+            reply => panic!("no preview: {reply:?}"),
+        }
+    }
+
+    fn commit_on_side(&self, content: &str) -> git2::Oid {
+        let main = self.repository.head().unwrap().name().unwrap().to_owned();
+        let side = format!("refs/heads/{SIDE}");
+        if self.repository.find_reference(&side).is_err() {
+            let base = self.repository.find_commit(self.head()).unwrap();
+            self.repository.branch(SIDE, &base, false).unwrap();
+        }
+        self.repository.set_head(&side).unwrap();
+        self.checkout();
+        let commit = self.commit(content);
+        self.repository.set_head(&main).unwrap();
+        self.checkout();
+        commit
+    }
+
+    fn checkout(&self) {
+        let mut checkout = git2::build::CheckoutBuilder::new();
+        checkout.force();
+        self.repository.checkout_head(Some(&mut checkout)).unwrap();
+    }
+
+    fn content(&self) -> String {
+        std::fs::read_to_string(self.browsed.directory.path().join(WORKED)).unwrap()
+    }
+}
+
+async fn rewriting() -> Worked {
+    let worked = worked().await;
+    worked.allow(CompanionCapability::RewriteRepository, true);
+    worked
+}
+
+fn confirmed(
+    rewrite: CompanionRewrite,
+    shown: &CompanionRewritePreview,
+) -> CompanionRepositoryWork {
+    CompanionRepositoryWork::Rewrite { rewrite, stamp: shown.stamp.clone() }
+}
+
+fn delete_side() -> CompanionRewrite {
+    CompanionRewrite::DeleteBranch { reference: format!("refs/heads/{SIDE}") }
+}
+
+#[tokio::test]
+async fn nothing_is_deleted_without_the_right_or_the_shown_preview() {
+    let worked = rewriting().await;
+    let head = worked.head();
+    worked.commit_on_side("side\n");
+    let shown = worked.preview(delete_side()).await;
+    let unshown = CompanionRepositoryWork::Rewrite { rewrite: delete_side(), stamp: String::new() };
+
+    let guessed = worked.run(1, head, unshown).await;
+    refused(guessed, CompanionRejection::StateChanged);
+    worked.allow(CompanionCapability::RewriteRepository, false);
+    let withdrawn = worked.run(2, head, confirmed(delete_side(), &shown)).await;
+    refused(withdrawn, CompanionRejection::CapabilityMissing);
+    let repository = worked.browsed.repository.clone();
+    let request = CompanionRequest::RewritePreview { repository, rewrite: delete_side() };
+    refused(worked.browsed.ask(request).await.map(drop), CompanionRejection::CapabilityMissing);
+
+    assert!(worked.repository.find_branch(SIDE, git2::BranchType::Local).is_ok());
+}
+
+#[tokio::test]
+async fn a_change_after_the_preview_refuses_every_kind_of_rewrite() {
+    let worked = rewriting().await;
+    let directory = tempfile::tempdir().unwrap();
+    let tree = directory.path().join("tree");
+    worked.repository.worktree("tree", &tree, None).unwrap();
+    worked.commit_on_side("side\n");
+    let head = worked.commit("two\n");
+    let commit = worked.repository.find_object(head, None).unwrap();
+    worked.repository.tag_lightweight("mark", &commit, false).unwrap();
+    worked.write("kept\n");
+    let mut stashing = git2::Repository::open(worked.browsed.directory.path()).unwrap();
+    let author = git2::Signature::now("a", "a@example.com").unwrap();
+    let stash = stashing.stash_save(&author, "kept", None).unwrap().to_string();
+    worked.write("local\n");
+    let listed = CompanionRequest::Worktrees { repository: worked.browsed.repository.clone() };
+    let worktree = match worked.browsed.ask(listed).await {
+        Ok(CompanionReply::Worktrees { worktrees }) => {
+            worktrees.into_iter().find(|held| held.name == "tree").unwrap().key
+        }
+        reply => panic!("no worktrees: {reply:?}"),
+    };
+    let rewrites = [
+        delete_side(),
+        CompanionRewrite::DeleteTag { name: "mark".to_owned() },
+        CompanionRewrite::DeleteStash { stash },
+        CompanionRewrite::DeleteWorktree { worktree },
+        CompanionRewrite::Discard { file: None },
+    ];
+    let mut shown = Vec::new();
+    for rewrite in &rewrites {
+        shown.push(worked.preview(rewrite.clone()).await);
+    }
+
+    let first = worked.repository.find_commit(head).unwrap().parent_id(0).unwrap();
+    let first = worked.repository.find_object(first, None).unwrap();
+    worked.repository.branch(SIDE, first.as_commit().unwrap(), true).unwrap();
+    worked.repository.tag_lightweight("mark", &first, true).unwrap();
+    stashing.stash_drop(0).unwrap();
+    std::fs::write(tree.join("new.txt"), "new\n").unwrap();
+    worked.write("local, then more\n");
+
+    assert_eq!(rewrites.len(), shown.len());
+    for (sequence, (rewrite, shown)) in (1..).zip(rewrites.into_iter().zip(shown)) {
+        let ran = worked.run(sequence, head, confirmed(rewrite, &shown)).await;
+        refused(ran, CompanionRejection::StateChanged);
+    }
+    assert!(tree.join("new.txt").is_file());
+    assert_eq!(worked.content(), "local, then more\n");
+    assert!(worked.repository.find_reference("refs/tags/mark").is_ok());
+}
+
+#[tokio::test]
+async fn an_unmerged_branch_is_shown_with_its_commits_and_then_deleted() {
+    let worked = rewriting().await;
+    worked.commit_on_side("only there\n");
+
+    let shown = worked.preview(delete_side()).await;
+    assert_eq!((shown.merged, shown.count), (Some(false), 1));
+    assert_eq!(shown.commits[0].subject, "only there");
+    worked.run(1, worked.head(), confirmed(delete_side(), &shown)).await.unwrap();
+
+    assert!(worked.repository.find_branch(SIDE, git2::BranchType::Local).is_err());
+}
+
+#[tokio::test]
+async fn a_discard_from_the_phone_leaves_a_copy_that_can_be_restored() {
+    let worked = rewriting().await;
+    worked.write("local\n");
+    let rewrite = CompanionRewrite::Discard { file: None };
+
+    let shown = worked.preview(rewrite.clone()).await;
+    assert_eq!((shown.count, shown.files.clone()), (1, vec![WORKED.to_owned()]));
+    worked.run(1, worked.head(), confirmed(rewrite, &shown)).await.unwrap();
+
+    assert_eq!(worked.content(), "one\n");
+    let path = worked.browsed.directory.path().to_str().unwrap();
+    let saved = git_engine::list_discards(path).unwrap().entries;
+    assert_eq!(saved.len(), 1);
+    git_engine::restore_discard(path, &saved[0].id).unwrap();
+    assert_eq!(worked.content(), "local\n");
+}
+
+#[tokio::test]
+async fn a_rebase_with_conflicts_leaves_everything_as_before() {
+    let worked = rewriting().await;
+    worked.commit_on_side("theirs\n");
+    let head = worked.commit("ours\n");
+    let rewrite = CompanionRewrite::Rebase { onto: format!("refs/heads/{SIDE}") };
+
+    let shown = worked.preview(rewrite.clone()).await;
+    assert_eq!(shown.count, 1);
+    let ran = worked.run(1, head, confirmed(rewrite, &shown)).await;
+
+    refused(ran, CompanionRejection::RebaseConflicts);
+    assert_eq!(worked.head(), head);
+    assert_eq!(worked.content(), "ours\n");
+    assert_eq!(worked.repository.state(), git2::RepositoryState::Clean);
+}
+
+#[tokio::test]
+async fn a_forced_push_is_refused_when_the_remote_moved_after_the_preview() {
+    let worked = rewriting().await;
+    let branch = worked.branch();
+    let base = worked.head();
+    let (_directory, bare) = bare_origin(&worked);
+    let head = format!("refs/heads/{branch}");
+    let pushed = worked.commit("pushed\n");
+    let mut origin = worked.repository.find_remote("origin").unwrap();
+    origin.push(&[format!("{head}:{head}")], None).unwrap();
+    let mut config = worked.repository.config().unwrap();
+    config.set_str(&format!("branch.{branch}.remote"), "origin").unwrap();
+    config.set_str(&format!("branch.{branch}.merge"), &head).unwrap();
+    let base = worked.repository.find_object(base, None).unwrap();
+    worked.repository.reset(&base, git2::ResetType::Hard, None).unwrap();
+    let ours = worked.commit("rewritten\n");
+
+    let shown = worked.preview(CompanionRewrite::LeasePush).await;
+    assert_eq!((shown.count, shown.commits[0].subject.as_str()), (1, "pushed"));
+    let author = git2::Signature::now("b", "b@example.com").unwrap();
+    let held = bare.find_commit(pushed).unwrap();
+    let tree = held.tree().unwrap();
+    let theirs = bare.commit(Some(&head), &author, &author, "theirs", &tree, &[&held]).unwrap();
+    let ran = worked.run(1, ours, confirmed(CompanionRewrite::LeasePush, &shown)).await;
+
+    refused(ran, CompanionRejection::StateChanged);
+    assert_eq!(bare.refname_to_id(&head).unwrap(), theirs);
 }

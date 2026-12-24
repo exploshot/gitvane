@@ -23,9 +23,9 @@ use shared_types::companion::{
     CompanionFileComment, CompanionFileDiff, CompanionIssueChange, CompanionOutcome,
     CompanionReply, CompanionRepository, CompanionRepositoryWork, CompanionRequest,
     CompanionReview, CompanionReviewComment, CompanionReviewFile, CompanionReviewSummary,
-    CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall, CompanionWorktree,
-    CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS, PairingLink, bounded_host_addresses,
-    pairing_addresses, valid_relay_scheme,
+    CompanionRewrite, CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall,
+    CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS, PairingLink,
+    bounded_host_addresses, pairing_addresses, valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{ProviderChangedFile, ProviderReviewComment};
@@ -74,6 +74,7 @@ mod issues;
 mod pull_request;
 mod refresh;
 mod repository;
+mod rewrite;
 mod work;
 mod writing;
 
@@ -1081,10 +1082,17 @@ impl CompanionHost {
                     CompanionRepositoryWork::Fetch => "fetch",
                     CompanionRepositoryWork::Pull => "pull",
                     CompanionRepositoryWork::Push { .. } => "push",
+                    CompanionRepositoryWork::Rewrite { rewrite, .. } => rewrite_name(rewrite),
                 };
                 let repository = self.repository_name(&write.repository)?;
                 let subject = match &write.work {
-                    CompanionRepositoryWork::SwitchBranch { target, .. } => Some(target),
+                    CompanionRepositoryWork::SwitchBranch { target, .. }
+                    | CompanionRepositoryWork::Rewrite {
+                        rewrite:
+                            CompanionRewrite::DeleteBranch { reference: target }
+                            | CompanionRewrite::DeleteTag { name: target },
+                        ..
+                    } => Some(target),
                     _ => write.branch.as_ref(),
                 };
                 let subject = subject.map_or("", String::as_str);
@@ -1121,8 +1129,21 @@ impl CompanionHost {
         let read = RepositoryRead::Workspace {
             may_change: rights.contains(&CompanionCapability::ChangeRepository),
             may_sync: rights.contains(&CompanionCapability::SyncRepository),
+            may_rewrite: rights.contains(&CompanionCapability::RewriteRepository),
         };
         self.repository_read(device, repository, read).await
+    }
+
+    async fn rewrite_read(
+        &self,
+        device: &DeviceId,
+        repository: &str,
+        rewrite: CompanionRewrite,
+    ) -> Result<CompanionReply> {
+        if !self.require(device)?.capabilities.contains(&CompanionCapability::RewriteRepository) {
+            return Err(rejected(CompanionRejection::CapabilityMissing));
+        }
+        self.repository_read(device, repository, RepositoryRead::Rewrite(rewrite)).await
     }
 
     async fn prepare(
@@ -1248,7 +1269,9 @@ impl CompanionHost {
             });
             for action in interrupted {
                 let reason = match action.capability {
-                    CompanionCapability::ChangeRepository | CompanionCapability::SyncRepository => {
+                    CompanionCapability::ChangeRepository
+                    | CompanionCapability::SyncRepository
+                    | CompanionCapability::RewriteRepository => {
                         CompanionRejection::RepositoryOutcomeUnknown
                     }
                     _ => CompanionRejection::OutcomeUnknown,
@@ -1326,6 +1349,9 @@ impl CompanionHost {
             }
             CompanionRequest::Workspace { repository } => {
                 self.workspace_read(&device, &repository).await?
+            }
+            CompanionRequest::RewritePreview { repository, rewrite } => {
+                self.rewrite_read(&device, &repository, rewrite).await?
             }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,
@@ -1412,6 +1438,19 @@ async fn settle(work: impl Future<Output = Result<()>> + Send + 'static) -> Resu
 fn announce(acted: &broadcast::Sender<CompanionActionRecord>, record: CompanionActionRecord) {
     if acted.send(record).is_err() {
         tracing::debug!("no one follows companion actions");
+    }
+}
+
+fn rewrite_name(rewrite: &CompanionRewrite) -> &'static str {
+    match rewrite {
+        CompanionRewrite::DeleteBranch { .. } => "delete branch",
+        CompanionRewrite::DeleteTag { .. } => "delete tag",
+        CompanionRewrite::DeleteStash { .. } => "delete stash",
+        CompanionRewrite::DeleteWorktree { .. } => "delete worktree",
+        CompanionRewrite::Discard { .. } => "discard changes",
+        CompanionRewrite::Rebase { .. } => "rebase",
+        CompanionRewrite::Restack => "restack",
+        CompanionRewrite::LeasePush => "force push with lease",
     }
 }
 
@@ -1707,6 +1746,7 @@ fn paged_diff(
 
 fn worktree_summary(worktree: &Worktree) -> CompanionWorktree {
     CompanionWorktree {
+        key: rewrite::worktree_key(worktree),
         name: file_name(Path::new(&worktree.path)),
         branch: worktree.branch_name.as_deref().map(text),
         locked: worktree.locked,

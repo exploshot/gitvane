@@ -837,6 +837,7 @@ final class HostModel {
             }
             if case CompanionError.Refused(let code) = error, code != Refusal.actionLimit {
                 await readAgain(action)
+                if delivery == .notSent { return .refusing(code) }
             }
             return delivery
         }

@@ -177,6 +177,7 @@ impl RepositoryView {
             self.management.worktree_leases(),
             self.management.lease_state_confirmed(),
             &self.graph_worktrees(),
+            &self.worktree_overlaps,
         )
     }
 

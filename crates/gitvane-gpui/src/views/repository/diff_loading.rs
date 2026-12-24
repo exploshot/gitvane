@@ -530,6 +530,23 @@ impl RepositoryView {
         target: LfsDownloadTarget,
         cx: &mut Context<Self>,
     ) {
+        let request = LfsDownloadRequest {
+            blob_oid: target.oid.clone(),
+            remote_name: None,
+            preview: target.preview,
+            allow_server: None,
+            allow_storage: None,
+        };
+        self.start_lfs_download_request(slot, target, request, cx);
+    }
+
+    fn start_lfs_download_request(
+        &mut self,
+        slot: DiffSlot,
+        target: LfsDownloadTarget,
+        request: LfsDownloadRequest,
+        cx: &mut Context<Self>,
+    ) {
         if self.slot_diff(slot).is_downloading_lfs(&target.oid) {
             return;
         }
@@ -542,15 +559,10 @@ impl RepositoryView {
                 cancelled.store(true, std::sync::atomic::Ordering::SeqCst)
             })
         };
-        let request = LfsDownloadRequest {
-            blob_oid: target.oid.clone(),
-            remote_name: None,
-            preview: target.preview,
-        };
         let bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let loading = self.runtime.download_lfs_object(
             self.path.clone(),
-            request,
+            request.clone(),
             cancelled,
             Arc::clone(&bytes),
         );
@@ -565,22 +577,52 @@ impl RepositoryView {
                 return;
             };
             view.update(cx, |view, cx| {
+                if !view.slot_diff(slot).is_downloading_lfs(&oid) {
+                    return;
+                }
                 view.slot_diff_mut(slot).set_downloading_lfs(oid.clone(), false);
                 match outcome {
                     Ok(result) => view.apply_lfs_download(slot, &oid, preview, result.size, cx),
                     Err(error) if crate::jobs::is_cancelled(&error) => {}
                     Err(error) => {
+                        let weak = cx.weak_entity();
+                        let retry_target = target.clone();
+                        let retry_path = view.path.clone();
+                        let on_decide =
+                            Rc::new(move |request: Option<LfsDownloadRequest>, cx: &mut App| {
+                                if let Some(entity) = weak.upgrade() {
+                                    entity.update(cx, |view, cx| {
+                                        view.lfs_consent = None;
+                                        if let Some(request) = request
+                                            && view.path == retry_path
+                                        {
+                                            view.start_lfs_download_request(
+                                                slot,
+                                                retry_target.clone(),
+                                                request,
+                                                cx,
+                                            );
+                                        }
+                                        cx.notify();
+                                    });
+                                }
+                            });
+                        let Some(detail) = crate::organisms::LfsConsent::show_or_explain(
+                            &mut view.lfs_consent,
+                            &error,
+                            &request,
+                            on_decide,
+                            cx,
+                        ) else {
+                            cx.notify();
+                            return;
+                        };
                         let key = MessageKey::bare(
                             format!("lfs-download:{oid}"),
                             MessageKind::LfsDownloadFailed,
                         );
                         view.messages.update(cx, |messages, cx| {
-                            messages.push_keyed(
-                                key,
-                                copy::LFS_DOWNLOAD_FAILED,
-                                Some(error.to_string()),
-                                cx,
-                            )
+                            messages.push_keyed(key, copy::LFS_DOWNLOAD_FAILED, Some(detail), cx)
                         });
                     }
                 }
@@ -739,6 +781,8 @@ impl RepositoryView {
                     && let Some(counts) = self.inspected_working.change_counts()
                 {
                     self.worktree_counts.insert(path_text.clone(), WorktreeReadout::Counts(counts));
+                    self.worktree_touched
+                        .insert(path_text.clone(), self.inspected_working.touched_paths());
                 }
                 if target == WorkingTarget::Inspected {
                     self.select_first_inspected(cx);

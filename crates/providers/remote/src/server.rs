@@ -23,8 +23,8 @@ use shared_errors::{Error, ErrorClass, MessageAudience, RemoteCloneRefusal, Resu
 use shared_types::remote_catalog::{CatalogMethod, RepositoryGrants};
 use shared_types::remote_clone::MAX_CLONE_PROGRESS_BYTES;
 use shared_types::remote_codec::{
-    ProtocolBinding, RequestReplayGuard, decode_hello_unchecked, encode_version_refusal,
-    encode_welcome,
+    ProtocolBinding, RequestReplayGuard, RequestTransferBudget, decode_hello_unchecked,
+    encode_version_refusal, encode_welcome,
 };
 use shared_types::remote_events::{InvalidationOrder, RepositoryInvalidation};
 use shared_types::remote_leases::RemoteOccupiedRefusal;
@@ -53,6 +53,7 @@ use crate::host_paths::HostPaths;
 const READ_CANCELLATION_GRACE: Duration = Duration::from_millis(250);
 #[derive(Default)]
 struct RequestChunks {
+    decoded_budget: RequestTransferBudget,
     bytes: Vec<u8>,
     permit: Option<OwnedSemaphorePermit>,
     started: Option<Instant>,
@@ -83,6 +84,7 @@ impl RequestChunks {
         if kind != REQUEST_CHUNK_CONTINUATION && kind != REQUEST_CHUNK_FINAL {
             return Err(transport("invalid request chunk marker"));
         }
+        self.decoded_budget.accept(payload)?;
         let reservation = payload
             .len()
             .checked_mul(REQUEST_BUFFER_COPIES)
@@ -100,6 +102,7 @@ impl RequestChunks {
             REQUEST_CHUNK_CONTINUATION => Ok(None),
             REQUEST_CHUNK_FINAL => {
                 self.started = None;
+                self.decoded_budget = RequestTransferBudget::default();
                 let permit =
                     self.permit.take().ok_or_else(|| transport("request chunk permit missing"))?;
                 Ok(Some((std::mem::take(&mut self.bytes), permit)))
@@ -793,10 +796,12 @@ fn failure(
     if matches!(
         method,
         RpcMethod::RepositoryMutation
+            | RpcMethod::RepositoryLfsStore
             | RpcMethod::RepositoryJobCancel
             | RpcMethod::RepositoryTransport
             | RpcMethod::RepositoryConflictDispatch
-    ) && matches!(error.class(), ErrorClass::Transport | ErrorClass::Internal)
+    ) && !matches!(&error, Error::LfsDownload { .. })
+        && matches!(error.class(), ErrorClass::Transport | ErrorClass::Internal)
     {
         return Ok(RpcFailure {
             code: RpcFailureCode::OutcomeUnknown,

@@ -88,7 +88,7 @@ use crate::organisms::{
 use crate::organisms::{CardReview, ThreadAction, ThreadIntent};
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
-use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture, is_remote_path};
+use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture};
 use crate::shortcuts::{
     REVIEW_NEXT_PULL_REQUEST_ID, REVIEW_PREVIOUS_PULL_REQUEST_ID, ShortcutRegistry,
 };
@@ -231,6 +231,7 @@ pub struct ReviewView {
     preview_runtime: PreviewRuntimeState,
     preview_card: CommitCard,
     install_confirm: bool,
+    lfs_consent: Option<crate::organisms::LfsConsent>,
     bar: PullRequestBarState,
     repository: Option<WeakEntity<RepositoryView>>,
     repository_watch: Option<Subscription>,
@@ -374,6 +375,7 @@ impl ReviewView {
             preview_runtime: PreviewRuntimeState::default(),
             preview_card: CommitCard::default(),
             install_confirm: false,
+            lfs_consent: None,
             bar: PullRequestBarState::default(),
             repository: None,
             repository_watch: None,

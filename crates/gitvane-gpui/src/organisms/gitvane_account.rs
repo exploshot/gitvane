@@ -9,7 +9,7 @@ use shared_types::gitvane_account::{
 
 use super::modal_overlay::{ModalSections, ModalShell, modal_shell};
 use crate::atoms::{
-    ActionHandler, ScrollRegion, action_click, muted_text, press, press_if, section_title,
+    ActionHandler, ScrollRegion, action_press, action_press_if, muted_text, section_title,
     text_action,
 };
 use crate::copy;
@@ -39,12 +39,12 @@ pub fn gitvane_account_row(
         GitVaneConnectionState::Connected | GitVaneConnectionState::Revoked => Some(text_action(
             ACCOUNT_GITVANE_DISCONNECT_ID,
             copy::ACCOUNT_GITVANE_DISCONNECT,
-            press_if(!busy, action_click(on_action, AccountAction::DisconnectGitVane)),
+            action_press_if(!busy, on_action, AccountAction::DisconnectGitVane),
         )),
         GitVaneConnectionState::Disconnected => Some(text_action(
             ACCOUNT_GITVANE_CONNECT_ID,
             copy::ACCOUNT_GITVANE_CONNECT,
-            press_if(!busy, action_click(on_action, AccountAction::ConnectGitVane)),
+            action_press_if(!busy, on_action, AccountAction::ConnectGitVane),
         )),
         _ => None,
     };
@@ -87,12 +87,9 @@ pub fn gitvane_sign_in_modal(
             Some(props.enrollment.user_code.as_str()),
             Some(props.enrollment.expires_in_seconds),
             DeviceCodeActions {
-                open: press(action_click(on_action, AccountAction::OpenGitVaneVerification)),
-                copy: press(action_click(on_action, AccountAction::CopyGitVaneCode)),
-                cancel: press_if(
-                    !props.calling,
-                    action_click(on_action, AccountAction::CancelGitVane),
-                ),
+                open: action_press(on_action, AccountAction::OpenGitVaneVerification),
+                copy: action_press(on_action, AccountAction::CopyGitVaneCode),
+                cancel: action_press_if(!props.calling, on_action, AccountAction::CancelGitVane),
             },
         ))
         .child(muted_text(INVITE_ONLY));

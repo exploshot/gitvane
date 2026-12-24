@@ -503,7 +503,8 @@ pub fn require_readable(notices: &[DependencyNotice]) -> Result<()> {
     let unreadable = notices.iter().find_map(|notice| match notice {
         DependencyNotice::UnreadableManifest { manifest, detail } => Some((manifest, detail)),
         DependencyNotice::AmbiguousLockfiles { .. }
-        | DependencyNotice::UnreadableLockfile { .. } => None,
+        | DependencyNotice::UnreadableLockfile { .. }
+        | DependencyNotice::UnreadableLicenses { .. } => None,
     });
     match unreadable {
         Some((manifest, detail)) => Err(revision::invalid_at(manifest, detail)),
@@ -873,6 +874,9 @@ where
     };
     let head_rows = if scan {
         require_online(&settings)?;
+        let path = workspace_runtime::repository_settings::identity(repository)?;
+        let policies =
+            crate::dependency_policy::read(state, &git_engine::repository_identity(path)?)?;
         let head = &head_rows.direct;
         let visible: Vec<_> = head
             .iter()
@@ -883,8 +887,9 @@ where
             .filter(|candidate| head.iter().filter(|row| candidate.matches(row)).count() == 1)
             .take(MAX_ONLINE_SCAN_ROWS)
             .collect();
+        let timed = policies.cooldown.days_for(Ecosystem::Npm) > 0;
         Arc::from(
-            scan_prepared(scope, head_rows.direct.to_vec(), &visible, &settings, state)
+            scan_prepared(scope, head_rows.direct.to_vec(), &visible, &settings, state, timed)
                 .await?
                 .insights,
         )
@@ -1037,6 +1042,7 @@ pub async fn scan_prepared(
     visible: &[DependencyInsightSelector],
     settings: &DependencyInsightSettings,
     state: &store::SqlStore,
+    include_release_times: bool,
 ) -> Result<DependencyInsightReport> {
     let transport = providers::release::RegistryReleaseTransport::new(
         providers::release::ReqwestReleaseHttp::new()?,
@@ -1046,6 +1052,7 @@ pub async fn scan_prepared(
         visible,
         settings,
         &transport,
+        include_release_times,
         || async { configured_settings(state) },
         || Ok(()),
     )
@@ -1062,6 +1069,7 @@ pub async fn scan_rows<F, Fut, C, E>(
     visible: &[DependencyInsightSelector],
     settings: &DependencyInsightSettings,
     transport: &dyn providers::release::ReleaseTransport,
+    include_release_times: bool,
     load_settings: F,
     checkpoint: C,
 ) -> std::result::Result<DependencyInsightReport, E>
@@ -1091,6 +1099,7 @@ where
                     &row.identity,
                     &row.declared.raw,
                     row.resolved.as_ref().map(|resolved| resolved.version.as_str()),
+                    include_release_times,
                     transport,
                 )
                 .await?;
@@ -1247,8 +1256,17 @@ pub enum ReleaseLookup<'a> {
 
 type ReleaseKey<'a> = [&'a str; 4];
 
-fn release_key<'a>(row: &'a DependencyInsight, resolved: &'a ResolvedVersion) -> ReleaseKey<'a> {
-    [row.identity.ecosystem.name(), &row.identity.name, &row.declared.raw, &resolved.version]
+fn release_key<'a>(
+    row: &'a DependencyInsight,
+    resolved: &'a ResolvedVersion,
+    policies: &DependencyPolicyState,
+) -> ReleaseKey<'a> {
+    let mut key =
+        [row.identity.ecosystem.name(), &row.identity.name, &row.declared.raw, &resolved.version];
+    if policies.cooldown.days_for(Ecosystem::Npm) > 0 && row.identity.ecosystem == Ecosystem::Npm {
+        key[0] = shared_types::dependency_insights::NPM_RELEASE_TIMES_CACHE_KEY;
+    }
+    key
 }
 
 async fn settle_release<'a>(
@@ -1263,6 +1281,7 @@ async fn settle_release<'a>(
         &row.identity,
         constraint,
         Some(installed),
+        key[0] == shared_types::dependency_insights::NPM_RELEASE_TIMES_CACHE_KEY,
         transport,
     )
     .await;
@@ -1327,7 +1346,7 @@ where
     let mut missing: BTreeMap<ReleaseKey<'_>, &DependencyInsight> = BTreeMap::new();
     for &(row, resolved) in &candidates {
         checkpoint()?;
-        let key = release_key(row, resolved);
+        let key = release_key(row, resolved, policies);
         if settled.contains_key(&key) || missing.contains_key(&key) {
             continue;
         }
@@ -1371,7 +1390,7 @@ where
     }
     for (row, resolved) in candidates {
         let ecosystem = row.identity.ecosystem;
-        let availability = match settled.get(&release_key(row, resolved)) {
+        let availability = match settled.get(&release_key(row, resolved, policies)) {
             Some(Ok(availability)) => availability.clone(),
             Some(Err(error)) => {
                 fetch.record_failure(ecosystem, error);

@@ -46,6 +46,7 @@ use crate::message_insights::{MessageInsightsSample, analyze_sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_types::MessageInsights;
 
+const DEFAULT_REMOTE: &str = "origin";
 const STARTUP_TARGET: &str = "gitvane::startup";
 const RANGE_READ_EVENT: &str = "history_range_read";
 const MILLIS_PER_SECOND: f64 = 1000.0;
@@ -67,6 +68,23 @@ const METADATA_REFRESH_SETTLE: Duration = Duration::from_millis(40);
 pub type InProgressOperations = git_engine::InProgressOperations;
 
 pub const MAX_ISSUE_PREFIX_REFS: usize = 256;
+
+pub fn default_remote_name<'a>(
+    remotes: &'a [RemoteEntry],
+    remembered: Option<&str>,
+) -> Option<&'a str> {
+    let named = |name: &str| remotes.iter().find(|remote| remote.name == name);
+    if let Some(remembered) = remembered.and_then(named) {
+        return Some(&remembered.name);
+    }
+    if let Some(origin) = named(DEFAULT_REMOTE) {
+        return Some(&origin.name);
+    }
+    match remotes {
+        [only] => Some(&only.name),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -117,6 +135,11 @@ pub fn retry_automatic_refresh<T>(
     deny_unknown_fields
 )]
 pub enum ReadOperation {
+    LfsDownloadInfo {
+        blob_oid: String,
+        preview: shared_types::LfsPreviewUse,
+        remote_name: Option<String>,
+    },
     CurrentOwnershipGaps {
         since: i64,
         provider_kind: Option<shared_types::provider::ProviderKind>,
@@ -487,6 +510,7 @@ pub struct RevealRead {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
+    LfsDownloadInfo(shared_types::RemoteLfsDownloadInfo),
     OwnershipGaps(shared_types::repository_insights::OwnershipGaps),
     MessageInsights(MessageInsights),
     MessageInsightsSample(MessageInsightsSample),
@@ -696,6 +720,7 @@ impl ReadOperation {
             Self::DiffFiles { .. } => "list_diff_files",
             Self::DiffStats { .. } => "get_diff_file_stats",
             Self::DiffFile { .. } => "get_diff_file",
+            Self::LfsDownloadInfo { .. } => "read_lfs_download_info",
             Self::ImageBlob { .. } => "read_image_blob",
             Self::UassetSummary { .. } => "read_uasset_summary",
             Self::ReviewFileDiff { .. } => "get_review_file_diff",
@@ -821,6 +846,7 @@ impl ReadOperation {
             Self::DiffFiles { .. } => GitOperationKind::DiffFiles,
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFile { .. } => GitOperationKind::Read,
+            Self::LfsDownloadInfo { .. } => GitOperationKind::Read,
             Self::ImageBlob { .. } => GitOperationKind::Read,
             Self::UassetSummary { .. } => GitOperationKind::Read,
             Self::ReviewFileDiff { .. } => GitOperationKind::Read,
@@ -934,6 +960,7 @@ impl ReadResult {
         into_diff_files => DiffFiles: Vec<DiffFileSummary>,
         into_diff_stats => DiffStats: Vec<DiffFileStats>,
         into_diff_file => DiffFile: DiffFile,
+        into_lfs_download_info => LfsDownloadInfo: shared_types::RemoteLfsDownloadInfo,
         into_image_blob => ImageBlob: ImageBlobRead,
         into_uasset_summary => UassetSummary: UassetSummaryRead,
         into_review_file_diff => ReviewFileDiff: Option<DiffFile>,
@@ -1086,6 +1113,7 @@ impl ReadResult {
                 | (Self::DiffFiles(_), ReadOperation::DiffFiles { .. })
                 | (Self::DiffStats(_), ReadOperation::DiffStats { .. })
                 | (Self::DiffFile(_), ReadOperation::DiffFile { .. })
+                | (Self::LfsDownloadInfo(_), ReadOperation::LfsDownloadInfo { .. })
                 | (Self::ImageBlob(_), ReadOperation::ImageBlob { .. })
                 | (Self::UassetSummary(_), ReadOperation::UassetSummary { .. })
                 | (Self::ReviewFileDiff(_), ReadOperation::ReviewFileDiff { .. })
@@ -1892,6 +1920,7 @@ fn dispatch_read(
                 &ecosystems,
                 services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
                 &DEPENDENCY_INDEX,
+                checkpoint,
             )?;
             validated(
                 ReadResult::DependencyInventory(outcome),
@@ -1919,6 +1948,7 @@ fn dispatch_read(
                 &manifest,
                 services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
                 &DEPENDENCY_INDEX,
+                checkpoint,
             )?;
             validated(
                 ReadResult::DependencyTree(view),
@@ -2155,6 +2185,23 @@ fn dispatch_read(
         ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
             git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
         )),
+        ReadOperation::LfsDownloadInfo { blob_oid, preview, remote_name } => {
+            let object = git_engine::lfs_object_to_download(path, &blob_oid, preview)?;
+            let remotes = git_engine::list_remotes(path)?;
+            let name = match remote_name.as_deref() {
+                Some(name) => name,
+                None => default_remote_name(&remotes, None).ok_or(Error::LfsDownload {
+                    host: None,
+                    reason: shared_errors::LfsDownloadRefusal::NoRemote,
+                })?,
+            };
+            let endpoint = git_engine::remote_workspace_lfs_endpoint(path, name)?;
+            Ok(ReadResult::LfsDownloadInfo(shared_types::RemoteLfsDownloadInfo {
+                oid: object.oid().to_owned(),
+                size: object.size(),
+                endpoint_url: endpoint.url().to_owned(),
+            }))
+        }
         ReadOperation::ImageBlob { oid } => {
             Ok(ReadResult::ImageBlob(git_engine::read_image_blob(path, &oid)?))
         }

@@ -365,13 +365,13 @@ pub fn pull_request_list(result: &PrPageResponse) -> String {
                 item.number.to_string(),
                 sanitize(&item.title),
                 state(&item.state),
-                optional_flag(item.display.draft),
+                optional_value(item.display.draft),
                 optional(item.author.as_deref()),
                 labels(item.labels.as_deref()),
                 optional(item.display.base_branch.as_deref().or(item.base_oid.as_deref())),
                 optional(item.display.head_branch.as_deref().or(Some(item.head_oid.as_str()))),
                 review_decision(item.review_decision),
-                optional_count(item.display.comment_count),
+                optional_value(item.display.comment_count),
                 match item.provider_updated_at {
                     Some(value) => value.to_string(),
                     None => String::new(),
@@ -403,14 +403,14 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
     ];
     let display = &result.display;
     let display_values = [
-        optional_flag(display.draft),
+        optional_value(display.draft),
         available(display.head_branch.as_deref()),
         available(display.base_branch.as_deref()),
         ci_state(display.ci_rollup.as_deref()),
-        optional_count(display.ci_success_count),
-        optional_count(display.ci_failure_count),
-        optional_count(display.ci_cancelled_count),
-        optional_count(display.ci_pending_count),
+        optional_value(display.ci_success_count),
+        optional_value(display.ci_failure_count),
+        optional_value(display.ci_cancelled_count),
+        optional_value(display.ci_pending_count),
         listed(display.reviewers.as_deref(), |reviewer| {
             let kind = match reviewer.kind {
                 Some(PullRequestReviewerDisplayKind::User) => REVIEWER_USER,
@@ -422,10 +422,10 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
                 reviewer.avatar_url.as_deref(),
             )
         }),
-        optional_count(display.comment_count),
-        optional_count(display.additions),
-        optional_count(display.deletions),
-        optional_count(display.changed_file_count),
+        optional_value(display.comment_count),
+        optional_value(display.additions),
+        optional_value(display.deletions),
+        optional_value(display.changed_file_count),
         listed(display.labels.as_deref(), |label| {
             with_detail(sanitize(&label.name), label.color.as_deref())
         }),
@@ -479,14 +479,7 @@ fn available(value: Option<&str>) -> String {
     }
 }
 
-fn optional_count(value: Option<i64>) -> String {
-    match value {
-        Some(value) => value.to_string(),
-        None => UNAVAILABLE.to_owned(),
-    }
-}
-
-fn optional_flag(value: Option<bool>) -> String {
+fn optional_value(value: Option<impl ToString>) -> String {
     match value {
         Some(value) => value.to_string(),
         None => UNAVAILABLE.to_owned(),

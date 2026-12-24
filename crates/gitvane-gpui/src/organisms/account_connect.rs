@@ -6,8 +6,8 @@ use shared_types::provider::{ProviderKind, ProviderSignInStatus};
 
 use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusWire, action_click, button, edit_action, muted_text, press,
-    press_if, section_title, text_action, text_input,
+    ActionHandler, ButtonKind, FocusWire, action_press, action_press_if, button, edit_action,
+    muted_text, section_title, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -93,12 +93,12 @@ fn prefix_panel(form: &AccountForm, on_action: &ActionHandler<AccountAction>) ->
                 .child(text_action(
                     ACCOUNT_BIND_PREFIXES_ID,
                     copy::ACCOUNT_BIND_PREFIXES,
-                    press(action_click(on_action, AccountAction::BindPrefixes)),
+                    action_press(on_action, AccountAction::BindPrefixes),
                 ))
                 .child(text_action(
                     ACCOUNT_CLEAR_PREFIXES_ID,
                     copy::ACCOUNT_CLEAR_PREFIXES,
-                    press(action_click(on_action, AccountAction::ClearPrefixes)),
+                    action_press(on_action, AccountAction::ClearPrefixes),
                 )),
         )
 }
@@ -128,10 +128,7 @@ fn sign_in_panel(
             Some(text_action(
                 id,
                 label,
-                press_if(
-                    availability.startable(),
-                    action_click(on_action, AccountAction::SignIn(kind)),
-                ),
+                action_press_if(availability.startable(), on_action, AccountAction::SignIn(kind)),
             ))
         });
         return panel
@@ -151,15 +148,13 @@ fn sign_in_panel(
             .child(layout::row(layout::LOOSE).children(buttons));
     };
     let actions = DeviceCodeActions {
-        open: press_if(
+        open: action_press_if(
             status.verification_url.is_some(),
-            action_click(on_action, AccountAction::OpenVerification),
+            on_action,
+            AccountAction::OpenVerification,
         ),
-        copy: press_if(
-            status.user_code.is_some(),
-            action_click(on_action, AccountAction::CopyCode),
-        ),
-        cancel: press(action_click(on_action, AccountAction::CancelSignIn)),
+        copy: action_press_if(status.user_code.is_some(), on_action, AccountAction::CopyCode),
+        cancel: action_press(on_action, AccountAction::CancelSignIn),
     };
     panel
         .children(sign_in_line(status.state).map(|line| {
@@ -280,13 +275,13 @@ pub fn account_dialog(
                 ButtonKind::Secondary,
                 ACCOUNT_CANCEL_ID,
                 copy::CANCEL,
-                press(action_click(on_action, AccountAction::Close)),
+                action_press(on_action, AccountAction::Close),
             ),
             submit: button(
                 ButtonKind::Primary,
                 ACCOUNT_SUBMIT_ID,
                 submit_label,
-                press(action_click(on_action, AccountAction::Submit)),
+                action_press(on_action, AccountAction::Submit),
             ),
         },
         focus,
@@ -302,7 +297,7 @@ fn open_button(
     (focus, cx): FocusWire,
     on_action: &ActionHandler<AccountAction>,
 ) -> AnyElement {
-    let open = press(action_click(on_action, AccountAction::PickKind(kind)));
+    let open = action_press(on_action, AccountAction::PickKind(kind));
     focus.wrap_static(button(ButtonKind::Primary, id, label, open), id, cx).into_any_element()
 }
 
@@ -347,7 +342,7 @@ pub fn tracker_connect(
         text_action(
             ACCOUNT_REMOVE_REMAINING_ID,
             copy::ACCOUNT_REMOVE_REMAINING,
-            press(action_click(on_action, AccountAction::RemoveRemaining)),
+            action_press(on_action, AccountAction::RemoveRemaining),
         )
         .into_any_element()
     });

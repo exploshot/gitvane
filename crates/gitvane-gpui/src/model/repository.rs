@@ -87,6 +87,7 @@ pub struct RefRowView {
     pub readout: Option<WorktreeReadout>,
     pub tooltip: Option<TooltipCard>,
     pub meta: Option<String>,
+    pub overlap_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -887,6 +888,7 @@ fn branch_row(
         readout: None,
         tooltip: Some(tooltip),
         meta: None,
+        overlap_hint: None,
     }
 }
 
@@ -1052,6 +1054,7 @@ pub(super) fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowVi
         readout: None,
         tooltip: None,
         meta: None,
+        overlap_hint: None,
     }
 }
 
@@ -1171,6 +1174,19 @@ pub fn with_worktree_readouts(
                 Some((current_path, readout)) if current_path == path => Some(readout),
                 _ => readouts.get(path).copied(),
             };
+        }
+    }
+    sections
+}
+
+pub fn with_worktree_overlaps(
+    mut sections: Vec<RefSection>,
+    overlaps: &BTreeMap<String, String>,
+) -> Vec<RefSection> {
+    let rows = sections.iter_mut().flat_map(|section| section.groups.iter_mut());
+    for row in rows.flat_map(|group| group.rows.iter_mut()) {
+        if let Some(path) = row.id.strip_prefix(WORKTREE_ID_PREFIX) {
+            row.overlap_hint = overlaps.get(path).cloned();
         }
     }
     sections

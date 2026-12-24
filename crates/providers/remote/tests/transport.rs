@@ -659,28 +659,37 @@ async fn oversized_or_interrupted_request_chunks_never_execute() -> TestResult {
         bounded.buffered_bytes = MAX_CHUNKED_REQUEST_WIRE_BYTES * 2 + bounded.response_bytes;
         let request_bytes = bounded.request_bytes;
         let (mut socket, welcome, task) = raw(server(Arc::clone(&state), bounded)?).await?;
+        let mut entry = request(&welcome)?;
+        entry.method = RpcMethod::RepositoryMutation;
+        entry.params =
+            Operation::PaddedMutation { padding: "x".repeat(MAX_CHUNKED_REQUEST_BYTES + 1) };
+        let encoded = serde_json::to_vec(&entry)?;
+        let mut chunks = encoded.chunks(request_bytes - REQUEST_CHUNK_MARKER_BYTES);
+        let first = chunks.next().ok_or("missing first chunk")?;
+        let mut first_frame = vec![REQUEST_CHUNK_CONTINUATION];
+        first_frame.extend_from_slice(first);
+        socket.send(Message::Binary(first_frame.into())).await?;
         if interrupted {
-            socket.send(Message::Binary(vec![0, b'{'].into())).await?;
             socket.send(Message::Text(serde_json::to_string(&request(&welcome)?)?.into())).await?;
         } else {
-            let mut chunk = vec![b'x'; request_bytes];
-            chunk[0] = 0;
-            let chunk_payload_bytes = request_bytes - 1;
-            for _ in 0..MAX_CHUNKED_REQUEST_WIRE_BYTES / chunk_payload_bytes {
-                socket.send(Message::Binary(chunk.clone().into())).await?;
+            for chunk in chunks {
+                let mut frame = vec![REQUEST_CHUNK_CONTINUATION];
+                frame.extend_from_slice(chunk);
+                socket.send(Message::Binary(frame.into())).await?;
             }
-            let remainder = MAX_CHUNKED_REQUEST_WIRE_BYTES % chunk_payload_bytes;
-            let mut final_chunk = vec![b'x'; remainder + 2];
-            final_chunk[0] = 1;
-            socket.send(Message::Binary(final_chunk.into())).await?;
         }
         let result = timeout(WAIT, task).await??;
-        let Err(Error::RemoteTransport { reason }) = result else {
-            panic!("invalid request chunks must close the session: {result:?}");
-        };
-        let expected =
-            if interrupted { "request chunks interrupted" } else { "request chunk exceeds limit" };
-        assert_eq!(reason, expected);
+        if interrupted {
+            assert!(matches!(
+                result,
+                Err(Error::RemoteTransport { reason: "request chunks interrupted" })
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                Err(Error::RemoteProtocol { reason: RemoteProtocolRefusal::FrameTooLarge })
+            ));
+        }
         assert_eq!(state.started.load(Ordering::SeqCst), 0);
     }
     Ok(())

@@ -163,6 +163,22 @@ impl ReviewView {
     }
 
     pub(super) fn start_lfs_download(&mut self, target: LfsDownloadTarget, cx: &mut Context<Self>) {
+        let request = LfsDownloadRequest {
+            blob_oid: target.oid.clone(),
+            remote_name: None,
+            preview: target.preview,
+            allow_server: None,
+            allow_storage: None,
+        };
+        self.start_lfs_download_request(target, request, cx);
+    }
+
+    fn start_lfs_download_request(
+        &mut self,
+        target: LfsDownloadTarget,
+        request: LfsDownloadRequest,
+        cx: &mut Context<Self>,
+    ) {
         let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
             return;
         };
@@ -178,14 +194,13 @@ impl ReviewView {
                 cancelled.store(true, std::sync::atomic::Ordering::SeqCst)
             })
         };
-        let request = LfsDownloadRequest {
-            blob_oid: target.oid.clone(),
-            remote_name: None,
-            preview: target.preview,
-        };
         let bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let loading =
-            self.runtime.download_lfs_object(path.clone(), request, cancelled, Arc::clone(&bytes));
+        let loading = self.runtime.download_lfs_object(
+            path.clone(),
+            request.clone(),
+            cancelled,
+            Arc::clone(&bytes),
+        );
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let oid = target.oid.clone();
         let preview = target.preview;
@@ -197,22 +212,54 @@ impl ReviewView {
                 return;
             };
             view.update(cx, |view, cx| {
+                if !view.model.diff().is_downloading_lfs(&oid) {
+                    return;
+                }
                 view.model.diff_mut().set_downloading_lfs(oid.clone(), false);
                 match outcome {
                     Ok(result) => view.apply_lfs_download(&oid, preview, result.size, path, cx),
                     Err(error) if crate::jobs::is_cancelled(&error) => {}
                     Err(error) => {
+                        let weak = cx.weak_entity();
+                        let retry_target = target.clone();
+                        let retry_path = path.clone();
+                        let on_decide =
+                            Rc::new(move |request: Option<LfsDownloadRequest>, cx: &mut App| {
+                                if let Some(entity) = weak.upgrade() {
+                                    entity.update(cx, |view, cx| {
+                                        view.lfs_consent = None;
+                                        if let Some(request) = request
+                                            && view
+                                                .linked
+                                                .as_ref()
+                                                .is_some_and(|linked| linked.path == retry_path)
+                                        {
+                                            view.start_lfs_download_request(
+                                                retry_target.clone(),
+                                                request,
+                                                cx,
+                                            );
+                                        }
+                                        cx.notify();
+                                    });
+                                }
+                            });
+                        let Some(detail) = crate::organisms::LfsConsent::show_or_explain(
+                            &mut view.lfs_consent,
+                            &error,
+                            &request,
+                            on_decide,
+                            cx,
+                        ) else {
+                            cx.notify();
+                            return;
+                        };
                         let key = MessageKey::bare(
                             format!("lfs-download:{oid}"),
                             MessageKind::LfsDownloadFailed,
                         );
                         view.messages.update(cx, |messages, cx| {
-                            messages.push_keyed(
-                                key,
-                                copy::LFS_DOWNLOAD_FAILED,
-                                Some(error.to_string()),
-                                cx,
-                            )
+                            messages.push_keyed(key, copy::LFS_DOWNLOAD_FAILED, Some(detail), cx)
                         });
                     }
                 }

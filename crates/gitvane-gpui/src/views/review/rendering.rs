@@ -189,10 +189,6 @@ impl Render for ReviewView {
                 entity.update(cx, |view, cx| view.start_lfs_download(target, cx));
             })
         };
-        let lfs_remote = match &self.linked {
-            Some(linked) => is_remote_path(&linked.path),
-            None => true,
-        };
         let picture_of = |email: &str| self.model.picture_of(email);
         let head = self.model.blame_target().map(|target| target.revision);
         let blame_card = self.blame_card_host(cx);
@@ -251,7 +247,6 @@ impl Render for ReviewView {
                 }),
                 relation: None,
                 on_lfs_download: &on_lfs_download,
-                lfs_remote,
             },
             &on_layout,
         );
@@ -320,6 +315,7 @@ impl Render for ReviewView {
             )
         });
         let on_preview_hover = Self::preview_card_hover(cx);
+        let lfs_consent = self.lfs_consent.as_mut().map(|question| question.render(window, cx));
         let install_dialog = self.install_confirm.then(|| {
             scrim_modal(discard_confirmation(
                 REVIEW_PREVIEW_INSTALL_CONFIRMATION,
@@ -658,6 +654,7 @@ impl Render for ReviewView {
         .children(self.range_held().then(|| Self::gesture_tracker(entity.clone())))
         .children(dialog)
         .children(install_dialog)
+        .children(lfs_consent)
         .children(self.stack_open.then(|| stack_modal(&self.stack, &on_action)))
         .children(preview_card)
         .children(dependency_card)

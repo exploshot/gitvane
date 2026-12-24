@@ -4,9 +4,9 @@ use gpui::{AnyElement, Div, SharedString, div, px};
 
 use super::dependency_package_facts::{listed_section, section};
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ChipSize, ScrollRegion, action_click, button,
-    dialog_panel, meta_text, mono_text, muted_text, outline_chip, press, press_if, pressable,
-    skeleton_line, text_action,
+    ActionHandler, BadgeTone, ButtonKind, ChipSize, ScrollRegion, action_press, action_press_if,
+    button, dialog_panel, meta_text, mono_text, muted_text, outline_chip, pressable, skeleton_line,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -53,7 +53,7 @@ fn tree_row(
         return content.into_any_element();
     }
     let id = dependencies_part_id(DEPENDENCIES_PART_TREE, position);
-    let click = press(action_click(on_action, DependencyAction::ToggleTreeNode(position)));
+    let click = action_press(on_action, DependencyAction::ToggleTreeNode(position));
     pressable(content, id, click).into_any_element()
 }
 
@@ -68,7 +68,7 @@ fn usage_group(group: &UsageGroupView, on_action: &ActionHandler<DependencyActio
                 .child(text_action(
                     id,
                     SharedString::from(row.location.clone()),
-                    press(action_click(on_action, DependencyAction::OpenUsage(row.index))),
+                    action_press(on_action, DependencyAction::OpenUsage(row.index)),
                 ))
                 .child(mono_text(SharedString::from(row.text.clone()), palette.text_secondary))
         }))
@@ -91,13 +91,13 @@ fn bump_plan(plan: &BumpPlanView, busy: bool, on_action: &ActionHandler<Dependen
                     ButtonKind::Primary,
                     dependencies_part_id(DEPENDENCIES_PART_FIX, "apply"),
                     copy::DEPENDENCY_FIX_APPLY,
-                    press_if(!busy, action_click(on_action, DependencyAction::ConfirmBump)),
+                    action_press_if(!busy, on_action, DependencyAction::ConfirmBump),
                 ))
                 .child(button(
                     ButtonKind::Ghost,
                     dependencies_part_id(DEPENDENCIES_PART_FIX, "cancel"),
                     copy::CANCEL,
-                    press_if(!busy, action_click(on_action, DependencyAction::DismissBump)),
+                    action_press_if(!busy, on_action, DependencyAction::DismissBump),
                 )),
         )
 }
@@ -108,7 +108,7 @@ fn fix_body(fix: &FixView, on_action: &ActionHandler<DependencyAction>) -> Vec<A
             ButtonKind::Secondary,
             dependencies_part_id(DEPENDENCIES_PART_FIX, part),
             label,
-            press_if(!fix.busy, action_click(on_action, action)),
+            action_press_if(!fix.busy, on_action, action),
         )
         .into_any_element()
     };
@@ -145,10 +145,7 @@ pub fn dependency_fix_dialog(fix: &FixView, on_action: &ActionHandler<Dependency
                         version,
                         shared_types::MAX_DEPENDENCY_VERSION_BYTES,
                     )),
-                    press_if(
-                        !fix.busy,
-                        action_click(on_action, DependencyAction::PlanFixedBump(index)),
-                    ),
+                    action_press_if(!fix.busy, on_action, DependencyAction::PlanFixedBump(index)),
                 )
                 .into_any_element()
             })
@@ -167,7 +164,7 @@ pub fn dependency_fix_dialog(fix: &FixView, on_action: &ActionHandler<Dependency
             ButtonKind::Ghost,
             dependencies_part_id(DEPENDENCIES_PART_FIX, "close"),
             copy::CANCEL,
-            press_if(!fix.busy, action_click(on_action, DependencyAction::DismissBump)),
+            action_press_if(!fix.busy, on_action, DependencyAction::DismissBump),
         ))
 }
 
@@ -209,7 +206,7 @@ pub fn dependency_explore_sections(
         text_action(
             dependencies_part_id(DEPENDENCIES_PART_LOCATION, label),
             SharedString::from(label.clone()),
-            press(action_click(on_action, DependencyAction::OpenLocation(*kind))),
+            action_press(on_action, DependencyAction::OpenLocation(*kind)),
         )
         .into_any_element()
     });

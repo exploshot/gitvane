@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use shared_types::{AgentWorktreeLease, Worktree};
@@ -59,6 +60,7 @@ pub struct WorktreeEntry {
     pub leased: bool,
     pub menu: bool,
     pub remove_refusal: Option<&'static str>,
+    pub overlap_hint: Option<String>,
 }
 
 impl WorktreeEntry {
@@ -78,6 +80,7 @@ pub fn worktree_entries(
     leases: Option<&Listing<Vec<AgentWorktreeLease>>>,
     leases_confirmed: bool,
     readouts: &[WorktreeRowView],
+    overlaps: &BTreeMap<String, String>,
 ) -> Vec<WorktreeEntry> {
     let mut entries: Vec<WorktreeEntry> = worktrees
         .iter()
@@ -113,6 +116,7 @@ pub fn worktree_entries(
                 leased: lease.is_some(),
                 menu: ContextTarget::worktree(index, worktree).is_some(),
                 remove_refusal: worktree_remove_refusal(worktree, lease, leases_confirmed),
+                overlap_hint: overlaps.get(&worktree.path).cloned(),
             }
         })
         .collect();

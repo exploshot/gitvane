@@ -27,7 +27,7 @@ use crate::model::{
     ConsequenceView, ManagementAction, ManagementConfirmation, WorktreeEntry, WorktreeGroup,
     WorktreeListRow, WorktreeModalAction, WorktreeModalModel, middle_ellipsis,
 };
-use crate::molecules::fixed_column;
+use crate::molecules::{fixed_column, worktree_overlap_mark};
 use crate::organisms::{
     ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_footer,
     modal_shell,
@@ -302,6 +302,7 @@ fn column_header() -> Div {
             fixed_column(theme::WORKTREES_CHANGES_WIDTH_PX)
                 .child(label(copy::WORKTREES_COLUMN_CHANGES)),
         )
+        .child(fixed_column(theme::WORKTREE_OVERLAP_MARK_WIDTH_PX))
 }
 
 fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Div> {
@@ -464,6 +465,7 @@ fn entry_row(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHandler
                 .child(entry.branch.clone()),
         )
         .child(changes_cell(entry))
+        .child(worktree_overlap_mark(&entry.path, entry.overlap_hint.as_deref()))
         .child(entry_actions(entry, selected, on_action))
         .id(worktrees_row_id(entry.index))
         .on_mouse_down(MouseButton::Right, {

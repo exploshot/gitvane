@@ -178,13 +178,15 @@ fn storing_twice_is_idempotent_and_matches_on_disk() {
 }
 
 #[test]
-fn storing_wrong_bytes_for_the_object_is_refused() {
+fn storing_equal_size_bytes_with_the_wrong_hash_is_refused() {
     let (_directory, repo) = test_support::repository();
     let content = b"the real content".to_vec();
     let oid = hash_hex(&content);
     let object = super::LfsObject { oid: super::LfsOid(oid), size: content.len() as u64 };
     let repo_path = repo.workdir().unwrap().to_str().unwrap();
-    let error = super::store_lfs_object(repo_path, &object, b"not the real content").unwrap_err();
+    let wrong = b"the fake content";
+    assert_eq!(wrong.len(), content.len());
+    let error = super::store_lfs_object(repo_path, &object, wrong).unwrap_err();
     assert!(matches!(
         error,
         shared_errors::Error::LfsDownload {

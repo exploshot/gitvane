@@ -38,7 +38,7 @@ pub enum UpdateStatus {
     UpToDate,
     Vulnerable { cooldown_bypassed: bool },
     Waived { expires_day: Option<i64> },
-    Cooling { days_left: i64 },
+    Cooling { days_left: Option<i64> },
     Deferred { days_left: Option<i64> },
     Skipped { version: String, expires_day: Option<i64> },
     Stayed { version: String, expires_day: Option<i64> },
@@ -195,7 +195,13 @@ pub fn evaluate(
         return Ok(UpdateStatus::Waived { expires_day });
     }
     if left > 0 {
-        return Ok(UpdateStatus::Cooling { days_left: left });
+        return Ok(UpdateStatus::Cooling { days_left: Some(left) });
+    }
+    if input.ecosystem == Ecosystem::Npm
+        && input.release_day.is_none()
+        && cooldown.days_for(input.ecosystem) > 0
+    {
+        return Ok(UpdateStatus::Cooling { days_left: None });
     }
     let lapsed = mine
         .iter()

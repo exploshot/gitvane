@@ -129,6 +129,7 @@ impl ChangeCounts {
 pub struct WorkingRow {
     pub group: WorkingGroup,
     pub path: String,
+    pub orig_path: Option<String>,
     pub entry: FileEntry,
 }
 
@@ -200,12 +201,12 @@ impl WorkingMutation {
     }
 
     pub fn revert_hunk(operation: MutationOperation) -> Self {
-        Self {
-            job: copy::JOB_REVERTING_HUNK,
-            failure: copy::HUNK_REVERT_FAILED,
-            operations: vec![operation],
-            follow: None,
-        }
+        let (job, failure) = if matches!(operation, MutationOperation::RevertFile { .. }) {
+            (copy::JOB_REVERTING_FILE, copy::FILE_REVERT_FAILED)
+        } else {
+            (copy::JOB_REVERTING_HUNK, copy::HUNK_REVERT_FAILED)
+        };
+        Self { job, failure, operations: vec![operation], follow: None }
     }
 
     pub fn commit(operation: MutationOperation) -> Self {
@@ -256,6 +257,7 @@ fn row(
     WorkingRow {
         group,
         path: path.to_owned(),
+        orig_path: orig_path.clone(),
         entry: FileEntry {
             title: SharedString::from(path_title(orig_path, &Some(path.to_owned()))),
             path: SharedString::from(path.to_owned()),
@@ -645,6 +647,13 @@ impl WorkingTreeModel {
 
     pub fn row_paths(&self) -> impl Iterator<Item = &str> {
         self.source.iter().map(|row| row.path.as_str())
+    }
+
+    pub fn touched_paths(&self) -> BTreeSet<String> {
+        self.source
+            .iter()
+            .flat_map(|row| std::iter::once(row.path.clone()).chain(row.orig_path.clone()))
+            .collect()
     }
 
     pub fn staged_paths(&self) -> Vec<String> {

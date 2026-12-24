@@ -103,8 +103,8 @@ use crate::model::{
     WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
     current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
     saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
-    with_saved_views, with_worktree_readouts, worktree_rows, worktree_status_targets,
-    worktree_unavailable_line,
+    with_saved_views, with_worktree_overlaps, with_worktree_readouts, worktree_overlap_hints,
+    worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{
     ComposerAction, Revised, Unavailable, diff_read, discard_capture, discard_summary,
@@ -186,7 +186,7 @@ mod coupling;
 mod dependencies;
 mod dependency_tab;
 mod diff_pane;
-mod discard;
+pub(super) mod discard;
 mod discards_modal;
 mod file_blame;
 mod history_detail;
@@ -460,6 +460,8 @@ pub struct RepositoryView {
     inspected: Option<InspectedWorktree>,
     inspected_working: WorkingTreeModel,
     worktree_counts: BTreeMap<String, WorktreeReadout>,
+    worktree_touched: BTreeMap<String, BTreeSet<String>>,
+    worktree_overlaps: BTreeMap<String, String>,
     worktree_health: WorktreeHealth,
     flights: BTreeMap<LoadKind, (u64, Task<()>)>,
     background_loads: BTreeMap<u64, Task<()>>,
@@ -500,6 +502,7 @@ pub struct RepositoryView {
     section_states: SectionStates,
     collapsed_folders: HashSet<String>,
     confirming_stash: Option<String>,
+    lfs_consent: Option<crate::organisms::LfsConsent>,
     inspector: SplitLayout,
     pull_request_detail: SplitLayout,
     review_panes: ReviewPanes,
@@ -724,6 +727,8 @@ impl RepositoryView {
             inspected: None,
             inspected_working: WorkingTreeModel::default(),
             worktree_counts: BTreeMap::new(),
+            worktree_touched: BTreeMap::new(),
+            worktree_overlaps: BTreeMap::new(),
             worktree_health: WorktreeHealth::default(),
             flights: BTreeMap::new(),
             background_loads: BTreeMap::new(),
@@ -764,6 +769,7 @@ impl RepositoryView {
             section_states: SectionStates::new(),
             collapsed_folders: HashSet::new(),
             confirming_stash: None,
+            lfs_consent: None,
             inspector: SplitLayout::new(SplitSide::Inspector),
             pull_request_detail: SplitLayout::new(SplitSide::PullRequest),
             review_panes: ReviewPanes::default(),
@@ -988,7 +994,8 @@ impl RepositoryView {
     }
 
     fn surface_open(&self) -> bool {
-        self.graph_menu.is_some()
+        self.lfs_consent.is_some()
+            || self.graph_menu.is_some()
             || self.pill_card.pinned()
             || self.toolbar_menu.is_some()
             || self.management.branch_form_open()
@@ -1155,10 +1162,13 @@ impl RepositoryView {
             .map(|(tree, counts)| (tree.path.as_str(), WorktreeReadout::Counts(counts)));
         let text_query = if contains_revision(&self.filter).is_some() { "" } else { &self.filter };
         self.sidebar_layout.arrange(with_saved_views(
-            with_worktree_readouts(
-                self.branch_contains.restrict(self.base_sections(data, text_query)),
-                &self.worktree_counts,
-                current,
+            with_worktree_overlaps(
+                with_worktree_readouts(
+                    self.branch_contains.restrict(self.base_sections(data, text_query)),
+                    &self.worktree_counts,
+                    current,
+                ),
+                &self.worktree_overlaps,
             ),
             &self.saved_views,
             &self.repository_pull_requests.view_chips(),

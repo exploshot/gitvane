@@ -629,7 +629,9 @@ const COMMIT_OVERFLOW_PREFIX: &str = "commit-overflow-";
 const COMMIT_REF_CHIP_PREFIX: &str = "commit-ref-chip-";
 const GRAPH_REF_ROW_PREFIX: &str = "graph-ref-row-";
 const GRAPH_REF_ACTION_PREFIX: &str = "graph-ref-action-";
+const WORKTREE_OVERLAP_MARK_PREFIX: &str = "worktree-overlap-mark-";
 
+formatted_id!(worktree_overlap_mark_selector => worktree_overlap_mark_id(path: &str), "{WORKTREE_OVERLAP_MARK_PREFIX}{path}");
 formatted_id!(uncommitted_row_selector => uncommitted_row_id(path: &str), "{UNCOMMITTED_ROW_PREFIX}{path}");
 formatted_id!(uncommitted_counts_selector(path: &str) -> String, "{UNCOMMITTED_COUNTS_PREFIX}{path}");
 formatted_id!(uncommitted_count_selector(path: &str, symbol: &str) -> String, "{UNCOMMITTED_COUNT_PREFIX}{symbol}-{path}");
@@ -736,6 +738,7 @@ prefixed_id!(working_group_id, WORKING_GROUP_PREFIX = "working-group-", &str);
 prefixed_id!(working_bulk_id, WORKING_BULK_PREFIX = "working-bulk-", &str);
 formatted_id!(hunk_stage_id(file: usize, hunk: usize) -> SharedString, "{HUNK_STAGE_PREFIX}{file}-{hunk}");
 formatted_id!(hunk_unstage_id(file: usize, hunk: usize) -> SharedString, "{HUNK_UNSTAGE_PREFIX}{file}-{hunk}");
+formatted_id!(file_revert_id(file: usize) -> SharedString, "{HUNK_REVERT_PREFIX}{file}-file");
 formatted_id!(hunk_revert_id(file: usize, hunk: usize) -> SharedString, "{HUNK_REVERT_PREFIX}{file}-{hunk}");
 formatted_id!(hunk_discard_id(file: usize, hunk: usize) -> SharedString, "{HUNK_DISCARD_PREFIX}{file}-{hunk}");
 formatted_id!(diff_line_selector => diff_line_id(anchor: LineAnchor), "{DIFF_LINE_PREFIX}{}-{}-{}", anchor.file, anchor.hunk, anchor.index);
@@ -2572,3 +2575,8 @@ pub const PR_PREVIEW_MODAL_SCROLL_ID: &str = "pr-preview-modal-scroll";
 pub const PR_PREVIEW_MODAL_CLOSE_ID: &str = "pr-preview-modal-close";
 
 pub const PR_PREVIEW_COMPARISON_SCROLL_ID: &str = "pr-preview-comparison-scroll";
+
+pub const LFS_CONSENT_SELECTOR: &str = "lfs-consent";
+pub const LFS_CONSENT_BODY_ID: &str = "lfs-consent-body";
+pub const LFS_CONSENT_CANCEL_ID: &str = "lfs-consent-cancel";
+pub const LFS_CONSENT_ACCEPT_ID: &str = "lfs-consent-accept";

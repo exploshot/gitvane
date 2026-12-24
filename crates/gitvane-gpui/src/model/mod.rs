@@ -203,6 +203,7 @@ mod undo;
 mod working_tree;
 mod worktree_health;
 mod worktree_modal;
+mod worktree_overlap;
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -592,7 +593,8 @@ pub use repository::{
     StashRowAction, StickySection, WatchStartEffect, local_branch_row_id,
     mutation_unavailable_reason, names_remote, remote_branch_row_id, remote_name_row_id,
     saved_view_id, sidebar_sections, stash_index, sticky_section, unavailable_line,
-    unavailable_reason, watch_start_effect, with_saved_views, with_worktree_readouts,
+    unavailable_reason, watch_start_effect, with_saved_views, with_worktree_overlaps,
+    with_worktree_readouts,
 };
 pub use repository::{TrackerIndex, tracker_index};
 pub use repository_commands::{
@@ -703,6 +705,7 @@ pub use worktree_modal::{
     WorktreeCreateDraft, WorktreeEntry, WorktreeGroup, WorktreeListRow, WorktreeModalAction,
     WorktreeModalModel, worktree_entries, worktree_list_rows,
 };
+pub use worktree_overlap::worktree_overlap_hints;
 
 fn invalid(reason: &str) -> shared_errors::Error {
     shared_errors::Error::Validation { reason: reason.to_owned() }

@@ -1160,15 +1160,6 @@ impl RunServices {
         Ok(self.store.get_agent_run(run_id).await?.run)
     }
 
-    pub async fn events_since(
-        &self,
-        repository_path: String,
-        sequence: u64,
-    ) -> Result<Vec<AgentRunEvent>> {
-        let repository_id = self.admit_path(&repository_path)?;
-        self.store.agent_run_events_since(repository_id, sequence, AGENT_RUN_PAGE_LIMIT).await
-    }
-
     pub async fn replay_events_since(
         &self,
         repository_path: String,

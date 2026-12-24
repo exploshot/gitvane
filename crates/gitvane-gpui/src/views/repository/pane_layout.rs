@@ -200,7 +200,6 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.start_lfs_download(slot, target, cx));
             })
         };
-        let lfs_remote = !self.shows_path();
         let revision_tools = history && !self.comparing() && revision_file.is_some();
         let (file_path, revision) = revision_file.unzip();
         let on_mode: ModeAction = Self::bind(&entity, Self::set_diff_mode);
@@ -280,7 +279,6 @@ impl RepositoryView {
                     false => copy::COMPARE_OLD_NOT_ANCESTOR,
                 }),
             on_lfs_download: &on_lfs_download,
-            lfs_remote,
         };
         let diff = diff_viewer(&viewer, &on_layout)
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {

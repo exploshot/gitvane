@@ -28,6 +28,10 @@ pub enum LfsCommand {
             help = "Preview use, which bounds the accepted object size"
         )]
         preview: PreviewArg,
+        #[arg(long, value_parser = crate::parse_text, help = "Allow this exact repository-selected server host for this download only")]
+        allow_server: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = "Allow private storage at this exact host for this download only")]
+        allow_storage: Option<String>,
     },
 }
 
@@ -43,23 +47,27 @@ impl providers::lfs::LfsProgress for SilentProgress {
 
 pub async fn run(command: LfsCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        LfsCommand::Download { object, remote_name, preview } => {
-            download(target, object, remote_name, preview.into()).await
+        LfsCommand::Download { object, remote_name, preview, allow_server, allow_storage } => {
+            download(
+                target,
+                LfsDownloadRequest {
+                    blob_oid: object,
+                    remote_name,
+                    preview: preview.into(),
+                    allow_server,
+                    allow_storage,
+                },
+            )
+            .await
         }
     }
 }
 
-async fn download(
-    target: &Target,
-    blob_oid: String,
-    remote_name: Option<String>,
-    preview: LfsPreviewUse,
-) -> Result<Output, Failure> {
+async fn download(target: &Target, request: LfsDownloadRequest) -> Result<Output, Failure> {
     let local = target.local()?;
     let repo_path = local.repository_path()?.to_owned();
     let common_directory = local.common_directory().to_path_buf();
     let downloads = gitvane_core::lfs_download::LfsDownloads::new();
-    let request = LfsDownloadRequest { blob_oid, remote_name, preview };
     let result = gitvane_core::lfs_download::download_lfs_object(
         &downloads,
         Box::new(|| Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))),

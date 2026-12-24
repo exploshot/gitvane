@@ -279,7 +279,8 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
                 )
             })
         }
-        MutationOperation::Undo { .. }
+        MutationOperation::StoreLfsObject { .. }
+        | MutationOperation::Undo { .. }
         | MutationOperation::Redo { .. }
         | MutationOperation::SaveWorkingFile { .. }
         | MutationOperation::ApplySuggestion { .. }
@@ -292,6 +293,7 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         | MutationOperation::DeleteDiscard { .. }
         | MutationOperation::ApplyPatch { .. }
         | MutationOperation::RevertHunk { .. }
+        | MutationOperation::RevertFile { .. }
         | MutationOperation::ResolveBranchIntegrationConflicts { .. }
         | MutationOperation::AbortBranchIntegrationMerge { .. }
         | MutationOperation::AbortBranchIntegrationRebase { .. }

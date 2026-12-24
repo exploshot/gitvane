@@ -107,6 +107,10 @@ pub fn save_required_mutation(
     follow: Option<WorkingSelection>,
     path: PathBuf,
 ) -> Option<DiscardSaveRequired> {
+    if operations.iter().any(|operation| matches!(operation, MutationOperation::RevertFile { .. }))
+    {
+        return None;
+    }
     let (paths, reason) = save_required(error)?;
     let retry = WorkingMutation {
         job,
@@ -119,9 +123,9 @@ pub fn save_required_mutation(
 
 pub fn discard_capture(results: &[MutationResult]) -> Option<DiscardCaptureOutcome> {
     let outcome = results.iter().find_map(|result| match result {
-        MutationResult::RestorePaths(outcome) | MutationResult::DiscardHunk(outcome) => {
-            Some(outcome.clone())
-        }
+        MutationResult::RestorePaths(outcome)
+        | MutationResult::DiscardHunk(outcome)
+        | MutationResult::RevertFile(outcome) => Some(outcome.clone()),
         MutationResult::ResetBranch(ResetOutcome { discard, .. }) => Some(discard.clone()),
         _ => None,
     })?;
@@ -133,6 +137,7 @@ pub enum DiscardMutationSummary {
     Files(usize),
     Lines(usize),
     Hunk,
+    RevertedFile,
     ResetHard,
     Unknown,
 }
@@ -143,6 +148,7 @@ impl DiscardMutationSummary {
             Self::Files(count) => copy::discard_files_message(count),
             Self::Lines(count) => copy::discard_lines_message(count),
             Self::Hunk => copy::DISCARD_HUNK_MESSAGE.to_owned(),
+            Self::RevertedFile => copy::FILE_REVERTED_MESSAGE.to_owned(),
             Self::ResetHard => copy::DISCARD_RESET_HARD_MESSAGE.to_owned(),
             Self::Unknown => copy::DISCARD_UNKNOWN_OPERATION_MESSAGE.to_owned(),
         }
@@ -163,6 +169,7 @@ pub fn discard_summary(operations: &[MutationOperation]) -> DiscardMutationSumma
                     }
                 };
             }
+            MutationOperation::RevertFile { .. } => return DiscardMutationSummary::RevertedFile,
             MutationOperation::ResetBranch { .. } => return DiscardMutationSummary::ResetHard,
             _ => {}
         }

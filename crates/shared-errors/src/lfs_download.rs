@@ -26,6 +26,8 @@ pub enum LfsDownloadRefusal {
     AnswerInvalid,
     #[error("the storage address is not allowed")]
     StorageAddressRefused,
+    #[error("the storage host needs permission for this download on a private network")]
+    StorageNeedsConsent,
     #[error("the storage answer named headers GitVane does not send")]
     StorageHeadersRefused,
     #[error("the storage server refused the download")]
@@ -44,6 +46,10 @@ pub enum LfsDownloadRefusal {
     StoreUnsafe,
     #[error("the disk is full")]
     StoreFull,
+    #[error(
+        "the remote workspace names a Git LFS server; permission is required for this download"
+    )]
+    RemoteNeedsConsent,
     #[error("downloading a Git LFS file is not available for remote workspaces yet")]
     RemoteWorkspace,
 }

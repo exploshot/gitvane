@@ -466,11 +466,6 @@ impl MicroVmBundle {
         }
         Ok(())
     }
-    #[cfg(target_os = "macos")]
-    pub fn scratch_device(&self) -> Result<u64> {
-        self.scratch_root.device()
-    }
-
     pub fn preview_launcher(&self) -> MicroVmPreviewLauncher {
         MicroVmPreviewLauncher::new(
             self.architecture,

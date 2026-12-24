@@ -902,31 +902,46 @@ fn stage_conflict_path(
     entry: &IndexEntry,
     content: &[u8],
 ) -> Result<(), Error> {
+    let bytes = worktree_blob_content(repo, path, entry, content)?;
+    stage_worktree_content(repo, checkout_root, path, entry.mode, &bytes)
+}
+
+pub(crate) fn worktree_blob_content(
+    repo: &Repository,
+    path: &str,
+    entry: &IndexEntry,
+    content: &[u8],
+) -> Result<Vec<u8>, Error> {
+    if entry.mode == SYMLINK_MODE {
+        return Ok(content.to_vec());
+    }
+    let relative = validated_path(path)?;
+    let blob = repo
+        .find_blob(entry.id)
+        .map_err(|err| conflict_err(path, "find_resolved_blob", err.message()))?;
+    repo.filter_to_worktree(&relative, &blob)
+        .map_err(|err| conflict_err(path, "filter_conflict", err.message()))
+}
+
+pub(crate) fn stage_worktree_content(
+    repo: &Repository,
+    checkout_root: &OwnedFd,
+    path: &str,
+    mode: u32,
+    bytes: &[u8],
+) -> Result<(), Error> {
     let relative = validated_path(path)?;
     let (parent, name) = anchored_conflict_parent_fd(checkout_root, &relative, path, true)?
         .ok_or_else(|| conflict_error(path, "conflict path has no parent directory"))?;
-    let (bytes, permissions) = match entry.mode {
+    let permissions = match mode {
         SYMLINK_MODE
             if core_symlinks_enabled(repo, OP_CONFLICT_REPO_CONFIG, OP_CONFLICT_SYMLINKS)? =>
         {
-            return symlinkat(OsStr::from_bytes(content), &parent, &name)
+            return symlinkat(OsStr::from_bytes(bytes), &parent, &name)
                 .map_err(|err| conflict_io_err(path, "create_conflict_symlink", err.into()));
         }
-        SYMLINK_MODE => (content.to_vec(), REGULAR_PERMISSIONS),
-        REGULAR_MODE | EXECUTABLE_MODE => {
-            let blob = repo
-                .find_blob(entry.id)
-                .map_err(|err| conflict_err(path, "find_resolved_blob", err.message()))?;
-            let filtered = repo
-                .filter_to_worktree(&relative, &blob)
-                .map_err(|err| conflict_err(path, "filter_conflict", err.message()))?;
-            let permissions = if entry.mode == EXECUTABLE_MODE {
-                EXECUTABLE_PERMISSIONS
-            } else {
-                REGULAR_PERMISSIONS
-            };
-            (filtered, permissions)
-        }
+        SYMLINK_MODE | REGULAR_MODE => REGULAR_PERMISSIONS,
+        EXECUTABLE_MODE => EXECUTABLE_PERMISSIONS,
         _ => return Err(conflict_error(path, "unsupported conflict file mode")),
     };
     let descriptor = openat(
@@ -937,10 +952,10 @@ fn stage_conflict_path(
     )
     .map_err(|err| conflict_io_err(path, "create_conflict_file", err.into()))?;
     let mut file = std::fs::File::from(descriptor);
-    file.write_all(&bytes).map_err(|err| conflict_io_err(path, "write_conflict_file", err))
+    file.write_all(bytes).map_err(|err| conflict_io_err(path, "write_conflict_file", err))
 }
 
-fn conflict_parent(
+pub(crate) fn conflict_parent(
     repo: &Repository,
     path: &str,
     worktree_pin: Option<&std::fs::File>,
@@ -961,7 +976,7 @@ fn conflict_parent(
     anchored_conflict_parent(&root, &relative, path, false)
 }
 
-fn anchored_conflict_parent(
+pub(crate) fn anchored_conflict_parent(
     root: &Path,
     relative: &Path,
     path: &str,

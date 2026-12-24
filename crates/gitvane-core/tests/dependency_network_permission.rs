@@ -85,6 +85,7 @@ async fn shared_scan_rechecks_network_permission_before_lookup() {
         &[selector],
         &settings,
         &transport,
+        false,
         || async { Ok::<_, Error>(revoked.clone()) },
         || Ok::<(), Error>(()),
     )

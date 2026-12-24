@@ -25,11 +25,10 @@ use crate::staged_directory_removal::{
 use crate::status::worktree_ignored_path_count;
 use crate::submodule_removal::submodule_history_block;
 #[cfg(unix)]
-use crate::worktrees::{
-    RemovalIdentity, move_to_removal_staging, refuse_nested_worktree, removal_identity,
-};
+use crate::worktrees::{RemovalIdentity, move_to_removal_staging, removal_identity};
 use crate::worktrees::{
     StagedWorktreeRemoval, finish_staged_worktree_removal, get_worktree_state, list_worktrees,
+    refuse_nested_worktree,
 };
 
 const OPERATION: &str = "merge_cleanup";

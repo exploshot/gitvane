@@ -80,7 +80,7 @@ pub fn local_cargo_licenses(
             }
         }
     }
-    Ok((failed > 0).then(|| DependencyNotice::UnreadableLicenses { packages: failed, detail }))
+    Ok((failed > 0).then_some(DependencyNotice::UnreadableLicenses { packages: failed, detail }))
 }
 
 fn cargo_registries(cargo_home: &Path) -> io::Result<Vec<OwnedFd>> {

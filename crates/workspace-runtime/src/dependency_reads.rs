@@ -217,7 +217,7 @@ fn scoped(read: &DependencyInventoryRead, ecosystems: &[Ecosystem]) -> Dependenc
         ecosystems.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
     scoped.inventory.nodes.retain(|node| ecosystems.contains(&node.identity.ecosystem));
     scoped.direct.retain(|row| ecosystems.contains(&row.identity.ecosystem));
-    scoped.notices.retain(|notice| notice_manifest(notice).is_none_or(&manifest_in_scope));
+    scoped.notices.retain(|notice| notice_manifest(notice).is_none_or(manifest_in_scope));
     scoped
 }
 

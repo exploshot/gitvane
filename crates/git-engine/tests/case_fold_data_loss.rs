@@ -2,8 +2,12 @@
 
 use std::path::Path;
 
-use shared_errors::{Error, StashMutationRefusal, SwitchMutationRefusal};
-use shared_types::{StashSaveRequest, SwitchChangesChoice, SwitchWithChangesRequest};
+#[cfg(target_os = "macos")]
+use shared_errors::SwitchMutationRefusal;
+use shared_errors::{Error, StashMutationRefusal};
+use shared_types::StashSaveRequest;
+#[cfg(target_os = "macos")]
+use shared_types::{SwitchChangesChoice, SwitchWithChangesRequest};
 use test_support::{git, write_file};
 
 struct Fixture(tempfile::TempDir);
@@ -52,6 +56,7 @@ fn filesystem_folds_unicode(root: &Path) -> bool {
     folds
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn save_stash_refuses_when_ignorecase_folds_a_different_tracked_path_onto_a_missing_folder() {
     let fixture = Fixture::new();

@@ -4,13 +4,13 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata, Permissions};
 use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{
-    Diff, DiffFile, DiffOptions, ErrorCode, FileMode, Index, IndexEntry, IndexTime, ObjectType,
-    Oid, Reference, Repository, Signature, Tree, TreeWalkMode, TreeWalkResult,
+    Delta, Diff, DiffFile, DiffOptions, ErrorCode, FileMode, Index, IndexEntry, IndexTime,
+    ObjectType, Oid, Reference, Repository, Signature, Tree, TreeWalkMode, TreeWalkResult,
 };
 use shared_errors::{DiscardRejection, Error};
 use shared_types::{
@@ -263,6 +263,7 @@ pub(crate) fn replaced_by_decomposed_name(
     diff: &Diff<'_>,
 ) -> Result<BTreeSet<Vec<u8>>, Error> {
     let index = repo.index().map_err(git_error)?;
+    let renamed = tracked_files_removed(repo, &index, diff)?;
     let mut replaced = BTreeSet::new();
     for added in diff.deltas().map(|delta| delta.new_file()).filter(DiffFile::exists) {
         let Some(path) = added.path_bytes().filter(|path| !path.is_ascii()) else {
@@ -271,6 +272,7 @@ pub(crate) fn replaced_by_decomposed_name(
         for file in standing(repo, path)? {
             let relative = Path::new(OsStr::from_bytes(&file));
             if index.get_path(relative, 0).is_none()
+                && !renamed.contains(&file_identity(repo, relative)?)
                 && !(file == path && is_unchanged(repo, relative, added.id())?)
             {
                 replaced.insert(file);
@@ -278,6 +280,32 @@ pub(crate) fn replaced_by_decomposed_name(
         }
     }
     Ok(replaced)
+}
+
+fn tracked_files_removed(
+    repo: &Repository,
+    index: &Index,
+    diff: &Diff<'_>,
+) -> Result<BTreeSet<(u64, u64)>, Error> {
+    let root = workdir(repo)?;
+    let mut removed = BTreeSet::new();
+    for delta in diff.deltas().filter(|delta| delta.status() == Delta::Deleted) {
+        let Some(path) = delta.old_file().path_bytes().filter(|path| !path.is_ascii()) else {
+            continue;
+        };
+        let relative = Path::new(OsStr::from_bytes(path));
+        let is_tracked = index.get_path(relative, 0).is_some_and(|entry| entry.path == path);
+        if is_tracked && occupant(root, relative)?.is_some_and(|(found, _)| found == relative) {
+            removed.insert(file_identity(repo, relative)?);
+        }
+    }
+    Ok(removed)
+}
+
+fn file_identity(repo: &Repository, relative: &Path) -> Result<(u64, u64), Error> {
+    let metadata = fs::symlink_metadata(workdir(repo)?.join(relative))
+        .map_err(|error| io_error(relative, error))?;
+    Ok((metadata.dev(), metadata.ino()))
 }
 
 fn is_unchanged(repo: &Repository, relative: &Path, oid: Oid) -> Result<bool, Error> {

@@ -8,7 +8,7 @@ use std::time::UNIX_EPOCH;
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    CheckoutNotificationType, Delta, ErrorCode, Index, IndexEntryFlag, Repository,
+    CheckoutNotificationType, Delta, ErrorCode, Index, IndexEntryFlag, ObjectType, Repository,
     StashApplyOptions, StashFlags, Status, StatusOptions,
 };
 use shared_errors::{Error, IndexMark, StashMutationRefusal};
@@ -74,8 +74,9 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
         return Err(refused(SAVE_OPERATION, refusal));
     }
     let paths = untracked_files_replaced(&repository, &index, request.include_untracked)?;
-    if paths.iter().any(|path| is_renamed_by_case(&index, path)) {
-        let refusal = StashMutationRefusal::RenamedFileChanged { paths: encoded(&paths) };
+    let renamed = renamed_by_case(&repository, &index, &paths)?;
+    if !renamed.is_empty() {
+        let refusal = StashMutationRefusal::RenamedFileChanged { paths: renamed };
         return Err(refused(SAVE_OPERATION, refusal));
     }
     if !paths.is_empty() {
@@ -139,10 +140,33 @@ fn encoded(paths: &BTreeSet<Vec<u8>>) -> Vec<String> {
     paths.iter().map(|path| encode(path)).collect()
 }
 
-fn is_renamed_by_case(index: &Index, path: &[u8]) -> bool {
-    index
-        .get_path(Path::new(OsStr::from_bytes(path)), MERGED_INDEX_STAGE)
-        .is_some_and(|entry| entry.path != path)
+fn renamed_by_case(
+    repository: &Repository,
+    index: &Index,
+    paths: &BTreeSet<Vec<u8>>,
+) -> Result<Vec<String>, Error> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let head = repository
+        .head()
+        .and_then(|head| head.peel_to_tree())
+        .map_err(|err| git_err(SAVE_OPERATION, err))?;
+    let mut renamed = Vec::new();
+    for path in paths {
+        let relative = Path::new(OsStr::from_bytes(path));
+        let tracked = index.get_path(relative, MERGED_INDEX_STAGE);
+        if tracked.is_none_or(|entry| entry.path == *path) {
+            continue;
+        }
+        match head.get_path(relative) {
+            Ok(entry) if entry.kind() != Some(ObjectType::Tree) => renamed.push(encode(path)),
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(SAVE_OPERATION, error)),
+        }
+    }
+    Ok(renamed)
 }
 
 fn untracked_files_replaced(

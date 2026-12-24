@@ -180,9 +180,7 @@ struct RunView: View {
     private var pauseButton: some View {
         let run = watch.run
         let paused = run.state == .paused
-        if (paused || run.state == .running)
-            && host.rights.contains(where: { $0.capability == .startAgents && $0.allowed })
-        {
+        if (paused || run.state == .running) && host.mayStartAgents {
             Button {
                 let work: CompanionAgentWork =
                     paused

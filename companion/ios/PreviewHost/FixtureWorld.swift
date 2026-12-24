@@ -23,10 +23,11 @@ struct FixtureWorld: Sendable {
         CompanionAgentOptions(
             place: agentPlace, ready: agentPlace == .computer,
             accounts: [CompanionAgentAccount(key: "one", name: "Work plan", paidByKey: false)],
+            automaticPaidByKey: true,
             branches: [CompanionAgentBranch(name: "main", head: "8c41f0be2277", current: true)],
             flows: [
-                CompanionAgentFlow(id: "review", name: "Implement and review", version: 1, onComputer: false),
-                CompanionAgentFlow(id: "release", name: "Release train", version: 2, onComputer: true),
+                CompanionAgentFlow(id: "review", name: "Implement and review", version: 1, onComputer: false, paidByKey: false),
+                CompanionAgentFlow(id: "release", name: "Release train", version: 2, onComputer: true, paidByKey: false),
             ],
             executions: [], stamp: "shown")
     }

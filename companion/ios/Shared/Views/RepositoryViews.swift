@@ -107,11 +107,11 @@ struct RepositoryView: View {
     private func load() async {
         await host.refreshRepository(repository.id)
         await host.refreshWorkspace(repository.id)
-        await host.refreshAgents(repository.id)
+        await host.refreshExecutions(repository.id)
     }
 
     private var flowRows: some View {
-        ForEach(host.agents[repository.id]?.executions ?? [], id: \.execution) { flow in
+        ForEach(host.executions[repository.id] ?? [], id: \.execution) { flow in
             HStack(spacing: Spacing.medium) {
                 VStack(alignment: .leading, spacing: Spacing.hairline) {
                     HostLine(flow.title).font(.callout.weight(.medium))
@@ -245,11 +245,13 @@ struct RepositoryView: View {
     private var runSection: some View {
         let runs = host.snapshot.runs[repository.id] ?? []
         return Section {
-            Button { host.starting = AgentStartRequest(repository: repository) } label: {
-                Label { Text(.agentStartAnAgent) } icon: { Image(systemName: "play.circle") }
+            if host.mayStartAgents {
+                Button { host.starting = AgentStartRequest(repository: repository) } label: {
+                    Label { Text(.agentStartAnAgent) } icon: { Image(systemName: "play.circle") }
+                }
+                .disabled(!host.isConnected || host.isActing)
+                flowRows
             }
-            .disabled(!host.isConnected || host.isActing)
-            flowRows
             if runs.isEmpty {
                 Text(.runsEmpty).font(.callout).foregroundStyle(Palette.muted)
             }

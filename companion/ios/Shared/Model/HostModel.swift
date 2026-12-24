@@ -65,6 +65,7 @@ final class HostModel {
     private(set) var issues: [IssueReference: CompanionIssue] = [:]
     private(set) var workspaces: [String: CompanionWorkspace] = [:]
     private(set) var agents: [String: CompanionAgentOptions] = [:]
+    private(set) var executions: [String: [CompanionFlowExecution]] = [:]
     private(set) var startedRun: String?
     var starting: AgentStartRequest?
     var blockedSwitch: BlockedSwitch?
@@ -142,6 +143,8 @@ final class HostModel {
             return Right($0, of: computer, after: actions)
         }
     }
+
+    var mayStartAgents: Bool { rights.contains { $0.capability == .startAgents && $0.allowed } }
 
     var needsAnswer: Int { toolCalls.count + snapshot.needsAnswer }
 
@@ -416,14 +419,18 @@ final class HostModel {
     }
 
     func readAgents(_ repository: String) async throws -> CompanionAgentOptions {
-        let read = try await connection.agentOptions(repository: repository)
+        let read = try await connection.agentOptions(repository: repository, executionsOnly: false)
         agents[repository] = read
         return read
     }
 
-    func refreshAgents(_ repository: String) async {
-        guard isConnected else { return }
-        await reading(reports: false) { _ = try await readAgents(repository) }
+    func refreshExecutions(_ repository: String) async {
+        guard isConnected, mayStartAgents else { return }
+        await reading(reports: false) {
+            executions[repository] = try await connection.agentOptions(
+                repository: repository, executionsOnly: true
+            ).executions
+        }
     }
 
     func startAgent(_ work: CompanionAgentWork, in repository: String) async -> Bool {
@@ -556,8 +563,12 @@ final class HostModel {
         switch work {
         case .pauseRun(let run, let revision), .resumeRun(let run, let revision):
             snapshot.run(run)?.revision == revision
-        case .startRun, .startFlow, .stopFlow, .resumeFlow:
+        case .startRun, .startFlow:
             agents[repository].map { $0.shows(work) } ?? false
+        case .stopFlow(let execution, let revision), .resumeFlow(let execution, let revision):
+            executions[repository].map {
+                $0.contains { $0.execution == execution && $0.revision == revision }
+            } ?? false
         }
     }
 
@@ -871,7 +882,7 @@ final class HostModel {
         }
         if case .agent(let repository, _) = action {
             await refreshRepository(repository)
-            await refreshAgents(repository)
+            await refreshExecutions(repository)
         }
         if let shown { notice = shown }
     }

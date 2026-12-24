@@ -62,7 +62,18 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This account is paid by key: each use costs money."
+            "value" : "paid by key"
+          }
+        }
+      }
+    },
+    "agentAutomaticPaidByKey" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "paid by key, runs move here when subscriptions are at their limit or busy"
           }
         }
       }
@@ -118,39 +129,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Start on the computer"
-          }
-        }
-      }
-    },
-    "agentKind" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kind"
-          }
-        }
-      }
-    },
-    "agentKindFeature" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Feature"
-          }
-        }
-      }
-    },
-    "agentKindReviewer" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reviewer"
           }
         }
       }

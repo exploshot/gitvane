@@ -16,13 +16,11 @@ extension CompanionAgentOptions {
 
     func shows(_ work: CompanionAgentWork) -> Bool {
         switch work {
-        case .startRun(let task, _, _):
+        case .startRun(let task, _):
             matches(task)
         case .startFlow(let task, let flow, let version):
             matches(task) && flows.contains { $0.id == flow && $0.version == version && !$0.onComputer }
-        case .stopFlow(let execution, let revision), .resumeFlow(let execution, let revision):
-            executions.contains { $0.execution == execution && $0.revision == revision }
-        case .pauseRun, .resumeRun:
+        case .pauseRun, .resumeRun, .stopFlow, .resumeFlow:
             false
         }
     }

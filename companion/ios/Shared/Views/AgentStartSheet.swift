@@ -10,7 +10,6 @@ struct AgentStartSheet: View {
     @State private var failure: Notice?
     @State private var branch = ""
     @State private var account: String?
-    @State private var reviews = false
     @State private var flow = ""
 
     private static let titleBytes = 256
@@ -121,12 +120,6 @@ struct AgentStartSheet: View {
                     Text(.agentFlow)
                 }
             } else {
-                Picker(selection: $reviews) {
-                    Text(.agentKindFeature).tag(false)
-                    Text(.agentKindReviewer).tag(true)
-                } label: {
-                    Text(.agentKind)
-                }
                 Picker(selection: $account) {
                     Text(.agentAccountAutomatic).tag(String?.none)
                     ForEach(options.accounts, id: \.key) { account in
@@ -135,9 +128,9 @@ struct AgentStartSheet: View {
                 } label: {
                     Text(.agentAccount)
                 }
-                if options.accounts.contains(where: { $0.key == account && $0.paidByKey }) {
-                    Text(.agentAccountPaidByKey).font(.caption).foregroundStyle(Palette.warning)
-                }
+            }
+            if let cost = cost(options) {
+                Text(cost).font(.caption).foregroundStyle(Palette.warning)
             }
         }
         .surfaceRow()
@@ -163,6 +156,17 @@ struct AgentStartSheet: View {
         }
     }
 
+    private func cost(_ options: CompanionAgentOptions) -> LocalizedStringResource? {
+        if startsFlow {
+            return options.flows.contains { $0.id == flow && $0.paidByKey } ? .agentAccountPaidByKey : nil
+        }
+        if let account {
+            return options.accounts.contains { $0.key == account && $0.paidByKey }
+                ? .agentAccountPaidByKey : nil
+        }
+        return options.automaticPaidByKey ? .agentAutomaticPaidByKey : nil
+    }
+
     private var work: CompanionAgentWork? {
         guard let options, options.mayStart,
             let base = options.branches.first(where: { $0.name == branch })
@@ -173,7 +177,7 @@ struct AgentStartSheet: View {
         let task = CompanionAgentTask(
             title: name, instructions: ActionText.trimmed(instructions), branch: base.name,
             branchHead: base.head, stamp: options.stamp)
-        guard startsFlow else { return .startRun(task: task, review: reviews, account: account) }
+        guard startsFlow else { return .startRun(task: task, account: account) }
         guard let chosen = options.flows.first(where: { $0.id == flow && !$0.onComputer }) else {
             return nil
         }

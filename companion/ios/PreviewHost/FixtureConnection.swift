@@ -183,7 +183,7 @@ actor FixtureConnection: CompanionConnection {
         CompanionStashes(stashes: FixtureWorld.stashed, count: UInt64(FixtureWorld.stashed.count))
     }
 
-    func agentOptions(repository: String) async throws -> CompanionAgentOptions {
+    func agentOptions(repository: String, executionsOnly: Bool) async throws -> CompanionAgentOptions {
         world.agentOptions
     }
 

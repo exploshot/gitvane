@@ -114,6 +114,20 @@ const HEAD_DETACH_REFLOG_SEPARATOR: &str = " to ";
 const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
 #[cfg(unix)]
 const WORKTREE_ADMIN_GITDIR: &str = "gitdir";
+#[cfg(unix)]
+const ADMIN_INDEX: &str = "index";
+#[cfg(unix)]
+const ADMIN_COMMONDIR: &str = "commondir";
+#[cfg(unix)]
+const ADMIN_LOGS: &str = "logs";
+#[cfg(unix)]
+const ADMIN_HEAD_LOG: &str = "logs/HEAD";
+#[cfg(unix)]
+const ADMIN_REFS: &str = "refs";
+#[cfg(unix)]
+const ADMIN_LOCKED: &str = "locked";
+#[cfg(unix)]
+const SYMBOLIC_HEAD_PREFIX: &str = "ref: ";
 const ADMIN_SNAPSHOT: &str = "admin";
 const PARTIAL_ADMIN: &str = "partial-admin";
 const READ_ONLY_ADMIN: &str = "linked worktree registration cannot be removed";
@@ -2851,71 +2865,185 @@ fn is_prune_snapshot_name(name: &[u8]) -> bool {
 }
 
 #[cfg(unix)]
-fn directories_match(left: &Path, right: &Path) -> io::Result<bool> {
-    let mut pending = vec![(left.to_path_buf(), right.to_path_buf())];
-    while let Some((left, right)) = pending.pop() {
-        let mut names = std::fs::read_dir(&left)?
-            .map(|entry| entry.map(|entry| entry.file_name()))
-            .collect::<io::Result<Vec<_>>>()?;
-        let mut other = std::fs::read_dir(&right)?
-            .map(|entry| entry.map(|entry| entry.file_name()))
-            .collect::<io::Result<Vec<_>>>()?;
-        names.sort();
-        other.sort();
-        if names != other {
-            return Ok(false);
-        }
-        for name in names {
-            let (left, right) = (left.join(&name), right.join(&name));
-            let (left_metadata, right_metadata) =
-                (std::fs::symlink_metadata(&left)?, std::fs::symlink_metadata(&right)?);
-            if left_metadata.is_dir() && right_metadata.is_dir() {
-                pending.push((left, right));
-            } else if left_metadata.is_file() && right_metadata.is_file() {
-                if std::fs::read(&left)? != std::fs::read(&right)? {
-                    return Ok(false);
-                }
-            } else {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
+fn snapshot_text(path: &Path) -> io::Result<String> {
+    String::from_utf8(read_merge_cleanup_bytes(path, MAX_RECORD_BYTES)?)
+        .map_err(|error| cleanup_step(path, CleanupCheck::RecordRead, io::Error::other(error)))
 }
 
 #[cfg(unix)]
-fn sweep_restored_prune_snapshot(common: &Path, snapshot: &Path) -> io::Result<bool> {
+fn sweep_prune_snapshot(repo: &Repository, common: &Path, snapshot: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
     let Some(metadata) = merge_cleanup_metadata(snapshot)? else {
-        return Ok(true);
+        return Ok(());
     };
     let saved = snapshot.join(ADMIN_SNAPSHOT);
-    let single_saved_admin = metadata.is_dir()
-        && std::fs::read_dir(snapshot)
-            .map_err(|error| cleanup_step(snapshot, CleanupCheck::DirectoryRead, error))?
-            .count()
-            == 1
-        && merge_cleanup_metadata(&saved)?.is_some_and(|saved| saved.is_dir());
-    if !single_saved_admin {
-        return Ok(false);
+    let names = sorted_directory_names(snapshot)?
+        .ok_or_else(|| invalid_cleanup(snapshot, CleanupCheck::Directory))?;
+    validate_cleanup(
+        metadata.is_dir()
+            && names == [std::ffi::OsString::from(ADMIN_SNAPSHOT)]
+            && merge_cleanup_metadata(&saved)?.is_some_and(|saved| saved.is_dir()),
+        snapshot,
+        CleanupCheck::SnapshotUnmatched,
+    )?;
+    let parent_metadata = std::fs::symlink_metadata(common)?;
+    let identity = (metadata.dev(), metadata.ino());
+    let name = snapshot
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or_else(|| invalid_cleanup(snapshot, CleanupCheck::Utf8Name))?;
+    let entries = record_staged_checkout_snapshot(
+        common,
+        name,
+        (parent_metadata.dev(), parent_metadata.ino()),
+        identity,
+    )?;
+    for entry in &entries {
+        let relative = entry.relative.strip_prefix(ADMIN_SNAPSHOT).map_err(|error| {
+            cleanup_step(snapshot, CleanupCheck::SnapshotUnmatched, io::Error::other(error))
+        })?;
+        let allowed = match (relative.to_str(), &entry.kind) {
+            (
+                Some(
+                    HEAD_REFERENCE
+                    | ADMIN_INDEX
+                    | ADMIN_COMMONDIR
+                    | WORKTREE_ADMIN_GITDIR
+                    | ADMIN_HEAD_LOG,
+                ),
+                SnapshotKind::File,
+            )
+            | (Some(ADMIN_LOGS | ADMIN_REFS), SnapshotKind::Directory) => true,
+            _ => relative.as_os_str().is_empty() && matches!(entry.kind, SnapshotKind::Directory),
+        };
+        let check = if relative == Path::new(ADMIN_LOCKED) {
+            CleanupCheck::SnapshotLocked
+        } else {
+            CleanupCheck::SnapshotMetadata
+        };
+        validate_cleanup(allowed, &snapshot.join(&entry.relative), check)?;
     }
+    let common_link = saved.join(ADMIN_COMMONDIR);
+    let linked_common = saved.join(snapshot_text(&common_link)?.trim_end_matches(['\r', '\n']));
+    validate_cleanup(
+        linked_common.canonicalize()? == common,
+        &common_link,
+        CleanupCheck::Repository,
+    )?;
+    let gitdir = saved.join(WORKTREE_ADMIN_GITDIR);
+    let target = snapshot_text(&gitdir)?;
+    let target = Path::new(target.trim_end_matches(['\r', '\n']));
+    validate_cleanup(
+        target.is_absolute()
+            && target.file_name().is_some_and(|name| name == WORKTREE_GIT_METADATA)
+            && target.components().all(|component| {
+                matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_))
+            }),
+        &gitdir,
+        CleanupCheck::Gitlink,
+    )?;
+    let checkout = target.parent().ok_or_else(|| invalid_cleanup(&gitdir, CleanupCheck::Parent))?;
+    validate_cleanup(
+        merge_cleanup_metadata(checkout)?.is_none(),
+        checkout,
+        CleanupCheck::SnapshotCheckout,
+    )?;
     let admin_root = common.join(WORKTREE_ADMIN_DIRECTORY);
-    let registered = match std::fs::read_dir(&admin_root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(cleanup_step(&admin_root, CleanupCheck::DirectoryRead, error)),
-    };
-    for entry in registered {
-        let admin = entry
-            .map_err(|error| cleanup_step(&admin_root, CleanupCheck::DirectoryRead, error))?
-            .path();
-        let restored = std::fs::symlink_metadata(&admin).is_ok_and(|metadata| metadata.is_dir());
-        if restored && directories_match(&saved, &admin)? {
-            std::fs::remove_dir_all(snapshot)
-                .map_err(|error| cleanup_step(snapshot, CleanupCheck::StagingRemoval, error))?;
-            return Ok(true);
+    if let Some(names) = sorted_directory_names(&admin_root)? {
+        for name in names {
+            let admin = admin_root.join(name);
+            validate_cleanup(
+                merge_cleanup_metadata(&admin)?.is_some_and(|metadata| metadata.is_dir()),
+                &admin,
+                CleanupCheck::SnapshotRegistration,
+            )?;
+            let live_target = snapshot_text(&admin.join(WORKTREE_ADMIN_GITDIR))?;
+            let live_target = Path::new(live_target.trim_end_matches(['\r', '\n']));
+            validate_cleanup(
+                live_target.is_absolute()
+                    && live_target.file_name().is_some_and(|name| name == WORKTREE_GIT_METADATA),
+                &admin,
+                CleanupCheck::SnapshotRegistration,
+            )?;
+            let live_checkout = live_target
+                .parent()
+                .ok_or_else(|| invalid_cleanup(&admin, CleanupCheck::SnapshotRegistration))?;
+            let aliases = names_same_checkout(live_checkout, checkout).map_err(|error| {
+                cleanup_step(&admin, CleanupCheck::SnapshotRegistration, io::Error::other(error))
+            })?;
+            validate_cleanup(
+                live_checkout != checkout && !aliases,
+                &admin,
+                CleanupCheck::SnapshotRegistration,
+            )?;
         }
     }
-    Ok(false)
+    let head_path = saved.join(HEAD_REFERENCE);
+    let head = snapshot_text(&head_path)?;
+    let head = head.trim_end_matches(['\r', '\n']);
+    let logged;
+    let recorded = if let Some(reference) = head.strip_prefix(SYMBOLIC_HEAD_PREFIX) {
+        validate_cleanup(
+            reference.starts_with(LOCAL_BRANCH_REF_PREFIX),
+            &head_path,
+            CleanupCheck::LocalBranch,
+        )?;
+        logged = snapshot_text(&saved.join(ADMIN_HEAD_LOG))?;
+        logged
+            .lines()
+            .last()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .ok_or_else(|| invalid_cleanup(&head_path, CleanupCheck::SnapshotHead))?
+    } else {
+        head
+    };
+    let oid = Oid::from_str_ext(recorded, repo.object_format()).map_err(|error| {
+        cleanup_step(&head_path, CleanupCheck::SnapshotHead, io::Error::other(error))
+    })?;
+    validate_cleanup(
+        recorded.len() == oid.to_string().len(),
+        &head_path,
+        CleanupCheck::SnapshotHead,
+    )?;
+    let git_failure =
+        |error| cleanup_step(&saved, CleanupCheck::SnapshotHead, io::Error::other(error));
+    let tree = repo.find_commit(oid).map_err(git_failure)?.tree().map_err(git_failure)?;
+    let index =
+        Index::open_ext(&saved.join(ADMIN_INDEX), repo.object_format()).map_err(|error| {
+            cleanup_step(
+                &saved.join(ADMIN_INDEX),
+                CleanupCheck::SnapshotIndex,
+                io::Error::other(error),
+            )
+        })?;
+    validate_cleanup(
+        !index.has_conflicts()
+            && index.iter().all(|entry| {
+                entry.flags_extended & IndexEntryExtendedFlag::INTENT_TO_ADD.bits() == 0
+            })
+            && repo
+                .diff_tree_to_index(Some(&tree), Some(&index), None)
+                .map_err(git_failure)?
+                .deltas()
+                .len()
+                == 0,
+        &saved.join(ADMIN_INDEX),
+        CleanupCheck::SnapshotIndex,
+    )?;
+    let mut reachable = false;
+    for branch in repo.branches(None).map_err(git_failure)? {
+        let (branch, _) = branch.map_err(git_failure)?;
+        let tip = branch.get().peel_to_commit().map_err(git_failure)?.id();
+        if tip == oid || repo.graph_descendant_of(tip, oid).map_err(git_failure)? {
+            reachable = true;
+            break;
+        }
+    }
+    validate_cleanup(reachable, &head_path, CleanupCheck::SnapshotHeadUnreachable)?;
+    remove_guarded_checkout(snapshot, identity, &entries)?;
+    sync_cleanup_directory(common)?;
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -3090,15 +3218,10 @@ pub(crate) fn collect_merge_cleanup_recovery(
     let (paths, stale_snapshots) = scan_merge_cleanup_records(&common)?;
     let mut recovery = MergeCleanupRecovery::default();
     for snapshot in stale_snapshots {
-        let swept = match replay_records
-            .then(|| sweep_restored_prune_snapshot(&common, &snapshot))
-            .transpose()
-        {
-            Ok(Some(true)) => Ok(true),
-            Ok(None | Some(false)) => {
-                Err(invalid_cleanup(&snapshot, CleanupCheck::SnapshotUnmatched))
-            }
-            Err(source) => Err(source),
+        let swept = if replay_records {
+            sweep_prune_snapshot(repo, &common, &snapshot).map(|()| true)
+        } else {
+            Err(invalid_cleanup(&snapshot, CleanupCheck::Replay))
         };
         let unblocking = PendingMergeCleanupScope { named: true, ..Default::default() };
         recovery.record(repo, &snapshot, unblocking, swept);

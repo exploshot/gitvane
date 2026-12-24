@@ -2283,3 +2283,69 @@ fn prune_recovers_after_crash_with_quarantine_in_recorded_holder() {
     assert!(!quarantine.exists());
     assert!(!stage.exists());
 }
+
+#[cfg(unix)]
+fn prune_orphaned_admin_snapshot(reachable: bool) {
+    let fixture = build_fixture(&format!("orphaned-admin-{reachable}"));
+    let repo = &fixture.repo;
+    let parent = repo.head().unwrap().peel_to_commit().unwrap();
+    let oid = if reachable {
+        parent.id()
+    } else {
+        let signature = test_signature();
+        repo.commit(
+            None,
+            &signature,
+            &signature,
+            "unreachable",
+            &parent.tree().unwrap(),
+            &[&parent],
+        )
+        .unwrap()
+    };
+    let commit = repo.find_commit(oid).unwrap();
+    let branch = repo.branch(FEATURE_BRANCH, &commit, false).unwrap();
+    let checkout = fixture.path.join(FEATURE_WORKTREE_PATH);
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    repo.worktree(FEATURE_WORKTREE_NAME, &checkout, Some(&options)).unwrap();
+    let linked = Repository::open(&checkout).unwrap();
+    linked.set_head_detached(oid).unwrap();
+    let snapshot = repo.commondir().join("gitvane-merge-cleanup-Ab1234");
+    std::fs::create_dir(&snapshot).unwrap();
+    std::fs::rename(linked.path(), snapshot.join("admin")).unwrap();
+    drop(linked);
+    std::fs::remove_dir_all(&checkout).unwrap();
+    repo.find_branch(FEATURE_BRANCH, git2::BranchType::Local).unwrap().delete().unwrap();
+    assert!(snapshot.join("admin/index").is_file());
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    let outcome = &result.cleanup_recovery[0];
+    assert_eq!(outcome.path, snapshot.to_str().unwrap());
+    if reachable {
+        assert_eq!(outcome.status, shared_types::StagedPathStatus::Completed);
+        assert!(!snapshot.exists());
+    } else {
+        assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+        assert!(outcome.detail.as_ref().unwrap().contains("unreachable"));
+        assert!(snapshot.join("admin/index").is_file());
+        assert_eq!(
+            std::fs::read_to_string(snapshot.join("admin/HEAD")).unwrap().trim(),
+            oid.to_string()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_drops_orphaned_admin_snapshot_with_reachable_head() {
+    prune_orphaned_admin_snapshot(true);
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_keeps_orphaned_admin_snapshot_with_unreachable_head() {
+    prune_orphaned_admin_snapshot(false);
+}

@@ -100,20 +100,25 @@ impl ReviewView {
         })
     }
 
-    fn revert_hunk(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
+    fn revert_hunk(&mut self, file: usize, hunk: Option<usize>, cx: &mut Context<Self>) {
         let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
             return;
         };
         let operation = self
             .revert_target()
-            .and_then(|target| self.model.diff().revert_operation(&target, file, hunk));
+            .and_then(|target| self.model.diff().revert_change_operation(&target, file, hunk));
         let Some(operation) = operation else {
             return;
         };
+        let (job, failure) = if hunk.is_some() {
+            (copy::JOB_REVERTING_HUNK, copy::HUNK_REVERT_FAILED)
+        } else {
+            (copy::JOB_REVERTING_FILE, copy::FILE_REVERT_FAILED)
+        };
         let reverting = self.runtime.mutate_all(path, vec![operation]);
-        self.spawn_tracked(copy::JOB_REVERTING_HUNK, reverting, cx, |view, outcome, cx| {
+        self.spawn_tracked(job, reverting, cx, move |view, outcome, cx| {
             if let Err(error) = outcome {
-                view.report(copy::HUNK_REVERT_FAILED, &error, cx);
+                view.report(failure, &error, cx);
             }
         });
     }

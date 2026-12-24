@@ -40,6 +40,10 @@ const DIFF_FILE: &str = "git.diff.file";
 const DIFF_WIP: &str = "git.diff.wip";
 const DIFF_MERGE_BASE: &str = "git.diff.merge-base";
 const HUNK_DISCARD: &str = "git.hunk.discard";
+const FILE_REVERT: &str = "git.file.revert";
+const FILE_REVERT_ABOUT: &str = "Undo one committed file change in the working tree";
+const FILE_REVERT_NO_PATH: &str = "the selected diff file has no path";
+const FILE_RANGE_HELP: &str = "Committed OLD..NEW range to revert this file from";
 const HUNK_REVERT: &str = "git.hunk.revert";
 const HISTORY_APPLY: &str = "git.history-edit.apply";
 const HISTORY_PREVIEW: &str = "git.history-edit.preview";
@@ -143,6 +147,15 @@ pub enum GitCommand {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum FileCommand {
+    #[command(about = FILE_REVERT_ABOUT)]
+    Revert {
+        #[arg(help = PATH_HELP, value_parser = parse_text)]
+        path: String,
+        #[arg(long, value_name = "OLD..NEW", help = FILE_RANGE_HELP, value_parser = diff::parse_range)]
+        range: DiffRange,
+        #[arg(long, help = CONFIRM_HELP)]
+        yes: bool,
+    },
     #[command(about = FILE_READ_ABOUT)]
     Read {
         #[arg(help = PATH_HELP, value_parser = parse_text)]
@@ -522,6 +535,30 @@ async fn file(
     mcp_input_scope: bool,
 ) -> Result<Output, Failure> {
     match command {
+        FileCommand::Revert { path, range, yes } => {
+            confirmed(yes)?;
+            let path = target.path_argument(&path)?;
+            let diff_target = diff::target_selector(target, false, None, Some(range)).await?;
+            let result = target
+                .read(ReadOperation::DiffFile { target: diff_target.clone(), path: path.clone() })
+                .await?;
+            expect_read!(result, DiffFile(file), FILE_REVERT);
+            let result = target
+                .mutate(MutationOperation::RevertFile {
+                    target: diff_target,
+                    path: file.new_path.or(file.old_path.clone()).ok_or_else(|| {
+                        Error::Validation { reason: FILE_REVERT_NO_PATH.to_owned() }
+                    })?,
+                    old_path: file.old_path,
+                })
+                .await?;
+            expect_mutation!(result, ApplyPatch(outcome), FILE_REVERT);
+            Output::new(
+                FILE_REVERT,
+                &outcome,
+                format!("Reverted file {}\n", views::sanitize(&path)),
+            )
+        }
         FileCommand::Read { path } => {
             let path = target.path_argument(&path)?;
             let result = target.read(ReadOperation::WorkingFile { path }).await?;

@@ -109,6 +109,11 @@ pub enum MutationOperation {
     ApplyPatch {
         request: PatchApplyRequest,
     },
+    RevertFile {
+        target: DiffTarget,
+        path: String,
+        old_path: Option<String>,
+    },
     RevertHunk {
         target: DiffTarget,
         path: String,
@@ -546,6 +551,7 @@ impl MutationOperation {
             | Self::ApplySuggestion { .. }
             | Self::ApplyPatch { .. }
             | Self::RevertHunk { .. }
+            | Self::RevertFile { .. }
             | Self::ResolveConflicts { .. }
             | Self::StageFile { .. }
             | Self::UnstageFile { .. }
@@ -585,6 +591,7 @@ impl MutationOperation {
             Self::DeleteDiscard { .. } => "delete_discard",
             Self::ApplyPatch { .. } => "apply_patch",
             Self::RevertHunk { .. } => "revert_hunk",
+            Self::RevertFile { .. } => "revert_file",
             Self::ExecuteRebase { .. } => "execute_rebase_plan",
             Self::RunNativeRebase { .. } => "run_native_rebase",
             Self::ContinueNativeRebase { .. } => "continue_native_rebase",
@@ -809,7 +816,9 @@ impl MutationResult {
                 | (Self::DeleteDiscard(_), MutationOperation::DeleteDiscard { .. })
                 | (
                     Self::ApplyPatch(_),
-                    MutationOperation::ApplyPatch { .. } | MutationOperation::RevertHunk { .. },
+                    MutationOperation::ApplyPatch { .. }
+                        | MutationOperation::RevertHunk { .. }
+                        | MutationOperation::RevertFile { .. },
                 )
                 | (Self::ExecuteRebase(_), MutationOperation::ExecuteRebase { .. })
                 | (Self::RunNativeRebase(_), MutationOperation::RunNativeRebase { .. })
@@ -1256,6 +1265,17 @@ fn dispatch_mutation(
         }
         MutationOperation::ApplyPatch { request } => {
             git_engine::apply_patch(path, request).map(MutationResult::ApplyPatch)
+        }
+        MutationOperation::RevertFile { target, path: file, old_path } => {
+            let (old, new) = match &target {
+                DiffTarget::TreeToTree { old_sha, new_sha } => (Some(old_sha.as_str()), new_sha),
+                DiffTarget::EmptyTreeToTree { new_sha } => (None, new_sha),
+                _ => {
+                    return Err(Error::Validation { reason: REVERT_TARGET_UNSUPPORTED.to_owned() });
+                }
+            };
+            git_engine::revert_file(path, old, new, &file, old_path.as_deref())
+                .map(MutationResult::ApplyPatch)
         }
         MutationOperation::RevertHunk {
             target,

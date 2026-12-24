@@ -32,6 +32,9 @@ macro_rules! ipc_refusal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IpcRefusal {
+    RevertFile {
+        reason: IpcRevertFileRefusal,
+    },
     Undo {
         reason: IpcUndoRefusal,
         #[serde(rename = "publishedRemotes", default, skip_serializing_if = "Vec::is_empty")]
@@ -126,6 +129,7 @@ pub enum IpcRefusal {
 impl IpcRefusal {
     pub fn matches_code(&self, code: &str) -> bool {
         match self {
+            Self::RevertFile { .. } => code == "revert_file_refused",
             Self::Undo { .. } => code == "undo_refused",
             Self::ConflictAgent { .. } => code == "conflict_agent_refused",
             Self::AgentBus { reason } => code == reason.code(),
@@ -761,6 +765,9 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::DependencyInsights { reason } => {
             Some(IpcRefusal::DependencyInsights { reason: reason.into() })
         }
+        shared_errors::Error::RevertFileRefused { reason, .. } => {
+            Some(IpcRefusal::RevertFile { reason: reason.into() })
+        }
         shared_errors::Error::LfsDownload { host, reason } => {
             Some(IpcRefusal::LfsDownload { host: host.clone(), reason: reason.into() })
         }
@@ -894,6 +901,20 @@ impl From<&shared_errors::ReviewRepositoryRejection> for IpcReviewRepositoryRefu
         }
     }
 }
+
+ipc_refusal!(
+    IpcRevertFileRefusal,
+    RevertFileRefusal {
+        LocalChanges,
+        StagedChanges,
+        Occupied,
+        UnsupportedMode,
+        Unchanged,
+        UnsafePath,
+        LfsDownloadRequired,
+        TooLarge,
+    }
+);
 
 ipc_refusal!(IpcUndoRefusal, UndoRejection {
     NothingToUndo,

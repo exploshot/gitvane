@@ -132,6 +132,7 @@ pub enum FileLocation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileHeader {
+    pub revert_file: Option<usize>,
     pub title: SharedString,
     pub status: &'static str,
     pub encoding: Option<&'static str>,
@@ -928,6 +929,10 @@ pub fn flatten(
             }
         };
         rows.push(DiffRow::File(FileHeader {
+            revert_file: (entry.hunks.is_empty()
+                && !entry.content_unchanged
+                && (entry.binary || lfs_status(entry).is_some()))
+            .then_some(file),
             title: SharedString::from(file_title(entry)),
             status: StatusCode::from(entry.status).label(),
             encoding: entry.encoding.map(encoding_label),
@@ -1160,6 +1165,29 @@ impl DiffModel {
             }),
             _ => Some(selection),
         }
+    }
+
+    pub fn revert_change_operation(
+        &self,
+        target: &DiffTarget,
+        file: usize,
+        hunk: Option<usize>,
+    ) -> Option<MutationOperation> {
+        if let Some(hunk) = hunk {
+            return self.revert_operation(target, file, hunk);
+        }
+        let entry = self.files.get(file)?;
+        if !entry.hunks.is_empty()
+            || entry.content_unchanged
+            || !(entry.binary || lfs_status(entry).is_some())
+        {
+            return None;
+        }
+        Some(MutationOperation::RevertFile {
+            target: target.clone(),
+            path: entry.new_path.as_ref().or(entry.old_path.as_ref())?.clone(),
+            old_path: entry.old_path.clone(),
+        })
     }
 
     pub fn revert_operation(

@@ -31,7 +31,7 @@ use crate::sequence_state::{pending_sequence, repository_operation_in_progress};
 use crate::validation::is_absent;
 
 const DISCARD_MAX_REPO_BYTES: u64 = 500 * 1024 * 1024;
-const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+pub(crate) const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const DISCARD_MAX_PATHS: usize = 5_000;
 const DISCARD_RETENTION_DAYS: u32 = 14;
 const DISCARD_RETENTION_SECONDS: i64 = DISCARD_RETENTION_DAYS as i64 * 24 * 60 * 60;

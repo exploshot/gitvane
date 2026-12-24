@@ -24,6 +24,7 @@ pub const DIFF_RENAMED_FROM: &str = "renamed from";
 pub const HUNK_STAGE: &str = "Stage hunk";
 pub const HUNK_UNSTAGE: &str = "Unstage hunk";
 pub const HUNK_DISCARD: &str = "Discard hunk";
+pub const FILE_REVERT: &str = "Revert file";
 pub const HUNK_REVERT: &str = "Revert hunk";
 pub const DIFF_FOCUS: &str = "Expand diff";
 pub const DIFF_CLOSE: &str = "Close diff";

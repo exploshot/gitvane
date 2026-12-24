@@ -50,19 +50,22 @@ pub type LayoutAction = ChoiceAction<DiffLayout>;
 pub type ModeAction = ChoiceAction<DiffMode>;
 pub type FocusAction = Rc<dyn Fn(&mut App)>;
 pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
-pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
+pub type HunkAction = Rc<dyn Fn(usize, Option<usize>, usize) -> Option<AnyElement>>;
 pub type LfsDownloadAction = ChoiceAction<LfsDownloadTarget>;
 
 pub fn revert_hunk_action<V: 'static>(
     entity: Entity<V>,
-    revert: fn(&mut V, usize, usize, &mut Context<V>),
+    revert: fn(&mut V, usize, Option<usize>, &mut Context<V>),
 ) -> HunkAction {
-    Rc::new(move |file: usize, hunk: usize, _chosen: usize| {
+    Rc::new(move |file: usize, hunk: Option<usize>, _chosen: usize| {
         let entity = entity.clone();
         Some(
             hunk_actions(
-                hunk_revert_id(file, hunk),
-                copy::HUNK_REVERT,
+                match hunk {
+                    Some(hunk) => hunk_revert_id(file, hunk),
+                    None => crate::element_ids::file_revert_id(file),
+                },
+                if hunk.is_some() { copy::HUNK_REVERT } else { copy::FILE_REVERT },
                 move |_, _, cx| entity.update(cx, |view, cx| revert(view, file, hunk, cx)),
                 None,
             )
@@ -441,14 +444,19 @@ fn row(
     leads_window: bool,
 ) -> AnyElement {
     match view {
-        DiffRow::File(file) => file_row(file).into_any_element(),
+        DiffRow::File(file) => file_row(file)
+            .children(
+                file.revert_file
+                    .and_then(|file| props.hunk_action.and_then(|build| build(file, None, 0))),
+            )
+            .into_any_element(),
         DiffRow::Gap(gap) => context_gap(gap, props.on_context).into_any_element(),
         DiffRow::Hunk { file, hunk, header } => {
             let chosen = model.chosen_count(*file, *hunk);
             let action = props
                 .hunk_action
                 .filter(|_| !model.stored_with_lfs(*file))
-                .and_then(|build| build(*file, *hunk, chosen));
+                .and_then(|build| build(*file, Some(*hunk), chosen));
             hunk_header(Some(fold_toggle(props, *file, *hunk)), header.clone(), action)
                 .debug_selector(|| DIFF_HUNK_SELECTOR.to_owned())
                 .into_any_element()

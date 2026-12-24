@@ -58,7 +58,6 @@ const CARGO_LINT_CHECK: &str = "cargo-lint";
 const NPM_LINT_CHECK: &str = "npm-lint";
 const CARGO_LINT_SCRIPT: &str = "cd \"$3\" || exit \"$2\"; CARGO_HOME=\"$1\" cargo metadata --locked --offline --format-version 1 >/dev/null 2>&1 || exit \"$2\"; exec 2>&1; printf '%s\\n' \"$4\"; CARGO_HOME=\"$1\" cargo clippy --locked --offline -- -D warnings";
 const NPM_LINT_SCRIPT: &str = "cd \"$2\" || exit \"$1\"; npm ls --offline --all >/dev/null 2>&1 || exit \"$1\"; exec 2>&1; printf '%s\\n' \"$3\"; npm run lint";
-const NPM_REGISTRY_LINT_SCRIPT: &str = "cd \"$3\" || exit \"$2\"; npm ci --offline --ignore-scripts --cache \"$1\" >/dev/null 2>&1 || exit \"$2\"; exec 2>&1; printf '%s\\n' \"$4\"; npm run lint";
 const DEPENDENCY_COPY_DIRECTORY: &str = ".gitvane-check-deps";
 const CARGO_HOME_DIRECTORY: &str = "cargo";
 const CARGO_REGISTRY_DIRECTORY: &str = "registry";
@@ -85,7 +84,6 @@ const NPM_LOCK_FILE: &str = "package-lock.json";
 const NPM_SHRINKWRAP_FILE: &str = "npm-shrinkwrap.json";
 const NPM_LOCAL_SOURCE_PREFIX: &str = "file:";
 const NPM_REGISTRY_SOURCE_PREFIX: &str = "https://registry.npmjs.org/";
-const NPM_CACHE_DIRECTORY: &str = "npm-cache";
 const NPM_LOCK_VERSION_MIN: u64 = 2;
 const NPM_LOCK_VERSION_MAX: u64 = 3;
 const GUEST_WORKTREE_DIRECTORY: &str = "/worktree";
@@ -862,20 +860,11 @@ async fn run_review_linter(
     if !valid_guest_program(&program) {
         return Ok(unavailable(name, LINTER_UNAVAILABLE));
     }
-    let script = if matches!(dependencies, ReviewDependencies::Npm { registry: true }) {
-        NPM_REGISTRY_LINT_SCRIPT
-    } else {
-        script
-    };
     let mut args =
         vec![GUEST_SCRIPT_OPTION.to_owned(), script.to_owned(), GUEST_SHELL_NAME.to_owned()];
     if matches!(dependencies, ReviewDependencies::Cargo { .. }) {
         args.push(format!(
             "{GUEST_WORKTREE_DIRECTORY}/{DEPENDENCY_COPY_DIRECTORY}/{CARGO_HOME_DIRECTORY}"
-        ));
-    } else if matches!(dependencies, ReviewDependencies::Npm { registry: true }) {
-        args.push(format!(
-            "{GUEST_WORKTREE_DIRECTORY}/{DEPENDENCY_COPY_DIRECTORY}/{NPM_CACHE_DIRECTORY}"
         ));
     }
     args.push(GUEST_DEPENDENCY_UNAVAILABLE_EXIT_CODE.to_string());
@@ -1133,11 +1122,6 @@ fn stage_review_npm_dependencies(
     budget: &mut CopyBudget,
     reason: &mut String,
 ) -> Result<(), ()> {
-    if registry {
-        let destination = worktree.join(DEPENDENCY_COPY_DIRECTORY);
-        fs::create_dir(&destination).map_err(|_| ())?;
-        fs::create_dir(destination.join(NPM_CACHE_DIRECTORY)).map_err(|_| ())?;
-    }
     let relative = Path::new(directory);
     if relative.is_absolute()
         || !relative
@@ -1228,10 +1212,6 @@ fn stage_review_npm_dependencies(
         {
             return Err(());
         }
-        if registry {
-            staged = staged.checked_add(1).ok_or(())?;
-            continue;
-        }
         let destination = prepare_npm_destination(&lock_root, target)?;
         if linked {
             validate_dependency_directory(&source, budget)?;
@@ -1242,7 +1222,7 @@ fn stage_review_npm_dependencies(
         }
         staged = staged.checked_add(1).ok_or(())?;
     }
-    if staged == 0 { Err(()) } else { Ok(()) }
+    if registry || staged == 0 { Err(()) } else { Ok(()) }
 }
 
 fn relative_dependency_link(root: &Path, source: &Path, destination: &Path) -> Result<PathBuf, ()> {

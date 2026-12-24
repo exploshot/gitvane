@@ -92,7 +92,6 @@ fn stale_registry_reconciliation_skips_newer_leased_account() {
     )
     .expect("latest reconciliation")
     .expect("latest registry");
-    let latest_state = store.load_model_account_pool_state().expect("latest pool state");
 
     let _lease = lease(
         pool.acquire(&package(SECOND_RUN_ID, Some(SECOND_ACCOUNT), true))

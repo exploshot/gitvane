@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
-use shared_types::remote_clone::{CloneCompletion, CloneJobUpdate};
+use shared_types::remote_clone::{CloneCompletion, CloneDestination, CloneJobUpdate};
 use shared_types::remote_protocol::RemoteCloneJobId;
 use workspace_runtime::clone_operation::{CloneJobRegistry, CloneProgressPublisher};
 

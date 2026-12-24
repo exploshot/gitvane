@@ -17,9 +17,6 @@ impl RepositoryView {
         if !self.open_deferred && matches!(self.state, RepositoryState::Ready(_)) {
             self.refresh_working(cx);
         }
-        if self.branch_protection.as_ref().is_some_and(|(_, protected)| protected.is_none()) {
-            self.branch_protection = None;
-        }
         self.reload_everything = true;
         self.working_unread = false;
         self.start_reload(cx);
@@ -43,26 +40,26 @@ impl RepositoryView {
     }
 
     fn load_branch_protection(&mut self, cx: &mut Context<Self>) {
-        let branch = match &self.state {
-            RepositoryState::Ready(data) => data.head_branch().map(|branch| branch.name.clone()),
+        let upstream = match &self.state {
+            RepositoryState::Ready(data) => data.head_upstream(),
             _ => None,
         };
-        let Some(branch) = branch else {
+        let Some(upstream) = upstream else {
             self.branch_protection = None;
-            self.branch_protection_loads.begin();
             return;
         };
-        if self.branch_protection.as_ref().is_some_and(|(loaded, _)| loaded == &branch) {
+        if self.branch_protection.as_ref().is_some_and(|(loaded, _)| loaded == &upstream) {
             return;
         }
         let generation = self.branch_protection_loads.begin();
-        self.branch_protection = Some((branch.clone(), None));
-        let reading = self.runtime.branch_protection(self.path.clone(), branch.clone());
+        let (remote, branch) = upstream.clone();
+        self.branch_protection = Some((upstream, None));
+        let reading = self.runtime.branch_protection(remote, branch);
         self.spawn_restore(reading, cx, move |view, outcome, cx| {
-            if view.branch_protection_loads.admits(generation)
-                && let Some((loaded, protection)) = &mut view.branch_protection
-                && loaded == &branch
-            {
+            if !view.branch_protection_loads.admits(generation) {
+                return;
+            }
+            if let Some((_, protection)) = &mut view.branch_protection {
                 match outcome {
                     Ok(value) => *protection = Some(value),
                     Err(error) => tracing::debug!(%error, "branch protection unavailable"),

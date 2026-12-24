@@ -641,6 +641,16 @@ impl RepositoryData {
             .cloned()
     }
 
+    pub fn head_upstream(&self) -> Option<(RemoteEntry, String)> {
+        let upstream = self.upstream_of(self.head_branch()?)?;
+        let remote = self
+            .remotes
+            .iter()
+            .find(|remote| upstream.remote_name.as_ref() == Some(&remote.name))?;
+        let branch = remote_branch_label(&upstream, &remote.name)?;
+        Some((remote.clone(), branch.to_owned()))
+    }
+
     pub fn context_target(
         &self,
         id: &str,

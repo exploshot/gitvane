@@ -1079,26 +1079,19 @@ async fn linked_connection(
 
 async fn branch_protection(
     providers: Option<RepositoryProviders>,
-    source: RepositorySource,
+    remote: shared_types::RemoteEntry,
     branch: &str,
 ) -> Result<bool> {
     let providers = providers.ok_or_else(|| Error::Validation {
         reason: crate::copy::REJECTED_PUSH_NO_PROVIDER.to_owned(),
     })?;
+    let source = RepositorySource::Remote { remotes: vec![remote] };
     let linked = linked_connection(Some(providers), ready(Ok(source))).await?;
     let (repository, connection) = linked.ok_or_else(|| Error::Validation {
         reason: crate::copy::REJECTED_PUSH_NOT_LINKED.to_owned(),
     })?;
     let identity = repository_identity(connection.adapter.scope(), &repository)?;
-    let protected = connection.adapter.branch_protected(&identity, branch).await?;
-    if protected == Some(true) {
-        return Ok(true);
-    }
-    let summary = connection.adapter.repository(identity.locator()).await?;
-    if summary.default_branch.as_deref() == Some(branch) {
-        return Ok(true);
-    }
-    protected.ok_or_else(|| Error::Validation {
+    connection.adapter.branch_protected(&identity, branch).await?.ok_or_else(|| Error::Validation {
         reason: crate::copy::REJECTED_PUSH_UNSUPPORTED.to_owned(),
     })
 }
@@ -1818,26 +1811,22 @@ impl RepositoryRuntime {
                 .await?
                 .into_rejected_push()?;
             let policy = policy.await;
-            let protection = async {
-                let source = RepositorySource::Remote {
-                    remotes: vec![shared_types::RemoteEntry {
-                        name: remote_name,
-                        sanitized_url: report.remote_url.clone(),
-                    }],
-                };
-                branch_protection(providers, source, &report.branch_name).await
-            }
-            .await;
+            let remote = shared_types::RemoteEntry {
+                name: remote_name,
+                sanitized_url: report.remote_url.clone(),
+            };
+            let protection = branch_protection(providers, remote, &report.branch_name).await;
             Ok((report, protection, policy))
         })
     }
 
-    pub fn branch_protection(&self, path: PathBuf, branch: String) -> RuntimeFuture<bool> {
+    pub fn branch_protection(
+        &self,
+        remote: shared_types::RemoteEntry,
+        branch: String,
+    ) -> RuntimeFuture<bool> {
         let providers = self.providers.clone();
-        self.on_session(move |session| async move {
-            let source = repository_source(&session, path).await?;
-            branch_protection(providers, source, &branch).await
-        })
+        self.on_session(move |_| async move { branch_protection(providers, remote, &branch).await })
     }
 
     pub fn load_remotes(&self, path: PathBuf) -> RuntimeFuture<Vec<shared_types::RemoteEntry>> {

@@ -474,6 +474,7 @@ pub struct CompanionPushTarget {
 pub enum CompanionWorkNote {
     PushedWithoutUpstream,
     SwitchedStashKept,
+    SwitchedStashEntryKept,
     HookReported,
     PulledStashKept,
     PulledUnstaged,

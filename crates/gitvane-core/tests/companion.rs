@@ -49,7 +49,8 @@ use shared_types::companion::{
     CompanionIssueWrite, CompanionOutcome, CompanionPullRequest, CompanionPullRequestWrite,
     CompanionReply, CompanionRepositoryWork, CompanionRepositoryWrite, CompanionRequest,
     CompanionReviewSummary, CompanionReviewWrite, CompanionSwitchChoice, CompanionToolCall,
-    CompanionVerdict, CompanionWorkspace, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
+    CompanionVerdict, CompanionWorkNote, CompanionWorkspace, CompanionWrite,
+    MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions, ProviderConnectRequest,
@@ -62,6 +63,7 @@ use shared_types::pull_request_snapshot::{
 };
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::review_draft_ipc::{ReviewDraftDto, ReviewDraftVerdictDto};
+use shared_types::{SwitchChangesChoice, SwitchWithChangesRequest};
 use store::{
     AgentRunRecord, CommitOid, LocalDirectoryPath, OutboxState, ProviderRepositoryRecord,
     PullRequestRecord, PullRequestState, RecordId, RepositoryRecord, SqlStore,
@@ -2453,4 +2455,84 @@ async fn a_right_withdrawn_before_the_effect_changes_nothing() {
             .iter()
             .all(|entry| { !entry.status().is_index_modified() })
     );
+}
+
+fn noted(worked: &Worked, sequence: u64) -> CompanionOutcome {
+    let actions = store::list_companion_actions(&worked.browsed.desktop.store, None).unwrap();
+    actions.into_iter().find(|action| action.sequence == sequence).unwrap().outcome
+}
+
+fn switch_to(branch: &str, choice: Option<CompanionSwitchChoice>) -> CompanionRepositoryWork {
+    let target = format!("refs/heads/{branch}");
+    CompanionRepositoryWork::SwitchBranch { target, choice }
+}
+
+fn leave_for_later(worked: &Worked, branch: &str) {
+    let request = SwitchWithChangesRequest {
+        target: "refs/heads/other".to_owned(),
+        choice: SwitchChangesChoice::StashAndReturn,
+        include_untracked: false,
+        expected_head_oid: Some(worked.head().to_string()),
+        expected_branch: Some(branch.to_owned()),
+    };
+    let path = worked.browsed.directory.path().to_str().unwrap();
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    git_engine::switch_with_changes(path, &request, environment).unwrap();
+}
+
+#[tokio::test]
+async fn a_switch_says_that_changes_stayed_in_a_stash_only_while_they_do() {
+    let worked = worked().await;
+    let branch = worked.branch();
+    let head = worked.head();
+    let base = worked.repository.find_commit(head).unwrap();
+    worked.repository.branch("other", &base, false).unwrap();
+    let kept = CompanionOutcome::Noted { note: CompanionWorkNote::SwitchedStashKept };
+    let file = worked.browsed.directory.path().join(WORKED);
+
+    worked.write("two\n");
+    leave_for_later(&worked, &branch);
+    worked.run(1, head, switch_to(&branch, None)).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "two\n");
+    assert_eq!(noted(&worked, 1), CompanionOutcome::Done);
+
+    let stash = Some(CompanionSwitchChoice::Stash);
+    worked.run(2, head, switch_to("other", stash)).await.unwrap();
+    assert_eq!(noted(&worked, 2), kept);
+
+    worked.run(3, head, switch_to(&branch, None)).await.unwrap();
+    worked.write("four\n");
+    leave_for_later(&worked, &branch);
+    let author = git2::Signature::now("b", "b@example.com").unwrap();
+    let blob = worked.repository.blob(b"three\n").unwrap();
+    let mut tree = worked.repository.treebuilder(Some(&base.tree().unwrap())).unwrap();
+    tree.insert(WORKED, blob, 0o100_644).unwrap();
+    let tree = worked.repository.find_tree(tree.write().unwrap()).unwrap();
+    let reference = format!("refs/heads/{branch}");
+    let moved = worked
+        .repository
+        .commit(Some(&reference), &author, &author, "theirs", &tree, &[&base])
+        .unwrap();
+    worked.run(4, head, switch_to(&branch, None)).await.unwrap();
+
+    assert_eq!(worked.head(), moved);
+    assert_eq!(noted(&worked, 4), kept);
+}
+
+#[tokio::test]
+async fn a_stash_that_would_conflict_is_refused_before_any_file_is_written() {
+    let worked = worked().await;
+    worked.write("two\n");
+    let seen = worked.workspace().await.files_seen;
+    let save = CompanionRepositoryWork::Stash { message: None, untracked: false, seen };
+    worked.run(1, worked.head(), save).await.unwrap();
+    let stash = worked.repository.refname_to_id("refs/stash").unwrap().to_string();
+    let moved = worked.commit("three\n");
+
+    let applied = worked.run(2, moved, CompanionRepositoryWork::PopStash { stash }).await;
+
+    refused(applied, CompanionRejection::StashConflicts);
+    let held = std::fs::read_to_string(worked.browsed.directory.path().join(WORKED)).unwrap();
+    assert_eq!(held, "three\n");
+    assert!(!worked.repository.index().unwrap().has_conflicts());
 }

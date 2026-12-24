@@ -12,9 +12,7 @@ pub fn render(outcome: &SwitchWithChangesOutcome) -> String {
     if let Some(warning) = &outcome.post_checkout_warning {
         text.push_str(&format!("Note: {}\n", sanitize(warning)));
     }
-    if let Some(stash) = &outcome.stash
-        && !outcome.switch_return.as_ref().is_some_and(|returned| returned.stash_oid == stash.oid)
-    {
+    if let Some(stash) = outcome.stash_left_aside() {
         text.push_str(&format!("{STASHED_PREFIX}{}\n", sanitize(&stash.oid)));
     }
     if let Some(returned) = &outcome.switch_return {

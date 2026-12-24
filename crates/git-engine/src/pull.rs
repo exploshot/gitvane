@@ -9,7 +9,7 @@ use crate::{
     checkout_filters::{require_unfiltered_checkout, requires_filters, switch_would_overwrite},
     credentials::CredentialSource,
     git_environment::optional_config,
-    merge::{abort_merge, fast_forward_merge, start_merge},
+    merge::{abort_merge, fast_forward_merge, start_merge, take_back_timed_out_merge},
     native_rebase::{
         abort_native_rebase, restore_staged_if_any, run_native_pull_rebase, staged_entries,
     },
@@ -410,7 +410,16 @@ fn pull_branch_with_conflict_policy(
             return Ok(refused(outcome, PullRefusalReason::HeadChanged));
         }
         let merged =
-            start_merge(repo_path, &target.id().to_string(), no_ff, None, environment, policy)?;
+            start_merge(repo_path, &target.id().to_string(), no_ff, None, environment, policy)
+                .or_else(|error| -> Result<_, Error> {
+                    if abort_conflicts
+                        && matches!(error, Error::OperationTimedOut { .. })
+                        && head_matches(&repo, &branch_ref, previous)?
+                    {
+                        take_back_timed_out_merge(repo_path, environment)?;
+                    }
+                    Err(error)
+                })?;
         if abort_conflicts
             && matches!(
                 merged.status,

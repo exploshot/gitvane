@@ -18,8 +18,8 @@ use shared_types::companion::{
 use shared_types::{
     BranchRef, CommitRequest, FetchRequest, PullRefusalReason, PullRequest, PullStatus,
     PushRefspecRequest, RefKind, RemoteEntry, RepositoryStatus, StashApplyRequest, StashEntry,
-    StashPopRequest, StashSaveRequest, StatusEntry, SwitchChangesChoice, SwitchWithChangesRequest,
-    WorkingTreeStatus,
+    StashPopRequest, StashSaveRequest, StatusEntry, SwitchChangesChoice, SwitchReturnStatus,
+    SwitchWithChangesOutcome, SwitchWithChangesRequest, WorkingTreeStatus,
 };
 use team_docs::encode_hex;
 use workspace_runtime::blocking::run_blocking;
@@ -41,7 +41,7 @@ const MAX_WORK_FILES: usize = 500;
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const REMOTE_BRANCH_PREFIX: &str = "refs/remotes/";
 const PHONE_COMMAND_LIMIT: Duration = Duration::from_secs(5 * 60);
-const COMMIT_NOT_WRITTEN: &str = "failed to write commit object";
+const SIGNING_ENABLED: &str = "true";
 const UNEXPECTED_PUSH_TARGET: &str = "the push target read returned another result";
 
 pub(super) type Noted = Arc<OnceLock<CompanionWorkNote>>;
@@ -101,8 +101,21 @@ impl Seen {
                 .any(StatusEntry::is_conflicted))
     }
 
+    fn signs_commits(&self) -> Result<bool> {
+        let environment = GitEnvironmentPolicy::ScrubInherited;
+        let settings = git_engine::get_signing_settings(Some(&self.path), environment)?;
+        Ok(settings
+            .effective
+            .is_some_and(|held| held.commit_sign.value.as_deref() == Some(SIGNING_ENABLED)))
+    }
+
     fn refusal(&self, error: Error) -> Error {
         match error {
+            Error::Commit { cause: CommitCause::Other, .. } => match self.signs_commits() {
+                Ok(true) => rejected(CompanionRejection::SigningFailed),
+                Ok(false) => rejected(CompanionRejection::HostRefused),
+                Err(unreadable) => refusal(unreadable, CompanionRejection::HostRefused),
+            },
             Error::Transport { .. } if !self.passed() => {
                 rejected(CompanionRejection::RemoteUnreachable)
             }
@@ -126,7 +139,7 @@ impl PushCheck {
         } else {
             git_engine::configured_push_target(path, environment)
         }?;
-        if target_key(&target) != self.seen {
+        if target_key(path, &target)? != self.seen {
             return Err(rejected(CompanionRejection::StateChanged));
         }
         Ok(())
@@ -158,15 +171,22 @@ async fn push_target(
     if !listed(&target.remote_name) {
         return Err(rejected(CompanionRejection::NoPushTarget));
     }
-    let seen = target_key(&target);
+    let local =
+        path.to_str().ok_or_else(|| rejected(CompanionRejection::RepositoryUnknown))?.to_owned();
+    let (seen, target) =
+        run_blocking(COMPANION_OPERATION, move || Ok((target_key(&local, &target)?, target)))
+            .await?;
     Ok((PushCheck { publish, remembered, seen }, target))
 }
 
-fn target_key(target: &PushRefspecRequest) -> String {
-    let spelled = [&target.remote_name, &target.source_branch, &target.destination_branch]
-        .map(String::as_str)
-        .join("\0");
-    encode_hex(&digest(spelled.as_bytes()))
+fn target_key(path: &str, target: &PushRefspecRequest) -> Result<String> {
+    let environment = GitEnvironmentPolicy::HonourCaller;
+    let address = git_engine::push_address_digest(path, &target.remote_name, environment)?;
+    let spelled =
+        [&target.remote_name, &target.source_branch, &target.destination_branch, &address]
+            .map(String::as_str)
+            .join("\0");
+    Ok(encode_hex(&digest(spelled.as_bytes())))
 }
 
 fn shown_target(check: PushCheck, target: &PushRefspecRequest) -> CompanionPushTarget {
@@ -403,12 +423,9 @@ impl RepositoryJob {
         let operation = MutationOperation::SwitchWithChanges { request };
         if let MutationResult::SwitchWithChanges(outcome) =
             self.mutate(operation, |_| Ok(())).await?
+            && let Some(note) = switch_note(&outcome)
         {
-            if outcome.stash.is_some() {
-                self.note(CompanionWorkNote::SwitchedStashKept);
-            } else if outcome.post_checkout_warning.is_some() {
-                self.note(CompanionWorkNote::HookReported);
-            }
+            self.note(note);
         }
         Ok(())
     }
@@ -497,15 +514,27 @@ impl RepositoryJob {
                 });
                 Ok(())
             }
+            Err(error @ Error::OperationTimedOut { .. })
+                if head_of(&self.seen.path)?.0 != self.seen.head =>
+            {
+                if operation_in_progress(&self.seen.path)? {
+                    return Err(error);
+                }
+                self.note(CompanionWorkNote::HookReported);
+                Ok(())
+            }
             Err(error) => {
                 if !self.seen.passed() || !self.seen.untouched()? {
                     return Err(error);
                 }
-                let changes = self.status().await?.entries;
-                let otherwise = if changes.is_empty() {
-                    CompanionRejection::HostRefused
-                } else {
-                    CompanionRejection::LocalChangesInTheWay
+                if matches!(error, Error::OperationTimedOut { .. }) {
+                    return Err(error);
+                }
+                let changed = !self.status().await?.entries.is_empty();
+                let otherwise = match (self.seen.signs_commits()?, changed) {
+                    (true, false) => CompanionRejection::SigningFailed,
+                    (false, true) => CompanionRejection::LocalChangesInTheWay,
+                    (true, true) | (false, false) => CompanionRejection::HostRefused,
                 };
                 Err(refusal(error, otherwise))
             }
@@ -566,6 +595,17 @@ impl RepositoryJob {
     }
 }
 
+fn switch_note(outcome: &SwitchWithChangesOutcome) -> Option<CompanionWorkNote> {
+    let returned = outcome.switch_return.as_ref().map(|returned| returned.status);
+    if outcome.stash_left_aside().is_some() || returned == Some(SwitchReturnStatus::Kept) {
+        Some(CompanionWorkNote::SwitchedStashKept)
+    } else if returned == Some(SwitchReturnStatus::AppliedEntryKept) {
+        Some(CompanionWorkNote::SwitchedStashEntryKept)
+    } else {
+        outcome.post_checkout_warning.as_ref().map(|_| CompanionWorkNote::HookReported)
+    }
+}
+
 fn pulled(status: PullStatus, reason: Option<PullRefusalReason>) -> Result<()> {
     let refused = match status {
         PullStatus::UpToDate
@@ -597,13 +637,7 @@ fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
         Error::WorktreeOccupiedByAgent { .. } | Error::RepositoryLeaseBusy { .. } => {
             Refused::RepositoryBusy
         }
-        Error::Commit { ref detail, cause: CommitCause::Other } => {
-            if detail.contains(COMMIT_NOT_WRITTEN) {
-                Refused::SigningFailed
-            } else {
-                Refused::HostRefused
-            }
-        }
+        Error::Commit { cause: CommitCause::Other, .. } => Refused::HostRefused,
         Error::OperationTimedOut { .. } => Refused::CommandTimedOut,
         Error::Commit { cause: CommitCause::HookRejected, .. }
         | Error::PushHookRejected { .. }

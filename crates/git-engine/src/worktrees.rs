@@ -35,7 +35,8 @@ use crate::{
     checkout::{create_branch_at_revision, delete_branch_after_worktree_removal},
     consequences::MAX_CONSEQUENCE_ENTRIES,
     git_environment::{
-        GitEnvironmentPolicy, select_repository_location_without_selection, spawn_error,
+        GitEnvironmentPolicy, isolate_limited_process,
+        select_repository_location_without_selection, spawn_error, wait_within_limit,
         worktree_git_command,
     },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -1058,8 +1059,9 @@ pub(crate) fn run_post_checkout_hook(
         .stdin(Stdio::null());
     select_repository_location_without_selection(&mut command, environment);
     command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);
-    let mut child =
-        command.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(add_error)?;
+    command.stdout(Stdio::null()).stderr(Stdio::piped());
+    isolate_limited_process(&mut command);
+    let mut child = command.spawn().map_err(add_error)?;
     let Some(stderr) = child.stderr.take() else {
         child.kill().map_err(add_error)?;
         child.wait().map_err(add_error)?;
@@ -1085,7 +1087,7 @@ pub(crate) fn run_post_checkout_hook(
             return Err(worktree_err(ADD_OPERATION, &err.to_string()));
         }
     };
-    let status = child.wait().map_err(add_error)?;
+    let status = wait_within_limit(&mut child, ADD_OPERATION)?;
     let stderr = stderr_reader
         .join()
         .map_err(|_| worktree_err(ADD_OPERATION, WORKTREE_COMMAND_FAILED))?

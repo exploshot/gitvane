@@ -1247,7 +1247,13 @@ impl CompanionHost {
                 action.outcome == CompanionOutcome::Started && action.at_ms < since
             });
             for action in interrupted {
-                let code = rejected(CompanionRejection::OutcomeUnknown).code().to_owned();
+                let reason = match action.capability {
+                    CompanionCapability::ChangeRepository | CompanionCapability::SyncRepository => {
+                        CompanionRejection::RepositoryOutcomeUnknown
+                    }
+                    _ => CompanionRejection::OutcomeUnknown,
+                };
+                let code = rejected(reason).code().to_owned();
                 let outcome = CompanionOutcome::Failed { code };
                 let settled = CompanionActionRecord { outcome, ..action.clone() };
                 *action = store::settle_companion_action(&store, &settled)?;

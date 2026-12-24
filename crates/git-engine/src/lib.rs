@@ -303,7 +303,9 @@ pub use pull::{
     PullCheckpoint, configured_pull_policy, pull_branch,
     pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_checkpoint, pull_remote_name,
 };
-pub use push_target::{configured_push_target, publish_push_target, reject_push_mapped_remote};
+pub use push_target::{
+    configured_push_target, publish_push_target, push_address_digest, reject_push_mapped_remote,
+};
 #[cfg(unix)]
 pub use rebase::verify_retained_rebase_sequencer_directory;
 #[cfg(unix)]

@@ -12,6 +12,7 @@ use crate::sql::worker::SqlStore;
 const MAX_COMPANION_DEVICES: usize = 16;
 const MAX_REFUSED_ACTIONS: usize = 100;
 const MAX_PERFORMED_ACTIONS: usize = 1_000;
+const MAX_FILE_STAGING_ACTIONS: usize = 100;
 const MAX_ACTIONS_PER_WINDOW: usize = 10;
 const MAX_FILE_STAGINGS_PER_WINDOW: usize = 60;
 const ACTION_WINDOW_MS: i64 = 60_000;
@@ -133,10 +134,16 @@ pub fn begin_companion_action(
         let mut writes = WriteSet::new();
         writes.put_if(&COMPANION_DEVICES, &device, held.version, &phone)?;
         writes.put(&COMPANION_ACTIONS, &action_key(&begun), &begun)?;
-        let (failed, performed): (Vec<_>, Vec<_>) = logged
-            .iter()
+        let (stagings, others): (Vec<_>, Vec<_>) =
+            logged.iter().partition(|(_, held)| stages_one_file(&held.value));
+        let (failed, performed): (Vec<_>, Vec<_>) = others
+            .into_iter()
             .partition(|(_, held)| matches!(held.value.outcome, CompanionOutcome::Failed { .. }));
-        for (kept, limit) in [(failed, MAX_REFUSED_ACTIONS), (performed, MAX_PERFORMED_ACTIONS)] {
+        for (kept, limit) in [
+            (stagings, MAX_FILE_STAGING_ACTIONS),
+            (failed, MAX_REFUSED_ACTIONS),
+            (performed, MAX_PERFORMED_ACTIONS),
+        ] {
             for (oldest, _) in kept.iter().take((kept.len() + 1).saturating_sub(limit)) {
                 writes.delete(&COMPANION_ACTIONS, oldest)?;
             }

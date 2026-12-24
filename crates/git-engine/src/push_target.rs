@@ -3,8 +3,9 @@ use shared_errors::Error;
 use shared_types::{PushRefspecRequest, branch_push_ref};
 
 use crate::{
-    GitEnvironmentPolicy, git_environment::optional_config, pull::branch_upstream_config,
-    ref_prefixes::LOCAL_BRANCH_REF_PREFIX, repository::git_err,
+    GitEnvironmentPolicy, credentials::RemoteIntent, git_environment::optional_config,
+    pull::branch_upstream_config, ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    remotes::effective_remote_url, repository::git_err,
 };
 
 const PUSH: &str = "push";
@@ -26,6 +27,19 @@ const INVALID_BRANCH_NAME: &str = "push branch name is not a valid local branch"
 const UNBORN_HEAD: &str = "push needs a branch: HEAD is unborn";
 pub(crate) const DEFAULT_REMOTE: &str = "origin";
 const NO_PUBLISH_REMOTE: &str = "no remote resolves for this branch: set branch pushRemote, remote.pushDefault, the branch remote, or add a remote named origin";
+
+pub fn push_address_digest(
+    repo_path: &str,
+    remote_name: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<String, Error> {
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let address =
+        effective_remote_url(&repo, repo_path, remote_name, environment, RemoteIntent::Push)?;
+    git2::Oid::hash_object(git2::ObjectType::Blob, address.as_bytes())
+        .map(|oid| oid.to_string())
+        .map_err(|error| git_err(PUSH, error))
+}
 
 pub fn publish_push_target(
     repo_path: &str,

@@ -13,7 +13,8 @@ use crate::{
     StructuralPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
     git_environment::{
-        GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
+        GitEnvironmentPolicy, isolate_limited_process, select_repository_location, spawn_error,
+        wait_within_limit, worktree_git_command,
     },
     rebase::{checkout_rebase_tree, ensure_no_active_rebase_in, list_rebase_recoveries},
     repository::open_repository,
@@ -214,8 +215,8 @@ fn run_native_rebase_with_autostash(
         Err(error) => {
             if native_rebase_state(&repo) {
                 abort_native_rebase(repo_path, environment)?;
-                restore_staged_if_any(&repo, staged)?;
             }
+            restore_staged_if_any(&repo, staged)?;
             return Err(error);
         }
         Ok(()) => {}
@@ -431,18 +432,15 @@ fn run(
     if autostash {
         command.arg(AUTOSTASH_FLAG);
     }
-    let mut child = command
-        .args(arguments)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| spawn_error(OPERATION, &error))?;
+    command.args(arguments).stdout(Stdio::null()).stderr(Stdio::piped());
+    isolate_limited_process(&mut command);
+    let mut child = command.spawn().map_err(|error| spawn_error(OPERATION, &error))?;
     let stderr = child
         .stderr
         .take()
         .ok_or_else(|| rebase_error(REBASE_STDERR_PIPE_UNAVAILABLE.to_owned()))?;
     let stderr_reader = thread::spawn(move || read_capped_stderr(stderr));
-    let status = child.wait().map_err(|error| rebase_error(error.to_string()))?;
+    let status = wait_within_limit(&mut child, OPERATION)?;
     let stderr = stderr_reader
         .join()
         .map_err(|_| rebase_error(REBASE_STDERR_READER_FAILED.to_owned()))?

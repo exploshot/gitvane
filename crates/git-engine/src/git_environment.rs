@@ -1,5 +1,6 @@
 use git2::{Config, ErrorCode, Repository};
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use shared_errors::Error;
 use std::cell::Cell;
 use std::io::Seek;
@@ -13,6 +14,7 @@ use crate::GIT_PROGRAM;
 use crate::capped_output::read_capped_output;
 
 const MAX_LIMITED_OUTPUT_BYTES: usize = 1024 * 1024;
+const TERMINATION_GRACE: Duration = Duration::from_secs(3);
 const LOCAL_CONFIG_FILE: &str = "config";
 const WORKTREE_CONFIG_FILE: &str = "config.worktree";
 
@@ -214,6 +216,9 @@ fn capture_output(
     stderr_limit: usize,
     checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
 ) -> Result<Output, Error> {
+    if checkpoint.is_none() {
+        isolate_limited_process(command);
+    }
     let mut child = command
         .stdin(Stdio::null())
         .stdout(if stdout_limit.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -236,7 +241,7 @@ fn capture_output(
     };
     let status = match checkpoint {
         Some(checkpoint) => wait_until_cancelled(&mut child, operation, checkpoint),
-        None => child.wait().map_err(|error| Error::Git { operation, detail: error.to_string() }),
+        None => wait_within_limit(&mut child, operation),
     }?;
     let stdout_result = match stdout_reader {
         Some(reader) => reader.join().map_err(|_| Error::Git {
@@ -316,15 +321,40 @@ pub(crate) fn wait_within_limit(
     let Some(limit) = PROCESS_LIMIT.get() else {
         return child.wait().map_err(|error| Error::Git { operation, detail: error.to_string() });
     };
-    let group = Pid::from_child(child);
+    let failed = |error: std::io::Error| Error::Git { operation, detail: error.to_string() };
     let deadline = crate::scan_checkpoint::deadline_only(limit, operation);
-    wait_until_cancelled(child, operation, &|| {
-        deadline().inspect_err(|_| {
-            if let Err(error) = kill_process_group(group, Signal::KILL) {
-                tracing::warn!(%error, "a timed out process group was not ended");
-            }
-        })
-    })
+    loop {
+        if let Some(status) = child.try_wait().map_err(failed)? {
+            return Ok(status);
+        }
+        if let Err(timed_out) = deadline() {
+            end_process_group(child, operation)?;
+            return Err(timed_out);
+        }
+        thread::sleep(CHILD_POLL_INTERVAL);
+    }
+}
+
+fn end_process_group(child: &mut Child, operation: &'static str) -> Result<(), Error> {
+    let failed = |error: std::io::Error| Error::Git { operation, detail: error.to_string() };
+    let group = Pid::from_child(child);
+    signal_group(group, Signal::TERM);
+    let grace = crate::scan_checkpoint::deadline_only(TERMINATION_GRACE, operation);
+    while grace().is_ok()
+        && (child.try_wait().map_err(failed)?.is_none() || test_kill_process_group(group).is_ok())
+    {
+        thread::sleep(CHILD_POLL_INTERVAL);
+    }
+    signal_group(group, Signal::KILL);
+    child.wait().map_err(failed)?;
+    Ok(())
+}
+
+fn signal_group(group: Pid, signal: Signal) {
+    match kill_process_group(group, signal) {
+        Ok(()) | Err(Errno::SRCH) => {}
+        Err(error) => tracing::warn!(%error, "a timed out process group was not signalled"),
+    }
 }
 
 fn wait_until_cancelled(

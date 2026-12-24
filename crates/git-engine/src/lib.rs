@@ -442,10 +442,9 @@ pub use worktrees::{
     add_worktree_at_revision_with_placement, add_worktree_from_start,
     add_worktree_from_start_with_placement, add_worktree_with_placement, current_worktree_branch,
     current_worktree_path, get_worktree_state, get_worktree_states_with_hook, list_worktrees,
-    preview_worktree_removal_with_branch, prune_worktrees, remove_worktree,
-    remove_worktree_registration, remove_worktree_with_branch, set_worktree_lock,
-    settle_staged_worktree_removal, stage_worktree_removal, stage_worktree_removal_with_branch,
-    validate_worktree_state_paths,
+    preview_worktree_removal_with_branch, prune_worktrees, remove_worktree_registration,
+    remove_worktree_with_branch, set_worktree_lock, settle_staged_worktree_removal,
+    stage_worktree_removal, stage_worktree_removal_with_branch, validate_worktree_state_paths,
 };
 
 mod history_stream;

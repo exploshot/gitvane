@@ -339,7 +339,7 @@ fn stale_merge_cleanup_reports_typed_cause_and_reserves_only_affected_checkout()
         .expect("stale journal");
     let registrations = fixture.repo.worktrees().expect("registered worktrees");
     assert_eq!(registrations.len(), 1, "runtime registration population");
-    let error = git_engine::remove_worktree(
+    let error = crate::worktrees::remove_worktree(
         repo_path,
         fixture.checkout.to_str().expect("checkout path"),
         0,
@@ -375,9 +375,12 @@ fn stale_merge_cleanup_reports_typed_cause_and_reserves_only_affected_checkout()
     options.reference(Some(branch.get()));
     fixture.repo.worktree("unrelated", &unrelated, Some(&options)).expect("unrelated worktree");
     assert_eq!(fixture.repo.worktrees().expect("two registrations").len(), 2);
-    let removed =
-        git_engine::remove_worktree(repo_path, unrelated.to_str().expect("unrelated path"), 0)
-            .expect("unrelated removal succeeds");
+    let removed = crate::worktrees::remove_worktree(
+        repo_path,
+        unrelated.to_str().expect("unrelated path"),
+        0,
+    )
+    .expect("unrelated removal succeeds");
     assert_eq!(removed.cleanup_recovery.len(), 1);
     assert_eq!(
         removed.cleanup_recovery[0].status,
@@ -432,7 +435,7 @@ fn corrupt_cleanup_json_preserves_missing_checkout_and_reports_decode_cause() {
         let population = fixture.repo.worktrees().expect("registrations").len();
         assert_eq!(population, 1);
         let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
-        let error = git_engine::remove_worktree(
+        let error = crate::worktrees::remove_worktree(
             repo_path,
             fixture.checkout.to_str().expect("checkout path"),
             0,
@@ -480,9 +483,12 @@ fn forged_current_cleanup_scope_never_releases_the_real_checkout() {
         let population = fixture.repo.worktrees().expect("registrations").len();
         assert_eq!(population, 1);
         let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
-        let error =
-            git_engine::remove_worktree(repo_path, fixture.checkout.to_str().expect("path"), 0)
-                .expect_err("forged supported-version scope is not ownership proof");
+        let error = crate::worktrees::remove_worktree(
+            repo_path,
+            fixture.checkout.to_str().expect("path"),
+            0,
+        )
+        .expect_err("forged supported-version scope is not ownership proof");
         assert!(matches!(error, shared_errors::Error::MergeCleanupRecovery { .. }));
         let pruned = git_engine::prune_worktrees(repo_path).expect("report independent failures");
         assert_recovery_requires_attention(&pruned);

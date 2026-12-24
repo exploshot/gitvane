@@ -516,40 +516,37 @@ fn remove_worktree_with_branch_reports_partial_success_when_branch_delete_fails(
     );
 }
 
-fn remove_with_backup(fixture: &Fixture, checkout: &str) -> Result<(), Error> {
-    let mut staged = None;
-    git_engine::stage_worktree_removal(repo_path(fixture), checkout, 1, None, &mut staged)?;
-    staged.unwrap().delete()
-}
-
 #[test]
-fn removing_a_conflicted_worktree_needs_and_accepts_a_confirmed_loss() {
-    let fixture = build_fixture("remove-worktree-conflicted");
-    let checkout = add_feature_worktree(&fixture);
-    let linked = Repository::open(&checkout).unwrap();
-    std::fs::write(Path::new(&checkout).join(README_FILE), "half resolved\n").unwrap();
-    let head = linked.head().unwrap().target().unwrap();
-    std::fs::write(linked.path().join("MERGE_HEAD"), format!("{head}\n")).unwrap();
-    assert_ne!(linked.state(), RepositoryState::Clean);
+fn removing_a_worktree_in_an_operation_needs_and_accepts_a_confirmed_loss() {
+    for (marker, content) in [("MERGE_HEAD", "HEAD\n"), ("sequencer/todo", "pick HEAD subject\n")] {
+        let fixture = build_fixture("remove-worktree-conflicted");
+        let checkout = add_feature_worktree(&fixture);
+        let linked = Repository::open(&checkout).unwrap();
+        std::fs::write(Path::new(&checkout).join(README_FILE), "half resolved\n").unwrap();
+        let head = linked.head().unwrap().target().unwrap();
+        let marker = linked.path().join(marker);
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(marker, content.replace("HEAD", &head.to_string())).unwrap();
 
-    let error = remove_with_backup(&fixture, &checkout).unwrap_err();
-    let Error::Discard { reason: shared_errors::DiscardRejection::SaveRequired { paths, .. } } =
-        error
-    else {
-        panic!("a paused merge must ask for a confirmed loss: {error:?}");
-    };
-    assert_eq!(paths, [README_FILE]);
-    let mut staged = None;
-    git_engine::stage_worktree_removal(
-        repo_path(&fixture),
-        &checkout,
-        1,
-        Some(&paths),
-        &mut staged,
-    )
-    .unwrap();
-    staged.unwrap().delete().unwrap();
-    assert!(!Path::new(&checkout).exists());
+        let error = crate::common::remove_worktree(repo_path(&fixture), &checkout, 1).unwrap_err();
+        let Error::Discard { reason: shared_errors::DiscardRejection::SaveRequired { paths, .. } } =
+            error
+        else {
+            panic!("a paused operation must ask for a confirmed loss: {error:?}");
+        };
+        assert_eq!(paths, [README_FILE]);
+        let mut staged = None;
+        git_engine::stage_worktree_removal(
+            repo_path(&fixture),
+            &checkout,
+            1,
+            Some(&paths),
+            &mut staged,
+        )
+        .unwrap();
+        staged.unwrap().delete().unwrap();
+        assert!(!Path::new(&checkout).exists());
+    }
 }
 
 #[test]
@@ -567,14 +564,14 @@ fn removing_local_changes_requires_a_backup_restorable_in_the_surviving_checkout
     std::fs::create_dir_all(markers.parent().unwrap()).unwrap();
     std::fs::write(&markers, "blocked").unwrap();
 
-    assert!(remove_with_backup(&fixture, &checkout).is_err());
+    assert!(crate::common::remove_worktree(repo_path(&fixture), &checkout, 1).is_err());
     assert_eq!(std::fs::read_to_string(&tracked).unwrap(), "unstaged edit\n");
     assert_eq!(std::fs::read_to_string(&untracked).unwrap(), "untracked edit\n");
     assert!(Path::new(&checkout).join(".git").exists());
     std::fs::remove_file(markers).unwrap();
     drop(linked);
 
-    remove_with_backup(&fixture, &checkout).unwrap();
+    crate::common::remove_worktree(repo_path(&fixture), &checkout, 1).unwrap();
     assert!(!Path::new(&checkout).exists());
     let listing = git_engine::list_discards(repo_path(&fixture)).unwrap();
     assert_eq!(listing.entries.len(), 1);
@@ -590,7 +587,7 @@ fn removing_local_changes_requires_a_backup_restorable_in_the_surviving_checkout
     let tracked = Path::new(&checkout).join(README_FILE);
     const OVERSIZED_BYTES: u64 = 50 * 1024 * 1024 + 1;
     std::fs::File::create(&tracked).unwrap().set_len(OVERSIZED_BYTES).unwrap();
-    let error = remove_with_backup(&fixture, &checkout).unwrap_err();
+    let error = crate::common::remove_worktree(repo_path(&fixture), &checkout, 1).unwrap_err();
     assert!(
         matches!(error, Error::Discard { reason: shared_errors::DiscardRejection::SaveRequired { ref paths, ref reason } }
         if paths == &[README_FILE.to_owned()] && reason.contains("too large"))
@@ -770,7 +767,7 @@ fn remove_worktree_submodule_check_never_runs_the_fsmonitor_command() {
     let marker = origin.path.join("fsmonitor-ran");
     git(&module, &["config", "core.fsmonitor", &format!("touch {}", marker.display())]);
     assert!(module.join(README_FILE).is_file());
-    git_engine::remove_worktree(repo_path(&fixture), &path, 0)
+    crate::common::remove_worktree(repo_path(&fixture), &path, 0)
         .expect("clean submodule must not block removal");
     assert!(!Path::new(&path).exists());
     assert!(!marker.exists());
@@ -784,7 +781,7 @@ fn remove_worktree_allows_clean_pushed_absorbed_submodule_and_refuses_unpushed_o
         add_worktree_with_absorbed_submodule(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
     let first_admin = fixture.path.join(".git/worktrees").join(FEATURE_WORKTREE_NAME);
     assert!(first_admin.join("modules").is_dir(), "submodule gitdir must be absorbed");
-    git_engine::remove_worktree(repo_path(&fixture), &first, 0)
+    crate::common::remove_worktree(repo_path(&fixture), &first, 0)
         .expect("clean pushed absorbed submodule must not block removal");
     assert!(!Path::new(&first).exists());
     assert!(!first_admin.exists());
@@ -795,7 +792,7 @@ fn remove_worktree_allows_clean_pushed_absorbed_submodule_and_refuses_unpushed_o
     git(&module, &["commit", "--allow-empty", "-m", "unpushed"]);
     git(&module, &["branch", LOCAL_ONLY_BRANCH]);
     git(&module, &["checkout", "--detach", "HEAD~1"]);
-    let error = git_engine::remove_worktree(repo_path(&fixture), &second, 0)
+    let error = crate::common::remove_worktree(repo_path(&fixture), &second, 0)
         .expect_err("an unpushed submodule commit must prevent removal");
     assert!(matches!(error, Error::Worktree { operation: "remove", detail }
         if detail.contains("nested repository")));
@@ -822,7 +819,7 @@ fn remove_worktree_allows_submodule_with_release_tags_outside_every_branch() {
         .expect("tags must list")
         .len();
     assert_eq!(tags, 1, "the clone must carry the release tag");
-    git_engine::remove_worktree(repo_path(&fixture), &first, 0)
+    crate::common::remove_worktree(repo_path(&fixture), &first, 0)
         .expect("a fetched release tag the main module also holds must not block removal");
     assert!(!Path::new(&first).exists());
 
@@ -831,7 +828,7 @@ fn remove_worktree_allows_submodule_with_release_tags_outside_every_branch() {
     git(&module, &["commit", "--allow-empty", "-m", "unpushed"]);
     git(&module, &["tag", "local-work"]);
     git(&module, &["checkout", "--detach", "HEAD~1"]);
-    let error = git_engine::remove_worktree(repo_path(&fixture), &second, 0)
+    let error = crate::common::remove_worktree(repo_path(&fixture), &second, 0)
         .expect_err("a local tag holding unpushed work must prevent removal");
     assert!(matches!(error, Error::Worktree { operation: "remove", detail }
         if detail.contains("unpushed commits")));
@@ -852,7 +849,7 @@ fn remove_worktree_refuses_commits_held_only_by_unproven_remote_tracking_refs() 
         git(&module, &["commit", "--allow-empty", "-m", "unpushed"]);
         git(&module, &["update-ref", tracking, "HEAD"]);
         git(&module, &["checkout", "--detach", "HEAD~1"]);
-        let error = git_engine::remove_worktree(repo_path(&fixture), &path, 0)
+        let error = crate::common::remove_worktree(repo_path(&fixture), &path, 0)
             .expect_err("a tracking ref the remote does not back is no proof");
         assert!(matches!(error, Error::Worktree { operation: "remove", detail }
             if detail.contains("unpushed commits")));
@@ -876,7 +873,7 @@ fn remove_worktree_refuses_a_local_remote_that_is_removed_together_with_the_work
     git(&module, &["remote", "set-url", "origin", &doomed]);
     git(&module, &["update-ref", "refs/remotes/origin/work", "HEAD"]);
     git(&module, &["checkout", "--detach", "HEAD~1"]);
-    let error = git_engine::remove_worktree(repo_path(&fixture), &path, 0)
+    let error = crate::common::remove_worktree(repo_path(&fixture), &path, 0)
         .expect_err("a remote inside the removed directories is no proof");
     assert!(matches!(error, Error::Worktree { operation: "remove", detail }
         if detail.contains("unpushed commits")));
@@ -909,7 +906,7 @@ fn worktree_with_deinitialised_submodule(
 }
 
 fn assert_removal_refused(fixture: &Fixture, path: &str, gitdir: &Path) {
-    let error = git_engine::remove_worktree(repo_path(fixture), path, 0)
+    let error = crate::common::remove_worktree(repo_path(fixture), path, 0)
         .expect_err("an unaccounted module gitdir that is not provably clean must prevent removal");
     assert!(matches!(error, Error::Worktree { operation: "remove", detail }
         if detail.contains("nested repository")));
@@ -921,7 +918,7 @@ fn assert_removal_refused(fixture: &Fixture, path: &str, gitdir: &Path) {
 fn remove_worktree_allows_clean_pushed_unaccounted_module_gitdir() {
     let (fixture, _origin) = fixture_with_submodule("unaccounted-clean-removal");
     let (path, gitdir) = worktree_with_deinitialised_submodule(&fixture, |_| {});
-    git_engine::remove_worktree(repo_path(&fixture), &path, 0)
+    crate::common::remove_worktree(repo_path(&fixture), &path, 0)
         .expect("a clean pushed unaccounted module gitdir must not block removal");
     assert!(!Path::new(&path).exists());
     assert!(!gitdir.exists());
@@ -970,7 +967,7 @@ fn remove_worktree_refuses_unaccounted_module_gitdir_whose_core_worktree_escapes
     let outside = build_scratch_directory("unaccounted-escaping-core-worktree-outside");
     Repository::init(outside.path.join(INNER_MODULE)).expect("outside repository must init");
     git(&gitdir, &["config", "--file", "config", "core.worktree", &path_string(&outside.path)]);
-    let error = git_engine::remove_worktree(repo_path(&fixture), &path, 0)
+    let error = crate::common::remove_worktree(repo_path(&fixture), &path, 0)
         .expect_err("a core.worktree outside the checkout must prevent removal");
     assert!(matches!(error, Error::Worktree { operation: "remove", detail }
         if detail.contains(&NestedReason::WorkdirMismatch.to_string())));
@@ -991,7 +988,7 @@ fn removing_a_worktree_keeps_its_backup_when_an_old_ledger_entry_is_unreadable()
     std::fs::write(markers.join(old.to_string()), b"").unwrap();
     let before = git_engine::list_discards(repo_path(&fixture)).unwrap();
     assert_eq!(before.unreadable_entries.len(), 1);
-    remove_with_backup(&fixture, &checkout).unwrap();
+    crate::common::remove_worktree(repo_path(&fixture), &checkout, 1).unwrap();
     assert!(!Path::new(&checkout).exists());
     assert!(fixture.repo.find_reference(&old_ref).is_ok());
     let listing = git_engine::list_discards(repo_path(&fixture)).unwrap();

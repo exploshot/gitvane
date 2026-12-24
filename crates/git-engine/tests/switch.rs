@@ -552,6 +552,25 @@ fn a_blocked_merge_uses_the_switch_choices_and_restores_a_failed_attempt() {
 }
 
 #[test]
+fn merging_unrelated_history_with_local_changes_reports_the_merge_refusal() {
+    let fixture = Fixture::new();
+    fixture.partial();
+    let tree = git(fixture.path(), &["rev-parse", "HEAD^{tree}"]);
+    let unrelated = git(fixture.path(), &["commit-tree", &tree, "-m", "unrelated"]);
+    let error = git_engine::start_merge(
+        fixture.path().to_str().unwrap(),
+        &unrelated,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Disabled,
+    )
+    .unwrap_err();
+    assert!(!matches!(error, Error::SwitchMutationRefused { .. }), "{error:?}");
+    fixture.assert_partial();
+}
+
+#[test]
 fn a_conflicted_merge_keeps_the_stash_and_returns_the_conflict_outcome() {
     let fixture = Fixture::new();
     write_file(fixture.path(), FILE, "main change\n");

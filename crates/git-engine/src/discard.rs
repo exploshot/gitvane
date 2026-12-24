@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use git2::{
     Delta, Diff, DiffFile, DiffOptions, ErrorCode, FileMode, Index, IndexEntry, IndexTime,
-    ObjectType, Oid, Reference, Repository, Signature, Tree,
+    ObjectType, Oid, Reference, Repository, RepositoryState, Signature, Tree,
 };
 use shared_errors::{DiscardRejection, Error};
 use shared_types::{
@@ -27,7 +27,7 @@ use crate::path_identity::encode;
 use crate::ref_ledger::DISCARD_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::reset::diff_paths;
-use crate::sequence_state::repository_operation_in_progress;
+use crate::sequence_state::{pending_sequence, repository_operation_in_progress};
 use crate::validation::is_absent;
 
 const DISCARD_MAX_REPO_BYTES: u64 = 500 * 1024 * 1024;
@@ -667,7 +667,9 @@ pub(crate) fn capture_removed_worktree(
     confirmation: Option<&[String]>,
 ) -> Result<(), Error> {
     let index = source.index().map_err(git_error)?;
-    let in_operation = index.has_conflicts() || repository_operation_in_progress(source)?;
+    let in_operation = index.has_conflicts()
+        || source.state() != RepositoryState::Clean
+        || pending_sequence(source)?.is_some();
     let head_tree = match source.head() {
         Ok(head) => Some(head.peel_to_tree().map_err(git_error)?),
         Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,

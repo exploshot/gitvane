@@ -5,13 +5,20 @@ enum LocalChanges<'a> {
     Drop,
 }
 
-pub fn remove_worktree(
+pub(crate) fn remove_worktree(
     repo_path: &str,
     worktree_path: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    let RemovedWorktree { state, lease, staged, .. } =
-        remove_worktree_internal(repo_path, worktree_path, force, false, None, LocalChanges::Drop)?;
+    let RemovedWorktree { state, lease, staged, .. } = remove_worktree_internal(
+        repo_path,
+        worktree_path,
+        force,
+        false,
+        None,
+        None,
+        LocalChanges::Drop,
+    )?;
     drop(lease);
     finish_staged_worktree_removal(Ok(state), staged)
 }
@@ -24,10 +31,12 @@ pub fn stage_worktree_removal(
     staged: &mut Option<StagedWorktreeRemoval>,
 ) -> Result<WorktreeState, Error> {
     let changes = LocalChanges::Backup(confirmation);
-    remove_worktree_internal(repo_path, worktree_path, force, false, None, changes).map(|removed| {
-        *staged = removed.staged;
-        removed.state
-    })
+    remove_worktree_internal(repo_path, worktree_path, force, false, None, None, changes).map(
+        |removed| {
+            *staged = removed.staged;
+            removed.state
+        },
+    )
 }
 
 pub(crate) fn remove_named_worktree(
@@ -37,8 +46,15 @@ pub(crate) fn remove_named_worktree(
     force: u8,
 ) -> Result<WorktreeState, Error> {
     let changes = LocalChanges::Backup(None);
-    let RemovedWorktree { state, lease, staged, .. } =
-        remove_worktree_internal(repo_path, worktree_path, force, false, Some(name), changes)?;
+    let RemovedWorktree { state, lease, staged, .. } = remove_worktree_internal(
+        repo_path,
+        worktree_path,
+        force,
+        false,
+        Some(name),
+        None,
+        changes,
+    )?;
     drop(lease);
     finish_staged_worktree_removal(Ok(state), staged)
 }
@@ -48,7 +64,7 @@ pub fn remove_worktree_registration(
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
     let changes = LocalChanges::Backup(None);
-    remove_worktree_internal(repo_path, worktree_path, 0, true, None, changes)
+    remove_worktree_internal(repo_path, worktree_path, 0, true, None, None, changes)
         .map(|removed| removed.state)
 }
 
@@ -258,6 +274,7 @@ fn remove_worktree_internal(
     force: u8,
     registration_only: bool,
     known_name: Option<&str>,
+    _branch_to_delete: Option<&str>,
     changes: LocalChanges<'_>,
 ) -> Result<RemovedWorktree, Error> {
     let repo = open_repository(repo_path)?;
@@ -711,6 +728,7 @@ pub fn stage_worktree_removal_with_branch(
         force,
         false,
         None,
+        Some(&request.branch_name),
         LocalChanges::Backup(confirmation),
     )?;
     *staged = removed.staged.take();

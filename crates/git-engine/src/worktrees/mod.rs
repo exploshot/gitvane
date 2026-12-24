@@ -29,7 +29,7 @@ use recovery::{
 };
 
 pub use removal::{
-    preview_worktree_removal_with_branch, remove_worktree, remove_worktree_registration,
+    preview_worktree_removal_with_branch, remove_worktree_registration,
     remove_worktree_with_branch, set_worktree_lock, settle_staged_worktree_removal,
     stage_worktree_removal, stage_worktree_removal_with_branch,
 };
@@ -37,7 +37,7 @@ pub use removal::{
 pub(crate) use removal::{
     finish_staged_worktree_removal, move_to_removal_staging, nested_repository_at,
     refuse_nested_worktree, registered_worktree_below, removal_file_type, remove_named_worktree,
-    unignored_nested_repository,
+    remove_worktree, unignored_nested_repository,
 };
 
 use removal::staged_removal_in_progress;

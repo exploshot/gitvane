@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::path::PathBuf;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use gpui::prelude::*;
 use gpui::{
@@ -145,7 +146,11 @@ impl RepositoryView {
     }
 
     fn inspect_commit_target(&mut self, sha: String, cx: &mut Context<Self>) {
-        let inspecting = self.runtime.inspect_context_target(self.path.clone(), sha);
+        let inspecting = self.runtime.read_operation(
+            self.path.clone(),
+            ReadOperation::ContextTarget { commit_oid: sha, branch_name: None },
+            ReadResult::into_context_target,
+        );
         self.await_inspection(
             inspecting,
             copy::CONTEXT_INSPECT_FAILED,
@@ -172,10 +177,13 @@ impl RepositoryView {
         if branch.is_head {
             return;
         }
-        let checking = self.runtime.rebase_availability(
+        let checking = self.runtime.read_operation(
             self.path.clone(),
-            branch.target_sha.clone(),
-            head.target_sha,
+            ReadOperation::RebaseAvailability {
+                upstream_oid: branch.target_sha.clone(),
+                head_oid: head.target_sha,
+            },
+            ReadResult::into_rebase_availability,
         );
         self.await_inspection(
             checking,
@@ -274,14 +282,20 @@ impl RepositoryView {
             WorkdirCompare::Commit(sha) => self
                 .runtime
                 .working_diff(self.path.clone(), DiffTarget::TreeToWorkdir { sha: sha.clone() }),
-            WorkdirCompare::Worktree { path, target } => {
-                self.runtime.worktree_wip_diff(path.clone(), target.clone())
-            }
+            WorkdirCompare::Worktree { path, target } => self.runtime.read_operation(
+                path.clone(),
+                ReadOperation::WorktreeWipDiff { target_ref: target.clone() },
+                ReadResult::into_diff,
+            ),
         }
     }
 
     fn create_commit_patch(&mut self, sha: String, cx: &mut Context<Self>) {
-        let creating = self.runtime.commit_patch(self.path.clone(), sha);
+        let creating = self.runtime.read_operation(
+            self.path.clone(),
+            ReadOperation::CommitPatch { commit_oid: sha },
+            ReadResult::into_create_patch_from_commit,
+        );
         self.copy_patch_to_clipboard(creating, cx);
     }
 

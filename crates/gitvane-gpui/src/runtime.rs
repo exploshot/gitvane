@@ -98,7 +98,6 @@ use providers::github_account_emails::EmailLoginsOutcome;
 use providers::lfs::LfsProgress;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use shared_errors::{Error, JobCancellationCause, Result, RunHostUnavailableReason};
-use shared_types::ContextTargetState;
 use shared_types::DependencyInsightSettings;
 use shared_types::RepositoryAgentChoice;
 use shared_types::WorktreeStateRead;
@@ -107,7 +106,7 @@ use shared_types::dependency_policy::DependencyPolicyState;
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage};
 use shared_types::forge_repository::{ForgeRepositoryPage, ForgeRepositoryQuery};
-use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
+use shared_types::history_purge::{PurgeReport, PurgeRequest};
 use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
@@ -131,27 +130,24 @@ use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
-use shared_types::repository_insights::{GraphDateMap, GraphDateSelection, HistorySizeOutcome};
-use shared_types::repository_insights::{GraphHeatMetric, GraphHeatRange};
+use shared_types::repository_insights::GraphDateSelection;
 use shared_types::repository_insights::{OwnershipGaps, RepositoryActivity};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::review_marks::{ReviewMarkRequest, ReviewMarkSet};
 use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewOrigin};
 use shared_types::{
-    AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
-    BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CommitIdentity,
+    AdvisoryCorpusSyncOutcome, BranchIntegrationSession, CommitIdentity,
     CreateLocalPullRequestRequest, DestructiveOperation, DiffContextRequest, DiffFile,
-    DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, DiscardListing, GraphPage,
-    GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
-    HistorySearchRequest, IssueTransition, JobId, JobProgress, LfsDownloadRequest,
-    LfsDownloadResult, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
-    LocalPullRequestId, LocalPullRequestSource, MergeConflict, MergeRecoveryToken,
-    OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
+    DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage, GraphPageRequest,
+    GraphSeedFilter, HistorySearchHit, HistorySearchOutcome, HistorySearchRequest, IssueTransition,
+    JobId, JobProgress, LfsDownloadRequest, LfsDownloadResult, LocalPullRequestCreateOutcome,
+    LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestSource, MergeConflict,
+    MergeRecoveryToken, OperationConsequence, ProjectFileWrite, RebaseRecoveryEntry,
     RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
     ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
-    SubmoduleInspection, SuggestionApplyRequest, SwitchWithChangesOutcome,
-    SwitchWithChangesRequest, SyncAdvisoryCorpusRequest, UassetSummaryRead, WorkingFileRead,
-    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
+    SuggestionApplyRequest, SwitchWithChangesOutcome, SwitchWithChangesRequest,
+    SyncAdvisoryCorpusRequest, UassetSummaryRead, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -1261,7 +1257,7 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move { convert(session.load(path, operation).await?) })
     }
 
-    fn mutation_operation<T: Send + 'static>(
+    pub(crate) fn mutation_operation<T: Send + 'static>(
         &self,
         path: PathBuf,
         operation: MutationOperation,
@@ -2795,18 +2791,6 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn inspect_context_target(
-        &self,
-        path: PathBuf,
-        commit_oid: String,
-    ) -> RuntimeFuture<ContextTargetState> {
-        self.read_operation(
-            path,
-            ReadOperation::ContextTarget { commit_oid, branch_name: None },
-            ReadResult::into_context_target,
-        )
-    }
-
     pub fn unmerged_branches(
         &self,
         path: PathBuf,
@@ -2818,19 +2802,6 @@ impl RepositoryRuntime {
                 .await?
                 .into_unmerged_branches()
         })
-    }
-
-    pub fn rebase_availability(
-        &self,
-        path: PathBuf,
-        upstream_oid: String,
-        head_oid: String,
-    ) -> RuntimeFuture<shared_types::RebaseAvailability> {
-        self.read_operation(
-            path,
-            ReadOperation::RebaseAvailability { upstream_oid, head_oid },
-            ReadResult::into_rebase_availability,
-        )
     }
 
     pub fn start_pull_request_url(
@@ -2883,14 +2854,6 @@ impl RepositoryRuntime {
             let refs = Listing::from_read(refs.and_then(ReadResult::into_submodule_refs));
             Ok(SubmodulePage { nodes: page.nodes, more: page.has_more, refs })
         })
-    }
-
-    pub fn commit_patch(&self, path: PathBuf, commit_oid: String) -> RuntimeFuture<String> {
-        self.read_operation(
-            path,
-            ReadOperation::CommitPatch { commit_oid },
-            ReadResult::into_create_patch_from_commit,
-        )
     }
 
     pub fn stash_patch(&self, path: PathBuf, stash: &StashEntry) -> RuntimeFuture<String> {
@@ -4031,18 +3994,6 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn worktree_wip_diff(
-        &self,
-        path: PathBuf,
-        target_ref: String,
-    ) -> RuntimeFuture<Vec<DiffFile>> {
-        self.read_operation(
-            path,
-            ReadOperation::WorktreeWipDiff { target_ref },
-            ReadResult::into_diff,
-        )
-    }
-
     pub fn open_workdir_file(
         &self,
         path: PathBuf,
@@ -4068,45 +4019,6 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn integration_preview(
-        &self,
-        path: PathBuf,
-        source_ref: String,
-        target_ref: Option<String>,
-    ) -> RuntimeFuture<BranchIntegrationPreview> {
-        self.read_operation(
-            path,
-            ReadOperation::PreviewBranchIntegration { source_ref, target_ref },
-            ReadResult::into_preview_branch_integration,
-        )
-    }
-
-    pub fn integration_sessions(
-        &self,
-        path: PathBuf,
-    ) -> RuntimeFuture<Vec<BranchIntegrationSession>> {
-        self.read_operation(
-            path,
-            ReadOperation::BranchIntegrationSessions {},
-            ReadResult::into_branch_integration_sessions,
-        )
-    }
-
-    pub fn integration_moved_commits(
-        &self,
-        path: PathBuf,
-        source_oid: String,
-        target_oid: String,
-        offset: u32,
-        limit: u32,
-    ) -> RuntimeFuture<Vec<String>> {
-        self.read_operation(
-            path,
-            ReadOperation::BranchIntegrationMovedCommits { source_oid, target_oid, offset, limit },
-            ReadResult::into_branch_integration_moved_commits,
-        )
-    }
-
     pub fn rebase_recoveries(&self, path: PathBuf) -> RuntimeFuture<Vec<RebaseRecoveryEntry>> {
         self.on_session(move |session| async move {
             let listing = session
@@ -4119,31 +4031,6 @@ impl RepositoryRuntime {
 
     pub fn list_discards(&self, path: PathBuf) -> RuntimeFuture<DiscardListing> {
         self.read_operation(path, ReadOperation::Discards {}, ReadResult::into_list_discards)
-    }
-
-    pub fn integrate(
-        &self,
-        path: PathBuf,
-        request: BranchIntegrationRequest,
-    ) -> RuntimeFuture<BranchIntegrationOutcome> {
-        self.mutation_operation(
-            path,
-            MutationOperation::IntegrateBranches { request },
-            MutationResult::into_integrate_branches,
-        )
-    }
-
-    pub fn rebase_plan(
-        &self,
-        path: PathBuf,
-        upstream_oid: String,
-        head_oid: String,
-    ) -> RuntimeFuture<RebasePlan> {
-        self.read_operation(
-            path,
-            ReadOperation::BuildRebase { upstream_oid, head_oid },
-            ReadResult::into_build_rebase_plan,
-        )
     }
 
     pub fn merge_conflicts(&self, path: PathBuf) -> RuntimeFuture<Vec<MergeConflict>> {
@@ -4179,18 +4066,6 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn inspect_submodule(
-        &self,
-        path: PathBuf,
-        submodule_path: String,
-    ) -> RuntimeFuture<SubmoduleInspection> {
-        self.read_operation(
-            path,
-            ReadOperation::SubmoduleInspection { submodule_path },
-            ReadResult::into_inspect_submodule,
-        )
-    }
-
     pub fn preview_destructive(
         &self,
         path: PathBuf,
@@ -4200,19 +4075,6 @@ impl RepositoryRuntime {
             path,
             ReadOperation::DestructivePreview { operation },
             ReadResult::into_preview_destructive_operation,
-        )
-    }
-
-    pub fn branch_hygiene(
-        &self,
-        path: PathBuf,
-        base_ref: String,
-        stale_after_days: u32,
-    ) -> RuntimeFuture<BranchHygieneReport> {
-        self.read_operation(
-            path,
-            ReadOperation::BranchHygiene { base_ref, stale_after_days },
-            ReadResult::into_branch_hygiene,
         )
     }
 
@@ -4289,39 +4151,6 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn changelog(
-        &self,
-        path: PathBuf,
-        from_ref: String,
-        to_ref: String,
-    ) -> RuntimeFuture<shared_types::ChangelogReport> {
-        self.read_operation(
-            path,
-            ReadOperation::Changelog { from_ref, to_ref },
-            ReadResult::into_changelog,
-        )
-    }
-
-    pub fn history_purges(&self, path: PathBuf) -> RuntimeFuture<Vec<PurgeManifest>> {
-        self.read_operation(
-            path,
-            ReadOperation::HistoryPurges {},
-            ReadResult::into_list_history_purges,
-        )
-    }
-
-    pub fn history_size(
-        &self,
-        path: PathBuf,
-        scope: RefScope,
-    ) -> RuntimeFuture<HistorySizeOutcome> {
-        self.read_operation(
-            path,
-            ReadOperation::HistorySize { scope },
-            ReadResult::into_history_size,
-        )
-    }
-
     pub fn purge_history(
         &self,
         path: PathBuf,
@@ -4334,26 +4163,6 @@ impl RepositoryRuntime {
                 .await?
                 .into_purge_history()
         })
-    }
-
-    pub fn undo_history_purge(
-        &self,
-        path: PathBuf,
-        purge_id: String,
-    ) -> RuntimeFuture<PurgeReport> {
-        self.mutation_operation(
-            path,
-            MutationOperation::UndoHistoryPurge { purge_id },
-            MutationResult::into_undo_history_purge,
-        )
-    }
-
-    pub fn finalize_history_purge(&self, path: PathBuf, purge_id: String) -> RuntimeFuture<()> {
-        self.mutation_operation(
-            path,
-            MutationOperation::FinalizeHistoryPurge { purge_id },
-            MutationResult::into_finalize_history_purge,
-        )
     }
 
     pub fn job_progress(&self, job: JobId) -> RuntimeFuture<JobProgress> {
@@ -4756,29 +4565,6 @@ impl RepositoryRuntime {
             )
             .await
         })
-    }
-
-    pub fn graph_date_map(&self, path: PathBuf, snapshot: String) -> RuntimeFuture<GraphDateMap> {
-        self.read_operation(
-            path,
-            ReadOperation::GraphDateMap { snapshot },
-            ReadResult::into_graph_date_map,
-        )
-    }
-
-    pub fn graph_heat_range(
-        &self,
-        path: PathBuf,
-        snapshot: String,
-        start: u64,
-        count: u32,
-        metric: GraphHeatMetric,
-    ) -> RuntimeFuture<GraphHeatRange> {
-        self.read_operation(
-            path,
-            ReadOperation::GraphHeatRange { snapshot, start, count, metric },
-            ReadResult::into_graph_heat_range,
-        )
     }
 
     pub fn graph_range_first_commit(

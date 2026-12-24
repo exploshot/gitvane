@@ -1,6 +1,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use gpui::{AsyncApp, Context, Stateful, WeakEntity};
 use shared_errors::Error;
@@ -166,7 +168,11 @@ impl RepositoryView {
     }
 
     fn spawn_purge_size_audit(&mut self, scope: RefScope, cx: &mut Context<Self>) {
-        let reading = self.runtime.history_size(self.path.clone(), scope);
+        let reading = self.runtime.read_operation(
+            self.path.clone(),
+            ReadOperation::HistorySize { scope },
+            ReadResult::into_history_size,
+        );
         self.spawn_tracked(
             copy::JOB_AUDITING_HISTORY_SIZE,
             reading,
@@ -185,7 +191,11 @@ impl RepositoryView {
     }
 
     fn spawn_purge_previous(&mut self, cx: &mut Context<Self>) {
-        let reading = self.runtime.history_purges(self.path.clone());
+        let reading = self.runtime.read_operation(
+            self.path.clone(),
+            ReadOperation::HistoryPurges {},
+            ReadResult::into_list_history_purges,
+        );
         self.spawn_tracked(copy::JOB_LISTING_PURGES, reading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(manifests) => view.history_purge.set_previous(manifests),
@@ -200,7 +210,11 @@ impl RepositoryView {
     fn undo_purge(&mut self, target: PurgeTarget, cx: &mut Context<Self>) {
         match self.history_purge.start_undo(target) {
             Ok(purge_id) => {
-                let working = self.runtime.undo_history_purge(self.path.clone(), purge_id);
+                let working = self.runtime.mutation_operation(
+                    self.path.clone(),
+                    MutationOperation::UndoHistoryPurge { purge_id },
+                    MutationResult::into_undo_history_purge,
+                );
                 self.spawn_purge_housekeeping(
                     copy::JOB_UNDOING_PURGE,
                     copy::HISTORY_PURGE_UNDO_FAILED,
@@ -216,7 +230,11 @@ impl RepositoryView {
     fn finalize_purge(&mut self, target: PurgeTarget, cx: &mut Context<Self>) {
         match self.history_purge.start_finalize(target) {
             Ok(purge_id) => {
-                let working = self.runtime.finalize_history_purge(self.path.clone(), purge_id);
+                let working = self.runtime.mutation_operation(
+                    self.path.clone(),
+                    MutationOperation::FinalizeHistoryPurge { purge_id },
+                    MutationResult::into_finalize_history_purge,
+                );
                 self.spawn_purge_housekeeping(
                     copy::JOB_FINALIZING_PURGE,
                     copy::HISTORY_PURGE_FINALIZE_FAILED,

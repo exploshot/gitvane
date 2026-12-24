@@ -6,9 +6,7 @@ use shared_types::preview::MAX_PREVIEW_ADAPTER_INSTANCES;
 use super::preview_comparison_panel::{comparison_controls, preview_comparison_panel};
 use super::provider_review::pane;
 use super::pull_request_preview_panel::{pr_preview_panel, preview_controls};
-use crate::atoms::{
-    IconButtonKind, IconName, ScrollRegion, action_click, icon_button, muted_text, press,
-};
+use crate::atoms::{IconButtonKind, IconName, ScrollRegion, action_press, icon_button, muted_text};
 use crate::copy;
 use crate::element_ids::{
     REVIEW_PREVIEW_BACK_ID, REVIEW_PREVIEW_DETAILS_ID, REVIEW_PREVIEW_DOCK_SELECTOR,
@@ -45,13 +43,7 @@ fn side_label(side: PreviewSide) -> &'static str {
 fn toolbar(dock: &PreviewDock, on_action: &RepositoryPullRequestsHandler) -> Div {
     let step = |id: &'static str, icon: IconName, label: &'static str, to: WebViewNavigation| {
         let action = RepositoryPullRequestsAction::Preview(dock.side, PreviewAction::Navigate(to));
-        icon_button(
-            id,
-            icon,
-            label,
-            IconButtonKind::Compact,
-            press(action_click(on_action, action)),
-        )
+        icon_button(id, icon, label, IconButtonKind::Compact, action_press(on_action, action))
     };
     let navigation = dock.page.is_some().then(|| {
         layout::inline(layout::COMPACT)
@@ -94,7 +86,7 @@ fn file_places(
 ) -> Div {
     let locate = |step: PreviewStep| {
         let action = RepositoryPullRequestsAction::Preview(side, PreviewAction::Locate(step));
-        press(action_click(on_action, action))
+        action_press(on_action, action)
     };
     let limited = file
         .limited

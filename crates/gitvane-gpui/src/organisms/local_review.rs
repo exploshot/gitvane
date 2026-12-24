@@ -6,11 +6,11 @@ use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Window, div, px};
 
 use super::provider_review::{
     ReviewGutters, action_button as header_action, action_group, grouped_actions, loading_panes,
-    pane, review_frame, review_header, skeleton_column, unavailable_body,
+    pane, review_body, review_frame, review_header, skeleton_column, unavailable_body,
 };
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, ScrollRegion, SurfaceVariant,
-    action_click, badge, button, edit_action, muted_text, press, press_if, pressable,
+    action_click, action_press_if, badge, button, edit_action, muted_text, press, pressable,
     section_title, surface, text_action, text_input,
 };
 use crate::copy;
@@ -238,7 +238,7 @@ fn button_row(buttons: Vec<ActionButton>, busy: bool, on_action: &LocalReviewHan
     layout::inline(layout::NORMAL).children(buttons.into_iter().map(|(id, label, action)| {
         let enabled = !busy || matches!(action, LocalReviewAction::CancelAgentRun);
         let selector = id.clone();
-        button(ButtonKind::Secondary, id, label, press_if(enabled, action_click(on_action, action)))
+        button(ButtonKind::Secondary, id, label, action_press_if(enabled, on_action, action))
             .debug_selector(move || selector.to_string())
     }))
 }
@@ -342,75 +342,50 @@ fn tab_body(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
     }
 }
 
-fn gate(
-    view: Option<&LocalReviewView<'_>>,
-    label: &'static str,
-    busy_allowed: bool,
-) -> (bool, &'static str) {
-    match view {
-        None => (false, copy::REVIEW_LOADING),
-        Some(view) if view.busy && !busy_allowed => (false, copy::LOCAL_REVIEW_BUSY),
-        Some(_) => (true, label),
-    }
-}
-
-fn header_button(
-    view: Option<&LocalReviewView<'_>>,
-    (id, glyph, label): (&'static str, IconName, &'static str),
-    action: LocalReviewAction,
-    on_action: &LocalReviewHandler,
-) -> AnyElement {
-    header_action(id, glyph, label, gate(view, label, false), action_click(on_action, action))
-}
-
-fn agent_button(view: Option<&LocalReviewView<'_>>, on_action: &LocalReviewHandler) -> AnyElement {
-    if view.is_some_and(|view| view.agent_running) {
-        header_action(
-            LOCAL_REVIEW_CANCEL_AGENT_ID,
-            IconName::X,
-            copy::LOCAL_REVIEW_CANCEL_AGENT,
-            gate(view, copy::LOCAL_REVIEW_CANCEL_AGENT, true),
-            action_click(on_action, LocalReviewAction::CancelAgentRun),
-        )
-    } else {
-        header_button(
-            view,
-            (LOCAL_REVIEW_REVISE_ID, IconName::Bot, copy::LOCAL_REVIEW_REVISE),
-            LocalReviewAction::ReviseWithAgent,
-            on_action,
-        )
-    }
-}
-
 fn actions(view: Option<&LocalReviewView<'_>>, on_action: &LocalReviewHandler) -> Div {
+    let control = |(id, glyph, label): (&'static str, IconName, &'static str), action| {
+        let allowed = match view {
+            None => (false, copy::REVIEW_LOADING),
+            Some(view) if view.busy && !matches!(action, LocalReviewAction::CancelAgentRun) => {
+                (false, copy::LOCAL_REVIEW_BUSY)
+            }
+            Some(_) => (true, label),
+        };
+        header_action(id, glyph, label, allowed, action_click(on_action, action))
+    };
+    let agent = || {
+        if view.is_some_and(|view| view.agent_running) {
+            control(
+                (LOCAL_REVIEW_CANCEL_AGENT_ID, IconName::X, copy::LOCAL_REVIEW_CANCEL_AGENT),
+                LocalReviewAction::CancelAgentRun,
+            )
+        } else {
+            control(
+                (LOCAL_REVIEW_REVISE_ID, IconName::Bot, copy::LOCAL_REVIEW_REVISE),
+                LocalReviewAction::ReviseWithAgent,
+            )
+        }
+    };
     grouped_actions([
-        action_group([header_button(
-            view,
+        action_group([control(
             (LOCAL_REVIEW_ADVANCE_ID, IconName::ChevronsRight, copy::LOCAL_REVIEW_ADVANCE),
             LocalReviewAction::AdvanceHead,
-            on_action,
         )]),
         action_group([
-            header_button(
-                view,
+            control(
                 (LOCAL_REVIEW_RUN_CHECKS_ID, IconName::CheckCheck, copy::LOCAL_REVIEW_RUN_CHECKS),
                 LocalReviewAction::RunChecks,
-                on_action,
             ),
-            header_button(
-                view,
+            control(
                 (LOCAL_REVIEW_MERGE_ID, IconName::GitMerge, copy::LOCAL_REVIEW_MERGE),
                 LocalReviewAction::Ask(MergeChoice::Merge),
-                on_action,
             ),
-            header_button(
-                view,
+            control(
                 (LOCAL_REVIEW_SQUASH_ID, IconName::Layers, copy::LOCAL_REVIEW_SQUASH),
                 LocalReviewAction::Ask(MergeChoice::Squash),
-                on_action,
             ),
         ]),
-        action_group([agent_button(view, on_action)]),
+        action_group([agent()]),
     ])
 }
 
@@ -528,11 +503,7 @@ pub fn local_review_workspace(
     let header = header(props.view, on_action);
     let body = match (props.availability, props.view) {
         (ReviewAvailability::Unavailable, _) => unavailable_body(),
-        (_, Some(view)) => div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .py(px(theme::ISLAND_GAP_PX))
+        (_, Some(view)) => review_body()
             .child(tree(view, props.tree_width, on_action, on_file_context))
             .child(gutters.tree)
             .child(centre(props.diff))

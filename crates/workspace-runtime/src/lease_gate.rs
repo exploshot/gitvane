@@ -396,6 +396,13 @@ pub(crate) fn removed_worktrees(
                 .map(|worktree| worktree_identity(admission, &worktree.path))
                 .collect()
         }
+        MutationOperation::StopBisect { worktree_path, .. } => {
+            if git_engine::is_own_bisect_worktree_path(repository_str(admission)?, worktree_path)? {
+                Ok(vec![worktree_identity(admission, worktree_path)?])
+            } else {
+                Ok(Vec::new())
+            }
+        }
         _ => Ok(Vec::new()),
     }
 }
@@ -465,6 +472,8 @@ fn reservation_target(
         | MutationOperation::RemoveWorktreeRegistration { worktree_path } => worktree_path,
         MutationOperation::WorktreeLock { request } => &request.worktree_path,
         MutationOperation::RemoveWorktreeWithBranch { request, .. } => &request.worktree_path,
+        MutationOperation::StepBisect { worktree_path, .. }
+        | MutationOperation::StopBisect { worktree_path, .. } => worktree_path,
         _ => return Ok(None),
     };
     worktree_identity(admission, raw).map(Some)

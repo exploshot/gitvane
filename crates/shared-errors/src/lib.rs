@@ -2,6 +2,8 @@ mod revert_file;
 pub use revert_file::RevertFileRefusal;
 mod undo;
 pub use undo::UndoRejection;
+mod bisect;
+pub use bisect::BisectRejection;
 mod merge_cleanup;
 pub use merge_cleanup::MergeCleanupCheck;
 
@@ -614,6 +616,8 @@ pub enum Error {
     BranchIntegration { reason: BranchIntegrationRejection },
     #[error("undo refused: {reason}")]
     Undo { reason: UndoRejection },
+    #[error("bisect refused: {reason}")]
+    Bisect { reason: BisectRejection },
     #[error("{source}")]
     Dispatch {
         phase: DispatchPhase,

@@ -724,6 +724,44 @@ impl ApiClient {
         self.capability_outcome(&url, &response, capability, absent)
     }
 
+    pub(crate) async fn get_commit_pull_requests(
+        &self,
+        segments: &[&str],
+        commit_oid: &str,
+    ) -> Result<CapabilityOutcome<Option<Value>>> {
+        let query = [(
+            "per_page",
+            crate::contract::commit_pull_requests::MAX_COMMIT_PULL_REQUESTS.to_string(),
+        )];
+        let url = self.credential.origin().resolve(segments, &query)?;
+        let response = self.request(Method::GET, url.clone(), None).await?;
+        match response.status {
+            StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED => {
+                Ok(CapabilityOutcome::unavailable(Capability::CommitPullRequests))
+            }
+            StatusCode::NOT_FOUND => Ok(CapabilityOutcome::Available(None)),
+            StatusCode::UNPROCESSABLE_ENTITY
+                if self.scope().instance().kind() == ProviderKind::GitHub =>
+            {
+                let value = self.decode_response(&response, &url, Method::GET.as_str())?;
+                let missing = format!("No commit found for SHA: {commit_oid}");
+                if value.get("message").and_then(Value::as_str) == Some(missing.as_str()) {
+                    return Ok(CapabilityOutcome::Available(None));
+                }
+                self.check_status(&url, &response)?;
+                Err(invalid("unexpected commit pull request response status"))
+            }
+            _ => {
+                self.check_status(&url, &response)?;
+                Ok(CapabilityOutcome::Available(Some(self.decode_response(
+                    &response,
+                    &url,
+                    Method::GET.as_str(),
+                )?)))
+            }
+        }
+    }
+
     fn capability_outcome(
         &self,
         url: &Url,

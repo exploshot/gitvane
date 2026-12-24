@@ -921,4 +921,5 @@ define_error_codes! {
     Error::StashMutationRefused { .. } => "stash_mutation_refused", Refused,
     Error::SwitchMutationRefused { .. } => "switch_mutation_refused", Refused,
     Error::SubtreeRollbackFailed { .. } => "subtree_rollback_failed", Internal,
+    Error::Bisect { .. } => "bisect_refused", Refused,
 }

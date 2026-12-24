@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -5,14 +6,15 @@ use shared_errors::{AgentRunError, CompanionRejection, Error, FlowRejection, Res
 use shared_types::account_registry::{AccountId, AccountRegistry, AccountToolKind};
 use shared_types::agent_runtime::{AgentRun, AgentRunId};
 use shared_types::companion::{
-    CompanionAgentAccount, CompanionAgentBranch, CompanionAgentFlow, CompanionAgentOptions,
-    CompanionAgentPlace, CompanionAgentTask, CompanionAgentWork, CompanionAgentWrite,
+    COMPANION_AGENT_START_TARGET, COMPANION_RUN_ORIGIN, CompanionAgentAccount,
+    CompanionAgentBranch, CompanionAgentFlow, CompanionAgentOptions, CompanionAgentPlace,
+    CompanionAgentTask, CompanionAgentWork, CompanionAgentWrite, CompanionDevice,
     CompanionFlowExecution, CompanionOutcome, CompanionReply,
 };
-use shared_types::flow::{FlowExecutionState, FlowPackage};
-use shared_types::review_target::ReviewTarget;
-use shared_types::text_safety::bounded_line;
+use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
+use shared_types::text_safety::{bounded_line, is_bidi_control, is_invisible_format};
 use shared_types::{RefKind, RepositoryAgentChoice};
+use store::SqlStore;
 use team_docs::encode_hex;
 use workspace_runtime::agent_author::{MAX_AUTHOR_TITLE_BYTES, RunBrief};
 use workspace_runtime::agent_runs::RunServices;
@@ -21,6 +23,7 @@ use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::flow_library;
 use workspace_runtime::flow_service::{self, FlowService};
+use workspace_runtime::flow_spending::automatic_may_pay_by_key;
 use workspace_runtime::reads::ReadOperation;
 
 use super::repository::RepositoryReader;
@@ -39,7 +42,6 @@ const MAX_AGENT_ACCOUNTS: usize = 50;
 const MAX_AGENT_FLOWS: usize = 50;
 const MAX_FLOW_EXECUTIONS: usize = 20;
 const MAX_ORIGIN_NAME_CHARACTERS: usize = 30;
-const PHONE_ORIGIN: &str = "Phone";
 
 struct AgentJob {
     session: Arc<DashboardSession>,
@@ -52,7 +54,7 @@ struct AgentJob {
 
 impl AgentJob {
     async fn options(&self) -> Result<CompanionAgentOptions> {
-        options(&self.session, Arc::clone(&self.services), &self.path).await
+        options(&self.session, Arc::clone(&self.services), &self.path, false).await
     }
 
     async fn shown(&self, task: &CompanionAgentTask) -> Result<CompanionAgentOptions> {
@@ -72,24 +74,35 @@ impl AgentJob {
         Ok(options)
     }
 
+    fn require_still(&self, options: &CompanionAgentOptions) -> Result<CompanionDevice> {
+        if place(&self.services, &self.local)? != options.place {
+            return Err(rejected(CompanionRejection::StateChanged));
+        }
+        self.right.require()
+    }
+
+    fn admitted(&self, revision: u64) -> impl Fn(u64) -> Result<()> {
+        move |current| {
+            self.right.require()?;
+            if current == revision {
+                return Ok(());
+            }
+            Err(rejected(CompanionRejection::StateChanged))
+        }
+    }
+
     fn note(&self, outcome: CompanionOutcome) {
         if self.noted.set(outcome).is_err() {
             tracing::debug!("a second outcome of one phone action is not kept");
         }
     }
 
-    async fn start_run(
-        &self,
-        task: CompanionAgentTask,
-        review: bool,
-        key: Option<String>,
-    ) -> Result<()> {
+    async fn start_run(&self, task: CompanionAgentTask, key: Option<String>) -> Result<()> {
         let options = self.shown(&task).await?;
         let account = match key {
             Some(key) => Some(self.account(&options, &key)?),
             None => None,
         };
-        let target = review.then(|| ReviewTarget::Branch { name: task.branch.clone() });
         let brief = RunBrief {
             title: task.title.trim(),
             instructions: &task.instructions,
@@ -97,14 +110,14 @@ impl AgentJob {
         };
         let start = AgentTaskStart {
             path: self.path.clone(),
-            base_branch: (!review).then_some(task.branch.as_str()),
-            review: target.as_ref(),
+            base_branch: Some(&task.branch),
+            review: None,
             brief,
         };
         let mut request = agent_task_request(&self.session, &self.services, start).await?;
-        let phone = self.right.require()?;
+        let phone = self.require_still(&options)?;
         let name = bounded_line(&phone.name, MAX_ORIGIN_NAME_CHARACTERS);
-        request.provider = Some(format!("{PHONE_ORIGIN} {name}"));
+        request.provider = Some(format!("{COMPANION_RUN_ORIGIN}{name}"));
         let run_id = request.run_id;
         if let Err(error) = submit_agent_run(&self.services, request).await {
             match self.services.get(run_id).await {
@@ -158,7 +171,7 @@ impl AgentJob {
             self.session.repository_scope(),
         );
         let service = FlowService::new(store, runner);
-        self.right.require()?;
+        self.require_still(&options)?;
         let execution = service.start_remote(flow, version, package, None).await?;
         self.note(CompanionOutcome::FlowStarted { execution: execution.id });
         Ok(())
@@ -179,14 +192,18 @@ impl AgentJob {
     async fn pause(&self, run_id: AgentRunId, revision: u64) -> Result<()> {
         self.run_of_repository(run_id, revision).await?;
         self.right.require()?;
-        run_host::pause(&self.services, run_id, revision).await.map(drop)
+        let admitted = self.admitted(revision);
+        let paused = run_host::pause(&self.services, run_id, revision, admitted).await;
+        paused.map(drop).map_err(after_check)
     }
 
     async fn resume(&self, run_id: AgentRunId, revision: u64) -> Result<()> {
         self.run_of_repository(run_id, revision).await?;
         require_place(&place(&self.services, &self.local)?)?;
         self.right.require()?;
-        run_host::resume(&self.services, run_id, revision).await.map(drop)
+        let admitted = self.admitted(revision);
+        let resumed = run_host::resume(&self.services, run_id, revision, admitted).await;
+        resumed.map(drop).map_err(after_check)
     }
 }
 
@@ -196,8 +213,10 @@ impl CompanionHost {
         write: CompanionAgentWrite,
         right: Right,
         noted: Noted,
+        target: &mut String,
     ) -> Result<Work> {
         let repository = self.repository(&write.repository)?;
+        let shown = self.repository_name(&write.repository)?;
         let local = repository
             .path
             .to_str()
@@ -212,10 +231,15 @@ impl CompanionHost {
             noted,
         };
         let work: Work = match write.work {
-            CompanionAgentWork::StartRun { task, review, account } => {
-                Box::pin(async move { job.start_run(task, review, account).await })
+            CompanionAgentWork::StartRun { task, account } => {
+                Box::pin(async move { job.start_run(task, account).await })
             }
             CompanionAgentWork::StartFlow { task, flow, version } => {
+                let name = self.session.store().get_flow(flow.clone()).await?.summary.name;
+                let title = &task.title;
+                *target = text(&format!(
+                    "{COMPANION_AGENT_START_TARGET} {shown} flow {name:?} {title:?}"
+                ));
                 Box::pin(async move { job.start_flow(task, flow, version).await })
             }
             CompanionAgentWork::PauseRun { run_id, revision } => {
@@ -225,11 +249,16 @@ impl CompanionHost {
                 Box::pin(async move { job.resume(run_id, revision).await })
             }
             CompanionAgentWork::StopFlow { execution, revision } => {
-                self.require_flow_of(&write.repository, &execution).await?;
+                let held = self.flow_of(&write.repository, &execution).await?;
+                *target = text(&format!("{shown} stop flow {:?}", held.definition.name));
                 self.flow_step(execution, revision, FlowStep::Stop, job.right).await?
             }
             CompanionAgentWork::ResumeFlow { execution, revision } => {
-                self.require_flow_of(&write.repository, &execution).await?;
+                let held = self.flow_of(&write.repository, &execution).await?;
+                *target = text(&format!("{shown} resume flow {:?}", held.definition.name));
+                if held.state != FlowExecutionState::Interrupted {
+                    return Err(rejected(CompanionRejection::StateChanged));
+                }
                 require_place(&place(&job.services, &job.local)?)?;
                 self.flow_step(execution, revision, FlowStep::Resume, job.right).await?
             }
@@ -237,20 +266,53 @@ impl CompanionHost {
         Ok(Box::pin(async move { work.await.map_err(agent_refusal) }))
     }
 
-    async fn require_flow_of(&self, repository: &str, execution: &str) -> Result<()> {
+    async fn flow_of(&self, repository: &str, execution: &str) -> Result<FlowExecution> {
         let current = self.session.store().get_flow_execution(execution.to_owned()).await?;
         if self.repository_of(&current).as_deref() != Some(repository) {
             return Err(rejected(CompanionRejection::RepositoryUnknown));
         }
-        Ok(())
+        Ok(current)
     }
 }
 
 impl RepositoryReader {
-    pub(super) async fn agent_options(&self, services: Arc<RunServices>) -> Result<CompanionReply> {
-        let options = options(&self.session, services, &self.repository.path).await?;
+    pub(super) async fn agent_options(
+        &self,
+        services: Arc<RunServices>,
+        executions_only: bool,
+    ) -> Result<CompanionReply> {
+        let path = &self.repository.path;
+        let options = options(&self.session, services, path, executions_only).await?;
         Ok(CompanionReply::AgentOptions { options })
     }
+}
+
+pub fn flow_starters(store: &SqlStore) -> Result<HashMap<String, String>> {
+    let logged = store::list_companion_actions(store, None)?;
+    Ok(logged
+        .into_iter()
+        .filter_map(|record| match record.outcome {
+            CompanionOutcome::FlowStarted { execution } => Some((execution, record.name)),
+            CompanionOutcome::Started
+            | CompanionOutcome::Done
+            | CompanionOutcome::Failed { .. }
+            | CompanionOutcome::Noted { .. }
+            | CompanionOutcome::RunStarted { .. } => None,
+        })
+        .collect())
+}
+
+pub(super) fn after_check(error: Error) -> Error {
+    let reason = match &error {
+        Error::Companion { .. } => return error,
+        Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }
+        | Error::Flow { reason: FlowRejection::ExecutionChanged } => {
+            CompanionRejection::StateChanged
+        }
+        _ => CompanionRejection::OutcomeUnknown,
+    };
+    tracing::warn!(code = error.code(), "a phone agent control ended with an error");
+    rejected(reason)
 }
 
 pub(super) fn agent_refusal(error: Error) -> Error {
@@ -292,11 +354,13 @@ fn needs_setup(error: &Error) -> bool {
 
 fn require_text(task: &CompanionAgentTask) -> Result<()> {
     let title = task.title.trim();
+    let unseen = |held: char| held.is_control() || is_invisible_format(held);
     let instructions = task.instructions.trim();
-    let hidden = |held: char| held.is_control() && !matches!(held, '\n' | '\t');
+    let hidden =
+        |held: char| is_bidi_control(held) || held.is_control() && !matches!(held, '\n' | '\t');
     if title.is_empty()
         || title.len() > MAX_AUTHOR_TITLE_BYTES
-        || title.chars().any(char::is_control)
+        || title.chars().any(unseen)
         || instructions.is_empty()
         || instructions.chars().any(hidden)
     {
@@ -353,7 +417,7 @@ async fn listed_flows(
     let summaries = flow_library::list(&store).await?;
     for summary in summaries.into_iter().filter(|held| !held.archived).take(MAX_AGENT_FLOWS) {
         let record = store.get_flow(summary.id.clone()).await?;
-        let (version, on_computer) = match record.versions.into_iter().last() {
+        let (version, on_computer, paid_by_key) = match record.versions.into_iter().last() {
             Some(latest) => {
                 let (services, path) = (Arc::clone(services), local.to_owned());
                 let preflight = run_blocking(COMPANION_OPERATION, move || {
@@ -361,15 +425,18 @@ async fn listed_flows(
                 })
                 .await;
                 match preflight {
-                    Ok(preflight) => (latest.number, !preflight.ready()),
-                    Err(error) if needs_setup(&error) => (latest.number, true),
+                    Ok(preflight) => {
+                        (latest.number, !preflight.ready(), preflight.spending.agents > 0)
+                    }
+                    Err(error) if needs_setup(&error) => (latest.number, true, false),
                     Err(error) => return Err(error),
                 }
             }
-            None => (0, true),
+            None => (0, true, false),
         };
         let name = text(&summary.name);
-        flows.push(CompanionAgentFlow { id: summary.id, name, version, on_computer });
+        let id = summary.id;
+        flows.push(CompanionAgentFlow { id, name, version, on_computer, paid_by_key });
     }
     Ok(flows)
 }
@@ -382,8 +449,9 @@ async fn listed_executions(
     let mut executions = Vec::new();
     for execution in flow_service::list_live_executions(&session.store()).await? {
         let interrupted = match execution.state {
-            FlowExecutionState::Interrupted | FlowExecutionState::Unavailable => true,
-            FlowExecutionState::Running
+            FlowExecutionState::Interrupted => true,
+            FlowExecutionState::Unavailable
+            | FlowExecutionState::Running
             | FlowExecutionState::WaitingReview
             | FlowExecutionState::WaitingDelivery
             | FlowExecutionState::WaitingGateRetry
@@ -414,19 +482,24 @@ async fn options(
     session: &DashboardSession,
     services: Arc<RunServices>,
     path: &Path,
+    executions_only: bool,
 ) -> Result<CompanionAgentOptions> {
     let local =
         path.to_str().ok_or_else(|| rejected(CompanionRejection::RepositoryUnknown))?.to_owned();
     let place = place(&services, &local)?;
     let executions = listed_executions(session, path).await?;
     let choice = match place {
-        CompanionAgentPlace::Computer => RepositoryAgentChoice::OnThisComputer,
-        CompanionAgentPlace::MicroVm => RepositoryAgentChoice::InMicroVm,
-        CompanionAgentPlace::NotAllowed | CompanionAgentPlace::NotChosen => {
+        CompanionAgentPlace::Computer if !executions_only => RepositoryAgentChoice::OnThisComputer,
+        CompanionAgentPlace::MicroVm if !executions_only => RepositoryAgentChoice::InMicroVm,
+        CompanionAgentPlace::Computer
+        | CompanionAgentPlace::MicroVm
+        | CompanionAgentPlace::NotAllowed
+        | CompanionAgentPlace::NotChosen => {
             return Ok(CompanionAgentOptions {
                 place,
                 ready: false,
                 accounts: Vec::new(),
+                automatic_paid_by_key: false,
                 branches: Vec::new(),
                 flows: Vec::new(),
                 executions,
@@ -452,9 +525,19 @@ async fn options(
     let store = session.store();
     let registry = store.load_configured_account_registry()?;
     let accounts = listed_accounts(&registry)?;
+    let automatic_paid_by_key = automatic_may_pay_by_key(&registry);
     let flows = listed_flows(session, &services, &local).await?;
     let status = agent_settings_status(&store, &app_data_dir()?).await?;
     let ready = agent_setup_gaps(&registry, &status, Some(choice)).await?.is_empty();
-    let stamp = encode_hex(&digest(format!("{place:?}{accounts:?}{flows:?}").as_bytes()));
-    Ok(CompanionAgentOptions { place, ready, accounts, branches, flows, executions, stamp })
+    let stated = format!("{place:?}{accounts:?}{automatic_paid_by_key}{flows:?}");
+    Ok(CompanionAgentOptions {
+        place,
+        ready,
+        accounts,
+        automatic_paid_by_key,
+        branches,
+        flows,
+        executions,
+        stamp: encode_hex(&digest(stated.as_bytes())),
+    })
 }

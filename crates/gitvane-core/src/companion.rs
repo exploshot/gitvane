@@ -80,6 +80,8 @@ mod rewrite;
 mod work;
 mod writing;
 
+pub use agents::flow_starters;
+
 use repository::RepositoryRead;
 use writing::comment_rights;
 
@@ -1007,6 +1009,10 @@ impl CompanionHost {
         if current.revision != revision {
             return Err(rejected(CompanionRejection::StateChanged));
         }
+        let after = move |error: Error| match step {
+            FlowStep::Approve | FlowStep::Reject => error,
+            FlowStep::Resume | FlowStep::Stop => agents::after_check(error),
+        };
         let services = (self.runs)()?;
         let owner = match services.bus() {
             Some(_) => None,
@@ -1023,20 +1029,21 @@ impl CompanionHost {
                 if let Some(host) = owner.serving(&probe).await? {
                     let operation = step.operation(execution, revision);
                     right.require()?;
-                    return host.request(RepositoryOperation::Flow(operation)).await.map(drop);
+                    let answered = host.request(RepositoryOperation::Flow(operation)).await;
+                    return answered.map(drop).map_err(after);
                 }
             }
             let guest = installed_check_guest(services.as_ref(), &current.package.repository_path)?;
             let runner = live_flow_runner(services, Arc::clone(&store), guest, scope);
             let service = FlowService::new(store, runner);
             right.require()?;
-            match step {
+            let done = match step {
                 FlowStep::Approve => service.approve_remote(execution, revision).await,
                 FlowStep::Reject => service.reject_remote(execution, revision).await,
                 FlowStep::Resume => service.resume_remote(execution, revision).await,
                 FlowStep::Stop => service.stop_remote(execution, revision).await,
-            }
-            .map(drop)
+            };
+            done.map(drop).map_err(after)
         }))
     }
 
@@ -1170,9 +1177,9 @@ impl CompanionHost {
                         let title = &task.title;
                         format!("{COMPANION_AGENT_START_TARGET} {repository} {title:?}")
                     }
-                    CompanionAgentWork::StartFlow { task, flow, .. } => {
+                    CompanionAgentWork::StartFlow { task, .. } => {
                         let title = &task.title;
-                        format!("{COMPANION_AGENT_START_TARGET} {repository} {flow:?} {title:?}")
+                        format!("{COMPANION_AGENT_START_TARGET} {repository} flow {title:?}")
                     }
                     CompanionAgentWork::PauseRun { run_id, .. } => {
                         format!("{repository} pause {}", run_id.to_hex())
@@ -1230,11 +1237,16 @@ impl CompanionHost {
         self.repository_read(device, repository, RepositoryRead::Rewrite(rewrite)).await
     }
 
-    async fn agent_read(&self, device: &DeviceId, repository: &str) -> Result<CompanionReply> {
+    async fn agent_read(
+        &self,
+        device: &DeviceId,
+        repository: &str,
+        executions_only: bool,
+    ) -> Result<CompanionReply> {
         if !self.require(device)?.capabilities.contains(&CompanionCapability::StartAgents) {
             return Err(rejected(CompanionRejection::CapabilityMissing));
         }
-        let read = RepositoryRead::Agents((self.runs)()?);
+        let read = RepositoryRead::Agents { services: (self.runs)()?, executions_only };
         self.repository_read(device, repository, read).await
     }
 
@@ -1263,7 +1275,7 @@ impl CompanionHost {
             CompanionAction::PullRequest(write) => self.change_pull_request(write, right).await,
             CompanionAction::Issue(write) => self.write_issue(write, right).await,
             CompanionAction::Repository(write) => self.change_repository(write, right, noted).await,
-            CompanionAction::Agent(write) => self.change_agents(write, right, noted).await,
+            CompanionAction::Agent(write) => self.change_agents(write, right, noted, target).await,
         }
     }
 
@@ -1446,8 +1458,8 @@ impl CompanionHost {
             CompanionRequest::RewritePreview { repository, rewrite } => {
                 self.rewrite_read(&device, &repository, rewrite).await?
             }
-            CompanionRequest::AgentOptions { repository } => {
-                self.agent_read(&device, &repository).await?
+            CompanionRequest::AgentOptions { repository, executions_only } => {
+                self.agent_read(&device, &repository, executions_only).await?
             }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,

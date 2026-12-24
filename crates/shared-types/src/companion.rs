@@ -359,6 +359,7 @@ pub enum CompanionRequest {
     },
     AgentOptions {
         repository: String,
+        executions_only: bool,
     },
 }
 
@@ -438,7 +439,7 @@ pub struct CompanionAgentWrite {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum CompanionAgentWork {
-    StartRun { task: CompanionAgentTask, review: bool, account: Option<String> },
+    StartRun { task: CompanionAgentTask, account: Option<String> },
     StartFlow { task: CompanionAgentTask, flow: String, version: u32 },
     PauseRun { run_id: AgentRunId, revision: u64 },
     ResumeRun { run_id: AgentRunId, revision: u64 },
@@ -471,6 +472,7 @@ pub struct CompanionAgentOptions {
     pub place: CompanionAgentPlace,
     pub ready: bool,
     pub accounts: Vec<CompanionAgentAccount>,
+    pub automatic_paid_by_key: bool,
     pub branches: Vec<CompanionAgentBranch>,
     pub flows: Vec<CompanionAgentFlow>,
     pub executions: Vec<CompanionFlowExecution>,
@@ -500,6 +502,7 @@ pub struct CompanionAgentFlow {
     pub name: String,
     pub version: u32,
     pub on_computer: bool,
+    pub paid_by_key: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -513,6 +516,12 @@ pub struct CompanionFlowExecution {
 }
 
 pub const COMPANION_AGENT_START_TARGET: &str = "start agent:";
+
+pub const COMPANION_RUN_ORIGIN: &str = "Phone ";
+
+pub fn without_phone_origin(provider: Option<String>) -> Option<String> {
+    provider.filter(|held| !held.starts_with(COMPANION_RUN_ORIGIN))
+}
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

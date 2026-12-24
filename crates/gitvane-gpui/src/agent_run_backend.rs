@@ -440,13 +440,13 @@ impl AgentRunBackend {
 
     pub fn pause(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
-            run_host::pause(&services, run_id, revision).await
+            run_host::pause(&services, run_id, revision, |_| Ok(())).await
         })
     }
 
     pub fn resume(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
-            run_host::resume(&services, run_id, revision).await
+            run_host::resume(&services, run_id, revision, |_| Ok(())).await
         })
     }
 

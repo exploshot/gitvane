@@ -1,3 +1,4 @@
+use crate::messages::escape_control;
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px};
@@ -81,6 +82,7 @@ fn run_steps(
 fn run_body(
     execution: &FlowExecution,
     selected: Option<&str>,
+    started_from: Option<String>,
     now_seconds: i64,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
@@ -100,9 +102,10 @@ fn run_body(
                     div()
                         .min_w_0()
                         .truncate()
-                        .child(SharedString::from(execution.package.title.clone())),
+                        .child(SharedString::from(escape_control(&execution.package.title))),
                 ),
         )
+        .children(started_from.map(muted_text))
         .child(field_rows(execution_detail_rows(execution, now_seconds)))
         .child(section_title(copy::FLOW_STEPS_TITLE))
         .child(run_steps(execution, selected, now_seconds, on_action))
@@ -125,7 +128,14 @@ fn subject(
         FlowTab::Runs => model.runs().selected().map(|execution| {
             (
                 copy::FLOW_PANEL_RUN_TITLE,
-                run_body(execution, model.canvas_step(), now_seconds, on_action).into_any_element(),
+                run_body(
+                    execution,
+                    model.canvas_step(),
+                    model.runs().started_from(&execution.id),
+                    now_seconds,
+                    on_action,
+                )
+                .into_any_element(),
             )
         }),
         FlowTab::Simulate => model.working().map(|definition| {

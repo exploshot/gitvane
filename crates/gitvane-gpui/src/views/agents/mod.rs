@@ -997,7 +997,10 @@ impl AgentsView {
         self.runs_job(
             RunsJob::flow(copy::JOB_LOADING_RUNS, copy::FLOW_RUNS_FAILED, copy::FLOW_RUNS_GROUP),
             work,
-            move |view, executions, _| view.model.apply_executions(&flow_id, executions),
+            move |view, (executions, starters), _| {
+                view.model.apply_starters(starters);
+                view.model.apply_executions(&flow_id, executions);
+            },
             cx,
         );
     }

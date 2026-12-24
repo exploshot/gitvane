@@ -605,20 +605,31 @@ async fn settled_by_owner(
     }
 }
 
-pub async fn pause(services: &RunServices, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
+pub async fn pause(
+    services: &RunServices,
+    run_id: AgentRunId,
+    revision: u64,
+    admitted: impl Fn(u64) -> Result<()>,
+) -> Result<AgentRun> {
     let outcome = services.pause(run_id, revision).await;
     let operation = |revision| AgentRunOperation::Pause { run_id, revision, expected_fence: None };
-    settled_by_owner(services, run_id, revision, outcome, operation, |_| Ok(())).await
+    settled_by_owner(services, run_id, revision, outcome, operation, admitted).await
 }
 
-pub async fn resume(services: &RunServices, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
+pub async fn resume(
+    services: &RunServices,
+    run_id: AgentRunId,
+    revision: u64,
+    admitted: impl Fn(u64) -> Result<()>,
+) -> Result<AgentRun> {
     if !services.permits_run(run_id)? {
         let common = common_directory(services, run_id).await?;
         if let Some(host) = ensure(&common).await? {
             let operation = AgentRunOperation::Resume { run_id, revision, expected_fence: None };
-            return host.control(&common, operation).await;
+            return host.control_while(&common, operation, || admitted(revision)).await;
         }
     }
+    admitted(revision)?;
     services.resume(run_id, revision).await
 }
 

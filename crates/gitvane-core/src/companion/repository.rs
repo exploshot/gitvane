@@ -82,7 +82,7 @@ pub(super) enum RepositoryRead {
     Stashes,
     Workspace { may_change: bool, may_sync: bool, may_rewrite: bool },
     Rewrite(CompanionRewrite),
-    Agents(Arc<RunServices>),
+    Agents { services: Arc<RunServices>, executions_only: bool },
 }
 
 pub(super) struct RepositoryReader {
@@ -284,7 +284,9 @@ impl RepositoryReader {
                 self.workspace(may_change, may_sync, may_rewrite).await
             }
             RepositoryRead::Rewrite(rewrite) => self.rewrite_preview(rewrite).await,
-            RepositoryRead::Agents(services) => self.agent_options(services).await,
+            RepositoryRead::Agents { services, executions_only } => {
+                self.agent_options(services, executions_only).await
+            }
         }
     }
 

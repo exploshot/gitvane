@@ -4,6 +4,7 @@ use serde::Deserialize;
 use shared_errors::{Error, Result};
 use shared_types::AgentCli;
 use shared_types::agent_runtime::{AgentRunId, validate_repository_id};
+use shared_types::companion::without_phone_origin;
 
 use crate::agent_records::StoredAgentRunDelivery;
 use crate::engine::{AGENT_RUN_DELIVERIES, MODEL_POOL_BINDINGS, RecordKey, RecordVersion};
@@ -107,7 +108,9 @@ impl SqlStore {
                         .map_err(store_err(TOOLS, AGENT_RUN_DELIVERIES_TABLE))?;
                     let tool = AgentRunTool {
                         cli: input.and_then(|input| input.selected_cli),
-                        provider: vendors.remove(&run.run_id).or(run.provider),
+                        provider: vendors
+                            .remove(&run.run_id)
+                            .or(without_phone_origin(run.provider)),
                     };
                     Ok((AgentRunId::try_from(run.run_id).map_err(|_| invalid_run())?, tool))
                 })

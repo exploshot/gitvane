@@ -1579,7 +1579,7 @@ pub enum CompanionAction {
 
 #[derive(uniffi::Enum)]
 pub enum CompanionAgentWork {
-    StartRun { task: CompanionAgentTask, review: bool, account: Option<String> },
+    StartRun { task: CompanionAgentTask, account: Option<String> },
     StartFlow { task: CompanionAgentTask, flow: String, version: u32 },
     PauseRun { run_id: String, revision: u64 },
     ResumeRun { run_id: String, revision: u64 },
@@ -1609,6 +1609,7 @@ pub struct CompanionAgentOptions {
     pub place: CompanionAgentPlace,
     pub ready: bool,
     pub accounts: Vec<CompanionAgentAccount>,
+    pub automatic_paid_by_key: bool,
     pub branches: Vec<CompanionAgentBranch>,
     pub flows: Vec<CompanionAgentFlow>,
     pub executions: Vec<CompanionFlowExecution>,
@@ -1635,6 +1636,7 @@ pub struct CompanionAgentFlow {
     pub name: String,
     pub version: u32,
     pub on_computer: bool,
+    pub paid_by_key: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -1665,6 +1667,7 @@ impl From<CoreAgentOptions> for CompanionAgentOptions {
                     paid_by_key: account.paid_by_key,
                 })
                 .collect(),
+            automatic_paid_by_key: options.automatic_paid_by_key,
             branches: options
                 .branches
                 .into_iter()
@@ -1682,6 +1685,7 @@ impl From<CoreAgentOptions> for CompanionAgentOptions {
                     name: flow.name,
                     version: flow.version,
                     on_computer: flow.on_computer,
+                    paid_by_key: flow.paid_by_key,
                 })
                 .collect(),
             executions: options
@@ -1709,8 +1713,8 @@ fn to_core_agent_work(work: CompanionAgentWork) -> Result<CoreAgentWork, Compani
         stamp: task.stamp,
     };
     Ok(match work {
-        CompanionAgentWork::StartRun { task: written, review, account } => {
-            CoreAgentWork::StartRun { task: task(written), review, account }
+        CompanionAgentWork::StartRun { task: written, account } => {
+            CoreAgentWork::StartRun { task: task(written), account }
         }
         CompanionAgentWork::StartFlow { task: written, flow, version } => {
             CoreAgentWork::StartFlow { task: task(written), flow, version }
@@ -2188,8 +2192,9 @@ impl CompanionClient {
     pub async fn agent_options(
         &self,
         repository: String,
+        executions_only: bool,
     ) -> Result<CompanionAgentOptions, CompanionError> {
-        let options = self.core.agent_options(repository).await;
+        let options = self.core.agent_options(repository, executions_only).await;
         options.map(CompanionAgentOptions::from).map_err(map_error)
     }
 

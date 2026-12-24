@@ -44,6 +44,10 @@ fn may_be_paid_by(agent: &FlowAgent, account: &AccountProfile) -> bool {
         }
 }
 
+pub fn automatic_may_pay_by_key(registry: &AccountRegistry) -> bool {
+    registry.accounts().iter().any(|account| may_be_paid_by(&FlowAgent::Automatic, account))
+}
+
 impl FlowSpending {
     pub fn of(definition: &FlowDefinition, registry: &AccountRegistry) -> Result<Self> {
         let mut total = Self::default();

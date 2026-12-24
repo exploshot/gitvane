@@ -731,8 +731,13 @@ impl CompanionClient {
         }
     }
 
-    pub async fn agent_options(&self, repository: String) -> Result<CompanionAgentOptions> {
-        match self.request(CompanionRequest::AgentOptions { repository }).await? {
+    pub async fn agent_options(
+        &self,
+        repository: String,
+        executions_only: bool,
+    ) -> Result<CompanionAgentOptions> {
+        let request = CompanionRequest::AgentOptions { repository, executions_only };
+        match self.request(request).await? {
             CompanionReply::AgentOptions { options } => Ok(options),
             _ => self.unexpected(),
         }

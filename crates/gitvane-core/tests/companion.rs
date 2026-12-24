@@ -45,15 +45,15 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::{RunToolGrant, ToolCallAnswerer, ToolCallInput};
 use shared_types::companion::{
-    COMPANION_AGENT_START_TARGET, CompanionAction, CompanionActionRecord, CompanionAgentOptions,
-    CompanionAgentPlace, CompanionAgentTask, CompanionAgentWork, CompanionAgentWrite,
-    CompanionAnchor, CompanionCapability, CompanionChange, CompanionDevice, CompanionDiffContent,
-    CompanionDiffLineKind, CompanionFileDiff, CompanionHistory, CompanionHistoryCursor,
-    CompanionIssueChange, CompanionIssueQuery, CompanionIssueWrite, CompanionOutcome,
-    CompanionPullRequest, CompanionPullRequestWrite, CompanionReply, CompanionRepositoryWork,
-    CompanionRepositoryWrite, CompanionRequest, CompanionReviewSummary, CompanionReviewWrite,
-    CompanionRewrite, CompanionRewritePreview, CompanionSwitchChoice, CompanionToolCall,
-    CompanionVerdict, CompanionWorkNote, CompanionWorkspace, CompanionWrite,
+    COMPANION_AGENT_START_TARGET, COMPANION_RUN_ORIGIN, CompanionAction, CompanionActionRecord,
+    CompanionAgentOptions, CompanionAgentPlace, CompanionAgentTask, CompanionAgentWork,
+    CompanionAgentWrite, CompanionAnchor, CompanionCapability, CompanionChange, CompanionDevice,
+    CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff, CompanionHistory,
+    CompanionHistoryCursor, CompanionIssueChange, CompanionIssueQuery, CompanionIssueWrite,
+    CompanionOutcome, CompanionPullRequest, CompanionPullRequestWrite, CompanionReply,
+    CompanionRepositoryWork, CompanionRepositoryWrite, CompanionRequest, CompanionReviewSummary,
+    CompanionReviewWrite, CompanionRewrite, CompanionRewritePreview, CompanionSwitchChoice,
+    CompanionToolCall, CompanionVerdict, CompanionWorkNote, CompanionWorkspace, CompanionWrite,
     MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
@@ -2925,7 +2925,7 @@ impl Starting {
 
     async fn options(&self) -> Result<CompanionAgentOptions> {
         let repository = self.browsed.repository.clone();
-        let request = CompanionRequest::AgentOptions { repository };
+        let request = CompanionRequest::AgentOptions { repository, executions_only: false };
         match replied(&self.host, self.browsed.phone, request).await? {
             CompanionReply::AgentOptions { options } => Ok(options),
             reply => panic!("no agent options: {reply:?}"),
@@ -2933,7 +2933,7 @@ impl Starting {
     }
 
     async fn start(&self, sequence: u64, task: CompanionAgentTask) -> Result<()> {
-        let work = CompanionAgentWork::StartRun { task, review: false, account: None };
+        let work = CompanionAgentWork::StartRun { task, account: None };
         let repository = self.browsed.repository.clone();
         let action = CompanionAction::Agent(CompanionAgentWrite { repository, work });
         ask(&self.host, self.browsed.phone, act(sequence, action)).await
@@ -3018,6 +3018,7 @@ async fn task_text_from_a_phone_is_bounded_and_holds_no_control_characters() {
         ("", "Do it"),
         (long.as_str(), "Do it"),
         ("two\nlines", "Do it"),
+        ("Fix\u{202e}txt", "Do it"),
         ("Fix", "  "),
         ("Fix", "bell\u{7}"),
     ];
@@ -3057,4 +3058,40 @@ async fn a_phone_starts_five_agents_in_ten_minutes_at_most() {
     refused(begin(6, &start, 11 * MINUTE_MS), CompanionRejection::AgentStartLimit);
     begin(7, "pause", 11 * MINUTE_MS).unwrap();
     begin(8, &start, 12 * MINUTE_MS).unwrap();
+}
+
+#[tokio::test]
+async fn an_error_after_the_right_was_checked_leaves_the_outcome_unknown() {
+    let desktop = desktop();
+    let (_repository, phone, run_id) = phone_with_run(&desktop).await;
+    let device = phone.to_hex();
+    allow_companion(&desktop.store, &device, CompanionCapability::StartAgents, true).unwrap();
+    let services = services_of(&desktop);
+    let host = CompanionHost::new(
+        Arc::clone(&desktop.session),
+        Arc::new(move || Ok(Arc::clone(&services))),
+        Arc::new(
+            ProviderEnvironment::from_store(Arc::clone(&desktop.store), SpendCaller::Cli).unwrap(),
+        ),
+        no_routes(),
+    );
+    let repository = first_repository(&host, phone).await;
+    let work = CompanionAgentWork::PauseRun { run_id, revision: 0 };
+    let action = CompanionAction::Agent(CompanionAgentWrite { repository, work });
+
+    refused(ask(&host, phone, act(1, action)).await, CompanionRejection::OutcomeUnknown);
+}
+
+#[tokio::test]
+async fn the_mark_of_a_phone_is_not_counted_as_a_model_vendor() {
+    let desktop = desktop();
+    let run_id = AgentRunId::generate().unwrap();
+    let mut record = queued_run(run_id, "repository".to_owned());
+    record.run.provider = Some(format!("{COMPANION_RUN_ORIGIN}Telephone"));
+    desktop.store.insert_agent_run(record).await.unwrap();
+
+    let tools = desktop.store.list_agent_run_tools("repository".to_owned()).await.unwrap();
+
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[&run_id].provider, None);
 }

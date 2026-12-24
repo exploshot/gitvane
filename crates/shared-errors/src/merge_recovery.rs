@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum MergeRecoveryRejection {
     #[error("there is no interrupted merge in this worktree")]
@@ -6,6 +8,10 @@ pub enum MergeRecoveryRejection {
     Stale,
     #[error("the repository operation is incompatible with merge recovery")]
     UnsupportedState,
+    #[error(
+        "GIT_INDEX_FILE selects another index ({}) than this worktree uses ({}); unset GIT_INDEX_FILE, then inspect merge status again", active.display(), expected.display()
+    )]
+    AlternateIndex { active: PathBuf, expected: PathBuf },
     #[error(
         "another repository operation is in progress ({operation}); finish or abort it before recovering the merge"
     )]

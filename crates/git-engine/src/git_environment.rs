@@ -3,7 +3,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use shared_errors::Error;
 use std::cell::Cell;
-use std::io::Seek;
+use std::io::{ErrorKind, PipeReader, Read};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
@@ -14,6 +14,8 @@ use crate::GIT_PROGRAM;
 use crate::capped_output::read_capped_output;
 
 const MAX_LIMITED_OUTPUT_BYTES: usize = 1024 * 1024;
+const OUTPUT_READ_BUFFER_BYTES: usize = 8 * 1024;
+const OUTPUT_READS_PER_POLL: usize = 128;
 const TERMINATION_GRACE: Duration = Duration::from_secs(3);
 const LOCAL_CONFIG_FILE: &str = "config";
 const WORKTREE_CONFIG_FILE: &str = "config.worktree";
@@ -218,7 +220,7 @@ fn capture_output(
 ) -> Result<Output, Error> {
     if checkpoint.is_none() && PROCESS_LIMIT.get().is_some() {
         command.stdin(Stdio::null());
-        let captured = capture_to_files(command, operation, stdout_limit, stderr_limit)?;
+        let captured = capture_drained_output(command, operation, stdout_limit, stderr_limit)?;
         if let (true, Some(limit)) = (captured.stdout_exceeded, stdout_limit) {
             return Err(Error::OutputLimitExceeded { operation, limit });
         }
@@ -299,7 +301,7 @@ pub(crate) fn output_within_limit(
         return command.output().map_err(|error| spawn_error(operation, &error));
     }
     let limit = Some(MAX_LIMITED_OUTPUT_BYTES);
-    Ok(capture_to_files(command, operation, limit, MAX_LIMITED_OUTPUT_BYTES)?.output)
+    Ok(capture_drained_output(command, operation, limit, MAX_LIMITED_OUTPUT_BYTES)?.output)
 }
 
 pub(crate) struct CapturedOutput {
@@ -308,33 +310,87 @@ pub(crate) struct CapturedOutput {
     stderr_exceeded: bool,
 }
 
-pub(crate) fn capture_to_files(
+pub(crate) fn capture_drained_output(
     command: &mut Command,
     operation: &'static str,
     stdout_limit: Option<usize>,
     stderr_limit: usize,
 ) -> Result<CapturedOutput, Error> {
     let failed = |error: std::io::Error| Error::Git { operation, detail: error.to_string() };
-    let mut stdout = tempfile::tempfile().map_err(failed)?;
-    let mut stderr = tempfile::tempfile().map_err(failed)?;
-    if stdout_limit.is_some() {
-        command.stdout(Stdio::from(stdout.try_clone().map_err(failed)?));
-    }
-    command.stderr(Stdio::from(stderr.try_clone().map_err(failed)?));
+    let mut stdout = stdout_limit
+        .map(|limit| {
+            let (output, writer) = DrainedOutput::new(limit)?;
+            command.stdout(writer);
+            Ok(output)
+        })
+        .transpose()
+        .map_err(failed)?;
+    let (mut stderr, stderr_writer) = DrainedOutput::new(stderr_limit).map_err(failed)?;
+    command.stderr(stderr_writer);
     isolate_limited_process(command);
     let mut child = command.spawn().map_err(|error| spawn_error(operation, &error))?;
-    let status = wait_within_limit(&mut child, operation)?;
-    let captured = |file: &mut std::fs::File, limit: usize| {
-        file.rewind().map_err(failed)?;
-        read_capped_output(file, limit).map_err(failed)
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut drain =
+        || stdout.as_mut().map_or(Ok(()), DrainedOutput::drain).and_then(|()| stderr.drain());
+    let deadline =
+        PROCESS_LIMIT.get().map(|limit| crate::scan_checkpoint::deadline_only(limit, operation));
+    let status = loop {
+        if let Err(error) = drain() {
+            child.kill().map_err(failed)?;
+            child.wait().map_err(failed)?;
+            return Err(failed(error));
+        }
+        if let Some(status) = child.try_wait().map_err(failed)? {
+            drain().map_err(failed)?;
+            break status;
+        }
+        if let Some(deadline) = &deadline
+            && let Err(error) = deadline()
+        {
+            end_process_group(&mut child, operation)?;
+            return Err(error);
+        }
+        thread::sleep(CHILD_POLL_INTERVAL);
     };
-    let (stdout, stdout_exceeded) = match stdout_limit {
-        Some(limit) => captured(&mut stdout, limit)?,
+    let (stdout, stdout_exceeded) = match stdout {
+        Some(output) => (output.bytes, output.exceeded),
         None => (Vec::new(), false),
     };
-    let (stderr, stderr_exceeded) = captured(&mut stderr, stderr_limit)?;
-    let output = Output { status, stdout, stderr };
-    Ok(CapturedOutput { output, stdout_exceeded, stderr_exceeded })
+    let output = Output { status, stdout, stderr: stderr.bytes };
+    Ok(CapturedOutput { output, stdout_exceeded, stderr_exceeded: stderr.exceeded })
+}
+
+struct DrainedOutput {
+    reader: PipeReader,
+    bytes: Vec<u8>,
+    limit: usize,
+    exceeded: bool,
+}
+
+impl DrainedOutput {
+    fn new(limit: usize) -> std::io::Result<(Self, Stdio)> {
+        let (reader, writer) = std::io::pipe()?;
+        rustix::fs::fcntl_setfl(&reader, rustix::fs::OFlags::NONBLOCK)?;
+        Ok((Self { reader, bytes: Vec::new(), limit, exceeded: false }, Stdio::from(writer)))
+    }
+
+    fn drain(&mut self) -> std::io::Result<()> {
+        let mut buffer = [0; OUTPUT_READ_BUFFER_BYTES];
+        for _ in 0..OUTPUT_READS_PER_POLL {
+            match self.reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => {
+                    let retained = read.min(self.limit.saturating_sub(self.bytes.len()));
+                    self.bytes.extend_from_slice(&buffer[..retained]);
+                    self.exceeded |= retained < read;
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn isolate_limited_process(command: &mut Command) {

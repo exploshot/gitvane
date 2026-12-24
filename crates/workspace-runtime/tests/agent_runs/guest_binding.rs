@@ -56,19 +56,43 @@ fn refused<T>() -> Result<T> {
     Err(Error::AgentRun { reason: AgentRunError::Persistence })
 }
 
-struct IdleGuest;
+struct ProcessGuest(Mutex<std::process::Child>);
 
-impl BackendDriver for IdleGuest {
+impl Drop for ProcessGuest {
+    fn drop(&mut self) {
+        let child = self.0.get_mut().expect("guest process");
+        if child.try_wait().expect("guest status").is_none() {
+            child.kill().expect("stop guest");
+        }
+        child.wait().expect("reap guest");
+    }
+}
+
+impl BackendDriver for ProcessGuest {
     fn stop(&self, _grace: Duration) -> Result<GuestExit> {
+        let mut child = self.0.lock().expect("guest process");
+        if child.try_wait().expect("guest status").is_none() {
+            child.kill().expect("stop guest");
+        }
+        child.wait().expect("reap guest");
         Ok(GuestExit::Code { code: 0 })
     }
 
     fn wait(&self) -> GuestExitFuture<'_> {
-        Box::pin(std::future::pending())
+        Box::pin(async {
+            loop {
+                let status =
+                    self.0.lock().expect("guest process").try_wait().expect("guest status");
+                if let Some(status) = status {
+                    return Ok(GuestExit::Code { code: status.code().unwrap_or(1) });
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
     }
 
     fn probe_liveness(&self) -> Result<bool> {
-        Ok(true)
+        Ok(self.0.lock().expect("guest process").try_wait().expect("guest status").is_none())
     }
 
     fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
@@ -100,7 +124,14 @@ impl SessionBackend for RecordingHost {
         _scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {
         self.record(HostCall::Launch);
-        Ok(BackendHandle::from_driver(Box::new(IdleGuest)))
+        let child = std::process::Command::new("/bin/sh")
+            .args(["-c", "exec sleep 60"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("guest process");
+        Ok(BackendHandle::from_driver(Box::new(ProcessGuest(Mutex::new(child)))))
     }
 
     fn recover(&self, _record: &MicroVmRecord, _attempt: RunAttempt) -> Result<TeardownReport> {
@@ -253,6 +284,7 @@ async fn guest_fixture() -> (Fixture, RunServices, Arc<RecordingHost>) {
         .expect("read-only base disk");
     let digest: [u8; 32] = Sha256::digest(BASE_DISK).into();
     let host = Arc::new(RecordingHost::default());
+    let credentials = fixture.services.injected_credentials();
     let runner = guest_runner(
         &fixture,
         digest,
@@ -272,6 +304,12 @@ async fn guest_fixture() -> (Fixture, RunServices, Arc<RecordingHost>) {
             Arc::new(SystemSessionClock),
         ),
     )
+    .with_selected_cli_profile(Arc::new(move |run_id, _| {
+        let profile = credentials.get(run_id);
+        Box::pin(async move {
+            profile?.ok_or(Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable })
+        })
+    }))
     .with_layer_loader(Arc::new(move |name: &str| {
         let layer =
             GuestLayerDisk::new(name.to_owned(), base.clone(), digest, BASE_DISK.len() as u64);
@@ -333,4 +371,60 @@ async fn local_task_with_an_active_server_is_denied_before_a_guest_starts() {
     );
     assert!(host.0.lock().expect("host calls").is_empty());
     assert_eq!(stored(&fixture, run_id).await.run.state, RunState::Failed);
+}
+
+#[tokio::test]
+async fn injected_submission_marks_the_run_and_rejects_reuse_or_a_mismatched_cli() {
+    use agents::microvm::session::SelectedCliProfile;
+    use shared_types::AgentCli;
+
+    let (fixture, services, host) = guest_fixture().await;
+    let credential =
+        |cli: &str| SelectedCliProfile::new(cli.to_owned(), b"private fixture".to_vec()).unwrap();
+    let mut request = pinned_request(&fixture);
+    request.input = request.input.with_selected_cli(AgentCli::ClaudeCode);
+    let run_id = request.run_id;
+    let error = services
+        .submit_external_admitted_with_credential(request.clone(), Some(credential("codex")))
+        .await
+        .expect_err("mismatched CLI refused before insertion");
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable }
+    ));
+    assert!(!services.injected_credentials().holds(run_id).unwrap());
+    assert!(matches!(
+        fixture.store.get_agent_run(run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+    ));
+    let admitted = services
+        .submit_external_admitted_with_credential(request.clone(), Some(credential("claude")))
+        .await
+        .expect("injected admission");
+    assert_eq!(admitted.state, RunState::Queued);
+    assert!(fixture.store.agent_run_injected(run_id).await.unwrap());
+    let error = services
+        .submit_external_admitted_with_credential(request, Some(credential("claude")))
+        .await
+        .expect_err("run ID cannot replace credentials");
+    assert!(matches!(
+        error,
+        Error::AgentRun {
+            reason: AgentRunError::InvalidRequest {
+                site: shared_errors::InvalidRequestSite::RunRequestMismatch
+            }
+        }
+    ));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if stored(&fixture, run_id).await.run.state == RunState::Failed {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("dispatch reaches gateway refusal");
+    assert_eq!(*host.0.lock().unwrap(), [HostCall::Launch, HostCall::Issue(None)]);
+    assert!(!services.injected_credentials().holds(run_id).unwrap());
 }

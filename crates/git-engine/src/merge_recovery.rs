@@ -161,8 +161,14 @@ fn recovery_token(repo: &Repository) -> Result<MergeRecoveryToken, Error> {
             operation: state_label(repo.state()).to_owned(),
         }));
     }
-    if repo.index().map_err(git_error)?.path() != Some(repo.path().join(INDEX).as_path()) {
-        return Err(refusal(MergeRecoveryRejection::UnsupportedState));
+    let index = repo.index().map_err(git_error)?;
+    let active = index.path().ok_or_else(|| refusal(MergeRecoveryRejection::UnsupportedState))?;
+    let expected = repo.path().join(INDEX);
+    if active != expected {
+        return Err(refusal(MergeRecoveryRejection::AlternateIndex {
+            active: active.to_path_buf(),
+            expected,
+        }));
     }
     for marker in INCOMPATIBLE_MARKERS {
         if repo.path().join(marker).try_exists().map_err(io_error)? {

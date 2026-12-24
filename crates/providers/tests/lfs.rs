@@ -81,7 +81,10 @@ async fn an_answer_naming_a_different_object_is_refused() {
             "actions": {"download": {"href": "https://forge.example.test/storage/obj"}},
         }],
     }))]);
-    let error = request_download(transport.as_ref(), &endpoint, None, &object).await.unwrap_err();
+    let error = request_download(transport.as_ref(), &endpoint, None, &object)
+        .await
+        .err()
+        .expect("the download is refused");
     assert!(matches!(error, Error::LfsDownload { reason: LfsDownloadRefusal::AnswerInvalid, .. }));
 }
 
@@ -96,7 +99,10 @@ async fn a_not_found_error_code_is_reported_as_not_on_server() {
             "error": {"code": 404, "message": "not found"},
         }],
     }))]);
-    let error = request_download(transport.as_ref(), &endpoint, None, &object).await.unwrap_err();
+    let error = request_download(transport.as_ref(), &endpoint, None, &object)
+        .await
+        .err()
+        .expect("the download is refused");
     assert!(matches!(error, Error::LfsDownload { reason: LfsDownloadRefusal::NotOnServer, .. }));
 }
 
@@ -114,7 +120,10 @@ async fn a_disallowed_storage_header_is_refused() {
             }},
         }],
     }))]);
-    let error = request_download(transport.as_ref(), &endpoint, None, &object).await.unwrap_err();
+    let error = request_download(transport.as_ref(), &endpoint, None, &object)
+        .await
+        .err()
+        .expect("the download is refused");
     assert!(matches!(
         error,
         Error::LfsDownload { reason: LfsDownloadRefusal::StorageHeadersRefused, .. }
@@ -143,7 +152,8 @@ async fn our_authorization_echoed_back_on_another_origin_is_refused() {
     }))]);
     let error = request_download(transport.as_ref(), &endpoint, Some(&credential), &object)
         .await
-        .unwrap_err();
+        .err()
+        .expect("the download is refused");
     assert!(matches!(error, Error::LfsDownload { reason: LfsDownloadRefusal::SignInRefused, .. }));
 }
 

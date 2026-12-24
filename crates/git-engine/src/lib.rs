@@ -500,8 +500,9 @@ pub use stack_restack::{
     StackResolutionKey, StackRestackCancellation, StackRestackContext, abort_restack,
     apply_restack, apply_restack_with_drops, continue_restack, continue_restack_with_drops,
     delete_restore_points, has_abort_residue, preview_restack, preview_subtree_restack,
-    refresh_stack_restore_checkouts, require_consumable_restore_point, restore_stack_backup,
-    skip_restack_node, skip_restack_node_with_drops, stack_step_excluded_from_restack,
+    refresh_stack_restore_checkouts, require_consumable_restore_point,
+    require_no_ignored_collision, restore_stack_backup, skip_restack_node,
+    skip_restack_node_with_drops, stack_step_excluded_from_restack,
 };
 pub use stack_restore_points::{
     StackRestorePointRefs, inspect_stack_restore_point, list_stack_restore_point_refs,

@@ -1889,6 +1889,37 @@ fn apply_refuses_before_any_write_when_a_branch_moved_after_preview() {
 }
 
 #[test]
+fn apply_refuses_to_overwrite_an_ignored_file_in_a_checkout() {
+    const ADDED: &str = "local.env";
+    let scenario = linear_scenario("restack-ignored");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    let trunk = scenario.repo().refname_to_id(MAIN_REF).unwrap();
+    branch_file_commit(scenario.repo(), MAIN_BRANCH, trunk, ADDED, TRUNK_CONTENT);
+    let exclude = scenario.repo().commondir().join("info");
+    std::fs::create_dir_all(&exclude).unwrap();
+    std::fs::write(exclude.join("exclude"), ADDED).unwrap();
+    let ignored = linked.workdir().unwrap().join(ADDED);
+    std::fs::write(&ignored, BRANCH_CONTENT).unwrap();
+    let preview = scenario.preview();
+    let mut journal = RecordingJournal::default();
+
+    let error = apply_preview(&scenario, &preview, &(), &mut journal).unwrap_err();
+
+    match stack_rejection(error) {
+        StackRejection::StackCheckoutRefreshUntrackedCollision { untracked_path, .. } => {
+            assert_eq!(untracked_path, ADDED)
+        }
+        other => panic!("expected an ignored file rejection: {other:?}"),
+    }
+    assert_eq!(std::fs::read_to_string(ignored).unwrap(), BRANCH_CONTENT);
+    assert!(journal.operation.is_none());
+    scenario.assert_refs_at_originals();
+    drop(linked);
+    unlink_worktree(&scenario);
+    assert_no_restack_residue(&scenario, &[]);
+}
+
+#[test]
 fn apply_refuses_a_dirty_checked_out_branch() {
     let scenario = linear_scenario("restack-dirty");
     let linked = link_worktree(&scenario, BRANCH_A);

@@ -834,6 +834,7 @@ impl Flowchart {
                 center: screen(middle(index), center[index]),
                 size: sizes[index],
                 style: self.styles.node(&node.id),
+                title_right: false,
             })
             .collect();
         let mut placed_groups: Vec<PlacedNode> = self
@@ -964,6 +965,13 @@ impl Flowchart {
                 )
             })
             .collect();
+        for group in &mut placed_groups {
+            group.avoid_title_crossings(
+                routes
+                    .iter()
+                    .flat_map(|(_, points)| points.windows(2).map(|pair| (pair[0], pair[1]))),
+            );
+        }
         let labels = place_labels(&mut routes, &self.edges, &nodes, &placed_groups, horizontal);
         let mut edges = Vec::new();
         for ((index, points), label) in routes.into_iter().zip(labels) {
@@ -1058,7 +1066,8 @@ fn place_labels(
         .map(|node| label_rect(node.center, node.size))
         .chain(groups.iter().map(|group| {
             let size = label_size(&group.label);
-            label_rect((group.center.0, group.center.1 - group.size.1 / 2.0 + size.1 / 2.0), size)
+            let at = group.title_origin();
+            crate::model::Rect::new(at.0, at.1, size.0, size.1)
         }))
         .collect();
     let original = routes.to_vec();
@@ -1244,11 +1253,19 @@ pub struct PlacedNode {
     pub center: Vertex,
     pub size: (f32, f32),
     pub style: NodeStyle,
+    pub title_right: bool,
 }
 
 impl PlacedNode {
     pub(super) fn boxed(label: String, center: Vertex, size: (f32, f32)) -> Self {
-        Self { label, shape: DiagramShape::Box, center, size, style: NodeStyle::default() }
+        Self {
+            label,
+            shape: DiagramShape::Box,
+            center,
+            size,
+            style: NodeStyle::default(),
+            title_right: false,
+        }
     }
 }
 

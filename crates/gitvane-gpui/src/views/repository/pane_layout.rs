@@ -1038,11 +1038,11 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.load_more_pull_requests_when_scrolled(cx);
-        let RepositoryState::Ready(data) = &self.state else {
+        let RepositoryState::Ready(_) = &self.state else {
             return Some(Empty.into_any_element());
         };
         let width = crate::views::stage_width(window);
-        Some(self.pull_requests_surface(&data.branches, width, cx).into_any_element())
+        Some(self.pull_requests_surface(width, cx).into_any_element())
     }
 
     pub(super) fn pull_request_detail_scope(

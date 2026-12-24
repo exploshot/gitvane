@@ -152,6 +152,7 @@ pub use defer_pull_request::defer_pull_request_modal;
 pub use dependency_chips::dependency_chips;
 pub use dependency_config_dialog::dependency_config_dialog;
 pub use dependency_detail::{dependency_delta_pane, dependency_detail_pane};
+pub use dependency_explore::dependency_fix_dialog;
 pub use dependency_insights::{
     DependencyInventoryPanel, dependency_inventory_panel, dependency_row,
 };
@@ -251,7 +252,8 @@ pub use repository_commands::{
 };
 pub use repository_pull_request_header::{RepositoryHeaderInputs, repository_pull_request_header};
 pub use repository_pull_requests::{
-    RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
+    RepositoryPullRequestsHandler, RepositoryPullRequestsView, local_pull_request_modal,
+    repository_pull_requests_panel,
 };
 pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recovery};
 pub use repository_row::{RepositoryRowHandlers, repository_row};

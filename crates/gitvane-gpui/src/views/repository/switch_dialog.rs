@@ -149,8 +149,11 @@ impl RepositoryView {
                     view.load_recoverable(cx);
                     view.reload(cx);
                     view.announce(copy::job_finished(copy::JOB_CONTEXT_CHECKOUT), cx);
-                    if let Some(detail) = copy::switch_success_detail(&result) {
-                        view.announce(detail, cx);
+                    if let Some(returned) = &result.switch_return {
+                        view.announce_local_changes(returned, cx);
+                    }
+                    if let Some(warning) = result.post_checkout_warning {
+                        view.warn(warning, None, cx);
                     }
                     if view.graph_selected == selected
                         && let Some(sha) = &reveal

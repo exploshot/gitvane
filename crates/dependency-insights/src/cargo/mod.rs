@@ -12,6 +12,7 @@ use shared_types::dependency_insights::{
 
 use crate::inventory::LockGraph;
 
+const MANIFEST_NOT_PARSED: &str = "manifest was not parsed";
 const LOCKFILE_NOT_PARSED: &str = "lockfile was not parsed";
 
 pub use input::{MAX_CARGO_DOCUMENT_BYTES, MAX_CARGO_TOML_DEPTH, MAX_CARGO_TOML_NODES};
@@ -71,6 +72,25 @@ impl CargoDocumentCache {
 
     pub(crate) fn unreadable_member(&self, path: &str) -> bool {
         self.unreadable_members.contains(path)
+    }
+
+    pub(crate) fn package_license(
+        &self,
+        path: &str,
+        root: &str,
+    ) -> Result<Option<(String, String, String)>> {
+        let manifest = self
+            .manifests
+            .get(path)
+            .ok_or_else(|| input::manifest_error(path, MANIFEST_NOT_PARSED))?;
+        let workspace =
+            self.manifests.get(&manifest::root_manifest_path(root)).map(|document| &document.0);
+        let Some((name, Some(version))) = manifest::package_identity(&manifest.0, workspace, path)?
+        else {
+            return Ok(None);
+        };
+        Ok(manifest::package_license(&manifest.0, workspace, path)?
+            .map(|license| (name.to_owned(), version.to_owned(), license.to_owned())))
     }
 
     pub(crate) fn lock_graph(&self, path: &str) -> Result<LockGraph> {

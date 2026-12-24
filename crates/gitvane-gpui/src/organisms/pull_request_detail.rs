@@ -332,6 +332,7 @@ fn side_sections(
     let labels = detail.labels.as_deref().filter(|labels| row.is_open() || !labels.is_empty());
     let reviewers: Vec<&ReviewerView> = detail.reviewers.iter().flatten().collect();
     let assignees = detail.assignees.as_ref().filter(|assignees| !assignees.is_empty());
+    let stack_expanded = !matches!(props.stack, crate::model::ReviewStackNav::Absent);
     [
         detail
             .branches
@@ -360,7 +361,9 @@ fn side_sections(
         Some(section(
             copy::REPO_PR_SECTION_STACK,
             v_flex()
-                .children(detail.stack_designation.clone().map(meta_text))
+                .children(
+                    detail.stack_designation.clone().filter(|_| stack_expanded).map(meta_text),
+                )
                 .children(props.stack.layers().iter().enumerate().map(|(index, layer)| {
                     crate::molecules::stack_layer_row(("pr-detail-stack-layer", index), layer, None)
                 }))
@@ -372,7 +375,7 @@ fn side_sections(
                         _ => copy::REVIEW_STACK_ABSENT,
                     })
                 }))
-                .h(px(theme::DETAIL_STACK_HEIGHT_PX))
+                .when(stack_expanded, |stack| stack.h(px(theme::DETAIL_STACK_HEIGHT_PX)))
                 .scroll_y("pr-detail-stack"),
         )),
         issue_key_links(REPO_PR_ISSUES_ID, props.issues, props.on_issue)

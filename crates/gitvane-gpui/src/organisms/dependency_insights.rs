@@ -3,8 +3,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, action_click, action_press, icon_button, muted_text,
-    secondary_button, skeleton_block, virtual_list,
+    ActionHandler, IconButtonKind, IconName, ScrollRegion, action_click, action_press, icon_button,
+    meta_text, muted_text, secondary_button, skeleton_block, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -159,6 +159,23 @@ fn footer(view: &DependencyInventoryView) -> Div {
         .child(div().ml_auto().child(copy::DEPENDENCY_KEYBOARD_HINT))
 }
 
+const PROJECT_RISK_ID: &str = "dependencies-project-risk";
+
+fn project_risk(view: &DependencyInventoryView) -> Scrollable<Div> {
+    layout::column(layout::COMPACT)
+        .flex_none()
+        .h(px(theme::DEPENDENCY_PROJECT_RISK_HEIGHT_PX))
+        .p(px(theme::SPACE_12_PX))
+        .child(meta_text(copy::DEPENDENCY_PROJECT_RISK))
+        .child(muted_text(copy::dependency_project_count(view.packages, view.manifests)))
+        .children(
+            view.risk
+                .iter()
+                .map(|&(label, count)| muted_text(copy::dependency_delta_count(label, count))),
+        )
+        .scroll_y(PROJECT_RISK_ID)
+}
+
 fn column<E: Styled>(element: E) -> E {
     let palette = theme::palette();
     element
@@ -209,7 +226,10 @@ pub fn dependency_inventory_panel(
                 .child(gpui_base::v_flex().flex_1().min_w_0().child(table))
                 .child(
                     column(div().w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX)).border_l_1())
-                        .child(detail),
+                        .flex()
+                        .flex_col()
+                        .child(project_risk(view))
+                        .child(div().flex_1().min_h_0().child(detail)),
                 ),
         )
         .child(footer(view))

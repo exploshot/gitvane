@@ -553,16 +553,17 @@ impl RepositoryView {
         });
     }
 
-    fn warn_conflicted(&self, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(
-                MessageSeverity::Warning,
-                copy::INTEGRATION_CONFLICTED,
-                None,
-                None,
-                cx,
-            )
-        });
+    pub(super) fn announce_local_changes(
+        &mut self,
+        returned: &shared_types::SwitchReturnOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        let line = copy::local_changes_detail(returned);
+        if returned.keeps_stash() {
+            self.warn(line, None, cx);
+        } else {
+            self.announce(line, cx);
+        }
     }
 
     fn warn_leftover(&self, leftover: Option<&IntegrationLeftover>, cx: &mut Context<Self>) {
@@ -645,7 +646,7 @@ impl RepositoryView {
                             if let MutationResult::StartMerge(merge) = result
                                 && let Some(changes) = &merge.local_changes
                             {
-                                view.announce(copy::local_changes_detail(changes), cx);
+                                view.announce_local_changes(changes, cx);
                             }
                         }
                         let outcome = classify_results(&results, request.as_ref());
@@ -743,7 +744,7 @@ impl RepositoryView {
                     (None, Some(conflicts)) => conflicts.scope().clone(),
                     (None, None) => ConflictScope::Repository,
                 };
-                self.warn_conflicted(cx);
+                self.warn(copy::INTEGRATION_CONFLICTED, None, cx);
                 self.open_conflicts(scope, cx);
             }
         }
@@ -875,7 +876,7 @@ impl RepositoryView {
             match outcome {
                 Ok(outcome) => match session_from_outcome(&outcome, &request) {
                     Some(session) => {
-                        view.warn_conflicted(cx);
+                        view.warn(copy::INTEGRATION_CONFLICTED, None, cx);
                         view.load_recoverable(cx);
                         view.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
                     }

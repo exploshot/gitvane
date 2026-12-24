@@ -75,6 +75,12 @@ impl Render for RepositoryView {
         {
             window.focus(&self.root_focus, cx);
         }
+        self.local_pull_request_modal.take_focus(window, cx);
+        if !self.repository_pull_requests.local_form().is_open()
+            && self.local_pull_request_modal.focus.contains_focused(window, cx)
+        {
+            window.focus(&self.pull_requests_focus, cx);
+        }
         self.undo_modal.take_focus(window, cx);
         if self.undo.confirmation.is_none() && self.undo_modal.focus.contains_focused(window, cx) {
             window.focus(&self.root_focus, cx);
@@ -153,10 +159,12 @@ impl Render for RepositoryView {
             .children(self.operations_toolbar(cx))
             .children(self.management_toolbar(cx))
             .child(body)
+            .children(self.local_pull_request_form_modal(cx))
             .children(self.git_undo_modal(cx))
             .children(self.rejected_push_modal(cx))
             .children(self.discard_modal(cx))
             .children(self.dependency_config_modal(cx))
+            .children(self.dependency_fix_modal(cx))
             .children(self.switch_dialog_modal(cx))
             .children(self.preview_host.read(cx).preview_modal(
                 &super::super::pull_request_preview::PullRequestPreviewHost::handler(

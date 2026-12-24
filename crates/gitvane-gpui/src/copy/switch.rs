@@ -1,5 +1,7 @@
 use shared_errors::{SwitchMutationRefusal, render_conflict_location};
-use shared_types::{SwitchReturnStatus, SwitchWithChangesOutcome};
+use shared_types::SwitchReturnStatus;
+
+use crate::model::short_oid;
 
 pub const SWITCH_DIALOG_HEAD_MOVED: &str =
     "The branch or commit moved. Choose how to continue again.";
@@ -17,7 +19,7 @@ pub const SWITCH_DIALOG_TRACKED_HINT: &str =
 pub const SWITCH_DIALOG_IGNORED_HINT: &str =
     "Move these files out of the repository, then retry the operation.";
 pub const SWITCH_DIALOG_UNTRACKED_REQUIRED: &str =
-    "Tick the box above to stash the untracked files blocking this operation.";
+    "Turn on the switch above to stash the untracked files blocking this operation.";
 pub const OPEN_THAT_WORKTREE: &str = "Open that worktree";
 pub const SWITCH_BLOCKED_OPEN_REPOSITORY: &str =
     "Open the repository window to choose how to handle these changes.";
@@ -58,18 +60,6 @@ pub fn switch_refusal_detail(reason: &SwitchMutationRefusal) -> String {
     }
 }
 
-pub fn switch_success_detail(outcome: &SwitchWithChangesOutcome) -> Option<String> {
-    let mut lines = Vec::new();
-    if let Some(returned) = &outcome.switch_return {
-        let line = local_changes_detail(returned);
-        lines.push(line);
-    }
-    if let Some(warning) = &outcome.post_checkout_warning {
-        lines.push(warning.clone());
-    }
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
 pub const MERGE_DIALOG_TITLE: &str = "Merging is blocked by local changes";
 pub const PULL_DIALOG_TITLE: &str = "Pulling is blocked by local changes";
 pub const PULL_REBASE_DIALOG_TITLE: &str = "Pulling with rebase is blocked by local changes";
@@ -77,12 +67,14 @@ pub const MERGE_DIALOG_STASH: &str = "Stash and merge";
 pub const PULL_DIALOG_STASH: &str = "Stash and pull";
 
 pub fn local_changes_detail(returned: &shared_types::SwitchReturnOutcome) -> String {
-    let label = match returned.status {
-        SwitchReturnStatus::Applied => SWITCH_RETURN_APPLIED,
-        SwitchReturnStatus::AppliedEntryKept => SWITCH_RETURN_APPLIED_ENTRY_KEPT,
-        SwitchReturnStatus::Kept => SWITCH_RETURN_KEPT,
+    let stash = short_oid(&returned.stash_oid);
+    let mut line = match returned.status {
+        SwitchReturnStatus::Applied => SWITCH_RETURN_APPLIED.to_owned(),
+        SwitchReturnStatus::AppliedEntryKept => {
+            format!("{SWITCH_RETURN_APPLIED_ENTRY_KEPT}: {stash}")
+        }
+        SwitchReturnStatus::Kept => format!("{SWITCH_RETURN_KEPT}: {stash}"),
     };
-    let mut line = format!("{label}: {}", returned.stash_oid);
     if let Some(detail) = &returned.detail {
         line.push_str(": ");
         line.push_str(detail);

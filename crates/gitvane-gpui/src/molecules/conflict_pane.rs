@@ -111,6 +111,6 @@ fn pane_frame(title: impl Into<SharedString>, body: impl IntoElement) -> Div {
         .min_h_0()
         .border_1()
         .border_color(rgb(theme::palette().border))
-        .child(div().px_2().py_1().child(section_title(title.into())))
+        .child(div().px_2().py_1().child(section_title(title.into()).truncate()))
         .child(v_flex().flex_1().min_h_0().child(body))
 }

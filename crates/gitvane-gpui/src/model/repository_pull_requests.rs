@@ -438,6 +438,8 @@ pub enum RepositoryPullRequestsAction {
     SubmitViewName,
     CancelViewName,
     RemoveView(String),
+    StartLocal,
+    EscapeLocal,
     CreateLocal,
     CancelLocal,
     SetLocalMenu(Option<LocalPullRequestField>),

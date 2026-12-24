@@ -92,17 +92,18 @@ pub fn dependency_tree(
     let licences = lockfile_licenses(lockfiles)?;
     let mut nodes = Vec::with_capacity(members.len());
     for (node, children) in members.iter().zip(children) {
-        let license = node
-            .lockfile
-            .as_deref()
-            .and_then(|lockfile| {
-                licences.get(&(
-                    lockfile.to_owned(),
-                    node.identity.name.clone(),
-                    node.resolved_version.clone(),
-                ))
-            })
-            .cloned();
+        let license = node.license.clone().or_else(|| {
+            node.lockfile
+                .as_deref()
+                .and_then(|lockfile| {
+                    licences.get(&(
+                        lockfile.to_owned(),
+                        node.identity.name.clone(),
+                        node.resolved_version.clone(),
+                    ))
+                })
+                .cloned()
+        });
         if license.as_deref().is_some_and(|value| !license_within_cap(value)) {
             return Err(invalid_licence(node));
         }

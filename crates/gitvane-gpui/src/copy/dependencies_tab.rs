@@ -380,3 +380,14 @@ pub fn dependency_bump_applied(name: &str, from: &str, to: &str) -> String {
 pub fn dependency_tree_advisories(count: u32) -> String {
     super::plural(count, "advisory", "advisories")
 }
+
+pub const DEPENDENCY_PROJECT_RISK: &str = "Project risk";
+pub const DEPENDENCY_FIX_CHOOSE: &str = "Choose an advisory fixed version";
+
+pub fn dependency_branch_totals(advisories: u64, licensed: usize, unknown: usize) -> String {
+    format!("Branch: {advisories} advisories · {licensed} licensed · {unknown} unknown licences")
+}
+
+pub fn dependency_project_count(packages: usize, manifests: usize) -> String {
+    format!("{packages} packages · {manifests} manifests")
+}

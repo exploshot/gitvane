@@ -628,10 +628,13 @@ impl ConflictsModel {
                                 Some(label) => label,
                                 None => &request.target_ref,
                             }),
-                            shared_types::text_safety::sanitize(match &session.pause {
-                                Some(pause) => &pause.edit_commit_oid,
-                                None => &request.source_ref,
-                            }),
+                            shared_types::text_safety::sanitize(
+                                match (&conflict.side_labels[1], &session.pause) {
+                                    (Some(label), _) => label,
+                                    (None, Some(pause)) => &pause.edit_commit_oid,
+                                    (None, None) => &request.source_ref,
+                                },
+                            ),
                         ],
                         BranchIntegrationOperation::Merge
                         | BranchIntegrationOperation::FastForward => [

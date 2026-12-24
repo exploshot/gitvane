@@ -55,3 +55,9 @@ pub struct SwitchReturnOutcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
+
+impl SwitchReturnOutcome {
+    pub fn keeps_stash(&self) -> bool {
+        !matches!(self.status, SwitchReturnStatus::Applied)
+    }
+}

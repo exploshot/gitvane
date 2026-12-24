@@ -3,20 +3,23 @@ use gpui::prelude::*;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gpui::{App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div};
+use gpui::{
+    AnyElement, App, ClickEvent, Div, FocusHandle, ScrollHandle, SharedString, Stateful, Window,
+    div,
+};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, TooltipExt, action_click, button, edit_action,
-    mono_text, muted_text, press, press_if, scrolled_rows, section_title, status_dot, text_action,
-    text_input, virtual_list,
+    mono_text, muted_text, press, press_if, scrollbar_frame, scrolled_rows, section_title,
+    status_dot, text_action, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_BROWSER_LIST_ID, REPO_PR_CLEAR_FILTERS_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID,
     REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID,
-    REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
-    REPO_PR_PANEL_SELECTOR, REPO_PR_SHOW_ALL_STATES_ID, REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID,
-    local_pull_request_row_id,
+    REPO_PR_LOCAL_OPEN_ID, REPO_PR_LOCAL_SCROLL_ID, REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID,
+    REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_SHOW_ALL_STATES_ID,
+    REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
@@ -41,14 +44,12 @@ pub struct RepositoryPullRequestsView<'a> {
     pub selected: Option<&'a str>,
     pub marked: &'a BTreeSet<u64>,
     pub stacks: &'a StackLeads,
-    pub local_form: &'a LocalPullRequestForm,
     pub filter: &'a PullRequestFilter,
     pub shown: Vec<&'a PullRequestRowView>,
     pub density: PrDensity,
     pub scroll: &'a ScrollHandle,
     pub now_seconds: i64,
     pub offline: &'a OfflineMarks,
-    pub branches: Vec<&'a str>,
 }
 
 fn repository_list(
@@ -181,7 +182,6 @@ fn local_form(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     div()
-        .debug_selector(|| REPO_PR_LOCAL_FORM_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .gap_2()
@@ -213,44 +213,81 @@ fn local_form(
             )
             .on_enter_action(on_action, RepositoryPullRequestsAction::CreateLocal),
         ))
-        .child(
-            layout::inline(layout::LOOSE)
-                .child(text_action(
-                    REPO_PR_LOCAL_CREATE_ID,
-                    copy::REPO_PR_LOCAL_CREATE,
-                    press_if(
-                        !form.creating(),
-                        action_click(on_action, RepositoryPullRequestsAction::CreateLocal),
-                    ),
-                ))
-                .child(text_action(
+}
+
+pub fn local_pull_request_modal(
+    form: &LocalPullRequestForm,
+    branches: &[&str],
+    focus: &FocusHandle,
+    scroll: &ScrollHandle,
+    on_action: &RepositoryPullRequestsHandler,
+) -> AnyElement {
+    super::modal_shell(
+        &super::ModalShell {
+            selector: REPO_PR_LOCAL_FORM_SELECTOR,
+            width_px: theme::CONFIRM_MODAL_WIDTH_PX,
+            height_px: theme::REPO_PR_LOCAL_MODAL_HEIGHT_PX,
+            focus,
+        },
+        super::ModalSections {
+            header: super::modal_bar().child(section_title(copy::REPO_PR_LOCAL_CREATE)),
+            toolbar: div(),
+            body: div().flex().flex_1().min_h_0().p_3().child(scrollbar_frame(
+                REPO_PR_LOCAL_SCROLL_ID,
+                scroll,
+                div().id(REPO_PR_LOCAL_SCROLL_ID).child(local_form(form, branches, on_action)),
+            )),
+            footer: super::modal_bar()
+                .justify_end()
+                .child(button(
+                    ButtonKind::Secondary,
                     REPO_PR_LOCAL_CANCEL_ID,
                     copy::CANCEL,
                     press_if(
                         !form.creating(),
                         action_click(on_action, RepositoryPullRequestsAction::CancelLocal),
                     ),
+                ))
+                .child(button(
+                    ButtonKind::Primary,
+                    REPO_PR_LOCAL_CREATE_ID,
+                    copy::REPO_PR_LOCAL_CREATE,
+                    press_if(
+                        !form.creating(),
+                        action_click(on_action, RepositoryPullRequestsAction::CreateLocal),
+                    ),
                 )),
-        )
+        },
+        {
+            let handler = Rc::clone(on_action);
+            move |_, _, cx| handler(RepositoryPullRequestsAction::EscapeLocal, cx)
+        },
+    )
 }
 
 fn local_list<'a>(
     rows: impl IntoIterator<Item = &'a LocalRowView>,
-    form: &LocalPullRequestForm,
-    branches: &[&str],
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     let mut rows = rows.into_iter().peekable();
     v_flex().debug_selector(|| REPO_PR_LOCAL_SELECTOR.to_owned()).min_h_0().child(
         v_flex()
             .gap_1()
-            .child(section_title(copy::REPO_PR_LOCAL_TITLE))
+            .child(
+                layout::inline(layout::NORMAL)
+                    .justify_between()
+                    .child(section_title(copy::REPO_PR_LOCAL_TITLE))
+                    .child(text_action(
+                        REPO_PR_LOCAL_OPEN_ID,
+                        copy::REPO_PR_LOCAL_CREATE,
+                        press(action_click(on_action, RepositoryPullRequestsAction::StartLocal)),
+                    )),
+            )
             .child(if rows.peek().is_none() {
                 empty_state(copy::REPO_PR_LOCAL_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
             } else {
                 local_rows(rows, on_action)
             })
-            .child(local_form(form, branches, on_action))
             .min_h_0()
             .scroll_y_fit(REPO_PR_LOCAL_SELECTOR),
     )
@@ -307,8 +344,7 @@ fn linked(
     let visible = &panel.shown;
     let mut local = view.local.iter().filter(|row| filter.state.admits_local(row)).peekable();
     let local = local.peek().is_some().then(|| {
-        local_list(local, panel.local_form, &panel.branches, on_action)
-            .max_h(gpui::relative(theme::REPO_PR_LOCAL_MAX_HEIGHT_FRACTION))
+        local_list(local, on_action).max_h(gpui::relative(theme::REPO_PR_LOCAL_MAX_HEIGHT_FRACTION))
     });
     let handler = Rc::clone(on_action);
     v_flex()
@@ -347,9 +383,7 @@ fn body_content(
         RepositoryPullRequestsBody::Notice { line, detail } => div()
             .child(empty_state(*line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
-        RepositoryPullRequestsBody::Local(rows) => {
-            local_list(rows, view.local_form, &view.branches, on_action).flex_1()
-        }
+        RepositoryPullRequestsBody::Local(rows) => local_list(rows, on_action).flex_1(),
         RepositoryPullRequestsBody::Linked(linked_view) => linked(linked_view, view, on_action),
     }
 }

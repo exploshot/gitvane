@@ -19,6 +19,7 @@ use gitvane_core::dependency_policy::{
 };
 use shared_errors::{Error, Result};
 use shared_types::endpoint::secure_web_url;
+use shared_types::text_safety::{bounded_line, bounded_passage};
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
@@ -125,6 +126,8 @@ pub enum DependencyAction {
     ShowManifests,
     PlanBump,
     PlanWantedBump,
+    ChooseFixedBump,
+    PlanFixedBump(usize),
     ConfirmBump,
     DismissBump,
 }
@@ -531,16 +534,16 @@ fn finding_view(finding: &AdvisoryFinding) -> DependencyFindingView {
         title = format!("{title} ({})", copy::DEPENDENCY_WITHDRAWN);
     }
     DependencyFindingView {
-        title,
+        title: bounded_line(&title, shared_types::MAX_ADVISORY_SUMMARY_BYTES),
         severity: severity_text(&finding.severity),
-        summary: finding.summary.clone(),
+        summary: bounded_passage(&finding.summary, shared_types::MAX_ADVISORY_SUMMARY_BYTES),
         fixed: copy::dependency_named_line(copy::DEPENDENCY_FIXED_IN, &finding.fixed_versions),
         affected_versions: copy::dependency_named_line(
             copy::DEPENDENCY_AFFECTED_VERSIONS,
             &finding.affected_versions,
         ),
         ranges: finding.affected_ranges.iter().map(range_text).collect(),
-        licence: finding.source_licence.clone(),
+        licence: bounded_line(&finding.source_licence, shared_types::MAX_DEPENDENCY_LICENSE_BYTES),
     }
 }
 
@@ -1004,6 +1007,14 @@ fn explore_view(state: &InventoryState, node: &DependencyNode, facts: &NodeFacts
             Some(wanted) != facts.latest()
                 && is_wanted_update(declared, &node.resolved_version, wanted)
         });
+    view.fix.versions = facts
+        .findings
+        .iter()
+        .flat_map(|card| card.fixed_in.iter())
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     view
 }
 
@@ -1242,6 +1253,7 @@ struct InventoryData {
     advisory_npm_packages: BTreeSet<String>,
     shape: RefCell<Option<Arc<InventoryShape>>>,
     loaded: LoadedRows,
+    risk: BTreeMap<RiskGroup, usize>,
 }
 
 impl InventoryData {
@@ -1280,12 +1292,34 @@ impl InventoryData {
         Ok((facts.status, advisories))
     }
 
+    fn refresh_risk(&mut self) {
+        self.risk.clear();
+        for facts in &self.facts {
+            *self.risk.entry(facts.risk).or_default() += 1;
+        }
+    }
+
     fn describe(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
         view.policies = policy_views(&state.policies, state.today, &self.nodes);
         view.cooldown = state.cooldown;
         view.overrides_open = state.overrides_open;
         view.syncing = state.syncing;
         view.manifests = self.manifests.len();
+        view.packages = self.nodes.len();
+        view.risk = self
+            .risk
+            .iter()
+            .map(|(&risk, &count)| {
+                (
+                    risk_label(
+                        risk,
+                        self.advisories_offline && self.releases_offline,
+                        state.syncing,
+                    ),
+                    count,
+                )
+            })
+            .collect();
         view.online = self.online_scan_available;
         view.advisories_status = if state.syncing || state.matching {
             Some(copy::DEPENDENCY_DATA_SYNCING.to_owned())
@@ -1343,6 +1377,7 @@ impl InventoryData {
                 }
             }
         }
+        self.refresh_risk();
     }
 }
 
@@ -1557,6 +1592,7 @@ pub struct DependencyInventoryView {
     pub advisories_status: Option<String>,
     pub manifests: usize,
     pub packages: usize,
+    pub risk: Vec<(&'static str, usize)>,
 }
 
 fn node_facts(
@@ -1616,7 +1652,7 @@ fn advisory_cards(insight: &DependencyInsight) -> Vec<AdvisoryCardView> {
         .map(|finding| AdvisoryCardView {
             id: finding.identifier.primary.clone(),
             band: severity_band(&finding.severity),
-            summary: finding.summary.clone(),
+            summary: bounded_passage(&finding.summary, shared_types::MAX_ADVISORY_SUMMARY_BYTES),
             fixed_in: finding.fixed_versions.clone(),
             link: advisory_link(finding),
         })
@@ -1648,7 +1684,7 @@ fn inventory_row_view(
     });
     DependencyInventoryRowView {
         key: PackageId::of(&node.identity),
-        name: node.identity.name.clone(),
+        name: bounded_line(&node.identity.name, shared_types::MAX_DEPENDENCY_NAME_BYTES),
         version: node.resolved_version.clone(),
         ecosystem: ecosystem_tag(node.identity.ecosystem),
         ecosystem_tone: ecosystem_tone(node.identity.ecosystem),
@@ -2270,7 +2306,7 @@ impl DependencyInsightsModel {
                 let loaded = LoadedRows::from(read);
                 let direct: Vec<DependencyInsight> =
                     loaded.direct.iter().cloned().chain(transitive).collect();
-                let data = InventoryData {
+                let mut data = InventoryData {
                     advisory_npm_packages,
                     by_name,
                     nodes,
@@ -2284,7 +2320,9 @@ impl DependencyInsightsModel {
                     releases_unchecked: 0,
                     shape: RefCell::default(),
                     loaded,
+                    risk: BTreeMap::new(),
                 };
+                data.refresh_risk();
                 (InventoryLoad::Ready(Box::new(data)), Some(direct))
             }
             DependencyInventoryOutcome::Unavailable { reason } => {
@@ -2307,14 +2345,29 @@ impl DependencyInsightsModel {
         self.inventory.loads.admits(generation)
     }
 
-    pub fn apply_releases(&mut self, generation: u64, fetch: ReleaseFetch) {
+    pub fn apply_releases(&mut self, generation: u64, fetch: ReleaseFetch) -> Option<Vec<String>> {
         if !self.inventory.loads.admits(generation) {
-            return;
+            return None;
         }
         if let InventoryLoad::Ready(data) = &mut self.inventory.load {
             data.apply_releases(fetch);
         }
         self.reorder_compare();
+        let tree = self.inventory.explore.tree()?;
+        let resolved = tree
+            .nodes
+            .iter()
+            .map(|node| {
+                self.inventory
+                    .data()
+                    .ok_or_else(|| invalid(copy::DEPENDENCY_TREE_INVALID))?
+                    .node_status(&node.identity)
+            })
+            .collect::<Result<Vec<_>>>();
+        match resolved {
+            Ok(resolved) => self.inventory.explore.refresh(resolved),
+            Err(error) => Some(vec![error.to_string()]),
+        }
     }
 
     pub fn fail_inventory(&mut self, generation: u64) -> bool {
@@ -2426,6 +2479,11 @@ impl DependencyInsightsModel {
             detail_ready,
             loaded,
         })
+    }
+
+    pub fn fix_view(&self) -> Option<super::dependency_explore::FixView> {
+        let (node, facts) = self.selected_node()?;
+        Some(explore_view(&self.inventory, node, facts).fix)
     }
 
     pub fn explore_mut(&mut self) -> &mut ExploreState {
@@ -2745,7 +2803,6 @@ impl DependencyInsightsModel {
                 view.facets = shape.facets.clone();
                 data.describe(&mut view, state);
                 let lines = &shape.lines;
-                view.packages = data.nodes.len();
                 view.body = if data.nodes.is_empty() {
                     DependencyInventoryBody::NoManifests
                 } else if lines.is_empty() {

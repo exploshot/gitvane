@@ -4,9 +4,9 @@ use gpui::{AnyElement, Div, SharedString, div, px};
 
 use super::dependency_package_facts::{listed_section, section};
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ChipSize, IconName, IconSize, action_click, button,
-    icon_sized, meta_text, mono_text, muted_text, outline_chip, press, press_if, pressable,
-    skeleton_line, text_action,
+    ActionHandler, BadgeTone, ButtonKind, ChipSize, IconName, IconSize, ScrollRegion, action_click,
+    button, dialog_panel, icon_sized, meta_text, mono_text, muted_text, outline_chip, press,
+    press_if, pressable, skeleton_line, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,6 +19,9 @@ use crate::model::{
 };
 use crate::molecules::dependency_status_pills;
 use crate::theme;
+use gpui_component::scroll::Scrollable;
+
+const FIX_CHOICES_ID: &str = "dependency-fix-choices";
 
 fn tree_row(
     position: usize,
@@ -33,7 +36,6 @@ fn tree_row(
         div().size(px(IconSize::Chip.px())).into_any_element()
     };
     let content = layout::inline(layout::NORMAL)
-        .pl(px(theme::DEPENDENCY_TREE_INDENT_PX * row.depth as f32))
         .child(chevron)
         .child(mono_text(SharedString::from(row.name.clone()), palette.text))
         .child(meta_text(SharedString::from(row.version.clone())))
@@ -50,6 +52,10 @@ fn tree_row(
                 .clone()
                 .map(|license| outline_chip(license, BadgeTone::Neutral, ChipSize::Compact)),
         );
+    let content = layout::column(layout::COMPACT)
+        .pl(px(theme::DEPENDENCY_TREE_INDENT_PX * row.depth as f32))
+        .child(content)
+        .child(meta_text(SharedString::from(row.branch.clone())).whitespace_nowrap());
     if !row.expandable {
         return content.into_any_element();
     }
@@ -104,29 +110,72 @@ fn bump_plan(plan: &BumpPlanView, busy: bool, on_action: &ActionHandler<Dependen
 }
 
 fn fix_body(fix: &FixView, on_action: &ActionHandler<DependencyAction>) -> Vec<AnyElement> {
-    match &fix.plan {
+    let plan = |part: &'static str, label: &'static str, action| {
+        button(
+            ButtonKind::Secondary,
+            dependencies_part_id(DEPENDENCIES_PART_FIX, part),
+            label,
+            press_if(!fix.busy, action_click(on_action, action)),
+        )
+        .into_any_element()
+    };
+    let mut choices = vec![plan("plan", copy::DEPENDENCY_FIX_PLAN, DependencyAction::PlanBump)];
+    if fix.wanted_offered {
+        choices.push(plan(
+            "plan-wanted",
+            copy::DEPENDENCY_FIX_PLAN_WANTED,
+            DependencyAction::PlanWantedBump,
+        ));
+    }
+    if !fix.versions.is_empty() {
+        choices.push(plan(
+            "choose",
+            copy::DEPENDENCY_FIX_CHOOSE,
+            DependencyAction::ChooseFixedBump,
+        ));
+    }
+    choices
+}
+
+pub fn dependency_fix_dialog(fix: &FixView, on_action: &ActionHandler<DependencyAction>) -> Div {
+    let content = match &fix.plan {
         Some(plan) => vec![bump_plan(plan, fix.busy, on_action).into_any_element()],
-        None => {
-            let plan = |part: &'static str, label: &'static str, action| {
+        None => fix
+            .versions
+            .iter()
+            .enumerate()
+            .map(|(index, version)| {
                 button(
                     ButtonKind::Secondary,
-                    dependencies_part_id(DEPENDENCIES_PART_FIX, part),
-                    label,
-                    press_if(!fix.busy, action_click(on_action, action)),
+                    dependencies_part_id(DEPENDENCIES_PART_FIX, index),
+                    SharedString::from(shared_types::text_safety::bounded_line(
+                        version,
+                        shared_types::MAX_DEPENDENCY_VERSION_BYTES,
+                    )),
+                    press_if(
+                        !fix.busy,
+                        action_click(on_action, DependencyAction::PlanFixedBump(index)),
+                    ),
                 )
                 .into_any_element()
-            };
-            let latest = plan("plan", copy::DEPENDENCY_FIX_PLAN, DependencyAction::PlanBump);
-            let wanted = fix.wanted_offered.then(|| {
-                plan(
-                    "plan-wanted",
-                    copy::DEPENDENCY_FIX_PLAN_WANTED,
-                    DependencyAction::PlanWantedBump,
-                )
-            });
-            std::iter::once(latest).chain(wanted).collect()
-        }
-    }
+            })
+            .collect(),
+    };
+    dialog_panel(theme::palette().border)
+        .p_3()
+        .child(meta_text(copy::DEPENDENCY_FIX_TITLE))
+        .child(
+            layout::column(layout::NORMAL)
+                .h(px(theme::DEPENDENCY_CONFIG_BODY_MAX_HEIGHT_PX))
+                .scroll_y(FIX_CHOICES_ID)
+                .children(content),
+        )
+        .child(button(
+            ButtonKind::Ghost,
+            dependencies_part_id(DEPENDENCIES_PART_FIX, "close"),
+            copy::CANCEL,
+            press_if(!fix.busy, action_click(on_action, DependencyAction::DismissBump)),
+        ))
 }
 
 pub fn dependency_fix_section(

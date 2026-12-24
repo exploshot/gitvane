@@ -156,7 +156,8 @@ impl RepositoryView {
         fetch: ReleaseFetch,
         cx: &mut Context<Self>,
     ) {
-        self.history_deps_mut().apply_releases(generation, fetch);
+        let reasons = self.history_deps_mut().apply_releases(generation, fetch);
+        self.report_dependency_failure(reasons, cx);
         self.settle_dependency_selection(cx);
         cx.notify();
     }
@@ -418,6 +419,7 @@ impl RepositoryView {
             return;
         };
         let head = model.loaded_head().to_owned();
+        self.dependency_config_focus_pending = true;
         let planning = self.runtime.dependency_bump_plan(self.path.clone(), head, identity, target);
         self.spawn_tracked(
             copy::JOB_PLANNING_DEPENDENCY_BUMP,
@@ -658,6 +660,25 @@ impl RepositoryView {
                 cx,
             ),
             DependencyAction::ShowManifests => self.history_deps_mut().show_manifests(),
+            DependencyAction::ChooseFixedBump => {
+                self.history_deps_mut().explore_mut().open_fix();
+                self.dependency_config_focus_pending = true;
+            }
+            DependencyAction::PlanFixedBump(index) => {
+                let version = self
+                    .history_deps()
+                    .fix_view()
+                    .and_then(|fix| fix.versions.get(index).cloned())
+                    .ok_or_else(|| Error::Validation {
+                        reason: copy::DEPENDENCY_BUMP_PLAN_FAILED.to_owned(),
+                    });
+                match version {
+                    Ok(version) => self.plan_dependency_bump(BumpTarget::Fixed(version), cx),
+                    Err(error) => {
+                        self.report_read_error(copy::DEPENDENCY_BUMP_PLAN_FAILED, &error, cx)
+                    }
+                }
+            }
             DependencyAction::PlanBump => self.plan_dependency_bump(BumpTarget::Latest, cx),
             DependencyAction::PlanWantedBump => self.plan_dependency_bump(BumpTarget::Wanted, cx),
             DependencyAction::ConfirmBump => self.confirm_dependency_bump(cx),

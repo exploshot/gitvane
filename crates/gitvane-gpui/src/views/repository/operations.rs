@@ -639,6 +639,13 @@ impl RepositoryView {
                                 )
                             )
                         });
+                        for result in &results {
+                            if let MutationResult::StartMerge(merge) = result
+                                && let Some(changes) = &merge.local_changes
+                            {
+                                view.announce(copy::local_changes_detail(changes), cx);
+                            }
+                        }
                         let outcome = classify_results(&results, request.as_ref());
                         for leftover in results.iter().filter_map(integration_leftover) {
                             view.warn_leftover(Some(leftover), cx);

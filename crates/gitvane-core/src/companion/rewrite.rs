@@ -304,7 +304,12 @@ fn delete_worktree(path: &str, rewrite: &CompanionRewrite, key: &str) -> Result<
         .chain(folders.iter().cloned())
         .collect();
     let shown = Shown { target: Some(text(&branch)), ..Shown::files(directory, folders) };
-    let operation = MutationOperation::RemoveWorktree { worktree_path: held.path, force: 0 };
+    let operation = MutationOperation::RemoveWorktree {
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
+        worktree_path: held.path,
+        force: 0,
+    };
     shown.planned(path, rewrite, &exact, mutation(operation))
 }
 

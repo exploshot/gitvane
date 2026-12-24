@@ -22,6 +22,7 @@ fn session() -> MergeRecoveryToken {
 
 fn outcome(status: MergeStatus) -> MergeOutcome {
     MergeOutcome {
+        local_changes: None,
         status,
         head_oid: HEAD_OID.to_owned(),
         structurally_resolved_paths: Vec::new(),

@@ -75,6 +75,8 @@ pub enum WorktreeCommand {
         path: String,
         #[arg(help = "Also delete the worktree branch", long)]
         with_branch: bool,
+        #[arg(long, help = "Remove even when local changes cannot be backed up")]
+        confirm_without_backup: bool,
         #[arg(help = "Force removal; repeat for a locked worktree", short = 'f', long, action = clap::ArgAction::Count)]
         force: u8,
     },
@@ -121,8 +123,8 @@ pub async fn run(
         WorktreeCommand::AddDetached { path, commit_oid, name } => {
             add_detached(target, path, commit_oid, name, placement).await
         }
-        WorktreeCommand::Remove { path, with_branch, force } => {
-            remove(target, path, with_branch, force).await
+        WorktreeCommand::Remove { path, with_branch, force, confirm_without_backup } => {
+            remove(target, path, with_branch, force, confirm_without_backup).await
         }
         WorktreeCommand::RemoveRegistration { path } => remove_registration(target, path).await,
         WorktreeCommand::Prune { abandon_cleanup } => prune(target, abandon_cleanup).await,
@@ -288,11 +290,17 @@ async fn remove(
     path: String,
     with_branch: bool,
     force: u8,
+    confirm_without_backup: bool,
 ) -> Result<Output, Failure> {
     let worktree_path = target.worktree_path_argument(&path)?;
     if !with_branch {
         let result = target
-            .mutate(MutationOperation::RemoveWorktree { worktree_path, force })
+            .mutate(MutationOperation::RemoveWorktree {
+                confirm_without_backup,
+                confirmed_unsaved_paths: Vec::new(),
+                worktree_path,
+                force,
+            })
             .await
             .map_err(|err| echo_worktree_argument(err, &path))?;
         expect_mutation!(&result, RemoveWorktree(state), REMOVE_COMMAND);
@@ -305,7 +313,12 @@ async fn remove(
     let request =
         WorktreeRemoveWithBranchRequest { worktree_path, branch_name: branch_name.clone() };
     let result = target
-        .mutate(MutationOperation::RemoveWorktreeWithBranch { request, force })
+        .mutate(MutationOperation::RemoveWorktreeWithBranch {
+            confirm_without_backup,
+            confirmed_unsaved_paths: Vec::new(),
+            request,
+            force,
+        })
         .await
         .map_err(|err| echo_worktree_argument(err, &path))?;
     expect_mutation!(&result, RemoveWorktreeWithBranch(state), REMOVE_COMMAND);

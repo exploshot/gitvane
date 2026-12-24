@@ -30,6 +30,7 @@ fn pull_contract_requires_explicit_policy_and_preserves_every_outcome_field() {
         ]
     );
     let outcome = PullOutcome {
+        local_changes: None,
         branch_name: None,
         remote_name: None,
         upstream_ref: None,

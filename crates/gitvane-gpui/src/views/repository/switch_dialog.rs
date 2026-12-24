@@ -83,7 +83,7 @@ impl RepositoryView {
                         self.switch_dialog = None;
                         self.spawn_plan(*plan, cx);
                     }
-                    SwitchDialogOperation::Pull(mut plan) => {
+                    SwitchDialogOperation::Pull(mut plan, _) => {
                         let pull = match plan.operation {
                             workspace_runtime::transport::TransportOperation::Pull { request }
                             | workspace_runtime::transport::TransportOperation::PullWithChanges {

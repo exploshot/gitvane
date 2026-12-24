@@ -22,6 +22,22 @@ fn without_backup(
             confirm_without_backup: true,
             confirmed_unsaved_paths: confirmed_unsaved_paths.to_vec(),
         },
+        MutationOperation::RemoveWorktree { worktree_path, force, .. } => {
+            MutationOperation::RemoveWorktree {
+                worktree_path,
+                force,
+                confirm_without_backup: true,
+                confirmed_unsaved_paths: confirmed_unsaved_paths.to_vec(),
+            }
+        }
+        MutationOperation::RemoveWorktreeWithBranch { request, force, .. } => {
+            MutationOperation::RemoveWorktreeWithBranch {
+                request,
+                force,
+                confirm_without_backup: true,
+                confirmed_unsaved_paths: confirmed_unsaved_paths.to_vec(),
+            }
+        }
         MutationOperation::DiscardHunk { selection, .. } => {
             MutationOperation::DiscardHunk { selection, confirm_without_backup: true }
         }

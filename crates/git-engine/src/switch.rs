@@ -17,7 +17,7 @@ use crate::repository::{git_err, open_repository};
 const HEAD: &str = "HEAD";
 const SWITCH: &str = "switch_with_changes";
 const RETURN_PREFIX: &str = "gitvane-switch-return: ";
-const STASH_MESSAGE: &str = "GitVane branch switch";
+const STASH_MESSAGE: &str = "GitVane local changes";
 const NO_WORKTREE: &str = "switch needs a working tree";
 const NON_UTF8_PATH: &str = "switch path is not valid UTF-8";
 const MAIN_WORKTREE: &str = "main";
@@ -27,6 +27,7 @@ const EXECUTABLE_MODE: i32 = 0o100755;
 const INDEX_STAGE: i32 = 0;
 const MISSING_DELTA_PATH: &str = "switch change did not identify a path";
 const STASH_OID_PREFIX_LEN: usize = 8;
+const INTEGRATION_RETURN_UNAVAILABLE: &str = "restore later is only available for branch switches";
 const CARRY_MAX_REBASE_COMMITS: usize = 256;
 
 #[derive(Clone, Copy)]
@@ -486,7 +487,13 @@ fn integration_blockers(
             }
             None => true,
         };
-    let mut found = blockers(repo, before.0, to)?;
+    let from = match (before.0, rebase) {
+        (Some(from), false) => {
+            Some(repo.merge_base(from, to).map_err(|error| git_err(SWITCH, error))?)
+        }
+        (from, _) => from,
+    };
+    let mut found = blockers(repo, from, to)?;
     let mut options = StatusOptions::new();
     options.update_index(false);
     for entry in repo.statuses(Some(&mut options)).map_err(|error| git_err(SWITCH, error))?.iter() {
@@ -566,7 +573,10 @@ pub fn with_integration_changes<T>(
     environment: crate::GitEnvironmentPolicy,
     run: impl FnOnce() -> Result<T, Error>,
     completed: impl FnOnce(&T) -> bool,
-) -> Result<T, Error> {
+) -> Result<(T, Option<SwitchReturnOutcome>), Error> {
+    if request.choice == SwitchChangesChoice::StashAndReturn {
+        return Err(Error::Validation { reason: INTEGRATION_RETURN_UNAVAILABLE.to_owned() });
+    }
     let repo = open_repository(repo_path)?;
     crate::checkout::require_clean_operation(&repo)?;
     let before = head_state(&repo)?;
@@ -610,6 +620,7 @@ pub fn with_integration_changes<T>(
     )?;
     let result = run();
     let succeeded = result.as_ref().is_ok_and(completed);
+    let mut local_changes = None;
     if let Some(stash) = stash {
         let repo = open_repository(repo_path)?;
         let unchanged = head_state(&repo)? == before;
@@ -618,40 +629,22 @@ pub fn with_integration_changes<T>(
             && ((!succeeded && unchanged)
                 || (succeeded && request.choice == SwitchChangesChoice::Carry))
         {
-            let restored = restore_stash(repo_path, &stash, environment)
-                .map_err(|error| stash_failure(&stash, error, &before, &request.target))?;
-            if let Some(detail) = restored.detail {
-                return Err(stash_failure(
-                    &stash,
-                    Error::Git { operation: SWITCH, detail },
-                    &before,
-                    &request.target,
-                ));
-            }
+            local_changes = Some(
+                restore_stash(repo_path, &stash, environment)
+                    .map_err(|error| stash_failure(&stash, error, &before, &request.target))?,
+            );
+        } else {
+            local_changes = Some(SwitchReturnOutcome {
+                stash_oid: stash.oid.clone(),
+                status: SwitchReturnStatus::Kept,
+                detail: None,
+            });
             if let Err(error) = result {
-                return Err(Error::Git {
-                    operation: SWITCH,
-                    detail: format!("{error}; changes were put back"),
-                });
+                return Err(stash_failure(&stash, error, &before, &request.target));
             }
-        } else if !succeeded || request.choice == SwitchChangesChoice::Carry {
-            let detail = match &result {
-                Err(error) => error.to_string(),
-                Ok(_) => restore_message(&SwitchReturnOutcome {
-                    stash_oid: stash.oid.clone(),
-                    status: SwitchReturnStatus::Kept,
-                    detail: None,
-                }),
-            };
-            return Err(stash_failure(
-                &stash,
-                Error::Git { operation: SWITCH, detail },
-                &before,
-                &request.target,
-            ));
         }
     }
-    result
+    result.map(|outcome| (outcome, local_changes))
 }
 
 fn perform_switch(
@@ -717,6 +710,7 @@ fn refused(
             target: target.to_owned(),
             head_oid: before.0.map(|oid| oid.to_string()),
             head_branch: before.1.clone(),
+            pull_rebase: None,
         }),
     }
 }

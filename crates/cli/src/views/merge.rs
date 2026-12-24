@@ -15,6 +15,9 @@ pub fn render(outcome: &MergeOutcome) -> String {
         MergeStatus::Aborted => ABORTED,
     };
     let mut output = format!("{status} {}\n", outcome.head_oid);
+    if let Some(changes) = &outcome.local_changes {
+        output.push_str(&super::switch::local_changes(changes));
+    }
     if outcome.cleanup.branch_deleted {
         output.push_str("merged branch deleted\n");
     }

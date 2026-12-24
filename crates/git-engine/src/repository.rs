@@ -1503,7 +1503,6 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
     let path = canonical_input_path(repo_path)?;
     let repository =
         with_admitted_worktree(Path::new(repo_path), OPEN_OPERATION, || open_repository_at(&path))?;
-    crate::discard::cleanup_on_open(&repository);
     Ok(repository)
 }
 

@@ -164,6 +164,8 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     })
     .unwrap();
     let refused = mutate!(MutationOperation::RemoveWorktree {
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
         worktree_path: created.worktree.path.clone(),
         force: 0
     });
@@ -178,6 +180,8 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     })
     .unwrap();
     mutate!(MutationOperation::RemoveWorktree {
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
         worktree_path: created.worktree.path.clone(),
         force: 0
     })
@@ -193,6 +197,8 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     .into_add_worktree()
     .unwrap();
     mutate!(MutationOperation::RemoveWorktreeWithBranch {
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
         request: WorktreeRemoveWithBranchRequest {
             worktree_path: second.worktree.path.clone(),
             branch_name: "second".into()

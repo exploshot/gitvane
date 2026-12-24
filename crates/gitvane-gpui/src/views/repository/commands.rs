@@ -441,7 +441,11 @@ impl RepositoryView {
                 if path == self.path
                     && plan.kind == CommandKind::Pull
                     && self.integration_blocked(
-                        crate::model::SwitchDialogOperation::Pull(Box::new(plan.clone())),
+                        crate::model::SwitchDialogOperation::Pull(
+                            Box::new(plan.clone()),
+                            matches!(&error, Error::SwitchMutationRefused { context, .. }
+                                if context.pull_rebase == Some(true)),
+                        ),
                         &error,
                         cx,
                     )

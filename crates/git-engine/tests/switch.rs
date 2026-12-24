@@ -510,6 +510,9 @@ fn a_blocked_merge_uses_the_switch_choices_and_restores_a_failed_attempt() {
         expected_head_oid: context.head_oid,
         expected_branch: context.head_branch,
     };
+    let original =
+        git_engine::start_merge(path, "missing-branch", false, None, environment, policy)
+            .unwrap_err();
     let failed = git_engine::with_integration_changes(
         path,
         &request,
@@ -523,10 +526,12 @@ fn a_blocked_merge_uses_the_switch_choices_and_restores_a_failed_attempt() {
             )
         },
     );
-    assert!(failed.unwrap_err().to_string().contains("changes were put back"));
+    let failed = failed.unwrap_err();
+    assert_eq!(std::mem::discriminant(&failed), std::mem::discriminant(&original));
+    assert_eq!(failed.to_string(), original.to_string());
     fixture.assert_partial();
     assert_eq!(fixture.stashes().len(), 0);
-    let merged = git_engine::with_integration_changes(
+    let (merged, changes) = git_engine::with_integration_changes(
         path,
         &request,
         git_engine::IntegrationChangesMode::Merge { no_ff: false },
@@ -540,7 +545,85 @@ fn a_blocked_merge_uses_the_switch_choices_and_restores_a_failed_attempt() {
         },
     )
     .unwrap();
-    assert_eq!(merged.status, shared_types::MergeStatus::Merged);
+    assert!(matches!(merged.status, shared_types::MergeStatus::Merged));
+    assert_eq!(changes.unwrap().status, SwitchReturnStatus::Kept);
     assert_eq!(git(fixture.path(), &["rev-parse", "HEAD"]), request.target);
     assert_eq!(fixture.stashes().len(), 1);
+}
+
+#[test]
+fn a_conflicted_merge_keeps_the_stash_and_returns_the_conflict_outcome() {
+    let fixture = Fixture::new();
+    write_file(fixture.path(), FILE, "main change\n");
+    git(fixture.path(), &["add", FILE]);
+    git(fixture.path(), &["commit", "-qm", "main diverges"]);
+    fixture.partial();
+    let request = SwitchWithChangesRequest {
+        target: git(fixture.path(), &["rev-parse", TARGET]),
+        choice: SwitchChangesChoice::StashAndSwitch,
+        include_untracked: false,
+        expected_head_oid: Some(git(fixture.path(), &["rev-parse", "HEAD"])),
+        expected_branch: Some(MAIN.to_owned()),
+    };
+    let path = fixture.path().to_str().unwrap();
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    let (outcome, changes) = git_engine::with_integration_changes(
+        path,
+        &request,
+        git_engine::IntegrationChangesMode::Merge { no_ff: false },
+        environment,
+        || {
+            git_engine::start_merge(
+                path,
+                &request.target,
+                false,
+                None,
+                environment,
+                git_engine::StructuralPolicy::Disabled,
+            )
+        },
+        |outcome| {
+            matches!(
+                outcome.status,
+                shared_types::MergeStatus::Merged | shared_types::MergeStatus::UpToDate
+            )
+        },
+    )
+    .unwrap();
+    assert!(matches!(outcome.status, shared_types::MergeStatus::Conflicted));
+    let changes = changes.unwrap();
+    assert_eq!(changes.status, SwitchReturnStatus::Kept);
+    let stashes = fixture.stashes();
+    assert_eq!(stashes.len(), 1);
+    assert_eq!(stashes[0].oid, changes.stash_oid);
+    assert_eq!(git(fixture.path(), &["show", "stash:tracked.txt"]), UNSTAGED.trim());
+    assert_eq!(git(fixture.path(), &["show", "stash^2:tracked.txt"]), STAGED.trim());
+    assert_eq!(
+        git2::Repository::open(fixture.path()).unwrap().state(),
+        git2::RepositoryState::Merge
+    );
+}
+
+#[test]
+fn a_plain_merge_keeps_unrelated_local_changes() {
+    for no_ff in [false, true] {
+        let fixture = Fixture::new();
+        write_file(fixture.path(), NOTES, "main committed notes\n");
+        git(fixture.path(), &["add", NOTES]);
+        git(fixture.path(), &["commit", "-qm", "main notes"]);
+        write_file(fixture.path(), NOTES, "local notes\n");
+        let outcome = git_engine::start_merge(
+            fixture.path().to_str().unwrap(),
+            TARGET,
+            no_ff,
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Disabled,
+        )
+        .unwrap();
+        assert!(matches!(outcome.status, shared_types::MergeStatus::Merged));
+        assert_eq!(std::fs::read_to_string(fixture.path().join(NOTES)).unwrap(), "local notes\n");
+        assert_eq!(git(fixture.path(), &["diff", "--name-only"]), NOTES);
+        assert_eq!(fixture.stashes().len(), 0);
+    }
 }

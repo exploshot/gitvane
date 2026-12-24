@@ -103,7 +103,7 @@ fn assert_save_required_for(error: &Error, path: &str) {
 }
 
 #[test]
-fn opening_a_repository_cleans_expired_discards_in_the_background() {
+fn opening_is_read_only_and_writing_cleans_expired_discards() {
     let fixture = BareRemoteFixture::new("discard-open-cleanup");
     let expired = craft_aged_discard_entry(&fixture.local, RETENTION_SECONDS + 1);
     let fresh = craft_aged_discard_entry(&fixture.local, 0);
@@ -112,13 +112,12 @@ fn opening_a_repository_cleans_expired_discards_in_the_background() {
         2
     );
     git_engine::repository_metadata(fixture.local.workdir().unwrap().to_str().unwrap()).unwrap();
-    let started = std::time::Instant::now();
     let expired_ref = format!("{DISCARD_REF_PREFIX}{expired}");
-    while fixture.local.find_reference(&expired_ref).is_ok()
-        && started.elapsed() < std::time::Duration::from_secs(5)
-    {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    assert!(fixture.local.find_reference(&expired_ref).is_ok());
+    let workdir = fixture.local.workdir().unwrap();
+    write_file(workdir, TRACKED_FILE, DIRTY_CONTENT);
+    git_engine::restore_paths(workdir.to_str().unwrap(), &[TRACKED_FILE.to_owned()], false, &[])
+        .unwrap();
     assert_eq!(
         fixture.local.find_reference(&expired_ref).unwrap_err().code(),
         git2::ErrorCode::NotFound

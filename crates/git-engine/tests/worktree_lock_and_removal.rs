@@ -550,6 +550,40 @@ fn removing_local_changes_requires_a_backup_restorable_in_the_surviving_checkout
     let reopened = Repository::open(&fixture.path).unwrap();
     let entry = reopened.index().unwrap().get_path(Path::new(README_FILE), 0).unwrap();
     assert_eq!(reopened.find_blob(entry.id).unwrap().content(), b"staged edit\n");
+    let checkout = add_feature_worktree(&fixture);
+    let tracked = Path::new(&checkout).join(README_FILE);
+    const OVERSIZED_BYTES: u64 = 50 * 1024 * 1024 + 1;
+    std::fs::File::create(&tracked).unwrap().set_len(OVERSIZED_BYTES).unwrap();
+    let error = git_engine::remove_worktree(repo_path(&fixture), &checkout, 1).unwrap_err();
+    assert!(
+        matches!(error, Error::Discard { reason: shared_errors::DiscardRejection::SaveRequired { ref paths, ref reason } }
+        if paths == &[README_FILE.to_owned()] && reason.contains("too large"))
+    );
+    assert_eq!(std::fs::metadata(&tracked).unwrap().len(), OVERSIZED_BYTES);
+    let mut staged = None;
+    let error = git_engine::stage_worktree_removal(
+        repo_path(&fixture),
+        &checkout,
+        1,
+        Some(&[DIRTY_FILE.to_owned()]),
+        &mut staged,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Discard { reason: shared_errors::DiscardRejection::SaveRequired { .. } }
+    ));
+    assert_eq!(std::fs::metadata(&tracked).unwrap().len(), OVERSIZED_BYTES);
+    git_engine::stage_worktree_removal(
+        repo_path(&fixture),
+        &checkout,
+        1,
+        Some(&[README_FILE.to_owned()]),
+        &mut staged,
+    )
+    .unwrap();
+    staged.unwrap().delete().unwrap();
+    assert!(!Path::new(&checkout).exists());
 }
 
 #[test]
@@ -906,4 +940,29 @@ fn remove_worktree_refuses_unaccounted_module_gitdir_whose_core_worktree_escapes
         if detail.contains(&NestedReason::WorkdirMismatch.to_string())));
     assert!(gitdir.join("HEAD").is_file());
     assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
+}
+
+#[test]
+fn removing_a_worktree_keeps_its_backup_when_an_old_ledger_entry_is_unreadable() {
+    let fixture = build_fixture("remove-worktree-unreadable-ledger");
+    let checkout = add_feature_worktree(&fixture);
+    std::fs::write(Path::new(&checkout).join(README_FILE), "local change\n").unwrap();
+    let old = fixture.repo.head().unwrap().target().unwrap();
+    let old_ref = format!("refs/ngg/discard/{old}");
+    fixture.repo.reference(&old_ref, old, false, "unreadable discard").unwrap();
+    let markers = fixture.repo.commondir().join("gitvane/discards");
+    std::fs::create_dir_all(&markers).unwrap();
+    std::fs::write(markers.join(old.to_string()), b"").unwrap();
+    let before = git_engine::list_discards(repo_path(&fixture)).unwrap();
+    assert_eq!(before.unreadable_entries.len(), 1);
+    git_engine::remove_worktree(repo_path(&fixture), &checkout, 1).unwrap();
+    assert!(!Path::new(&checkout).exists());
+    assert!(fixture.repo.find_reference(&old_ref).is_ok());
+    let listing = git_engine::list_discards(repo_path(&fixture)).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.unreadable_entries.len(), 1);
+    let restored =
+        git_engine::restore_discard(repo_path(&fixture), &listing.entries[0].id).unwrap();
+    assert_eq!(restored.status, shared_types::DiscardRestoreStatus::Applied);
+    assert_eq!(std::fs::read_to_string(fixture.path.join(README_FILE)).unwrap(), "local change\n");
 }

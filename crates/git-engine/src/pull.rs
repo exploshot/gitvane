@@ -122,20 +122,14 @@ fn effective_pull_policy(
 }
 
 fn pull_changes_mode(
-    repo_path: &str,
-    request: &PullRequest,
-    environment: crate::GitEnvironmentPolicy,
+    config: &Config,
+    policy: PullPolicy,
 ) -> Result<crate::switch::IntegrationChangesMode, Error> {
-    let policy =
-        effective_pull_policy(repo_path, request, request.expected_branch.as_deref(), environment)?;
     if policy == PullPolicy::Rebase {
         return Ok(crate::switch::IntegrationChangesMode::Rebase);
     }
-    let repo = crate::caller_config::open(repo_path, environment)?;
-    let config = repo.config().map_err(|error| git_err(PULL, error))?;
     Ok(crate::switch::IntegrationChangesMode::Merge {
-        no_ff: policy == PullPolicy::Merge
-            && configured_pull_ff(&config)? == PullFastForward::Never,
+        no_ff: policy == PullPolicy::Merge && configured_pull_ff(config)? == PullFastForward::Never,
     })
 }
 
@@ -202,7 +196,7 @@ struct PullControl<'a> {
     cancelled: &'a dyn Fn() -> bool,
     checkpoint: &'a PullCheckpoint<'a>,
     abort_conflicts: bool,
-    expected_target: Option<&'a str>,
+    changes: Option<&'a shared_types::SwitchWithChangesRequest>,
     prompt: bool,
 }
 
@@ -224,7 +218,7 @@ pub fn pull_branch(
             cancelled,
             checkpoint: &|_| Ok(()),
             abort_conflicts: false,
-            expected_target: None,
+            changes: None,
             prompt: false,
         },
         environment,
@@ -245,13 +239,7 @@ pub fn pull_branch_with_checkpoint(
         repo_path,
         request,
         source,
-        PullControl {
-            cancelled,
-            checkpoint,
-            abort_conflicts: false,
-            expected_target: None,
-            prompt: true,
-        },
+        PullControl { cancelled, checkpoint, abort_conflicts: false, changes: None, prompt: true },
         environment,
         policy,
     )
@@ -270,13 +258,7 @@ pub fn pull_branch_aborting_conflicts_with_checkpoint(
         repo_path,
         request,
         source,
-        PullControl {
-            cancelled,
-            checkpoint,
-            abort_conflicts: true,
-            expected_target: None,
-            prompt: false,
-        },
+        PullControl { cancelled, checkpoint, abort_conflicts: true, changes: None, prompt: false },
         environment,
         policy,
     )
@@ -292,36 +274,19 @@ pub fn pull_branch_with_changes(
     policy: crate::StructuralPolicy,
 ) -> Result<PullOutcome, Error> {
     let (request, changes) = requests;
-    crate::switch::with_integration_changes(
+    pull_branch_with_conflict_policy(
         repo_path,
-        changes,
-        pull_changes_mode(repo_path, request, environment)?,
+        request,
+        source,
+        PullControl {
+            cancelled,
+            checkpoint,
+            abort_conflicts: false,
+            changes: Some(changes),
+            prompt: true,
+        },
         environment,
-        || {
-            pull_branch_with_conflict_policy(
-                repo_path,
-                request,
-                source,
-                PullControl {
-                    cancelled,
-                    checkpoint,
-                    abort_conflicts: false,
-                    expected_target: Some(&changes.target),
-                    prompt: true,
-                },
-                environment,
-                policy,
-            )
-        },
-        |outcome| {
-            matches!(
-                outcome.status,
-                PullStatus::UpToDate
-                    | PullStatus::FastForwarded
-                    | PullStatus::Merged
-                    | PullStatus::Rebased
-            )
-        },
+        policy,
     )
 }
 
@@ -333,10 +298,11 @@ fn pull_branch_with_conflict_policy(
     environment: crate::GitEnvironmentPolicy,
     policy: crate::StructuralPolicy,
 ) -> Result<PullOutcome, Error> {
-    let PullControl { cancelled, checkpoint, abort_conflicts, expected_target, prompt } = control;
+    let PullControl { cancelled, checkpoint, abort_conflicts, changes, prompt } = control;
     let repo = crate::caller_config::open(repo_path, environment)?;
     let config = repo.config().map_err(|error| git_err(PULL, error))?;
     let mut outcome = PullOutcome {
+        local_changes: None,
         branch_name: None,
         remote_name: None,
         upstream_ref: None,
@@ -427,160 +393,201 @@ fn pull_branch_with_conflict_policy(
     if repository_operation_in_progress(&repo)? {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
     }
-    if expected_target.is_some_and(|expected| expected != target.id().to_string()) {
+    if changes.is_some_and(|changes| changes.target != target.id().to_string()) {
         return Ok(refused(outcome, PullRefusalReason::RemoteChanged));
     }
-    let has_local_changes = dirty(&repo)?;
-    if target.id() == previous
-        || repo.graph_descendant_of(previous, target.id()).map_err(|err| git_err(PULL, err))?
-    {
-        return Ok(outcome);
-    }
-    let fast_forward =
-        repo.graph_descendant_of(target.id(), previous).map_err(|err| git_err(PULL, err))?;
-    if pull_policy == PullPolicy::FastForwardOnly && !fast_forward {
-        return Ok(refused(outcome, PullRefusalReason::Diverged));
-    }
-    if prompt {
-        crate::switch::check_integration_changes(
-            &repo,
-            target.id(),
-            pull_changes_mode(repo_path, request, environment)?,
-        )?;
-    }
-    let no_ff =
-        pull_policy == PullPolicy::Merge && configured_pull_ff(&config)? == PullFastForward::Never;
-    if fast_forward && !no_ff {
+    let mode = pull_changes_mode(&config, pull_policy)?;
+    let integrate = || {
+        let has_local_changes = dirty(&repo)?;
+        if target.id() == previous
+            || repo.graph_descendant_of(previous, target.id()).map_err(|err| git_err(PULL, err))?
+        {
+            return Ok(outcome);
+        }
+        let fast_forward =
+            repo.graph_descendant_of(target.id(), previous).map_err(|err| git_err(PULL, err))?;
+        if pull_policy == PullPolicy::FastForwardOnly && !fast_forward {
+            return Ok(refused(outcome, PullRefusalReason::Diverged));
+        }
+        let no_ff = matches!(mode, crate::switch::IntegrationChangesMode::Merge { no_ff: true });
+        if fast_forward && !no_ff {
+            if cancelled() {
+                outcome.status = PullStatus::Cancelled;
+                return Ok(outcome);
+            }
+            if !head_matches(&repo, &branch_ref, previous)? {
+                return Ok(refused(outcome, PullRefusalReason::HeadChanged));
+            }
+            let filtered = requires_filters(&repo, target.as_object())?;
+            if filtered || has_local_changes {
+                if filtered {
+                    if switch_would_overwrite(&repo, previous, target.id(), environment)? {
+                        if prompt {
+                            crate::switch::check_integration_changes(&repo, target.id(), mode)?;
+                        }
+                        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+                    }
+                } else {
+                    let mut checkout = CheckoutBuilder::new();
+                    checkout.dry_run().update_index(false);
+                    match require_unfiltered_checkout(
+                        &repo,
+                        Some(target.as_object()),
+                        None,
+                        &checkout,
+                    )?
+                    .checkout_tree(target.as_object(), Some(&mut checkout))
+                    {
+                        Ok(()) => {}
+                        Err(error)
+                            if matches!(
+                                error.code(),
+                                ErrorCode::Conflict | ErrorCode::Uncommitted
+                            ) =>
+                        {
+                            if prompt {
+                                crate::switch::check_integration_changes(&repo, target.id(), mode)?;
+                            }
+                            return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+                        }
+                        Err(error) => return Err(git_err(PULL, error)),
+                    }
+                }
+                if !fast_forward_merge(repo_path, &branch_ref, previous, target.id(), environment)?
+                {
+                    return Ok(refused(outcome, PullRefusalReason::HeadChanged));
+                }
+            } else {
+                execute_pull_fast_forward(
+                    repo_path,
+                    &branch_ref,
+                    previous,
+                    target.id(),
+                    environment,
+                    policy,
+                )?;
+            }
+            outcome.head_oid = outcome.target_oid.clone();
+            outcome.status = PullStatus::FastForwarded;
+            return Ok(outcome);
+        }
+        match repo.merge_base(previous, target.id()) {
+            Ok(_) => {}
+            Err(err) if err.code() == ErrorCode::NotFound => {
+                return Ok(refused(outcome, PullRefusalReason::UnrelatedHistories));
+            }
+            Err(err) => return Err(git_err(PULL, err)),
+        }
         if cancelled() {
             outcome.status = PullStatus::Cancelled;
             return Ok(outcome);
         }
-        if !head_matches(&repo, &branch_ref, previous)? {
-            return Ok(refused(outcome, PullRefusalReason::HeadChanged));
+        if abort_conflicts && tracked_changes(&repo)? {
+            return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
         }
-        let filtered = requires_filters(&repo, target.as_object())?;
-        if filtered || has_local_changes {
-            if filtered {
-                if switch_would_overwrite(&repo, previous, target.id(), environment)? {
-                    return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
-                }
-            } else {
-                let mut checkout = CheckoutBuilder::new();
-                checkout.dry_run().update_index(false);
-                match require_unfiltered_checkout(&repo, Some(target.as_object()), None, &checkout)?
-                    .checkout_tree(target.as_object(), Some(&mut checkout))
-                {
-                    Ok(()) => {}
-                    Err(error)
-                        if matches!(error.code(), ErrorCode::Conflict | ErrorCode::Uncommitted) =>
-                    {
-                        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
-                    }
-                    Err(error) => return Err(git_err(PULL, error)),
-                }
-            }
-            if !fast_forward_merge(repo_path, &branch_ref, previous, target.id(), environment)? {
+        if pull_policy == PullPolicy::Merge {
+            if !head_matches(&repo, &branch_ref, previous)? {
                 return Ok(refused(outcome, PullRefusalReason::HeadChanged));
             }
-        } else {
-            execute_pull_fast_forward(
-                repo_path,
-                &branch_ref,
-                previous,
-                target.id(),
-                environment,
-                policy,
-            )?;
-        }
-        outcome.head_oid = outcome.target_oid.clone();
-        outcome.status = PullStatus::FastForwarded;
-        return Ok(outcome);
-    }
-    match repo.merge_base(previous, target.id()) {
-        Ok(_) => {}
-        Err(err) if err.code() == ErrorCode::NotFound => {
-            return Ok(refused(outcome, PullRefusalReason::UnrelatedHistories));
-        }
-        Err(err) => return Err(git_err(PULL, err)),
-    }
-    if cancelled() {
-        outcome.status = PullStatus::Cancelled;
-        return Ok(outcome);
-    }
-    if abort_conflicts && tracked_changes(&repo)? {
-        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
-    }
-    if pull_policy == PullPolicy::Merge {
-        if !head_matches(&repo, &branch_ref, previous)? {
-            return Ok(refused(outcome, PullRefusalReason::HeadChanged));
-        }
-        let merged =
-            start_merge(repo_path, &target.id().to_string(), no_ff, None, environment, policy)?;
-        if abort_conflicts
-            && matches!(
-                merged.status,
-                shared_types::MergeStatus::Paused | shared_types::MergeStatus::Conflicted
-            )
-        {
-            let conflicted = crate::caller_config::open(repo_path, environment)
-                .and_then(|repo| repo.index().map_err(|error| git_err(PULL, error)))
-                .and_then(|index| crate::conflicts::conflict_paths(PULL, &index));
-            abort_merge(repo_path, environment)?;
-            let paths =
-                conflicted?.iter().map(|path| shared_types::text_safety::sanitize(path)).collect();
-            return Err(Error::PullConflict { paths });
-        }
-        outcome.head_oid = Some(merged.head_oid);
-        outcome.status = match merged.status {
-            shared_types::MergeStatus::Merged => PullStatus::Merged,
-            shared_types::MergeStatus::Paused | shared_types::MergeStatus::Conflicted => {
-                PullStatus::Paused
+            let merged =
+                start_merge(repo_path, &target.id().to_string(), no_ff, None, environment, policy)?;
+            if abort_conflicts
+                && matches!(
+                    merged.status,
+                    shared_types::MergeStatus::Paused | shared_types::MergeStatus::Conflicted
+                )
+            {
+                let conflicted = crate::caller_config::open(repo_path, environment)
+                    .and_then(|repo| repo.index().map_err(|error| git_err(PULL, error)))
+                    .and_then(|index| crate::conflicts::conflict_paths(PULL, &index));
+                abort_merge(repo_path, environment)?;
+                let paths = conflicted?
+                    .iter()
+                    .map(|path| shared_types::text_safety::sanitize(path))
+                    .collect();
+                return Err(Error::PullConflict { paths });
             }
-            shared_types::MergeStatus::UpToDate => PullStatus::UpToDate,
-            shared_types::MergeStatus::Aborted => return Err(validation(INVALID_UPSTREAM)),
+            outcome.head_oid = Some(merged.head_oid);
+            outcome.status = match merged.status {
+                shared_types::MergeStatus::Merged => PullStatus::Merged,
+                shared_types::MergeStatus::Paused | shared_types::MergeStatus::Conflicted => {
+                    PullStatus::Paused
+                }
+                shared_types::MergeStatus::UpToDate => PullStatus::UpToDate,
+                shared_types::MergeStatus::Aborted => return Err(validation(INVALID_UPSTREAM)),
+            };
+            return Ok(outcome);
+        }
+        let execution = match run_native_pull_rebase(
+            repo_path,
+            &target.id().to_string(),
+            &previous.to_string(),
+            has_local_changes && !abort_conflicts,
+            environment,
+            policy,
+        ) {
+            Ok(execution) => {
+                outcome.status = PullStatus::Rebased;
+                outcome.head_oid = Some(execution.sequencer_head_oid.clone());
+                execution
+            }
+            Err(conflict @ Error::RebaseConflict { .. }) => {
+                if abort_conflicts {
+                    abort_native_rebase(repo_path, environment)?;
+                    return Err(conflict);
+                }
+                outcome.status = PullStatus::Paused;
+                let paused_head = repo
+                    .head()
+                    .map_err(|err| git_err(PULL, err))?
+                    .peel_to_commit()
+                    .map_err(|err| git_err(PULL, err))?
+                    .id();
+                let (applied, _) = repo
+                    .graph_ahead_behind(paused_head, target.id())
+                    .map_err(|err| git_err(PULL, err))?;
+                let applied_step_count =
+                    u32::try_from(applied).map_err(|_| validation(APPLIED_COUNT_OVERFLOW))?;
+                RebaseExecution {
+                    sequencer_head_oid: paused_head.to_string(),
+                    applied_step_count,
+                    pause: None,
+                }
+            }
+            Err(error) => return Err(error),
         };
-        return Ok(outcome);
-    }
-    let execution = match run_native_pull_rebase(
-        repo_path,
-        &target.id().to_string(),
-        &previous.to_string(),
-        has_local_changes && !abort_conflicts,
-        environment,
-        policy,
-    ) {
-        Ok(execution) => {
-            outcome.status = PullStatus::Rebased;
-            outcome.head_oid = Some(execution.sequencer_head_oid.clone());
-            execution
-        }
-        Err(conflict @ Error::RebaseConflict { .. }) => {
-            if abort_conflicts {
-                abort_native_rebase(repo_path, environment)?;
-                return Err(conflict);
-            }
-            outcome.status = PullStatus::Paused;
-            let paused_head = repo
-                .head()
-                .map_err(|err| git_err(PULL, err))?
-                .peel_to_commit()
-                .map_err(|err| git_err(PULL, err))?
-                .id();
-            let (applied, _) = repo
-                .graph_ahead_behind(paused_head, target.id())
-                .map_err(|err| git_err(PULL, err))?;
-            let applied_step_count =
-                u32::try_from(applied).map_err(|_| validation(APPLIED_COUNT_OVERFLOW))?;
-            RebaseExecution {
-                sequencer_head_oid: paused_head.to_string(),
-                applied_step_count,
-                pause: None,
-            }
-        }
-        Err(error) => return Err(error),
+        outcome.rebase = Some(execution);
+        Ok(outcome)
     };
-    outcome.rebase = Some(execution);
-    Ok(outcome)
+    let result = match changes {
+        Some(changes) => crate::switch::with_integration_changes(
+            repo_path,
+            changes,
+            mode,
+            environment,
+            integrate,
+            |outcome| {
+                matches!(
+                    outcome.status,
+                    PullStatus::UpToDate
+                        | PullStatus::FastForwarded
+                        | PullStatus::Merged
+                        | PullStatus::Rebased
+                )
+            },
+        )
+        .map(|(mut outcome, local_changes)| {
+            outcome.local_changes = local_changes;
+            outcome
+        }),
+        None => integrate(),
+    };
+    result.map_err(|mut error| {
+        if let Error::SwitchMutationRefused { context, .. } = &mut error {
+            context.pull_rebase = Some(pull_policy == PullPolicy::Rebase);
+        }
+        error
+    })
 }
 
 fn refused(mut outcome: PullOutcome, reason: PullRefusalReason) -> PullOutcome {

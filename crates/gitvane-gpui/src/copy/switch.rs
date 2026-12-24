@@ -61,15 +61,7 @@ pub fn switch_refusal_detail(reason: &SwitchMutationRefusal) -> String {
 pub fn switch_success_detail(outcome: &SwitchWithChangesOutcome) -> Option<String> {
     let mut lines = Vec::new();
     if let Some(returned) = &outcome.switch_return {
-        let mut line = match returned.status {
-            SwitchReturnStatus::Applied => SWITCH_RETURN_APPLIED.to_owned(),
-            SwitchReturnStatus::AppliedEntryKept => SWITCH_RETURN_APPLIED_ENTRY_KEPT.to_owned(),
-            SwitchReturnStatus::Kept => SWITCH_RETURN_KEPT.to_owned(),
-        };
-        if let Some(detail) = &returned.detail {
-            line.push_str(": ");
-            line.push_str(detail);
-        }
+        let line = local_changes_detail(returned);
         lines.push(line);
     }
     if let Some(warning) = &outcome.post_checkout_warning {
@@ -82,6 +74,18 @@ pub const MERGE_DIALOG_TITLE: &str = "Merging is blocked by local changes";
 pub const PULL_DIALOG_TITLE: &str = "Pulling is blocked by local changes";
 pub const PULL_REBASE_DIALOG_TITLE: &str = "Pulling with rebase is blocked by local changes";
 pub const MERGE_DIALOG_STASH: &str = "Stash and merge";
-pub const MERGE_DIALOG_STASH_RETURN: &str = "Stash, merge, restore later";
 pub const PULL_DIALOG_STASH: &str = "Stash and pull";
-pub const PULL_DIALOG_STASH_RETURN: &str = "Stash, pull, restore later";
+
+pub fn local_changes_detail(returned: &shared_types::SwitchReturnOutcome) -> String {
+    let label = match returned.status {
+        SwitchReturnStatus::Applied => SWITCH_RETURN_APPLIED,
+        SwitchReturnStatus::AppliedEntryKept => SWITCH_RETURN_APPLIED_ENTRY_KEPT,
+        SwitchReturnStatus::Kept => SWITCH_RETURN_KEPT,
+    };
+    let mut line = format!("{label}: {}", returned.stash_oid);
+    if let Some(detail) = &returned.detail {
+        line.push_str(": ");
+        line.push_str(detail);
+    }
+    line
+}

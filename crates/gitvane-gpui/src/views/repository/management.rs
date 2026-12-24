@@ -586,6 +586,8 @@ impl RepositoryView {
         let removes_submodule = operations
             .iter()
             .any(|operation| matches!(operation, MutationOperation::RemoveSubmodule { .. }));
+        let retry_operations = operations.clone();
+        let retry_path = self.path.clone();
         let working = self.runtime.mutate_each(self.path.clone(), operations);
         self.ref_mutations += 1;
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
@@ -612,7 +614,21 @@ impl RepositoryView {
                     }),
                     None => {
                         failed = true;
-                        view.report_operation_error(failure, error, cx);
+                        let prompt = retry_operations.get(index).and_then(|operation| {
+                            crate::model::save_required_plan(
+                                error,
+                                job,
+                                failure,
+                                std::slice::from_ref(operation),
+                                retry_path.clone(),
+                            )
+                        });
+                        match prompt {
+                            Some(prompt) if view.discard_prompt.is_none() => {
+                                view.open_discard_prompt(prompt, cx);
+                            }
+                            _ => view.report_operation_error(failure, error, cx),
+                        }
                     }
                 }
             }

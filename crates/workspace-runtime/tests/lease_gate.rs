@@ -274,6 +274,8 @@ fn repository_reservation_modes_scope_refusal_by_operation() {
     run.release_checkout_coordination().expect("run worktree created");
     let removals = [
         MutationOperation::RemoveWorktree {
+            confirm_without_backup: false,
+            confirmed_unsaved_paths: Vec::new(),
             worktree_path: run_path.display().to_string(),
             force: 0,
         },
@@ -281,6 +283,8 @@ fn repository_reservation_modes_scope_refusal_by_operation() {
             worktree_path: run_path.display().to_string(),
         },
         MutationOperation::RemoveWorktreeWithBranch {
+            confirm_without_backup: false,
+            confirmed_unsaved_paths: Vec::new(),
             request: shared_types::WorktreeRemoveWithBranchRequest {
                 worktree_path: run_path.display().to_string(),
                 branch_name: REF_ONLY_BRANCH.to_owned(),
@@ -307,6 +311,8 @@ fn repository_reservation_modes_scope_refusal_by_operation() {
         );
     }
     let unrelated = MutationOperation::RemoveWorktree {
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
         worktree_path: other_path.display().to_string(),
         force: 0,
     };
@@ -649,6 +655,8 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
             &scheduler,
             path.clone(),
             MutationOperation::RemoveWorktree {
+                confirm_without_backup: false,
+                confirmed_unsaved_paths: Vec::new(),
                 worktree_path: target.to_str().unwrap().into(),
                 force: 0,
             },
@@ -674,6 +682,8 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
         &scheduler,
         path.clone(),
         MutationOperation::RemoveWorktree {
+            confirm_without_backup: false,
+            confirmed_unsaved_paths: Vec::new(),
             worktree_path: target.to_str().unwrap().into(),
             force: 0,
         },

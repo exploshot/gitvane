@@ -6,7 +6,7 @@ use shared_types::SwitchChangesChoice;
 pub enum SwitchDialogOperation {
     Checkout,
     Merge(Box<OperationPlan>),
-    Pull(Box<CommandPlan>),
+    Pull(Box<CommandPlan>, bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,12 +37,8 @@ impl SwitchDialogState {
         match &self.operation {
             SwitchDialogOperation::Checkout => copy::switch_dialog_title(&self.target),
             SwitchDialogOperation::Merge(_) => copy::MERGE_DIALOG_TITLE.to_owned(),
-            SwitchDialogOperation::Pull(plan) => {
-                let rebase = matches!(&plan.operation,
-                    workspace_runtime::transport::TransportOperation::Pull { request }
-                    | workspace_runtime::transport::TransportOperation::PullWithChanges { request, .. }
-                    if request.policy == shared_types::PullPolicy::Rebase);
-                if rebase { copy::PULL_REBASE_DIALOG_TITLE } else { copy::PULL_DIALOG_TITLE }
+            SwitchDialogOperation::Pull(_, rebase) => {
+                if *rebase { copy::PULL_REBASE_DIALOG_TITLE } else { copy::PULL_DIALOG_TITLE }
                     .to_owned()
             }
         }
@@ -52,10 +48,8 @@ impl SwitchDialogState {
         match (&self.operation, returning) {
             (SwitchDialogOperation::Checkout, false) => copy::SWITCH_DIALOG_STASH_SWITCH,
             (SwitchDialogOperation::Checkout, true) => copy::SWITCH_DIALOG_STASH_RETURN,
-            (SwitchDialogOperation::Merge(_), false) => copy::MERGE_DIALOG_STASH,
-            (SwitchDialogOperation::Merge(_), true) => copy::MERGE_DIALOG_STASH_RETURN,
-            (SwitchDialogOperation::Pull(_), false) => copy::PULL_DIALOG_STASH,
-            (SwitchDialogOperation::Pull(_), true) => copy::PULL_DIALOG_STASH_RETURN,
+            (SwitchDialogOperation::Merge(_), _) => copy::MERGE_DIALOG_STASH,
+            (SwitchDialogOperation::Pull(..), _) => copy::PULL_DIALOG_STASH,
         }
     }
 
@@ -71,7 +65,9 @@ impl SwitchDialogState {
             SwitchChangesChoice::Carry => self.carry_available,
             SwitchChangesChoice::StashAndSwitch => self.head_oid.is_some(),
             SwitchChangesChoice::StashAndReturn => {
-                self.head_oid.is_some() && self.head_branch.is_some()
+                matches!(self.operation, SwitchDialogOperation::Checkout)
+                    && self.head_oid.is_some()
+                    && self.head_branch.is_some()
             }
         }
     }

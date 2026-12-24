@@ -49,6 +49,9 @@ pub fn pull(outcome: &PullOutcome) -> String {
     if let Some(rebase) = &outcome.rebase {
         lines.push(format!("rebase applied steps: {}", rebase.applied_step_count));
     }
+    if let Some(changes) = &outcome.local_changes {
+        lines.push(super::switch::local_changes(changes).trim_end().to_owned());
+    }
     format!("{}\n", lines.join("\n"))
 }
 

@@ -890,8 +890,14 @@ fn prune_ignores_a_neighbour_repositorys_staging_folders() {
     .expect("neighbour worktree must be created");
     assert_eq!(Path::new(&added.worktree.path).parent(), Some(shared_parent.path()));
     let mut staged = None;
-    git_engine::stage_worktree_removal(repo_path(&repo_b), &added.worktree.path, 0, &mut staged)
-        .expect("neighbour removal must be staged");
+    git_engine::stage_worktree_removal(
+        repo_path(&repo_b),
+        &added.worktree.path,
+        0,
+        None,
+        &mut staged,
+    )
+    .expect("neighbour removal must be staged");
     let staged = staged.expect("neighbour files must still wait for deletion");
 
     let result = git_engine::prune_worktrees(repo_path(&repo_a)).expect("prune must report");
@@ -1032,6 +1038,7 @@ fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_in
                 repo_path(&fixture),
                 &added.worktree.path,
                 0,
+                None,
                 &mut staged,
             )
             .expect("removal must be staged");

@@ -222,6 +222,10 @@ pub enum MutationOperation {
         placement: WorktreePlacement,
     },
     RemoveWorktree {
+        #[serde(default)]
+        confirm_without_backup: bool,
+        #[serde(default)]
+        confirmed_unsaved_paths: Vec<String>,
         worktree_path: String,
         #[serde(default)]
         force: u8,
@@ -233,6 +237,10 @@ pub enum MutationOperation {
         request: WorktreeLockRequest,
     },
     RemoveWorktreeWithBranch {
+        #[serde(default)]
+        confirm_without_backup: bool,
+        #[serde(default)]
+        confirmed_unsaved_paths: Vec<String>,
         request: WorktreeRemoveWithBranchRequest,
         #[serde(default)]
         force: u8,
@@ -1526,10 +1534,19 @@ fn dispatch_mutation(
             )
             .map(MutationResult::AddDetachedWorktree)
         }
-        MutationOperation::RemoveWorktree { worktree_path, force } => {
-            git_engine::stage_worktree_removal(path, &worktree_path, force, staged)
-                .map(MutationResult::RemoveWorktree)
-        }
+        MutationOperation::RemoveWorktree {
+            worktree_path,
+            force,
+            confirm_without_backup,
+            confirmed_unsaved_paths,
+        } => git_engine::stage_worktree_removal(
+            path,
+            &worktree_path,
+            force,
+            confirm_without_backup.then_some(confirmed_unsaved_paths.as_slice()),
+            staged,
+        )
+        .map(MutationResult::RemoveWorktree),
         MutationOperation::RemoveWorktreeRegistration { worktree_path } => {
             git_engine::remove_worktree_registration(path, &worktree_path)
                 .map(MutationResult::RemoveWorktree)
@@ -1537,16 +1554,20 @@ fn dispatch_mutation(
         MutationOperation::WorktreeLock { request } => {
             git_engine::set_worktree_lock(path, &request).map(MutationResult::WorktreeLock)
         }
-        MutationOperation::RemoveWorktreeWithBranch { request, force } => {
-            git_engine::stage_worktree_removal_with_branch(
-                path,
-                &request,
-                force,
-                environment,
-                staged,
-            )
-            .map(MutationResult::RemoveWorktreeWithBranch)
-        }
+        MutationOperation::RemoveWorktreeWithBranch {
+            request,
+            force,
+            confirm_without_backup,
+            confirmed_unsaved_paths,
+        } => git_engine::stage_worktree_removal_with_branch(
+            path,
+            &request,
+            force,
+            environment,
+            confirm_without_backup.then_some(confirmed_unsaved_paths.as_slice()),
+            staged,
+        )
+        .map(MutationResult::RemoveWorktreeWithBranch),
         MutationOperation::PruneWorktrees { abandon_cleanup } => {
             let abandoned = abandon_cleanup
                 .map(|pointer| git_engine::abandon_merge_cleanup(path, &pointer))
@@ -1827,7 +1848,12 @@ fn dispatch_mutation(
                     )
                 },
                 |result| matches!(result, MutationResult::StartMerge(outcome) if matches!(outcome.status, shared_types::MergeStatus::Merged | shared_types::MergeStatus::UpToDate)),
-            )
+            ).map(|(mut result, local_changes)| {
+                if let MutationResult::StartMerge(outcome) = &mut result {
+                    outcome.local_changes = local_changes;
+                }
+                result
+            })
         }
         MutationOperation::SwitchWithChanges { request } => {
             git_engine::switch_with_changes(path, &request, environment)

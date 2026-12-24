@@ -165,7 +165,7 @@ pub fn stage_branch_and_worktree_removal(
     refuse_branch_claim(&repository, branch_name)?;
     let removed_worktree_path = match &bound_worktree {
         Some(worktree) => {
-            stage_worktree_removal(repo_path, &worktree.path, 0, staged)?;
+            stage_worktree_removal(repo_path, &worktree.path, 0, None, staged)?;
             Some(worktree.path.clone())
         }
         None => None,

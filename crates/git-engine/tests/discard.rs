@@ -119,8 +119,8 @@ fn opening_is_read_only_and_writing_cleans_expired_discards() {
     git_engine::restore_paths(workdir.to_str().unwrap(), &[TRACKED_FILE.to_owned()], false, &[])
         .unwrap();
     assert_eq!(
-        fixture.local.find_reference(&expired_ref).unwrap_err().code(),
-        git2::ErrorCode::NotFound
+        fixture.local.find_reference(&expired_ref).err().map(|error| error.code()),
+        Some(git2::ErrorCode::NotFound)
     );
     assert!(fixture.local.find_reference(&format!("{DISCARD_REF_PREFIX}{fresh}")).is_ok());
 }

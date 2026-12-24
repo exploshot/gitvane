@@ -1,6 +1,10 @@
+use std::sync::Arc;
+
 use gpui::prelude::*;
 use gpui::{ElementId, HighlightStyle, Hsla, SharedString, StyleRefinement, div, px, rgb};
-use gpui_base::{MarkdownExtensions, MarkdownNode, TextView, TextViewStyle, markdown_ast};
+use gpui_base::{
+    MarkdownExtensions, MarkdownNode, TextView, TextViewState, TextViewStyle, markdown_ast,
+};
 
 use super::{IconName, IconSize, icon_sized};
 use crate::{copy, theme};
@@ -30,29 +34,60 @@ pub fn markdown_extensions(preserve_hard_wraps: bool) -> MarkdownExtensions {
                 let first = quote.children.first()?;
                 if !matches!(first, markdown_ast::Node::Paragraph(_))
                     || node.position()?.start.line != first.position()?.start.line
-                    || cx.node_source(first)?.lines().next()?.trim_end() != marker
+                    || !cx
+                        .node_source(first)?
+                        .lines()
+                        .next()?
+                        .trim_end()
+                        .eq_ignore_ascii_case(marker)
                 {
                     return None;
                 }
                 let source = cx.node_source(node)?;
                 let offset = node.position()?.start.offset;
-                let line_start =
-                    cx.source().get(..offset)?.rfind('\n').map_or(0, |offset| offset + 1);
-                let prefix = cx.source().get(line_start..offset)?;
-                let body = source.split_once('\n').map_or(String::new(), |(_, body)| {
-                    body.split_inclusive('\n')
-                        .map(|line| {
-                            let line = line.strip_prefix(prefix).map_or(line, |line| line);
-                            match line.strip_prefix('>') {
-                                Some(line) => line.strip_prefix(' ').map_or(line, |line| line),
-                                None => line,
-                            }
-                        })
-                        .collect::<String>()
-                });
-                Some(MarkdownNode::new(marker, ()).text(body).markdown(source.to_owned()))
+                let preceding = cx.source().get(..offset)?;
+                let prefix = match preceding.rsplit_once('\n') {
+                    Some((_, prefix)) => prefix,
+                    None => preceding,
+                };
+                let mut body = String::new();
+                if let Some((_, content)) = source.split_once('\n') {
+                    for line in content.split_inclusive('\n') {
+                        let Some(unprefixed) = line.strip_prefix(prefix) else {
+                            body.push_str(line);
+                            continue;
+                        };
+                        let Some(quoted) = unprefixed.strip_prefix('>') else {
+                            body.push_str(unprefixed);
+                            continue;
+                        };
+                        let Some(unspaced) = quoted.strip_prefix(' ') else {
+                            body.push_str(quoted);
+                            continue;
+                        };
+                        body.push_str(unspaced);
+                    }
+                }
+                let body = Arc::new(SharedString::from(body));
+                Some(
+                    MarkdownNode::new(marker, Arc::clone(&body))
+                        .text(body.as_ref().clone())
+                        .markdown(source.to_owned()),
+                )
             })
-            .block_renderer(marker, move |node, _, _| {
+            .block_renderer(marker, move |node, window, cx| {
+                let (Some(body), Some(range)) =
+                    (node.data::<Arc<SharedString>>(), node.source_range())
+                else {
+                    return div().child(copy::MARKDOWN_CALLOUT_INVALID);
+                };
+                let id = SharedString::from(format!(
+                    "callout-body/{:p}/{}",
+                    Arc::as_ptr(body),
+                    range.start
+                ));
+                let state = window
+                    .use_keyed_state(id, cx, |_, cx| TextViewState::markdown(body.as_str(), cx));
                 div()
                     .flex()
                     .flex_col()
@@ -69,7 +104,7 @@ pub fn markdown_extensions(preserve_hard_wraps: bool) -> MarkdownExtensions {
                             .child(title),
                     )
                     .child(
-                        markdown_text("callout-body", node.as_text().to_owned())
+                        markdown_view(TextView::new(&state))
                             .markdown_extensions(markdown_extensions(preserve_hard_wraps)),
                     )
             });
@@ -108,12 +143,13 @@ fn markdown_style() -> TextViewStyle {
 }
 
 pub fn markdown_text(id: impl Into<ElementId>, source: impl Into<SharedString>) -> TextView {
-    TextView::markdown(id, source)
-        .markdown_extensions(markdown_extensions(false))
-        .style(markdown_style())
-        .on_link_click(|url, _event, window, cx| {
-            window.dispatch_action(Box::new(OpenMarkdownLink(url.to_string())), cx);
-        })
+    markdown_view(TextView::markdown(id, source)).markdown_extensions(markdown_extensions(false))
+}
+
+fn markdown_view(view: TextView) -> TextView {
+    view.style(markdown_style()).on_link_click(|url, _event, window, cx| {
+        window.dispatch_action(Box::new(OpenMarkdownLink(url.to_string())), cx);
+    })
 }
 
 pub fn written_markdown(id: impl Into<ElementId>, source: impl Into<SharedString>) -> TextView {

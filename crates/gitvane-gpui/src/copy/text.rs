@@ -8,6 +8,7 @@ pub const MARKDOWN_TIP: &str = "Tip";
 pub const MARKDOWN_IMPORTANT: &str = "Important";
 pub const MARKDOWN_WARNING: &str = "Warning";
 pub const MARKDOWN_CAUTION: &str = "Caution";
+pub const MARKDOWN_CALLOUT_INVALID: &str = "Could not render the Markdown callout";
 
 static HOME: LazyLock<Option<std::path::PathBuf>> =
     LazyLock::new(|| std::env::var_os(HOME_VARIABLE).map(std::path::PathBuf::from));

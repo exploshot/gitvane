@@ -348,15 +348,7 @@ impl Checkout {
             baseline_index.write().map_err(git_error)?;
             repo.set_index(&mut baseline_index).map_err(git_error)?;
         }
-        let result = crate::checkout_filters::require_unfiltered_checkout(
-            repo,
-            Some(target.as_object()),
-            None,
-            &checkout,
-        )
-        .and_then(|repo| {
-            repo.checkout_tree(target.as_object(), Some(&mut checkout)).map_err(git_error)
-        });
+        let result = checkout_target(repo, target.as_object(), &mut checkout);
         if self.expected_index.is_some() {
             let restored = repo.set_index(&mut original).map_err(git_error);
             return match result {
@@ -516,4 +508,14 @@ fn preserve_mixed_entries(original: &Index, target: &mut Index) -> Result<(), Er
         target.add(&entry).map_err(git_error)?;
     }
     Ok(())
+}
+
+fn checkout_target(
+    repo: &Repository,
+    target: &git2::Object<'_>,
+    checkout: &mut CheckoutBuilder<'_>,
+) -> Result<(), Error> {
+    crate::checkout_filters::require_unfiltered_checkout(repo, Some(target), None, checkout)?
+        .checkout_tree(target, Some(checkout))
+        .map_err(git_error)
 }

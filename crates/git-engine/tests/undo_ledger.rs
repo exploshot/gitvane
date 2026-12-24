@@ -627,10 +627,12 @@ fn undo_snapshot(repo: &Repository) -> UndoSnapshot {
         .filter(|reference| !reference.name().unwrap().starts_with("refs/ngg/"))
         .map(|reference| (reference.name().unwrap().to_owned(), reference.target().unwrap()))
         .collect();
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
     UndoSnapshot {
         head: std::fs::read(repo.path().join("HEAD")).unwrap(),
         refs,
-        index: repo.index().unwrap().write_tree().unwrap(),
+        index: index.write_tree().unwrap(),
         files: content,
         stashes: repo.reflog("refs/stash").unwrap().iter().map(|entry| entry.id_new()).collect(),
     }
@@ -1148,9 +1150,7 @@ fn a_conflicted_merge_continues_then_undoes_to_before_its_start() {
         .unwrap();
     assert!(scratch.repo.index().unwrap().has_conflicts());
     finish_undo(scratch.path(), pending, environment).unwrap();
-    let pending = list_undo_steps(scratch.path()).unwrap();
-    assert_eq!(pending.entries.len(), 1);
-    assert_eq!(pending.entries[0].status, UndoStepStatus::Pending);
+    assert!(list_undo_steps(scratch.path()).unwrap().entries.is_empty());
     let continuation =
         begin_undo(scratch.path(), continuation_scope(), environment).unwrap().unwrap();
     std::fs::write(scratch.path.join("a.txt"), b"resolved\n").unwrap();

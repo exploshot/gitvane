@@ -3372,6 +3372,17 @@
         }
       }
     },
+    "refusedRemoteNeedsComputer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer does not fetch this remote for a phone. Do it on the computer."
+          }
+        }
+      }
+    },
     "refusedNoPushTarget" : {
       "extractionState" : "manual",
       "localizations" : {

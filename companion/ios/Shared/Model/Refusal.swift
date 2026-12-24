@@ -49,6 +49,7 @@ enum Refusal {
         "companion_remote_unreachable": .refusedRemoteUnreachable,
         "companion_command_timed_out": .refusedCommandTimedOut,
         "companion_ended_midway": .refusedEndedMidway,
+        "companion_remote_needs_computer": .refusedRemoteNeedsComputer,
         "companion_no_push_target": .refusedNoPushTarget,
         "companion_stash_refused": .refusedStashRefused,
         "companion_no_address": .refusedNoAddress,

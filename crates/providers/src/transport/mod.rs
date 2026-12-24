@@ -1,9 +1,8 @@
 use exchange::{
     confirmed_outcome, decode_body, encode_request, endpoint_absent, oversized_response,
-    provider_error, rate_limited_refusal, read_post_commit_fault, refused, stack_absent,
-    transport_error, transport_fault, uncertain_decode_detail, write_outcome_for,
+    provider_error, rate_limited_refusal, read_post_commit_fault, stack_absent, transport_error,
+    transport_fault, uncertain_decode_detail, write_outcome_for,
 };
-pub(crate) use graphql::INBOX_GRAPHQL_PAGE_SIZE;
 pub use graphql::{
     GitHubConversationProbeRequest, GitHubGraphQlRequest, GitHubHoverReviewRequest,
     GitHubInboxRequest, GitHubPullRequestRefRequest, GitHubPullRequestTimelineRequest,

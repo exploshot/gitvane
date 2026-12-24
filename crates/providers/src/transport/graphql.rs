@@ -6,8 +6,8 @@ const GRAPHQL_ERROR_DIAGNOSTICS_LIMIT: usize = 3;
 const GRAPHQL_ERROR_PATH_SEGMENTS_LIMIT: usize = 5;
 const GRAPHQL_ERROR_UNKNOWN: &str = "unknown";
 const GRAPHQL_SEGMENT: &str = "graphql";
-const GRAPHQL_ERROR_FORBIDDEN: &str = "forbidden";
-const GRAPHQL_ERROR_NOT_FOUND: &str = "not_found";
+pub(super) const GRAPHQL_ERROR_FORBIDDEN: &str = "forbidden";
+pub(super) const GRAPHQL_ERROR_NOT_FOUND: &str = "not_found";
 const REFUSED_REPOSITORY: &str = "repository";
 const GRAPHQL_RATE_LIMIT_FIELD: &str = "rateLimit";
 const GRAPHQL_RESET_AT_FIELD: &str = "resetAt";
@@ -360,7 +360,7 @@ fn to_graphql_int(value: usize) -> Result<i64> {
 const GITHUB_GRAPHQL_REQUESTS_PER_POINT: usize = 100;
 const INBOX_SEARCH_REQUESTS: usize = 1;
 const INBOX_NESTED_CONNECTIONS: usize = 4;
-pub(crate) const INBOX_GRAPHQL_PAGE_SIZE: usize =
+const INBOX_GRAPHQL_PAGE_SIZE: usize =
     (GITHUB_GRAPHQL_REQUESTS_PER_POINT - INBOX_SEARCH_REQUESTS) / INBOX_NESTED_CONNECTIONS;
 
 const GITLAB_REVIEWERS_QUERY: &str = r#"query GitLabMergeRequestReviewerStates($projectPath: ID!, $iids: [String!]!, $pageSize: Int!, $reviewerSize: Int!) {

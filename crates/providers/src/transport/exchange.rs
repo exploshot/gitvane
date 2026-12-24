@@ -248,7 +248,7 @@ impl ApiClient {
         }
     }
 
-    async fn github_permit(&self) -> Result<Option<tokio::sync::OwnedSemaphorePermit>> {
+    pub(super) async fn github_permit(&self) -> Result<Option<tokio::sync::OwnedSemaphorePermit>> {
         if self.scope().instance().kind() != ProviderKind::GitHub {
             return Ok(None);
         }
@@ -268,7 +268,7 @@ impl ApiClient {
         SpendCall { graphql_operation, source: self.credential_source, caller }
     }
 
-    fn check_rate_limit(
+    pub(super) fn check_rate_limit(
         &self,
         route: &ApiRoute<'_>,
         call: SpendCall,
@@ -291,7 +291,7 @@ impl ApiClient {
         Ok(())
     }
 
-    fn observe_delivery(
+    pub(super) fn observe_delivery(
         &self,
         route: &ApiRoute<'_>,
         response: &HttpResponse,
@@ -333,7 +333,7 @@ impl ApiClient {
         )
     }
 
-    async fn signed_request(
+    pub(super) async fn signed_request(
         &self,
         method: &Method,
         url: &Url,

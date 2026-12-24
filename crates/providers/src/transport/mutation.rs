@@ -5,10 +5,10 @@ use shared_errors::{DispatchPhase, Error, Result};
 
 use super::backoff::BackoffPolicy;
 use super::diagnostics::{BodyExpectation, WriteDelivery};
+use super::graphql::{GRAPHQL_ERROR_FORBIDDEN, GRAPHQL_ERROR_NOT_FOUND};
 use super::{
-    ApiClient, AttemptPlan, GRAPHQL_ERROR_FORBIDDEN, GRAPHQL_ERROR_NOT_FOUND,
-    GRAPHQL_ERROR_RATE_LIMITED, confirmed_outcome, encode_request, graphql_error_category,
-    uncertain_decode_detail, validate_graphql_envelope, write_outcome_for,
+    ApiClient, AttemptPlan, GRAPHQL_ERROR_RATE_LIMITED, confirmed_outcome, encode_request,
+    graphql_error_category, uncertain_decode_detail, validate_graphql_envelope, write_outcome_for,
 };
 use crate::contract::{
     dto::{UNCERTAIN_WRITE, WriteOutcome},

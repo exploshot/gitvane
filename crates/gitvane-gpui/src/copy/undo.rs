@@ -1,5 +1,5 @@
 use shared_errors::UndoRejection;
-use shared_types::{UndoKind, UndoOutcome, UndoStep};
+use shared_types::{UndoKind, UndoOutcome, UndoStep, text_safety::sanitize};
 
 pub const UNDO_LABEL: &str = "Undo";
 pub const REDO_LABEL: &str = "Redo";
@@ -51,7 +51,7 @@ fn described_step(action: &str, step: &UndoStep) -> String {
     if step.label.is_empty() {
         format!("{action}: {kind}")
     } else {
-        format!("{action}: {kind} “{}”", step.label)
+        format!("{action}: {kind} “{}”", sanitize(&step.label))
     }
 }
 

@@ -86,11 +86,14 @@ pub async fn run(
         _ => return Err(Error::Ipc { detail: command.to_owned() }.into()),
     };
     let mut text = format!(
-        "{command}: {:?} {} ({})\n",
+        "{command}: {:?} ({}) {}",
         outcome.step.kind,
-        views::sanitize(&outcome.step.label),
-        outcome.step.entry_id
-    );
+        outcome.step.entry_id,
+        views::sanitize(&outcome.step.label)
+    )
+    .trim_end()
+    .to_owned();
+    text.push('\n');
     if let Some(stash) = &outcome.kept_stash {
         text.push_str(&format!("{KEPT_STASH_NOTE}: {}\n", views::sanitize(stash)));
     }

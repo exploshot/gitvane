@@ -70,7 +70,12 @@ fn tree(repo: &Repository, oid: Option<Oid>) -> Result<Tree<'_>, Error> {
 }
 
 fn overlaps(left: &Path, right: &Path) -> bool {
-    left.starts_with(right) || right.starts_with(left)
+    left.components().zip(right.components()).all(|(left, right)| {
+        let (left, right) = (left.as_os_str(), right.as_os_str());
+        left.eq_ignore_ascii_case(right)
+            || !left.is_ascii()
+                && left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
+    })
 }
 
 fn add_delta_paths(paths: &mut BTreeSet<PathBuf>, delta: git2::DiffDelta<'_>) {

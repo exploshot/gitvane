@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, SharedString, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ScrollRegion, action_click, button, muted_text, press_if,
+    ActionHandler, ButtonKind, ScrollRegion, action_click, action_press_if, button, muted_text,
     secondary_button, section_title,
 };
 use crate::copy;
@@ -53,10 +53,7 @@ pub fn agent_access_modal(
             ButtonKind::Primary,
             AGENT_ACCESS_MODAL_CONFIRM_ID,
             question.confirm_label,
-            press_if(
-                question.can_confirm,
-                action_click(on_action, AgentRunAction::ConfirmStartAnswer),
-            ),
+            action_press_if(question.can_confirm, on_action, AgentRunAction::ConfirmStartAnswer),
         ));
     modal_shell(
         &ModalShell {

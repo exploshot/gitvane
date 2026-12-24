@@ -46,10 +46,11 @@ use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction};
 use crate::model::{
-    EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
-    ManagementConfirmation, ModelBusy, RepositoryTarget, SavedSession, SettingsDestination,
-    SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage, agent_status_rows,
-    appearance_draft, category_group, live_effect, page_group, snapshot_usage_rows,
+    EffectCard, EffectInputs, EngineOutcome, LayerForm, ManagedCommand, ManagedPage, ManagedRow,
+    ManagedState, ManagementConfirmation, ModelBusy, RepositoryTarget, SavedSession,
+    SettingsDestination, SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage,
+    agent_status_rows, appearance_draft, category_group, live_effect, page_group,
+    snapshot_usage_rows,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers,
@@ -191,7 +192,7 @@ pub struct SettingsView {
     companion: companion::CompanionState,
     model_focus: DialogFocus,
     engine: engine::EngineState,
-    layers: layers::LayersState,
+    layers: LayerForm,
     models: model_providers::ModelProvidersState,
     spaces: Option<Entity<SpacesView>>,
 }
@@ -247,7 +248,7 @@ impl SettingsView {
             companion: companion::CompanionState::default(),
             model_focus: DialogFocus::new(cx),
             engine: engine::EngineState::default(),
-            layers: layers::LayersState::default(),
+            layers: LayerForm::default(),
             models: model_providers::ModelProvidersState::default(),
             spaces: None,
         };
@@ -663,7 +664,7 @@ impl SettingsView {
                     view.follow_companion_pairing(cx);
                 }
                 if command.builds_layer() {
-                    view.layers.form.clear();
+                    view.layers.clear();
                 }
                 if let Some(page) = view.managed_page() {
                     view.load_managed(page, cx);

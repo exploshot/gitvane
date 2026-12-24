@@ -4,7 +4,7 @@ use gpui::{AnyElement, Div, SharedString, div};
 use shared_types::ReviewDerivationRule;
 use workspace_runtime::settings_document::{ListEdit, SettingChange, SettingEdit};
 
-use crate::atoms::{ActionHandler, action_click, muted_text, press_if, text_action};
+use crate::atoms::{ActionHandler, action_press_if, muted_text, text_action};
 use crate::copy;
 use crate::element_ids::setting_control_id;
 
@@ -20,12 +20,8 @@ fn rule_action(
 ) -> AnyElement {
     let control = [label, &index.to_string()].join(CONTROL_ID_SEPARATOR);
     let change = SettingEdit { key, change: SettingChange::Derivations(list) };
-    text_action(
-        setting_control_id(key, &control),
-        label,
-        press_if(enabled, action_click(edit, change)),
-    )
-    .into_any_element()
+    text_action(setting_control_id(key, &control), label, action_press_if(enabled, edit, change))
+        .into_any_element()
 }
 
 fn rule_cell(text: impl Into<SharedString>) -> Div {

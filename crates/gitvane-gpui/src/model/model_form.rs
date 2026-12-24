@@ -38,45 +38,35 @@ pub enum ModelFormAction {
     Cancel,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModelField {
-    Label,
-    Url,
-    Model,
-    Key,
-    Code,
-    LimitUsd,
-    LimitTokens,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ModelField {
+        Label => (copy::MODEL_FIELD_LABEL, copy::MODEL_FIELD_LABEL_PLACEHOLDER),
+        Url => (copy::MODEL_FIELD_ENDPOINT, copy::MODEL_FIELD_ENDPOINT_PLACEHOLDER),
+        Model => (copy::MODEL_FIELD_MODEL, copy::MODEL_FIELD_MODEL_PLACEHOLDER),
+        Key => (copy::MODEL_FIELD_KEY, copy::MODEL_FIELD_KEY_PLACEHOLDER),
+        Code => (copy::MODEL_ANTIGRAVITY_CODE, copy::MODEL_ANTIGRAVITY_CODE),
+        LimitUsd => (copy::MODEL_FIELD_LIMIT_USD, copy::MODEL_FIELD_LIMIT_PLACEHOLDER),
+        LimitTokens => (copy::MODEL_FIELD_LIMIT_TOKENS, copy::MODEL_FIELD_LIMIT_PLACEHOLDER),
+    }
+    label: &'static str = 0;
+    placeholder: &'static str = 1;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ModelLane {
-    #[default]
-    Claude,
-    OpenRouter,
-    Compatible,
-    OpenAi,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum ModelLane {
+        #[default]
+        Claude => (copy::MODEL_LANE_CLAUDE, copy::MODEL_CLAUDE_KEY_HELP),
+        OpenRouter => (copy::MODEL_LANE_OPENROUTER, copy::MODEL_OPENROUTER_HELP),
+        Compatible => (copy::MODEL_LANE_COMPATIBLE, copy::MODEL_ENDPOINT_HELP),
+        OpenAi => (copy::MODEL_LANE_OPENAI, copy::MODEL_OPENAI_KEY_HELP),
+    }
+    label: &'static str = 0;
+    help: &'static str = 1;
 }
 
 impl ModelLane {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Claude => copy::MODEL_LANE_CLAUDE,
-            Self::OpenRouter => copy::MODEL_LANE_OPENROUTER,
-            Self::Compatible => copy::MODEL_LANE_COMPATIBLE,
-            Self::OpenAi => copy::MODEL_LANE_OPENAI,
-        }
-    }
-
-    fn help(self) -> &'static str {
-        match self {
-            Self::Claude => copy::MODEL_CLAUDE_KEY_HELP,
-            Self::OpenRouter => copy::MODEL_OPENROUTER_HELP,
-            Self::Compatible => copy::MODEL_ENDPOINT_HELP,
-            Self::OpenAi => copy::MODEL_OPENAI_KEY_HELP,
-        }
-    }
-
     const CORE: [Self; 3] = [Self::Claude, Self::OpenRouter, Self::Compatible];
 
     pub fn choices(openai_keys: bool) -> Vec<Self> {
@@ -109,31 +99,6 @@ impl ModelFormRefusal {
             Self::Incomplete(field) => copy::account_field_required(field.label()),
             Self::InvalidEndpoint => copy::MODEL_ENDPOINT_HELP.to_owned(),
             Self::InvalidLimit(help) => help.to_owned(),
-        }
-    }
-}
-
-impl ModelField {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Label => copy::MODEL_FIELD_LABEL,
-            Self::Url => copy::MODEL_FIELD_ENDPOINT,
-            Self::Model => copy::MODEL_FIELD_MODEL,
-            Self::Key => copy::MODEL_FIELD_KEY,
-            Self::Code => copy::MODEL_ANTIGRAVITY_CODE,
-            Self::LimitUsd => copy::MODEL_FIELD_LIMIT_USD,
-            Self::LimitTokens => copy::MODEL_FIELD_LIMIT_TOKENS,
-        }
-    }
-
-    pub fn placeholder(self) -> &'static str {
-        match self {
-            Self::Label => copy::MODEL_FIELD_LABEL_PLACEHOLDER,
-            Self::Url => copy::MODEL_FIELD_ENDPOINT_PLACEHOLDER,
-            Self::Model => copy::MODEL_FIELD_MODEL_PLACEHOLDER,
-            Self::Key => copy::MODEL_FIELD_KEY_PLACEHOLDER,
-            Self::Code => copy::MODEL_ANTIGRAVITY_CODE,
-            Self::LimitUsd | Self::LimitTokens => copy::MODEL_FIELD_LIMIT_PLACEHOLDER,
         }
     }
 }

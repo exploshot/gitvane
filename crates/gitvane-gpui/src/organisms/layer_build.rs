@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, text_action,
+    ActionHandler, ButtonKind, action_press, button, edit_action, muted_text, text_action,
     text_input,
 };
 use crate::copy;
@@ -26,15 +26,6 @@ fn field_row(form: &LayerForm, field: LayerField, on_action: &ActionHandler<Laye
             .on_enter_action(on_action, LayerAction::Build),
         ))
         .children(field.hint().map(muted_text))
-}
-
-fn layer_action(
-    id: &'static str,
-    label: &'static str,
-    action: LayerAction,
-    on_action: &ActionHandler<LayerAction>,
-) -> AnyElement {
-    text_action(id, label, press(action_click(on_action, action))).into_any_element()
 }
 
 pub fn layer_build(
@@ -78,7 +69,7 @@ pub fn layer_build(
                         ButtonKind::Primary,
                         LAYER_BUILD_ID,
                         copy::LAYER_BUILD,
-                        press(action_click(on_action, LayerAction::Build)),
+                        action_press(on_action, LayerAction::Build),
                     ))
                     .into_any_element()]),
         )
@@ -86,12 +77,14 @@ pub fn layer_build(
         settings_group(
             copy::LAYERS_GROUP,
             None,
-            Some(layer_action(
-                LAYER_REFRESH_ID,
-                copy::LAYER_REFRESH,
-                LayerAction::Refresh,
-                on_action,
-            )),
+            Some(
+                text_action(
+                    LAYER_REFRESH_ID,
+                    copy::LAYER_REFRESH,
+                    action_press(on_action, LayerAction::Refresh),
+                )
+                .into_any_element(),
+            ),
             layers,
         )
         .into_any_element(),

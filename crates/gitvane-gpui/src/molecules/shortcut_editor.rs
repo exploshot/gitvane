@@ -3,8 +3,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, action_click, chord_badges, icon_button, muted_text,
-    press, press_if, text_action,
+    ActionHandler, IconButtonKind, IconName, action_press, action_press_if, chord_badges,
+    icon_button, muted_text, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,24 +25,6 @@ pub enum ShortcutCommand {
 
 pub type ShortcutHandler = ActionHandler<ShortcutCommand>;
 
-fn action(
-    entry: &ShortcutEntry,
-    slug: &str,
-    glyph: IconName,
-    label: &'static str,
-    command: ShortcutCommand,
-    handler: &ShortcutHandler,
-) -> AnyElement {
-    icon_button(
-        setting_control_id(entry.id, slug),
-        glyph,
-        label,
-        IconButtonKind::Compact,
-        press(action_click(handler, command)),
-    )
-    .into_any_element()
-}
-
 fn binding(entry: &ShortcutEntry, recording: bool, platform: Platform) -> AnyElement {
     match (&entry.chord, recording) {
         (_, true) => muted_text(copy::SETTINGS_SHORTCUT_RECORDING).into_any_element(),
@@ -57,38 +39,44 @@ fn shortcut_row(
     platform: Platform,
     handler: &ShortcutHandler,
 ) -> Div {
+    let actions = [
+        (
+            SETTING_CONTROL_SHORTCUT_RECORD,
+            IconName::Keyboard,
+            copy::SETTINGS_SHORTCUT_RECORD,
+            ShortcutCommand::Record(entry.id),
+        ),
+        (
+            SETTING_CONTROL_SHORTCUT_RESET,
+            IconName::Undo2,
+            copy::SETTINGS_DEFAULT,
+            ShortcutCommand::Rebind(entry.id, Rebinding::Reset),
+        ),
+        (
+            SETTING_CONTROL_SHORTCUT_CLEAR,
+            IconName::X,
+            copy::SETTINGS_SHORTCUT_CLEAR,
+            ShortcutCommand::Rebind(entry.id, Rebinding::Clear),
+        ),
+    ]
+    .map(|(slug, glyph, label, command)| {
+        icon_button(
+            setting_control_id(entry.id, slug),
+            glyph,
+            label,
+            IconButtonKind::Compact,
+            action_press(handler, command),
+        )
+        .into_any_element()
+    });
+    let changed =
+        entry.changed.then(|| muted_text(copy::SETTINGS_SHORTCUT_CHANGED).into_any_element());
     label_actions_row(
         entry.label,
-        [
-            entry.changed.then(|| muted_text(copy::SETTINGS_SHORTCUT_CHANGED).into_any_element()),
-            Some(binding(entry, recording == Some(entry.id), platform)),
-            Some(action(
-                entry,
-                SETTING_CONTROL_SHORTCUT_RECORD,
-                IconName::Keyboard,
-                copy::SETTINGS_SHORTCUT_RECORD,
-                ShortcutCommand::Record(entry.id),
-                handler,
-            )),
-            Some(action(
-                entry,
-                SETTING_CONTROL_SHORTCUT_RESET,
-                IconName::Undo2,
-                copy::SETTINGS_DEFAULT,
-                ShortcutCommand::Rebind(entry.id, Rebinding::Reset),
-                handler,
-            )),
-            Some(action(
-                entry,
-                SETTING_CONTROL_SHORTCUT_CLEAR,
-                IconName::X,
-                copy::SETTINGS_SHORTCUT_CLEAR,
-                ShortcutCommand::Rebind(entry.id, Rebinding::Clear),
-                handler,
-            )),
-        ]
-        .into_iter()
-        .flatten(),
+        changed
+            .into_iter()
+            .chain([binding(entry, recording == Some(entry.id), platform)])
+            .chain(actions),
     )
 }
 
@@ -108,6 +96,6 @@ pub fn shortcut_editor(
         .child(text_action(
             setting_control_id(SHORTCUT_RESET_ALL_SCOPE, SETTING_CONTROL_SHORTCUT_RESET_ALL),
             copy::SETTINGS_SHORTCUT_RESET_ALL,
-            press_if(any_changed, action_click(handler, ShortcutCommand::ResetAll)),
+            action_press_if(any_changed, handler, ShortcutCommand::ResetAll),
         ))
 }

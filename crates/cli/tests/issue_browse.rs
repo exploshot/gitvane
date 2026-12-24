@@ -23,7 +23,7 @@ use openssl::pkey::PKey;
 use openssl::ssl::{SslAcceptor, SslMethod};
 use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
 use openssl::x509::{X509, X509NameBuilder};
-use providers::contract::dto::{RepositoryPermissions, RepositorySummary};
+use providers::contract::dto::RepositorySummary;
 use providers::contract::identity::{
     AccountId, AccountScope, ProviderInstance, RemoteRepositoryId,
 };
@@ -214,16 +214,11 @@ impl BrowserSource {
         );
         Self {
             scope: AccountScope::new(instance, AccountId::new("1").unwrap()),
-            mapped: RepositorySummary {
-                remote_id: RemoteRepositoryId::new("42").unwrap(),
-                full_path: "team/repo".to_owned(),
-                default_branch: None,
-                is_fork: false,
-                upstream: None,
-                upstream_full_path: None,
-                permissions: RepositoryPermissions::default(),
-                web_url: "https://github.com/team/repo".to_owned(),
-            },
+            mapped: crate::common::repository_summary(
+                RemoteRepositoryId::new("42").unwrap(),
+                "team/repo",
+                "https://github.com/team/repo",
+            ),
         }
     }
 }

@@ -40,6 +40,8 @@ mod changelog;
 mod cherry_pick;
 #[path = "../ci_insights.rs"]
 mod ci_insights;
+#[path = "../common/clone_fixture.rs"]
+mod clone_fixture;
 #[path = "../clone_operation.rs"]
 mod clone_operation;
 #[path = "../code_index.rs"]

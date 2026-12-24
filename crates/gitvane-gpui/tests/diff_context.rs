@@ -1,10 +1,9 @@
+use crate::diff_support::{file, numbered_line as numbered};
 use gitvane_gpui::model::{
     ContextDirection, DiffEffect, DiffLayout, DiffModel, DiffRow, initial_gaps,
 };
 use gitvane_gpui::theme;
-use shared_types::{
-    DiffContext, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
-};
+use shared_types::{DiffContext, DiffFile, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget};
 
 const FILE_LINES: u32 = 40;
 const HUNK_START: u32 = 11;
@@ -13,16 +12,6 @@ const LEADING_GAP: u32 = HUNK_START - 1;
 const TRAILING_START: u32 = HUNK_START + HUNK_LINES;
 const TRAILING_GAP: u32 = FILE_LINES + 1 - TRAILING_START;
 const GAP_ROWS: usize = 2;
-
-fn numbered(origin: DiffLineOrigin, number: u32) -> DiffLine {
-    DiffLine {
-        origin,
-        old_lineno: Some(number),
-        new_lineno: Some(number),
-        content: format!("line {number}\n"),
-        raw_content: Vec::new(),
-    }
-}
 
 fn changed_file() -> DiffFile {
     let lines = (HUNK_START..TRAILING_START)
@@ -37,14 +26,6 @@ fn changed_file() -> DiffFile {
             old_line_count: FILE_LINES,
             new_line_count: FILE_LINES,
         }),
-        context_unavailable_reason: None,
-        old_path: Some("a.rs".to_owned()),
-        new_path: Some("a.rs".to_owned()),
-        status: DiffFileStatus::Modified,
-        binary: false,
-        old_blob: None,
-        new_blob: None,
-        encoding: None,
         hunks: vec![DiffHunk {
             selection: None,
             header: "@@ -11,4 +11,4 @@".to_owned(),
@@ -54,7 +35,7 @@ fn changed_file() -> DiffFile {
             new_lines: HUNK_LINES,
             lines,
         }],
-        content_unchanged: false,
+        ..file("a.rs", Vec::new())
     }
 }
 

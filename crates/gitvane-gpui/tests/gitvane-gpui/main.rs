@@ -38,6 +38,8 @@ mod diff_presentation;
 mod diff_reload_keeps_view;
 #[path = "../diff_scope.rs"]
 mod diff_scope;
+#[path = "../diff_support/mod.rs"]
+mod diff_support;
 #[path = "../diff_viewer.rs"]
 mod diff_viewer;
 #[path = "../discard.rs"]

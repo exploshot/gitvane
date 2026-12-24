@@ -1,56 +1,28 @@
 #![cfg(unix)]
 
+use crate::clone_fixture::{NoStoredCredentials, request, request_from};
+
 use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use git_engine::{CredentialSource, MissingCredentialSource, RepositoryCredentials};
 use shared_errors::{Error, Result};
-use shared_types::remote_clone::{
-    CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneJobUpdate,
-    CloneUrl, RemoteCloneRequest,
-};
+use shared_types::remote_clone::{CloneCompletion, CloneJobUpdate};
 use shared_types::remote_protocol::RemoteCloneJobId;
 use workspace_runtime::clone_operation::{CloneJobRegistry, CloneProgressPublisher};
 
-const FIXTURE_URL: &str = "https://fixture.example.test/srv/repo.git";
 const WAIT_DEADLINE: Duration = Duration::from_secs(10);
 const JOB_A: &str = "clone-job-aaaaaa";
 const JOB_B: &str = "clone-job-bbbbbb";
-// Below the production retry budget in clone_operation.rs, so
-// the mitigation must still deliver the terminal update within it.
 const FLAKY_PUBLISH_FAILURES: u32 = 2;
 const FLAKY_PUBLISH_REFUSAL: &str = "flaky publisher: simulated terminal publish refusal";
 const DUPLICATE_JOB_ID_REFUSAL: &str = "remote clone job id is already active";
 const DESTINATION_CONFLICT_REFUSAL: &str = "remote clone destination is already active";
 
-struct NoStoredCredentials;
-
-impl RepositoryCredentials for NoStoredCredentials {
-    fn for_repository(&self, _: &Path, _: Arc<AtomicBool>) -> Arc<dyn CredentialSource> {
-        Arc::new(MissingCredentialSource)
-    }
-}
-
 fn job_id(value: &str) -> RemoteCloneJobId {
     RemoteCloneJobId::try_from(value.to_owned()).unwrap()
-}
-
-fn request(destination: &Path) -> RemoteCloneRequest {
-    request_from(FIXTURE_URL, destination)
-}
-
-fn request_from(url: &str, destination: &Path) -> RemoteCloneRequest {
-    RemoteCloneRequest::new(
-        CloneUrl::try_from(url.to_owned()).unwrap(),
-        CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
-        CloneCredentialMode::HostCredentials,
-        CloneDepthMode::Full,
-    )
-    .unwrap()
 }
 
 struct SilentPublisher;

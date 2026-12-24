@@ -1,5 +1,5 @@
 use gitvane_gpui::model::{DiffModel, DiffRead, FileLocation, diff_read};
-use shared_types::{AppSettings, DiffFile, DiffFileStatus, DiffHunk, DiffScope};
+use shared_types::{AppSettings, DiffFile, DiffHunk, DiffScope};
 
 const FILE: &str = "a.rs";
 const FILES: [(&str, usize); 2] = [(FILE, 1), ("b.rs", 3)];
@@ -14,19 +14,7 @@ fn file(path: &str, hunks: usize) -> DiffFile {
         new_lines: 1,
         lines: Vec::new(),
     };
-    DiffFile {
-        context: None,
-        context_unavailable_reason: None,
-        old_path: Some(path.to_owned()),
-        new_path: Some(path.to_owned()),
-        status: DiffFileStatus::Modified,
-        binary: false,
-        old_blob: None,
-        new_blob: None,
-        encoding: None,
-        hunks: vec![hunk; hunks],
-        content_unchanged: false,
-    }
+    crate::diff_support::file(path, vec![hunk; hunks])
 }
 
 #[test]

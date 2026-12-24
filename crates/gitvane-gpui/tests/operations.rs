@@ -1,8 +1,9 @@
+use crate::support::branch;
 use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    ConflictScope, ConflictSide, ConflictsModel, HistoryReorder, HunkChoice, HunkState, Listing,
+    ConflictScope, ConflictSide, ConflictsModel, HistoryReorder, HunkChoice, HunkState,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
     OperationRefusal, OperationsModel, RebaseDraft, ReorderOutcome, ReorderReason, RepositoryData,
     StepMove, classify_results, ends_conflicts, finish_plan, mutation_unavailable_reason,
@@ -14,12 +15,12 @@ use shared_types::history_reorder::{
 };
 use shared_types::{
     BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationRequest,
-    BranchIntegrationSession, BranchRef, CherryPickOutcome, CommitOutcome, ConflictBlob,
-    ConflictEditor, ConflictEditorHunk, ConflictHunk, ConflictResolutionChoice, MergeCleanup,
-    MergeConflict, MergeOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution,
-    RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase,
-    RebaseRecoveryUnavailable, RebaseRecoveryUnavailableReason, RebaseStep, RefKind,
-    RepositoryUnavailableReason, SubmoduleListing, SubtreeListing, WorktreeUnavailableReason,
+    BranchIntegrationSession, CherryPickOutcome, CommitOutcome, ConflictBlob, ConflictEditor,
+    ConflictEditorHunk, ConflictHunk, ConflictResolutionChoice, MergeCleanup, MergeConflict,
+    MergeOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution, RebasePause,
+    RebasePlan, RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase,
+    RebaseRecoveryUnavailable, RebaseRecoveryUnavailableReason, RebaseStep,
+    RepositoryUnavailableReason, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -31,47 +32,11 @@ const WORKTREE: &str = "/worktrees/integration";
 const EXPECTED_STEPS: usize = 3;
 const EXPECTED_FILES: usize = 2;
 
-fn branch(name: &str, is_head: bool, oid: &str) -> BranchRef {
-    BranchRef {
-        name: name.to_owned(),
-        full_name: format!("refs/heads/{name}"),
-        kind: RefKind::LocalBranch,
-        remote_name: None,
-        target_sha: oid.to_owned(),
-        is_head,
-        upstream: None,
-        ahead: 0,
-        behind: 0,
-    }
-}
-
 fn data() -> RepositoryData {
-    RepositoryData {
-        trunk: Listing::Listed("main".to_owned()),
-        common_directory: Some(std::path::PathBuf::from("/repo/.git")),
-        branches: vec![branch("main", true, HEAD_OID), branch("feature", false, FEATURE_OID)],
-        tags: Listing::Listed(Vec::new()),
-        remotes: Vec::new(),
-        fetch_status: Listing::Listed(Default::default()),
-        stashes: Vec::new(),
-        worktrees: Listing::Listed(Vec::new()),
-        submodules: Listing::Listed(SubmoduleListing {
-            entries: Vec::new(),
-            truncation: None,
-            issues: Vec::new(),
-        }),
-        subtrees: Listing::Listed(SubtreeListing {
-            entries: Vec::new(),
-            complete: true,
-            malformed_count: 0,
-        }),
-        uncounted: Default::default(),
-        merging: false,
-        rebasing: false,
-        cherry_picking: false,
-        reverting: false,
-        open_sequence: None,
-    }
+    crate::support::repository_data(vec![
+        branch("main", true, HEAD_OID),
+        branch("feature", false, FEATURE_OID),
+    ])
 }
 
 fn context<'a>(

@@ -1,49 +1,13 @@
+use crate::multiplan_fixture::release_snapshot;
 use shared_errors::Error;
 use shared_types::multiplan::*;
-use store::{
-    SqlStore, load_multiplan, open_app_sql_store, refresh_multiplan_content_hashes,
-    save_multiplan_at_revision,
-};
-use workspace_runtime::multiplan_actions::{create, list, mark_read, next};
+use store::{SqlStore, load_multiplan, open_app_sql_store};
+use workspace_runtime::multiplan_actions::{list, mark_read, next};
 
 fn fixture() -> (tempfile::TempDir, SqlStore, MultiplanSnapshot) {
     let directory = tempfile::tempdir().expect("directory");
     let store = open_app_sql_store(directory.path()).expect("store");
-    let created = create(&store, "Release".to_owned(), 1).expect("create");
-    let mut snapshot = created.snapshot;
-    let multiplan_id = snapshot.multiplan.id.clone();
-    snapshot.multiplan.repository_ids.push("repository".to_owned());
-    snapshot.groups.push(MultiplanGroup {
-        id: "group".to_owned(),
-        multiplan_id: multiplan_id.clone(),
-        label: "Group".to_owned(),
-        order: 0,
-    });
-    snapshot.prs.push(MultiplanPr {
-        id: "pr".to_owned(),
-        multiplan_id,
-        key: "GV-1".to_owned(),
-        source: MultiplanPrSource::Local { branch_ref: "refs/heads/feature".to_owned() },
-        repository_id: "repository".to_owned(),
-        repository: MultiplanRepository::unresolved("repository"),
-        repository_state: MultiplanRepositoryState::Available,
-        group_id: "group".to_owned(),
-        title: "Feature".to_owned(),
-        stack_id: None,
-        stack_position: None,
-        status: MultiplanPrStatus::NotStarted,
-        ci: MultiplanCiStatus::Green,
-        live_state: None,
-        content_hash: String::new(),
-        steps: Vec::new(),
-        verify_checks: Vec::new(),
-        size: MultiplanSize::S,
-        estimated_minutes: Some(5),
-        updated_at_ms: 1,
-    });
-    snapshot.multiplan.revision += 1;
-    refresh_multiplan_content_hashes(&mut snapshot).expect("hashes");
-    save_multiplan_at_revision(&store, snapshot.clone(), 1).expect("save");
+    let snapshot = release_snapshot(&store, Vec::new());
     (directory, store, snapshot)
 }
 

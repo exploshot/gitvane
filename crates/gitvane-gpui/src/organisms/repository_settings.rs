@@ -24,12 +24,12 @@ use crate::model::{
     agent_choice_label,
 };
 use crate::molecules::{
-    SettingRowMeta, SwitcherChoice, choice_row, empty_state, setting_row_frame, settings_group,
-    settings_groups, settings_row_frame,
+    SettingRowMeta, empty_state, setting_row_frame, settings_group, settings_groups,
+    settings_row_frame,
 };
 use crate::organisms::{
-    SettingsPageHeader, discard_confirmation, settings_nav_group, settings_page, settings_shell,
-    settings_tree_frame, settings_tree_row, tracker_empty_line,
+    SettingsPageHeader, agent_access_option_row, discard_confirmation, settings_nav_group,
+    settings_page, settings_shell, settings_tree_frame, settings_tree_row, tracker_empty_line,
 };
 use crate::theme;
 
@@ -160,29 +160,26 @@ fn access(body: &RepositoryAccessBody, on_action: &RepositorySettingsHandler) ->
     )
 }
 
-fn agent_access_option(
-    id: &'static str,
-    label: &'static str,
-    detail: &'static str,
-    choice: RepositoryAgentChoice,
-    current: Option<RepositoryAgentChoice>,
-    on_action: &RepositorySettingsHandler,
-) -> AnyElement {
-    let title = SharedString::from(label);
-    choice_row(SwitcherChoice {
-        id: SharedString::from(id),
-        leading: None,
-        title: title.clone(),
-        tooltip: title,
-        detail: Some(SharedString::from(detail)),
-        meta: None,
-        highlighted: current == Some(choice),
-        on_click: Box::new(action_click(
-            on_action,
-            RepositorySettingsAction::SetAgentChoice(choice),
-        )),
-    })
-}
+const AGENT_ACCESS_OPTIONS: [(&str, &str, &str, RepositoryAgentChoice); 3] = [
+    (
+        AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER,
+        copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
+        AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
+        RepositoryAgentChoice::OnThisComputer,
+    ),
+    (
+        AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM,
+        copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
+        AGENT_RUN_CHOICE_MICROVM_TEXT,
+        RepositoryAgentChoice::InMicroVm,
+    ),
+    (
+        AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED,
+        copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
+        AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
+        RepositoryAgentChoice::NotAllowed,
+    ),
+];
 
 fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHandler) -> Div {
     let current_line = match (body.loaded, body.current) {
@@ -195,32 +192,17 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
         .py_3()
         .child(muted_text(copy::agent_access_active_run_count(body.active_runs)))
         .into_any_element();
-    let options = [
-        agent_access_option(
-            AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER,
-            copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
-            AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
-            RepositoryAgentChoice::OnThisComputer,
-            body.current,
+    let options = AGENT_ACCESS_OPTIONS.map(|(id, label, detail, choice)| {
+        agent_access_option_row(
+            id,
+            label,
+            detail,
+            body.current == Some(choice),
+            RepositorySettingsAction::SetAgentChoice(choice),
             on_action,
-        ),
-        agent_access_option(
-            AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM,
-            copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
-            AGENT_RUN_CHOICE_MICROVM_TEXT,
-            RepositoryAgentChoice::InMicroVm,
-            body.current,
-            on_action,
-        ),
-        agent_access_option(
-            AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED,
-            copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
-            AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
-            RepositoryAgentChoice::NotAllowed,
-            body.current,
-            on_action,
-        ),
-    ];
+        )
+        .into_any_element()
+    });
     settings_group(
         RepositorySettingsTab::Agents.group_title(),
         None,

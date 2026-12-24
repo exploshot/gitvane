@@ -214,7 +214,7 @@ pub fn worktree_name_branch(name: &str, branch: &str) -> String {
     format!("{name}{DETAIL_SEPARATOR}{branch}")
 }
 pub const WORKTREE_ROW_UNAVAILABLE: &str = "Unavailable";
-pub const WORKTREE_OVERLAP_HINT_PREFIX: &str = "Also changed in";
+pub const WORKTREE_OVERLAP_HINT_PREFIX: &str = "Also uncommitted in";
 pub fn worktree_overlap_partner_line(
     partner: &str,
     files: &[String],

@@ -50,8 +50,8 @@ fn the_hint_groups_files_by_partner_without_overclaiming() {
     let hints = worktree_overlap_hints(&touched, &worktrees);
     let hint = hints.get(MAIN).expect("overlap hint for main");
 
-    assert!(hint.contains("Also changed in fix-login: a.rs"), "missing fix-login line: {hint}");
-    assert!(hint.contains("Also changed in feature-b: b.rs"), "missing feature-b line: {hint}");
+    assert!(hint.contains("Also uncommitted in fix-login: a.rs"), "missing fix-login line: {hint}");
+    assert!(hint.contains("Also uncommitted in feature-b: b.rs"), "missing feature-b line: {hint}");
     assert!(!hint.contains("fix-login: a.rs, b.rs"), "fix-login wrongly claimed b.rs too: {hint}");
     assert!(!hint.contains("feature-b: a.rs, b.rs"), "feature-b wrongly claimed a.rs too: {hint}");
 }

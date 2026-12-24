@@ -784,6 +784,8 @@ impl RepositoryView {
                     && let Some(counts) = self.inspected_working.change_counts()
                 {
                     self.worktree_counts.insert(path_text.clone(), WorktreeReadout::Counts(counts));
+                    self.worktree_touched
+                        .insert(path_text.clone(), self.inspected_working.touched_paths());
                 }
                 if target == WorkingTarget::Inspected {
                     self.select_first_inspected(cx);

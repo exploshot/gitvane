@@ -26,7 +26,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     CardView, IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter,
-    IssueView, IssuesAction, IssuesBody, ParentLink, times::absolute_label,
+    IssueView, IssuesAction, IssuesBody, times::absolute_label,
 };
 use crate::molecules::{
     DetailHeader, IssueMenu, IssueRowStyle, StatusOptions, action_row, centred_empty_state,
@@ -65,7 +65,7 @@ pub struct IssueDetail<'a> {
     pub detail_scroll: &'a ScrollHandle,
     pub expanded: bool,
     pub back_to: Option<SharedString>,
-    pub parent: Option<ParentLink>,
+    pub parent: Option<String>,
 }
 
 pub struct IssuesPanel<'a> {
@@ -266,7 +266,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
                 .children(parent.map(|parent| {
                     text_action(
                         ISSUE_DETAIL_PARENT_ID,
-                        copy::issue_parent_of(&parent.key),
+                        copy::issue_parent_of(&parent),
                         press(action_click(on_action, IssuesAction::OpenParent)),
                     )
                 }))

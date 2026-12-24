@@ -8,7 +8,7 @@ use gpui::{AnyElement, App, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ClickHandler, action_click, avatar, badge, muted_text, press,
-    pressable, section_title, skeleton_block, skeleton_line, status_dot, text_action,
+    pressable, skeleton_block, skeleton_line, status_dot, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -230,7 +230,6 @@ fn subtasks_section(
     let mut block =
         layout::column(layout::COMPACT)
             .debug_selector(|| ISSUE_SUBTASKS_SELECTOR.to_owned())
-            .child(section_title(copy::TRIAGE_SUBTASKS))
             .children(progress.map(|count| {
                 muted_text(copy::issue_subtasks_progress(count.resolved, count.total))
             }))
@@ -367,6 +366,7 @@ pub struct IssueDetailProps<'a> {
     pub issue: &'a TrackerIssuePreview,
     pub now: i64,
     pub attachments: Option<Div>,
+    pub composer: Option<Div>,
     pub pull_requests: Option<Div>,
     pub development: Div,
     pub on_issue: Option<&'a LinkedIssueOpen>,
@@ -388,6 +388,7 @@ pub fn issue_detail_content(
         issue,
         now,
         attachments,
+        composer,
         pull_requests,
         development,
         on_issue,
@@ -456,6 +457,7 @@ pub fn issue_detail_content(
         .debug_selector(|| ISSUE_RICH_CONTENT_SELECTOR.to_owned())
         .children(description_section)
         .children(attachments.map(|body| section(copy::TRIAGE_FILES, body)))
+        .children(composer)
         .children(
             comments_section(issue, now, comment_order, comment_expanded, &mut markdown, on_action)
                 .map(|body| section(copy::TRIAGE_COMMENTS, body)),
@@ -467,7 +469,10 @@ pub fn issue_detail_content(
         .child(section(copy::TRIAGE_DETAILS, fields))
         .child(section(copy::JIRA_DEVELOPMENT, development));
     let late = layout::column(layout::NORMAL)
-        .children(subtasks_section(issue, on_issue, subtasks_show_all, on_action))
+        .children(
+            subtasks_section(issue, on_issue, subtasks_show_all, on_action)
+                .map(|body| section(copy::TRIAGE_SUBTASKS, body)),
+        )
         .children(
             linked_issues_section(issue, on_issue, linked_resolved_expanded, on_action)
                 .map(|body| section(copy::ISSUE_LINKED_ISSUES, body)),

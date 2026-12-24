@@ -319,7 +319,13 @@ fn following_the_cursor_preserves_unsent_drafts() {
     let _ = model.select(0);
     assert_eq!(model.comment(), "keep");
     assert_eq!(model.pull_request_url(), "https://example.org");
-    model.clear_comment();
+    let target = model.selected().expect("selected").clone();
+    model.settle_comment(&target, "posted earlier");
+    let _ = model.select(1);
+    assert_eq!(model.comment(), "");
+    let _ = model.select(0);
+    assert_eq!(model.comment(), "keep");
+    model.settle_comment(&target, "keep");
     model.clear_pull_request();
     assert!(model.can_follow_cursor());
 }

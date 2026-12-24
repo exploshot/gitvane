@@ -64,7 +64,7 @@ pub(super) struct Triage {
     links_connection: Option<String>,
     links_revision: u64,
     collapsed: std::collections::BTreeSet<&'static str>,
-    inbox: Inbox,
+    pub(super) inbox: Inbox,
     editor: Option<Editor>,
     limit_draft: Option<(Editor, String)>,
     transitions: Vec<IssueTransition>,
@@ -836,7 +836,7 @@ impl RepositoryView {
                         "triage-detail-{}",
                         issue.issue_id
                     )))
-                    .child(self.triage_detail(issue, cx).stacked()),
+                    .child(self.triage_detail(issue, None, cx).stacked()),
                 ),
             );
         }
@@ -1002,6 +1002,7 @@ impl RepositoryView {
     pub(super) fn triage_detail(
         &self,
         issue: &TrackerIssuePreview,
+        composer: Option<Div>,
         cx: &mut Context<Self>,
     ) -> crate::molecules::DetailColumns {
         let images = self
@@ -1150,6 +1151,7 @@ impl RepositoryView {
             issue,
             now: epoch_seconds(SystemTime::now()),
             attachments,
+            composer,
             pull_requests,
             development,
             on_issue: Some(&on_linked),

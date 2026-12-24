@@ -338,7 +338,7 @@ pub enum IssuesBody {
     Unlinked(Vec<IssueRow>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct IssueTarget {
     pub connection_id: String,
     pub issue_id: String,
@@ -513,7 +513,7 @@ pub struct IssuesModel {
     transition_choice: usize,
     status_menu: bool,
     detail_expanded: bool,
-    comment: String,
+    comments: BTreeMap<IssueTarget, String>,
     pull_request_url: String,
     pull_request_title: String,
     write_busy: bool,
@@ -625,27 +625,15 @@ pub fn is_subtask_of_relation(link_type: &str) -> bool {
     link_type.eq_ignore_ascii_case("subtask of")
 }
 
-#[derive(Debug, Clone)]
-pub struct ParentLink {
-    pub key: String,
-    pub title: String,
-    pub state: Option<TrackerField>,
-}
-
-pub fn parent_link(issue: &TrackerIssuePreview) -> Option<ParentLink> {
+pub fn parent_key(issue: &TrackerIssuePreview) -> Option<String> {
     if let Some(link) =
         issue.linked_issues.iter().find(|link| is_subtask_of_relation(&link.link_type))
     {
-        return Some(ParentLink {
-            key: link.issue_id.clone(),
-            title: link.summary.clone(),
-            state: link.state.clone(),
-        });
+        return Some(link.issue_id.clone());
     }
     let more_fields = &issue.details.as_ref()?.jira.as_ref()?.more_fields;
     let (_, value) = more_fields.iter().find(|(kind, _)| *kind == JiraFieldKind::Parent)?;
-    let (key, title) = value.split_once(copy::DETAIL_SEPARATOR)?;
-    Some(ParentLink { key: key.to_owned(), title: title.to_owned(), state: None })
+    value.split(copy::DETAIL_SEPARATOR).next().map(str::to_owned)
 }
 
 fn mentions_provider_work_branch(branch: &str, number: &str) -> bool {
@@ -871,16 +859,28 @@ impl IssuesModel {
         }
     }
 
-    pub fn append_provider_comment(&mut self, number: u64, comment: IssueComment) {
+    pub fn append_provider_comment(
+        &mut self,
+        repository: &ProviderRepository,
+        number: u64,
+        comment: IssueComment,
+    ) {
         let ProviderListing::Linked(linked) = &mut self.provider else { return };
+        if linked.repository.connection_id != repository.connection_id
+            || linked.repository.remote_id != repository.remote_id
+        {
+            return;
+        }
         let Some(entry) = linked.entries.iter_mut().find(|entry| entry.number == number) else {
             return;
         };
         if let Some(count) = entry.preview.comment_count.as_mut() {
             *count += 1;
         }
-        if let Some(comments) =
-            entry.preview.details.as_mut().and_then(|details| details.comments.as_mut())
+        self.provider_detail_loads.begin();
+        if details_complete(&entry.preview)
+            && let Some(comments) =
+                entry.preview.details.as_mut().and_then(|details| details.comments.as_mut())
         {
             comments.push(comment);
         }
@@ -1510,7 +1510,7 @@ impl IssuesModel {
     }
 
     pub fn can_follow_cursor(&self) -> bool {
-        self.comment.is_empty()
+        self.comment().is_empty()
             && self.pull_request_url.is_empty()
             && self.pull_request_title.is_empty()
             && !self.write_busy
@@ -1536,7 +1536,6 @@ impl IssuesModel {
         }
         self.selected = target;
         self.clear_transitions();
-        self.comment.clear();
         self.clear_pull_request();
         self.queue_scroll_restore(Point::default());
         self.describe()
@@ -1815,11 +1814,16 @@ impl IssuesModel {
     }
 
     pub fn comment(&self) -> &str {
-        &self.comment
+        self.selected
+            .as_ref()
+            .and_then(|target| self.comments.get(target))
+            .map_or("", String::as_str)
     }
 
     pub fn set_comment(&mut self, comment: String) {
-        self.comment = comment;
+        if let Some(target) = &self.selected {
+            self.comments.insert(target.clone(), comment);
+        }
     }
 
     pub fn pull_request_url(&self) -> &str {
@@ -1838,8 +1842,22 @@ impl IssuesModel {
         self.pull_request_title = title;
     }
 
-    pub fn clear_comment(&mut self) {
-        self.comment.clear();
+    pub fn settle_comment(&mut self, target: &IssueTarget, posted: &str) {
+        if self.comments.get(target).is_some_and(|draft| draft.trim() == posted) {
+            self.comments.remove(target);
+        }
+    }
+
+    pub fn settle_pull_request(&mut self, target: &IssueTarget) {
+        if self.selected.as_ref() == Some(target) {
+            self.clear_pull_request();
+        }
+    }
+
+    pub fn settle_transitions(&mut self, target: &IssueTarget) {
+        if self.selected.as_ref() == Some(target) {
+            self.clear_transitions();
+        }
     }
 
     pub fn clear_pull_request(&mut self) {
@@ -1862,7 +1880,7 @@ impl IssuesModel {
     }
 
     pub fn comment_body(&self) -> Option<String> {
-        let body = self.comment.trim();
+        let body = self.comment().trim();
         (!body.is_empty()).then(|| body.to_owned())
     }
 

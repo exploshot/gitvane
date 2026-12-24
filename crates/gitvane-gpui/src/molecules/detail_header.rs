@@ -26,7 +26,7 @@ pub fn detail_header(header: DetailHeader) -> Div {
                         .child(
                             layout::inline(layout::NORMAL)
                                 .items_center()
-                                .flex_grow()
+                                .flex_grow(1.0)
                                 .children(key)
                                 .children(state),
                         )

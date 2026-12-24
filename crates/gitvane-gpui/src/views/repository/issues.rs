@@ -48,7 +48,7 @@ enum ReferenceOrigin {
     Back(Point<Pixels>),
 }
 
-type JiraWritten = (&'static str, fn(&mut IssuesModel));
+type JiraWritten = (&'static str, Box<dyn FnOnce(&mut IssuesModel, &IssueTarget)>);
 
 pub(super) fn shift_issue_scroll(handle: &gpui::ScrollHandle, before: usize, after: usize) {
     if before != after {
@@ -180,7 +180,7 @@ impl RepositoryView {
             IssuesAction::LinkPullRequest => self.start_jira(
                 copy::JOB_LINKING_JIRA_PR,
                 copy::JIRA_LINK_FAILED,
-                Some((copy::JIRA_PR_LINKED, IssuesModel::clear_pull_request)),
+                Some((copy::JIRA_PR_LINKED, Box::new(IssuesModel::settle_pull_request))),
                 self.issues
                     .pull_request_link()
                     .map(|(url, title)| JiraIssueAction::RemotePrLink { url, title }),
@@ -696,9 +696,9 @@ impl RepositoryView {
         let Some(index) = self.issues.selected_index() else { return };
         let Some(preview) = self.issues.visible().get(index).copied() else { return };
         let issue = self.issues.detail_issue(preview);
-        let Some(parent) = crate::model::parent_link(issue) else { return };
+        let Some(parent) = crate::model::parent_key(issue) else { return };
         let connection = issue.connection_id.clone();
-        self.open_linked_issue(&parent.key, Some(&connection), cx);
+        self.open_linked_issue(&parent, Some(&connection), cx);
     }
 
     fn resolve_reference(
@@ -937,7 +937,7 @@ impl RepositoryView {
             self.start_jira(
                 copy::JOB_APPLYING_ISSUE_TRANSITION,
                 copy::ISSUE_TRANSITION_FAILED,
-                Some((copy::ISSUE_TRANSITIONED, IssuesModel::clear_transitions)),
+                Some((copy::ISSUE_TRANSITIONED, Box::new(IssuesModel::settle_transitions))),
                 self.issues.chosen_transition_id().map(JiraIssueAction::Transition),
                 cx,
             );
@@ -960,22 +960,31 @@ impl RepositoryView {
     }
 
     fn post_issue_comment(&mut self, cx: &mut Context<Self>) {
+        let (Some(target), Some(body)) =
+            (self.issues.selected().cloned(), self.issues.comment_body())
+        else {
+            return;
+        };
         let provider =
             self.issues.selected_index().and_then(|index| self.issues.provider_target(index));
-        let (Some((repository, number)), Some(target), Some(body)) =
-            (provider, self.issues.selected().cloned(), self.issues.comment_body())
-        else {
+        let posted = body.clone();
+        let Some((repository, number)) = provider else {
             self.start_jira(
                 copy::JOB_COMMENTING_JIRA_ISSUE,
                 copy::JIRA_COMMENT_FAILED,
-                Some((copy::JIRA_COMMENTED, IssuesModel::clear_comment)),
-                self.issues.comment_body().map(JiraIssueAction::Comment),
+                Some((
+                    copy::JIRA_COMMENTED,
+                    Box::new(move |issues: &mut IssuesModel, target: &IssueTarget| {
+                        issues.settle_comment(target, &posted)
+                    }),
+                )),
+                Some(JiraIssueAction::Comment(body)),
                 cx,
             );
             return;
         };
         let posting = self.runtime.post_issue_comment(ProviderIssueCommentRequest {
-            repository,
+            repository: repository.clone(),
             number,
             body,
         });
@@ -986,9 +995,10 @@ impl RepositoryView {
             move |view, outcome, cx| match outcome {
                 ProviderIssueCommentOutcome::Posted { comment } => {
                     view.announce(copy::ISSUE_COMMENTED, cx);
-                    view.issues.append_provider_comment(number, comment);
-                    if view.issues.selected() == Some(&target) {
-                        view.issues.clear_comment();
+                    view.issues.append_provider_comment(&repository, number, comment);
+                    view.issues.settle_comment(&target, &posted);
+                    if let Some(index) = view.issues.selected_index() {
+                        view.load_provider_issue_detail(index, cx);
                     }
                 }
                 ProviderIssueCommentOutcome::Uncertain { detail } => {
@@ -1041,9 +1051,7 @@ impl RepositoryView {
             move |view, transitions, cx| match written {
                 Some((line, clear)) => {
                     view.announce(line, cx);
-                    if view.issues.selected() == Some(&target) {
-                        clear(&mut view.issues);
-                    }
+                    clear(&mut view.issues, &target);
                     view.refresh_issues(cx);
                 }
                 None => view.issues.set_transitions(&target, transitions),
@@ -1146,14 +1154,15 @@ impl RepositoryView {
                 let expanded = self.issues.detail_expanded();
                 let stacked = !expanded || width < theme::DETAIL_STACKED_BELOW_PX;
                 let detail_issue = self.issues.detail_issue(issue);
-                let mut sections = self.triage_detail(detail_issue, cx);
-                if view.jira || self.issues.provider_target(*index).is_some() {
-                    sections.read = sections.read.child(issue_comment_box(
-                        self.issue_comment_field(cx),
-                        !self.issues.write_busy() && self.issues.comment_body().is_some(),
-                        &self.issues_handler(cx),
-                    ));
-                }
+                let composer =
+                    (view.jira || self.issues.provider_target(*index).is_some()).then(|| {
+                        issue_comment_box(
+                            self.issue_comment_field(cx),
+                            !self.issues.write_busy() && self.issues.comment_body().is_some(),
+                            &self.issues_handler(cx),
+                        )
+                    });
+                let sections = self.triage_detail(detail_issue, composer, cx);
                 let rich = crate::molecules::detail_columns(sections, stacked);
                 IssueDetail {
                     index: *index,
@@ -1175,7 +1184,7 @@ impl RepositoryView {
                                 .saved_query_suspended()
                                 .then(|| gpui::SharedString::from(copy::ISSUE_BACK_TO_SAVED_QUERY))
                         }),
-                    parent: crate::model::parent_link(detail_issue),
+                    parent: crate::model::parent_key(detail_issue),
                     jira,
                 }
             }),

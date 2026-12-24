@@ -3,7 +3,7 @@ use git2::{BranchType, ErrorCode, Oid, Reference, Repository};
 use shared_errors::{BranchRemovalRejection, BranchVerdictKind, Error};
 use shared_types::{
     BranchGoneUniqueContentEvidence, BranchHygieneVerdict, BranchRemovalOutcome,
-    BranchRemovalRequest, BranchRemovalUndo,
+    BranchRemovalRequest,
 };
 
 use crate::{
@@ -13,42 +13,14 @@ use crate::{
     repository::{git_err, open_repository},
     validation::local_branch_name_is_valid,
     worktrees::{
-        StagedWorktreeRemoval, finish_staged_worktree_removal, get_worktree_state, list_worktrees,
-        stage_worktree_removal,
+        StagedWorktreeRemoval, get_worktree_state, list_worktrees, stage_worktree_removal,
     },
 };
 
-pub use crate::branch_hygiene::BRANCH_REMOVAL_BACKUP_REF_PREFIX;
-pub const BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH: usize = 3;
-
 const REMOVE_OPERATION: &str = "remove_branch_and_worktree";
-const UNDO_OPERATION: &str = "undo_branch_removal";
-const REFLOG_MESSAGE: &str = "gitvane: branch removal backup";
 const REF_NAME_NOT_UTF8: &str = "branch removal ref name is not valid UTF-8";
-const BACKUP_REF_NAME_INVALID: &str = "derived branch removal backup ref name is invalid";
-
-pub fn remove_branch_and_worktree(
-    repo_path: &str,
-    base_ref: &str,
-    request: &BranchRemovalRequest,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<BranchRemovalOutcome, Error> {
-    let mut staged = None;
-    let removed = stage_removal(repo_path, base_ref, request, environment, &mut staged);
-    finish_staged_worktree_removal(removed, staged)
-}
 
 pub fn stage_branch_and_worktree_removal(
-    repo_path: &str,
-    base_ref: &str,
-    request: &BranchRemovalRequest,
-    environment: crate::GitEnvironmentPolicy,
-    staged: &mut Option<StagedWorktreeRemoval>,
-) -> Result<BranchRemovalOutcome, Error> {
-    stage_removal(repo_path, base_ref, request, environment, staged)
-}
-
-fn stage_removal(
     repo_path: &str,
     base_ref: &str,
     request: &BranchRemovalRequest,
@@ -189,8 +161,6 @@ fn stage_removal(
     }
 
     require_clean_operation(&repository)?;
-    let backup_ref = write_removal_backup(&repository, branch_name, current_tip)?;
-    prune_removal_backups(&repository, branch_name, environment)?;
 
     refuse_branch_claim(&repository, branch_name)?;
     let removed_worktree_path = match &bound_worktree {
@@ -211,11 +181,13 @@ fn stage_removal(
             None => err,
         }
     })?;
+    if let Err(error) = crate::checkout::remove_branch_config(&repository, branch_name) {
+        tracing::warn!(%error, "deleted branch config was not removed");
+    }
 
     Ok(BranchRemovalOutcome {
         branch_name: branch_name.to_string(),
         removed_worktree_path,
-        backup_ref,
         cleanup_recovery: Vec::new(),
     })
 }
@@ -262,147 +234,6 @@ fn delete_locked_branch(
 
     transaction.remove(&full_branch_ref)?;
     transaction.finish()
-}
-
-pub fn undo_branch_removal(repo_path: &str, branch_name: &str) -> Result<BranchRemovalUndo, Error> {
-    let repository = open_repository(repo_path)?;
-    let scope = backup_scope(branch_name);
-    let glob = format!("{scope}*");
-    let references =
-        repository.references_glob(&glob).map_err(|err| git_err(UNDO_OPERATION, err))?;
-
-    let mut latest: Option<(u128, Oid)> = None;
-    for reference in references {
-        let reference = reference.map_err(|err| git_err(UNDO_OPERATION, err))?;
-        let sequence = backup_sequence(&reference, &scope)?;
-        let ref_name = resolved_ref_name(&reference)?;
-        let target = reference
-            .target()
-            .ok_or(Error::GitRefNotFound { operation: UNDO_OPERATION, git_ref: ref_name })?;
-        let is_newer = match latest {
-            Some((newest, _)) => sequence > newest,
-            None => true,
-        };
-        if is_newer {
-            latest = Some((sequence, target));
-        }
-    }
-    let Some((_, tip)) = latest else {
-        return Err(rejected(BranchRemovalRejection::BackupNotFound {
-            branch_name: branch_name.to_string(),
-        }));
-    };
-
-    if repository.find_branch(branch_name, BranchType::Local).is_ok() {
-        return Err(rejected(BranchRemovalRejection::BranchAlreadyExists {
-            branch_name: branch_name.to_string(),
-        }));
-    }
-
-    let commit = repository.find_commit(tip).map_err(|err| git_err(UNDO_OPERATION, err))?;
-    repository.branch(branch_name, &commit, false).map_err(|err| {
-        if err.code() == ErrorCode::Exists {
-            rejected(BranchRemovalRejection::BranchAlreadyExists {
-                branch_name: branch_name.to_string(),
-            })
-        } else {
-            git_err(UNDO_OPERATION, err)
-        }
-    })?;
-
-    Ok(BranchRemovalUndo {
-        branch_name: branch_name.to_string(),
-        restored_tip_oid: tip.to_string(),
-    })
-}
-
-fn write_removal_backup(
-    repository: &Repository,
-    branch_name: &str,
-    tip: Oid,
-) -> Result<String, Error> {
-    let sequence = next_backup_sequence(repository, branch_name)?;
-    let ref_name = backup_ref_name(branch_name, sequence);
-    if !Reference::is_valid_name(&ref_name) {
-        return Err(Error::Validation { reason: BACKUP_REF_NAME_INVALID.to_string() });
-    }
-    repository.reference(&ref_name, tip, false, REFLOG_MESSAGE).map_err(|err| {
-        if backup_ref_name_is_taken(err.code()) {
-            rejected(BranchRemovalRejection::BackupRefCollision {
-                branch_name: branch_name.to_string(),
-                ref_name: ref_name.clone(),
-            })
-        } else {
-            git_err(REMOVE_OPERATION, err)
-        }
-    })?;
-    Ok(ref_name)
-}
-
-fn backup_ref_name_is_taken(code: ErrorCode) -> bool {
-    matches!(code, ErrorCode::Exists | ErrorCode::Locked)
-}
-
-fn next_backup_sequence(repository: &Repository, branch_name: &str) -> Result<u128, Error> {
-    let scope = backup_scope(branch_name);
-    let glob = format!("{scope}*");
-    let references =
-        repository.references_glob(&glob).map_err(|err| git_err(REMOVE_OPERATION, err))?;
-
-    let mut highest: Option<u128> = None;
-    for reference in references {
-        let reference = reference.map_err(|err| git_err(REMOVE_OPERATION, err))?;
-        let sequence = backup_sequence(&reference, &scope)?;
-        highest = Some(match highest {
-            Some(current) => current.max(sequence),
-            None => sequence,
-        });
-    }
-    Ok(match highest {
-        Some(value) => value.saturating_add(1),
-        None => 0,
-    })
-}
-
-fn prune_removal_backups(
-    repository: &Repository,
-    branch_name: &str,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    let scope = backup_scope(branch_name);
-    let glob = format!("{scope}*");
-    let references =
-        repository.references_glob(&glob).map_err(|err| git_err(REMOVE_OPERATION, err))?;
-
-    let mut backups: Vec<(u128, Reference<'_>)> = Vec::new();
-    for reference in references {
-        let reference = reference.map_err(|err| git_err(REMOVE_OPERATION, err))?;
-        let sequence = backup_sequence(&reference, &scope)?;
-        backups.push((sequence, reference));
-    }
-    backups.sort_by_key(|left| std::cmp::Reverse(left.0));
-    for (_, reference) in backups.into_iter().skip(BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH) {
-        crate::ref_transaction::delete_reference(repository, &reference, environment)?;
-    }
-    Ok(())
-}
-
-fn backup_scope(branch_name: &str) -> String {
-    format!("{BRANCH_REMOVAL_BACKUP_REF_PREFIX}{branch_name}/")
-}
-
-fn backup_ref_name(branch_name: &str, sequence: u128) -> String {
-    format!("{}{sequence}", backup_scope(branch_name))
-}
-
-fn backup_sequence(reference: &Reference<'_>, scope: &str) -> Result<u128, Error> {
-    let ref_name = resolved_ref_name(reference)?;
-    let suffix = ref_name
-        .strip_prefix(scope)
-        .ok_or_else(|| Error::Validation { reason: BACKUP_REF_NAME_INVALID.to_string() })?;
-    suffix
-        .parse::<u128>()
-        .map_err(|source| Error::BranchRemovalBackupRefMalformed { ref_name, source })
 }
 
 fn resolved_ref_name(reference: &Reference<'_>) -> Result<String, Error> {

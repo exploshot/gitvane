@@ -4,8 +4,8 @@ use shared_errors::Error;
 use shared_errors::Result as SharedResult;
 use shared_types::{
     BranchHealthReason, BranchHealthReport, BranchHealthRow, BranchHygieneEntry,
-    BranchHygieneReport, BranchHygieneVerdict, BranchRemovalOutcome, BranchRemovalRequest,
-    BranchRemovalUndo, BranchWorktreeCleanliness, MergeCleanup, MergeCleanupRecoveryOutcome,
+    BranchHygieneReport, BranchHygieneVerdict, BranchWorktreeCleanliness, MergeCleanup,
+    MergeCleanupRecoveryOutcome,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -403,19 +403,6 @@ fn rank_health_rows(rows: &mut [BranchHealthRow]) {
     rows.sort_by(|left, right| {
         right.debt.cmp(&left.debt).then_with(|| left.branch_name.cmp(&right.branch_name))
     });
-}
-
-pub fn remove(
-    repo_path: &str,
-    base_ref: &str,
-    request: &BranchRemovalRequest,
-    environment: git_engine::GitEnvironmentPolicy,
-) -> SharedResult<BranchRemovalOutcome> {
-    git_engine::remove_branch_and_worktree(repo_path, base_ref, request, environment)
-}
-
-pub fn undo(repo_path: &str, branch_name: &str) -> SharedResult<BranchRemovalUndo> {
-    git_engine::undo_branch_removal(repo_path, branch_name)
 }
 
 pub fn protected_worktree_bases(repo_path: &str) -> SharedResult<HashSet<String>> {

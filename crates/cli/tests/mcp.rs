@@ -1664,8 +1664,9 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
         "git.conflicts.resolve-plan",
         "branch.hygiene",
         "branch.hygiene.remove",
-        "branch.hygiene.undo",
     ];
+    assert!(tools.len() >= expected.len());
+    assert!(tools.iter().all(|tool| tool["name"] != "branch.hygiene.undo"));
     for &name in &expected {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
         assert_eq!(tool["inputSchema"]["additionalProperties"], false);

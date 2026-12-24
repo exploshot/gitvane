@@ -906,4 +906,6 @@ ipc_refusal!(IpcUndoRefusal, UndoRejection {
     EntryChanged,
     NeedsConfirmation { .. },
     UnsupportedEffect { .. },
+    DeletionNotRecordable { .. },
+    DeletedWithoutUndo { .. },
 });

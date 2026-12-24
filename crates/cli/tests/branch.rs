@@ -510,7 +510,7 @@ fn branch_hygiene_cleanup_skips_new_worktree_at_base_with_typed_reason() {
 }
 
 #[test]
-fn branch_hygiene_remove_fresh_at_base_removes_ignored_only_worktree_and_keeps_backup() {
+fn branch_hygiene_remove_fresh_at_base_uses_journal_without_rebuilding_worktree() {
     let (fixture, worktree_path, request) = fresh_removal_fixture();
     let (remove_exit, removed) =
         json_in(&fixture.path, ["branch", "hygiene", "remove", "HEAD", &request, "--yes"]);
@@ -521,13 +521,10 @@ fn branch_hygiene_remove_fresh_at_base_removes_ignored_only_worktree_and_keeps_b
     assert_eq!(removed["result"]["removedWorktreePath"], worktree_path.to_str().unwrap());
     assert!(!worktree_path.exists());
     assert!(fixture.repo.find_branch(FRESH_BRANCH, BranchType::Local).is_err());
-    let backup_ref = removed["result"]["backupRef"].as_str().unwrap();
-    assert_eq!(fixture.repo.find_reference(backup_ref).unwrap().target(), Some(fixture.head));
-
-    let (undo_exit, undone) =
-        json_in(&fixture.path, ["branch", "hygiene", "undo", FRESH_BRANCH, "--yes"]);
+    let (undo_exit, undone) = json_in(&fixture.path, ["undo", "--yes"]);
     assert_eq!(undo_exit, 0, "{undone}");
-    assert_eq!(undone["result"]["restoredTipOid"], fixture.head.to_string());
+    assert_eq!(undone["result"]["data"]["step"]["kind"], "deleteBranch");
+    assert!(!worktree_path.exists());
     assert_eq!(
         fixture.repo.find_branch(FRESH_BRANCH, BranchType::Local).unwrap().get().target(),
         Some(fixture.head)

@@ -214,14 +214,6 @@ pub struct BranchRemovalRequest {
 pub struct BranchRemovalOutcome {
     pub branch_name: String,
     pub removed_worktree_path: Option<String>,
-    pub backup_ref: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cleanup_recovery: Vec<MergeCleanupRecoveryOutcome>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BranchRemovalUndo {
-    pub branch_name: String,
-    pub restored_tip_oid: String,
 }

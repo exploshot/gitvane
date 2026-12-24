@@ -123,7 +123,7 @@ fn public_branch_mutations_preserve_real_linked_rebases_and_bisects() {
                 "restack" => {
                     apply_with(&scenario, &(), &mut RecordingJournal::default()).unwrap_err()
                 }
-                "remove-worktree" => git_engine::remove_branch_and_worktree(
+                "remove-worktree" => crate::common::remove_branch_and_worktree(
                     scenario.repo_path(),
                     MAIN_BRANCH,
                     &shared_types::BranchRemovalRequest {

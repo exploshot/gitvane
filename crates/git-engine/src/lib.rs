@@ -533,10 +533,7 @@ pub use branch_hygiene::{
     classify_local_branch, linked_worktree_admin_is_fresh, scan_local_branches,
 };
 mod branch_removal;
-pub use branch_removal::{
-    BRANCH_REMOVAL_BACKUP_REF_PREFIX, BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
-    remove_branch_and_worktree, stage_branch_and_worktree_removal, undo_branch_removal,
-};
+pub use branch_removal::stage_branch_and_worktree_removal;
 mod stack_merge_detection;
 pub use stack_merge_detection::{
     BoundedCommitWalk, STACK_MERGE_DETECTION_MAX_COMMITS, StackMergeDetector,

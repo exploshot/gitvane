@@ -415,8 +415,7 @@ pub const LEASE_BREAK_WARNING: &str =
 pub const DROP_STASH_TITLE: &str = "Drop this stash?";
 pub const DROP_STASH_WARNING: &str = "The stash entry is deleted and cannot be restored.";
 pub const REMOVE_BRANCH_TITLE: &str = "Remove this branch?";
-pub const REMOVE_BRANCH_WARNING: &str =
-    "The branch and its worktree are removed. A backup ref is kept for undo.";
+pub const REMOVE_BRANCH_WARNING: &str = "The branch and its worktree are removed. Undo restores the branch, not the worktree directory.";
 
 pub fn remove_branch_subject(name: &str) -> String {
     format!("{HEALTH_REMOVE} {name}")

@@ -11,9 +11,9 @@ use shared_errors::Error;
 use shared_types::history_purge::{PurgeReport, PurgeRequest};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchFastForwardOutcome, BranchFastForwardRequest,
-    BranchRemovalOutcome, BranchRemovalRequest, BranchRemovalUndo, BranchRenameRequest,
-    BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest, CherryPickOutcome, CommitOutcome,
-    CommitRequest, DiffTarget, HunkSelection, JobId,
+    BranchRemovalOutcome, BranchRemovalRequest, BranchRenameRequest, BranchUpstreamRequest,
+    CheckoutOutcome, CheckoutRequest, CherryPickOutcome, CommitOutcome, CommitRequest, DiffTarget,
+    HunkSelection, JobId,
 };
 use shared_types::{BranchIntegrationOutcome, BranchIntegrationRequest};
 use shared_types::{
@@ -193,9 +193,6 @@ pub enum MutationOperation {
     RemoveBranchAndWorktree {
         base_ref: String,
         request: BranchRemovalRequest,
-    },
-    UndoBranchRemoval {
-        branch_name: String,
     },
 
     AddWorktree {
@@ -438,7 +435,6 @@ pub enum MutationResult {
     AbortBranchIntegrationRebase(()),
     CleanupBranch(shared_types::MergeCleanup),
     RemoveBranchAndWorktree(BranchRemovalOutcome),
-    UndoBranchRemoval(BranchRemovalUndo),
 
     AddWorktree(WorktreeState),
     AddWorktreeFromStart(WorktreeState),
@@ -587,7 +583,6 @@ impl MutationOperation {
             Self::AbortBranchIntegrationRebase { .. } => "abort_branch_integration_rebase",
             Self::CleanupBranch { .. } => "cleanup_branch",
             Self::RemoveBranchAndWorktree { .. } => "remove_branch_and_worktree",
-            Self::UndoBranchRemoval { .. } => "undo_branch_removal",
             Self::AddWorktree { .. } => "add_worktree",
             Self::AddWorktreeFromStart { .. } => "add_worktree_from_start",
             Self::AddWorktreeAtRevision { .. } => "add_worktree_at_revision",
@@ -700,7 +695,6 @@ impl MutationResult {
         into_continue_rebase_plan => ContinueRebase: RebaseExecution,
         into_resolve_merge_conflicts => ResolveConflicts: (),
         into_remove_branch_and_worktree => RemoveBranchAndWorktree: BranchRemovalOutcome,
-        into_undo_branch_removal => UndoBranchRemoval: BranchRemovalUndo,
         into_abort_rebase => AbortRebase: RebaseRecovery,
         into_integrate_branches => IntegrateBranches: BranchIntegrationOutcome,
         into_resolve_branch_integration_conflicts => ResolveBranchIntegrationConflicts: (),
@@ -824,7 +818,6 @@ impl MutationResult {
                     Self::RemoveBranchAndWorktree(_),
                     MutationOperation::RemoveBranchAndWorktree { .. }
                 )
-                | (Self::UndoBranchRemoval(_), MutationOperation::UndoBranchRemoval { .. })
                 | (Self::AddWorktree(_), MutationOperation::AddWorktree { .. })
                 | (Self::AddWorktreeFromStart(_), MutationOperation::AddWorktreeFromStart { .. })
                 | (Self::AddWorktreeAtRevision(_), MutationOperation::AddWorktreeAtRevision { .. })
@@ -1116,7 +1109,7 @@ where
                 };
                 result = Some(admission.with_binding(|| {
                     let scope = crate::undo::undo_scope(path, &operation);
-                    crate::undo::journalled(path, scope, environment, dispatch)
+                    crate::undo::journalled_mutation(path, scope, environment, dispatch)
                 })?);
                 Ok(())
             });
@@ -1132,10 +1125,13 @@ where
                 tracing::info!("worktree files are deleted after the caller left");
             }
             executed?;
-            let mut result = result.ok_or_else(|| Error::Validation {
+            let (mut result, missing) = result.ok_or_else(|| Error::Validation {
                 reason: "mutation publication returned no result".to_owned(),
             })?;
             crate::lease_gate::discard_removed_worktrees(&scope, &admission, removed, &mut result)?;
+            if let Some(missing) = missing {
+                crate::undo::report_missing_step(&mut result, missing)?;
+            }
             Ok(result)
         })
         .await;
@@ -1303,10 +1299,6 @@ fn dispatch_mutation(
                 staged,
             )
             .map(MutationResult::RemoveBranchAndWorktree)
-        }
-        MutationOperation::UndoBranchRemoval { branch_name } => {
-            git_engine::undo_branch_removal(path, &branch_name)
-                .map(MutationResult::UndoBranchRemoval)
         }
         MutationOperation::AbortRebase { pause } => {
             git_engine::abort_rebase(path, pause).map(MutationResult::AbortRebase)

@@ -1,13 +1,12 @@
 use git_engine::{GitEnvironmentPolicy, PendingUndo, UndoScope};
-use shared_errors::Error;
-use shared_types::{ResetMode, UndoKind};
+use shared_errors::{Error, UndoRejection};
+use shared_types::{MergeCleanupRecoveryOutcome, ResetMode, StagedPathStatus, UndoKind};
 
-use crate::mutations::MutationOperation;
+use crate::mutations::{MutationOperation, MutationResult};
 use crate::transport::TransportOperation;
 
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
-// NGG-4364: a journal that cannot be written never stops the operation.
 pub(crate) fn begin(
     path: &str,
     scope: UndoScope,
@@ -43,6 +42,69 @@ pub(crate) fn journalled<T>(
         finish(path, pending, environment);
     }
     outcome
+}
+
+pub(crate) type Journalled = (MutationResult, Option<UndoRejection>);
+
+// NGG-4364: a branch deletion needs a recorded undo step.
+pub(crate) fn journalled_mutation(
+    path: &str,
+    scope: Option<UndoScope>,
+    environment: GitEnvironmentPolicy,
+    run: impl FnOnce() -> Result<MutationResult, Error>,
+) -> Result<Journalled, Error> {
+    let scope = match scope {
+        Some(scope) if scope.kind == UndoKind::DeleteBranch => scope,
+        scope => return journalled(path, scope, environment, run).map(|result| (result, None)),
+    };
+    let pending = git_engine::begin_undo(path, scope, environment).map_err(|error| {
+        Error::Undo { reason: UndoRejection::DeletionNotRecordable { detail: error.to_string() } }
+    })?;
+    let Some(pending) = pending else {
+        return run().map(|result| (result, None));
+    };
+    let deleted = pending.first_branch_tip();
+    let outcome = run();
+    let finished = git_engine::finish_undo(path, pending, environment)
+        .inspect_err(|error| tracing::warn!(%error, "undo journal finish failed"));
+    let result = outcome?;
+    if finished.is_ok() {
+        return Ok((result, None));
+    }
+    let kept = matches!(&result, MutationResult::CleanupBranch(cleanup) if !cleanup.branch_deleted);
+    let missing = deleted
+        .filter(|_| !kept)
+        .map(|(branch, tip)| UndoRejection::DeletedWithoutUndo { branch, tip });
+    Ok((result, missing))
+}
+
+pub(crate) fn report_missing_step(
+    result: &mut MutationResult,
+    missing: UndoRejection,
+) -> Result<(), Error> {
+    let recovery = match &missing {
+        UndoRejection::DeletedWithoutUndo { branch, tip } => {
+            result.cleanup_recovery_mut().map(|slot| {
+                (
+                    slot,
+                    branch.clone(),
+                    ["git", "branch", branch.as_str(), tip.as_str()].map(str::to_owned),
+                )
+            })
+        }
+        _ => None,
+    };
+    let Some((slot, path, command)) = recovery else {
+        return Err(Error::Undo { reason: missing });
+    };
+    slot.push(MergeCleanupRecoveryOutcome {
+        path,
+        status: StagedPathStatus::RequiresAttention,
+        error_code: None,
+        detail: Some(missing.to_string()),
+        recovery_command: command.to_vec(),
+    });
+    Ok(())
 }
 
 pub(crate) fn local_merge_scope(target_branch: &str) -> UndoScope {
@@ -212,7 +274,6 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         | MutationOperation::ResolveBranchIntegrationConflicts { .. }
         | MutationOperation::AbortBranchIntegrationMerge { .. }
         | MutationOperation::AbortBranchIntegrationRebase { .. }
-        | MutationOperation::UndoBranchRemoval { .. }
         | MutationOperation::AddWorktree { .. }
         | MutationOperation::AddWorktreeFromStart { .. }
         | MutationOperation::AddWorktreeAtRevision { .. }

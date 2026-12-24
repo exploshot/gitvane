@@ -2,6 +2,7 @@ use std::future::poll_fn;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
+use std::time::Instant;
 
 use agents::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerSession, GuestTask,
@@ -14,7 +15,10 @@ use shared_types::microvm::{SessionEvent, TeardownReport};
 use shared_types::{LocalCheckDefinition, LocalCheckResult, LocalCheckStatus};
 
 use crate::flow_execution::FlowProgress;
-use crate::lease_gate::{lease_error, repository_lease_request};
+use crate::lease_gate::{
+    MUTATION_LEASE_RETRY, MUTATION_LEASE_WAIT, lease_error, map_lease_error,
+    repository_lease_request, retry_runtime_lease,
+};
 use crate::local_checks::{
     BackendGuest, LocalCheckGuest, WorktreeDirectoryIdentity, execute_in_worktree,
 };
@@ -110,9 +114,19 @@ pub async fn step(
     )?;
     let admission = Arc::new(scope.admit(&canonical)?);
     let backend = RepositoryLocalLeaseBackend::new(Arc::clone(&scope), Arc::clone(&admission))?;
-    let permit = backend
-        .try_acquire(repository_lease_request(&admission, BISECT_RUN_CHECK_NAME, STEP_OPERATION)?)
-        .map_err(lease_error(&admission))?;
+    let waiting = Instant::now();
+    let permit = loop {
+        let request = repository_lease_request(&admission, BISECT_RUN_CHECK_NAME, STEP_OPERATION)?;
+        match backend.try_acquire(request) {
+            Ok(permit) => break permit,
+            Err(error)
+                if retry_runtime_lease(&error) && waiting.elapsed() < MUTATION_LEASE_WAIT =>
+            {
+                tokio::time::sleep(MUTATION_LEASE_RETRY).await;
+            }
+            Err(error) => return Err(map_lease_error(&admission, error)),
+        }
+    };
     if let BisectRunAdmission::Paused =
         admit_run_commit(guest, repository_path, current_commit_oid)?
     {

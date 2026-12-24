@@ -178,7 +178,13 @@ async fn host_check_timeout_ends_confirmed_with_no_zombie() {
         .await
         .expect("exit bound")
         .expect("check event");
-    assert!(matches!(exit, Some(SessionEvent::Exited { .. })));
+    assert!(matches!(
+        exit,
+        Some(SessionEvent::Exited {
+            outcome: GuestExit::Failed { stage: MicroVmStage::Stream },
+            ..
+        })
+    ));
     let report = session.stop().await.expect("check stop");
     assert!(report.guest_stopped);
     assert!(report.sidecars_reaped);

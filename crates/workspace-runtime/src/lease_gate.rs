@@ -29,8 +29,8 @@ use std::time::{Duration, Instant};
 const LEASE_ID_BYTES: usize = 16;
 const RUNTIME_LEASE_OWNER: &str = "runtime";
 const RUNTIME_LEASE_TASK: &str = "mutation";
-const MUTATION_LEASE_WAIT: Duration = Duration::from_secs(5);
-const MUTATION_LEASE_RETRY: Duration = Duration::from_millis(25);
+pub(crate) const MUTATION_LEASE_WAIT: Duration = Duration::from_secs(5);
+pub(crate) const MUTATION_LEASE_RETRY: Duration = Duration::from_millis(25);
 
 pub struct LeaseMutationAdmission {
     scope: Arc<RepositoryScope>,
@@ -739,7 +739,7 @@ fn sibling_occupant_as_repository_busy(error: Error, own: Option<&Path>) -> Erro
         other => other,
     }
 }
-fn retry_runtime_lease(error: &LeaseError) -> bool {
+pub(crate) fn retry_runtime_lease(error: &LeaseError) -> bool {
     match error {
         LeaseError::Occupied | LeaseError::CheckoutCoordinationOccupied => true,
         LeaseError::RepositoryLeaseOccupied { owner, task_id, .. } => {

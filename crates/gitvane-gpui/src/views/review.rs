@@ -399,6 +399,11 @@ impl ReviewView {
         view
     }
 
+    pub(crate) fn refresh_cached_target(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
+        self.model.refresh_cached_target(target);
+        cx.notify();
+    }
+
     fn close_snapshot_stream(&self, key: &PullRequestSnapshotKey, cx: &mut App) {
         if let Err(error) = self.runtime.close_review_stream(key) {
             self.messages.update(cx, |messages, cx| {

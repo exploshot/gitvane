@@ -783,14 +783,16 @@ impl AppShell {
     }
 
     fn close_review(&mut self, key: &TabKey, cx: &mut Context<Self>) {
+        let origin = self.review_origins.remove(key);
         self.close_tab_for(key, cx);
-        match self.review_origins.remove(key) {
-            Some(ReviewOrigin::Tab(origin)) => match self.tabs.index_of(&origin) {
-                Some(index) => self.select_tab(index, cx),
-                None => self.travel(ShellHistory::back, cx),
-            },
+        match origin {
+            Some(ReviewOrigin::Tab(origin)) => {
+                if let Some(index) = self.tabs.index_of(&origin) {
+                    self.select_tab(index, cx);
+                }
+            }
             Some(ReviewOrigin::Page(page)) => self.select_page(page, cx),
-            None => self.travel(ShellHistory::back, cx),
+            None => {}
         }
     }
 
@@ -957,10 +959,14 @@ impl AppShell {
     fn open_review(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
         let review = target.key();
         let key = TabKey::Review(review.clone());
-        if let Some(origin) = self.review_origin(&key) {
-            self.review_origins.insert(key.clone(), origin);
-        }
+        let origin = self.review_origin(&key);
         if let Some(index) = self.tabs.index_of(&key) {
+            let Some(view) = self.tabs.get(index).and_then(OpenRepository::review) else {
+                let error = Error::Validation { reason: copy::REVIEW_TAB_MISSING.to_owned() };
+                return self.report(copy::REVIEW_LOAD_FAILED, error, cx);
+            };
+            view.update(cx, |view, cx| view.refresh_cached_target(target, cx));
+            self.review_origins.extend(origin.map(|origin| (key, origin)));
             return self.select_tab(index, cx);
         }
         let Some(runtime) = self.repository_runtime.clone() else {
@@ -975,12 +981,13 @@ impl AppShell {
         let view = cx.new(|cx| {
             ReviewView::new(runtime, target, messages, jobs, linked_repository, panes, cx)
         });
+        let event_key = key.clone();
         cx.subscribe(&view, move |this, review, event: &ReviewEvent, cx| match event {
-            ReviewEvent::Closed => this.close_review(&key, cx),
+            ReviewEvent::Closed => this.close_review(&event_key, cx),
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::ShowRepository(repository) => this.show_repository(repository, cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
-            ReviewEvent::StepReview(target) => this.step_review(&key, target.clone(), cx),
+            ReviewEvent::StepReview(target) => this.step_review(&event_key, target.clone(), cx),
             ReviewEvent::OpenAgentRun { common, run } => {
                 this.open_review_run(common.clone(), *run, cx)
             }
@@ -991,10 +998,10 @@ impl AppShell {
                 this.apply_submitted_review(target, *verdict, cx);
                 match this.review_after_submit(cx) {
                     Some(AfterReviewSubmit::OpenNext) => match target.list_neighbour(1) {
-                        Some(next) => this.step_review(&key, next, cx),
-                        None => this.close_review(&key, cx),
+                        Some(next) => this.step_review(&event_key, next, cx),
+                        None => this.close_review(&event_key, cx),
                     },
-                    Some(AfterReviewSubmit::Close) => this.close_review(&key, cx),
+                    Some(AfterReviewSubmit::Close) => this.close_review(&event_key, cx),
                     Some(AfterReviewSubmit::KeepOpen) | None => {}
                 }
             }
@@ -1004,6 +1011,7 @@ impl AppShell {
         if let Err(error) = self.push_tab(TabBody::Review { key: review, view }, label) {
             return self.report(copy::REVIEW_LOAD_FAILED, error, cx);
         }
+        self.review_origins.extend(origin.map(|origin| (key, origin)));
         self.select_page(ShellPage::Workspace, cx);
         self.tab_changed(cx);
     }
@@ -1306,9 +1314,10 @@ impl AppShell {
             return;
         }
         self.retire_tab_messages(index, cx);
-        if self.tabs.close(index).is_none() {
+        let Some(closed) = self.tabs.close(index) else {
             return;
-        }
+        };
+        self.review_origins.remove(&closed.key());
         self.foreign_active = None;
         if self.tabs.is_empty() {
             self.history.forget(ShellPage::Workspace);

@@ -10,7 +10,7 @@ use shared_types::preview::{
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 
 use workspace_runtime::preview::{
-    PreviewReview, PreviewReviewState, cleanup_pending, session_active,
+    PreviewLaunch, PreviewReview, PreviewReviewState, cleanup_pending, session_active,
 };
 
 use super::preview_components::PreviewStep;
@@ -267,14 +267,6 @@ fn live_session(session: &PreviewSessionOutcome) -> Option<&PreviewSession> {
     session_of(session).filter(|session| session_active(session))
 }
 
-fn may_run(session: &PreviewSessionOutcome) -> bool {
-    match session {
-        PreviewSessionOutcome::Session(session) => session_active(session),
-        PreviewSessionOutcome::Unavailable(_) => true,
-        PreviewSessionOutcome::Absent => false,
-    }
-}
-
 fn stoppable(session: &PreviewSessionOutcome) -> Option<&PreviewSession> {
     session_of(session).filter(|session| session_active(session) || cleanup_pending(session))
 }
@@ -353,7 +345,8 @@ pub struct PreviewModel {
     watching: bool,
     sequence: u64,
     requested: Option<u64>,
-    abandoned: Vec<PreviewIdentity>,
+    owned: Option<(PreviewIdentity, u64)>,
+    abandoned: Vec<(PreviewIdentity, u64)>,
 }
 
 impl PreviewModel {
@@ -376,11 +369,8 @@ impl PreviewModel {
     }
 
     pub fn close(&mut self) {
-        if let Some(PreviewBody::Open(opened)) = self.body.take()
-            && (self.starting || may_run(&opened.session))
-        {
-            self.abandoned.push(opened.identity);
-        }
+        self.body = None;
+        self.abandoned.extend(self.owned.take());
         self.number = None;
         self.form = None;
         self.busy = false;
@@ -389,7 +379,7 @@ impl PreviewModel {
         self.sequence += 1;
     }
 
-    pub fn take_abandoned(&mut self) -> Vec<PreviewIdentity> {
+    pub fn take_abandoned(&mut self) -> Vec<(PreviewIdentity, u64)> {
         std::mem::take(&mut self.abandoned)
     }
 
@@ -576,10 +566,20 @@ impl PreviewModel {
         Some(identity)
     }
 
+    pub fn apply_launch(&mut self, sequence: u64, launch: PreviewLaunch) {
+        let owned = launch.owned_session();
+        if self.sequence != sequence {
+            self.abandoned.extend(owned);
+            return;
+        }
+        if owned.is_some() {
+            self.owned = owned;
+        }
+        self.apply_session(sequence, launch.session);
+    }
+
     pub fn apply_session(&mut self, sequence: u64, session: PreviewSessionOutcome) {
         if self.sequence != sequence {
-            let left = live_session(&session).map(|session| session.identity.clone());
-            self.abandoned.extend(left);
             return;
         }
         self.busy = false;

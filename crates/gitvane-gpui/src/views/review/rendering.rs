@@ -427,7 +427,7 @@ impl Render for ReviewView {
                     confirmation: self.bar.confirmation(row),
                     row,
                     ci: None,
-                    preview_unavailable: copy::PREVIEW_NOT_LOCAL,
+                    preview_unavailable: None,
                     preview: None,
                     comparison: None,
                     conversation: None,

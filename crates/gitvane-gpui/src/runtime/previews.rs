@@ -93,7 +93,7 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         identity: PreviewIdentity,
-    ) -> RuntimeFuture<PreviewSessionOutcome> {
+    ) -> RuntimeFuture<workspace_runtime::preview::PreviewLaunch> {
         self.preview_operation(move |service, _| preview_host::start(service, path, identity))
     }
 
@@ -107,8 +107,8 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn preview_close(&self, identity: PreviewIdentity) -> RuntimeFuture<()> {
-        self.preview_operation(move |service, _| preview_host::close(service, identity))
+    pub fn preview_close(&self, identity: PreviewIdentity, generation: u64) -> RuntimeFuture<()> {
+        self.preview_operation(move |service, _| preview_host::close(service, identity, generation))
     }
 
     pub fn preview_page_address(

@@ -13,7 +13,7 @@ use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::guest_layers;
 use workspace_runtime::preview::{
-    PreviewPairStart, PreviewReview, PreviewService, comparison_session_capacity,
+    PreviewLaunch, PreviewPairStart, PreviewReview, PreviewService, comparison_session_capacity,
 };
 use workspace_runtime::preview_adapter::read_report;
 
@@ -187,11 +187,15 @@ pub async fn start(
     service: Arc<PreviewService>,
     path: PathBuf,
     identity: PreviewIdentity,
-) -> Result<PreviewSessionOutcome> {
+) -> Result<PreviewLaunch> {
     let repository_path = repository_text(&path)?.to_owned();
     Ok(match service.start(StartPreviewRequest { repository_path, identity }).await? {
-        PreviewStartOutcome::Session(session) => PreviewSessionOutcome::Session(session),
-        PreviewStartOutcome::Unavailable(reason) => PreviewSessionOutcome::Unavailable(reason),
+        PreviewStartOutcome::Session(session) => {
+            PreviewLaunch { session: PreviewSessionOutcome::Session(session), started: true }
+        }
+        PreviewStartOutcome::Unavailable(reason) => {
+            PreviewLaunch { session: PreviewSessionOutcome::Unavailable(reason), started: false }
+        }
     })
 }
 
@@ -204,8 +208,13 @@ pub async fn start_pair(
     service.start_pair(repository_text(&path)?, identities, capacity).await
 }
 
-pub async fn close(service: Arc<PreviewService>, identity: PreviewIdentity) -> Result<()> {
-    run_blocking(PREVIEW_CLOSE_OPERATION, move || service.cancel_start(identity).map(|_| ())).await
+pub async fn close(
+    service: Arc<PreviewService>,
+    identity: PreviewIdentity,
+    generation: u64,
+) -> Result<()> {
+    run_blocking(PREVIEW_CLOSE_OPERATION, move || service.stop(identity, generation).map(|_| ()))
+        .await
 }
 
 pub async fn page_address(

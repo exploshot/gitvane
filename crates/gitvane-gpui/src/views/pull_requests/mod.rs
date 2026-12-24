@@ -208,8 +208,23 @@ pub struct PullRequestPanel {
     preview_watch: Option<gpui::Subscription>,
     preview_generation: u64,
     preview_lookup: Option<(String, Option<String>)>,
-    preview_pending: bool,
-    preview_failure: Option<String>,
+    preview_hint: PreviewHint,
+}
+
+enum PreviewHint {
+    Looking,
+    NotLocal,
+    Failed(String),
+}
+
+impl PreviewHint {
+    fn text(&self) -> &str {
+        match self {
+            Self::Looking => copy::PREVIEW_LOOKING,
+            Self::NotLocal => copy::PREVIEW_NOT_LOCAL,
+            Self::Failed(failure) => failure,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -301,8 +316,7 @@ impl PullRequestPanel {
             preview_watch: None,
             preview_generation: 0,
             preview_lookup: None,
-            preview_pending: false,
-            preview_failure: None,
+            preview_hint: PreviewHint::NotLocal,
         };
         Self::drive_presence(cx);
         Self::drive_members(cx);
@@ -425,10 +439,7 @@ impl PullRequestPanel {
         self.filter = filter;
         self.leave_multiplan();
         self.local_selected = false;
-        self.pull_requests = None;
-        self.reload(false, cx);
-        self.refresh_merge_options(false, cx);
-        self.refresh_offline_marks(cx);
+        self.rebuild(cx);
         cx.notify();
     }
 
@@ -546,7 +557,12 @@ impl PullRequestPanel {
         let generation = self.generation;
         self.loading_more = true;
         cx.notify();
-        let loading = self.runtime.load_page(self.inbox_filter.clone(), state, bucket, offset);
+        let loading = self.runtime.load_page(
+            self.inbox_filter.clone(),
+            state,
+            bucket,
+            offset.saturating_sub(1),
+        );
         self.spawn_tracked(None, loading, cx, move |panel, outcome, cx| {
             if generation != panel.generation {
                 return;
@@ -569,13 +585,13 @@ impl PullRequestPanel {
                             row.number,
                         )
                     };
-                    let mut shown: HashSet<_> = group.rows.iter().map(&key).collect();
-                    if page.rows.iter().any(|row| shown.contains(&key(row))) {
+                    let overlap = usize::from(offset > 0);
+                    if offset > 0 && group.rows.last().map(&key) != page.rows.first().map(&key) {
                         panel.reload(false, cx);
                         cx.notify();
                         return;
                     }
-                    group.rows.extend(page.rows.into_iter().filter(|row| shown.insert(key(row))));
+                    group.rows.extend(page.rows.into_iter().skip(overlap));
                     group.has_more = page.has_more;
                     group.notice = page.notice;
                     group.account_notices = page.account_notices;
@@ -898,8 +914,7 @@ impl PullRequestPanel {
         self.preview_watch = None;
         self.preview_host = None;
         self.preview_lookup = None;
-        self.preview_pending = false;
-        self.preview_failure = None;
+        self.preview_hint = PreviewHint::NotLocal;
     }
 
     fn show_selected(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -959,7 +974,7 @@ impl PullRequestPanel {
                         host.sync_inputs(Some(inputs), Some(row.number));
                         host.settle_previews(cx);
                     }),
-                    Err(error) => self.preview_failure = Some(error.to_string()),
+                    Err(error) => self.preview_hint = PreviewHint::Failed(error.to_string()),
                 }
             }
             return;
@@ -976,20 +991,20 @@ impl PullRequestPanel {
         let (runtime, model) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
-                self.preview_failure = Some(error.to_string());
+                self.preview_hint = PreviewHint::Failed(error.to_string());
                 return;
             }
         };
         self.preview_generation += 1;
         let generation = self.preview_generation;
-        self.preview_pending = true;
+        self.preview_hint = PreviewHint::Looking;
         let loading =
             runtime.review_repository_path(ReviewTarget::from_row(&row).workspace_review());
         self.spawn_tracked(None, loading, cx, move |panel, outcome, cx| {
             if panel.preview_generation != generation || panel.selected.as_ref() != Some(&row.key) {
                 return;
             }
-            panel.preview_pending = false;
+            panel.preview_hint = PreviewHint::NotLocal;
             cx.notify();
             match outcome {
                 Ok(Some(linked)) => {
@@ -1009,7 +1024,7 @@ impl PullRequestPanel {
                     cx.notify();
                 }
                 Ok(None) => {}
-                Err(error) => panel.preview_failure = Some(error.to_string()),
+                Err(error) => panel.preview_hint = PreviewHint::Failed(error.to_string()),
             }
         });
     }
@@ -1537,13 +1552,7 @@ impl PullRequestPanel {
                     stack: &self.stack,
                     row,
                     ci: self.ci.as_ref(),
-                    preview_unavailable: if self.preview_pending {
-                        copy::PREVIEW_LOOKING
-                    } else {
-                        self.preview_failure
-                            .as_deref()
-                            .map_or(copy::PREVIEW_NOT_LOCAL, |failure| failure)
-                    },
+                    preview_unavailable: Some(self.preview_hint.text()),
                     preview: preview.as_ref(),
                     comparison: comparison.as_ref(),
                     conversation: self.conversation.as_deref(),

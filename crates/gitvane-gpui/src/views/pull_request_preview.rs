@@ -103,13 +103,15 @@ struct PreviewRun {
 async fn stop_if_left<T>(
     view: WeakEntity<PullRequestPreviewHost>,
     runtime: RepositoryRuntime,
-    identities: Vec<PreviewIdentity>,
     starting: RuntimeFuture<T>,
+    owned: fn(&T) -> Vec<(PreviewIdentity, u64)>,
 ) -> Result<T> {
     let mut outcome = starting.await;
-    if view.upgrade().is_none() {
-        for identity in identities {
-            let closed = runtime.preview_close(identity).await;
+    if view.upgrade().is_none()
+        && let Ok(started) = &outcome
+    {
+        for (identity, generation) in owned(started) {
+            let closed = runtime.preview_close(identity, generation).await;
             outcome = outcome.and_then(|started| closed.map(|()| started));
         }
     }
@@ -169,7 +171,7 @@ impl PullRequestPreviewHost {
         }
     }
 
-    pub fn take_abandoned_previews(&mut self) -> Vec<PreviewIdentity> {
+    pub fn take_abandoned_previews(&mut self) -> Vec<(PreviewIdentity, u64)> {
         let mut abandoned = self.preview.take_abandoned();
         abandoned.extend(self.comparison.base.take_abandoned());
         abandoned
@@ -266,14 +268,15 @@ impl PullRequestPreviewHost {
             },
             PreviewAction::Start => {
                 if let Some(identity) = model.begin_start() {
-                    let left = vec![identity.clone()];
                     let starting = runtime.preview_start(path, identity);
                     self.finish_preview(
                         run,
                         copy::JOB_STARTING_PREVIEW,
                         copy::PREVIEW_START_FAILED,
-                        stop_if_left(cx.weak_entity(), runtime, left, starting),
-                        PreviewModel::apply_session,
+                        stop_if_left(cx.weak_entity(), runtime, starting, |launch| {
+                            launch.owned_session().into_iter().collect()
+                        }),
+                        PreviewModel::apply_launch,
                         cx,
                     );
                 }
@@ -391,8 +394,8 @@ impl PullRequestPreviewHost {
     }
 
     fn stop_abandoned_previews(&mut self, cx: &mut App) {
-        for identity in self.take_abandoned_previews() {
-            let closing = self.runtime.preview_close(identity);
+        for (identity, generation) in self.take_abandoned_previews() {
+            let closing = self.runtime.preview_close(identity, generation);
             let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
             cx.spawn(async move |cx: &mut AsyncApp| {
                 let closed = track(&jobs, &messages, copy::JOB_STOPPING_PREVIEW, closing, cx).await;
@@ -679,9 +682,14 @@ impl PullRequestPreviewHost {
             return;
         };
         let sequences = PREVIEW_SIDES.map(|side| (side, self.preview_side(side).sequence()));
-        let left = identities.to_vec();
         let starting = self.runtime.preview_start_pair(self.path.clone(), identities);
-        let starting = stop_if_left(cx.weak_entity(), self.runtime.clone(), left, starting);
+        let starting =
+            stop_if_left(cx.weak_entity(), self.runtime.clone(), starting, |pair| match pair {
+                PreviewPairStart::Started(launches) => {
+                    launches.iter().filter_map(|launch| launch.owned_session()).collect()
+                }
+                PreviewPairStart::Refused(_) => Vec::new(),
+            });
         self.settle_previews(cx);
         self.spawn_tracked(
             copy::JOB_STARTING_PREVIEW_PAIR,
@@ -692,8 +700,7 @@ impl PullRequestPreviewHost {
                 let refusal = match outcome {
                     Ok(PreviewPairStart::Started(sessions)) => {
                         for ((side, sequence), session) in sequences.into_iter().zip(sessions) {
-                            let session = PreviewSessionOutcome::Session(session);
-                            model.preview_side_mut(side).apply_session(sequence, session);
+                            model.preview_side_mut(side).apply_launch(sequence, session);
                         }
                         None
                     }
@@ -771,7 +778,7 @@ impl PullRequestPreviewHost {
         line: Option<(&'static str, Option<String>)>,
         cx: &mut Context<Self>,
     ) {
-        let group = self.notice_group(&format!("{group}:{side:?}"));
+        let group = format!("{group}:{:?}:{}:{side:?}", cx.entity_id(), self.path.display());
         self.messages.update(cx, |messages, cx| match line {
             Some((line, detail)) => {
                 messages.dismiss_group_except(&group, &[line], cx);
@@ -927,10 +934,6 @@ impl PullRequestPreviewHost {
         cx: &mut Context<Self>,
     ) {
         push_failure(&self.messages, summary, error, cx);
-    }
-
-    fn notice_group(&self, group: &str) -> String {
-        format!("{group}:{}", self.path.display())
     }
 }
 

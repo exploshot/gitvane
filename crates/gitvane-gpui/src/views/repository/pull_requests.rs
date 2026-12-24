@@ -1395,7 +1395,7 @@ impl RepositoryView {
                     stack: &self.pr_stack,
                     row,
                     ci: model.ci(),
-                    preview_unavailable: copy::PREVIEW_NOT_LOCAL,
+                    preview_unavailable: Some(copy::REVIEW_PREVIEW_TARGET_MISSING),
                     preview: preview.as_ref(),
                     comparison: comparison.as_ref(),
                     conversation: model.conversation(),
@@ -1415,10 +1415,6 @@ impl RepositoryView {
     }
 
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {
-        Self::preview_handler(&cx.entity())
-    }
-
-    pub fn preview_handler(entity: &Entity<Self>) -> RepositoryPullRequestsHandler {
-        Self::bind(entity, Self::pull_requests_action)
+        Self::bind(&cx.entity(), Self::pull_requests_action)
     }
 }

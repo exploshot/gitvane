@@ -1511,7 +1511,10 @@ impl PreviewService {
         for identity in identities {
             let outcome = match self.session(identity.clone()) {
                 Ok(PreviewSessionOutcome::Session(session)) if session_active(&session) => {
-                    sessions.push(session);
+                    sessions.push(PreviewLaunch {
+                        session: PreviewSessionOutcome::Session(session),
+                        started: false,
+                    });
                     continue;
                 }
                 Ok(_) => {
@@ -1524,7 +1527,10 @@ impl PreviewService {
             let refusal = match outcome {
                 Ok(PreviewStartOutcome::Session(session)) => {
                     started.push((session.identity.clone(), session.generation));
-                    sessions.push(session);
+                    sessions.push(PreviewLaunch {
+                        session: PreviewSessionOutcome::Session(session),
+                        started: true,
+                    });
                     continue;
                 }
                 Ok(PreviewStartOutcome::Unavailable(reason)) => {
@@ -2397,8 +2403,25 @@ pub struct PreviewReviewState {
 }
 
 #[derive(Debug, Clone)]
+pub struct PreviewLaunch {
+    pub session: PreviewSessionOutcome,
+    pub started: bool,
+}
+
+impl PreviewLaunch {
+    pub fn owned_session(&self) -> Option<(PreviewIdentity, u64)> {
+        match &self.session {
+            PreviewSessionOutcome::Session(session) if self.started => {
+                Some((session.identity.clone(), session.generation))
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub enum PreviewPairStart {
-    Started(Vec<PreviewSession>),
+    Started(Vec<PreviewLaunch>),
     Refused(PreviewUnavailable),
 }
 

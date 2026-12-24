@@ -55,7 +55,7 @@ pub struct PullRequestDetail<'a> {
     pub row: &'a PullRequestRowView,
     pub stack: &'a crate::model::ReviewStackNav,
     pub ci: Option<&'a CiInsightsBody>,
-    pub preview_unavailable: &'a str,
+    pub preview_unavailable: Option<&'a str>,
     pub preview: Option<&'a PreviewPanelView>,
     pub comparison: Option<&'a ComparisonView>,
     pub conversation: Option<&'a [ConversationComment]>,
@@ -459,7 +459,7 @@ pub fn pull_request_detail(
         )
         .children(detail.outbox.as_ref().and_then(outbox_section))
         .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
-        .child(
+        .children(detail.preview_unavailable.map(|unavailable| {
             crate::atoms::button(
                 ButtonKind::Secondary,
                 crate::element_ids::PR_PREVIEW_DETAILS_ID,
@@ -477,11 +477,11 @@ pub fn pull_request_detail(
                 if detail.preview.is_some() || detail.comparison.is_some() {
                     copy::PREVIEW_OPEN
                 } else {
-                    detail.preview_unavailable
+                    unavailable
                 }
                 .to_owned(),
-            )),
-        );
+            ))
+        }));
     detail_frame(
         detail.placement,
         div()

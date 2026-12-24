@@ -94,14 +94,11 @@ pub const CONFLICT_UNDECIDED: &str = "Choose a side";
 pub const CONFLICT_BINARY: &str = "Binary or non-text content";
 pub const CONFLICT_ABSENT: &str = "Absent on this side";
 pub const CONFLICT_SUBMIT: &str = "Apply resolutions";
-pub const CONFLICT_TAKE_OURS: &str = "Take ours";
-pub const CONFLICT_TAKE_THEIRS: &str = "Take theirs";
 pub const CONFLICT_ANCESTOR: &str = "Base";
 pub const CONFLICT_SHOW_ANCESTOR: &str = "Show base";
 pub const CONFLICT_HIDE_ANCESTOR: &str = "Hide base";
 pub const CONFLICT_RESULT_PLACEHOLDER: &str = "Result is empty";
-pub const CONFLICT_HUNK_OURS: &str = "Ours";
-pub const CONFLICT_HUNK_THEIRS: &str = "Theirs";
+pub const CONFLICT_LINE_PICKER_HEADING: &str = "Pick individual lines";
 pub const CONFLICT_STATE_UNRESOLVED: &str = "unresolved";
 pub const CONFLICT_STATE_OURS: &str = "ours";
 pub const CONFLICT_STATE_THEIRS: &str = "theirs";
@@ -181,6 +178,10 @@ pub fn marked(mark: &str, label: &str) -> String {
 
 pub fn conflict_hunk_label(index: usize, state: &str) -> String {
     format!("Hunk {}: {state}", index + 1)
+}
+
+pub fn conflict_take_side(side_name: &str) -> String {
+    format!("Take {side_name}")
 }
 
 pub const CONFLICT_WHOLE_FILE: &str = "Whole file";

@@ -12,9 +12,9 @@ use std::rc::Rc;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, ScrollRegion, TextInput,
-    action_click, badge, button, edit_action, hinted_icon_button, icon_button, muted_text, press,
-    press_if, pressable, scrollbar_frame, scrolled_rows, secondary_button, section_title,
-    text_action, text_input, virtual_list,
+    TooltipExt, action_click, badge, button, edit_action, hinted_icon_button, icon_button,
+    muted_text, press, press_if, pressable, scrollbar_frame, scrolled_rows, secondary_button,
+    section_title, text_action, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -279,6 +279,19 @@ fn hunk_navigation(file: &ConflictFile, on_action: &ActionHandler<OperationActio
     )
 }
 
+fn take_side_button(
+    id: &'static str,
+    side: ConflictSide,
+    branch_name: &str,
+    on_action: &ActionHandler<OperationAction>,
+) -> Stateful<Div> {
+    let label = SharedString::from(copy::conflict_take_side(branch_name));
+    secondary_button(id, label.clone(), action_click(on_action, OperationAction::ChooseSide(side)))
+        .max_w(px(theme::CONFLICT_TAKE_LABEL_MAX_WIDTH_PX))
+        .truncate()
+        .hint(label)
+}
+
 fn hunk_state_label(state: HunkState) -> &'static str {
     match state {
         HunkState::Unresolved => copy::CONFLICT_STATE_UNRESOLVED,
@@ -366,27 +379,40 @@ fn hunk_line_picker(
     Some(virtual_list(CONFLICT_LINE_PICKER_ID, scroll, total, window, theme::BUTTON_H_PX, rows))
 }
 
-const HUNK_CHOICES: [(&str, &str, HunkPick); 5] = [
-    (CONFLICT_PANE_OURS_SLUG, copy::CONFLICT_HUNK_OURS, HunkPick::Ours),
-    (CONFLICT_PANE_THEIRS_SLUG, copy::CONFLICT_HUNK_THEIRS, HunkPick::Theirs),
-    (CONFLICT_PANE_BOTH_OURS_SLUG, copy::CONFLICT_TAKE_BOTH_OURS_FIRST, HunkPick::BothOursFirst),
-    (
-        CONFLICT_PANE_BOTH_THEIRS_SLUG,
-        copy::CONFLICT_TAKE_BOTH_THEIRS_FIRST,
-        HunkPick::BothTheirsFirst,
-    ),
-    (CONFLICT_PANE_NEITHER_SLUG, copy::CONFLICT_TAKE_NEITHER, HunkPick::Neither),
-];
+fn hunk_choices(ours: &str, theirs: &str) -> [(&'static str, SharedString, HunkPick); 5] {
+    [
+        (CONFLICT_PANE_OURS_SLUG, SharedString::from(ours.to_owned()), HunkPick::Ours),
+        (CONFLICT_PANE_THEIRS_SLUG, SharedString::from(theirs.to_owned()), HunkPick::Theirs),
+        (
+            CONFLICT_PANE_BOTH_OURS_SLUG,
+            SharedString::from(copy::CONFLICT_TAKE_BOTH_OURS_FIRST),
+            HunkPick::BothOursFirst,
+        ),
+        (
+            CONFLICT_PANE_BOTH_THEIRS_SLUG,
+            SharedString::from(copy::CONFLICT_TAKE_BOTH_THEIRS_FIRST),
+            HunkPick::BothTheirsFirst,
+        ),
+        (
+            CONFLICT_PANE_NEITHER_SLUG,
+            SharedString::from(copy::CONFLICT_TAKE_NEITHER),
+            HunkPick::Neither,
+        ),
+    ]
+}
 
 fn hunk_choice_buttons(
     index: usize,
+    ours: &str,
+    theirs: &str,
     on_action: &ActionHandler<OperationAction>,
-) -> impl Iterator<Item = Stateful<Div>> + '_ {
-    HUNK_CHOICES.iter().map(move |&(slug, label, pick)| {
+) -> impl Iterator<Item = Stateful<Div>> {
+    let on_action = Rc::clone(on_action);
+    hunk_choices(ours, theirs).into_iter().map(move |(slug, label, pick)| {
         text_action(
             conflict_hunk_id(index, slug),
             label,
-            press(action_click(on_action, OperationAction::ChooseHunk(index, pick))),
+            press(action_click(&on_action, OperationAction::ChooseHunk(index, pick))),
         )
     })
 }
@@ -394,6 +420,8 @@ fn hunk_choice_buttons(
 fn hunk_rows<'a>(
     editor: &'a ResultEditor,
     cursor: usize,
+    ours: &'a str,
+    theirs: &'a str,
     on_action: &'a ActionHandler<OperationAction>,
 ) -> impl Iterator<Item = Div> + 'a {
     (0..editor.hunks()).filter_map(move |index| {
@@ -405,7 +433,7 @@ fn hunk_rows<'a>(
                     index,
                     hunk_state_label(state),
                 ))))
-                .children(hunk_choice_buttons(index, on_action)),
+                .children(hunk_choice_buttons(index, ours, theirs, on_action)),
         )
     })
 }
@@ -638,15 +666,17 @@ pub fn conflicts_panel(
     let toolbar = layout::wrap(layout::LOOSE)
         .items_center()
         .child(hunk_navigation(selected, on_action))
-        .child(secondary_button(
+        .child(take_side_button(
             CONFLICT_OURS_ID,
-            copy::CONFLICT_TAKE_OURS,
-            action_click(on_action, OperationAction::ChooseSide(ConflictSide::Ours)),
+            ConflictSide::Ours,
+            selected.title(ConflictSide::Ours),
+            on_action,
         ))
-        .child(secondary_button(
+        .child(take_side_button(
             CONFLICT_THEIRS_ID,
-            copy::CONFLICT_TAKE_THEIRS,
-            action_click(on_action, OperationAction::ChooseSide(ConflictSide::Theirs)),
+            ConflictSide::Theirs,
+            selected.title(ConflictSide::Theirs),
+            on_action,
         ))
         .child(text_action(
             CONFLICT_ANCESTOR_TOGGLE_ID,
@@ -705,21 +735,38 @@ pub fn conflicts_panel(
             scrollbar_frame(
                 (ElementId::from(CONFLICT_HUNK_LIST_ID), SCROLL_FRAME_SUFFIX),
                 &scrolls.hunks,
-                v_flex().id(CONFLICT_HUNK_LIST_ID).children(
-                    selected
-                        .editor
-                        .iter()
-                        .flat_map(|editor| hunk_rows(editor, selected.hunk_cursor(), on_action)),
-                ),
+                v_flex().id(CONFLICT_HUNK_LIST_ID).children(selected.editor.iter().flat_map(
+                    |editor| {
+                        hunk_rows(
+                            editor,
+                            selected.hunk_cursor(),
+                            selected.title(ConflictSide::Ours),
+                            selected.title(ConflictSide::Theirs),
+                            on_action,
+                        )
+                    },
+                )),
             )
             .h(px(theme::CONFLICT_HUNKS_HEIGHT_PX))
             .flex_none(),
         )
-        .child(v_flex().h(px(theme::CONFLICT_LINE_PICKER_HEIGHT_PX)).flex_none().children(
-            selected.editor.as_ref().and_then(|editor| {
-                hunk_line_picker(editor, selected.hunk_cursor(), &scrolls.lines, on_action)
-            }),
-        ))
+        .child(
+            v_flex()
+                .h(px(theme::CONFLICT_LINE_PICKER_HEIGHT_PX
+                    + theme::CONFLICT_LINE_PICKER_HEADING_HEIGHT_PX))
+                .flex_none()
+                .child(
+                    div()
+                        .flex_none()
+                        .h(px(theme::CONFLICT_LINE_PICKER_HEADING_HEIGHT_PX))
+                        .child(section_title(copy::CONFLICT_LINE_PICKER_HEADING)),
+                )
+                .child(div().flex_1().min_h_0().children(selected.editor.as_ref().and_then(
+                    |editor| {
+                        hunk_line_picker(editor, selected.hunk_cursor(), &scrolls.lines, on_action)
+                    },
+                ))),
+        )
 }
 
 pub fn conflicts_leave_modal(

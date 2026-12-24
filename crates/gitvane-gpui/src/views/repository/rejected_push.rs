@@ -10,9 +10,7 @@ use super::{RepositoryView, modal_focus::ModalFocus};
 use crate::atoms::{ButtonKind, ScrollRegion, button, muted_text, press, press_if};
 use crate::model::{CommandKind, CommandPlan, CommandReport, short_oid};
 use crate::molecules::{Segment, segmented_control};
-use crate::organisms::{
-    ModalSections, ModalShell, discard_confirmation, modal_bar, modal_footer, modal_shell,
-};
+use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_footer, modal_shell};
 use crate::{copy, theme};
 
 pub(super) struct PendingPush {
@@ -275,10 +273,12 @@ impl RepositoryView {
         }
         let close = cx.entity();
         let escape = cx.entity();
-        let enabled = self.commands.running().is_none()
-            && !self.rejected_push.confirming
+        let confirm_overwrite = cx.entity();
+        let cancel_confirm = cx.entity();
+        let busy_free = self.commands.running().is_none()
             && !self.rejected_push.pulling
             && !self.rejected_push.loading;
+        let enabled = busy_free && !self.rejected_push.confirming;
         let can_pull = self.rejected_pull_target().is_some();
         let can_overwrite = self.overwrite_shown_push().is_some();
         let retry = |overwrite: bool, cx: &mut Context<Self>| {
@@ -308,22 +308,48 @@ impl RepositoryView {
                 )
             })
         };
-        let actions = modal_footer()
-            .flex_none()
-            .h(px(theme::REJECTED_PUSH_ACTIONS_HEIGHT_PX))
-            .child(h_flex().flex_1().children(retry(true, cx)))
-            .child(button(
-                ButtonKind::Secondary,
-                "rejected-push-close",
-                copy::MANAGE_CLOSE,
-                press(move |_, _, cx| {
-                    close.update(cx, |view, cx| {
-                        view.rejected_push.pending = None;
-                        cx.notify();
-                    })
-                }),
-            ))
-            .children(retry(false, cx));
+        let actions = if self.rejected_push.confirming {
+            modal_footer()
+                .flex_none()
+                .h(px(theme::REJECTED_PUSH_ACTIONS_HEIGHT_PX))
+                .child(h_flex().flex_1())
+                .child(button(
+                    ButtonKind::Secondary,
+                    "rejected-push-overwrite-cancel",
+                    copy::CANCEL,
+                    press_if(busy_free, move |_, _, cx| {
+                        cancel_confirm.update(cx, |view, cx| {
+                            view.rejected_push.confirming = false;
+                            cx.notify();
+                        })
+                    }),
+                ))
+                .child(button(
+                    ButtonKind::Danger,
+                    "rejected-push-overwrite-confirm",
+                    copy::REJECTED_PUSH_OVERWRITE,
+                    press_if(busy_free, move |_, _, cx| {
+                        confirm_overwrite.update(cx, |view, cx| view.retry_rejected_push(true, cx))
+                    }),
+                ))
+        } else {
+            modal_footer()
+                .flex_none()
+                .h(px(theme::REJECTED_PUSH_ACTIONS_HEIGHT_PX))
+                .child(h_flex().flex_1().children(retry(true, cx)))
+                .child(button(
+                    ButtonKind::Secondary,
+                    "rejected-push-close",
+                    copy::MANAGE_CLOSE,
+                    press(move |_, _, cx| {
+                        close.update(cx, |view, cx| {
+                            view.rejected_push.pending = None;
+                            cx.notify();
+                        })
+                    }),
+                ))
+                .children(retry(false, cx))
+        };
         let notice = if self.rejected_push.loading {
             Some(copy::REJECTED_PUSH_LOADING.to_owned())
         } else if let Some(reason) = &self.rejected_push.failure {
@@ -403,29 +429,7 @@ impl RepositoryView {
                 .child(div().size_full().px_3().py_2().children(content).scroll_y(id))
         };
         let text = |text: String| muted_text(text).into_any_element();
-        let list_section = if self.rejected_push.confirming {
-            let confirm = cx.entity();
-            let cancel = cx.entity();
-            discard_confirmation(
-                crate::element_ids::DISCARD_CONFIRMATION,
-                copy::REJECTED_PUSH_OVERWRITE,
-                &request.destination_branch,
-                copy::REJECTED_PUSH_PROTECTION_UNKNOWN,
-                copy::REJECTED_PUSH_OVERWRITE,
-                Box::new(move |_, _, cx| {
-                    confirm.update(cx, |view, cx| view.retry_rejected_push(true, cx))
-                }),
-                Box::new(move |_, _, cx| {
-                    cancel.update(cx, |view, cx| {
-                        view.rejected_push.confirming = false;
-                        cx.notify();
-                    })
-                }),
-            )
-            .into_any_element()
-        } else {
-            v_flex().gap_2().p_3().children(rows).into_any_element()
-        };
+        let list_section = v_flex().gap_2().p_3().children(rows).into_any_element();
         let body = crate::atoms::scroll_column("rejected-push-body")
             .child(row("rejected-push-summary", Some(text(summary))))
             .child(row("rejected-push-notice", notice.map(text)))

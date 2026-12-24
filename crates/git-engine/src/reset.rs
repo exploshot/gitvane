@@ -295,9 +295,9 @@ pub fn reset_hard_consequence(
     })
 }
 
-type PathSet = BTreeSet<Vec<u8>>;
+pub(crate) type PathSet = BTreeSet<Vec<u8>>;
 
-fn reset_hard_affected_paths(
+pub(crate) fn reset_hard_affected_paths(
     repo: &Repository,
     head_tree: &Tree<'_>,
     target_tree: &Tree<'_>,

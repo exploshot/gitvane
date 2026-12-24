@@ -84,9 +84,11 @@ fn fixture_with_preexisting_changes(dirty: bool) -> Fixture {
     let initial_ref = repo.head().unwrap().name().unwrap().to_owned();
     repo.branch("source", &repo.find_commit(base).unwrap(), false).unwrap();
     repo.set_head(SOURCE).unwrap();
+    commit_file(&repo, SOURCE_SIDE, SOURCE_SIDE);
     let theirs = commit_file(&repo, CONFLICT, "theirs\n");
+    let base = repo.find_object(base, None).unwrap();
+    repo.checkout_tree(&base, Some(CheckoutBuilder::new().force())).unwrap();
     repo.set_head(&initial_ref).unwrap();
-    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     commit_file(&repo, HEAD_ONLY, ORIGINAL);
     let ours = commit_file(&repo, CONFLICT, ORIGINAL);
     let lane = repo.branch("lane", &repo.find_commit(ours).unwrap(), false).unwrap();
@@ -395,6 +397,7 @@ fn lane_merge_discard_can_be_restored_from_the_ledger() {
     let session = fixture.token();
     let conflicted = std::fs::read_to_string(fixture.path.join(CONFLICT)).unwrap();
     assert!(conflicted.contains(CONFLICT_MARKER), "fixture must start with a live conflict");
+    assert!(fixture.path.join(SOURCE_SIDE).exists());
     fixture.stage(KEEP);
     std::fs::write(fixture.path.join(KEEP), NOT_UPTODATE_EDIT).unwrap();
     let refused = git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT);
@@ -418,6 +421,7 @@ fn lane_merge_discard_can_be_restored_from_the_ledger() {
     assert_eq!(listing.entries[0].operation, DiscardOperation::Merge);
     assert_eq!(outcome.discard.discard_id.as_deref(), Some(listing.entries[0].id.as_str()));
 
+    assert!(!fixture.path.join(SOURCE_SIDE).exists());
     let restored = git_engine::restore_discard(fixture.path(), &listing.entries[0].id).unwrap();
     assert_eq!(restored.status, DiscardRestoreStatus::Applied);
     assert_eq!(
@@ -429,6 +433,11 @@ fn lane_merge_discard_can_be_restored_from_the_ledger() {
         std::fs::read_to_string(fixture.path.join(CONFLICT)).unwrap(),
         conflicted,
         "restore must bring back the file exactly as the merge left it, conflict markers included"
+    );
+
+    assert!(
+        !fixture.path.join(SOURCE_SIDE).exists(),
+        "a file the merge itself brought in is not the user's work and must not be saved"
     );
 
     let reopened = Repository::open(&fixture.path).unwrap();

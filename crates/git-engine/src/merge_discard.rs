@@ -6,16 +6,17 @@ use git2::{ErrorCode, ObjectType, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{DiscardOperation, MergeCleanup, MergeOutcome, MergeStatus};
 
-use crate::discard::{DiscardRequest, Files, capture_around, marked_changes, standing};
+use crate::discard::{DiscardRequest, Files, capture_around, marked_changes};
 use crate::git_environment::{GitEnvironmentPolicy, capture_capped_output};
 use crate::merge::{
     command, head_oid, output_error, process_error, remove_structural_merge_record,
 };
 use crate::repository::{git_err, open_repository};
-use crate::reset::{diff_paths, resized_paths};
+use crate::reset::{PathSet, diff_paths, reset_hard_affected_paths, resized_paths};
 
 const OPERATION: &str = "merge_discard";
 const RESET: &str = "reset";
+const INDEX_STAGE_MASK: u16 = 0x3000;
 const HARD: &str = "--hard";
 const HEAD: &str = "HEAD";
 const MAX_COMMAND_DIAGNOSTIC_BYTES: usize = 256 * 1024;
@@ -32,26 +33,16 @@ pub(crate) fn discard_merge(
     confirm_without_backup: bool,
     confirmed_unsaved_paths: &[String],
 ) -> Result<MergeOutcome, Error> {
-    let repo = open_repository(repo_path)?;
+    let mut repo = open_repository(repo_path)?;
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: NOT_IN_MERGE.to_owned() });
     }
+    let merged = untouched_merge_paths(&mut repo)?;
     let head_tree = repo.head().and_then(|head| head.peel_to_tree()).map_err(git_error)?;
-    let index = repo.index().map_err(git_error)?;
-    let staged_paths = diff_paths(
-        &repo.diff_tree_to_index(Some(&head_tree), Some(&index), None).map_err(git_error)?,
-    );
-    let mut workdir_paths = diff_paths(
-        &repo.diff_tree_to_workdir_with_index(Some(&head_tree), None).map_err(git_error)?,
-    );
-    workdir_paths.extend(staged_paths.iter().cloned());
-    workdir_paths.extend(resized_paths(&repo, &index)?);
-    workdir_paths.extend(marked_changes(&repo, &index)?);
-    for path in workdir_paths.clone() {
-        for file in standing(&repo, &path)? {
-            workdir_paths.insert(file);
-        }
-    }
+    let (mut workdir_paths, mut staged_paths) =
+        reset_hard_affected_paths(&repo, &head_tree, &head_tree)?;
+    workdir_paths.retain(|path| !merged.contains(path));
+    staged_paths.retain(|path| !merged.contains(path));
     let mut after = Files::new();
     for path in workdir_paths.union(&staged_paths) {
         match head_tree.get_path(Path::new(OsStr::from_bytes(path))) {
@@ -88,6 +79,35 @@ pub(crate) fn discard_merge(
         cleanup: MergeCleanup::default(),
         discard,
     })
+}
+
+fn untouched_merge_paths(repo: &mut Repository) -> Result<PathSet, Error> {
+    let mut heads = Vec::new();
+    repo.mergehead_foreach(|oid| {
+        heads.push(*oid);
+        true
+    })
+    .map_err(git_error)?;
+    let index = repo.index().map_err(git_error)?;
+    let mut merged = PathSet::new();
+    for head in heads {
+        let tree = repo.find_commit(head).and_then(|commit| commit.tree()).map_err(git_error)?;
+        for entry in index.iter().filter(|entry| entry.flags & INDEX_STAGE_MASK == 0) {
+            match tree.get_path(Path::new(OsStr::from_bytes(&entry.path))) {
+                Ok(found) if found.id() == entry.id && found.filemode() as u32 == entry.mode => {
+                    merged.insert(entry.path);
+                }
+                Ok(_) => {}
+                Err(error) if error.code() == ErrorCode::NotFound => {}
+                Err(error) => return Err(git_error(error)),
+            }
+        }
+    }
+    let edited = diff_paths(&repo.diff_index_to_workdir(Some(&index), None).map_err(git_error)?);
+    let resized = resized_paths(repo, &index)?;
+    let marked = marked_changes(repo, &index)?;
+    merged.retain(|path| ![&edited, &resized, &marked].iter().any(|paths| paths.contains(path)));
+    Ok(merged)
 }
 
 fn perform_hard_reset(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<(), Error> {

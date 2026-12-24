@@ -22,4 +22,6 @@ pub enum BisectRejection {
     InvalidTerms,
     #[error("git bisect failed: {detail}")]
     Git { detail: String },
+    #[error("the automatic run could not confirm the command ended; nothing was marked")]
+    RunUnconfirmed,
 }

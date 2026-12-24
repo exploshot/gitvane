@@ -950,6 +950,7 @@ fn initialize_and_list_match_the_clap_tree() {
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
     let exclusions = [
         "bisect.stop",
+        "bisect.run",
         "undo",
         "redo",
         "mcp",
@@ -1706,6 +1707,14 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
     }
     assert!(tools.iter().all(|tool| tool["name"] != "bisect.stop"));
     let refused = call_tool(&mut server, 1549, "bisect.stop", json!({"yes": true}));
+    assert_eq!(refused["error"]["code"], INVALID_PARAMS_CODE, "{refused}");
+    assert!(tools.iter().all(|tool| tool["name"] != "bisect.run"));
+    let refused = call_tool(
+        &mut server,
+        1550,
+        "bisect.run",
+        json!({"timeout_secs": 60, "yes": true, "command": ["true"]}),
+    );
     assert_eq!(refused["error"]["code"], INVALID_PARAMS_CODE, "{refused}");
     for (name, inline) in [
         ("git.file.save", "request"),

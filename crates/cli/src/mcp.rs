@@ -94,6 +94,7 @@ const REVIEW_DRAFT_SAVE_TOOL: &str = "review.draft";
 const REVIEW_DRAFT_PAYLOAD_ARG: &str = "payload";
 const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "bisect.stop",
+    "bisect.run",
     "undo",
     "redo",
     "device.changes",

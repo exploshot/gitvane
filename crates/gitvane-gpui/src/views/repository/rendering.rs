@@ -86,6 +86,9 @@ impl Render for RepositoryView {
             window.focus(&self.root_focus, cx);
         }
         self.rejected_push.modal.take_focus(window, cx);
+        self.bisect_preview_modal.take_focus(window, cx);
+        self.bisect_result_modal.take_focus(window, cx);
+        self.bisect_stop_modal.take_focus(window, cx);
         let branch_form_open = self.management.branch_form_open();
         if branch_form_open != self.branch_blur.is_some() {
             if branch_form_open {
@@ -157,9 +160,12 @@ impl Render for RepositoryView {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             .child(self.toolbar(compact, cx))
-            .children(self.operations_toolbar(cx))
+            .children(self.operations_toolbar(cx).or_else(|| self.bisect_bar(cx)))
             .children(self.management_toolbar(cx))
             .child(body)
+            .children(self.bisect_preview_modal(cx))
+            .children(self.bisect_result_modal(cx))
+            .children(self.bisect_stop_modal(cx))
             .children(self.local_pull_request_form_modal(cx))
             .children(self.git_undo_modal(cx))
             .children(self.rejected_push_modal(cx))

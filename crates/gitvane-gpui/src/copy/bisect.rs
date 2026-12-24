@@ -1,0 +1,142 @@
+pub const BISECT_HISTORY_MENU_ACTION: &str = "Find the commit that broke this";
+pub const BISECT_COMMIT_MENU_ACTION: &str = "This commit is bad, find where it broke";
+pub const PALETTE_ACTION_BISECT: &str = "Bisect: find the commit that broke something";
+
+pub const BISECT_PREVIEW_TITLE: &str = "Find the commit that broke this";
+pub const BISECT_GOOD_LABEL: &str = "Good (worked)";
+pub const BISECT_BAD_LABEL: &str = "Bad (broken)";
+pub const BISECT_GOOD_PLACEHOLDER: &str = "A commit, branch or tag that still worked";
+pub const BISECT_BAD_PLACEHOLDER: &str = "A commit, branch or tag that is broken";
+pub const BISECT_SWAP: &str = "Swap";
+pub const BISECT_FIRST_PARENT_ONLY: &str = "Follow first parents only";
+pub const BISECT_PATHS_LABEL: &str = "Limit to paths (optional)";
+pub const BISECT_PATHS_PLACEHOLDER: &str = "One path per line";
+pub const BISECT_START: &str = "Start";
+pub const BISECT_CANCEL: &str = "Cancel";
+pub const BISECT_PREVIEW_LOADING: &str = "Checking the commit range\u{2026}";
+pub const BISECT_PREVIEW_NEEDS_PAIR: &str = "Choose a good and a bad commit to continue.";
+
+pub fn bisect_preview_commits(commits: u32) -> String {
+    format!("{commits} commits to test")
+}
+
+pub fn bisect_preview_steps(steps: u32) -> String {
+    format!("About {steps} steps")
+}
+
+pub fn bisect_preview_first_commit(short_oid: &str) -> String {
+    format!("First commit to test: {short_oid}")
+}
+
+pub fn bisect_preview_worktree(path: &str) -> String {
+    format!("Runs in a separate worktree: {path}")
+}
+
+pub const BISECT_PREVIEW_MERGE_BASE_NOTE: &str =
+    "The good and bad commits share no direct ancestry; bisecting starts from their merge base.";
+pub const BISECT_PREVIEW_CLEANUP_NOTE: &str =
+    "Build output in this folder is deleted when you stop.";
+
+pub const BISECT_BAR_TESTING: &str = "Bisecting";
+pub const BISECT_BAR_NEEDS_GOOD: &str = "Mark the current commit good or bad to continue.";
+pub const BISECT_BAR_NEEDS_BAD: &str = "Mark the current commit good or bad to continue.";
+pub const BISECT_BAR_OFF_COMMIT: &str =
+    "The bisect worktree is not on the commit it is testing; open it to continue.";
+pub const BISECT_BAR_LEFTOVER: &str = "This bisect finished testing but was not stopped.";
+pub const BISECT_BAR_WITHOUT_CHECKOUT: &str = "This bisect has no worktree to test in.";
+pub const BISECT_BAR_UNREADABLE: &str = "This bisect's state could not be read.";
+pub const BISECT_BAR_FIXED_SINCE: &str =
+    "The bad commit is now reachable from the good commit; choose the pair again.";
+
+pub const BISECT_GOOD: &str = "Good";
+pub const BISECT_BAD: &str = "Bad";
+pub const BISECT_SKIP: &str = "Skip";
+pub const BISECT_OPEN: &str = "Open";
+pub const BISECT_VIEW_RESULT: &str = "View result";
+pub const BISECT_STOP: &str = "Stop";
+
+pub const JOB_BISECT_START: &str = "Starting the bisect";
+pub const JOB_BISECT_STEP: &str = "Recording the answer";
+pub const JOB_BISECT_STOP: &str = "Stopping the bisect";
+
+pub fn bisect_bar_steps_left(steps: u32) -> String {
+    format!("About {steps} steps left")
+}
+
+pub fn bisect_bar_more_running(more: usize) -> String {
+    if more == 1 {
+        "1 more bisect is running".to_owned()
+    } else {
+        format!("{more} more bisects are running")
+    }
+}
+
+pub const BISECT_RESULT_TITLE: &str = "First bad commit";
+pub const BISECT_RESULT_AMBIGUOUS_TITLE: &str = "Several commits could be first";
+pub const BISECT_RESULT_AMBIGUOUS_LINE: &str =
+    "Git could not narrow this to a single commit; choose one below to act on it.";
+pub const BISECT_RESULT_PULL_REQUEST_NOT_FOUND: &str = "No pull request found for this commit";
+pub const BISECT_RESULT_PULL_REQUEST_NOT_CONNECTED: &str =
+    "Connect an account to look up its pull request";
+pub const BISECT_RESULT_PULL_REQUEST_FAILED: &str = "Could not ask the provider";
+pub const BISECT_RESULT_PULL_REQUEST_UNSUPPORTED: &str =
+    "This provider does not support looking up a commit's pull request";
+pub fn bisect_pull_request_line(number: u64, title: &str) -> String {
+    format!("#{number} {title}")
+}
+
+pub const BISECT_RESULT_TESTED_TITLE: &str = "Tested commits";
+pub const BISECT_RESULT_REVERT: &str = "Revert";
+
+pub fn bisect_revert_confirm_line(short_oid: &str) -> String {
+    format!("Revert {short_oid}?")
+}
+pub const BISECT_RESULT_OPEN: &str = "Open";
+pub const BISECT_RESULT_COPY_REPORT: &str = "Copy report";
+pub const BISECT_RESULT_STOP: &str = "Stop and clean up";
+pub const BISECT_RESULT_CLOSE: &str = "Close";
+pub const BISECT_RESULT_COPIED: &str = "Report copied";
+
+pub fn bisect_report(
+    good: &str,
+    bad: &str,
+    first_bad: &str,
+    tested: &[(String, &'static str)],
+) -> String {
+    let mut report = format!("Bisect: good {good}, bad {bad}\nFirst bad commit: {first_bad}\n");
+    report.push_str("Tested commits:\n");
+    for (sha, verdict) in tested {
+        report.push_str(&format!("  {sha} {verdict}\n"));
+    }
+    report
+}
+
+pub const BISECT_STOP_CONFIRM_TITLE: &str = "Stop this bisect?";
+pub const BISECT_STOP_CONFIRM_WARNING: &str = "Stopping ends the test and returns the worktree.";
+pub const BISECT_STOP_CONFIRM_WARNING_OTHER: &str =
+    "This bisect was started elsewhere; stopping it only ends the test, its worktree is kept.";
+pub const BISECT_STOP_CONFIRM: &str = "Stop";
+pub const BISECT_STOP_CANCEL: &str = "Keep testing";
+pub const BISECT_STOP_DIRTY_TITLE: &str = "This worktree has unsaved changes";
+pub const BISECT_STOP_DIRTY_WARNING: &str =
+    "Stopping removes the worktree together with these changes unless you keep them.";
+pub const BISECT_STOP_DIRTY_CONFIRM: &str = "Stop anyway";
+
+pub fn bisect_stop_dirty_subject(modified: usize, untracked: usize) -> String {
+    format!("{modified} modified and {untracked} untracked paths")
+}
+
+pub const BISECT_STOPPED: &str = "Bisect stopped";
+pub const BISECT_STOPPED_WORKTREE_REMOVED: &str = "Bisect stopped and its worktree removed";
+pub const BISECT_START_FAILED: &str = "Could not start the bisect";
+pub const BISECT_STEP_FAILED: &str = "Could not record that answer";
+pub const BISECT_STOP_FAILED: &str = "Could not stop the bisect";
+pub const BISECT_PREVIEW_FAILED: &str = "Could not check the commit range";
+
+pub const BISECT_MARK_POSSIBLE: &str = "Still to test";
+pub const BISECT_MARK_CURRENT: &str = "Currently being tested";
+pub const BISECT_MARK_GOOD: &str = "Marked good";
+pub const BISECT_MARK_BAD: &str = "Marked bad";
+pub const BISECT_MARK_SKIPPED: &str = "Skipped";
+
+pub const WORKTREE_REMOVE_BISECT: &str = "This worktree is running a bisect; stop it first";

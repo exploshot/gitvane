@@ -14,9 +14,9 @@ use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
 };
 use crate::model::{
-    BranchCardView, CommitCardView, CommitRowView, CommitSelection, DisplayRail, GraphColumns,
-    GraphHeat, GraphHover, GraphModel, GraphRefView, GraphRow, ReorderGate, SelectionGesture,
-    WorktreeRowView,
+    BisectMarks, BranchCardView, CommitCardView, CommitRowView, CommitSelection, DisplayRail,
+    GraphColumns, GraphHeat, GraphHover, GraphModel, GraphRefView, GraphRow, ReorderGate,
+    SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
     BranchDropWiring, BranchNameDraft, ColumnGestureHandler, CommitHovercard, CommitRowHandlers,
@@ -68,6 +68,7 @@ pub struct CommitGraph<'a> {
     pub heat: &'a GraphHeat,
     pub reorder: ReorderGate<'a>,
     pub branch_draft: Option<(&'a str, BranchNameDraft<'a>)>,
+    pub bisect: Option<&'a BisectMarks>,
 }
 
 pub struct CommitGraphHandlers<'a> {
@@ -186,6 +187,7 @@ fn commit_item(
             heat: props.model.snapshot().and_then(|snapshot| {
                 props.heat.percent(snapshot, (props.model.origin() + view.index) as u64)
             }),
+            bisect: props.bisect.and_then(|marks| marks.get(view.sha.as_ref()).copied()),
         },
         props.columns,
         menu,

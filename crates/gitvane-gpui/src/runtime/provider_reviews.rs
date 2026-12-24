@@ -368,6 +368,34 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn commit_pull_requests(
+        &self,
+        path: PathBuf,
+        commit_oid: String,
+    ) -> RuntimeFuture<crate::model::CommitPullRequestsOutcome> {
+        let providers = self.providers();
+        self.on_session(move |session| async move {
+            let environment = providers?.environment;
+            let source = repository_source(&session, path).await?;
+            let Some(repository) = resolve_linked_repository(&environment, source).await? else {
+                return Ok(crate::model::CommitPullRequestsOutcome::NotConnected);
+            };
+            let account =
+                environment.provider().connected_account_id(&repository.connection_id).await;
+            let Some(account) = account else {
+                return Ok(crate::model::CommitPullRequestsOutcome::NotConnected);
+            };
+            let outcome: CapabilityOutcome<CommitPullRequests> = core_commit_pull_requests(
+                &environment,
+                &account,
+                repository.remote_id,
+                &commit_oid,
+            )
+            .await?;
+            Ok(crate::model::CommitPullRequestsOutcome::from(outcome))
+        })
+    }
+
     pub fn provider_review(
         &self,
         repository: ProviderRepository,

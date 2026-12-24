@@ -1,0 +1,510 @@
+use std::collections::HashSet;
+
+use shared_types::RevertRequest;
+use shared_types::bisect::{BisectOrigin, BisectState, BisectVerdict};
+
+use crate::element_ids::BISECT_STOP_CONFIRMATION;
+use crate::model::{OperationPlan, OperationRefusal};
+use crate::organisms::discard_confirmation;
+
+use super::*;
+
+impl RepositoryView {
+    pub(super) fn bisect_states(&self) -> &[BisectState] {
+        match &self.state {
+            RepositoryState::Ready(data) => &data.bisect_states,
+            _ => &[],
+        }
+    }
+
+    pub(super) fn primary_bisect_state(&self) -> Option<(&BisectState, usize)> {
+        let open_path = self.path.to_string_lossy();
+        primary_bisect(self.bisect_states(), &open_path)
+    }
+
+    pub(super) fn bisect_own_worktree_paths(&self) -> HashSet<&str> {
+        own_bisect_worktree_paths(self.bisect_states())
+    }
+
+    pub(super) fn bisect_marks(&self) -> Option<&BisectMarks> {
+        if self.bisect_marks_cache.is_empty() { None } else { Some(&self.bisect_marks_cache) }
+    }
+
+    pub(super) fn sync_bisect(&mut self, data: &RepositoryData, cx: &mut Context<Self>) {
+        let open_path = self.path.to_string_lossy();
+        let primary = primary_bisect(&data.bisect_states, &open_path);
+        self.bisect_marks_cache = match primary {
+            Some((state, _)) => bisect_marks(state),
+            None => BisectMarks::default(),
+        };
+        let state = primary.map(|(state, _)| state);
+        self.bisect.note_state(state);
+        if let Some(state) = state
+            && let Some(BisectResultView::Found { commit }) = bisect_result(state)
+        {
+            self.load_bisect_pull_requests(commit, cx);
+        }
+    }
+
+    pub(super) fn bisect_bar_view(&self) -> Option<BisectBarView<'_>> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        if data.operation().is_some() {
+            return None;
+        }
+        let (state, more) = self.primary_bisect_state()?;
+        Some(bisect_bar(state, more, self.bisect.stepping || self.bisect.stopping))
+    }
+
+    fn bisect_bar_handler(&self, cx: &mut Context<Self>) -> ActionHandler<BisectBarAction> {
+        Self::bind(&cx.entity(), Self::bisect_bar_action)
+    }
+
+    pub(super) fn bisect_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let view = self.bisect_bar_view()?;
+        let handler = self.bisect_bar_handler(cx);
+        Some(crate::organisms::bisect_bar(&view, &handler))
+    }
+
+    fn bisect_bar_action(&mut self, action: BisectBarAction, cx: &mut Context<Self>) {
+        let Some((state, _)) = self.primary_bisect_state() else {
+            return;
+        };
+        let worktree_path = state.worktree_path.clone();
+        let current = state.current.clone();
+        match action {
+            BisectBarAction::Good | BisectBarAction::Bad | BisectBarAction::Skip => {
+                let Some(expected_commit_oid) = current else {
+                    return;
+                };
+                let verdict = match action {
+                    BisectBarAction::Good => BisectVerdict::Good,
+                    BisectBarAction::Bad => BisectVerdict::Bad,
+                    _ => BisectVerdict::Skip,
+                };
+                self.step_bisect(worktree_path, expected_commit_oid, verdict, cx);
+            }
+            BisectBarAction::OpenWorktree => {
+                cx.emit(RepositoryEvent::Open(PathBuf::from(worktree_path)));
+            }
+            BisectBarAction::ViewResult => {
+                self.bisect.open_result();
+                self.bisect_result_modal.open();
+                cx.notify();
+            }
+            BisectBarAction::Stop => self.begin_bisect_stop(worktree_path, cx),
+        }
+    }
+
+    fn step_bisect(
+        &mut self,
+        worktree_path: String,
+        expected_commit_oid: String,
+        verdict: BisectVerdict,
+        cx: &mut Context<Self>,
+    ) {
+        self.bisect.stepping = true;
+        let path = self.path.clone();
+        let future = self.runtime.mutation_operation(
+            path,
+            MutationOperation::StepBisect { worktree_path, expected_commit_oid, verdict },
+            MutationResult::into_step_bisect,
+        );
+        self.spawn_tracked(copy::JOB_BISECT_STEP, future, cx, |view, outcome, cx| {
+            view.bisect.stepping = false;
+            match outcome {
+                Ok(_) => view.reload(cx),
+                Err(error) => view.report_operation_error(copy::BISECT_STEP_FAILED, &error, cx),
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    pub(super) fn open_bisect_preview(
+        &mut self,
+        good: Option<String>,
+        bad: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.state, RepositoryState::Ready(_)) {
+            return;
+        }
+        self.history_menu_open = false;
+        let good = match good {
+            Some(value) => value,
+            None => String::new(),
+        };
+        let bad = match bad {
+            Some(value) => value,
+            None => String::new(),
+        };
+        self.bisect.preview.open_with(good, bad);
+        self.bisect_preview_modal.open();
+        self.load_bisect_preview(cx);
+        cx.notify();
+    }
+
+    pub(super) fn open_bisect_from_history(&mut self, cx: &mut Context<Self>) {
+        match self.compare_order() {
+            Some((good, bad)) => self.open_bisect_preview(Some(good), Some(bad), cx),
+            None => self.open_bisect_preview(None, None, cx),
+        }
+    }
+
+    fn load_bisect_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(request) = self.bisect.preview.request() else {
+            return;
+        };
+        let generation = self.bisect.preview.begin_preview();
+        let path = self.path.clone();
+        let loading = self.runtime.read_operation(
+            path,
+            ReadOperation::PreviewBisect { request },
+            ReadResult::into_preview_bisect,
+        );
+        self.spawn_restore(loading, cx, move |view, outcome, cx| {
+            let preview = match outcome {
+                Ok(preview) => Ok(preview),
+                Err(error) => Err(error.to_string()),
+            };
+            view.bisect.preview.resolve_preview(generation, preview);
+            cx.notify();
+        });
+    }
+
+    pub(super) fn bisect_preview_action(
+        &mut self,
+        action: BisectPreviewAction,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            BisectPreviewAction::Good(value) => self.bisect.preview.good = value,
+            BisectPreviewAction::Bad(value) => self.bisect.preview.bad = value,
+            BisectPreviewAction::Swap => {
+                std::mem::swap(&mut self.bisect.preview.good, &mut self.bisect.preview.bad)
+            }
+            BisectPreviewAction::ToggleFirstParent => {
+                self.bisect.preview.first_parent = !self.bisect.preview.first_parent
+            }
+            BisectPreviewAction::Paths(value) => self.bisect.preview.paths = value,
+            BisectPreviewAction::Cancel => {
+                self.bisect.preview.close();
+                cx.notify();
+                return;
+            }
+            BisectPreviewAction::Start => {
+                self.start_bisect(cx);
+                return;
+            }
+        }
+        self.load_bisect_preview(cx);
+        cx.notify();
+    }
+
+    fn start_bisect(&mut self, cx: &mut Context<Self>) {
+        let Some(request) = self.bisect.preview.request() else {
+            return;
+        };
+        self.bisect.preview.starting = true;
+        let path = self.path.clone();
+        let future = self.runtime.mutation_operation(
+            path,
+            MutationOperation::StartBisect { request },
+            MutationResult::into_start_bisect,
+        );
+        self.spawn_tracked(copy::JOB_BISECT_START, future, cx, |view, outcome, cx| {
+            view.bisect.preview.starting = false;
+            match outcome {
+                Ok(_) => {
+                    view.bisect.preview.close();
+                    view.reload(cx);
+                }
+                Err(error) => view.report_operation_error(copy::BISECT_START_FAILED, &error, cx),
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    pub(super) fn bisect_preview_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.bisect.preview.open {
+            return None;
+        }
+        let entity = cx.entity();
+        let handler: ActionHandler<BisectPreviewAction> = Rc::new(move |action, cx| {
+            entity.update(cx, |view, cx| view.bisect_preview_action(action, cx))
+        });
+        Some(crate::organisms::bisect_preview_modal(
+            &self.bisect.preview,
+            &self.bisect_preview_modal.focus,
+            &handler,
+        ))
+    }
+
+    fn begin_bisect_stop(&mut self, worktree_path: String, cx: &mut Context<Self>) {
+        self.bisect.begin_stop(worktree_path);
+        self.bisect_stop_modal.open();
+        cx.notify();
+    }
+
+    pub(super) fn bisect_stop_confirm(&mut self, cx: &mut Context<Self>) {
+        let Some(worktree_path) = self.bisect.stop_target.clone() else {
+            return;
+        };
+        match self.bisect.stop_stage {
+            Some(BisectStopStage::Confirm) => self.attempt_bisect_stop(worktree_path, false, cx),
+            Some(BisectStopStage::Dirty { .. }) => {
+                self.attempt_bisect_stop(worktree_path, true, cx)
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn bisect_stop_cancel(&mut self, cx: &mut Context<Self>) {
+        self.bisect.cancel_stop();
+        cx.notify();
+    }
+
+    fn attempt_bisect_stop(&mut self, worktree_path: String, force: bool, cx: &mut Context<Self>) {
+        self.bisect.stopping = true;
+        cx.notify();
+        if force {
+            self.bisect.cancel_stop();
+            self.spawn_plan(
+                OperationPlan {
+                    operations: vec![MutationOperation::StopBisect {
+                        worktree_path,
+                        force: true,
+                        confirm_without_backup: false,
+                        confirmed_unsaved_paths: Vec::new(),
+                    }],
+                    job: copy::JOB_BISECT_STOP,
+                    failure: copy::BISECT_STOP_FAILED,
+                },
+                cx,
+            );
+            return;
+        }
+        let path = self.path.clone();
+        let future = self.runtime.mutation_operation(
+            path,
+            MutationOperation::StopBisect {
+                worktree_path,
+                force: false,
+                confirm_without_backup: false,
+                confirmed_unsaved_paths: Vec::new(),
+            },
+            MutationResult::into_stop_bisect,
+        );
+        self.spawn_restore(future, cx, move |view, outcome, cx| {
+            view.bisect.stopping = false;
+            match outcome {
+                Ok(removed) => {
+                    view.bisect.cancel_stop();
+                    let line = match removed {
+                        Some(_) => copy::BISECT_STOPPED_WORKTREE_REMOVED,
+                        None => copy::BISECT_STOPPED,
+                    };
+                    view.announce(line, cx);
+                    view.reload(cx);
+                }
+                Err(Error::WorktreeRemoveDirtyCounts { modified, untracked, .. }) => {
+                    view.bisect.stop_stage = Some(BisectStopStage::Dirty { modified, untracked });
+                }
+                Err(error) => {
+                    view.bisect.cancel_stop();
+                    view.report_operation_error(copy::BISECT_STOP_FAILED, &error, cx);
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    pub(super) fn bisect_stop_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let stage = self.bisect.stop_stage?;
+        let worktree_path = self.bisect.stop_target.clone()?;
+        let origin = self
+            .bisect_states()
+            .iter()
+            .find(|state| state.worktree_path == worktree_path)
+            .map(|state| state.origin);
+        let (title, warning, confirm_label, subject) = match stage {
+            BisectStopStage::Confirm => {
+                let warning = match origin {
+                    Some(BisectOrigin::Other | BisectOrigin::Unknown) => {
+                        copy::BISECT_STOP_CONFIRM_WARNING_OTHER
+                    }
+                    _ => copy::BISECT_STOP_CONFIRM_WARNING,
+                };
+                (copy::BISECT_STOP_CONFIRM_TITLE, warning, copy::BISECT_STOP_CONFIRM, worktree_path)
+            }
+            BisectStopStage::Dirty { modified, untracked } => (
+                copy::BISECT_STOP_DIRTY_TITLE,
+                copy::BISECT_STOP_DIRTY_WARNING,
+                copy::BISECT_STOP_DIRTY_CONFIRM,
+                copy::bisect_stop_dirty_subject(modified, untracked),
+            ),
+        };
+        let entity = cx.entity();
+        let confirm = entity.clone();
+        let cancel = entity;
+        let panel = discard_confirmation(
+            BISECT_STOP_CONFIRMATION,
+            title,
+            &subject,
+            warning,
+            confirm_label,
+            Box::new(move |_, _, cx| confirm.update(cx, |view, cx| view.bisect_stop_confirm(cx))),
+            Box::new(move |_, _, cx| cancel.update(cx, |view, cx| view.bisect_stop_cancel(cx))),
+        );
+        Some(guarded_destructive_overlay(
+            panel,
+            &self.bisect_stop_modal.focus,
+            cx,
+            |view, _, cx| view.bisect_stop_cancel(cx),
+        ))
+    }
+
+    pub(super) fn bisect_result_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.bisect.result_open {
+            return None;
+        }
+        let (state, _) = self.primary_bisect_state()?;
+        let result = bisect_result(state)?;
+        let entity = cx.entity();
+        let handler: ActionHandler<BisectResultAction> = Rc::new(move |action, cx| {
+            entity.update(cx, |view, cx| view.bisect_result_action(action, cx))
+        });
+        Some(crate::organisms::bisect_result_modal(
+            &crate::organisms::BisectResultProps {
+                marks: &state.marks,
+                result: &result,
+                pull_requests: self.bisect.pull_requests.as_ref(),
+                revert_target: self.bisect.revert_target(&result),
+                revert_confirm: self.bisect.revert_confirm.as_ref().map(|(sha, _)| sha.as_str()),
+                focus: &self.bisect_result_modal.focus,
+            },
+            &handler,
+        ))
+    }
+
+    fn bisect_result_action(&mut self, action: BisectResultAction, cx: &mut Context<Self>) {
+        match action {
+            BisectResultAction::Close => self.bisect.close_result(),
+            BisectResultAction::Open(sha) => {
+                self.bisect.close_result();
+                self.reveal_commit(&sha, cx);
+                return;
+            }
+            BisectResultAction::ChooseCandidate(sha) => self.bisect.choose_candidate(sha),
+            BisectResultAction::CopyReport => {
+                self.copy_bisect_report(cx);
+                return;
+            }
+            BisectResultAction::Stop => {
+                if let Some((state, _)) = self.primary_bisect_state() {
+                    let worktree_path = state.worktree_path.clone();
+                    self.begin_bisect_stop(worktree_path, cx);
+                }
+                return;
+            }
+            BisectResultAction::Revert(sha) => {
+                self.begin_bisect_revert(sha, cx);
+                return;
+            }
+            BisectResultAction::ConfirmRevert => {
+                self.bisect_revert_confirm(cx);
+                return;
+            }
+            BisectResultAction::CancelRevert => {
+                self.bisect_revert_cancel(cx);
+                return;
+            }
+        }
+        cx.notify();
+    }
+
+    fn begin_bisect_revert(&mut self, sha: String, cx: &mut Context<Self>) {
+        let parents = self.graph.detail(&sha).map(|(node, _)| node.parents.len());
+        match parents {
+            Some(0) => self.warn(OperationRefusal::RootCommit.line(), None, cx),
+            Some(1) => {
+                self.bisect.revert_confirm = Some((sha, 1));
+                cx.notify();
+            }
+            Some(_) => self.warn(OperationRefusal::ActionUnsupported.line(), None, cx),
+            None => self.warn(copy::REFUSAL_COMMIT_UNKNOWN, None, cx),
+        }
+    }
+
+    pub(super) fn bisect_revert_confirm(&mut self, cx: &mut Context<Self>) {
+        let Some((sha, _)) = self.bisect.revert_confirm.take() else {
+            return;
+        };
+        self.bisect.close_result();
+        self.spawn_plan(
+            OperationPlan {
+                operations: vec![MutationOperation::RevertCommit {
+                    request: RevertRequest { commit_oid: sha, mainline_parent_index: None },
+                }],
+                job: copy::JOB_CONTEXT_REVERT,
+                failure: copy::REVERT_FAILED,
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn bisect_revert_cancel(&mut self, cx: &mut Context<Self>) {
+        self.bisect.revert_confirm = None;
+        cx.notify();
+    }
+
+    fn copy_bisect_report(&mut self, cx: &mut Context<Self>) {
+        let Some((state, _)) = self.primary_bisect_state() else {
+            return;
+        };
+        let Some(result) = bisect_result(state) else {
+            return;
+        };
+        let first_bad = match &result {
+            BisectResultView::Found { commit } => commit.clone(),
+            BisectResultView::Ambiguous { candidates } => candidates.join(", "),
+            BisectResultView::FixedSince { merge_base } => merge_base.clone(),
+        };
+        let tested: Vec<(String, &'static str)> = state
+            .marks
+            .iter()
+            .map(|mark| (mark.commit_oid.clone(), bisect_verdict_label(mark.verdict)))
+            .collect();
+        let good = match state.good.first() {
+            Some(sha) => sha.as_str(),
+            None => "",
+        };
+        let bad = match state.bad.first() {
+            Some(sha) => sha.as_str(),
+            None => "",
+        };
+        let report = copy::bisect_report(good, bad, &first_bad, &tested);
+        cx.write_to_clipboard(ClipboardItem::new_string(report));
+        self.announce(copy::BISECT_RESULT_COPIED, cx);
+        cx.notify();
+    }
+
+    pub(super) fn load_bisect_pull_requests(&mut self, commit_oid: String, cx: &mut Context<Self>) {
+        let Some(generation) = self.bisect.begin_pull_request_lookup(&commit_oid) else {
+            return;
+        };
+        let path = self.path.clone();
+        let lookup = self.runtime.commit_pull_requests(path, commit_oid.clone());
+        self.spawn_restore(lookup, cx, move |view, outcome, cx| {
+            let outcome = match outcome {
+                Ok(outcome) => outcome,
+                Err(_) => CommitPullRequestsOutcome::Failed,
+            };
+            view.bisect.resolve_pull_requests(generation, &commit_oid, outcome);
+            cx.notify();
+        });
+    }
+}

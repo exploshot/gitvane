@@ -284,6 +284,7 @@ pub struct RepositoryData {
     pub cherry_picking: bool,
     pub reverting: bool,
     pub open_sequence: Option<OpenSequence>,
+    pub bisect_states: Vec<shared_types::bisect::BisectState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1284,6 +1285,7 @@ pub enum RepositorySurface {
     Stashes,
     Worktrees,
     Discards,
+    Bisect,
 }
 
 #[derive(Debug, Clone, Default)]

@@ -178,6 +178,7 @@ impl RepositoryView {
             self.management.lease_state_confirmed(),
             &self.graph_worktrees(),
             &self.worktree_overlaps,
+            &self.bisect_own_worktree_paths(),
         )
     }
 

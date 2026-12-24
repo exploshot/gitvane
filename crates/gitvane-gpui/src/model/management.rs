@@ -1776,6 +1776,7 @@ pub(super) fn worktree_remove_refusal(
     worktree: &Worktree,
     lease: Option<&AgentWorktreeLease>,
     confirmed: bool,
+    bisecting: bool,
 ) -> Option<&'static str> {
     if worktree.is_current {
         Some(copy::WORKTREE_REMOVE_CURRENT)
@@ -1783,6 +1784,8 @@ pub(super) fn worktree_remove_refusal(
         Some(copy::WORKTREE_REMOVE_LOCKED)
     } else if lease.is_some() {
         Some(copy::WORKTREE_REMOVE_LEASED)
+    } else if bisecting {
+        Some(copy::WORKTREE_REMOVE_BISECT)
     } else if !confirmed {
         Some(copy::LEASE_UNCONFIRMED)
     } else {

@@ -581,6 +581,7 @@ pub const HISTORY_ACTIONS_ID: &str = "history-actions";
 pub const HISTORY_COMPARE_ID: &str = "history-compare";
 pub const HISTORY_COMPARE_FORM_MENU_ID: &str = "history-compare-form-menu";
 pub const HISTORY_PURGE_MENU_ID: &str = "history-purge-menu";
+pub const HISTORY_BISECT_MENU_ID: &str = "history-bisect-menu";
 pub const COMPARE_OLD_INPUT_ID: &str = "compare-old-input";
 pub const COMPARE_NEW_INPUT_ID: &str = "compare-new-input";
 pub const COMPARE_PATH_INPUT_ID: &str = "compare-path-input";
@@ -648,6 +649,7 @@ prefixed_id!(
     COMMIT_WORKTREE_MARKER_PREFIX = "commit-worktree-marker-",
     &str
 );
+prefixed_id!(commit_bisect_mark_id, COMMIT_BISECT_MARK_PREFIX = "commit-bisect-mark-", &str);
 formatted_id!(graph_ref_row_selector => graph_ref_row_id(full_name: &str), "{GRAPH_REF_ROW_PREFIX}{full_name}");
 formatted_id!(graph_ref_action_selector => graph_ref_action_id(full_name: &str), "{GRAPH_REF_ACTION_PREFIX}{full_name}");
 formatted_id!(commit_ref_chip_id(sha: &str, ref_id: &str) -> SharedString, "{COMMIT_REF_CHIP_PREFIX}{sha}-{ref_id}");
@@ -827,6 +829,37 @@ pub const SEQUENCE_ABORT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: "sequence-abort-cancel",
     selector: "sequence-abort-confirmation",
 };
+pub const BISECT_STOP_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "bisect-stop-confirm",
+    cancel_id: "bisect-stop-cancel",
+    selector: "bisect-stop-confirmation",
+};
+pub const BISECT_PREVIEW_SELECTOR: &str = "bisect-preview-modal";
+pub const BISECT_RESULT_SELECTOR: &str = "bisect-result-modal";
+pub const BISECT_GOOD_INPUT_ID: &str = "bisect-good-input";
+pub const BISECT_BAD_INPUT_ID: &str = "bisect-bad-input";
+pub const BISECT_PATHS_INPUT_ID: &str = "bisect-paths-input";
+pub const BISECT_SWAP_ID: &str = "bisect-swap";
+pub const BISECT_FIRST_PARENT_TOGGLE_ID: &str = "bisect-first-parent-toggle";
+pub const BISECT_START_ID: &str = "bisect-start";
+pub const BISECT_CANCEL_ID: &str = "bisect-cancel";
+pub const BISECT_BAR_SELECTOR: &str = "bisect-bar";
+pub const BISECT_GOOD_BUTTON_ID: &str = "bisect-bar-good";
+pub const BISECT_BAD_BUTTON_ID: &str = "bisect-bar-bad";
+pub const BISECT_SKIP_BUTTON_ID: &str = "bisect-bar-skip";
+pub const BISECT_OPEN_BUTTON_ID: &str = "bisect-bar-open";
+pub const BISECT_VIEW_RESULT_BUTTON_ID: &str = "bisect-bar-view-result";
+pub const BISECT_STOP_BUTTON_ID: &str = "bisect-bar-stop";
+pub const BISECT_RESULT_CLOSE_ID: &str = "bisect-result-close";
+pub const BISECT_RESULT_REVERT_ID: &str = "bisect-result-revert";
+pub const BISECT_RESULT_OPEN_ID: &str = "bisect-result-open";
+pub const BISECT_RESULT_COPY_ID: &str = "bisect-result-copy";
+pub const BISECT_RESULT_STOP_ID: &str = "bisect-result-stop";
+pub const BISECT_REVERT_CONFIRM_ID: &str = "bisect-revert-confirm";
+pub const BISECT_REVERT_CANCEL_ID: &str = "bisect-revert-cancel";
+pub const BISECT_RESULT_TESTED_LIST_ID: &str = "bisect-result-tested-list";
+pub const BISECT_PREVIEW_INFO_SCROLL_ID: &str = "bisect-preview-info";
+prefixed_id!(bisect_candidate_id, BISECT_CANDIDATE_PREFIX = "bisect-candidate-", &str);
 
 pub const DANGER_ZONE_SELECTOR: &str = "settings-danger-zone";
 pub const DANGER_RESET_ID: &str = "settings-danger-reset";
@@ -1358,6 +1391,7 @@ pub const CONTEXT_SLUG_OPEN_ISSUE: &str = "open-issue";
 pub const CONTEXT_SLUG_START_WORK: &str = "start-work";
 pub const CONTEXT_SLUG_COPY_KEY: &str = "copy-key";
 pub const CONTEXT_SLUG_SELECT_COMMIT: &str = "select-commit";
+pub const CONTEXT_SLUG_BISECT: &str = "bisect";
 pub const CONTEXT_SLUG_CHERRY_PICK: &str = "cherry-pick";
 pub const CONTEXT_SLUG_REBASE_FROM_HERE: &str = "rebase-from-here";
 pub const CONTEXT_SLUG_COMPARE_WORKDIR: &str = "compare-workdir";

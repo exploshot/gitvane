@@ -206,6 +206,7 @@ impl RepositoryView {
                 if opening {
                     cx.emit(RepositoryEvent::WorkingTreeChanged);
                 }
+                self.sync_bisect(&data, cx);
                 RepositoryState::Ready(data)
             }
             LoadEffect::Unavailable(reason) => {

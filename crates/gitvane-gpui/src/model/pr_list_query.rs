@@ -424,7 +424,7 @@ fn value_pieces(raw: &str, fold: bool) -> Vec<(String, Range<usize>)> {
         .filter_map(|range| {
             let value = raw.get(range.clone())?.trim_matches(QUOTE).trim();
             let value = if fold { value.to_lowercase() } else { value.to_owned() };
-            (!value.is_empty()).then_some((value, range))
+            (!range.is_empty()).then_some((value, range))
         })
         .collect()
 }

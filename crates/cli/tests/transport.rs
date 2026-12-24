@@ -260,11 +260,23 @@ fn push_set_upstream_publishes_a_new_branch_from_mismatched_or_missing_upstream(
     fixture.repo.branch(name, &commit, false).unwrap();
     fixture.repo.set_head(&format!("refs/heads/{name}")).unwrap();
     let (exit, reply) = json_in(&fixture.path, ["push", "--set-upstream"]);
-    assert_eq!(reply["code"], "branch_upstream_refused", "{exit}: {reply}");
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "push", "pushRefspec");
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
     let published = bare.find_reference(&format!("refs/heads/{name}")).unwrap();
     assert_eq!(published.target(), Some(fixture.head));
     assert!(bare.find_reference(name).is_err());
+    let local = fixture.repo.find_branch(name, git2::BranchType::Local).unwrap();
+    assert_eq!(
+        local.upstream().unwrap().get().name().unwrap(),
+        format!("refs/remotes/origin/{name}")
+    );
+    let config = fixture.repo.config().unwrap();
+    assert_eq!(config.get_string(&format!("branch.{name}.remote")).unwrap(), "origin");
+    assert_eq!(
+        config.get_string(&format!("branch.{name}.merge")).unwrap(),
+        format!("refs/heads/{name}")
+    );
 
     let name = "ci/3943";
     let mut branch = fixture.repo.branch(name, &commit, false).unwrap();

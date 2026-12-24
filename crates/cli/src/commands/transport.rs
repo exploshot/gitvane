@@ -468,7 +468,7 @@ async fn set_branch_upstream_after_push(
     let result = target
         .mutate(MutationOperation::SetBranchUpstream {
             request: BranchUpstreamRequest {
-                branch_name: source_branch.to_owned(),
+                branch_name: format!("{LOCAL_BRANCH_PREFIX}{source_branch}"),
                 upstream_ref: tracking_ref,
             },
         })

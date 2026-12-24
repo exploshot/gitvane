@@ -44,7 +44,65 @@ pub fn network_metering() -> NetworkMetering {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+pub fn network_metering() -> NetworkMetering {
+    use block2::{Block, RcBlock};
+    use std::ffi::c_void;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    const TIMEOUT: Duration = Duration::from_secs(1);
+    const DEFAULT_PRIORITY: isize = 0;
+    const NO_FLAGS: usize = 0;
+
+    #[link(name = "Network", kind = "framework")]
+    unsafe extern "C" {
+        fn nw_path_monitor_create() -> *mut c_void;
+        fn nw_path_monitor_set_queue(monitor: *mut c_void, queue: *mut c_void);
+        fn nw_path_monitor_set_update_handler(
+            monitor: *mut c_void,
+            handler: &Block<dyn Fn(*mut c_void)>,
+        );
+        fn nw_path_monitor_start(monitor: *mut c_void);
+        fn nw_path_monitor_cancel(monitor: *mut c_void);
+        fn nw_path_is_expensive(path: *mut c_void) -> bool;
+        fn nw_path_is_constrained(path: *mut c_void) -> bool;
+        fn nw_release(object: *mut c_void);
+        fn dispatch_get_global_queue(priority: isize, flags: usize) -> *mut c_void;
+    }
+
+    let (sender, receiver) = mpsc::channel();
+    let handler = RcBlock::new(move |path: *mut c_void| {
+        let metered = unsafe { nw_path_is_expensive(path) || nw_path_is_constrained(path) };
+        if sender.send(metered).is_err() {
+            tracing::debug!("automatic fetch network metering answered late");
+        }
+    });
+    let monitor = unsafe { nw_path_monitor_create() };
+    if monitor.is_null() {
+        return NetworkMetering::Unknown;
+    }
+    unsafe {
+        nw_path_monitor_set_queue(monitor, dispatch_get_global_queue(DEFAULT_PRIORITY, NO_FLAGS));
+        nw_path_monitor_set_update_handler(monitor, &handler);
+        nw_path_monitor_start(monitor);
+    }
+    let answer = receiver.recv_timeout(TIMEOUT);
+    unsafe {
+        nw_path_monitor_cancel(monitor);
+        nw_release(monitor);
+    }
+    match answer {
+        Ok(true) => NetworkMetering::Metered,
+        Ok(false) => NetworkMetering::NotMetered,
+        Err(error) => {
+            tracing::debug!(%error, "automatic fetch network metering unavailable");
+            NetworkMetering::Unknown
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn network_metering() -> NetworkMetering {
     NetworkMetering::Unknown
 }

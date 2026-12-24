@@ -14,8 +14,6 @@ use crate::organisms::{consent_dialog, modal_frame_sized};
 use crate::remote::RemoteRuntime;
 use crate::theme;
 
-const CONSENT_PRIORITY: usize = 2;
-
 pub enum ConsentOutcome {
     Approved(String),
     Closed,
@@ -165,6 +163,6 @@ impl Render for ConsentDialog {
                     cx.stop_propagation();
                 })),
         )
-        .with_priority(CONSENT_PRIORITY)
+        .with_priority(theme::CONSENT_PRIORITY)
     }
 }

@@ -463,11 +463,14 @@ impl Render for AppShell {
                     ),
             )
             .child(
-                div()
-                    .absolute()
-                    .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
-                    .right(px(theme::TOAST_RIGHT_OFFSET_PX + covered_width_px))
-                    .child(self.messages.clone()),
+                deferred(
+                    div()
+                        .absolute()
+                        .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
+                        .right(px(theme::TOAST_RIGHT_OFFSET_PX + covered_width_px))
+                        .child(self.messages.clone()),
+                )
+                .with_priority(theme::TOAST_PRIORITY),
             )
             .child(self.footer.clone())
             .children(modal)

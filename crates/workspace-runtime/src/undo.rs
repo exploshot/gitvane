@@ -165,8 +165,16 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
 
 pub(crate) fn transport_undo_scope(operation: &TransportOperation) -> Option<UndoScope> {
     match operation {
-        TransportOperation::Pull { .. } => Some(head_scope(UndoKind::Merge, "Pull")),
-        TransportOperation::PullAbortingConflicts { .. } => Some(continuation_scope()),
-        _ => None,
+        TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. } => {
+            Some(head_scope(UndoKind::Merge, "Pull"))
+        }
+        TransportOperation::Fetch { .. }
+        | TransportOperation::UpdateSubmodule { .. }
+        | TransportOperation::Push { .. }
+        | TransportOperation::PushRefspec { .. }
+        | TransportOperation::PushSubtree { .. }
+        | TransportOperation::DeleteRemoteBranch { .. }
+        | TransportOperation::RemoteTip { .. }
+        | TransportOperation::TeamDocumentSync { .. } => None,
     }
 }

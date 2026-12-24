@@ -23,7 +23,7 @@ const UNRESOLVED_REF: &str = "reference has neither a direct nor a symbolic targ
 const MALFORMED_MANIFEST: &str = "undo entry manifest could not be parsed";
 const FOREIGN_ENTRY: &str = "undo entry has no local marker";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", tag = "type")]
 enum RefValueRecord {
     Object { oid: String },
@@ -189,8 +189,24 @@ fn stash_oids(repo: &mut Repository) -> Result<Vec<String>, Error> {
     Ok(oids)
 }
 
-fn peel_to_commit(repo: &Repository, oid: Oid) -> Option<Oid> {
-    repo.find_object(oid, None).ok()?.peel(ObjectType::Commit).ok().map(|object| object.id())
+fn peel_to_commit(repo: &Repository, oid: Oid) -> Result<Option<Oid>, Error> {
+    let object = match repo.find_object(oid, None) {
+        Ok(object) => object,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(git_error(error)),
+    };
+    match object.peel(ObjectType::Commit) {
+        Ok(commit) => Ok(Some(commit.id())),
+        Err(error)
+            if matches!(
+                error.code(),
+                ErrorCode::Peel | ErrorCode::InvalidSpec | ErrorCode::NotFound
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(git_error(error)),
+    }
 }
 
 fn entry_parents(
@@ -202,7 +218,7 @@ fn entry_parents(
     for resolved in refs {
         if let Some(RefValueRecord::Object { oid }) = &resolved.value {
             let oid = Oid::from_str(oid).map_err(git_error)?;
-            if let Some(commit) = peel_to_commit(repo, oid) {
+            if let Some(commit) = peel_to_commit(repo, oid)? {
                 parents.insert(commit);
             }
         }
@@ -500,7 +516,9 @@ pub fn finish_undo(
     let mut all_refs = pending.refs.clone();
     all_refs.extend(after_refs);
     let mut stash_union = pending.stash_before.clone();
-    stash_union.extend(stash_after.unwrap_or_default());
+    if let Some(after) = stash_after {
+        stash_union.extend(after);
+    }
     let (new_oid, _) = write_entry_commit(&repo, &message, &all_refs, &stash_union)?;
     drop_pending(&repo, &pending.ref_name, &pending.entry_id, environment)?;
     prune(&repo, &BTreeSet::from([new_oid.to_string()]), environment)
@@ -516,11 +534,7 @@ pub fn list_undo_steps(repo_path: &str) -> Result<UndoStepsListing, Error> {
         for reference in &references {
             match read_entry(&repo, reference) {
                 Ok(entry) => readable.push(entry),
-                Err(_) => {
-                    if let Ok(id) = entry_id(reference) {
-                        unreadable_entries.push(id);
-                    }
-                }
+                Err(_) => unreadable_entries.push(entry_id(reference)?),
             }
         }
     }

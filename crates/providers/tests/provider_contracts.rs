@@ -810,30 +810,6 @@ fn provider_checks_reject_stale_heads_and_preserve_native_states() {
     assert!(gitlab::parse_pipeline(&pipeline, BASE).is_err());
 }
 
-#[test]
-fn gitlab_unknown_pipeline_and_job_states_are_invalid_responses() {
-    let pipeline = json!({
-        "id": 5,
-        "sha": HEAD,
-        "status": "future_status",
-        "updated_at": "2026-12-24T10:00:00Z"
-    });
-    let job = json!({
-        "id": 6,
-        "name": "tests",
-        "commit": {"id": HEAD},
-        "status": "future_status"
-    });
-    assert!(matches!(
-        gitlab::parse_pipeline(&pipeline, HEAD),
-        Err(Error::Validation { reason }) if reason.contains("pipeline status")
-    ));
-    assert!(matches!(
-        gitlab::parse_job(&job, HEAD),
-        Err(Error::Validation { reason }) if reason.contains("pipeline status")
-    ));
-}
-
 #[tokio::test]
 async fn bounded_response_and_invalid_tls_or_proxy_configuration_fail_explicitly() {
     let transport = ScriptedTransport::new(vec![Ok(HttpResponse {

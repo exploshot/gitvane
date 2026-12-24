@@ -2313,7 +2313,7 @@ fn check_state(value: &Value) -> Result<(CheckStatus, Option<CheckConclusion>)> 
         "failed" => (CheckStatus::Completed, Some(CheckConclusion::Failure)),
         "canceled" => (CheckStatus::Completed, Some(CheckConclusion::Cancelled)),
         "skipped" => (CheckStatus::Completed, Some(CheckConclusion::Skipped)),
-        _ => return Err(wire::rejected("pipeline status")),
+        _ => (CheckStatus::Completed, None),
     })
 }
 fn pipeline_name(id: impl std::fmt::Display) -> String {

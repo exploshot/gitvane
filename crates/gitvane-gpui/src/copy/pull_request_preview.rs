@@ -184,6 +184,7 @@ pub fn preview_comparison_hidden(count: usize) -> String {
     super::plural(count, "more changed path", "more changed paths")
 }
 
+pub const PREVIEW_MODAL_TITLE: &str = "Preview and comparison";
 pub const PREVIEW_DISMISS: &str = "Close preview";
 pub const PREVIEW_LOOKING: &str = "Looking for a local repository…";
 pub const PREVIEW_NOT_LOCAL: &str = "Repository is not cloned here or could not be located.";

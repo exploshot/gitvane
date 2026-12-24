@@ -33,7 +33,6 @@ use crate::element_ids::{PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, PR_SWEEP_GROUP, deliver_from_task,
-    failure_detail,
 };
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ContextItem, ConversationComment,
@@ -45,8 +44,8 @@ use crate::model::{
     Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
     ReviewVerdict, ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide,
     StackKey, check_items, cursor_target, escape_step, filter_chips, has_review_targets,
-    local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
-    stack_lead_of, sync_failure_detail, unix_millis,
+    local_pull_request_count, provider_failure_detail as failure_detail, pull_request_notices,
+    review_targets, row_has_conflicts, stack_lead_of, sync_failure_detail, unix_millis,
 };
 use crate::molecules::{IssueClick, IssueOpen};
 use crate::organisms::{
@@ -414,16 +413,13 @@ impl PullRequestPanel {
     }
 
     fn report_error(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
-        let detail = match crate::model::sync_failure_reason(error.code()) {
-            Some(reason) => reason.to_owned(),
-            None => failure_detail(error),
-        };
+        let detail = failure_detail(error);
         self.messages.update(cx, |messages, cx| messages.push(summary, Some(detail), cx));
     }
 
     fn on_fact_refresh(&mut self, event: PrFactRefreshEvent, cx: &mut Context<Self>) {
         let account = event.provider_account_id;
-        let (kind, code, reason, repository, summary) = match event.outcome {
+        let (kind, code, reset_at, repository, summary) = match event.outcome {
             PrFactRefreshOutcome::Succeeded { skipped, repository } => {
                 let group = refresh_group(&account, repository.as_deref());
                 self.messages.update(cx, |messages, cx| {
@@ -435,8 +431,8 @@ impl PullRequestPanel {
                 self.poll_multiplan(cx);
                 return;
             }
-            PrFactRefreshOutcome::SyncFailed { error_code, reason, repository } => {
-                (MessageKind::SyncFailed, error_code, reason, repository, copy::PR_SYNC_FAILED)
+            PrFactRefreshOutcome::SyncFailed { error_code, reset_at, repository, .. } => {
+                (MessageKind::SyncFailed, error_code, reset_at, repository, copy::PR_SYNC_FAILED)
             }
             PrFactRefreshOutcome::TargetListingFailed => {
                 (MessageKind::TargetListingFailed, None, None, None, copy::PR_TARGET_LISTING_FAILED)
@@ -447,7 +443,7 @@ impl PullRequestPanel {
             &account,
             repository.as_deref(),
             code.as_deref(),
-            reason.as_deref(),
+            reset_at,
         );
         let key = MessageKey { group: refresh_group(&account, repository.as_deref()), kind, code };
         self.messages.update(cx, |messages, cx| {

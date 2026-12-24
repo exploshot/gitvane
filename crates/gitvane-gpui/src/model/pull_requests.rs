@@ -9,7 +9,7 @@ use gitvane_core::dashboard_pull_requests::{
 use gitvane_core::provider_commands::ReferenceUrls;
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{
-    BACKGROUND_RESERVE_CODE, ErrorClass, RATE_LIMITED_CODE, SECONDARY_RATE_LIMITED_CODE,
+    BACKGROUND_RESERVE_CODE, Error, ErrorClass, RATE_LIMITED_CODE, SECONDARY_RATE_LIMITED_CODE,
     error_class_for_code,
 };
 use shared_types::ViewerTeams;
@@ -34,7 +34,6 @@ use crate::model::pull_request_defer::Deferrals;
 use crate::model::repository_pull_requests::{PullRequestStateFilter, count_text};
 use crate::model::times::{
     MILLIS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, absolute_label,
-    clock_label,
 };
 use gitvane_core::pull_request_deferrals::{
     format_defer_minutes, pull_request_key, remaining_minutes,
@@ -137,9 +136,9 @@ pub fn notice_text(notice: DashboardPullRequestNotice) -> String {
         DashboardPullRequestNotice::NeverSynced => copy::PR_NOTICE_NEVER_SYNCED.to_owned(),
         DashboardPullRequestNotice::Incomplete(_) => copy::PR_NOTICE_INCOMPLETE.to_owned(),
         DashboardPullRequestNotice::RateLimited { reset_at } => {
-            match reset_at.and_then(clock_label) {
+            match reset_at.and_then(reset_label) {
                 Some(time) => copy::pr_notice_rate_limited_at(&time),
-                None => copy::PR_NOTICE_RATE_LIMITED_SHORTLY.to_owned(),
+                None => copy::PR_NOTICE_RATE_LIMITED_NO_RESET.to_owned(),
             }
         }
         DashboardPullRequestNotice::Truncated => copy::PR_NOTICE_TRUNCATED.to_owned(),
@@ -1182,7 +1181,10 @@ pub fn sync_failure_reason(code: &str) -> Option<&'static str> {
         Some(ErrorClass::Transport) => Some(copy::PR_SYNC_REASON_TRANSPORT),
         Some(ErrorClass::Refused) => Some(copy::PR_SYNC_REASON_REFUSED),
         Some(ErrorClass::Busy | ErrorClass::Unavailable) => Some(copy::PR_SYNC_REASON_UNAVAILABLE),
-        Some(ErrorClass::InvalidInput | ErrorClass::Conflict | ErrorClass::Internal) | None => None,
+        Some(ErrorClass::InvalidInput) => Some(copy::PR_SYNC_REASON_INVALID_INPUT),
+        Some(ErrorClass::Conflict) => Some(copy::PR_SYNC_REASON_CONFLICT),
+        Some(ErrorClass::Internal) => Some(copy::PR_SYNC_REASON_UNEXPECTED),
+        None => None,
     }
 }
 
@@ -1191,7 +1193,7 @@ pub fn sync_failure_detail(
     provider_account_id: &str,
     repository: Option<&str>,
     code: Option<&str>,
-    cause: Option<&str>,
+    reset_at: Option<i64>,
 ) -> String {
     let account =
         match pull_requests.and_then(|loaded| loaded.account_identities.get(provider_account_id)) {
@@ -1205,11 +1207,39 @@ pub fn sync_failure_detail(
     let Some(code) = code else {
         return account;
     };
-    let reason = match (sync_failure_reason(code), cause) {
-        (Some(reason), _) | (None, Some(reason)) => reason,
-        (None, None) => copy::PR_SYNC_REASON_UNEXPECTED,
+    copy::pr_sync_failure_detail(&account, &sync_reason(code, reset_at))
+}
+
+fn reset_label(seconds: i64) -> Option<String> {
+    seconds.checked_mul(MILLIS_PER_SECOND).and_then(absolute_label)
+}
+
+fn sync_reason(code: &str, reset_at: Option<i64>) -> String {
+    let reason = match sync_failure_reason(code) {
+        Some(reason) => reason,
+        None => copy::PR_SYNC_REASON_UNEXPECTED,
     };
-    copy::pr_sync_failure_detail(&account, reason)
+    match reset_at.and_then(reset_label) {
+        Some(time)
+            if matches!(
+                code,
+                RATE_LIMITED_CODE | SECONDARY_RATE_LIMITED_CODE | BACKGROUND_RESERVE_CODE
+            ) =>
+        {
+            copy::pr_sync_retry_at(reason, &time)
+        }
+        _ => reason.to_owned(),
+    }
+}
+
+pub fn provider_failure_detail(error: &Error) -> String {
+    match error {
+        Error::Dispatch { source, .. }
+        | Error::PrimaryCleanup { primary: source, .. }
+        | Error::DiscardInterrupted { primary: source, .. } => provider_failure_detail(source),
+        Error::RateLimited { reset_at, .. } => sync_reason(error.code(), *reset_at),
+        _ => sync_reason(error.code(), None),
+    }
 }
 
 pub fn state_pill(state: &PrQueryState) -> PillView {

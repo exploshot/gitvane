@@ -53,8 +53,16 @@ pub struct PrFactRefreshEvent {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PrFactRefreshOutcome {
-    Succeeded { skipped: usize, repository: Option<String> },
-    SyncFailed { error_code: Option<String>, reason: Option<String>, repository: Option<String> },
+    Succeeded {
+        skipped: usize,
+        repository: Option<String>,
+    },
+    SyncFailed {
+        error_code: Option<String>,
+        reason: Option<String>,
+        reset_at: Option<i64>,
+        repository: Option<String>,
+    },
     TargetListingFailed,
 }
 
@@ -73,21 +81,41 @@ pub(crate) fn read_only_repository(
 }
 
 impl PrFactRefreshOutcome {
+    pub fn from_error(error: &Error) -> Self {
+        match error {
+            Error::Dispatch { source, .. }
+            | Error::PrimaryCleanup { primary: source, .. }
+            | Error::DiscardInterrupted { primary: source, .. } => Self::from_error(source),
+            _ => Self::SyncFailed {
+                error_code: Some(error.code().to_owned()),
+                reason: validation_reason(error),
+                reset_at: match error {
+                    Error::RateLimited { reset_at, .. } => *reset_at,
+                    _ => None,
+                },
+                repository: None,
+            },
+        }
+    }
+
     pub fn from_sync_summary(summary: &PrSyncSummary) -> Self {
         match summary {
             PrSyncSummary::Synced { status: PrSyncStatus::Complete, skipped, .. } => {
                 Self::Succeeded { skipped: *skipped, repository: None }
             }
-            PrSyncSummary::Synced { .. } | PrSyncSummary::Unsupported => {
-                Self::SyncFailed { error_code: None, reason: None, repository: None }
-            }
+            PrSyncSummary::Synced { .. } | PrSyncSummary::Unsupported => Self::SyncFailed {
+                error_code: None,
+                reason: None,
+                reset_at: None,
+                repository: None,
+            },
         }
     }
 
     pub fn with_repository(self, repository: String) -> Self {
         match self {
-            Self::SyncFailed { error_code, reason, .. } => {
-                Self::SyncFailed { error_code, reason, repository: Some(repository) }
+            Self::SyncFailed { error_code, reason, reset_at, .. } => {
+                Self::SyncFailed { error_code, reason, reset_at, repository: Some(repository) }
             }
             Self::Succeeded { skipped, .. } => {
                 Self::Succeeded { skipped, repository: Some(repository) }
@@ -430,11 +458,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                 }
                 let outcome = match result {
                     Ok(summary) => PrFactRefreshOutcome::from_sync_summary(&summary),
-                    Err(error) => PrFactRefreshOutcome::SyncFailed {
-                        error_code: Some(error.code().to_owned()),
-                        reason: validation_reason(&error),
-                        repository: None,
-                    },
+                    Err(error) => PrFactRefreshOutcome::from_error(&error),
                 }
                 .with_repository(repository.full_path);
                 sync_failed |= matches!(outcome, PrFactRefreshOutcome::SyncFailed { .. });

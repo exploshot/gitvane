@@ -266,6 +266,7 @@ fn emit_sync_failed(emit: &FactRefreshEmitter, account: &str, reason: &str, code
     let outcome = PrFactRefreshOutcome::SyncFailed {
         repository: None,
         reason: Some(reason.to_owned()),
+        reset_at: None,
         error_code: Some(code.to_owned()),
     };
     if let Err(error) =

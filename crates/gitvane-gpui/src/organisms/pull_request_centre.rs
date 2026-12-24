@@ -2,19 +2,19 @@ use std::collections::HashSet;
 
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Entity, ScrollHandle, SharedString, div, rgb};
+use gpui::{AnyElement, Div, Entity, ScrollHandle, SharedString, div, px, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, action_click, button, input_field, muted_text, press_if,
-    scrollbar_frame, secondary_button,
+    ButtonKind, ClickHandler, ScrollRegion, action_click, button, input_field, muted_text,
+    press_if, scrollbar_frame, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_DEFERRED_TOGGLE_ID, PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HEADER_SAVE_VIEW_ID,
     PR_HEADER_SORT_ID, PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_CONTENT_ID, PR_MULTIPLAN_SCROLL_ID,
-    PR_PLAN_STACK_ID, PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, pull_request_filter_chip_id,
-    pull_request_filter_id, pull_request_sort_option_id,
+    PR_NOTICES_ID, PR_PLAN_STACK_ID, PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID,
+    pull_request_filter_chip_id, pull_request_filter_id, pull_request_sort_option_id,
 };
 use crate::model::{
     PrFacet, PrListQuery, PrListSort, PullRequestCardState, PullRequestCardView,
@@ -128,7 +128,13 @@ fn ready(view: &PullRequestCardView, rows: AnyElement, on_action: &SavedHandler)
         .min_h_0()
         .gap_3()
         .children(view.has_filter_line().then(|| chips(view, on_action)))
-        .children(view.team_lines.iter().map(muted_text))
+        .child(
+            v_flex()
+                .h(px(theme::PR_NOTICES_HEIGHT_PX))
+                .flex_shrink_0()
+                .scroll_y(PR_NOTICES_ID)
+                .children(view.team_lines.iter().map(muted_text)),
+        )
         .child(rows)
 }
 

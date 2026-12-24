@@ -273,6 +273,7 @@ pub const PR_FILTER_DRAFTS_ID: &str = "pull-request-filter-drafts";
 pub const PR_FILTER_CLEAR_ID: &str = "pull-request-filter-clear";
 pub const PR_FILTER_APPLY_ID: &str = "pull-request-filter-apply";
 pub const PR_FILTER_SAVE_VIEW_ID: &str = "pull-request-filter-save-view";
+pub const PR_NOTICES_ID: &str = "pull-request-notices";
 pub const PR_HIDDEN_COUNT_SELECTOR: &str = "pull-request-hidden-count";
 
 prefixed_id!(

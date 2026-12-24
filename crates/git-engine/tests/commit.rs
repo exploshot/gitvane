@@ -301,30 +301,3 @@ fn a_commit_that_outlasts_its_limit_ends_its_hooks_and_leaves_no_lock() {
     create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_ne!(repo.head().unwrap().target().unwrap(), before);
 }
-
-#[test]
-fn verbose_hook_drains_past_capture_limit_without_writing_capture_files() {
-    const CAPTURE_BYTES: usize = 1024 * 1024;
-    const HOOK_BLOCK_BYTES: usize = 1024;
-    const HOOK_BLOCKS: usize = 4096;
-    let fixture = BareRemoteFixture::new("commit-bounded-hook-output");
-    let repo = &fixture.local;
-    test_support::configure_identity(repo, AUTHOR, EMAIL);
-    let before = repo.head().unwrap().target().unwrap();
-    let hook = repo.path().join("hooks/pre-commit");
-    let block = "x".repeat(HOOK_BLOCK_BYTES);
-    std::fs::write(&hook, format!(
-        "#!/bin/sh\nulimit -f 1024\nblock='{block}'\ni=0\nwhile [ \"$i\" -lt {HOOK_BLOCKS} ]; do\n  printf '%s' \"$block\" >&2\n  i=$((i + 1))\ndone\n"
-    )).unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    test_support::write_and_stage(repo, TRACKED_FILE, LOCAL_CONTENT);
-
-    let outcome = git_engine::with_process_limit(Some(Duration::from_secs(30)), || {
-        create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited)
-    })
-    .unwrap();
-
-    assert_eq!(outcome.stderr.unwrap().len(), CAPTURE_BYTES);
-    assert_ne!(repo.head().unwrap().target().unwrap(), before);
-    assert!(!repo.path().join("index.lock").exists());
-}

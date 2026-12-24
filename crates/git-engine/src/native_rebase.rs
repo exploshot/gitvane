@@ -13,8 +13,7 @@ use crate::{
     StructuralPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
     git_environment::{
-        GitEnvironmentPolicy, capture_drained_output, select_repository_location,
-        worktree_git_command,
+        GitEnvironmentPolicy, capture_to_files, select_repository_location, worktree_git_command,
     },
     rebase::{
         checkout_collision_error, checkout_rebase_tree, ensure_no_active_rebase_in,
@@ -578,7 +577,7 @@ fn run(
         command.arg(AUTOSTASH_FLAG);
     }
     command.args(arguments).stdout(Stdio::null());
-    let captured = capture_drained_output(&mut command, OPERATION, None, MAX_REBASE_STDERR_BYTES)?;
+    let captured = capture_to_files(&mut command, OPERATION, None, MAX_REBASE_STDERR_BYTES)?;
     let Output { status, stderr, .. } = captured.output;
     if status.success() {
         return Ok(());

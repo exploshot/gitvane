@@ -3,6 +3,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use shared_errors::Error;
 use std::cell::Cell;
+use std::io::Seek;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
@@ -215,24 +216,17 @@ fn capture_output(
     stderr_limit: usize,
     checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
 ) -> Result<Output, Error> {
-    let captured = capture_streams(command, operation, stdout_limit, stderr_limit, checkpoint)?;
-    if let (true, Some(limit)) = (captured.stdout_exceeded, stdout_limit) {
-        return Err(Error::OutputLimitExceeded { operation, limit });
+    if checkpoint.is_none() && PROCESS_LIMIT.get().is_some() {
+        command.stdin(Stdio::null());
+        let captured = capture_to_files(command, operation, stdout_limit, stderr_limit)?;
+        if let (true, Some(limit)) = (captured.stdout_exceeded, stdout_limit) {
+            return Err(Error::OutputLimitExceeded { operation, limit });
+        }
+        if captured.stderr_exceeded {
+            return Err(Error::OutputLimitExceeded { operation, limit: stderr_limit });
+        }
+        return Ok(captured.output);
     }
-    if captured.stderr_exceeded {
-        return Err(Error::OutputLimitExceeded { operation, limit: stderr_limit });
-    }
-    Ok(captured.output)
-}
-
-fn capture_streams(
-    command: &mut Command,
-    operation: &'static str,
-    stdout_limit: Option<usize>,
-    stderr_limit: usize,
-    checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
-) -> Result<CapturedOutput, Error> {
-    isolate_limited_process(command);
     let mut child = command
         .stdin(Stdio::null())
         .stdout(if stdout_limit.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -255,7 +249,7 @@ fn capture_streams(
     };
     let status = match checkpoint {
         Some(checkpoint) => wait_until_cancelled(&mut child, operation, checkpoint),
-        None => wait_within_limit(&mut child, operation),
+        None => child.wait().map_err(|error| Error::Git { operation, detail: error.to_string() }),
     }?;
     let stdout_result = match stdout_reader {
         Some(reader) => reader.join().map_err(|_| Error::Git {
@@ -271,8 +265,13 @@ fn capture_streams(
         stdout_result.map_err(|error| Error::Git { operation, detail: error.to_string() })?;
     let (stderr, stderr_exceeded) =
         stderr_result.map_err(|error| Error::Git { operation, detail: error.to_string() })?;
-    let output = Output { status, stdout, stderr };
-    Ok(CapturedOutput { output, stdout_exceeded, stderr_exceeded })
+    if let (true, Some(limit)) = (stdout_exceeded, stdout_limit) {
+        return Err(Error::OutputLimitExceeded { operation, limit });
+    }
+    if stderr_exceeded {
+        return Err(Error::OutputLimitExceeded { operation, limit: stderr_limit });
+    }
+    Ok(Output { status, stdout, stderr })
 }
 
 thread_local! {
@@ -300,7 +299,7 @@ pub(crate) fn output_within_limit(
         return command.output().map_err(|error| spawn_error(operation, &error));
     }
     let limit = Some(MAX_LIMITED_OUTPUT_BYTES);
-    Ok(capture_drained_output(command, operation, limit, MAX_LIMITED_OUTPUT_BYTES)?.output)
+    Ok(capture_to_files(command, operation, limit, MAX_LIMITED_OUTPUT_BYTES)?.output)
 }
 
 pub(crate) struct CapturedOutput {
@@ -309,13 +308,33 @@ pub(crate) struct CapturedOutput {
     stderr_exceeded: bool,
 }
 
-pub(crate) fn capture_drained_output(
+pub(crate) fn capture_to_files(
     command: &mut Command,
     operation: &'static str,
     stdout_limit: Option<usize>,
     stderr_limit: usize,
 ) -> Result<CapturedOutput, Error> {
-    capture_streams(command, operation, stdout_limit, stderr_limit, None)
+    let failed = |error: std::io::Error| Error::Git { operation, detail: error.to_string() };
+    let mut stdout = tempfile::tempfile().map_err(failed)?;
+    let mut stderr = tempfile::tempfile().map_err(failed)?;
+    if stdout_limit.is_some() {
+        command.stdout(Stdio::from(stdout.try_clone().map_err(failed)?));
+    }
+    command.stderr(Stdio::from(stderr.try_clone().map_err(failed)?));
+    isolate_limited_process(command);
+    let mut child = command.spawn().map_err(|error| spawn_error(operation, &error))?;
+    let status = wait_within_limit(&mut child, operation)?;
+    let captured = |file: &mut std::fs::File, limit: usize| {
+        file.rewind().map_err(failed)?;
+        read_capped_output(file, limit).map_err(failed)
+    };
+    let (stdout, stdout_exceeded) = match stdout_limit {
+        Some(limit) => captured(&mut stdout, limit)?,
+        None => (Vec::new(), false),
+    };
+    let (stderr, stderr_exceeded) = captured(&mut stderr, stderr_limit)?;
+    let output = Output { status, stdout, stderr };
+    Ok(CapturedOutput { output, stdout_exceeded, stderr_exceeded })
 }
 
 pub(crate) fn isolate_limited_process(command: &mut Command) {

@@ -127,6 +127,9 @@ const ADMIN_REFS: &str = "refs";
 #[cfg(unix)]
 const ADMIN_LOCKED: &str = "locked";
 #[cfg(unix)]
+const ADMIN_DISPOSABLE_FILES: [&str; 4] =
+    ["COMMIT_EDITMSG", "FETCH_HEAD", "ORIG_HEAD", "gitvane-status-refresh"];
+#[cfg(unix)]
 const SYMBOLIC_HEAD_PREFIX: &str = "ref: ";
 const ADMIN_SNAPSHOT: &str = "admin";
 const PARTIAL_ADMIN: &str = "partial-admin";
@@ -2865,6 +2868,57 @@ fn is_prune_snapshot_name(name: &[u8]) -> bool {
 }
 
 #[cfg(unix)]
+fn directories_match(left: &Path, right: &Path) -> io::Result<bool> {
+    let mut pending = vec![(left.to_path_buf(), right.to_path_buf())];
+    while let Some((left, right)) = pending.pop() {
+        let mut names = std::fs::read_dir(&left)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<io::Result<Vec<_>>>()?;
+        let mut other = std::fs::read_dir(&right)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<io::Result<Vec<_>>>()?;
+        names.sort();
+        other.sort();
+        if names != other {
+            return Ok(false);
+        }
+        for name in names {
+            let (left, right) = (left.join(&name), right.join(&name));
+            let (left_metadata, right_metadata) =
+                (std::fs::symlink_metadata(&left)?, std::fs::symlink_metadata(&right)?);
+            if left_metadata.is_dir() && right_metadata.is_dir() {
+                pending.push((left, right));
+            } else if left_metadata.is_file() && right_metadata.is_file() {
+                if std::fs::read(&left)? != std::fs::read(&right)? {
+                    return Ok(false);
+                }
+            } else {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn restored_admin_matches(common: &Path, saved: &Path) -> io::Result<bool> {
+    let admin_root = common.join(WORKTREE_ADMIN_DIRECTORY);
+    let Some(names) = sorted_directory_names(&admin_root)
+        .map_err(|error| cleanup_step(&admin_root, CleanupCheck::DirectoryRead, error))?
+    else {
+        return Ok(false);
+    };
+    for name in names {
+        let admin = admin_root.join(name);
+        let restored = std::fs::symlink_metadata(&admin).is_ok_and(|metadata| metadata.is_dir());
+        if restored && directories_match(saved, &admin)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(unix)]
 fn snapshot_text(path: &Path) -> io::Result<String> {
     String::from_utf8(read_merge_cleanup_bytes(path, MAX_RECORD_BYTES)?)
         .map_err(|error| cleanup_step(path, CleanupCheck::RecordRead, io::Error::other(error)))
@@ -2887,6 +2941,10 @@ fn sweep_prune_snapshot(repo: &Repository, common: &Path, snapshot: &Path) -> io
         snapshot,
         CleanupCheck::SnapshotUnmatched,
     )?;
+    if restored_admin_matches(common, &saved)? {
+        return std::fs::remove_dir_all(snapshot)
+            .map_err(|error| cleanup_step(snapshot, CleanupCheck::StagingRemoval, error));
+    }
     let parent_metadata = std::fs::symlink_metadata(common)?;
     let identity = (metadata.dev(), metadata.ino());
     let name = snapshot
@@ -2915,6 +2973,7 @@ fn sweep_prune_snapshot(repo: &Repository, common: &Path, snapshot: &Path) -> io
                 SnapshotKind::File,
             )
             | (Some(ADMIN_LOGS | ADMIN_REFS), SnapshotKind::Directory) => true,
+            (Some(name), SnapshotKind::File) => ADMIN_DISPOSABLE_FILES.contains(&name),
             _ => relative.as_os_str().is_empty() && matches!(entry.kind, SnapshotKind::Directory),
         };
         let check = if relative == Path::new(ADMIN_LOCKED) {

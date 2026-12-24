@@ -25,7 +25,9 @@ use crate::staged_directory_removal::{
 use crate::status::worktree_ignored_path_count;
 use crate::submodule_removal::submodule_history_block;
 #[cfg(unix)]
-use crate::worktrees::{RemovalIdentity, move_to_removal_staging, removal_identity};
+use crate::worktrees::{
+    RemovalIdentity, move_to_removal_staging, refuse_nested_worktree, removal_identity,
+};
 use crate::worktrees::{
     StagedWorktreeRemoval, finish_staged_worktree_removal, get_worktree_state, list_worktrees,
 };
@@ -1025,6 +1027,7 @@ fn check_cleanup_worktree(
     allow_ignored: bool,
     submodules: SubmoduleStatus,
 ) -> Result<(), Error> {
+    refuse_nested_worktree(linked, Path::new(path))?;
     match cleanup_worktree_blocker(linked, environment, submodules)? {
         Some(CleanupWorktreeBlocker::Ignored { .. }) if allow_ignored => {}
         Some(blocker) => return Err(refuse_worktree_cleanup_blocker(path, blocker)),

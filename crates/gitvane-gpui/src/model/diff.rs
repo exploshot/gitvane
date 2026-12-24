@@ -1392,7 +1392,7 @@ impl DiffModel {
         }
     }
 
-    pub fn mark_lfs_found(&mut self, oid: &str, bytes: u64) {
+    pub fn mark_lfs_found(&mut self, oid: &str, bytes: u64) -> bool {
         let mut changed = false;
         for file in &mut self.loaded {
             let file = Arc::make_mut(file);
@@ -1405,11 +1405,11 @@ impl DiffModel {
                 }
             }
         }
-        if !changed {
-            return;
+        if changed {
+            self.files = self.selected_files();
+            self.reflow();
         }
-        self.files = self.selected_files();
-        self.reflow();
+        changed
     }
 
     pub fn scope(&self) -> DiffScope {

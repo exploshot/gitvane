@@ -40,7 +40,7 @@ mod ssh_identity;
 #[path = "ssh_session.rs"]
 mod ssh_session;
 
-pub(crate) use remote_urls::is_ssh;
+pub(crate) use remote_urls::{file_config_url, is_ssh};
 pub use ssh_identity::ssh_login_user;
 pub(crate) use ssh_session::SshContext;
 use ssh_session::SshSession;

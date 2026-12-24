@@ -3331,7 +3331,11 @@ impl RepositoryView {
         match preview {
             LfsPreviewUse::Image => self.reload_lfs_image(slot, oid, generation, cx),
             LfsPreviewUse::Uasset => self.reload_lfs_uasset(slot, oid, generation, cx),
-            LfsPreviewUse::Text => self.slot_diff_mut(slot).mark_lfs_found(oid, size),
+            LfsPreviewUse::Text => {
+                if self.slot_diff_mut(slot).mark_lfs_found(oid, size) {
+                    self.reload_lfs_text(slot, cx);
+                }
+            }
         }
     }
 
@@ -3379,6 +3383,7 @@ impl RepositoryView {
                 view.slot_diff_mut(slot).set_downloading_lfs(oid.clone(), false);
                 match outcome {
                     Ok(result) => view.apply_lfs_download(slot, &oid, preview, result.size, cx),
+                    Err(error) if crate::jobs::is_cancelled(&error) => {}
                     Err(error) => {
                         let key = MessageKey::bare(
                             format!("lfs-download:{oid}"),
@@ -4613,21 +4618,33 @@ impl RepositoryView {
     }
 
     fn reload_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
-        let generation = self.diff.generation();
         let loading = self.scoped_working_diff(side);
+        self.refresh_diff(copy::JOB_LOADING_WORKING_DIFF, loading, DiffSlot::History, cx);
+    }
+
+    fn refresh_diff(
+        &mut self,
+        label: &'static str,
+        loading: RuntimeFuture<Vec<DiffFile>>,
+        slot: DiffSlot,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.slot_diff(slot).generation();
         self.spawn_single_flight(
-            LoadKind::Diff { review: false },
-            copy::JOB_LOADING_WORKING_DIFF,
+            LoadKind::Diff { review: slot == DiffSlot::Review },
+            label,
             loading,
             cx,
             move |view, outcome, cx| {
                 let width = flow_width_px(&view.diff_scroll);
-                let before = view.diff.row_heights(width);
-                match view.diff.refresh(generation, outcome) {
+                let before = view.slot_diff(slot).row_heights(width);
+                match view.slot_diff_mut(slot).refresh(generation, outcome) {
                     DiffEffect::Applied => {
-                        let after = view.diff.row_heights(width);
-                        keep_top(&view.diff_scroll, &before, &after);
-                        view.after_diff_applied(DiffSlot::History, cx);
+                        if slot == view.shown_slot() {
+                            let after = view.slot_diff(slot).row_heights(width);
+                            keep_top(&view.diff_scroll, &before, &after);
+                        }
+                        view.after_diff_applied(slot, cx);
                     }
                     DiffEffect::Failed(detail) => {
                         push_note(&view.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
@@ -4637,6 +4654,27 @@ impl RepositoryView {
                 cx.notify();
             },
         );
+    }
+
+    fn reload_lfs_text(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+        let range = self.range_files().zip(self.compare_file);
+        let loading = if slot == DiffSlot::Review {
+            let Some(record) = self.local_review.record().cloned() else { return };
+            self.runtime.local_review_diff(self.path.clone(), record)
+        } else if let Some((target, file)) = range.and_then(|(range, at)| range.request(at)) {
+            let ignore_whitespace = self.diff.ignore_whitespace();
+            self.runtime.file_diff(self.path.clone(), target, file, ignore_whitespace)
+        } else if let Some(preview) = &self.shown_stash {
+            self.runtime.working_diff(self.path.clone(), preview.target())
+        } else if let Some(side) = self.working_side.filter(|_| self.diff.reloads_in_place()) {
+            self.scoped_working_diff(side)
+        } else {
+            let Some((path, sha)) = self.revision_file() else { return };
+            let Some((node, _)) = self.graph.detail(&sha) else { return };
+            let target = commit_diff_target(&sha, &node.parents);
+            self.scoped_diff(self.path.clone(), target, Some(path))
+        };
+        self.refresh_diff(copy::JOB_LOADING_DIFF, loading, slot, cx);
     }
 
     fn fail_mutation(

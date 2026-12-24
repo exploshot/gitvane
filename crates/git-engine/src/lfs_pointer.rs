@@ -312,24 +312,24 @@ fn create_real_directory(path: &Path) -> Result<(), Error> {
 }
 
 fn retire_stale_write_attempts(directory: &Path) -> Result<(), Error> {
-    let entries = match std::fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(_) => return Ok(()),
-    };
+    let failed = |error| lfs_object_error(directory, error);
     let now = std::time::SystemTime::now();
-    for entry in entries.flatten() {
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
-        if !name.starts_with(LFS_WRITE_PREFIX) {
+    for entry in std::fs::read_dir(directory).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        if !entry.file_name().as_encoded_bytes().starts_with(LFS_WRITE_PREFIX.as_bytes()) {
             continue;
         }
-        let Ok(metadata) = entry.metadata() else { continue };
-        if !metadata.is_file() {
-            continue;
-        }
-        let Ok(modified) = metadata.modified() else { continue };
-        let Ok(age) = now.duration_since(modified) else { continue };
-        if age > LFS_WRITE_RETENTION {
-            let _ = std::fs::remove_file(entry.path());
+        let modified = match entry.metadata().and_then(|metadata| metadata.modified()) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            modified => modified.map_err(failed)?,
+        };
+        if now.duration_since(modified).is_ok_and(|age| age > LFS_WRITE_RETENTION) {
+            match std::fs::remove_file(entry.path()) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(failed(error));
+                }
+                _ => {}
+            }
         }
     }
     Ok(())

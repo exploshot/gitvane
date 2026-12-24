@@ -2440,7 +2440,11 @@ impl ReviewView {
         match preview {
             LfsPreviewUse::Image => self.reload_lfs_image(oid, generation, path, cx),
             LfsPreviewUse::Uasset => self.reload_lfs_uasset(oid, generation, path, cx),
-            LfsPreviewUse::Text => self.model.diff_mut().mark_lfs_found(oid, size),
+            LfsPreviewUse::Text => {
+                if self.model.diff_mut().mark_lfs_found(oid, size) {
+                    self.load_local_diff(cx);
+                }
+            }
         }
     }
 
@@ -2486,6 +2490,7 @@ impl ReviewView {
                 view.model.diff_mut().set_downloading_lfs(oid.clone(), false);
                 match outcome {
                     Ok(result) => view.apply_lfs_download(&oid, preview, result.size, path, cx),
+                    Err(error) if crate::jobs::is_cancelled(&error) => {}
                     Err(error) => {
                         let key = MessageKey::bare(
                             format!("lfs-download:{oid}"),

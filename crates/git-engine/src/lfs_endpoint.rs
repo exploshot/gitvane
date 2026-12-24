@@ -56,22 +56,20 @@ pub fn lfs_endpoint_source(
         return Err(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::SshNeedsAccount });
     }
     let default_url = lfs_info_url(&fetch_url);
-    let Some(tracked) = tracked_lfs_url(&repo, &remote_name)? else {
+    let Some(tracked) = tracked_lfs_url(&repo, repo_path, &remote_name, environment)? else {
         return validated_https_endpoint(default_url);
     };
     let rewritten = crate::remotes::rewritten_configured_url(repo_path, environment, &tracked)?;
-    validated_https_endpoint(same_origin_or_refuse(&default_url, rewritten)?)
+    validated_https_endpoint(default_or_refuse(default_url, &rewritten)?)
 }
 
-fn same_origin_or_refuse(baseline_url: &str, candidate_url: String) -> Result<String, Error> {
-    let invalid = || Error::LfsDownload { host: None, reason: LfsDownloadRefusal::EndpointInvalid };
-    let baseline = RemoteIdentity::parse(baseline_url).map_err(|_| invalid())?;
-    let candidate = RemoteIdentity::parse(&candidate_url).map_err(|_| invalid())?;
-    let same_origin = candidate.scheme() == baseline.scheme()
-        && candidate.host() == baseline.host()
-        && candidate.port() == baseline.port();
-    if same_origin {
-        Ok(candidate_url)
+fn default_or_refuse(default_url: String, candidate_url: &str) -> Result<String, Error> {
+    let candidate = RemoteIdentity::parse(candidate_url).map_err(|_| Error::LfsDownload {
+        host: None,
+        reason: LfsDownloadRefusal::EndpointInvalid,
+    })?;
+    if candidate_url == default_url {
+        Ok(default_url)
     } else {
         Err(Error::LfsDownload {
             host: Some(candidate.host().to_owned()),
@@ -80,7 +78,12 @@ fn same_origin_or_refuse(baseline_url: &str, candidate_url: String) -> Result<St
     }
 }
 
-fn tracked_lfs_url(repo: &Repository, remote_name: &str) -> Result<Option<String>, Error> {
+fn tracked_lfs_url(
+    repo: &Repository,
+    repo_path: &str,
+    remote_name: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<Option<String>, Error> {
     let Some(workdir) = repo.workdir() else {
         return Ok(None);
     };
@@ -88,14 +91,19 @@ fn tracked_lfs_url(repo: &Repository, remote_name: &str) -> Result<Option<String
     if !path.is_file() {
         return Ok(None);
     }
-    let config =
-        git2::Config::open(&path).map_err(|error| git_err(LFS_ENDPOINT_OPERATION, error))?;
-    configured_lfs_url(&config, remote_name)
+    let read = |key: &str| crate::remotes::file_config_url(repo_path, environment, &path, key);
+    match read(&remote_lfs_url_key(remote_name))? {
+        Some(configured) => Ok(Some(configured)),
+        None => read(LFS_URL_CONFIG_KEY),
+    }
+}
+
+fn remote_lfs_url_key(remote_name: &str) -> String {
+    format!("remote.{remote_name}{LFS_REMOTE_URL_CONFIG_SUFFIX}")
 }
 
 fn configured_lfs_url(config: &git2::Config, remote_name: &str) -> Result<Option<String>, Error> {
-    let remote_key = format!("remote.{remote_name}{LFS_REMOTE_URL_CONFIG_SUFFIX}");
-    match config_string(config, &remote_key)? {
+    match config_string(config, &remote_lfs_url_key(remote_name))? {
         Some(configured) => Ok(Some(configured)),
         None => config_string(config, LFS_URL_CONFIG_KEY),
     }

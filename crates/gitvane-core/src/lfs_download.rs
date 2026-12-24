@@ -62,7 +62,7 @@ impl LfsDownloads {
         let permit = match self.concurrency.try_acquire() {
             Ok(permit) => permit,
             Err(TryAcquireError::NoPermits | TryAcquireError::Closed) => {
-                recovered_in_flight(&self.in_flight).remove(key);
+                self.in_flight.lock().map_err(|_| lock_poisoned())?.remove(key);
                 return Err(Error::LfsDownload {
                     host: None,
                     reason: LfsDownloadRefusal::TooManyWaiting,

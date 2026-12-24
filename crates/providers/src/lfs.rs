@@ -383,6 +383,7 @@ fn storage_client(
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
+        .no_proxy()
         .connect_timeout(CONNECT_TIMEOUT)
         .resolve(host, address);
     for certificate in &trust.trusted_root_pem {

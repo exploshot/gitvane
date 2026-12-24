@@ -4,7 +4,7 @@ pub enum LfsDownloadRefusal {
     EndpointNotHttps,
     #[error("the Git LFS address for this repository is invalid")]
     EndpointInvalid,
-    #[error("the repository names another Git LFS server; GitVane does not follow it on its own")]
+    #[error("the repository names another Git LFS address; GitVane does not follow it on its own")]
     RepositoryNamesOtherServer,
     #[error(
         "this remote uses SSH; connect an account for its host, or set lfs.url in your Git configuration"

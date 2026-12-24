@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle};
+use gpui::{AnyElement, Div, FocusHandle, px};
 
 use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
@@ -98,6 +98,7 @@ pub fn model_provider_dialog(
             selector: MODEL_FORM_ID,
             title,
             body: layout::column(layout::NORMAL)
+                .when(form.adding(), |body| body.h(px(theme::MODEL_KEY_FORM_HEIGHT_PX)))
                 .children(lane)
                 .children(form.fields().iter().map(|field| field_row(form, *field, on_action)))
                 .children(form.help().map(muted_text))

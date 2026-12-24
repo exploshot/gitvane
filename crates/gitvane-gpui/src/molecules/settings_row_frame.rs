@@ -197,8 +197,8 @@ pub fn select_row<A: Clone + 'static>(
             selector,
             trigger,
             panel,
-            theme::MENU_WIDTH_PX,
-            DropdownAlign::End,
+            theme::SETTINGS_CONTROL_WIDTH_PX,
+            DropdownAlign::Start,
             move |_, _, cx| dismiss(close.clone(), cx),
         )
         .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))

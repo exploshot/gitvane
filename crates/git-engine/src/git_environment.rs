@@ -348,19 +348,7 @@ pub(crate) fn capture_drained_output(
             && let Err(error) = deadline()
         {
             end_process_group(&mut child, operation)?;
-            drain().map_err(failed)?;
-            return Err(match error {
-                Error::OperationTimedOut { operation, budget, .. } => Error::OperationTimedOut {
-                    operation,
-                    budget,
-                    detail: stdout
-                        .iter()
-                        .chain([&stderr])
-                        .map(|output| format!("\n{}", String::from_utf8_lossy(&output.bytes)))
-                        .collect(),
-                },
-                error => error,
-            });
+            return Err(error);
         }
         thread::sleep(CHILD_POLL_INTERVAL);
     };

@@ -8,7 +8,7 @@ use std::path::Path;
 use git2::{Oid, Repository, RepositoryState};
 #[cfg(unix)]
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MergeRecoveryIndexPath, MergeRecoveryRejection};
+use shared_errors::{Error, MergeRecoveryRejection};
 use shared_types::{MergeOutcome, MergeRecoveryState, MergeRecoveryToken};
 
 use crate::conflicts::{ConflictPathsError, conflicted_index_paths};
@@ -42,7 +42,7 @@ pub fn merge_recovery_state(repo_path: &str) -> Result<MergeRecoveryState, Error
     let repo = open_repository(repo_path)?;
     if repo.state() == RepositoryState::Clean {
         if repo.index().map_err(git_error)?.has_conflicts() {
-            return Err(refusal(MergeRecoveryRejection::UnsupportedState { index_path: None }));
+            return Err(refusal(MergeRecoveryRejection::UnsupportedState));
         }
         return Ok(MergeRecoveryState::Idle);
     }
@@ -79,7 +79,7 @@ pub fn resume_merge(
         || commit.parent_id(1).map_err(git_error)?.to_string() != expected.merge_head_oid
         || commit.id().to_string() != outcome.head_oid
     {
-        return Err(refusal(MergeRecoveryRejection::UnsupportedState { index_path: None }));
+        return Err(refusal(MergeRecoveryRejection::UnsupportedState));
     }
     Ok(outcome)
 }
@@ -99,7 +99,7 @@ pub fn abort_merge_recovery(
         || after.head().map_err(git_error)?.peel_to_commit().map_err(git_error)?.id().to_string()
             != expected.head_oid
     {
-        return Err(refusal(MergeRecoveryRejection::UnsupportedState { index_path: None }));
+        return Err(refusal(MergeRecoveryRejection::UnsupportedState));
     }
     Ok(outcome)
 }
@@ -114,7 +114,7 @@ pub fn discard_merge_recovery(
     let after = open_repository(repo_path)?;
     require_completed(&after, expected)?;
     if outcome.head_oid != expected.head_oid {
-        return Err(refusal(MergeRecoveryRejection::UnsupportedState { index_path: None }));
+        return Err(refusal(MergeRecoveryRejection::UnsupportedState));
     }
     Ok(outcome)
 }
@@ -124,7 +124,7 @@ fn require_completed(repo: &Repository, expected: &MergeRecoveryToken) -> Result
         || head_ref(repo)? != expected.head_ref
         || repo.index().map_err(git_error)?.has_conflicts()
     {
-        return Err(refusal(MergeRecoveryRejection::UnsupportedState { index_path: None }));
+        return Err(refusal(MergeRecoveryRejection::UnsupportedState));
     }
     Ok(())
 }
@@ -162,13 +162,12 @@ fn recovery_token(repo: &Repository) -> Result<MergeRecoveryToken, Error> {
         }));
     }
     let index = repo.index().map_err(git_error)?;
+    let active = index.path().ok_or_else(|| refusal(MergeRecoveryRejection::UnsupportedState))?;
     let expected = repo.path().join(INDEX);
-    if index.path() != Some(expected.as_path()) {
-        return Err(refusal(MergeRecoveryRejection::UnsupportedState {
-            index_path: Some(MergeRecoveryIndexPath {
-                actual: index.path().map(Path::to_path_buf),
-                expected,
-            }),
+    if active != expected {
+        return Err(refusal(MergeRecoveryRejection::AlternateIndex {
+            active: active.to_path_buf(),
+            expected,
         }));
     }
     for marker in INCOMPATIBLE_MARKERS {
@@ -180,7 +179,7 @@ fn recovery_token(repo: &Repository) -> Result<MergeRecoveryToken, Error> {
     }
     let worktree_path = repo
         .workdir()
-        .ok_or_else(|| refusal(MergeRecoveryRejection::UnsupportedState { index_path: None }))?
+        .ok_or_else(|| refusal(MergeRecoveryRejection::UnsupportedState))?
         .canonicalize()
         .map_err(io_error)?
         .to_str()
@@ -254,7 +253,7 @@ fn open_metadata(path: &Path) -> Result<File, Error> {
 
 #[cfg(not(unix))]
 fn open_metadata(_path: &Path) -> Result<File, Error> {
-    Err(refusal(MergeRecoveryRejection::UnsupportedState { index_path: None }))
+    Err(refusal(MergeRecoveryRejection::UnsupportedState))
 }
 
 fn fingerprint_for_file(file: &File, bytes: &[u8]) -> Result<String, Error> {
@@ -285,7 +284,7 @@ fn fingerprint(metadata: &Metadata, bytes: &[u8]) -> Result<String, Error> {
 
 #[cfg(not(unix))]
 fn fingerprint(_metadata: &Metadata, _bytes: &[u8]) -> Result<String, Error> {
-    Err(refusal(MergeRecoveryRejection::UnsupportedState { index_path: None }))
+    Err(refusal(MergeRecoveryRejection::UnsupportedState))
 }
 
 fn conflict_paths(repo: &Repository) -> Result<Vec<String>, Error> {

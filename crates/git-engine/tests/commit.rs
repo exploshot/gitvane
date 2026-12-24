@@ -304,10 +304,7 @@ fn a_commit_that_outlasts_its_limit_ends_its_hooks_and_leaves_no_lock() {
     let hook = repo.path().join("hooks/pre-commit");
     std::fs::write(
         &hook,
-        format!(
-            "#!/bin/sh\nprintf 'timeout hook output\\n' >&2\n(sleep 3; touch '{}') &\nsleep 60\n",
-            marker.display()
-        ),
+        format!("#!/bin/sh\n(sleep 3; touch '{}') &\nsleep 60\n", marker.display()),
     )
     .unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -317,10 +314,7 @@ fn a_commit_that_outlasts_its_limit_ends_its_hooks_and_leaves_no_lock() {
         create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited)
     });
 
-    let Err(Error::OperationTimedOut { detail, .. }) = result else {
-        panic!("expected a process deadline");
-    };
-    assert!(detail.contains("timeout hook output"));
+    assert!(matches!(result, Err(Error::OperationTimedOut { .. })), "{result:?}");
     assert!(!repo.path().join("index.lock").exists());
     thread::sleep(Duration::from_secs(4));
     assert!(!marker.exists(), "a process of the hook outlived the limit");

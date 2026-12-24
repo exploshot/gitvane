@@ -29,7 +29,6 @@ impl<'a> ScanCheckpoint<'a> {
             return Err(Error::OperationTimedOut {
                 operation: self.operation,
                 budget: self.budget,
-                detail: String::new(),
             });
         }
         Ok(())

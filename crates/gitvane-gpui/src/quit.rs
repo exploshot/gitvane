@@ -38,11 +38,9 @@ const MAC_QUIT_KEYSTROKE: &str = "cmd-q";
 const OTHER_QUIT_KEYSTROKE: &str = "ctrl-q";
 
 pub async fn bounded<T>(budget: Duration, work: impl Future<Output = Result<T>>) -> Result<T> {
-    tokio::time::timeout(budget, work).await.map_err(|_| Error::OperationTimedOut {
-        operation: QUIT_DRAIN_OPERATION,
-        budget,
-        detail: String::new(),
-    })?
+    tokio::time::timeout(budget, work)
+        .await
+        .map_err(|_| Error::OperationTimedOut { operation: QUIT_DRAIN_OPERATION, budget })?
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

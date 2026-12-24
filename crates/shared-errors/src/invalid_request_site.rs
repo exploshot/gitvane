@@ -13,7 +13,6 @@ pub enum InvalidRequestSite {
     RunHandleMismatch,
     WorkerInputSerialization,
     AccountLeaseRunMismatch,
-    PoolResumeLeaseMismatch,
     PoolAccountCountOutOfRange,
     PoolAccountDefinitionInvalid,
     PoolCapacitySampleLimitOutOfRange,

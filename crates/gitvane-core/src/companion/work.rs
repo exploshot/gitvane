@@ -593,7 +593,8 @@ impl RepositoryJob {
     async fn follow(&self, branch: String, remote: String, destination: &str) -> Result<()> {
         let name = short_branch(destination);
         let upstream_ref = format!("{REMOTE_BRANCH_PREFIX}{remote}/{name}");
-        let request = shared_types::BranchUpstreamRequest { branch_name: branch, upstream_ref };
+        let branch_name = format!("{LOCAL_BRANCH_PREFIX}{branch}");
+        let request = shared_types::BranchUpstreamRequest { branch_name, upstream_ref };
         self.mutate(MutationOperation::SetBranchUpstream { request }, |_| Ok(())).await?;
         Ok(())
     }

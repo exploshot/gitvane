@@ -347,8 +347,16 @@ fn discarding_an_unstarted_share_restores_a_clean_worktree() {
 }
 
 #[test]
-fn reconcile_refuses_a_host_index_changed_during_guest_run() {
-    for case in ["changed index", "head lock", "index lock"] {
+fn reconcile_refuses_a_changed_host_or_an_unsafe_guest() {
+    for case in [
+        "changed index",
+        "head lock",
+        "index lock",
+        "common directory redirect",
+        "symlink to host config",
+        "symlinked objects",
+        "missing parent",
+    ] {
         let fixture = Fixture::new();
         let _share = fixture.share();
         let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
@@ -370,6 +378,35 @@ fn reconcile_refuses_a_host_index_changed_during_guest_run() {
             }
             "head lock" => fs::write(host.path().join(GIT_HEAD_LOCK), b"occupied").expect(case),
             "index lock" => fs::write(host.path().join(GIT_INDEX_LOCK), b"occupied").expect(case),
+            "common directory redirect" => {
+                let target = format!("{}\n", host.commondir().display());
+                fs::write(staged.join("commondir"), target).expect(case);
+            }
+            "symlink to host config" => {
+                symlink(host.commondir().join("config"), staged.join("objects/info/alternates"))
+                    .expect(case);
+            }
+            "symlinked objects" => {
+                fs::rename(staged.join("objects"), staged.join("objects-hidden")).expect(case);
+                symlink(host.commondir().join("objects"), staged.join("objects")).expect(case);
+            }
+            "missing parent" => {
+                fs::write(staged.join("config"), BARE_GUEST_CONFIG).expect(case);
+                let guest = Repository::open_bare(&staged).expect(case);
+                let head = guest.head().expect(case).peel_to_commit().expect(case);
+                let commit = format!(
+                    "tree {}\nparent {}\nparent {}\nauthor {AUTHOR_NAME} <{AUTHOR_EMAIL}> 0 +0000\ncommitter {AUTHOR_NAME} <{AUTHOR_EMAIL}> 0 +0000\n\nbroken\n",
+                    head.tree_id(),
+                    head.id(),
+                    "a".repeat(head.id().to_string().len()),
+                );
+                let broken = guest
+                    .odb()
+                    .expect(case)
+                    .write(git2::ObjectType::Commit, commit.as_bytes())
+                    .expect(case);
+                guest.set_head_detached(broken).expect(case);
+            }
             _ => panic!("unknown case: {case}"),
         }
         let before_index = fs::read(host.path().join(GIT_INDEX)).expect(case);

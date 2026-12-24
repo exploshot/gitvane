@@ -2169,6 +2169,7 @@ fn dispatch_read(
                 &head_oid,
                 &file,
                 previous_path.as_deref(),
+                git_engine::ReviewDiffContent::Display,
                 checkpoint,
             )?))
         }

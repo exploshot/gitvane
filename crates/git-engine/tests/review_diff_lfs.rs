@@ -29,12 +29,36 @@ fn review_lfs_text_resolves_both_sides_and_keeps_notice_for_either_missing_objec
     test_support::commit_file_at(&fixture.repo, path, &new_pointer);
     let head = fixture.repo.head().unwrap().target().unwrap().to_string();
     let read = || {
-        checked_review_file_diff(fixture.path(), &base, &head, path, None, &|| Ok(()))
-            .unwrap()
-            .unwrap()
+        checked_review_file_diff(
+            fixture.path(),
+            &base,
+            &head,
+            path,
+            None,
+            git_engine::ReviewDiffContent::Display,
+            &|| Ok(()),
+        )
+        .unwrap()
+        .unwrap()
     };
+    let committed = checked_review_file_diff(
+        fixture.path(),
+        &base,
+        &head,
+        path,
+        None,
+        git_engine::ReviewDiffContent::Committed,
+        &|| Ok(()),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(git_engine::is_lfs_text_pointer_change(&committed));
+    let context = committed.context.as_ref().unwrap();
+    assert_eq!((context.old_line_count, context.new_line_count), (3, 3));
+    assert!(committed.has_provider_line_numbers());
     let resolved = read();
     assert!(!resolved.binary);
+    assert!(!resolved.has_provider_line_numbers());
     assert_eq!(resolved.hunks.len(), 1);
     let lines = &resolved.hunks[0].lines;
     assert_eq!(lines.len(), 3);
@@ -54,4 +78,50 @@ fn review_lfs_text_resolves_both_sides_and_keeps_notice_for_either_missing_objec
         assert_eq!(blob.lfs, Some(LfsBlobStatus::NotDownloaded { size: content.len() as u64 }));
         std::fs::write(object, content).unwrap();
     }
+}
+
+#[test]
+fn pointer_patch_detection_requires_both_existing_sides_and_a_text_path() {
+    let fixture = init_repo("review-lfs-patch-detection");
+    let path = "document.txt";
+    let (old_pointer, _) = store_text(&fixture.repo, b"old text\n");
+    test_support::commit_file_at(&fixture.repo, path, &old_pointer);
+    let base = fixture.repo.head().unwrap().target().unwrap().to_string();
+    let (new_pointer, _) = store_text(&fixture.repo, b"new text\n");
+    test_support::commit_file_at(&fixture.repo, path, &new_pointer);
+    let head = fixture.repo.head().unwrap().target().unwrap().to_string();
+    let pointer = checked_review_file_diff(
+        fixture.path(),
+        &base,
+        &head,
+        path,
+        None,
+        git_engine::ReviewDiffContent::Committed,
+        &|| Ok(()),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(pointer.hunks.len(), 1);
+    assert!(git_engine::is_lfs_text_pointer_change(&pointer));
+    for (old_path, new_path) in [(None, Some(path)), (Some(path), None)] {
+        let mut one_side = pointer.clone();
+        one_side.old_path = old_path.map(str::to_owned);
+        one_side.new_path = new_path.map(str::to_owned);
+        assert!(git_engine::is_lfs_text_pointer_change(&one_side));
+    }
+    let mut image = pointer.clone();
+    image.new_path = Some("image.png".to_owned());
+    assert!(!git_engine::is_lfs_text_pointer_change(&image));
+    let mut partial = pointer.clone();
+    let hunk = &mut partial.hunks[0];
+    assert!(hunk.lines.len() >= 3);
+    hunk.lines.remove(0);
+    assert!(!git_engine::is_lfs_text_pointer_change(&partial));
+    let mut mixed = pointer;
+    let lines = &mut mixed.hunks[0].lines;
+    assert!(lines.len() >= 3);
+    let old = lines.iter_mut().find(|line| line.origin == DiffLineOrigin::Deletion).unwrap();
+    old.content = "ordinary text\n".to_owned();
+    old.raw_content = old.content.as_bytes().to_vec();
+    assert!(!git_engine::is_lfs_text_pointer_change(&mixed));
 }

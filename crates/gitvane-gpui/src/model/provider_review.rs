@@ -1600,7 +1600,11 @@ impl ProviderReviewModel {
             .into_iter()
             .flatten()
             .any(|path| git_engine::is_image_path(path.as_bytes()));
-        (past_cap || image).then_some(())?;
+        let lfs_text = self
+            .parsed
+            .peek(&file.path)
+            .is_some_and(|parsed| git_engine::is_lfs_text_pointer_change(&parsed));
+        (past_cap || image || lfs_text).then_some(())?;
         Some((
             request.base_oid.clone()?,
             request.head_oid.clone(),
@@ -1627,9 +1631,18 @@ impl ProviderReviewModel {
         if self.diff.generation() != generation {
             return Ok(DiffEffect::Stale);
         }
-        let file = outcome?.ok_or_else(|| Error::Validation {
+        let mut file = outcome?.ok_or_else(|| Error::Validation {
             reason: copy::REVIEW_LOCAL_DIFF_MISSING.to_owned(),
         })?;
+        if file.binary
+            && !file.has_provider_line_numbers()
+            && let Some(pointer) = self
+                .selected_file()
+                .and_then(|file| self.parsed.peek(&file.path))
+                .filter(|file| git_engine::is_lfs_text_pointer_change(file))
+        {
+            file.hunks = pointer.hunks.clone();
+        }
         Ok(self.diff.apply(generation, Ok(vec![file])))
     }
 

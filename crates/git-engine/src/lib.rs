@@ -204,9 +204,9 @@ pub use diff::{
     diff_tree_to_tree, get_diff, get_diff_file, get_diff_file_with_checkpoint,
     get_diff_path_whitespace_with_checkpoint, get_diff_with_checkpoint, get_diff_with_progress,
     get_worktree_wip_diff, get_worktree_wip_diff_with_checkpoint,
-    get_worktree_wip_diff_with_progress, list_diff_files, list_diff_files_filtered,
-    list_diff_files_filtered_with_checkpoint, list_diff_files_filtered_with_progress,
-    select_diff_file, staged_paths,
+    get_worktree_wip_diff_with_progress, is_lfs_text_pointer_change, list_diff_files,
+    list_diff_files_filtered, list_diff_files_filtered_with_checkpoint,
+    list_diff_files_filtered_with_progress, select_diff_file, staged_paths,
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::{MAX_STATS_PATHS, get_diff_file_stats, get_diff_file_stats_with_checkpoint};
@@ -359,7 +359,7 @@ pub use revert::{
 pub use review_diff::{
     MAX_REVIEW_DIFF_PATCH_BYTES, REVIEW_COPY_SIMILARITY_THRESHOLD, REVIEW_DIFF_SIMILARITY_POLICY,
     REVIEW_RENAME_SIMILARITY_THRESHOLD, REVIEW_SIMILARITY_SOURCE_LIMIT, ReviewDiffCompatibleFile,
-    ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence, ReviewDiffHunkEvidence,
+    ReviewDiffContent, ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence, ReviewDiffHunkEvidence,
     ReviewDiffInventoryFile, ReviewDiffLineEvidence, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
     ReviewDiffPatchUnavailableReason, ReviewDiffSimilarityPolicy, checked_review_file_diff,
     exact_tree_to_tree_review_evidence, review_commit_pair_present,

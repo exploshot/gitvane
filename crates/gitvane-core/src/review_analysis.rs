@@ -619,6 +619,7 @@ pub fn project_review_file(
         &scope.head_oid,
         &file.path,
         file.previous_path.as_deref(),
+        git_engine::ReviewDiffContent::Committed,
         checkpoint,
     )
 }

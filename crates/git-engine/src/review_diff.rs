@@ -150,12 +150,19 @@ impl ReviewDiffFileEvidence {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ReviewDiffContent {
+    Committed,
+    Display,
+}
+
 pub fn checked_review_file_diff(
     repo_path: &str,
     base_oid: &str,
     head_oid: &str,
     path: &str,
     expected_previous_path: Option<&str>,
+    content: ReviewDiffContent,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Option<DiffFile>, Error> {
     checkpoint()?;
@@ -203,7 +210,9 @@ pub fn checked_review_file_diff(
         });
     }
     let mut projected_files = [projected];
-    crate::diff::augment_lfs_metadata(&repository, &mut projected_files, false, checkpoint)?;
+    if content == ReviewDiffContent::Display {
+        crate::diff::augment_lfs_metadata(&repository, &mut projected_files, false, checkpoint)?;
+    }
     let [projected] = projected_files;
     checkpoint()?;
     Ok(Some(projected))

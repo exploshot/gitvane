@@ -222,3 +222,65 @@ fn pending_review_submission_refuses_a_moved_head() {
         .unwrap();
     assert!(model.comment_write(&write, repository, Some(HEAD.into())).is_ok());
 }
+
+#[test]
+fn ordinary_review_requests_lfs_text_locally_and_again_after_a_download() {
+    use shared_types::provider::ProviderChangedFile;
+    use shared_types::{DiffBlob, DiffFile, DiffFileStatus, LfsBlobStatus};
+
+    let path = "document.txt";
+    let pointer = |oid: &str| {
+        format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize 16\n")
+    };
+    let old = pointer(&"a".repeat(64));
+    let new = pointer(&"b".repeat(64));
+    let patch = format!(
+        "@@ -1,3 +1,3 @@\n{}{}",
+        old.lines().map(|line| format!("-{line}\n")).collect::<String>(),
+        new.lines().map(|line| format!("+{line}\n")).collect::<String>()
+    );
+    let mut detail = files_stage();
+    detail.request.base_oid = Some("base".to_owned());
+    detail.files.items.push(ProviderChangedFile {
+        path: path.to_owned(),
+        previous_path: None,
+        mode_change: None,
+        kind: DiffFileStatus::Modified,
+        additions: Some(3),
+        deletions: Some(3),
+        binary: Some(false),
+        patch: Some(patch),
+        blob_oid: None,
+    });
+    assert_eq!(detail.files.items.len(), 1);
+    let mut model = ProviderReviewModel::new(target());
+    let generation = model.begin();
+    assert!(model.apply(generation, detail).unwrap());
+    model.select(0).unwrap().unwrap();
+    let expected = Some(("base".to_owned(), HEAD.to_owned(), path.to_owned(), None));
+    assert_eq!(model.local_diff_request(), expected);
+    let blob = |oid: &str| {
+        Some(DiffBlob {
+            working: None,
+            oid: Some(oid.to_owned()),
+            bytes: 16,
+            lfs: Some(LfsBlobStatus::NotDownloaded { size: 16 }),
+        })
+    };
+    let missing = DiffFile {
+        binary: true,
+        old_blob: blob("old-blob"),
+        new_blob: blob("new-blob"),
+        ..crate::diff_support::file(path, Vec::new())
+    };
+    let generation = model.diff().generation();
+    model.apply_local_diff(generation, Ok(Some(missing))).unwrap();
+    assert!(model.diff().has_hunks(), "keep the provider pointer patch");
+    assert!(model.diff().visible(0..model.diff().len()).iter().any(|row| matches!(
+        row,
+        gitvane_gpui::model::DiffRow::Binary { notice, .. }
+            if notice.old.is_some() && notice.new.is_some()
+    )));
+    assert!(model.diff_mut().mark_lfs_found("new-blob", 16));
+    assert_eq!(model.local_diff_request(), expected);
+}

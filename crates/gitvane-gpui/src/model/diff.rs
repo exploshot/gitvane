@@ -977,7 +977,7 @@ pub fn flatten(
                 hunk,
                 header: SharedString::from(body.header.trim_end().to_owned()),
             });
-            let anchors = if lfs_status(entry).is_some() {
+            let anchors = if !entry.has_provider_line_numbers() {
                 vec![None; body.lines.len()]
             } else {
                 anchors(file, hunk, body, anchoring)
@@ -1033,6 +1033,9 @@ fn line_hunk(
 ) -> Option<(usize, usize)> {
     let (file, entry) =
         files.iter().enumerate().find(|(_, entry)| file_path(entry) == Some(path))?;
+    if !entry.has_provider_line_numbers() {
+        return None;
+    }
     let hunk = entry.hunks.iter().position(|hunk| {
         hunk.lines.iter().any(|candidate| {
             let number = match side {
@@ -1124,7 +1127,7 @@ impl Default for DiffModel {
 impl RangeSource for DiffModel {
     fn range_lines(&self, anchor: LineAnchor) -> Option<(&str, Cow<'_, [DiffLine]>)> {
         let file = self.files.get(anchor.file)?;
-        if lfs_status(file).is_some() {
+        if !file.has_provider_line_numbers() {
             return None;
         }
         let path = file.new_path.as_ref().or(file.old_path.as_ref())?;
@@ -1135,6 +1138,9 @@ impl RangeSource for DiffModel {
 impl DiffModel {
     pub fn new_side_lines(&self, path: &str, first: u32, last: u32) -> Option<Vec<String>> {
         let file = self.files.iter().find(|file| file.new_path.as_deref() == Some(path))?;
+        if !file.has_provider_line_numbers() {
+            return None;
+        }
         file.hunks.iter().find_map(|hunk| {
             let lines: Vec<HunkLine> = hunk.lines.iter().map(HunkLine::from_diff).collect();
             let end = lines.iter().position(|line| {
@@ -1163,7 +1169,7 @@ impl DiffModel {
         hunk: usize,
     ) -> Option<MutationOperation> {
         let entry = self.files.get(file)?;
-        if lfs_status(entry).is_some() {
+        if !entry.has_provider_line_numbers() {
             return None;
         }
         let path = entry.new_path.as_ref().or(entry.old_path.as_ref())?.clone();
@@ -1671,13 +1677,23 @@ impl DiffModel {
     }
 
     pub fn reveal_new_line(&mut self, path: &str, line: u32) -> Option<usize> {
+        let file = self.files.iter().position(|file| file_path(file) == Some(path))?;
+        if !self.files[file].has_provider_line_numbers() {
+            return self
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| matches!(row, DiffRow::File(_)))
+                .nth(file)
+                .map(|(row, _)| row);
+        }
         let hunk = line_hunk(&self.files, path, DiffSide::New, line)?;
         if self.folded.remove(&hunk) {
             self.reflow();
         }
         self.rows.iter().position(|row| match row {
             DiffRow::Unified(view) | DiffRow::Split { new: Some(view), .. } => {
-                view.new_lineno == Some(line)
+                view.file == file && view.new_lineno == Some(line)
             }
             _ => false,
         })

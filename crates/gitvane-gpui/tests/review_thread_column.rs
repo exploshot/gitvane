@@ -123,3 +123,74 @@ fn an_off_screen_review_thread_is_not_rendered(cx: &mut TestAppContext) {
     assert!(support::bounds(window, row(0)).is_some());
     assert!(support::bounds(window, row(LONG_REVIEW - 1)).is_none());
 }
+
+#[test]
+fn resolved_lfs_lines_have_no_anchors_marks_or_inline_threads() {
+    use gitvane_gpui::model::{Anchoring, DiffEffect, DiffModel, DiffRow, LineAnchor, RangeSource};
+    use shared_types::{DiffBlob, DiffLineOrigin, DiffTarget, LfsBlobStatus};
+
+    let mut file = crate::diff_support::file(
+        "a.rs",
+        vec![shared_types::DiffHunk {
+            selection: None,
+            header: "@@ -1,2 +1,2 @@".to_owned(),
+            old_start: 1,
+            old_lines: 2,
+            new_start: 1,
+            new_lines: 2,
+            lines: vec![
+                crate::diff_support::numbered_line(DiffLineOrigin::Context, 1),
+                crate::diff_support::numbered_line(DiffLineOrigin::Deletion, 2),
+                crate::diff_support::numbered_line(DiffLineOrigin::Addition, 2),
+            ],
+        }],
+    );
+    file.new_blob = Some(DiffBlob {
+        working: None,
+        oid: Some("blob".to_owned()),
+        bytes: 16,
+        lfs: Some(LfsBlobStatus::Found { size: 16 }),
+    });
+    let thread = block(Some(ThreadSlot::spanning(DiffSide::New, 2, 2))).thread;
+    let mark = thread.anchor.clone().unwrap();
+    for layout in [DiffLayout::Unified, DiffLayout::Split] {
+        let mut model = DiffModel::default();
+        model.set_layout(layout);
+        model.set_anchoring(Anchoring::Commenting);
+        let generation = model.begin("review");
+        assert_eq!(model.apply(generation, Ok(vec![file.clone()])), DiffEffect::Applied);
+        model.set_threads(vec![Arc::clone(&thread)]);
+        model.set_draft_marks(vec![mark.clone()]);
+        model.set_revealed(Some(mark.clone()));
+        let rows = model.visible(0..model.len());
+        let lines: Vec<_> = rows
+            .iter()
+            .flat_map(|row| match row {
+                DiffRow::Unified(view) => vec![view],
+                DiffRow::Split { old, new } => old.iter().chain(new.iter()).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        assert!(lines.len() >= 3);
+        for view in lines {
+            assert!(view.anchor.is_none());
+            assert!(!model.draft_marked(view, None));
+        }
+        let hunk = rows.iter().position(|row| matches!(row, DiffRow::Hunk { .. })).unwrap();
+        let thread_row = model.thread_row(0).unwrap();
+        assert!(thread_row < hunk);
+        let DiffRow::Thread { block, .. } = &rows[thread_row] else { panic!("thread row") };
+        assert!(block.grouped);
+        assert_eq!(block.column(layout), ThreadColumn::Full);
+        assert!(
+            rows[..thread_row]
+                .iter()
+                .any(|row| matches!(row, DiffRow::OutdatedHeading { count: 1 }))
+        );
+        assert!(model.range_lines(LineAnchor { file: 0, hunk: 0, index: 2 }).is_none());
+        assert!(model.revert_operation(&DiffTarget::WorkdirToIndex, 0, 0).is_none());
+        assert!(model.new_side_lines("a.rs", 2, 2).is_none());
+        let jump = model.reveal_new_line("a.rs", 2).unwrap();
+        assert!(matches!(model.visible(jump..jump + 1), [DiffRow::File(_)]));
+    }
+}

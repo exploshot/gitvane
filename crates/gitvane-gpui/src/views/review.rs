@@ -1286,7 +1286,9 @@ impl ReviewView {
         self.set_mode(ReviewMode::Files, cx);
         self.select(index, cx);
         self.pending_jump = line.map(|line| PendingJump::Line(path.to_owned(), line));
-        self.apply_pending_jump();
+        if self.linked.is_none() || self.model.local_diff_request().is_none() {
+            self.apply_pending_jump();
+        }
         cx.notify();
     }
 

@@ -1069,6 +1069,7 @@ pub fn validate_review_draft_anchor_resolutions(
                 head_oid,
                 &anchor.file_path,
                 None,
+                git_engine::ReviewDiffContent::Committed,
                 &|| Ok(()),
             )?;
             let line_count = target_diff

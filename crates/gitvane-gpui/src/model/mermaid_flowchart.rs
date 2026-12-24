@@ -1058,7 +1058,12 @@ fn place_labels(
         .map(|node| label_rect(node.center, node.size))
         .chain(groups.iter().map(|group| {
             let size = label_size(&group.label);
-            label_rect((group.center.0, group.center.1 - group.size.1 / 2.0 + size.1 / 2.0), size)
+            let at = group.group_title_origin(
+                routes
+                    .iter()
+                    .flat_map(|(_, points)| points.windows(2).map(|pair| (pair[0], pair[1]))),
+            );
+            crate::model::Rect::new(at.0, at.1, size.0, size.1)
         }))
         .collect();
     let original = routes.to_vec();

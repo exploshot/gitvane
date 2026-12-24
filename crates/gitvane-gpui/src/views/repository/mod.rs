@@ -521,6 +521,7 @@ pub struct RepositoryView {
     operations: OperationsModel,
     undo: crate::model::UndoModel,
     undo_modal: modal_focus::ModalFocus,
+    local_pull_request_modal: modal_focus::ModalFocus,
     management: ManagementModel,
     insights: InsightsModel,
     insights_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
@@ -771,6 +772,7 @@ impl RepositoryView {
             operations: OperationsModel::default(),
             undo: crate::model::UndoModel::default(),
             undo_modal: modal_focus::ModalFocus::new(cx),
+            local_pull_request_modal: modal_focus::ModalFocus::new(cx),
             management: ManagementModel::default(),
             insights: InsightsModel::default(),
             insights_subscription: None,
@@ -991,6 +993,7 @@ impl RepositoryView {
             || self.revision_browser_open()
             || self.rejected_push.pending.is_some()
             || self.operations.dialog.is_some()
+            || self.repository_pull_requests.local_form().is_open()
     }
 
     fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {

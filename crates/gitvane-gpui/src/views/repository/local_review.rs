@@ -5,7 +5,7 @@ use gpui::{
     WeakEntity, div,
 };
 use shared_errors::{Error, Result};
-use shared_types::{BranchRef, LocalPullRequestId};
+use shared_types::LocalPullRequestId;
 use workspace_runtime::agent_author::PullRequestRef;
 
 use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
@@ -433,7 +433,6 @@ impl RepositoryView {
 
     pub(super) fn pull_requests_surface(
         &self,
-        branches: &[BranchRef],
         available_width: f32,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -442,7 +441,7 @@ impl RepositoryView {
         }
         let linked =
             matches!(self.pull_requests_body(), Some(RepositoryPullRequestsBody::Linked(_)));
-        let panel = self.pull_requests_panel(branches, cx);
+        let panel = self.pull_requests_panel(cx);
         let panel = if linked {
             Self::fixed_subview_body(self.subview, panel.flex_1().min_h_0()).into_any_element()
         } else {

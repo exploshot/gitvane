@@ -592,7 +592,7 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
     );
     let facts = model.selection_view().and_then(|view| view.facts).expect("facts");
     assert_eq!(facts.explore.fix.versions, ["2.1.0", "3.0.0"]);
-    model.explore_mut().open_fix();
+    model.explore_mut().open_fix(facts.explore.fix.versions.clone());
     assert!(model.fix_view().expect("fix").open);
     model.explore_mut().dismiss_plan();
     assert!(!model.fix_view().expect("fix").open);

@@ -661,9 +661,18 @@ impl RepositoryView {
             ),
             DependencyAction::ShowManifests => self.history_deps_mut().show_manifests(),
             DependencyAction::ChooseFixedBump => {
-                if let Some(versions) = self.history_deps().fix_view().map(|fix| fix.versions) {
-                    self.history_deps_mut().explore_mut().open_fix(versions);
-                    self.dependency_config_focus_pending = true;
+                let versions =
+                    self.history_deps().fix_view().map(|fix| fix.versions).ok_or_else(|| {
+                        Error::Validation { reason: copy::DEPENDENCY_BUMP_PLAN_FAILED.to_owned() }
+                    });
+                match versions {
+                    Ok(versions) => {
+                        self.history_deps_mut().explore_mut().open_fix(versions);
+                        self.dependency_config_focus_pending = true;
+                    }
+                    Err(error) => {
+                        self.report_read_error(copy::DEPENDENCY_BUMP_PLAN_FAILED, &error, cx)
+                    }
                 }
             }
             DependencyAction::PlanFixedBump(index) => {

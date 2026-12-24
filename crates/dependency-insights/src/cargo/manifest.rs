@@ -20,6 +20,7 @@ pub(super) type WorkspaceMembers = BTreeMap<String, (String, String, BTreeSet<St
 const MISSING_DEPENDENCY_SPAN: &str = "dependency has no source span";
 const INVALID_DEPENDENCY: &str = "dependency must be a version string or a dependency table";
 const INVALID_FIELD: &str = "dependency field has an invalid type or exceeds its limit";
+const INVALID_LICENSE: &str = "package license must be a bounded string";
 const INVALID_NAME: &str =
     "crate name must contain only ASCII letters, digits, hyphens or underscores";
 const INHERITANCE_INVALID: &str =
@@ -130,7 +131,8 @@ pub(super) fn package_license<'a>(
         Some(Value::String(license)) if shared_types::license_within_cap(license) => {
             Ok(Some(license))
         }
-        None | Some(_) => Ok(None),
+        None => Ok(None),
+        Some(_) => Err(input::manifest_error(path, INVALID_LICENSE)),
     }
 }
 

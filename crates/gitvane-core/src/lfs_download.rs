@@ -9,7 +9,6 @@ use git_engine::{
     GitEnvironmentPolicy, LfsObject, RemoteIntent,
 };
 use providers::lfs::{LfsEndpoint, LfsProgress, LfsTrust, fetch_object, request_download};
-use providers::transport::{ReqwestTransport, TransportConfig};
 use shared_errors::{Error, JobCancellationCause, LfsDownloadRefusal, Result};
 use shared_types::{LfsDownloadRequest, LfsDownloadResult, LfsPreviewUse};
 use tokio::sync::{Semaphore, SemaphorePermit, TryAcquireError};
@@ -136,7 +135,13 @@ async fn racing_cancel<T>(
 
 enum Prepared {
     AlreadyPresent { size: u64 },
-    Ready { object: LfsObject, endpoint: LfsEndpoint, credential: Option<GitCredential> },
+    Ready(Box<PreparedDownload>),
+}
+
+struct PreparedDownload {
+    object: LfsObject,
+    endpoint: LfsEndpoint,
+    credential: Option<GitCredential>,
 }
 
 fn resolved_remote_name(repo_path: &str, requested: Option<&str>) -> Result<String> {
@@ -155,6 +160,8 @@ fn prepare_download(
     preview: LfsPreviewUse,
     requested_remote: Option<&str>,
     credentials: &dyn CredentialSource,
+    allow_server: Option<&str>,
+    allow_storage: Option<&str>,
 ) -> Result<Prepared> {
     let object = git_engine::lfs_object_to_download(repo_path, blob_oid, preview)?;
     if git_engine::lfs_object_is_stored(repo_path, &object)? {
@@ -165,8 +172,16 @@ fn prepare_download(
         repo_path,
         &remote_name,
         GitEnvironmentPolicy::HonourCaller,
+        allow_server,
     )?;
-    let endpoint = LfsEndpoint::new(&source)?;
+    let endpoint = LfsEndpoint::new(&source, allow_storage)?;
+    if source.is_foreign() {
+        return Ok(Prepared::Ready(Box::new(PreparedDownload {
+            object,
+            endpoint,
+            credential: None,
+        })));
+    }
     let credential_request = CredentialRequest::for_remote_url(
         source.url(),
         None,
@@ -183,7 +198,7 @@ fn prepare_download(
         Err(Error::MissingCredential { .. }) => None,
         Err(error) => return Err(error),
     };
-    Ok(Prepared::Ready { object, endpoint, credential })
+    Ok(Prepared::Ready(Box::new(PreparedDownload { object, endpoint, credential })))
 }
 
 pub async fn download_lfs_object(
@@ -204,6 +219,8 @@ pub async fn download_lfs_object(
     let blocking_repo_path = repo_path.to_owned();
     let blocking_blob_oid = request.blob_oid.clone();
     let preview = request.preview;
+    let allow_server = request.allow_server.clone();
+    let allow_storage = request.allow_storage.clone();
     let blocking_credentials = Arc::clone(&credentials);
     let prepared = racing_cancel(
         progress,
@@ -215,6 +232,8 @@ pub async fn download_lfs_object(
                 preview,
                 requested_remote.as_deref(),
                 blocking_credentials.as_ref(),
+                allow_server.as_deref(),
+                allow_storage.as_deref(),
             )
         }),
     )
@@ -223,13 +242,17 @@ pub async fn download_lfs_object(
         Prepared::AlreadyPresent { size } => {
             return Ok(LfsDownloadResult { host: None, size, already_present: true });
         }
-        Prepared::Ready { object, endpoint, credential } => (object, endpoint, credential),
+        Prepared::Ready(download) => {
+            let PreparedDownload { object, endpoint, credential } = *download;
+            (object, endpoint, credential)
+        }
     };
 
     let key = format!("{repo_path}:{}", object.oid());
     let reservation = downloads.reserve(&key)?;
 
-    let transport = ReqwestTransport::new(TransportConfig::default())?;
+    let transport =
+        racing_cancel(progress, object.oid(), endpoint.transport(&LfsTrust::none())).await?;
     let batch = racing_cancel(
         progress,
         object.oid(),

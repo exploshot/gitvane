@@ -452,6 +452,7 @@ ipc_refusal!(IpcLfsDownloadRefusal, LfsDownloadRefusal, codes {
     AccessRefused => "lfs_download_access_refused",
     RateLimited => "lfs_download_rate_limited",
     AnswerInvalid => "lfs_download_answer_invalid",
+    StorageNeedsConsent => "lfs_download_storage_needs_consent",
     StorageAddressRefused => "lfs_download_storage_address_refused",
     StorageHeadersRefused => "lfs_download_storage_headers_refused",
     StorageRefused => "lfs_download_storage_refused",

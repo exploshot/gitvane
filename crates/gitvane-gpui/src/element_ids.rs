@@ -2572,3 +2572,8 @@ pub const PR_PREVIEW_MODAL_SCROLL_ID: &str = "pr-preview-modal-scroll";
 pub const PR_PREVIEW_MODAL_CLOSE_ID: &str = "pr-preview-modal-close";
 
 pub const PR_PREVIEW_COMPARISON_SCROLL_ID: &str = "pr-preview-comparison-scroll";
+
+pub const LFS_CONSENT_SELECTOR: &str = "lfs-consent";
+pub const LFS_CONSENT_BODY_ID: &str = "lfs-consent-body";
+pub const LFS_CONSENT_CANCEL_ID: &str = "lfs-consent-cancel";
+pub const LFS_CONSENT_ACCEPT_ID: &str = "lfs-consent-accept";

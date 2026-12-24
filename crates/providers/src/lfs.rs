@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use git_engine::{GitCredential, LfsEndpointSource, LfsObject};
@@ -7,7 +7,7 @@ use reqwest::{Method, Request, StatusCode, Url};
 use shared_errors::{Error, JobCancellationCause, LfsDownloadRefusal, Result};
 
 use crate::egress::forbidden;
-use crate::transport::HttpTransport;
+use crate::transport::{HttpTransport, ReqwestTransport};
 
 const LFS_BATCH_PATH_SUFFIX: &str = "/objects/batch";
 const LFS_MEDIA_TYPE: &str = "application/vnd.git-lfs+json";
@@ -15,12 +15,14 @@ const LFS_OPERATION_DOWNLOAD: &str = "download";
 const LFS_TRANSFER_BASIC: &str = "basic";
 const LFS_HASH_ALGO_SHA256: &str = "sha256";
 const MAX_BATCH_RESPONSE_BYTES: usize = 64 * 1024;
+const MAX_HOST_BYTES: usize = 253;
 const MAX_HREF_BYTES: usize = 8 * 1024;
 const MAX_STORAGE_HEADERS: usize = 16;
 const MAX_STORAGE_HEADER_NAME_BYTES: usize = 64;
 const MAX_STORAGE_HEADER_VALUE_BYTES: usize = 8 * 1024;
 const NOT_FOUND_CODE: u32 = 404;
 const GONE_CODE: u32 = 410;
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DNS_TIMEOUT: Duration = Duration::from_secs(10);
 const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(30);
@@ -37,17 +39,29 @@ fn refusal(host: &str, reason: LfsDownloadRefusal) -> Error {
 pub struct LfsEndpoint {
     url: Url,
     host: String,
+    foreign: bool,
+    allowed_storage: Option<String>,
 }
 
 impl LfsEndpoint {
-    pub fn new(source: &LfsEndpointSource) -> Result<Self> {
+    pub fn new(source: &LfsEndpointSource, allowed_storage: Option<&str>) -> Result<Self> {
         let url = Url::parse(source.url())
             .map_err(|_| refusal(source.remote().host(), LfsDownloadRefusal::EndpointInvalid))?;
         let host = url
             .host_str()
             .ok_or_else(|| refusal(source.remote().host(), LfsDownloadRefusal::EndpointInvalid))?
             .to_owned();
-        Ok(Self { url, host })
+        Ok(Self {
+            url,
+            host,
+            foreign: source.is_foreign(),
+            allowed_storage: allowed_storage.map(str::to_owned),
+        })
+    }
+
+    pub async fn transport(&self, trust: &LfsTrust) -> Result<ReqwestTransport> {
+        let addresses = resolve_and_pin(&self.url, self).await?;
+        Ok(ReqwestTransport::from_client(storage_client(&self.url, &addresses, trust, self)?))
     }
 
     pub fn host(&self) -> &str {
@@ -147,8 +161,10 @@ pub async fn request_download(
     credential: Option<&GitCredential>,
     object: &LfsObject,
 ) -> Result<DownloadAction> {
+    let credential = if endpoint.foreign { None } else { credential };
     let url = endpoint.batch_url()?;
     let mut request = Request::new(Method::POST, url);
+    *request.timeout_mut() = Some(RESPONSE_HEADER_TIMEOUT);
     request.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static(LFS_MEDIA_TYPE));
     request.headers_mut().insert(ACCEPT, HeaderValue::from_static(LFS_MEDIA_TYPE));
     let mut sent_authorization = None;
@@ -239,6 +255,9 @@ fn parse_batch_response(
         return Err(invalid());
     }
     let href_host = href.host_str().ok_or_else(invalid)?.to_owned();
+    if href_host.len() > MAX_HOST_BYTES {
+        return Err(invalid());
+    }
     let same_origin = href_host.eq_ignore_ascii_case(endpoint.host())
         && href.port_or_known_default() == endpoint.port();
     if action.header.len() > MAX_STORAGE_HEADERS {
@@ -258,6 +277,11 @@ fn parse_batch_response(
         }
         let lower = name.to_ascii_lowercase();
         if !allowed_storage_header(&lower) {
+            return Err(headers_refused());
+        }
+        if lower == AUTHORIZATION_HEADER_NAME
+            && (endpoint.foreign || endpoint.allowed_storage.as_deref() == Some(href_host.as_str()))
+        {
             return Err(headers_refused());
         }
         if lower == AUTHORIZATION_HEADER_NAME
@@ -350,24 +374,57 @@ async fn resolve_and_pin(href: &Url, endpoint: &LfsEndpoint) -> Result<Vec<Socke
     let port = href
         .port_or_known_default()
         .ok_or_else(|| refusal(endpoint.host(), LfsDownloadRefusal::StorageAddressRefused))?;
-    let same_host = host.eq_ignore_ascii_case(endpoint.host()) && Some(port) == endpoint.port();
     let lookup_name = format!("{host}:{port}");
     let addresses = tokio::time::timeout(DNS_TIMEOUT, tokio::net::lookup_host(lookup_name))
         .await
         .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::TimedOut))?
         .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::Unreachable))?
         .collect::<Vec<SocketAddr>>();
-    if addresses.is_empty() {
-        return Err(refusal(endpoint.host(), LfsDownloadRefusal::Unreachable));
-    }
-    if !same_host {
-        for address in &addresses {
-            if forbidden(address.ip()) {
-                return Err(refusal(endpoint.host(), LfsDownloadRefusal::StorageAddressRefused));
+    endpoint.validate_storage_addresses(href, &addresses)?;
+    Ok(addresses)
+}
+
+impl LfsEndpoint {
+    pub fn validate_storage_addresses(&self, href: &Url, addresses: &[SocketAddr]) -> Result<()> {
+        let host = href
+            .host_str()
+            .ok_or_else(|| refusal(self.host(), LfsDownloadRefusal::StorageAddressRefused))?;
+        if addresses.is_empty() {
+            return Err(refusal(self.host(), LfsDownloadRefusal::Unreachable));
+        }
+        if !self.foreign && href.origin() == self.url.origin() {
+            return Ok(());
+        }
+        let same_host = host == self.host();
+        if !same_host && href.domain().is_none() {
+            return Err(refusal(host, LfsDownloadRefusal::StorageAddressRefused));
+        }
+        let mut private = false;
+        for address in addresses {
+            let ip = address.ip();
+            if forbidden(ip) {
+                if private_network(ip) && !self.foreign {
+                    private = true;
+                } else {
+                    return Err(refusal(host, LfsDownloadRefusal::StorageAddressRefused));
+                }
             }
         }
+        if private && !same_host && self.allowed_storage.as_deref() != Some(host) {
+            return Err(refusal(host, LfsDownloadRefusal::StorageNeedsConsent));
+        }
+        Ok(())
     }
-    Ok(addresses)
+}
+
+fn private_network(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(ip) => ip.is_private(),
+        IpAddr::V6(ip) => match ip.to_ipv4() {
+            Some(ip) => ip.is_private(),
+            None => ip.is_unique_local(),
+        },
+    }
 }
 
 fn storage_client(
@@ -384,6 +441,11 @@ fn storage_client(
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .no_proxy()
+        .timeout(DOWNLOAD_TIMEOUT)
+        .no_gzip()
+        .no_brotli()
+        .no_deflate()
+        .no_zstd()
         .connect_timeout(CONNECT_TIMEOUT)
         .resolve_to_addrs(host, addresses);
     for certificate in &trust.trusted_root_pem {

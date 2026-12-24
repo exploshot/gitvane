@@ -808,6 +808,7 @@ define_error_codes! {
     Error::LfsDownload { reason: LfsDownloadRefusal::AccessRefused, .. } => "lfs_download_access_refused", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::RateLimited, .. } => "lfs_download_rate_limited", Busy,
     Error::LfsDownload { reason: LfsDownloadRefusal::AnswerInvalid, .. } => "lfs_download_answer_invalid", Transport,
+    Error::LfsDownload { reason: LfsDownloadRefusal::StorageNeedsConsent, .. } => "lfs_download_storage_needs_consent", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::StorageAddressRefused, .. } => "lfs_download_storage_address_refused", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::StorageHeadersRefused, .. } => "lfs_download_storage_headers_refused", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::StorageRefused, .. } => "lfs_download_storage_refused", Refused,

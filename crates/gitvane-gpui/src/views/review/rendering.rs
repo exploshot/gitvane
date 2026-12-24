@@ -320,6 +320,7 @@ impl Render for ReviewView {
             )
         });
         let on_preview_hover = Self::preview_card_hover(cx);
+        let lfs_consent = self.lfs_consent.as_mut().map(|question| question.render(window, cx));
         let install_dialog = self.install_confirm.then(|| {
             scrim_modal(discard_confirmation(
                 REVIEW_PREVIEW_INSTALL_CONFIRMATION,
@@ -658,6 +659,7 @@ impl Render for ReviewView {
         .children(self.range_held().then(|| Self::gesture_tracker(entity.clone())))
         .children(dialog)
         .children(install_dialog)
+        .children(lfs_consent)
         .children(self.stack_open.then(|| stack_modal(&self.stack, &on_action)))
         .children(preview_card)
         .children(dependency_card)

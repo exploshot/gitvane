@@ -402,6 +402,10 @@ pub struct ReqwestTransport {
 }
 
 impl ReqwestTransport {
+    pub(crate) fn from_client(client: reqwest::Client) -> Self {
+        Self { client }
+    }
+
     pub fn new(config: TransportConfig) -> Result<Self> {
         if config.timeout.is_zero() || config.timeout > MAX_TIMEOUT {
             return Err(invalid("provider timeout is outside the supported range"));

@@ -796,6 +796,10 @@ pub enum LfsPreviewUse {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LfsDownloadRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_server: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_storage: Option<String>,
     pub blob_oid: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_name: Option<String>,

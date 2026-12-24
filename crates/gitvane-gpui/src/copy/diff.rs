@@ -157,3 +157,21 @@ pub fn image_dimension_change(width: i64, height: i64) -> String {
 
 pub const LFS_FILE_COMMENTS_ONLY: &str =
     "LFS line numbers differ; add file comments at the provider.";
+
+pub const LFS_CONSENT_TITLE: &str = "Load this file from another server?";
+pub const LFS_CONSENT_CANCEL: &str = "Do not download";
+pub const LFS_CONSENT_ACCEPT: &str = "Download once";
+pub const LFS_CONSENT_BUSY: &str = "This download was not started because another download is waiting for your permission. Answer the open question, then try this download again.";
+pub const LFS_CONSENT_ONCE: &str = "This permission is for one download. Nothing is remembered. The file in your folder stays unchanged.";
+
+pub fn lfs_consent_body(host: &str, storage: bool) -> String {
+    if storage {
+        format!(
+            "The Git LFS server pointed to {host} on a private network for this file. GitVane will send that storage host a request for the file. No sign-in is sent to it."
+        )
+    } else {
+        format!(
+            "The repository's settings file .lfsconfig names {host} for large files. GitVane will send that server the ID and size of this file. No sign-in is sent, including any sign-in stored for that host."
+        )
+    }
+}

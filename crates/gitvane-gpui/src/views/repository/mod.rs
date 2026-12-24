@@ -25,7 +25,7 @@ use shared_types::{
     AgentRunId, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffScope, DiffTarget,
     GraphPage, LfsDownloadRequest, LfsPreviewUse, MessageInsights, RefKind, RepositoryStatus,
     RepositoryUnavailableReason, StashEntry, WorkingFileRead, WorkingFileSave, Worktree,
-    WorktreeStateRead, WorktreeUnavailableReason,
+    WorktreeOverlapReport, WorktreeStateRead, WorktreeUnavailableReason,
 };
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::history_reveal::RevealOutcome;
@@ -103,8 +103,8 @@ use crate::model::{
     WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
     current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
     saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
-    with_saved_views, with_worktree_readouts, worktree_rows, worktree_status_targets,
-    worktree_unavailable_line,
+    with_saved_views, with_worktree_overlaps, with_worktree_readouts, worktree_overlap_hints,
+    worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{
     ComposerAction, Revised, Unavailable, diff_read, discard_capture, discard_summary,
@@ -460,6 +460,7 @@ pub struct RepositoryView {
     inspected: Option<InspectedWorktree>,
     inspected_working: WorkingTreeModel,
     worktree_counts: BTreeMap<String, WorktreeReadout>,
+    worktree_overlaps: BTreeMap<String, String>,
     worktree_health: WorktreeHealth,
     flights: BTreeMap<LoadKind, (u64, Task<()>)>,
     background_loads: BTreeMap<u64, Task<()>>,
@@ -725,6 +726,7 @@ impl RepositoryView {
             inspected: None,
             inspected_working: WorkingTreeModel::default(),
             worktree_counts: BTreeMap::new(),
+            worktree_overlaps: BTreeMap::new(),
             worktree_health: WorktreeHealth::default(),
             flights: BTreeMap::new(),
             background_loads: BTreeMap::new(),
@@ -1158,10 +1160,13 @@ impl RepositoryView {
             .map(|(tree, counts)| (tree.path.as_str(), WorktreeReadout::Counts(counts)));
         let text_query = if contains_revision(&self.filter).is_some() { "" } else { &self.filter };
         self.sidebar_layout.arrange(with_saved_views(
-            with_worktree_readouts(
-                self.branch_contains.restrict(self.base_sections(data, text_query)),
-                &self.worktree_counts,
-                current,
+            with_worktree_overlaps(
+                with_worktree_readouts(
+                    self.branch_contains.restrict(self.base_sections(data, text_query)),
+                    &self.worktree_counts,
+                    current,
+                ),
+                &self.worktree_overlaps,
             ),
             &self.saved_views,
             &self.repository_pull_requests.view_chips(),

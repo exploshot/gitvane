@@ -16,7 +16,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll};
 
 use crate::instrumentation::{
@@ -166,7 +166,7 @@ use shared_types::{
     DependencyRevision, DependencyUsageQuery,
 };
 use shared_types::{FileBlame, FileHistoryEntry};
-use shared_types::{StashEntry, SubmoduleListing, SubtreeListing, Worktree};
+use shared_types::{StashEntry, SubmoduleListing, SubtreeListing, Worktree, WorktreeOverlapReport};
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, Semaphore, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
@@ -203,6 +203,7 @@ use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::operational_repository::RepositoryGrantList;
+use workspace_runtime::overlap::OverlapIndex;
 use workspace_runtime::preview::{PreviewPairStart, PreviewReview, PreviewService};
 use workspace_runtime::pull_request_snapshot::{SnapshotPriority, stored_files_at_head};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -244,6 +245,7 @@ mod pull_request_checkout;
 mod review_drafts;
 pub(crate) mod review_hotspots;
 mod team_document;
+mod worktree_overlap;
 
 const HISTORY_RANGE_LIMIT: u32 = 200;
 const HEAD_REVISION: &str = "HEAD";
@@ -1185,6 +1187,7 @@ pub struct RepositoryRuntime {
     run_services: Arc<RunServicesSlot>,
     watches: RepositoryWatchHub,
     lfs_downloads: Arc<LfsDownloads>,
+    overlap_index_cache: Arc<Mutex<HashMap<PathBuf, OverlapIndex>>>,
 }
 
 pub enum CorpusRefreshEvent {
@@ -1310,6 +1313,7 @@ impl RepositoryRuntime {
             preview: None,
             run_services: Arc::new(RunServicesSlot::default()),
             lfs_downloads: Arc::new(LfsDownloads::new()),
+            overlap_index_cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 

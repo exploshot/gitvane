@@ -87,6 +87,47 @@ impl RepositoryView {
         self.pump_worktree_reads(cx);
     }
 
+    pub(super) fn load_worktree_overlaps(&mut self, cx: &mut Context<Self>) {
+        let RepositoryState::Ready(data) = &self.state else {
+            self.worktree_overlaps.clear();
+            return;
+        };
+        let Some(worktrees) = data.worktrees.listed().filter(|worktrees| worktrees.len() > 1)
+        else {
+            self.worktree_overlaps.clear();
+            return;
+        };
+        if self.coalesced(LoadKind::WorktreeOverlap) {
+            return;
+        }
+        let worktrees = worktrees.clone();
+        let loading = self.runtime.worktree_overlaps(self.path.clone(), worktrees.clone());
+        self.spawn_single_flight(
+            LoadKind::WorktreeOverlap,
+            copy::JOB_CHECKING_WORKTREE_OVERLAPS,
+            loading,
+            cx,
+            move |view, outcome, cx| view.apply_worktree_overlaps(&worktrees, outcome, cx),
+        );
+    }
+
+    fn apply_worktree_overlaps(
+        &mut self,
+        worktrees: &[Worktree],
+        outcome: Result<WorktreeOverlapReport>,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok(report) => self.worktree_overlaps = worktree_overlap_hints(&report, worktrees),
+            Err(error) if is_cancelled(&error) => return,
+            Err(error) => {
+                self.worktree_overlaps.clear();
+                tracing::debug!(%error, "worktree overlap check unavailable");
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn forget_worktree_reads(&mut self, cx: &mut Context<Self>) {
         self.worktree_queue.clear();
         let mut departed = self.worktree_health.reset();

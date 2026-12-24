@@ -214,6 +214,14 @@ pub fn worktree_name_branch(name: &str, branch: &str) -> String {
     format!("{name}{DETAIL_SEPARATOR}{branch}")
 }
 pub const WORKTREE_ROW_UNAVAILABLE: &str = "Unavailable";
+pub const WORKTREE_OVERLAP_HINT_PREFIX: &str = "Also changed in";
+pub fn worktree_overlap_hint(others: &[String], files: &[String], hidden_files: usize) -> String {
+    let mut shown = files.join(", ");
+    if hidden_files > 0 {
+        shown.push_str(&format!(" (+{hidden_files} more)"));
+    }
+    format!("{WORKTREE_OVERLAP_HINT_PREFIX} {}: {shown}", others.join(", "))
+}
 pub fn graph_wip_count(symbol: &str, count: usize) -> String {
     format!("{symbol} {count}")
 }

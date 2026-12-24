@@ -2,6 +2,7 @@ pub const WORKING_TITLE: &str = "Working tree";
 pub const WORKTREE_TITLE_SEPARATOR: &str = " · ";
 pub const JOB_LOADING_WORKING: &str = "Loading working tree";
 pub const JOB_LOADING_WORKTREE_STATUS: &str = "Loading worktree status";
+pub const JOB_CHECKING_WORKTREE_OVERLAPS: &str = "Checking worktree overlaps";
 pub const WORKTREE_STATE_MISMATCH: &str = "The worktree state read did not match the request";
 pub const WORKTREE_STATUS_FAILED: &str = "Could not load a worktree status";
 pub const WORKTREE_PATH_LIST_SEPARATOR: &str = "\n";

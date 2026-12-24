@@ -37,6 +37,8 @@ pub enum UndoStepStatus {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UndoStep {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_effect: Option<UndoRefEffect>,
     pub moves_files: bool,
     pub entry_id: String,
     pub expected_entry_oid: String,
@@ -46,6 +48,36 @@ pub struct UndoStep {
     pub created_at_ms: i64,
     pub changed_at_ms: i64,
     pub status: UndoStepStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoRefEffect {
+    pub name: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub additional_refs: usize,
+}
+
+impl UndoRefEffect {
+    pub fn describe(&self, redo: bool) -> Option<String> {
+        let Self { name, before, after, additional_refs } = self;
+        let (from, to, back, restores) = if redo {
+            (before, after, "", "creates")
+        } else {
+            (after, before, " back", "brings back")
+        };
+        let mut text = match (from, to) {
+            (Some(from), Some(to)) => format!("{name} goes{back} from {from} to {to}"),
+            (None, Some(to)) => format!("{restores} {name} at {to}"),
+            (Some(_), None) => format!("removes {name}"),
+            (None, None) => return None,
+        };
+        if *additional_refs > 0 {
+            text.push_str(&format!(" and {additional_refs} more"));
+        }
+        Some(text)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

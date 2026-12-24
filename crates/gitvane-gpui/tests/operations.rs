@@ -1004,6 +1004,58 @@ fn undo_toolbar_bounds_stay_fixed_while_loading_disabled_and_enabled() {
     view.update(window, |view, cx| {
         view.0.listing = Some(Ok(listing));
         assert!(view.0.step(false).is_ok());
+        let step = view.0.step(false).expect("undo step");
+        let effect = step.ref_effect.as_ref().expect("effect");
+        let before = effect.before.as_ref().expect("before");
+        let after = effect.after.as_ref().expect("after");
+        assert_eq!(
+            view.0.tooltip(false),
+            format!(
+                "Undo: Soft reset “test step”: {} goes back from {after} to {before}",
+                effect.name
+            )
+        );
+        let original = step.clone();
+        let mut step = original.clone();
+        step.label = "test\nstep".into();
+        step.ref_effect = Some(shared_types::UndoRefEffect {
+            name: "feature/\u{202e}x".into(),
+            before: Some("ae8ef5a".into()),
+            after: Some("8e42d65".into()),
+            additional_refs: 2,
+        });
+        assert_eq!(
+            copy::undo_step(&step, false),
+            "Undo: Soft reset “test\\nstep”: feature/\\u{202e}x goes back from 8e42d65 to ae8ef5a and 2 more"
+        );
+        step.status = shared_types::UndoStepStatus::Undone;
+        view.0.listing = Some(Ok(shared_types::UndoStepsListing {
+            entries: vec![step.clone()],
+            unreadable_entries: Vec::new(),
+        }));
+        assert_eq!(
+            view.0.tooltip(true),
+            "Redo: Soft reset “test\\nstep”: feature/\\u{202e}x goes from ae8ef5a to 8e42d65 and 2 more"
+        );
+        step.kind = shared_types::UndoKind::DeleteBranch;
+        step.label.clear();
+        let effect = step.ref_effect.as_mut().expect("effect");
+        effect.name = "feature/x".into();
+        effect.after = None;
+        effect.additional_refs = 0;
+        assert_eq!(copy::undo_step(&step, false), "Undo: Delete branch: brings back feature/x at ae8ef5a");
+        assert_eq!(copy::undo_step(&step, true), "Redo: Delete branch: removes feature/x");
+        step.kind = shared_types::UndoKind::CreateBranch;
+        let effect = step.ref_effect.as_mut().expect("effect");
+        std::mem::swap(&mut effect.before, &mut effect.after);
+        assert_eq!(copy::undo_step(&step, false), "Undo: Create branch: removes feature/x");
+        assert_eq!(copy::undo_step(&step, true), "Redo: Create branch: creates feature/x at ae8ef5a");
+        step.ref_effect = None;
+        assert_eq!(copy::undo_step(&step, false), "Undo: Create branch");
+        view.0.listing = Some(Ok(shared_types::UndoStepsListing {
+            entries: vec![original],
+            unreadable_entries: Vec::new(),
+        }));
         cx.notify();
     });
     support::redraw(window);

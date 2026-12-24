@@ -43,7 +43,11 @@ pub fn undo_kind(kind: UndoKind) -> &'static str {
 
 pub fn undo_step(step: &UndoStep, redo: bool) -> String {
     let action = if redo { REDO_LABEL } else { UNDO_LABEL };
-    described_step(action, step)
+    let text = described_step(action, step);
+    match step.ref_effect.as_ref().and_then(|effect| effect.describe(redo)) {
+        Some(effect) => format!("{text}: {}", sanitize(&effect)),
+        None => text,
+    }
 }
 
 fn described_step(action: &str, step: &UndoStep) -> String {

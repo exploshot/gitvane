@@ -1,5 +1,5 @@
 use shared_types::RevertRequest;
-use shared_types::bisect::{BisectOrigin, BisectState, BisectVerdict};
+use shared_types::bisect::{BisectOrigin, BisectPhase, BisectState, BisectVerdict};
 
 use crate::element_ids::BISECT_STOP_CONFIRMATION;
 use crate::model::{OperationPlan, OperationRefusal};
@@ -67,7 +67,14 @@ impl RepositoryView {
             return None;
         }
         let (state, more) = self.primary_bisect_state()?;
-        let current = state.current.as_deref().and_then(|sha| self.bisect_commit_ref(sha));
+        let shown = match &state.phase {
+            BisectPhase::Found { commit } => Some(commit.as_str()),
+            BisectPhase::Testing | BisectPhase::NeedsGood | BisectPhase::NeedsBad => {
+                state.current.as_deref()
+            }
+            _ => None,
+        };
+        let current = shown.and_then(|sha| self.bisect_commit_ref(sha));
         Some(bisect_bar(state, current, more, self.bisect_busy(cx)))
     }
 
@@ -87,6 +94,10 @@ impl RepositoryView {
         };
         let worktree_path = state.worktree_path.clone();
         let current = state.current.clone();
+        let shown = match &state.phase {
+            BisectPhase::Found { commit } => Some(commit.clone()),
+            _ => state.current.clone(),
+        };
         match action {
             BisectBarAction::Good
             | BisectBarAction::Bad
@@ -104,7 +115,7 @@ impl RepositoryView {
                 self.step_bisect(worktree_path, expected_commit_oid, verdict, cx);
             }
             BisectBarAction::Reveal => {
-                if let Some(sha) = current {
+                if let Some(sha) = shown {
                     self.reveal_commit(&sha, cx);
                 }
             }
@@ -405,6 +416,12 @@ impl RepositoryView {
                 marks: &state.marks,
                 result: &result,
                 result_commit,
+                commit_name: &|sha: &str| match self.bisect_commit_ref(sha) {
+                    Some(commit) => {
+                        copy::bisect_bar_commit_line(&short_oid(commit.oid), commit.subject)
+                    }
+                    None => short_oid(sha),
+                },
                 pull_requests: self.bisect.pull_requests.as_ref(),
                 revert_target: self.bisect.revert_target(&result),
                 revert_confirm: self.bisect.revert_confirm.as_deref(),

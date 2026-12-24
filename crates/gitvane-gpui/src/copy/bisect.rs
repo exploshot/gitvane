@@ -1,4 +1,6 @@
-pub const BISECT_HISTORY_MENU_ACTION: &str = "Find the commit that broke this";
+use super::plural;
+
+pub const BISECT_HISTORY_MENU_ACTION: &str = "Find what broke\u{2026}";
 pub const BISECT_COMMIT_MENU_ACTION: &str = "This commit is bad, find where it broke";
 pub const PALETTE_ACTION_BISECT: &str = "Bisect: find the commit that broke something";
 
@@ -17,11 +19,11 @@ pub const BISECT_PREVIEW_LOADING: &str = "Checking the commit range\u{2026}";
 pub const BISECT_PREVIEW_NEEDS_PAIR: &str = "Choose a good and a bad commit to continue.";
 
 pub fn bisect_preview_commits(commits: u32) -> String {
-    format!("{commits} commits to test")
+    plural(commits, "commit to test", "commits to test")
 }
 
 pub fn bisect_preview_steps(steps: u32) -> String {
-    format!("About {steps} steps")
+    format!("About {}", plural(steps, "step", "steps"))
 }
 
 pub fn bisect_preview_first_commit(short_oid: &str) -> String {
@@ -68,7 +70,11 @@ pub const JOB_BISECT_STEP: &str = "Recording the answer";
 pub const JOB_BISECT_STOP: &str = "Stopping the bisect";
 
 pub fn bisect_bar_steps_left(steps: u32) -> String {
-    format!("About {steps} steps left")
+    if steps == 0 {
+        "Last step".to_owned()
+    } else {
+        format!("About {} left", plural(steps, "step", "steps"))
+    }
 }
 
 pub fn bisect_bar_more_running(more: usize) -> String {
@@ -126,8 +132,8 @@ pub const BISECT_STOP_CONFIRM_WARNING_OTHER: &str =
     "This bisect was started elsewhere; stopping it only ends the test, its worktree is kept.";
 pub const BISECT_STOP_CONFIRM: &str = "Stop";
 pub const BISECT_STOP_DIRTY_TITLE: &str = "This worktree has unsaved changes";
-pub const BISECT_STOP_DIRTY_WARNING: &str =
-    "Stopping removes the worktree together with these changes unless you keep them.";
+pub const BISECT_STOP_DIRTY_WARNING: &str = "Stopping deletes the worktree. A copy of these files is kept under Discarded changes, \
+    ignored files such as build output are not kept.";
 pub const BISECT_STOP_DIRTY_CONFIRM: &str = "Stop anyway";
 
 pub fn bisect_stop_dirty_subject(modified: usize, untracked: usize) -> String {

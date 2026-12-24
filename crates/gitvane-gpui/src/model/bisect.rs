@@ -184,7 +184,10 @@ pub fn bisect_bar<'a>(
         origin: state.origin,
         line,
         current,
-        steps_left: state.steps_left.map(copy::bisect_bar_steps_left),
+        steps_left: match state.phase {
+            BisectPhase::Testing => state.steps_left.map(copy::bisect_bar_steps_left),
+            _ => None,
+        },
         more,
         busy,
         offers,
@@ -339,6 +342,7 @@ impl BisectModel {
 
     pub fn close_result(&mut self) {
         self.result_open = false;
+        self.revert_confirm = None;
     }
 
     pub fn choose_candidate(&mut self, sha: String) {

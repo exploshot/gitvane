@@ -88,12 +88,11 @@ fn preview_field(
     make: fn(String) -> BisectPreviewAction,
 ) -> Div {
     let handler = Rc::clone(on_action);
-    layout::column(layout::COMPACT).child(section_title(label)).child(text_input(
-        id,
-        value,
-        placeholder,
-        move |value, _, cx| handler(make(value), cx),
-    ))
+    let paths = id == BISECT_PATHS_INPUT_ID;
+    layout::column(layout::COMPACT).child(section_title(label)).child(
+        text_input(id, value, placeholder, move |value, _, cx| handler(make(value), cx))
+            .multiline_when(paths, theme::BISECT_PATHS_HEIGHT_PX),
+    )
 }
 
 fn preview_info(form: &BisectPreviewForm) -> Div {
@@ -166,11 +165,11 @@ pub fn bisect_preview_modal(
             on_action,
             BisectPreviewAction::Bad,
         ))
-        .child(secondary_button(
+        .child(layout::inline(layout::NORMAL).child(secondary_button(
             BISECT_SWAP_ID,
             copy::BISECT_SWAP,
             action_click(on_action, BisectPreviewAction::Swap),
-        ))
+        )))
         .child(
             layout::inline(layout::NORMAL)
                 .child(toggle(
@@ -219,6 +218,7 @@ pub struct BisectResultProps<'a> {
     pub marks: &'a [BisectMark],
     pub result: &'a BisectResultView<'a>,
     pub result_commit: Option<BisectCommitRef<'a>>,
+    pub commit_name: &'a dyn Fn(&str) -> String,
     pub pull_requests: Option<&'a CommitPullRequestsOutcome>,
     pub revert_target: Option<&'a str>,
     pub revert_confirm: Option<&'a str>,
@@ -278,6 +278,7 @@ fn pull_request_row(
 fn candidate_list(
     candidates: &[String],
     chosen: Option<&str>,
+    commit_name: &dyn Fn(&str) -> String,
     scroll: &ScrollHandle,
     on_action: &ActionHandler<BisectResultAction>,
 ) -> Div {
@@ -288,9 +289,9 @@ fn candidate_list(
         .map(|sha| {
             let selected = chosen == Some(sha.as_str());
             let label = if selected {
-                copy::marked(copy::MARK_DONE, &short_oid(sha))
+                copy::marked(copy::MARK_DONE, &commit_name(sha))
             } else {
-                short_oid(sha)
+                commit_name(sha)
             };
             text_action(
                 bisect_candidate_id(sha.as_str()),
@@ -300,9 +301,14 @@ fn candidate_list(
             .into_any_element()
         })
         .collect();
-    layout::column(layout::COMPACT).h(px(theme::BISECT_RESULT_CANDIDATE_MAX_HEIGHT_PX)).child(
-        virtual_list(BISECT_RESULT_CANDIDATE_LIST_ID, scroll, total, window, theme::ROW_H_PX, rows),
-    )
+    layout::column(layout::COMPACT).h(px(theme::BISECT_RESULT_LIST_HEIGHT_PX)).child(virtual_list(
+        BISECT_RESULT_CANDIDATE_LIST_ID,
+        scroll,
+        total,
+        window,
+        theme::ROW_H_PX,
+        rows,
+    ))
 }
 
 fn revert_confirm_row(sha: &str, on_action: &ActionHandler<BisectResultAction>) -> Div {
@@ -321,21 +327,35 @@ fn revert_confirm_row(sha: &str, on_action: &ActionHandler<BisectResultAction>) 
         ))
 }
 
-fn tested_list(marks: &[BisectMark], scroll: &ScrollHandle) -> Div {
+fn tested_list(
+    marks: &[BisectMark],
+    commit_name: &dyn Fn(&str) -> String,
+    height_px: f32,
+    scroll: &ScrollHandle,
+) -> Div {
     let total = marks.len();
     let window = scrolled_rows(scroll, total, theme::ROW_H_PX);
     let rows = marks[window.clone()]
         .iter()
         .map(|mark| {
             layout::inline(layout::NORMAL)
-                .child(muted_text(SharedString::from(short_oid(&mark.commit_oid))))
-                .child(muted_text(bisect_verdict_label(mark.verdict)))
+                .child(
+                    muted_text(bisect_verdict_label(mark.verdict))
+                        .w(px(theme::BISECT_RESULT_VERDICT_WIDTH_PX))
+                        .flex_shrink_0(),
+                )
+                .child(muted_text(SharedString::from(commit_name(&mark.commit_oid))).truncate())
                 .into_any_element()
         })
         .collect();
-    layout::column(layout::COMPACT).h(px(theme::BISECT_RESULT_TESTED_MAX_HEIGHT_PX)).child(
-        virtual_list(BISECT_RESULT_TESTED_LIST_ID, scroll, total, window, theme::ROW_H_PX, rows),
-    )
+    layout::column(layout::COMPACT).h(px(height_px)).child(virtual_list(
+        BISECT_RESULT_TESTED_LIST_ID,
+        scroll,
+        total,
+        window,
+        theme::ROW_H_PX,
+        rows,
+    ))
 }
 
 fn result_footer(props: &BisectResultProps, on_action: &ActionHandler<BisectResultAction>) -> Div {
@@ -407,6 +427,7 @@ pub fn bisect_result_modal(
         BisectResultView::Ambiguous { candidates } => body.child(candidate_list(
             candidates,
             props.revert_target,
+            props.commit_name,
             props.candidate_scroll,
             on_action,
         )),
@@ -414,9 +435,16 @@ pub fn bisect_result_modal(
             body.child(muted_text(SharedString::from(short_oid(merge_base))))
         }
     };
-    body = body
-        .child(section_title(copy::BISECT_RESULT_TESTED_TITLE))
-        .child(tested_list(props.marks, props.tested_scroll));
+    let tested_height = match props.result {
+        BisectResultView::Ambiguous { .. } => theme::BISECT_RESULT_LIST_HEIGHT_PX,
+        _ => theme::BISECT_RESULT_TALL_LIST_HEIGHT_PX,
+    };
+    body = body.child(section_title(copy::BISECT_RESULT_TESTED_TITLE)).child(tested_list(
+        props.marks,
+        props.commit_name,
+        tested_height,
+        props.tested_scroll,
+    ));
     let footer = result_footer(props, on_action);
     let escape = Rc::clone(on_action);
     modal_shell(

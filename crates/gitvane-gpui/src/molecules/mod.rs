@@ -56,6 +56,7 @@ mod inspector_field_row;
 mod issue_hovercard;
 mod issue_row;
 mod issue_text;
+mod lfs_download;
 mod local_pull_request_row;
 mod log_box;
 mod managed_row;
@@ -203,6 +204,7 @@ pub use issue_text::{
     IssueClick, IssueHover, IssueOpen, TicketHover, TicketLinks, issue_click, issue_key_links,
     issue_links, issue_text,
 };
+pub use lfs_download::{LfsDownloadState, lfs_download_row};
 pub use local_pull_request_row::local_pull_request_row;
 pub use log_box::{LogLine, log_box, log_list};
 pub use managed_row::{managed_row, value_row};

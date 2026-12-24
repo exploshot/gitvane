@@ -752,6 +752,8 @@ pub const DIFF_TICKET_TEXT_ID: &str = "diff-ticket-text";
 
 formatted_id!(diff_ticket_id(scope: impl Debug, old: Option<u32>, new: Option<u32>) -> SharedString, "diff-ticket-{scope:?}-{old:?}-{new:?}");
 
+prefixed_id!(lfs_download_id, LFS_DOWNLOAD_PREFIX = "lfs-download-", &str);
+
 pub const COMPOSER_SELECTOR: &str = "commit-composer";
 pub const COMPOSER_SUMMARY_ID: &str = "composer-summary";
 pub const COMPOSER_DESCRIPTION_ID: &str = "composer-description";

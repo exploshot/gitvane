@@ -12,7 +12,7 @@ use shared_types::provider::ProviderThreadAnchor;
 use shared_types::{
     DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffHunk, DiffLine,
     DiffLineOrigin, DiffSide, DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
-    LfsBlobStatus, UassetSummaryRead,
+    LfsBlobStatus, LfsPreviewUse, UassetSummaryRead,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -199,16 +199,40 @@ fn row_chars(row: &DiffRow) -> usize {
 pub enum DiffRow {
     File(FileHeader),
     Gap(GapRow),
-    Hunk { file: usize, hunk: usize, header: SharedString },
+    Hunk {
+        file: usize,
+        hunk: usize,
+        header: SharedString,
+    },
     Unified(DiffLineView),
-    Split { old: Option<DiffLineView>, new: Option<DiffLineView> },
-    Binary(&'static str),
+    Split {
+        old: Option<DiffLineView>,
+        new: Option<DiffLineView>,
+    },
+    Binary(BinaryNotice),
     ContentUnchanged,
-    ImageSlice { slice: usize, before: Option<PictureId>, after: Option<PictureId> },
-    UassetSlice { slice: usize, before: Option<String>, after: Option<String> },
-    Thread { slice: usize, block: Arc<ThreadBlock> },
-    OutdatedHeading { count: usize },
-    Composer { slice: usize },
+    ImageSlice {
+        slice: usize,
+        before: Option<PictureId>,
+        after: Option<PictureId>,
+    },
+    UassetSlice {
+        slice: usize,
+        before: Option<String>,
+        after: Option<String>,
+        before_target: Option<LfsDownloadTarget>,
+        after_target: Option<LfsDownloadTarget>,
+    },
+    Thread {
+        slice: usize,
+        block: Arc<ThreadBlock>,
+    },
+    OutdatedHeading {
+        count: usize,
+    },
+    Composer {
+        slice: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,6 +242,47 @@ pub enum DiffEffect {
     Unchanged,
     TooLarge,
     Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LfsDownloadTarget {
+    pub oid: String,
+    pub preview: LfsPreviewUse,
+    pub bytes: u64,
+}
+
+fn lfs_download_target(
+    blob: &Option<DiffBlob>,
+    preview: LfsPreviewUse,
+) -> Option<LfsDownloadTarget> {
+    let blob = blob.as_ref()?;
+    let LfsBlobStatus::NotDownloaded { size } = blob.lfs? else { return None };
+    Some(LfsDownloadTarget { oid: blob.oid.clone()?, preview, bytes: size })
+}
+
+pub fn image_lfs_target(
+    picture: Option<&PictureId>,
+    preview: Option<&ImagePreview>,
+) -> Option<LfsDownloadTarget> {
+    let picture = picture?;
+    let ImagePreview::Notice(ImageNotice::LfsNotDownloaded { bytes }) = preview? else {
+        return None;
+    };
+    Some(LfsDownloadTarget {
+        oid: picture.oid.clone(),
+        preview: LfsPreviewUse::Image,
+        bytes: *bytes,
+    })
+}
+
+pub fn uasset_lfs_target(
+    target: Option<&LfsDownloadTarget>,
+    preview: Option<&UassetPreview>,
+) -> Option<LfsDownloadTarget> {
+    let target = target?;
+    let shown =
+        matches!(preview, Some(UassetPreview::Notice(UassetSummaryRead::LfsNotDownloaded { .. })));
+    shown.then(|| target.clone())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -537,11 +602,23 @@ fn lfs_status(file: &DiffFile) -> Option<LfsBlobStatus> {
     new.lfs.or_else(|| old.map(|_| LfsBlobStatus::Found { size: new.bytes }))
 }
 
-fn binary_notice(file: &DiffFile) -> &'static str {
-    match lfs_status(file) {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BinaryNotice {
+    pub line: &'static str,
+    pub old: Option<LfsDownloadTarget>,
+    pub new: Option<LfsDownloadTarget>,
+}
+
+fn binary_row(file: &DiffFile) -> BinaryNotice {
+    let line = match lfs_status(file) {
         Some(LfsBlobStatus::NotDownloaded { .. }) => copy::IMAGE_LFS_NOT_DOWNLOADED,
         Some(LfsBlobStatus::Damaged { .. }) => copy::IMAGE_LFS_DAMAGED,
         Some(LfsBlobStatus::Found { .. }) | None => copy::DIFF_BINARY,
+    };
+    BinaryNotice {
+        line,
+        old: lfs_download_target(&file.old_blob, LfsPreviewUse::Text),
+        new: lfs_download_target(&file.new_blob, LfsPreviewUse::Text),
     }
 }
 
@@ -839,13 +916,17 @@ pub fn flatten(
                     after: after.clone(),
                 }));
             } else if uasset_blobs(entry).next().is_some() {
+                let before_target = lfs_download_target(&entry.old_blob, LfsPreviewUse::Uasset);
+                let after_target = lfs_download_target(&entry.new_blob, LfsPreviewUse::Uasset);
                 rows.extend((0..theme::DIFF_UASSET_BLOCK_ROWS).map(|slice| DiffRow::UassetSlice {
                     slice,
                     before: entry.old_blob.as_ref().and_then(uasset_key).cloned(),
                     after: entry.new_blob.as_ref().and_then(uasset_key).cloned(),
+                    before_target: before_target.clone(),
+                    after_target: after_target.clone(),
                 }));
             } else if entry.binary {
-                rows.push(DiffRow::Binary(binary_notice(entry)));
+                rows.push(DiffRow::Binary(binary_row(entry)));
             }
         }
         let gaps = contexts.get(file).and_then(Option::as_ref);
@@ -940,6 +1021,7 @@ pub struct DiffModel {
     rows: Vec<DiffRow>,
     images: HashMap<PictureId, ImagePreview>,
     uassets: HashMap<String, UassetPreview>,
+    downloading_lfs: HashSet<String>,
     wanted: Arc<()>,
     subject: Option<String>,
     chosen: HashMap<(usize, usize), BTreeSet<u32>>,
@@ -977,6 +1059,7 @@ impl Default for DiffModel {
             rows: Vec::new(),
             images: HashMap::new(),
             uassets: HashMap::new(),
+            downloading_lfs: HashSet::new(),
             wanted: Arc::default(),
             subject: None,
             chosen: HashMap::new(),
@@ -1194,6 +1277,7 @@ impl DiffModel {
         self.flow.reset_scroll();
         self.images.clear();
         self.uassets.clear();
+        self.downloading_lfs.clear();
         self.chosen.clear();
         self.folded.clear();
         self.range.clear();
@@ -1241,18 +1325,66 @@ impl DiffModel {
         }
     }
 
-    fn present(&mut self) {
-        self.files = match self.scope {
+    fn selected_files(&self) -> Vec<Arc<DiffFile>> {
+        match self.scope {
             DiffScope::Scrolling => self.loaded.clone(),
             DiffScope::PerFile => {
                 let focused = self.focused().and_then(|index| self.loaded.get(index));
                 focused.cloned().into_iter().collect()
             }
-        };
+        }
+    }
+
+    fn present(&mut self) {
+        self.files = self.selected_files();
         self.folded.clear();
         self.chosen.clear();
         self.range.clear();
         self.less_all_context();
+    }
+
+    pub fn reset_image(&mut self, picture: &PictureId) {
+        if self.images.contains_key(picture) {
+            self.images.insert(picture.clone(), ImagePreview::Notice(ImageNotice::Loading));
+        }
+    }
+
+    pub fn reset_uasset(&mut self, key: &str) {
+        if self.uassets.contains_key(key) {
+            self.uassets.insert(key.to_owned(), UassetPreview::Loading);
+        }
+    }
+
+    pub fn is_downloading_lfs(&self, oid: &str) -> bool {
+        self.downloading_lfs.contains(oid)
+    }
+
+    pub fn set_downloading_lfs(&mut self, oid: String, downloading: bool) {
+        if downloading {
+            self.downloading_lfs.insert(oid);
+        } else {
+            self.downloading_lfs.remove(&oid);
+        }
+    }
+
+    pub fn mark_lfs_found(&mut self, oid: &str, bytes: u64) {
+        let mut changed = false;
+        for file in &mut self.loaded {
+            let file = Arc::make_mut(file);
+            for blob in [&mut file.old_blob, &mut file.new_blob].into_iter().flatten() {
+                if blob.oid.as_deref() == Some(oid)
+                    && matches!(blob.lfs, Some(LfsBlobStatus::NotDownloaded { .. }))
+                {
+                    blob.lfs = Some(LfsBlobStatus::Found { size: bytes });
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            return;
+        }
+        self.files = self.selected_files();
+        self.reflow();
     }
 
     pub fn scope(&self) -> DiffScope {

@@ -8,9 +8,9 @@ use crate::atoms::{
     SliderRange, meta_text, muted_text, skeleton_block, slider_state, slider_value, value_slider,
 };
 use crate::copy;
-use crate::element_ids::IMAGE_SWIPE_SELECTOR;
+use crate::element_ids::{IMAGE_SWIPE_SELECTOR, lfs_download_id};
 use crate::model::{DiffLayout, ImageNotice, ImagePreview, ReadyImage, image_change_line};
-use crate::molecules::Picture;
+use crate::molecules::{LfsDownloadState, Picture, lfs_download_row};
 use crate::organisms::FullSizeView;
 use crate::theme;
 use gpui_base::v_flex;
@@ -19,6 +19,8 @@ use gpui_base::v_flex;
 pub struct ImageCompare {
     before: Option<ImagePreview>,
     after: Option<ImagePreview>,
+    before_lfs: Option<LfsDownloadState>,
+    after_lfs: Option<LfsDownloadState>,
     layout: DiffLayout,
     key: SharedString,
     slice: usize,
@@ -29,11 +31,21 @@ const EXPAND_SLICE: usize = 0;
 pub fn image_compare(
     before: Option<&ImagePreview>,
     after: Option<&ImagePreview>,
+    before_lfs: Option<LfsDownloadState>,
+    after_lfs: Option<LfsDownloadState>,
     layout: DiffLayout,
     key: impl Into<SharedString>,
     slice: usize,
 ) -> ImageCompare {
-    ImageCompare { before: before.cloned(), after: after.cloned(), layout, key: key.into(), slice }
+    ImageCompare {
+        before: before.cloned(),
+        after: after.cloned(),
+        before_lfs,
+        after_lfs,
+        layout,
+        key: key.into(),
+        slice,
+    }
 }
 
 pub fn image_sheet(preview: &ImagePreview) -> Div {
@@ -41,7 +53,7 @@ pub fn image_sheet(preview: &ImagePreview) -> Div {
         .flex_1()
         .min_h_0()
         .p(px(theme::SPACE_8_PX))
-        .child(face(Some(preview)))
+        .child(face(Some(preview), None, lfs_download_id("sheet")))
         .children(info_line(Some(preview)));
     let ImagePreview::Ready(image) = preview else { return inline };
     let images = vec![Some(image.clone())];
@@ -100,13 +112,20 @@ fn overlay_box() -> Div {
     div().absolute().top_0().bottom_0().right_0()
 }
 
-fn face(preview: Option<&ImagePreview>) -> Div {
+fn face(
+    preview: Option<&ImagePreview>,
+    lfs: Option<&LfsDownloadState>,
+    lfs_id: SharedString,
+) -> Div {
     match preview {
         Some(ImagePreview::Ready(ready)) => clipped_box().child(picture(ready)),
         Some(ImagePreview::Notice(ImageNotice::Loading)) => {
             skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS)
         }
-        Some(ImagePreview::Notice(notice)) => muted_text(notice.line()),
+        Some(ImagePreview::Notice(notice)) => v_flex()
+            .gap_1()
+            .child(muted_text(notice.line()))
+            .children(lfs.cloned().map(|state| lfs_download_row(lfs_id, state))),
         None => muted_text(copy::IMAGE_ABSENT),
     }
 }
@@ -119,14 +138,19 @@ fn picture(ready: &ReadyImage) -> Picture {
     }
 }
 
-fn side(label: &'static str, preview: Option<&ImagePreview>) -> Div {
+fn side(
+    label: &'static str,
+    preview: Option<&ImagePreview>,
+    lfs: Option<&LfsDownloadState>,
+    lfs_id: SharedString,
+) -> Div {
     v_flex()
         .flex_1()
         .min_w_0()
         .min_h_0()
         .gap_1()
         .child(muted_text(label))
-        .child(face(preview))
+        .child(face(preview, lfs, lfs_id))
         .children(info_line(preview))
 }
 
@@ -200,8 +224,18 @@ impl RenderOnce for ImageCompare {
             _ => layout::row(layout::LOOSE)
                 .flex_1()
                 .min_h_0()
-                .child(side(copy::IMAGE_BEFORE, self.before.as_ref()))
-                .child(side(copy::IMAGE_AFTER, self.after.as_ref())),
+                .child(side(
+                    copy::IMAGE_BEFORE,
+                    self.before.as_ref(),
+                    self.before_lfs.as_ref(),
+                    lfs_download_id(&format!("{}-before", self.key)),
+                ))
+                .child(side(
+                    copy::IMAGE_AFTER,
+                    self.after.as_ref(),
+                    self.after_lfs.as_ref(),
+                    lfs_download_id(&format!("{}-after", self.key)),
+                )),
         };
         let block = layout::column(layout::COMPACT)
             .w_full()

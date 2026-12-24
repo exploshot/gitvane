@@ -25,18 +25,19 @@ use crate::element_ids::{
     DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID,
     FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
     REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id, diff_line_selector,
-    diff_ticket_id, hunk_revert_id,
+    diff_ticket_id, hunk_revert_id, lfs_download_id,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, ContextIntent, DependencyInsightsModel, DiffLayout,
     DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths,
-    FileState, FileStats, ImagePreview, InspectionModel, InspectionStatus, LineAnchor, LineToken,
-    RangeGesture, RowHeights, ThreadColumn, UassetPreview, syntax_language,
+    FileState, FileStats, ImagePreview, InspectionModel, InspectionStatus, LfsDownloadTarget,
+    LineAnchor, LineToken, RangeGesture, RowHeights, ThreadColumn, UassetPreview, image_lfs_target,
+    syntax_language, uasset_lfs_target,
 };
 use crate::molecules::{
-    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, TicketLinks, blame_cell,
-    context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header, hunk_stepper,
-    inspection_row, review_mark_toggle, segmented_control,
+    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, LfsDownloadState, Segment,
+    TicketLinks, blame_cell, context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header,
+    hunk_stepper, inspection_row, lfs_download_row, review_mark_toggle, segmented_control,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
@@ -50,6 +51,7 @@ pub type ModeAction = ChoiceAction<DiffMode>;
 pub type FocusAction = Rc<dyn Fn(&mut App)>;
 pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
+pub type LfsDownloadAction = ChoiceAction<LfsDownloadTarget>;
 
 pub fn revert_hunk_action<V: 'static>(
     entity: Entity<V>,
@@ -151,6 +153,8 @@ pub struct DiffViewer<'a> {
     pub tickets: Option<TicketLinks<'a>>,
     pub review_mark: Option<ReviewMarkControl<'a>>,
     pub relation: Option<&'static str>,
+    pub on_lfs_download: &'a LfsDownloadAction,
+    pub lfs_remote: bool,
 }
 
 fn agent_marker(
@@ -216,8 +220,10 @@ fn image_slice(
     key: String,
     before: Option<&ImagePreview>,
     after: Option<&ImagePreview>,
+    before_lfs: Option<LfsDownloadState>,
+    after_lfs: Option<LfsDownloadState>,
 ) -> Div {
-    row_slice(slice, image_compare(before, after, layout, key, slice))
+    row_slice(slice, image_compare(before, after, before_lfs, after_lfs, layout, key, slice))
 }
 
 fn uasset_slice(
@@ -226,8 +232,40 @@ fn uasset_slice(
     key: String,
     before: Option<&UassetPreview>,
     after: Option<&UassetPreview>,
+    before_lfs: Option<LfsDownloadState>,
+    after_lfs: Option<LfsDownloadState>,
 ) -> Div {
-    row_slice(slice, uasset_compare(before, after, layout, key, slice))
+    row_slice(slice, uasset_compare(before, after, before_lfs, after_lfs, layout, key, slice))
+}
+
+fn lfs_download_state(
+    target: &LfsDownloadTarget,
+    model: &DiffModel,
+    props: &DiffViewer,
+) -> LfsDownloadState {
+    if props.lfs_remote {
+        return LfsDownloadState::Unavailable;
+    }
+    if model.is_downloading_lfs(&target.oid) {
+        return LfsDownloadState::Downloading;
+    }
+    let handler = Rc::clone(props.on_lfs_download);
+    let click_target = target.clone();
+    LfsDownloadState::Idle {
+        label: copy::lfs_download_label(target.bytes).into(),
+        on_click: Rc::new(move |cx: &mut App| handler(click_target.clone(), cx)),
+    }
+}
+
+fn lfs_row(
+    target: Option<&LfsDownloadTarget>,
+    side: &str,
+    model: &DiffModel,
+    props: &DiffViewer,
+) -> Option<Div> {
+    let target = target?;
+    let state = lfs_download_state(target, model, props);
+    Some(lfs_download_row(lfs_download_id(&format!("{side}:{}", target.oid)), state))
 }
 
 fn row_slice(slice: usize, content: impl IntoElement) -> Div {
@@ -456,9 +494,13 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             .child(side(old, true, props))
             .child(side(new, false, props))
             .into_any_element(),
-        DiffRow::Binary(notice) => {
-            div().px(px(theme::SPACE_16_PX)).child(muted_text(*notice)).into_any_element()
-        }
+        DiffRow::Binary(notice) => gpui_base::v_flex()
+            .gap_2()
+            .px(px(theme::SPACE_16_PX))
+            .child(muted_text(notice.line))
+            .children(lfs_row(notice.old.as_ref(), "old", model, props))
+            .children(lfs_row(notice.new.as_ref(), "new", model, props))
+            .into_any_element(),
         DiffRow::ContentUnchanged => div()
             .px(px(theme::SPACE_16_PX))
             .child(muted_text(copy::DIFF_CONTENT_UNCHANGED))
@@ -495,28 +537,44 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
                 .map(|picture| picture.oid.as_str())
                 .collect::<Vec<_>>()
                 .join(copy::IMAGE_KEY_SEPARATOR);
+            let before_preview = model.preview(before.as_ref());
+            let after_preview = model.preview(after.as_ref());
+            let before_lfs = image_lfs_target(before.as_ref(), before_preview)
+                .map(|target| lfs_download_state(&target, model, props));
+            let after_lfs = image_lfs_target(after.as_ref(), after_preview)
+                .map(|target| lfs_download_state(&target, model, props));
             image_slice(
                 *slice,
                 model.layout(),
                 key,
-                model.preview(before.as_ref()),
-                model.preview(after.as_ref()),
+                before_preview,
+                after_preview,
+                before_lfs,
+                after_lfs,
             )
             .into_any_element()
         }
-        DiffRow::UassetSlice { slice, before, after } => {
+        DiffRow::UassetSlice { slice, before, after, before_target, after_target } => {
             let key = [before, after]
                 .into_iter()
                 .flatten()
                 .map(String::as_str)
                 .collect::<Vec<_>>()
                 .join(copy::IMAGE_KEY_SEPARATOR);
+            let before_preview = model.uasset_preview(before.as_deref());
+            let after_preview = model.uasset_preview(after.as_deref());
+            let before_lfs = uasset_lfs_target(before_target.as_ref(), before_preview)
+                .map(|target| lfs_download_state(&target, model, props));
+            let after_lfs = uasset_lfs_target(after_target.as_ref(), after_preview)
+                .map(|target| lfs_download_state(&target, model, props));
             uasset_slice(
                 *slice,
                 model.layout(),
                 key,
-                model.uasset_preview(before.as_deref()),
-                model.uasset_preview(after.as_deref()),
+                before_preview,
+                after_preview,
+                before_lfs,
+                after_lfs,
             )
             .into_any_element()
         }

@@ -43,7 +43,8 @@ fn an_http_lfsurl_is_refused() {
     repo.config().unwrap().set_str("lfs.url", "http://lfs.example.test/custom").unwrap();
     let error =
         lfs_endpoint_source(&repo_path(&repo), "origin", GitEnvironmentPolicy::ScrubInherited)
-            .unwrap_err();
+            .err()
+            .expect("the endpoint is refused");
     assert!(matches!(
         error,
         Error::LfsDownload { reason: LfsDownloadRefusal::EndpointNotHttps, .. }
@@ -57,7 +58,8 @@ fn an_ssh_default_remote_needs_an_account() {
     repo.remote("origin", "git@forge.example.test:owner/name.git").unwrap();
     let error =
         lfs_endpoint_source(&repo_path(&repo), "origin", GitEnvironmentPolicy::ScrubInherited)
-            .unwrap_err();
+            .err()
+            .expect("the endpoint is refused");
     assert!(matches!(
         error,
         Error::LfsDownload { reason: LfsDownloadRefusal::SshNeedsAccount, .. }

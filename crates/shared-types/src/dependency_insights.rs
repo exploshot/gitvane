@@ -558,6 +558,7 @@ pub enum DependencyNotice {
     AmbiguousLockfiles { manifest: String, lockfiles: Vec<String> },
     UnreadableLockfile { manifest: String, lockfile: String, detail: String },
     UnreadableManifest { manifest: String, detail: String },
+    UnreadableLicenses { packages: usize, detail: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

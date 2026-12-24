@@ -80,10 +80,7 @@ pub fn local_cargo_licenses(
             }
         }
     }
-    Ok((failed > 0).then(|| DependencyNotice::UnreadableManifest {
-        manifest: cargo_home.join("registry/src/Cargo.toml").display().to_string(),
-        detail: format!("{failed} packages: {detail}"),
-    }))
+    Ok((failed > 0).then(|| DependencyNotice::UnreadableLicenses { packages: failed, detail }))
 }
 
 fn cargo_registries(cargo_home: &Path) -> io::Result<Vec<OwnedFd>> {
@@ -91,7 +88,7 @@ fn cargo_registries(cargo_home: &Path) -> io::Result<Vec<OwnedFd>> {
         open(cargo_home.canonicalize()?.join("registry/src"), DIRECTORY_FLAGS, Mode::empty())?;
     let mut entries = Dir::read_from(&root)?.collect::<rustix::io::Result<Vec<_>>>()?;
     entries.retain(|entry| {
-        entry.file_type() == FileType::Directory && {
+        matches!(entry.file_type(), FileType::Directory | FileType::Unknown) && {
             let name = entry.file_name().to_bytes();
             name.starts_with(b"index.crates.io-") || name.starts_with(b"github.com-")
         }

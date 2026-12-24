@@ -9,6 +9,7 @@ pub const DEPENDENCY_INVENTORY_FAILED: &str = "Dependency inventory could not be
 pub const DEPENDENCY_MATCHING_FAILED: &str = "Dependencies could not be checked for advisories";
 pub const DEPENDENCY_LOCKFILE_NOTICE: &str = "Some dependencies were read without their lockfile";
 pub const DEPENDENCY_MANIFEST_NOTICE: &str = "Some manifests could not be read";
+pub const DEPENDENCY_LICENSE_NOTICE: &str = "Some licences could not be read";
 pub const DEPENDENCY_OMISSION_NOTICE: &str = "Some dependencies were not read";
 pub const DEPENDENCY_RELEASES_FAILED: &str = "Dependency releases could not be fetched";
 pub const DEPENDENCY_POLICY_FAILED: &str = "Dependency update policy could not be evaluated";
@@ -225,6 +226,7 @@ pub const DEPENDENCY_COLUMN_STATUS: &str = "Status";
 pub const DEPENDENCY_STATUS_WAIVED: &str = "Waived";
 pub const DEPENDENCY_STATUS_POLICY_FAILED: &str = "Policy check failed";
 pub const DEPENDENCY_STATUS_COOLING: &str = "Cooling";
+pub const DEPENDENCY_STATUS_RELEASE_DATE_UNKNOWN: &str = "release date unknown";
 pub const DEPENDENCY_STATUS_DEFERRED: &str = "Deferred";
 pub const DEPENDENCY_STATUS_SKIPPED: &str = "Skipped";
 pub const DEPENDENCY_STATUS_STAYED: &str = "Staying";
@@ -307,6 +309,9 @@ pub fn dependency_notice_line(notice: &shared_types::DependencyNotice) -> String
         }
         shared_types::DependencyNotice::UnreadableManifest { manifest, detail } => {
             format!("{manifest} was skipped: {detail}")
+        }
+        shared_types::DependencyNotice::UnreadableLicenses { packages, detail } => {
+            format!("{packages} packages in the local Cargo registry: {detail}")
         }
     }
 }

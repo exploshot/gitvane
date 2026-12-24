@@ -503,7 +503,8 @@ pub fn require_readable(notices: &[DependencyNotice]) -> Result<()> {
     let unreadable = notices.iter().find_map(|notice| match notice {
         DependencyNotice::UnreadableManifest { manifest, detail } => Some((manifest, detail)),
         DependencyNotice::AmbiguousLockfiles { .. }
-        | DependencyNotice::UnreadableLockfile { .. } => None,
+        | DependencyNotice::UnreadableLockfile { .. }
+        | DependencyNotice::UnreadableLicenses { .. } => None,
     });
     match unreadable {
         Some((manifest, detail)) => Err(revision::invalid_at(manifest, detail)),

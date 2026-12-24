@@ -146,9 +146,7 @@ fn unsafe_or_unavailable_cargo_sources_leave_licenses_unknown() {
     assert_eq!(locked.inventory.nodes.len(), 7);
     assert!(locked.inventory.nodes.iter().all(|node| node.license.is_none()));
     assert_eq!(locked.notices.len(), 1);
-    assert!(
-        matches!(&locked.notices[0], DependencyNotice::UnreadableManifest { detail, .. } if detail.starts_with("6 packages:"))
-    );
+    assert!(matches!(&locked.notices[0], DependencyNotice::UnreadableLicenses { packages: 6, .. }));
 }
 
 fn cargo_documents(manifest_deps: &str, lock: &str) -> BTreeMap<String, Vec<u8>> {

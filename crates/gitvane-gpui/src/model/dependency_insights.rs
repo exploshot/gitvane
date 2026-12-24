@@ -1220,7 +1220,10 @@ fn update_status_parts(status: &UpdateStatus, today: i64) -> (DependencyStatus, 
         ),
         UpdateStatus::Cooling { days_left } => (
             status_badge(copy::DEPENDENCY_STATUS_COOLING, BadgeTone::Teal, IconName::Clock),
-            days(*days_left),
+            days_left.map_or_else(
+                || StatusNote::Inline(copy::DEPENDENCY_STATUS_RELEASE_DATE_UNKNOWN.to_owned()),
+                days,
+            ),
         ),
         UpdateStatus::Deferred { days_left } => (
             status_badge(copy::DEPENDENCY_STATUS_DEFERRED, BadgeTone::Info, IconName::Clock),
@@ -1369,7 +1372,7 @@ impl InventoryData {
                         today: fetched.today,
                         cooldown_ends_day: match &row.status {
                             ReleaseStatus::Evaluated {
-                                status: UpdateStatus::Cooling { days_left },
+                                status: UpdateStatus::Cooling { days_left: Some(days_left) },
                                 ..
                             } => Some(fetched.today.saturating_add(*days_left)),
                             _ => None,
@@ -1725,9 +1728,12 @@ fn inventory_row_view(
 }
 
 pub fn read_notices(read: &DependencyInventoryRead) -> Vec<Notice> {
-    let (skipped, lockfile): (Vec<_>, Vec<_>) = read
+    let (licenses, documents): (Vec<_>, Vec<_>) = read
         .notices
         .iter()
+        .partition(|notice| matches!(notice, DependencyNotice::UnreadableLicenses { .. }));
+    let (skipped, lockfile): (Vec<_>, Vec<_>) = documents
+        .into_iter()
         .partition(|notice| matches!(notice, DependencyNotice::UnreadableManifest { .. }));
     let group = |summary: &str, notices: Vec<&DependencyNotice>| {
         (!notices.is_empty()).then(|| {
@@ -1742,6 +1748,7 @@ pub fn read_notices(read: &DependencyInventoryRead) -> Vec<Notice> {
     [
         group(copy::DEPENDENCY_LOCKFILE_NOTICE, lockfile),
         group(copy::DEPENDENCY_MANIFEST_NOTICE, skipped),
+        group(copy::DEPENDENCY_LICENSE_NOTICE, licenses),
         omission,
     ]
     .into_iter()

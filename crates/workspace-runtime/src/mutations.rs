@@ -1087,7 +1087,11 @@ where
                 if let Some(check) = before_effect.take() {
                     admission.with_binding(check)?;
                 }
-                result = Some(admission.with_binding(|| {
+                let pending = match crate::undo::undo_scope(&operation) {
+                    Some(scope) => git_engine::undo::begin_undo(path, scope, environment)?,
+                    None => None,
+                };
+                let dispatched = admission.with_binding(|| {
                     git_engine::with_process_limit(process_limit, || {
                         dispatch_mutation(
                             path,
@@ -1103,7 +1107,13 @@ where
                             &mut staged,
                         )
                     })
-                })?);
+                });
+                if let Some(pending) = pending {
+                    if let Err(error) = git_engine::undo::finish_undo(path, pending, environment) {
+                        tracing::warn!(%error, "undo journal finish failed");
+                    }
+                }
+                result = Some(dispatched?);
                 Ok(())
             });
             if let Some(staged) = staged

@@ -78,6 +78,7 @@ pub mod switch;
 pub mod tag;
 pub mod team_document;
 pub mod transport;
+pub mod undo;
 pub mod worktree;
 
 use crate::GlobalArgs;
@@ -176,6 +177,8 @@ const BUNDLE_ABOUT: &str = "Create, verify and fetch from bundle files";
 const REF_ABOUT: &str = "Create, update and delete arbitrary references";
 const STASH_ABOUT: &str = "Inspect and manage stashes";
 const DISCARD_ABOUT: &str = "List, restore or delete recoverable discarded changes";
+const UNDO_ABOUT: &str = "Inspect the undo journal for everyday Git operations";
+const UNDO_LIST_HELP: &str = "List this worktree's undo journal steps";
 const STAGE_ABOUT: &str = "Stage one or more paths";
 const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
 const RESTORE_ABOUT: &str = "Discard working-tree changes to tracked paths";
@@ -627,6 +630,11 @@ pub enum Command {
     Discard {
         #[command(subcommand)]
         command: discard::DiscardCommand,
+    },
+    #[command(about = UNDO_ABOUT)]
+    Undo {
+        #[arg(long, help = UNDO_LIST_HELP)]
+        list: bool,
     },
     #[command(about = STAGE_ABOUT, visible_alias = "add")]
     Stage {
@@ -1246,6 +1254,7 @@ async fn dispatch(
         Command::Ref { command } => Box::pin(refs::run(command, target)).await,
         Command::Stash { command } => Box::pin(stash::run(command, target)).await,
         Command::Discard { command } => Box::pin(discard::run(command, target)).await,
+        Command::Undo { list } => Box::pin(undo::run(target, list)).await,
         Command::Stage { args, all, update, exact, force, intent_to_add } => {
             Box::pin(stage::stage(args, all, update, exact, force, intent_to_add, target)).await
         }

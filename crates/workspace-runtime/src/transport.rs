@@ -243,6 +243,10 @@ where
                 external_checkpoint(phase)?;
                 publication.checkpoint()
             };
+            let pending = match crate::undo::transport_undo_scope(&operation) {
+                Some(scope) => git_engine::undo::begin_undo(path, scope, environment)?,
+                None => None,
+            };
             let dispatched = git_engine::with_process_limit(process_limit, || {
                 git_engine::with_repository_binding(
                     admission.canonical(),
@@ -260,6 +264,11 @@ where
                     },
                 )
             });
+            if let Some(pending) = pending {
+                if let Err(error) = git_engine::undo::finish_undo(path, pending, environment) {
+                    tracing::warn!(%error, "undo journal finish failed");
+                }
+            }
             match (dispatched, publication.finish()) {
                 (Ok(result), Ok(())) => Ok(result),
                 (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),

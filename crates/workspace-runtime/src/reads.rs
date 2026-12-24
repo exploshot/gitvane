@@ -16,7 +16,7 @@ use shared_types::{
     CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange,
     HistoryIndexStatus, RemoteEntry,
 };
-use shared_types::{DiscardListing, StashListing};
+use shared_types::{DiscardListing, StashListing, UndoStepsListing};
 use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing};
 use shared_types::{
     SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
@@ -265,6 +265,7 @@ pub enum ReadOperation {
     Subtrees {},
     Stashes {},
     Discards {},
+    ListUndoSteps {},
     HistoryPurges {},
     HistorySize {
         scope: RefScope,
@@ -539,6 +540,7 @@ pub enum ReadResult {
     Subtrees(SubtreeListing),
     Stashes(StashListing),
     Discards(DiscardListing),
+    ListUndoSteps(UndoStepsListing),
     HistoryPurges(Vec<PurgeManifest>),
     HistorySize(HistorySizeOutcome),
     DependencyInventory(DependencyInventoryOutcome),
@@ -661,6 +663,7 @@ impl ReadOperation {
             Self::Subtrees { .. } => "list_subtrees",
             Self::Stashes { .. } => "list_stashes",
             Self::Discards { .. } => "list_discards",
+            Self::ListUndoSteps { .. } => "list_undo_steps",
             Self::HistoryPurges { .. } => "list_history_purges",
             Self::HistorySize { .. } => "get_history_size",
             Self::DependencyInventory { .. } => "get_dependency_inventory",
@@ -780,6 +783,7 @@ impl ReadOperation {
             Self::Subtrees { .. } => GitOperationKind::BackgroundRead,
             Self::Stashes { .. } => GitOperationKind::Read,
             Self::Discards { .. } => GitOperationKind::Read,
+            Self::ListUndoSteps { .. } => GitOperationKind::Read,
             Self::HistoryPurges { .. } => GitOperationKind::Read,
             Self::HistorySize { .. }
             | Self::DependencyInventory { .. }
@@ -901,6 +905,7 @@ impl ReadResult {
         into_list_subtrees => Subtrees: SubtreeListing,
         into_list_stashes => Stashes: StashListing,
         into_list_discards => Discards: DiscardListing,
+        into_list_undo_steps => ListUndoSteps: UndoStepsListing,
         into_list_history_purges => HistoryPurges: Vec<PurgeManifest>,
         into_history_size => HistorySize: HistorySizeOutcome,
         into_dependency_inventory => DependencyInventory: DependencyInventoryOutcome,
@@ -1049,6 +1054,7 @@ impl ReadResult {
                 | (Self::Subtrees(_), ReadOperation::Subtrees { .. })
                 | (Self::Stashes(_), ReadOperation::Stashes { .. })
                 | (Self::Discards(_), ReadOperation::Discards { .. })
+                | (Self::ListUndoSteps(_), ReadOperation::ListUndoSteps { .. })
                 | (Self::HistoryPurges(_), ReadOperation::HistoryPurges { .. })
                 | (Self::HistorySize(_), ReadOperation::HistorySize { .. })
                 | (Self::DependencyInventory(_), ReadOperation::DependencyInventory { .. })
@@ -1887,6 +1893,9 @@ fn dispatch_read(
         }
         ReadOperation::Stashes {} => git_engine::list_stashes(path).map(ReadResult::Stashes),
         ReadOperation::Discards {} => git_engine::list_discards(path).map(ReadResult::Discards),
+        ReadOperation::ListUndoSteps {} => {
+            git_engine::list_undo_steps(path).map(ReadResult::ListUndoSteps)
+        }
         ReadOperation::HistoryPurges {} => {
             git_engine::history_purge::list_history_purges(Path::new(path))
                 .map(ReadResult::HistoryPurges)

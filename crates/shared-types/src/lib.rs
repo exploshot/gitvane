@@ -386,6 +386,10 @@ pub use discard::{
     DiscardOperation, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary,
 };
 
+pub mod undo;
+
+pub use undo::{UndoKind, UndoStep, UndoStepStatus, UndoStepsListing};
+
 pub mod branch_integration;
 pub mod durable;
 pub mod shortcut_ids;

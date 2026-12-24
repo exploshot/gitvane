@@ -23,6 +23,7 @@ const NEXT_CURSOR: &str = "next-checks-page";
 
 fn listed_row() -> PullRequestRowView {
     let mut failing = pull_request(NUMBER, false);
+    failing.display.ci_rollup = Some("failure".to_owned());
     failing.display.ci_failure_count = Some(FAILED_CHECKS);
     failing.display.assignees = Some(vec![PullRequestReviewerDisplay {
         kind: Some(PullRequestReviewerDisplayKind::User),
@@ -170,8 +171,24 @@ fn a_stale_check_beside_a_passed_one_keeps_the_review_pending() {
     let checks = check_page(vec![concluded(0, "success"), concluded(1, "stale")], None);
     let review = opened(ReviewTarget::from_row(&listed), &listed, checks);
     let ci = review.pull_request_row().and_then(|row| row.detail.ci.as_ref()).expect("check state");
-    assert_eq!(ci.pill.label, copy::REVIEW_CHECK_RUNNING);
+    assert_eq!(ci.pill.label, copy::PR_CHECKS_RUNNING);
     assert_eq!(ci.counts.map(|counts| (counts.passed, counts.pending)), Some((1, 1)));
+}
+
+#[test]
+fn a_listed_failure_gives_way_to_the_loaded_checks() {
+    let listed = listed_row();
+    let target = ReviewTarget::from_row(&listed);
+    assert!(listed.pills.iter().any(|pill| pill.label == copy::PR_CHECKS_FAILED));
+    let passed = ProviderCheck { conclusion: Some("success".to_owned()), ..failed_check(0) };
+    let review = opened(target.clone(), &listed, check_page(vec![passed], None));
+    let row = review.pull_request_row().expect("sidebar row");
+    assert!(row.pills.iter().any(|pill| pill.label == copy::PR_CHECKS_PASSED));
+    assert!(row.pills.iter().all(|pill| pill.label != copy::PR_CHECKS_FAILED));
+
+    let failing = opened(target, &listed, check_page(vec![failed_check(0)], None));
+    let ci = failing.pull_request_row().and_then(|row| row.detail.ci.as_ref()).expect("checks");
+    assert!(ci.card.rows.iter().any(|row| row.value == "job-0"));
 }
 
 #[test]

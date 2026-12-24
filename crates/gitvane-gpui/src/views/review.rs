@@ -3403,9 +3403,14 @@ impl ReviewView {
         open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, None, cx);
     }
 
-    fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
+    fn begin_drag(
+        &mut self,
+        side: SplitSide,
+        width: f32,
+        event: &MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) {
         self.pane_persistence.cancel_restore();
-        let width = self.panes.read(cx).layout(side).width();
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), width));
         cx.notify();
     }
@@ -4335,7 +4340,7 @@ impl Render for ReviewView {
         let dragging = self.drag.is_some();
         let (tree_width, tree_collapsed, side_width, preview_width) = {
             let panes = self.panes.read(cx);
-            let available = f32::from(window.viewport_size().width);
+            let available = crate::views::stage_width(window);
             let preview = panes.preview_width(available);
             let docked = if dock.is_some() { preview + theme::SPLIT_HIT_PX } else { 0.0 };
             (
@@ -4350,13 +4355,13 @@ impl Render for ReviewView {
             registry.hint(copy::REVIEW_LIST_PREVIOUS_HINT, REVIEW_PREVIOUS_PULL_REQUEST_ID),
             registry.hint(copy::REVIEW_LIST_NEXT_HINT, REVIEW_NEXT_PULL_REQUEST_ID),
         );
-        let handle = |id: &'static str, side: SplitSide| {
+        let handle = |id: &'static str, side: SplitSide, width: f32| {
             split_pane_handle(
                 id,
                 dragging,
                 side.axis(),
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.begin_drag(side, event, cx)
+                    this.begin_drag(side, width, event, cx)
                 }),
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.panes.update(cx, |panes, _| panes.reset(side));
@@ -4365,14 +4370,14 @@ impl Render for ReviewView {
                 }),
             )
         };
-        let tree_handle = handle(REVIEW_TREE_HANDLE_ID, SplitSide::ReviewTree);
-        let side_handle = handle(REVIEW_SIDE_HANDLE_ID, SplitSide::ReviewSide);
+        let tree_handle = handle(REVIEW_TREE_HANDLE_ID, SplitSide::ReviewTree, tree_width);
+        let side_handle = handle(REVIEW_SIDE_HANDLE_ID, SplitSide::ReviewSide, side_width);
         let preview = dock.map(|(dock, on_preview)| {
             div()
                 .flex()
                 .flex_none()
                 .min_h_0()
-                .child(handle(REVIEW_PREVIEW_HANDLE_ID, SplitSide::ReviewPreview))
+                .child(handle(REVIEW_PREVIEW_HANDLE_ID, SplitSide::ReviewPreview, preview_width))
                 .child(review_preview_dock(&dock, preview_width, &on_preview))
         });
         review_workspace(

@@ -33,6 +33,7 @@ use crate::pull_request_sync::{
 };
 use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::normalize_pull_request;
+use crate::stack_convert::stored_provider_kind_to_dto;
 
 pub const MIN_PR_INBOX_POLL_SECONDS: u32 = 60;
 pub const MAX_PR_INBOX_RATE_LIMIT_WAIT_SECONDS: i64 = 3_600;
@@ -713,11 +714,7 @@ pub async fn list_pull_request_inbox_with(
             change_size_too_large,
             connection_id: (*connection_id).to_string(),
             provider_account_id: row.provider_account_id.as_str().to_string(),
-            provider_kind: match row.provider_kind {
-                store::StoredProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
-                store::StoredProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
-                store::StoredProviderKind::Forgejo => shared_types::provider::ProviderKind::Forgejo,
-            },
+            provider_kind: stored_provider_kind_to_dto(row.provider_kind),
             provider_host: row.provider_host.as_str().to_string(),
             is_draft: row.is_draft,
             repository_remote_id: row.repository_remote_id,

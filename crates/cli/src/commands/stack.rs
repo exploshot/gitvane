@@ -466,7 +466,7 @@ enum StackResult {
     Candidates {
         #[serde(rename = "remoteName")]
         remote_name: Option<String>,
-        stacks: Vec<RemoteStackRow>,
+        stacks: Vec<RemoteStack>,
         gap: Option<String>,
     },
     Discover {
@@ -536,38 +536,6 @@ const SUBMISSION_CONFIRMATION_VERSION: u32 = 1;
 struct DiscoveryRejection {
     branch_names: Vec<String>,
     reason: String,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RemoteStackBranchRow {
-    branch_name: String,
-    number: i32,
-    title: String,
-    author: Option<String>,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RemoteStackRow {
-    trunk_branch: String,
-    branches: Vec<RemoteStackBranchRow>,
-}
-
-fn remote_stack_row(stack: &RemoteStack) -> RemoteStackRow {
-    RemoteStackRow {
-        trunk_branch: stack.trunk_branch.clone(),
-        branches: stack
-            .branches
-            .iter()
-            .map(|branch| RemoteStackBranchRow {
-                branch_name: branch.branch_name.clone(),
-                number: branch.number,
-                title: branch.title.clone(),
-                author: branch.author.clone(),
-            })
-            .collect(),
-    }
 }
 
 pub async fn run(command: StackCommand, target: &crate::target::Target) -> Result<Output, Failure> {
@@ -887,7 +855,7 @@ async fn candidates(local: &Local) -> Result<Output, Failure> {
     let text = views::stack::remote_candidates(&readout);
     let result = StackResult::Candidates {
         remote_name: readout.remote_name,
-        stacks: readout.stacks.iter().map(remote_stack_row).collect(),
+        stacks: readout.stacks,
         gap: readout.gap.as_ref().map(|gap| format!("{gap:?}")),
     };
     Output::new(CANDIDATES_COMMAND, &result, text)

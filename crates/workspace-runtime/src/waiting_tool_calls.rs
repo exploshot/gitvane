@@ -189,13 +189,9 @@ impl CallWait {
             }
             Err(_) => {
                 self.answer.close();
-                return Ok(CallAnswer::Unanswered);
+                self.answer.try_recv().ok()
             }
         };
-        if Instant::now() >= self.ends || now_ms()? >= self.deadline_ms {
-            self.answer.close();
-            return Ok(CallAnswer::Unanswered);
-        }
         Ok(match answered {
             Some((Some(permit), by)) => CallAnswer::Approved(permit, by),
             Some((None, by)) => CallAnswer::Denied(by),

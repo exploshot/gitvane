@@ -74,7 +74,6 @@ const INVALID_REMOTE_BRANCH_OID: &str = "expected remote oid is not a full hexad
 const REJECTED_PUSH_BRANCH_REQUIRED: &str = "only a rejected push to a branch can be compared";
 const INVALID_PUSH_SOURCE: &str = "push source must resolve to a local commit";
 const INVALID_EFFECTIVE_REMOTE_URL: &str = "effective remote URL is invalid";
-const PUSH_PROGRESS_REFUSED: &str = "push progress reporting failed";
 const DELETE_NEGOTIATION_REFUSED: &str = "remote branch deletion negotiation refused";
 
 const OP_REMOTES: &str = "remotes";
@@ -1712,18 +1711,19 @@ fn push_named_branch_with_checkpoint(
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let non_fast_forward = Cell::new(false);
     let checkpoint_failure: RefCell<Option<Error>> = RefCell::new(None);
+    let reporting = Cell::new(true);
     let push_result = {
         let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Push)?;
         callbacks.push_transfer_progress(|current, total, bytes| {
             tracing::debug!(current, total, bytes, "push transfer progress");
-            let reporting = checkpoint_failure.borrow().is_none();
-            if reporting
+            if reporting.get()
                 && let Err(error) = progress(
                     current.min(u32::MAX as usize) as u32,
                     Some(total.min(u32::MAX as usize) as u32),
                 )
             {
-                *checkpoint_failure.borrow_mut() = Some(error);
+                reporting.set(false);
+                tracing::warn!(%error, "push progress is no longer reported");
             }
         });
         callbacks.push_negotiation(|updates| {
@@ -1747,9 +1747,6 @@ fn push_named_branch_with_checkpoint(
             }
         });
         callbacks.push_update_reference(|ref_name, status| {
-            if checkpoint_failure.borrow().is_some() {
-                return Err(git2::Error::from_str(PUSH_PROGRESS_REFUSED));
-            }
             if let Some(status) = status {
                 if ref_name == destination_ref
                     && matches!(status.trim(), NON_FAST_FORWARD_STATUS | FETCH_FIRST_STATUS)

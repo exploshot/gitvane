@@ -36,7 +36,7 @@ use workspace_runtime::dashboard::RetryPolicy;
 use workspace_runtime::dashboard_reopen::{
     ConsentRequirement, RemoteReopen, RemoteReopener, ReopenOutcome,
 };
-use workspace_runtime::jobs::JobLane;
+use workspace_runtime::jobs::{JobLane, named_job_for_scope};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::recent_repositories::{
@@ -590,7 +590,8 @@ async fn remote_transport_surfaces_an_unknown_outcome() {
     let (_reopener, reopen) = reopen_over(&connector);
     let endpoint = session_endpoint(0);
     assert_eq!(reopen.reopen(RECENT).await, ReopenOutcome::Reopened { endpoint: endpoint.clone() });
-    let unknown = reopen.transport(endpoint, wire_valid_fetch(), None).await.unwrap_err();
+    let job = named_job_for_scope("fetch", std::path::Path::new(&endpoint)).unwrap();
+    let unknown = reopen.transport(endpoint, wire_valid_fetch(), Some(job)).await.unwrap_err();
     assert!(is_outcome_unknown(&unknown));
 }
 

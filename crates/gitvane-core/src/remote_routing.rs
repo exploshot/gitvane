@@ -12,7 +12,7 @@ use crate::live_jobs::rpc_failure;
 use crate::remote_connections::remote_code;
 
 const RESULT_MISMATCH: &str = "remote result mismatch";
-const TRANSPORT_JOB: &str = "remote pulls require a job identity; fetch and push accept none";
+const PULL_JOB_REQUIRED: &str = "remote pulls require a job identity";
 
 pub fn unsupported() -> Error {
     Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }
@@ -86,8 +86,8 @@ pub fn transport_request(
         operation,
         TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. }
     );
-    if pull != job.is_some() {
-        return Err(Error::Validation { reason: TRANSPORT_JOB.to_owned() });
+    if pull && job.is_none() {
+        return Err(Error::Validation { reason: PULL_JOB_REQUIRED.to_owned() });
     }
     Ok(RepositoryOperation::Transport(operation.clone()))
 }

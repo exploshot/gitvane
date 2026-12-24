@@ -1883,7 +1883,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const release = await this.gpuiLinuxReleaseBinary(source, sourceRevision, accountRelayUrl)
     const version = new RegExp('^version = "([^"]+)"', 'm').exec(await source.file('Cargo.toml').contents())?.[1]
     if (version === undefined) throw new Error('Cargo.toml has no package version')
-    const control = ['Package: gitvane', `Version: ${version.replace('-', '~')}`, `Architecture: ${GPUI_DEB_ARCHITECTURE}`, 'Maintainer: GitVane', `Depends: ${GPUI_DEB_DEPENDS}`, 'Description: GitVane desktop Git client', ''].join('\n')
+    const control = ['Package: gitvane', `Version: ${version}`, `Architecture: ${GPUI_DEB_ARCHITECTURE}`, 'Maintainer: GitVane', `Depends: ${GPUI_DEB_DEPENDS}`, 'Description: GitVane desktop Git client', ''].join('\n')
     const build = [
       `root=/deb`,
       `install -D -m 0755 /release/${GPUI_PACKAGE} $root/usr/bin/${GPUI_PACKAGE}`,

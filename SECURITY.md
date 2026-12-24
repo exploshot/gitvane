@@ -4,7 +4,7 @@
 
 Do not open a public issue. Use **Report a vulnerability** on the Security tab of this repository. Say what an attacker can do, which version or commit you used, and how to reproduce it. Do not include real tokens or private repository content.
 
-Security fixes go to `main`.
+Security fixes go to `main`. Before version 1.0 only the newest version gets them.
 
 ## What we treat as a vulnerability
 

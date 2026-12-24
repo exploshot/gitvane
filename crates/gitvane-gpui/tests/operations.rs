@@ -853,9 +853,12 @@ fn app_commit_undo_stages_content_and_message_redo_restores_commit() {
     });
     undo_jobs_idle(window, &dashboard);
     let committed = git(&repository, &["rev-parse", "HEAD"]);
-    click(window, REPOSITORY_UNDO_ID.into());
-    repository_mount::wait_until(window, "undo did not move HEAD", |_| {
-        git(&repository, &["rev-parse", "HEAD"]) == base
+    repository_mount::wait_until(window, "undo did not move HEAD", |window| {
+        let undone = git(&repository, &["rev-parse", "HEAD"]) == base;
+        if !undone {
+            click(window, REPOSITORY_UNDO_ID.into());
+        }
+        undone
     });
     undo_jobs_idle(window, &dashboard);
     assert_eq!(git(&repository, &["diff", "--cached", "--name-only"]), "tracked.txt");

@@ -156,7 +156,7 @@ pub const SAVED_NO_CLAUSES: &str = "Add at least one clause.";
 pub const SAVED_NAME_REQUIRED: &str = "Enter a name first.";
 pub const SAVED_FIELD_MISSING: &str = "That field is no longer being edited";
 pub const SAVED_CLAUSE_MISSING: &str = "That clause no longer exists";
-pub const SAVED_VIEW_MISSING: &str = "The saved view no longer exists.";
+pub const SAVED_VIEW_MISSING: &str = "The saved filter or view no longer exists.";
 pub const SAVED_ORDER_UNREPRESENTABLE: &str = "Too many saved entries.";
 pub const SAVED_NO_ACCOUNT_FOR_SAVE: &str = "No provider account to save the view under.";
 pub const SAVED_LOAD_FAILED: &str = "Could not load saved filters and views";
@@ -169,7 +169,7 @@ pub fn saved_view_unrenderable(name: &str) -> String {
     format!("The saved view \"{name}\" cannot be written as a query")
 }
 
-pub const SAVED_INVALID: &str = "The query is not valid";
+pub const SAVED_INVALID: &str = "The saved filter or view is not valid";
 pub const SAVED_RAW_HELP: &str = "Edit the complete saved view query.";
 pub const SAVED_INVALID_CLAUSE: &str = "This condition is not supported.";
 pub const SAVED_PREVIEW_REQUIRED: &str = "Preview the matches before saving.";

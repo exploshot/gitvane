@@ -403,6 +403,54 @@ fn the_saved_view_list_leaves_other_shortcuts_to_the_pull_requests() {
 }
 
 #[test]
+fn rejected_saved_rows_keep_their_rejection_details() {
+    use gitvane_gpui::model::{SavedKind, SavedSnapshot};
+    use shared_types::pull_request_inbox::SavedPrInboxFilterRejectionDto;
+    use shared_types::saved_pr_view_ipc::{SavedPrViewRejectionDto, SavedPrViewRejectionReason};
+
+    let mut saved = SavedPullRequests::default();
+    saved.apply_snapshot(SavedSnapshot {
+        rejected_filters: vec![SavedPrInboxFilterRejectionDto {
+            id: "filter".to_owned(),
+            name: "broken filter".to_owned(),
+            sort_order: 0,
+            origin: SavedPrViewOrigin::Custom,
+            reason: SavedPrViewRejectionReason::Undecodable { detail: "invalid JSON".to_owned() },
+        }],
+        rejected_views: vec![SavedPrViewRejectionDto {
+            id: "view".to_owned(),
+            name: "broken view".to_owned(),
+            sort_order: 0,
+            origin: SavedPrViewOrigin::Custom,
+            filter_json: None,
+            reason: SavedPrViewRejectionReason::UnsupportedPredicate {
+                predicate: "unsupported condition".to_owned(),
+            },
+        }],
+        ..SavedSnapshot::default()
+    });
+    let filters = saved.rows(SavedKind::Filter);
+    let views = saved.rows(SavedKind::View);
+    assert_eq!((filters.len(), views.len()), (1, 1));
+    assert_eq!(filters[0].detail, "invalid JSON");
+    assert_eq!(views[0].detail, "unsupported condition");
+    assert!(filters[0].rejected && views[0].rejected);
+    assert!(!filters[0].applicable && !views[0].applicable);
+}
+
+#[test]
+fn whitespace_only_qualifiers_show_a_hint_and_cannot_be_saved() {
+    use gitvane_gpui::model::PrListQuery;
+
+    let input = "author:\"   \"";
+    let parsed = PrListQuery::parse(input);
+    assert_eq!(parsed.terms.len(), 1);
+    assert!(parsed.hint(input).is_some());
+    assert!(saved_filter_if_accepted(input).is_none());
+    assert!(PrListQuery::parse("author:ada,").hint("author:ada,").is_none());
+}
+
+#[test]
 fn saved_views_translate_draft_filters_and_render_them_back() {
     assert_eq!(saved_filter_for("is:draft"), PrQuery::IsDraft(true));
     assert_eq!(saved_filter_for("-is:draft"), PrQuery::Not(Box::new(PrQuery::IsDraft(true))));

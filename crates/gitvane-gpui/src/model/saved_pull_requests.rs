@@ -151,8 +151,12 @@ impl SavedRow {
         }
     }
 
-    fn rejected(id: &str, name: &str) -> Self {
-        Self { applicable: false, rejected: true, ..Self::listed(id, name, String::new(), false) }
+    fn rejected(id: &str, name: &str, reason: &SavedPrViewRejectionReason) -> Self {
+        Self {
+            applicable: false,
+            rejected: true,
+            ..Self::listed(id, name, rejection_detail(reason), false)
+        }
     }
 }
 
@@ -816,12 +820,9 @@ impl SavedPullRequests {
                     };
                     SavedRow::listed(&filter.id, &filter.name, detail, false)
                 })
-                .chain(
-                    self.snapshot
-                        .rejected_filters
-                        .iter()
-                        .map(|rejected| SavedRow::rejected(&rejected.id, &rejected.name)),
-                )
+                .chain(self.snapshot.rejected_filters.iter().map(|rejected| {
+                    SavedRow::rejected(&rejected.id, &rejected.name, &rejected.reason)
+                }))
                 .collect(),
             SavedKind::View => self.view_rows(),
         }
@@ -838,7 +839,10 @@ impl SavedPullRequests {
         });
         let rejected = self.snapshot.rejected_views.iter().map(|rejected| {
             let editable = rejected.filter_json.is_some();
-            let row = SavedRow { editable, ..SavedRow::rejected(&rejected.id, &rejected.name) };
+            let row = SavedRow {
+                editable,
+                ..SavedRow::rejected(&rejected.id, &rejected.name, &rejected.reason)
+            };
             (rejected.sort_order, row)
         });
         let mut ordered: Vec<(Option<usize>, i32, SavedRow)> = evaluable

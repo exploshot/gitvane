@@ -4664,10 +4664,6 @@ impl RepositoryView {
         } else if let Some((target, file)) = range.and_then(|(range, at)| range.request(at)) {
             let ignore_whitespace = self.diff.ignore_whitespace();
             self.runtime.file_diff(self.path.clone(), target, file, ignore_whitespace)
-        } else if let Some(preview) = &self.shown_stash {
-            self.runtime.working_diff(self.path.clone(), preview.target())
-        } else if let Some(side) = self.working_side.filter(|_| self.diff.reloads_in_place()) {
-            self.scoped_working_diff(side)
         } else if self.comparing() {
             let Some(compare) =
                 self.shown_compare.as_ref().and_then(|shown| shown.workdir.as_ref())
@@ -4675,6 +4671,10 @@ impl RepositoryView {
                 return;
             };
             self.workdir_compare_diff(compare)
+        } else if let Some(preview) = &self.shown_stash {
+            self.runtime.working_diff(self.path.clone(), preview.target())
+        } else if let Some(side) = self.working_side.filter(|_| self.diff.reloads_in_place()) {
+            self.scoped_working_diff(side)
         } else {
             let Some((path, sha)) = self.revision_file() else { return };
             let Some((node, _)) = self.graph.detail(&sha) else { return };

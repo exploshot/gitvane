@@ -136,6 +136,47 @@ async fn cached(sql: &store::SqlStore, repository: &str, number: u64) -> bool {
     .is_some()
 }
 
+#[tokio::test]
+async fn pinned_review_keys_use_the_saved_web_origin_port() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
+    seed_snapshots(
+        &sql,
+        [
+            (FIRST_NUMBER, true, 1),
+            (OPEN_NUMBER, false, 2),
+            (OLDEST_NUMBER, false, 3),
+            (NEWER_NUMBER, false, 4),
+        ],
+    )
+    .await;
+    let manifests = sql.list_all_pull_request_snapshots().await.expect("manifests");
+    assert_eq!(manifests.len(), 4);
+    let mut account = sql
+        .find_provider_account(
+            RecordId::parse(&manifests[0].provider_account_id).expect("account id"),
+        )
+        .await
+        .expect("account read")
+        .expect("account");
+    for (origin, host) in [
+        ("https://github.com", "github.com"),
+        ("https://github.com:443", "github.com"),
+        ("https://github.com:8443", "github.com_8443"),
+        ("https://github.com:9443", "github.com_9443"),
+    ] {
+        account.origin = providers::transport::origin::InstanceOrigin::parse(origin)
+            .expect("web origin")
+            .canonical();
+        sql.upsert_provider_account(account.clone()).await.expect("account updated");
+        let keys =
+            gitvane_core::snapshot_quota::pinned_review_keys(&sql).await.expect("pinned keys");
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys.first().expect("pinned key").host(), host);
+        assert_eq!(keys.first().expect("pinned key").remote_id(), REMOTE_ID);
+    }
+}
+
 fn snapshot_key(repository: &str, number: u64) -> PullRequestSnapshotKey {
     PullRequestSnapshotKey { provider_repository_id: repository.to_owned(), number }
 }

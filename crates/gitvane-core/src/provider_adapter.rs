@@ -2198,8 +2198,6 @@ fn receipt<T>(
     }
 }
 
-// A saved reviewer filter needs the login, and an absent one stays
-// absent rather than becoming a placeholder that could never match.
 pub fn connected_login(account: &ProviderAccount) -> Option<String> {
     let login = account.login.trim();
     if login.is_empty() {
@@ -2208,13 +2206,10 @@ pub fn connected_login(account: &ProviderAccount) -> Option<String> {
     Some(login.to_string())
 }
 
-// The account row is keyed by the git remote host, never the
-// API origin host, so a clone of github.com resolves to its account.
 pub fn account_git_host(scope: &identity::AccountScope) -> Result<store::ProviderHost, Error> {
     store::ProviderHost::parse(scope.instance().web_origin().host())
 }
 
-// The identity a connected account's own credential is bound to.
 pub fn scope_identity(scope: &identity::AccountScope) -> Result<ConnectedAccountIdentity, Error> {
     let deployment = match scope.instance().deployment() {
         identity::Deployment::Cloud => store::StoredDeployment::Cloud,
@@ -2279,7 +2274,8 @@ fn advance_conflict_backoff(prior_attempts: u32, now: i64) -> Result<ConflictBac
 }
 
 pub fn conflict_retry_seconds(attempts: u32) -> i64 {
-    (CONFLICT_DETAIL_RETRY_SECONDS << attempts.min(CONFLICT_RETRY_MAX_EXPONENT))
+    CONFLICT_DETAIL_RETRY_SECONDS
+        .saturating_mul(CONFLICT_RETRY_MULTIPLIER.saturating_pow(attempts))
         .min(CONFLICT_DETAIL_MAX_RETRY_SECONDS)
 }
 
@@ -2297,7 +2293,7 @@ pub struct AdapterPageSource<'a> {
 
 pub const CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
 const CONFLICT_DETAIL_MAX_RETRY_SECONDS: i64 = 900;
-const CONFLICT_RETRY_MAX_EXPONENT: u32 = 4;
+const CONFLICT_RETRY_MULTIPLIER: i64 = 2;
 const CONFLICT_ATTEMPTS_INVALID: &str = "conflict detail attempt count overflowed";
 const CONFLICT_RETRY_TIME_INVALID: &str = "conflict detail retry time overflowed";
 const PAGE_ERROR_LOCK_FAILED: &str = "pull request page error lock failed";
@@ -2350,8 +2346,6 @@ impl<'a> AdapterPageSource<'a> {
         Ok(())
     }
 
-    // A review moves the update time, so an unread decision
-    // keeps an earlier one and is read again.
     async fn fill_review_decisions(
         &self,
         adapter: &ForgejoAdapter,

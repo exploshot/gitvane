@@ -41,7 +41,11 @@ impl ReviewRepositoryIdentity {
         ui: &RepositoryIdentity,
         ui_web_url: &str,
     ) -> Result<Self> {
-        let key = ManagedReviewKey::parse(&cached.host, &cached.remote_id)?;
+        let key = ManagedReviewKey::parse_with_port(
+            &cached.host,
+            connected.instance().web_origin().port(),
+            &cached.remote_id,
+        )?;
         if &cached.scope != connected
             || ui.scope() != connected
             || ui.remote_id().as_str() != cached.remote_id

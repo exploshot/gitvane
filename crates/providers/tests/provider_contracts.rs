@@ -1548,7 +1548,6 @@ async fn gitlab_job_log_success_reads_trace_and_keeps_sgr_colour() {
     transport.assert_exhausted(1);
 }
 
-// GitLab repeats path identity and the unidiff default in Link headers.
 #[tokio::test]
 async fn gitlab_renamed_project_is_found_by_id_after_a_permanent_redirect_that_is_not_followed() {
     let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");

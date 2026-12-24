@@ -11,7 +11,8 @@ use shared_types::companion::{
     CompanionIssueWrite, CompanionReply,
 };
 use shared_types::provider::{
-    ProviderIssue, ProviderIssueState, ProviderIssueTransition, ProviderRequestState,
+    ProviderIssue, ProviderIssueCommentOutcome, ProviderIssueCommentRequest, ProviderIssueState,
+    ProviderIssueTransition, ProviderRequestState,
 };
 use shared_types::{
     IssueComment, RepositoryTrackerBinding, TrackerConnection, TrackerIssueOutcome,
@@ -29,7 +30,8 @@ use super::{
 };
 use crate::issue_intake::{
     IssueCursor, IssueIntake, IssueScope, PROVIDER_ISSUE_PREFIX, cached_provider_issue_page,
-    drop_cached_provider_issue, read_tracker_bindings, refresh_provider_issue_page,
+    drop_cached_provider_issue, post_provider_issue_comment, read_tracker_bindings,
+    refresh_provider_issue_page,
 };
 use crate::issue_trackers::{
     JiraIssueAction, TrackerService, TrackerWrite, issue_prefix, list_connections_impl,
@@ -354,7 +356,7 @@ impl CompanionHost {
                     description: issue.description.as_deref().map(description_passage),
                     comments,
                     missing_comments: cut || details.is_some_and(|details| details.partial),
-                    can_comment: false,
+                    can_comment: true,
                     moves: match may_write {
                         true => forge_transitions(&repository, &issue),
                         false => Vec::new(),
@@ -453,8 +455,19 @@ impl CompanionHost {
 impl IssueDesk {
     async fn change(&self, found: Found, change: CompanionIssueChange, right: Right) -> Result<()> {
         match (found, change) {
-            (Found::Forge { .. }, CompanionIssueChange::Comment { .. }) => {
-                Err(rejected(CompanionRejection::IssueActionUnavailable))
+            (Found::Forge { repository, number, .. }, CompanionIssueChange::Comment { body }) => {
+                right.require()?;
+                let request =
+                    ProviderIssueCommentRequest { repository: repository.repository, number, body };
+                let outcome = post_provider_issue_comment(&self.providers, request)
+                    .await
+                    .map_err(unconfirmed)?;
+                match outcome {
+                    ProviderIssueCommentOutcome::Posted { .. } => Ok(()),
+                    ProviderIssueCommentOutcome::Uncertain { .. } => {
+                        Err(rejected(CompanionRejection::OutcomeUnknown))
+                    }
+                }
             }
             (Found::Forge { repository, number, issue }, CompanionIssueChange::Move { id }) => {
                 if !forge_transitions(&repository, &issue).iter().any(|offered| offered.id == id) {

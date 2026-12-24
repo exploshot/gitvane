@@ -174,7 +174,7 @@ struct FixtureWorld: Sendable {
             comments: [
                 CompanionIssueComment(author: "ada", body: "I can see it too.", atSeconds: ago(60) / 1_000)
             ],
-            missingComments: false, canComment: row.tracker != nil, moves: moves)
+            missingComments: false, canComment: true, moves: moves)
     }
 
     static let quiet = FixtureWorld(repositories: [CompanionRepository(id: "a", name: "gitvane")])

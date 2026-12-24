@@ -133,7 +133,7 @@ pub fn branch_section(
         return None;
     }
     Some(
-        layout::column(layout::COMPACT).child(section_title(copy::STACK_BUILT_ON)).child(
+        layout::column(layout::COMPACT).child(
             v_flex()
                 .children(rows.iter().enumerate().map(|(index, row)| {
                     v_flex()
@@ -222,12 +222,14 @@ pub fn branch_section(
                 }))
                 .children(trunk.map(|trunk| {
                     gpui_base::h_flex()
+                        .gap_2()
                         .child(lane_canvas(
                             trunk.rail.clone(),
                             theme::GRAPH_RAIL_WIDTH_PX,
                             rows.len(),
                             None,
                         ))
+                        .child(meta_text(copy::STACK_BUILT_ON))
                         .child(meta_text(trunk.branch.clone()))
                 })),
         ),

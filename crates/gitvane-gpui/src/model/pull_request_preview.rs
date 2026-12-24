@@ -645,11 +645,28 @@ impl PreviewModel {
                 PreviewSessionOutcome::Unavailable(reason) => Some(unavailable_line(*reason)),
                 PreviewSessionOutcome::Session(session) => session.failure.map(failure_line),
                 PreviewSessionOutcome::Absent => {
-                    opened.preconditions.first().copied().map(unavailable_line)
+                    opened.preconditions.first().copied().map(unavailable_line).or(opened
+                        .preflight_error
+                        .is_some()
+                        .then_some(copy::PREVIEW_PREFLIGHT_FAILED))
                 }
             },
             PreviewBody::Opening => None,
         }
+    }
+
+    pub fn unavailable_detail(&self) -> Option<String> {
+        let PreviewBody::Open(opened) = self.body.as_ref()? else { return None };
+        let PreviewSessionOutcome::Absent = &opened.session else { return None };
+        let lines = opened
+            .preconditions
+            .iter()
+            .skip(1)
+            .copied()
+            .map(|reason| unavailable_line(reason).to_owned())
+            .chain(opened.preflight_error.iter().map(ToString::to_string))
+            .collect::<Vec<_>>();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     pub fn panel(&self, selected: Option<u64>) -> Option<PreviewPanelView> {
@@ -714,14 +731,9 @@ impl PreviewModel {
                 };
             }
         }
-        view.commands
-            .extend(opened.preconditions.iter().copied().map(unavailable_line).map(str::to_owned));
-        view.commands.extend(
-            opened
-                .preflight_error
-                .iter()
-                .flat_map(|error| [copy::PREVIEW_PREFLIGHT_FAILED.to_owned(), error.to_string()]),
-        );
+        if !opened.preconditions.is_empty() || opened.preflight_error.is_some() {
+            view.notice = Some(copy::PREVIEW_CANNOT_START_HERE);
+        }
         if let Some(session) = session_of(&opened.session) {
             view.can_stop = !self.busy && session_active(session);
             view.can_clean = !self.busy && !session_active(session) && cleanup_pending(session);

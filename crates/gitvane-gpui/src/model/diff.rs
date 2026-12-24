@@ -367,11 +367,16 @@ pub enum ImagePreview {
 }
 
 fn image_info(dimensions: Option<ImageDimensions>, bytes: u64) -> String {
-    let extent = match dimensions {
-        Some(found) => copy::image_dimensions(found.width, found.height),
-        None => copy::IMAGE_MISSING.to_owned(),
-    };
-    format!("{extent} {}", copy::image_bytes(bytes))
+    match dimensions {
+        Some(found) => {
+            format!(
+                "{} {}",
+                copy::image_dimensions(found.width, found.height),
+                copy::image_bytes(bytes)
+            )
+        }
+        None => copy::image_bytes(bytes),
+    }
 }
 
 impl ImagePreview {

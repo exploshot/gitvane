@@ -775,8 +775,8 @@ impl PullRequestPreviewHost {
     }
 
     fn sync_preview_message(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
-        let line = self.preview_side(side).unavailable_message();
-        let line = line.map(|line| (line, None));
+        let model = self.preview_side(side);
+        let line = model.unavailable_message().map(|line| (line, model.unavailable_detail()));
         self.sync_preview_line(copy::PREVIEW_UNAVAILABLE_GROUP, side, line, cx);
     }
 

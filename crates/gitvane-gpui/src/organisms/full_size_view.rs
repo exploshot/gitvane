@@ -219,6 +219,7 @@ impl RenderOnce for FullSizeView {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
+            .rounded_b(px(theme::RADIUS_LG_PX))
             .bg(rgb(theme::palette().surface_sunken))
             .child(canvas_background())
             .child(

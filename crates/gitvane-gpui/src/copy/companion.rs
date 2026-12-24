@@ -7,7 +7,7 @@ pub const COMPANION_PAIR_TITLE: &str = "Pair a phone";
 pub const COMPANION_PAIR_LEAD: &str = "Shows a code for the GitVane phone app.";
 pub const COMPANION_PAIR: &str = "Show pairing code";
 pub const COMPANION_SCAN_TITLE: &str = "Scan this code with the phone";
-pub const COMPANION_SCAN_HINT: &str = "The code works once and expires after two minutes.";
+pub const COMPANION_SCAN_HINT: &str = "Scan it with the GitVane phone app. It works once.";
 pub const COMPANION_CONFIRM_TITLE: &str = "Confirm the new phone";
 pub const COMPANION_CONFIRM_HINT: &str =
     "Confirm only if the phone shows the same fingerprint. Until then it cannot read anything.";

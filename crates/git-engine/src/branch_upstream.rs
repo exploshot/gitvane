@@ -1,4 +1,4 @@
-use git2::{BranchType, Direction, ErrorCode, Reference};
+use git2::{Branch, BranchType, Direction, ErrorCode, Reference};
 use shared_errors::{BranchUpstreamRejection as Rejection, Error};
 use shared_types::BranchUpstreamRequest;
 
@@ -18,13 +18,21 @@ pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> 
         upstream_ref: request.upstream_ref.clone(),
         reason,
     };
-    if request.branch_name.is_empty()
-        || request.branch_name.as_bytes().contains(&0)
-        || !local_branch_name_is_valid(&request.branch_name)
-            .map_err(|err| git_err(OPERATION, err))?
-    {
+    if request.branch_name.is_empty() || request.branch_name.as_bytes().contains(&0) {
         return Err(refused(Rejection::InvalidLocalBranch));
     }
+    let branch_ref = if let Some(name) = request.branch_name.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
+        if !Branch::name_is_valid(name).map_err(|err| git_err(OPERATION, err))? {
+            return Err(refused(Rejection::InvalidLocalBranch));
+        }
+        request.branch_name.clone()
+    } else if local_branch_name_is_valid(&request.branch_name)
+        .map_err(|err| git_err(OPERATION, err))?
+    {
+        format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name)
+    } else {
+        return Err(refused(Rejection::InvalidLocalBranch));
+    };
     let short_target = short_branch_name(&request.upstream_ref)
         .or_else(|| request.upstream_ref.strip_prefix(REMOTE_BRANCH_REF_PREFIX))
         .filter(|name| !name.is_empty())
@@ -38,7 +46,7 @@ pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> 
     if repository_operation_in_progress(&repo)? {
         return Err(refused(Rejection::OperationInProgress));
     }
-    let mut local = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {
+    let mut local = repo.find_reference(&branch_ref).map(Branch::wrap).map_err(|err| {
         if err.code() == ErrorCode::NotFound {
             refused(Rejection::LocalBranchMissing)
         } else {

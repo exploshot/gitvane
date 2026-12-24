@@ -2234,9 +2234,13 @@ impl DependencyInsightsModel {
     pub fn begin_inventory(&mut self) -> DependencyInventoryLoad {
         let head = self.head_ref().to_owned();
         let state = &mut self.inventory;
+        let same_head = state.loaded_head == head;
         state.forest.reload();
+        if !same_head {
+            state.forest.trees.clear();
+        }
         state.facets.retain(|value| !matches!(value, FacetValue::Manifest(_)));
-        if !matches!(state.load, InventoryLoad::Ready(_)) {
+        if !same_head || !matches!(state.load, InventoryLoad::Ready(_)) {
             state.load = InventoryLoad::Loading;
         }
         state.reopening =

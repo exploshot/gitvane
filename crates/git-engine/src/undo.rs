@@ -5,7 +5,7 @@ pub use apply::{apply_redo, apply_undo};
 mod pop;
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use git2::{ErrorCode, ObjectType, Oid, Reference, Repository, RepositoryState, Signature};
@@ -407,12 +407,12 @@ fn drop_tag_protection(repo: &Repository, id: &str, environment: GitEnvironmentP
     }
 }
 
-fn entry_commit(
+fn write_entry_commit(
     repo: &Repository,
     message: &UndoMessage,
     refs: &[ResolvedRef],
     stash: &[String],
-) -> Result<Oid, Error> {
+) -> Result<(Oid, String), Error> {
     let parent_oids = entry_parents(repo, refs, stash)?;
     let parents: Vec<git2::Commit<'_>> = parent_oids
         .iter()
@@ -427,16 +427,6 @@ fn entry_commit(
     let commit =
         repo.commit(None, &signature, &signature, &text, &tree, &parent_refs).map_err(git_error)?;
     crate::ref_ledger::sync_objects(OPERATION, repo, commit, &tree)?;
-    Ok(commit)
-}
-
-fn write_entry_commit(
-    repo: &Repository,
-    message: &UndoMessage,
-    refs: &[ResolvedRef],
-    stash: &[String],
-) -> Result<(Oid, String), Error> {
-    let commit = entry_commit(repo, message, refs, stash)?;
     let id = commit.to_string();
     crate::ref_ledger::mark(OPERATION, repo, UNDO_FAMILY, &id)?;
     let name = format!("{UNDO_REF_PREFIX}{id}");
@@ -589,9 +579,6 @@ pub fn begin_undo(
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<PendingUndo>, Error> {
     let mut repo = open_repository(repo_path)?;
-    if let Err(error) = convert_removal_backups(&repo, environment) {
-        tracing::warn!(%error, "branch removal backups not converted");
-    }
     let identity = crate::ref_ledger::worktree_identity(&repo);
     let open_operation = paused(&repo)?;
     if scope.continuation && !open_operation {
@@ -1081,104 +1068,4 @@ fn removed_stash_record(before: &[StashRecord], after: &[StashRecord]) -> Option
             before[..*index] == after[..*index] && before[*index + 1..] == after[*index..]
         })
         .map(|(_, record)| record.clone())
-}
-
-fn convert_removal_backups(
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    let mut branches: BTreeMap<String, Vec<(u128, String, Oid)>> = BTreeMap::new();
-    for reference in crate::ref_ledger::refs_glob(
-        OPERATION,
-        repo,
-        crate::branch_hygiene::BRANCH_REMOVAL_BACKUP_REF_PREFIX,
-    )? {
-        let parsed = (|| {
-            let name = reference.name().map_err(git_error)?;
-            let suffix = name
-                .strip_prefix(crate::branch_hygiene::BRANCH_REMOVAL_BACKUP_REF_PREFIX)
-                .ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
-            let (branch, sequence) =
-                suffix.rsplit_once('/').ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
-            if !crate::validation::local_branch_name_is_valid(branch).map_err(git_error)? {
-                return Err(invalid(MALFORMED_MANIFEST));
-            }
-            let sequence = sequence.parse::<u128>().map_err(|_| invalid(MALFORMED_MANIFEST))?;
-            let oid = reference.target().ok_or_else(|| invalid(UNRESOLVED_REF))?;
-            repo.find_commit(oid).map_err(git_error)?;
-            Ok((branch.to_owned(), sequence, name.to_owned(), oid))
-        })();
-        match parsed {
-            Ok((branch, sequence, name, oid)) => {
-                branches.entry(branch).or_default().push((sequence, name, oid))
-            }
-            Err(error) => {
-                tracing::warn!(%error, reference = ?reference.name_bytes(), "branch removal backup retained")
-            }
-        }
-    }
-    for (branch, mut backups) in branches {
-        backups.sort();
-        if let Err(error) = convert_branch_backup(repo, &branch, &backups, environment) {
-            tracing::warn!(%error, %branch, "branch removal backups retained");
-        }
-    }
-    Ok(())
-}
-
-fn convert_branch_backup(
-    repo: &Repository,
-    branch: &str,
-    backups: &[(u128, String, Oid)],
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    let (_, _, tip) = backups.last().ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
-    let name = format!("{}{branch}", crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX);
-    let mut transaction = crate::ref_transaction::transaction(repo, environment, OPERATION)?;
-    transaction.lock_ref(&name)?;
-    apply::require_ref(repo, &name, &None)?;
-    for (_, backup, oid) in backups {
-        transaction.lock_ref(backup)?;
-        let current = repo.find_reference(backup).map_err(git_error)?;
-        if current.target() != Some(*oid) || current.symbolic_target().map_err(git_error)?.is_some()
-        {
-            return Err(apply::rejected(shared_errors::UndoRejection::EntryChanged));
-        }
-    }
-    let value = Some(RefValueRecord::Object { oid: tip.to_string() });
-    let refs = vec![ResolvedRef { name: name.clone(), value: value.clone() }];
-    let created_at_ms = next_timestamp(repo)?;
-    let message = UndoMessage {
-        recording_version: RECORDING_VERSION,
-        version: UNDO_MESSAGE_VERSION,
-        kind: UndoKind::DeleteBranch,
-        label: branch.to_owned(),
-        worktree: crate::ref_ledger::worktree_identity(repo),
-        created_at_ms,
-        changed_at_ms: created_at_ms,
-        status: UndoMessageStatus::Applied,
-        refs: vec![TrackedRef { name, before: value, after: None }],
-        branch_config_before: None,
-        branch_config_after: None,
-        track_stash: false,
-        stash_before: Vec::new(),
-        stash_after: None,
-        stash_records: Vec::new(),
-        stash_entry: None,
-        pop_after: None,
-    };
-    let oid = entry_commit(repo, &message, &refs, &[])?;
-    let id = oid.to_string();
-    let entry = format!("{UNDO_REF_PREFIX}{id}");
-    transaction.lock_ref(&entry)?;
-    apply::require_ref(repo, &entry, &None)?;
-    crate::ref_ledger::mark(OPERATION, repo, UNDO_FAMILY, &id)?;
-    let marker = crate::ref_ledger::marker_path(repo, UNDO_FAMILY, &id);
-    crate::ref_ledger::sync_with_parents(OPERATION, repo, &[&marker])?;
-    transaction.set_target(&entry, oid, None, "gitvane: convert branch removal backup")?;
-    for (_, backup, _) in backups {
-        transaction.remove(backup)?;
-    }
-    transaction.finish()?;
-    crate::ref_ledger::sync_with_parents(OPERATION, repo, &[&repo.commondir().join(entry)])
 }

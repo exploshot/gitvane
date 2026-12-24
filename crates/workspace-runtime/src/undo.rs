@@ -7,7 +7,7 @@ use crate::transport::TransportOperation;
 
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
-// NGG-4364: a journal that cannot be written never stops the operation.
+// NGG-4364: only a branch deletion is refused when the journal cannot be written.
 pub(crate) fn begin(
     path: &str,
     scope: UndoScope,
@@ -37,7 +37,11 @@ pub(crate) fn journalled<T>(
     let Some(scope) = scope else {
         return run();
     };
-    let pending = begin(path, scope, environment);
+    let pending = if scope.kind == UndoKind::DeleteBranch {
+        git_engine::begin_undo(path, scope, environment)?
+    } else {
+        begin(path, scope, environment)
+    };
     let outcome = run();
     if let Some(pending) = pending {
         finish(path, pending, environment);

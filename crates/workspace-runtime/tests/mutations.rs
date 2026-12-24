@@ -580,6 +580,27 @@ async fn a_commit_runs_when_the_undo_journal_cannot_be_written() {
 }
 
 #[tokio::test]
+async fn a_branch_deletion_is_refused_when_the_undo_journal_cannot_be_written() {
+    let (_root, path, scope, scheduler) = fixture();
+    let repository = git2::Repository::open(&path).unwrap();
+    let head = repository.head().unwrap().peel_to_commit().unwrap();
+    repository.branch("unrecorded", &head, false).unwrap();
+    let ledger = path.join(".git/gitvane");
+    std::fs::create_dir_all(&ledger).unwrap();
+    std::fs::write(ledger.join("undo"), "not a directory").unwrap();
+    let request = shared_types::BranchDeleteRequest {
+        branch_name: "unrecorded".into(),
+        force: true,
+        expected_tip_oid: None,
+    };
+    execute_mutation(scope, &scheduler, path, MutationOperation::DeleteBranch { request }, None)
+        .await
+        .unwrap_err();
+    let kept = repository.find_branch("unrecorded", git2::BranchType::Local).unwrap();
+    assert_eq!(kept.get().target(), Some(head.id()));
+}
+
+#[tokio::test]
 async fn a_rebase_plan_that_paused_is_one_undo_step_after_continue() {
     let (_root, path, scope, scheduler) = fixture();
     let text = path.to_str().unwrap().to_owned();

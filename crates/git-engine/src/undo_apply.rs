@@ -164,7 +164,7 @@ fn display(value: Option<RefValueRecord>) -> Option<String> {
     })
 }
 
-pub(super) fn require_ref(
+fn require_ref(
     repo: &Repository,
     name: &str,
     expected: &Option<RefValueRecord>,

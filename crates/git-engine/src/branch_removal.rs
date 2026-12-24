@@ -203,6 +203,7 @@ fn stage_removal(
             None => err,
         }
     })?;
+    crate::checkout::remove_branch_config(&repository, branch_name)?;
 
     Ok(BranchRemovalOutcome {
         branch_name: branch_name.to_string(),
@@ -252,8 +253,7 @@ fn delete_locked_branch(
     refuse_checked_out_or_claimed_branch(repository, branch_name)?;
 
     transaction.remove(&full_branch_ref)?;
-    transaction.finish()?;
-    crate::checkout::remove_branch_config(repository, branch_name)
+    transaction.finish()
 }
 
 fn resolved_ref_name(reference: &Reference<'_>) -> Result<String, Error> {

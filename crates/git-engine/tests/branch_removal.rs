@@ -41,8 +41,6 @@ const DIRTY_FILE: &str = "dirty.txt";
 const DIRTY_CONTENT: &str = "uncommitted\n";
 const LOCK_REASON: &str = "held for a branch removal fixture";
 const NO_DELAY_BRANCH: &str = "wip/no-delay";
-const MALFORMED_BACKUP_BRANCH: &str = "wip/malformed-backup";
-const MALFORMED_BACKUP_SUFFIX: &str = "not-a-sequence";
 const FIRST_BACKUP_SEQUENCE: u128 = 0;
 const SEEDED_BACKUP_MESSAGE: &str = "gitvane fixture: seeded branch removal backup";
 const BASE_BRANCH_MESSAGE: &str = "gitvane fixture: advance the base branch";
@@ -54,7 +52,6 @@ const UNIQUE_FILE: &str = "unique.txt";
 const UNIQUE_CONTENT: &str = "unique\n";
 const FEATURE_MESSAGE: &str = "add feature";
 const OTHER_MESSAGE: &str = "add other";
-const NO_BACKUP_REFS: usize = 0;
 const REMOTE_NAME: &str = "origin";
 const GONE_UNIQUE_BRANCH: &str = "wip/gone-unique";
 const GONE_REACHABLE_BRANCH: &str = "wip/gone-reachable";
@@ -264,24 +261,12 @@ fn branch_removal_rejection_variant_count() -> usize {
     )
 }
 
-fn backup_ref_count(repo: &Repository, branch_name: &str) -> usize {
-    let glob = format!("{BRANCH_REMOVAL_BACKUP_REF_PREFIX}{branch_name}/*");
-    repo.references_glob(&glob).unwrap().count()
-}
-
 fn backup_ref_name_for(branch_name: &str, sequence: u128) -> String {
     format!("{BRANCH_REMOVAL_BACKUP_REF_PREFIX}{branch_name}/{sequence}")
 }
 
 fn seed_backup_ref(repo: &Repository, branch_name: &str, sequence: u128, tip: Oid) -> String {
     let ref_name = backup_ref_name_for(branch_name, sequence);
-    repo.reference(&ref_name, tip, false, SEEDED_BACKUP_MESSAGE).unwrap();
-    ref_name
-}
-
-fn seed_malformed_backup_ref(repo: &Repository, branch_name: &str, tip: Oid) -> String {
-    let ref_name =
-        format!("{BRANCH_REMOVAL_BACKUP_REF_PREFIX}{branch_name}/{MALFORMED_BACKUP_SUFFIX}");
     repo.reference(&ref_name, tip, false, SEEDED_BACKUP_MESSAGE).unwrap();
     ref_name
 }
@@ -500,7 +485,6 @@ fn a_repository_operation_refuses_fresh_removal_before_worktree_or_backup_change
         scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).unwrap().get().target(),
         Some(root)
     );
-    assert_eq!(backup_ref_count(&scratch.repo, FRESH_BRANCH), NO_BACKUP_REFS);
 }
 
 #[test]
@@ -549,64 +533,6 @@ fn two_removals_of_the_same_branch_have_distinct_journal_entries() {
     apply_redo(scratch.path(), &undone.opposite, environment).unwrap();
     apply_undo(scratch.path(), &undo_request(&first), environment).unwrap();
     assert_eq!(scratch.repo.refname_to_id(&format!("refs/heads/{NO_DELAY_BRANCH}")).unwrap(), root);
-}
-
-#[test]
-fn old_backups_convert_once_and_restore_while_unsafe_backups_stay() {
-    let (scratch, root) = root_repo("removal-backup-conversion");
-    let tip =
-        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
-    let older = seed_backup_ref(&scratch.repo, LANDED_BRANCH, 0, root);
-    let newest = seed_backup_ref(&scratch.repo, LANDED_BRANCH, 1, tip);
-    let malformed = seed_malformed_backup_ref(&scratch.repo, MALFORMED_BACKUP_BRANCH, root);
-    let blob = scratch.repo.blob(b"not a commit").unwrap();
-    let malformed_target = seed_backup_ref(&scratch.repo, MALFORMED_BACKUP_BRANCH, 0, blob);
-    set_branch(&scratch.repo, ADVANCED_BRANCH, root);
-    let recreated = seed_backup_ref(&scratch.repo, ADVANCED_BRANCH, 0, tip);
-    configure_gone_upstream(&scratch.repo, LANDED_BRANCH);
-    assert_eq!(
-        scratch
-            .repo
-            .references_glob(&format!("{BRANCH_REMOVAL_BACKUP_REF_PREFIX}*"))
-            .unwrap()
-            .count(),
-        5
-    );
-    assert_eq!(list_undo_steps(scratch.path()).unwrap().entries.len(), 0);
-    for _ in 0..2 {
-        let pending = begin_undo(
-            scratch.path(),
-            removal_scope(MISSING_BRANCH),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap()
-        .unwrap();
-        finish_undo(scratch.path(), pending, git_engine::GitEnvironmentPolicy::ScrubInherited)
-            .unwrap();
-    }
-    let listing = list_undo_steps(scratch.path()).unwrap();
-    assert_eq!(listing.entries.len(), 1);
-    assert!(listing.unreadable_entries.is_empty());
-    assert!(scratch.repo.find_reference(&older).is_err());
-    assert!(scratch.repo.find_reference(&newest).is_err());
-    for name in [&malformed, &malformed_target, &recreated] {
-        assert!(scratch.repo.find_reference(name).is_ok());
-    }
-    assert_eq!(scratch.repo.find_reference(&malformed).unwrap().target(), Some(root));
-    assert_eq!(scratch.repo.find_reference(&malformed_target).unwrap().target(), Some(blob));
-    assert_eq!(scratch.repo.find_reference(&recreated).unwrap().target(), Some(tip));
-    undo_latest(scratch.path());
-    assert_eq!(scratch.repo.refname_to_id(&format!("refs/heads/{LANDED_BRANCH}")).unwrap(), tip);
-    assert_eq!(scratch.repo.refname_to_id(&format!("refs/heads/{ADVANCED_BRANCH}")).unwrap(), root);
-    assert_eq!(
-        scratch
-            .repo
-            .config()
-            .unwrap()
-            .get_string(&format!("branch.{LANDED_BRANCH}.remote"))
-            .unwrap(),
-        REMOTE_NAME
-    );
 }
 
 #[test]
@@ -772,46 +698,4 @@ fn an_oversized_operation_claim_line_refuses_removal_before_the_bound_worktree_i
         scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).unwrap().get().target(),
         Some(root)
     );
-}
-
-#[test]
-fn backup_conversion_process_worker() {
-    let Ok(path) = std::env::var("NGG_REMOVAL_CONVERSION_REPOSITORY") else {
-        return;
-    };
-    let branch = std::env::var("NGG_REMOVAL_CONVERSION_BRANCH").unwrap();
-    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
-    let pending = begin_undo(&path, removal_scope(&branch), environment).unwrap().unwrap();
-    finish_undo(&path, pending, environment).unwrap();
-}
-
-#[test]
-fn two_processes_convert_a_backup_only_once() {
-    let (scratch, root) = root_repo("removal-conversion-processes");
-    let backup = seed_backup_ref(&scratch.repo, LANDED_BRANCH, FIRST_BACKUP_SEQUENCE, root);
-    let mut children = Vec::new();
-    for branch in ["conversion-one", "conversion-two"] {
-        children.push(
-            std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "branch_removal::backup_conversion_process_worker",
-                    "--nocapture",
-                ])
-                .env("NGG_REMOVAL_CONVERSION_REPOSITORY", scratch.path())
-                .env("NGG_REMOVAL_CONVERSION_BRANCH", branch)
-                .spawn()
-                .unwrap(),
-        );
-    }
-    assert_eq!(children.len(), 2);
-    for mut child in children {
-        assert!(child.wait().unwrap().success());
-    }
-    assert!(scratch.repo.find_reference(&backup).is_err());
-    let listing = list_undo_steps(scratch.path()).unwrap();
-    assert_eq!(listing.entries.len(), 1);
-    assert!(listing.unreadable_entries.is_empty());
-    undo_latest(scratch.path());
-    assert_eq!(scratch.repo.refname_to_id(&format!("refs/heads/{LANDED_BRANCH}")).unwrap(), root);
 }

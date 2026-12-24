@@ -407,7 +407,7 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
     let moves = rewritten_moves(&outcomes, |line| Ok(line.original_tip))?;
     let reservation = lock_common(repository.commondir())?;
     let checkouts = checked_out_branches(context.repo_path, &move_names(&moves))?;
-    require_clean_checkouts(&checkouts)?;
+    require_clean_checkouts(&checkouts, &moves)?;
     let backups: Vec<(String, Oid)> = outcomes
         .iter()
         .filter(|entry| !matches!(entry.outcome, Outcome::Unchanged(_)))
@@ -751,7 +751,7 @@ pub fn restore_stack_backup(
     // Only the branches this restore actually moves must be
     // clean; a sibling node's local edits are none of its business.
     let moving = checked_out_branches(repo_path, &move_names(&moves))?;
-    require_clean_checkouts(&moving)?;
+    require_clean_checkouts(&moving, &moves)?;
     let stale_tips = stale_restore_tips(&plan);
     let settled = checked_out_branches(repo_path, &stale_tips.keys().copied().collect())?;
     require_no_stale_checkouts(&settled, &stale_tips)?;
@@ -1222,7 +1222,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             require_tip(&self.repository, &branch_move.branch_name, branch_move.expected)?;
         }
         let checkouts = checked_out_branches(self.context.repo_path, &move_names(&moves))?;
-        require_clean_checkouts(&checkouts)?;
+        require_clean_checkouts(&checkouts, &moves)?;
         let halts = halted_lines(&outcomes);
         let tiers = resolution_tiers(&outcomes);
 
@@ -1468,7 +1468,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         moves: &[BranchMove],
         checkouts: &[refs::CheckedOutBranch],
     ) -> Result<(), Error> {
-        require_clean_checkouts(checkouts)?;
+        require_clean_checkouts(checkouts, moves)?;
         move_branches(&self.repository, moves)
     }
 

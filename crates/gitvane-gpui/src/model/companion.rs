@@ -183,9 +183,10 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>, failure: Option<&Error>) -> M
 pub fn companion_action_line(action: &CompanionActionRecord) -> String {
     let outcome = match &action.outcome {
         CompanionOutcome::Started => copy::COMPANION_ACTION_STARTED.to_owned(),
-        CompanionOutcome::Done | CompanionOutcome::Noted { .. } => {
-            copy::COMPANION_ACTION_DONE.to_owned()
-        }
+        CompanionOutcome::Done
+        | CompanionOutcome::Noted { .. }
+        | CompanionOutcome::RunStarted { .. }
+        | CompanionOutcome::FlowStarted { .. } => copy::COMPANION_ACTION_DONE.to_owned(),
         CompanionOutcome::Failed { code } => copy::labelled(copy::COMPANION_ACTION_FAILED, code),
     };
     [copy::companion_subject(&action.name, &action.fingerprint), action.target.clone(), outcome]

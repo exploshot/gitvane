@@ -339,11 +339,12 @@ pub use detail::{
     StatCells, StatsTruncation, StatusCode, Unavailable, initials, with_trailer_breaks,
 };
 pub use diff::{
-    Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,
-    DiffModel, DiffRead, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, FilePaths,
-    GapRow, ImageDimensions, ImageNotice, ImagePreview, LineAnchor, LoadedImage, PictureId,
-    ReadyImage, TokenCache, UassetPreview, UassetReady, diff_read, flatten, image_change_line,
-    image_preview, is_uasset_path, uasset_notice_line, uasset_preview,
+    Anchoring, BinaryNotice, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView,
+    DiffMode, DiffModel, DiffRead, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation,
+    FilePaths, GapRow, ImageDimensions, ImageNotice, ImagePreview, LfsDownloadTarget, LineAnchor,
+    LoadedImage, PictureId, ReadyImage, TokenCache, UassetPreview, UassetReady, diff_read, flatten,
+    image_change_line, image_lfs_target, image_preview, is_uasset_path, lfs_download_too_large,
+    uasset_lfs_target, uasset_notice_line, uasset_preview,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
@@ -427,11 +428,14 @@ pub use inspection::{
 };
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issue_pill::IssuePill;
-pub use issue_ranges::{LinkedIssueKeys, comment_issue_ranges, issue_ranges};
+pub use issue_ranges::{
+    GITVANE_ISSUE_LINK_SCHEME, LinkedIssueKeys, comment_issue_ranges, issue_ranges,
+    linkify_issue_references,
+};
 pub use issues::{
-    IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget,
-    IssueView, IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail, hover_key,
-    source_name,
+    CommentOrder, IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter,
+    IssueTarget, IssueView, IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail,
+    hover_key, is_parent_for_relation, is_subtask_of_relation, parent_key, source_name,
 };
 pub use lane_geometry::{
     Dimming, DisplayRail, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, lane_color,

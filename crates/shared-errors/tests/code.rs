@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
+use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass, LfsDownloadRefusal};
 
 const HELPER_MISSING: &str = "missing";
 
@@ -98,4 +98,72 @@ fn typed_validation_reasons_preserve_local_detail_and_remote_redaction() {
             );
         }
     }
+}
+
+#[test]
+fn every_lfs_download_refusal_has_a_registered_code() {
+    let reasons = [
+        LfsDownloadRefusal::EndpointNotHttps,
+        LfsDownloadRefusal::EndpointInvalid,
+        LfsDownloadRefusal::RepositoryNamesOtherServer,
+        LfsDownloadRefusal::SshNeedsAccount,
+        LfsDownloadRefusal::NoRemote,
+        LfsDownloadRefusal::NotAPointer,
+        LfsDownloadRefusal::TooLarge,
+        LfsDownloadRefusal::NotOnServer,
+        LfsDownloadRefusal::SignInRefused,
+        LfsDownloadRefusal::AccessRefused,
+        LfsDownloadRefusal::RateLimited,
+        LfsDownloadRefusal::AnswerInvalid,
+        LfsDownloadRefusal::StorageAddressRefused,
+        LfsDownloadRefusal::StorageHeadersRefused,
+        LfsDownloadRefusal::StorageRefused,
+        LfsDownloadRefusal::ContentMismatch,
+        LfsDownloadRefusal::TimedOut,
+        LfsDownloadRefusal::Unreachable,
+        LfsDownloadRefusal::AlreadyRunning,
+        LfsDownloadRefusal::TooManyWaiting,
+        LfsDownloadRefusal::StoreUnsafe,
+        LfsDownloadRefusal::StoreFull,
+        LfsDownloadRefusal::RemoteWorkspace,
+    ];
+    assert!(reasons.len() >= 23);
+    let mut codes = HashSet::new();
+    for reason in reasons {
+        let expected = match reason {
+            LfsDownloadRefusal::EndpointNotHttps => "lfs_download_endpoint_not_https",
+            LfsDownloadRefusal::EndpointInvalid => "lfs_download_endpoint_invalid",
+            LfsDownloadRefusal::RepositoryNamesOtherServer => {
+                "lfs_download_repository_names_other_server"
+            }
+            LfsDownloadRefusal::SshNeedsAccount => "lfs_download_ssh_needs_account",
+            LfsDownloadRefusal::NoRemote => "lfs_download_no_remote",
+            LfsDownloadRefusal::NotAPointer => "lfs_download_not_a_pointer",
+            LfsDownloadRefusal::TooLarge => "lfs_download_too_large",
+            LfsDownloadRefusal::NotOnServer => "lfs_download_not_on_server",
+            LfsDownloadRefusal::SignInRefused => "lfs_download_sign_in_refused",
+            LfsDownloadRefusal::AccessRefused => "lfs_download_access_refused",
+            LfsDownloadRefusal::RateLimited => "lfs_download_rate_limited",
+            LfsDownloadRefusal::AnswerInvalid => "lfs_download_answer_invalid",
+            LfsDownloadRefusal::StorageAddressRefused => "lfs_download_storage_address_refused",
+            LfsDownloadRefusal::StorageHeadersRefused => "lfs_download_storage_headers_refused",
+            LfsDownloadRefusal::StorageRefused => "lfs_download_storage_refused",
+            LfsDownloadRefusal::ContentMismatch => "lfs_download_content_mismatch",
+            LfsDownloadRefusal::TimedOut => "lfs_download_timed_out",
+            LfsDownloadRefusal::Unreachable => "lfs_download_unreachable",
+            LfsDownloadRefusal::AlreadyRunning => "lfs_download_already_running",
+            LfsDownloadRefusal::TooManyWaiting => "lfs_download_too_many_waiting",
+            LfsDownloadRefusal::StoreUnsafe => "lfs_download_store_unsafe",
+            LfsDownloadRefusal::StoreFull => "lfs_download_store_full",
+            LfsDownloadRefusal::RemoteWorkspace => "lfs_download_remote_workspace",
+        };
+        let error = Error::LfsDownload { host: Some("example.test".to_owned()), reason };
+        assert_eq!(error.code(), expected);
+        assert!(ERROR_CODES.contains(&expected));
+        assert!(codes.insert(expected));
+        assert!(error.to_string().contains("example.test"));
+    }
+    assert_eq!(codes.len(), reasons.len());
+    let hostless = Error::LfsDownload { host: None, reason: LfsDownloadRefusal::NotOnServer };
+    assert!(!hostless.to_string().contains('('));
 }

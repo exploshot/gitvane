@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gitvane_core::agent_run_setup::submit_agent_run;
+use gitvane_core::agent_run_setup::{AgentTaskStart, agent_task_request, submit_agent_run};
 use gitvane_core::antigravity;
 use gitvane_core::model_providers::{
     AgentSetupGap, agent_settings_status, agent_setup_gaps, pool_observability,
@@ -30,9 +30,7 @@ use shared_types::{
 };
 use store::ProfileChangeFeed;
 use tokio::runtime::Handle;
-use workspace_runtime::agent_author::{
-    AuthorPublishOutcome, RunBrief, author_run_request, review_run_request,
-};
+use workspace_runtime::agent_author::{AuthorPublishOutcome, RunBrief};
 use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService};
 use workspace_runtime::agent_environment::{
     AgentEnvironmentStatus, AgentHostApprovalStatus, EnvironmentTarget, enabled_pool_concurrency,
@@ -53,8 +51,6 @@ use crate::model::{
     TaskSubmission, run_accounts, throughput_window_start_ms,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on, run_read_on};
-
-const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
 #[derive(Clone)]
 pub struct AgentRunBackend {
@@ -195,41 +191,17 @@ impl AgentRunBackend {
 
     pub fn submit(&self, path: PathBuf, submission: TaskSubmission) -> RuntimeFuture<AgentRun> {
         self.with_engine(move |engine| async move {
-            let repository = path
-                .to_str()
-                .map(str::to_owned)
-                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
             let TaskSubmission { title, instructions, review, base_branch, account } = submission;
-            let head = match base_branch {
-                Some(name) => engine
-                    .session
-                    .read(
-                        path,
-                        ReadOperation::ResolveRevision {
-                            revision: format!("{LOCAL_BRANCH_PREFIX}{name}"),
-                        },
-                    )
-                    .await?
-                    .into_resolve_revision()?,
-                None => engine.head_oid(path).await?,
-            };
             let services = engine.agent_run_services()?;
             let brief =
                 RunBrief { title: &title, instructions: &instructions, account: account.as_ref() };
-            let request = match review {
-                Some(target) => {
-                    review_run_request(
-                        &engine.session,
-                        &services,
-                        &repository,
-                        &head,
-                        &target,
-                        brief,
-                    )
-                    .await?
-                }
-                None => author_run_request(&services, &repository, &head, brief)?,
+            let task = AgentTaskStart {
+                path,
+                base_branch: base_branch.as_deref(),
+                review: review.as_ref(),
+                brief,
             };
+            let request = agent_task_request(&engine.session, &services, task).await?;
             submit_agent_run(&services, request).await
         })
     }
@@ -468,13 +440,13 @@ impl AgentRunBackend {
 
     pub fn pause(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
-            run_host::pause(&services, run_id, revision).await
+            run_host::pause(&services, run_id, revision, |_| Ok(())).await
         })
     }
 
     pub fn resume(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
-            run_host::resume(&services, run_id, revision).await
+            run_host::resume(&services, run_id, revision, |_| Ok(())).await
         })
     }
 

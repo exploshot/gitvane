@@ -44,6 +44,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
+const KEPT_BRANCHES_NEED_A_PLAIN_REBASE: &str =
+    "only a rebase without a new base can leave other branches in place";
 const DELETE_WORKTREE_FILES: &str = "delete_worktree_files";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RESULT_MISMATCH: &str = "repository mutation response does not match its operation";
@@ -112,6 +114,8 @@ pub enum MutationOperation {
         upstream_oid: String,
         newbase_oid: Option<String>,
         expected_head_oid: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep_other_branches: bool,
     },
     ContinueNativeRebase {},
     SkipNativeRebase {},
@@ -1222,12 +1226,27 @@ fn dispatch_mutation(
             crate::repository_settings::policy_at(data_dir, path)?,
         )
         .map(MutationResult::ExecuteRebase),
-        MutationOperation::RunNativeRebase { upstream_oid, newbase_oid, expected_head_oid } => {
+        MutationOperation::RunNativeRebase {
+            upstream_oid,
+            newbase_oid,
+            expected_head_oid,
+            keep_other_branches,
+        } => {
             let result = match newbase_oid {
+                Some(_) if keep_other_branches => {
+                    Err(Error::Validation { reason: KEPT_BRANCHES_NEED_A_PLAIN_REBASE.to_owned() })
+                }
                 Some(newbase_oid) => git_engine::run_native_rebase_onto(
                     path,
                     &upstream_oid,
                     &newbase_oid,
+                    &expected_head_oid,
+                    environment,
+                    crate::repository_settings::policy_at(data_dir, path)?,
+                ),
+                None if keep_other_branches => git_engine::run_native_rebase_alone(
+                    path,
+                    &upstream_oid,
                     &expected_head_oid,
                     environment,
                     crate::repository_settings::policy_at(data_dir, path)?,

@@ -871,9 +871,10 @@ pub(crate) fn parse_labels(
             for node in nodes {
                 let (name, color) = match node {
                     Value::String(name) => (name.clone(), None),
-                    Value::Object(_) => {
-                        (wire::text(node, "name")?, wire::optional_text(node, "color")?)
-                    }
+                    Value::Object(_) => (
+                        wire::text(node, "name")?,
+                        wire::optional_text(node, "color")?.as_deref().and_then(wire::label_color),
+                    ),
                     _ => return Err(wire::rejected("labels.item")),
                 };
                 parsed.push(PullRequestLabel::new(&name)?);

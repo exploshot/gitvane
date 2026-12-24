@@ -648,6 +648,7 @@ formatted_id!(graph_ref_row_selector => graph_ref_row_id(full_name: &str), "{GRA
 formatted_id!(graph_ref_action_selector => graph_ref_action_id(full_name: &str), "{GRAPH_REF_ACTION_PREFIX}{full_name}");
 formatted_id!(commit_ref_chip_id(sha: &str, ref_id: &str) -> SharedString, "{COMMIT_REF_CHIP_PREFIX}{sha}-{ref_id}");
 formatted_id!(commit_ref_chip_selector(sha: &str) -> String, "{COMMIT_REF_CHIP_PREFIX}{sha}");
+pub const DIFF_BLOCK_ID: &str = "diff-block";
 pub const DIFF_LIST_ID: &str = "diff-list";
 pub const DIFF_LIST_SELECTOR: &str = "diff-list";
 pub const DIFF_EMPTY_SELECTOR: &str = "diff-empty";
@@ -757,6 +758,8 @@ formatted_id!(diff_agent_marker_id(suggestion: &str) -> SharedString, "diff-agen
 pub const DIFF_TICKET_TEXT_ID: &str = "diff-ticket-text";
 
 formatted_id!(diff_ticket_id(scope: impl Debug, old: Option<u32>, new: Option<u32>) -> SharedString, "diff-ticket-{scope:?}-{old:?}-{new:?}");
+
+prefixed_id!(lfs_download_id, LFS_DOWNLOAD_PREFIX = "lfs-download-", &str);
 
 pub const COMPOSER_SELECTOR: &str = "commit-composer";
 pub const COMPOSER_SUMMARY_ID: &str = "composer-summary";
@@ -1066,10 +1069,12 @@ pub const ISSUES_LIST_ID: &str = "issues-list";
 pub const ISSUES_ROWS_ID: &str = "issues-rows";
 pub const ISSUE_DETAIL_SELECTOR: &str = "issue-detail";
 pub const ISSUE_DETAIL_CLOSE_ID: &str = "issue-detail-close";
+pub const ISSUE_DETAIL_MORE_ID: &str = "issue-detail-more";
 pub const ISSUE_DETAIL_SCROLL_ID: &str = "issue-detail-scroll";
-pub const ISSUE_DETAIL_OVERFLOW_ID: &str = "issue-detail-overflow";
 pub const ISSUE_DETAIL_BROWSER_ID: &str = "issue-detail-browser";
 pub const ISSUE_DETAIL_OPEN_ID: &str = "issue-detail-open";
+pub const ISSUE_DETAIL_BACK_ID: &str = "issue-detail-back";
+pub const ISSUE_DETAIL_PARENT_ID: &str = "issue-detail-parent";
 pub const ISSUE_DETAIL_START_ID: &str = "issue-detail-start";
 pub const ISSUES_HEADINGS_SELECTOR: &str = "issues-headings";
 pub const ISSUES_HINT_SELECTOR: &str = "issues-hint";
@@ -1081,14 +1086,13 @@ pub const ISSUE_STATUS_OPTION_ID: &str = "issue-status-option";
 pub const ISSUE_UPDATED_SLUG: &str = "updated";
 pub const ISSUE_CARD_SELECTOR: &str = "issue-card";
 pub const ISSUE_CARD_OPEN_ID: &str = "issue-card-open";
-pub const JIRA_COMMENT_INPUT_ID: &str = "jira-comment-input";
+pub const ISSUE_COMMENT_INPUT_ID: &str = "issue-comment-input";
 pub const JIRA_PR_URL_INPUT_ID: &str = "jira-pr-url-input";
 pub const JIRA_PR_TITLE_INPUT_ID: &str = "jira-pr-title-input";
 pub const JIRA_TRANSITIONS_ID: &str = "jira-transitions";
 pub const JIRA_APPLY_TRANSITION_ID: &str = "jira-apply-transition";
-pub const ISSUE_DESCRIPTION_ID: &str = "issue-description";
 pub const JIRA_PREPARE_FLOW_ID: &str = "jira-prepare-flow";
-pub const JIRA_COMMENT_ID: &str = "jira-comment";
+pub const ISSUE_COMMENT_POST_ID: &str = "issue-comment-post";
 pub const JIRA_LINK_PR_ID: &str = "jira-link-pr";
 pub const ISSUES_NOTICE_SELECTOR: &str = "issues-notice";
 pub const MANAGEMENT_BAR_SELECTOR: &str = "management-bar";
@@ -2524,6 +2528,8 @@ formatted_id!(pr_defer_preset_id(minutes: u64) -> String, "{PR_DEFER_PRESET_PREF
 
 pub const HOVERCARD_FOOTER_SELECTOR: &str = "hovercard-footer";
 pub const ISSUE_RICH_CONTENT_SELECTOR: &str = "issue-rich-content";
+pub const ISSUE_SUBTASKS_SELECTOR: &str = "issue-subtasks";
+pub const ISSUE_PARTIAL_SELECTOR: &str = "issue-partial";
 pub const ISSUE_CARD_SECTIONS_SELECTOR: &str = "issue-card-sections";
 
 pub const SECRET_SAVE_SELECTOR: &str = "secret-save";

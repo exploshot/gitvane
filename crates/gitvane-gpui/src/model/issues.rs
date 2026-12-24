@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::mem::{Discriminant, discriminant};
 use std::path::PathBuf;
 
+use gpui::{Pixels, Point, SharedString};
+
 use gitvane_core::issue_intake::{
     IssueCursor, IssueListing, IssueScope, IssueSource, PROVIDER_ISSUE_PREFIX, SourceFailure,
     SourceFailureReason, WORK_BRANCH_PREFIX, key_prefix, work_branch_name,
@@ -14,9 +16,9 @@ use shared_types::provider::{
     ProviderRepository, ProviderRequestState,
 };
 use shared_types::{
-    BranchCreateRequest, IssueTransition, TrackerAssignee, TrackerConnection, TrackerField,
-    TrackerIssueListFailure, TrackerIssuePreview, TrackerProject, TrackerProjectLookupFailure,
-    TrackerSource, TrackerStateCategory,
+    BranchCreateRequest, IssueComment, IssueTransition, JiraFieldKind, TrackerAssignee,
+    TrackerConnection, TrackerField, TrackerIssueListFailure, TrackerIssuePreview, TrackerProject,
+    TrackerProjectLookupFailure, TrackerSource, TrackerStateCategory,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -150,11 +152,13 @@ pub enum IssuesAction {
     OpenAccounts,
     OpenIssue(usize),
     OpenInBrowser(usize),
-    SetDetailMenu(bool),
     StartWork(usize),
     PrepareFlow(usize),
     Link(usize),
     SelectIssue(usize),
+    NavigateLinked(usize),
+    GoBack,
+    OpenParent,
     CloseDetail,
     LoadTransitions,
     ChooseTransition(usize),
@@ -164,6 +168,10 @@ pub enum IssuesAction {
     CloseStatusMenu,
     PostComment,
     LinkPullRequest,
+    ToggleCommentOrder,
+    ToggleComment(usize),
+    ToggleSubtasksAll,
+    ToggleLinkedResolved(u64),
 }
 
 impl IssuesAction {
@@ -176,6 +184,101 @@ impl IssuesAction {
                 | Self::PostComment
                 | Self::LinkPullRequest
         )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CommentOrder {
+    #[default]
+    Oldest,
+    Newest,
+}
+
+impl CommentOrder {
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Oldest => Self::Newest,
+            Self::Newest => Self::Oldest,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Oldest => copy::ISSUE_COMMENTS_OLDEST,
+            Self::Newest => copy::ISSUE_COMMENTS_NEWEST,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct IssueDetailToggles {
+    connection_id: String,
+    issue_id: String,
+    comment_order: CommentOrder,
+    comment_expanded: BTreeSet<usize>,
+    subtasks_show_all: bool,
+    linked_resolved_expanded: BTreeSet<u64>,
+}
+
+impl IssueDetailToggles {
+    fn matches(&self, connection_id: &str, issue_id: &str) -> bool {
+        self.connection_id == connection_id && self.issue_id == issue_id
+    }
+
+    fn enter(&mut self, connection_id: &str, issue_id: &str) {
+        if !self.matches(connection_id, issue_id) {
+            *self = Self {
+                connection_id: connection_id.to_owned(),
+                issue_id: issue_id.to_owned(),
+                ..Self::default()
+            };
+        }
+    }
+
+    pub fn comment_order(&self, connection_id: &str, issue_id: &str) -> CommentOrder {
+        if self.matches(connection_id, issue_id) {
+            self.comment_order
+        } else {
+            CommentOrder::default()
+        }
+    }
+
+    pub fn toggle_comment_order(&mut self, connection_id: &str, issue_id: &str) {
+        self.enter(connection_id, issue_id);
+        self.comment_order = self.comment_order.toggled();
+    }
+
+    pub fn comment_expanded(&self, connection_id: &str, issue_id: &str) -> &BTreeSet<usize> {
+        static EMPTY: BTreeSet<usize> = BTreeSet::new();
+        if self.matches(connection_id, issue_id) { &self.comment_expanded } else { &EMPTY }
+    }
+
+    pub fn toggle_comment(&mut self, connection_id: &str, issue_id: &str, index: usize) {
+        self.enter(connection_id, issue_id);
+        if !self.comment_expanded.remove(&index) {
+            self.comment_expanded.insert(index);
+        }
+    }
+
+    pub fn subtasks_show_all(&self, connection_id: &str, issue_id: &str) -> bool {
+        self.matches(connection_id, issue_id) && self.subtasks_show_all
+    }
+
+    pub fn toggle_subtasks_all(&mut self, connection_id: &str, issue_id: &str) {
+        self.enter(connection_id, issue_id);
+        self.subtasks_show_all = !self.subtasks_show_all;
+    }
+
+    pub fn linked_resolved_expanded(&self, connection_id: &str, issue_id: &str) -> &BTreeSet<u64> {
+        static EMPTY: BTreeSet<u64> = BTreeSet::new();
+        if self.matches(connection_id, issue_id) { &self.linked_resolved_expanded } else { &EMPTY }
+    }
+
+    pub fn toggle_linked_resolved(&mut self, connection_id: &str, issue_id: &str, group: u64) {
+        self.enter(connection_id, issue_id);
+        if !self.linked_resolved_expanded.remove(&group) {
+            self.linked_resolved_expanded.insert(group);
+        }
     }
 }
 
@@ -235,7 +338,7 @@ pub enum IssuesBody {
     Unlinked(Vec<IssueRow>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct IssueTarget {
     pub connection_id: String,
     pub issue_id: String,
@@ -288,6 +391,7 @@ struct ProviderEntry {
     number: u64,
     origin: IssueOrigin,
     kind: ProviderKind,
+    outdated: bool,
 }
 
 #[derive(Debug)]
@@ -295,6 +399,13 @@ struct ProviderIssues {
     repository: ProviderRepository,
     entries: Vec<ProviderEntry>,
     next: Option<String>,
+}
+
+impl ProviderIssues {
+    fn serves(&self, repository: &ProviderRepository) -> bool {
+        self.repository.connection_id == repository.connection_id
+            && self.repository.remote_id == repository.remote_id
+    }
 }
 
 #[derive(Debug, Default)]
@@ -361,7 +472,23 @@ impl ProviderEntry {
             latest_comment: None,
             details: issue.details.clone(),
         };
-        Self { preview, number: issue.number, origin: issue.source.into(), kind: issue.source }
+        Self {
+            preview,
+            number: issue.number,
+            origin: issue.source.into(),
+            kind: issue.source,
+            outdated: false,
+        }
+    }
+
+    fn keep_details(&mut self, earlier: &mut Self) {
+        if self.preview.details.is_some() {
+            return;
+        }
+        self.preview.details = earlier.preview.details.take();
+        self.outdated = earlier.outdated
+            || self.preview.updated_at_millis != earlier.preview.updated_at_millis
+            || self.preview.comment_count != earlier.preview.comment_count;
     }
 }
 
@@ -389,6 +516,7 @@ pub struct IssuesModel {
     sort: IssueSort,
     source: Option<IssueOrigin>,
     filter: IssueFilter,
+    list_filters: Option<ListFilters>,
     branches: Vec<String>,
     provider: ProviderListing,
     provider_paging: Paging,
@@ -408,14 +536,35 @@ pub struct IssuesModel {
     transitions: Vec<IssueTransition>,
     transition_choice: usize,
     status_menu: bool,
-    detail_menu: bool,
     detail_expanded: bool,
-    comment: String,
+    comments: BTreeMap<IssueTarget, String>,
     pull_request_url: String,
     pull_request_title: String,
     write_busy: bool,
     tracker_paging: Paging,
     listing: Option<IssueListing>,
+    toggles: IssueDetailToggles,
+    trail: Vec<(IssueTarget, Point<Pixels>)>,
+    saved_query_suspended: bool,
+    pending_scroll_restore: Option<Point<Pixels>>,
+    linkify_cache: RefCell<BTreeMap<String, LinkifiedText>>,
+}
+
+#[derive(Debug)]
+struct LinkifiedText {
+    source: String,
+    prefixes: Vec<String>,
+    provider_path: Option<String>,
+    result: SharedString,
+}
+
+#[derive(Debug)]
+struct ListFilters {
+    draft: String,
+    source: Option<IssueOrigin>,
+    state: IssueStateFilter,
+    filter: IssueFilter,
+    hide_reviewed: bool,
 }
 
 fn failure_line(failure: &TrackerIssueListFailure) -> String {
@@ -500,6 +649,25 @@ fn is_target(issue: &TrackerIssuePreview, target: &IssueTarget) -> bool {
     issue.connection_id == target.connection_id && issue.issue_id == target.issue_id
 }
 
+pub fn is_parent_for_relation(link_type: &str) -> bool {
+    link_type.eq_ignore_ascii_case("parent for")
+}
+
+pub fn is_subtask_of_relation(link_type: &str) -> bool {
+    link_type.eq_ignore_ascii_case("subtask of")
+}
+
+pub fn parent_key(issue: &TrackerIssuePreview) -> Option<String> {
+    if let Some(link) =
+        issue.linked_issues.iter().find(|link| is_subtask_of_relation(&link.link_type))
+    {
+        return Some(link.issue_id.clone());
+    }
+    let more_fields = &issue.details.as_ref()?.jira.as_ref()?.more_fields;
+    let (_, value) = more_fields.iter().find(|(kind, _)| *kind == JiraFieldKind::Parent)?;
+    value.split(copy::DETAIL_SEPARATOR).next().map(str::to_owned)
+}
+
 fn mentions_provider_work_branch(branch: &str, number: &str) -> bool {
     branch
         .strip_prefix(WORK_BRANCH_PREFIX)
@@ -540,6 +708,7 @@ impl IssuesModel {
     }
 
     pub fn set_draft(&mut self, draft: String) {
+        self.list_filters = None;
         self.draft = draft;
         self.stale();
         self.unlatch();
@@ -611,6 +780,7 @@ impl IssuesModel {
     }
 
     pub fn set_hide_reviewed(&mut self, hide: bool) {
+        self.list_filters = None;
         self.hide_reviewed = hide;
         self.stale();
     }
@@ -658,12 +828,14 @@ impl IssuesModel {
     }
 
     pub fn set_scope(&mut self, filter: IssueFilter) {
+        self.list_filters = None;
         self.filter = filter;
         self.listing = None;
         self.stale();
     }
 
     pub fn set_source(&mut self, source: Option<IssueOrigin>) {
+        self.list_filters = None;
         self.source = source;
         self.stale();
         if self.state == IssueStateFilter::Closed && !self.source.is_some_and(IssueOrigin::provider)
@@ -690,11 +862,18 @@ impl IssuesModel {
         &mut self,
         index: usize,
     ) -> Option<(u64, ProviderRepository, u64)> {
-        if details_complete(self.visible().get(index)?) {
+        let issue = *self.visible().get(index)?;
+        if details_complete(issue) && !self.provider_entry(issue)?.outdated {
             return None;
         }
         let (repository, number) = self.provider_target(index)?;
         Some((self.provider_detail_loads.begin(), repository, number))
+    }
+
+    pub fn outdated_provider_detail(&self) -> Option<usize> {
+        let index = self.selected_index()?;
+        let issue = *self.visible().get(index)?;
+        self.provider_entry(issue)?.outdated.then_some(index)
     }
 
     pub fn apply_provider_detail(&mut self, generation: u64, issue: &ProviderIssue) {
@@ -717,6 +896,32 @@ impl IssuesModel {
         if !complete {
             self.apply_provider_detail(generation, issue);
         }
+    }
+
+    pub fn append_provider_comment(
+        &mut self,
+        repository: &ProviderRepository,
+        number: u64,
+        comment: IssueComment,
+    ) {
+        let ProviderListing::Linked(linked) = &mut self.provider else { return };
+        if !linked.serves(repository) {
+            return;
+        }
+        let Some(entry) = linked.entries.iter_mut().find(|entry| entry.number == number) else {
+            return;
+        };
+        if let Some(count) = entry.preview.comment_count.as_mut() {
+            *count += 1;
+        }
+        self.provider_detail_loads.begin();
+        if details_complete(&entry.preview)
+            && let Some(comments) =
+                entry.preview.details.as_mut().and_then(|details| details.comments.as_mut())
+        {
+            comments.push(comment);
+        }
+        self.stale();
     }
 
     pub fn include_provider_reference(
@@ -911,10 +1116,8 @@ impl IssuesModel {
         self.cached_provider = false;
         self.provider_paging.busy = false;
         self.provider_failure_reported = false;
-        if !appended {
-            self.provider_detail_loads.begin();
-        }
         let Some((repository, page)) = outcome else {
+            self.provider_detail_loads.begin();
             self.provider = ProviderListing::Unlinked;
             self.stale();
             return false;
@@ -924,12 +1127,24 @@ impl IssuesModel {
             .as_ref()
             .is_some_and(|cursor| !self.provider_seen.insert(cursor.clone()));
         let next = page.next_cursor.filter(|_| !repeated);
-        let incoming =
+        let mut incoming: Vec<_> =
             page.items.iter().map(|issue| ProviderEntry::new(&repository, issue)).collect();
-        let mut entries = match (std::mem::take(&mut self.provider), appended) {
-            (ProviderListing::Linked(current), true) => current.entries,
-            _ => Vec::new(),
-        };
+        let mut entries = Vec::new();
+        match std::mem::take(&mut self.provider) {
+            ProviderListing::Linked(current) if appended => entries = current.entries,
+            ProviderListing::Linked(mut current) if current.serves(&repository) => {
+                for entry in &mut incoming {
+                    if let Some(earlier) =
+                        current.entries.iter_mut().find(|earlier| earlier.number == entry.number)
+                    {
+                        entry.keep_details(earlier);
+                    }
+                }
+            }
+            _ => {
+                self.provider_detail_loads.begin();
+            }
+        }
         append_new(&mut entries, incoming, |entry| entry.preview.issue_id.clone());
         self.provider = ProviderListing::Linked(ProviderIssues { repository, entries, next });
         self.stale();
@@ -940,6 +1155,7 @@ impl IssuesModel {
         let crossing =
             (state == IssueStateFilter::Closed) != (self.state == IssueStateFilter::Closed);
         self.provider_refresh |= crossing;
+        self.list_filters = None;
         self.state = state;
         self.stale();
         self.clear_cancelled();
@@ -1234,6 +1450,15 @@ impl IssuesModel {
 
     pub fn request(&mut self, key: &str) {
         self.requested = Some(key.to_owned());
+        if self.list_filters.is_none() {
+            self.list_filters = Some(ListFilters {
+                draft: self.draft.clone(),
+                source: self.source,
+                state: self.state,
+                filter: self.filter,
+                hide_reviewed: self.hide_reviewed,
+            });
+        }
         self.filter = IssueFilter::Open;
         self.stale();
     }
@@ -1256,9 +1481,11 @@ impl IssuesModel {
         };
         let mut shown = self.visible().iter().position(|issue| named(issue));
         if shown.is_none() && self.origins().any(|(issue, _)| named(issue)) {
+            let list_filters = self.list_filters.take();
             self.set_draft(String::new());
             self.set_hide_reviewed(false);
             self.set_source(None);
+            self.list_filters = list_filters;
             let category = self
                 .origins()
                 .find(|(issue, _)| named(issue))
@@ -1330,13 +1557,19 @@ impl IssuesModel {
     }
 
     pub fn can_follow_cursor(&self) -> bool {
-        self.comment.is_empty()
+        self.comment().is_empty()
             && self.pull_request_url.is_empty()
             && self.pull_request_title.is_empty()
             && !self.write_busy
     }
 
     pub fn select(&mut self, index: usize) -> Option<(u64, IssueTarget)> {
+        self.trail.clear();
+        self.saved_query_suspended = false;
+        self.navigate_to(index)
+    }
+
+    pub fn navigate_to(&mut self, index: usize) -> Option<(u64, IssueTarget)> {
         self.detail_expanded = false;
         let target = self.target(index);
         self.cursor.clone_from(&target);
@@ -1348,20 +1581,151 @@ impl IssuesModel {
                 None
             };
         }
-        self.detail_menu = false;
         self.selected = target;
         self.clear_transitions();
-        self.comment.clear();
         self.clear_pull_request();
+        self.queue_scroll_restore(Point::default());
         self.describe()
     }
 
-    pub fn deselect(&mut self) {
+    pub fn push_trail_entry(&mut self, target: IssueTarget, offset: Point<Pixels>) {
+        self.trail.push((target, offset));
+    }
+
+    pub fn pop_trail(&mut self) -> Option<(IssueTarget, Point<Pixels>)> {
+        self.trail.pop()
+    }
+
+    pub fn trail_head(&self) -> Option<&IssueTarget> {
+        self.trail.last().map(|(target, _)| target)
+    }
+
+    pub fn suspend_saved_query(&mut self) {
+        self.saved_query_suspended = true;
+    }
+
+    pub fn resume_saved_query(&mut self) -> bool {
+        std::mem::take(&mut self.saved_query_suspended)
+    }
+
+    pub fn saved_query_suspended(&self) -> bool {
+        self.saved_query_suspended
+    }
+
+    pub fn queue_scroll_restore(&mut self, offset: Point<Pixels>) {
+        self.pending_scroll_restore = Some(offset);
+    }
+
+    pub fn peek_scroll_restore(&self) -> Option<Point<Pixels>> {
+        self.pending_scroll_restore
+    }
+
+    pub fn take_scroll_restore(&mut self) -> Option<Point<Pixels>> {
+        self.pending_scroll_restore.take()
+    }
+
+    fn selected_key(&self) -> (&str, &str) {
+        match &self.selected {
+            Some(target) => (target.connection_id.as_str(), target.issue_id.as_str()),
+            None => ("", ""),
+        }
+    }
+
+    pub fn comment_order(&self) -> CommentOrder {
+        let (connection_id, issue_id) = self.selected_key();
+        self.toggles.comment_order(connection_id, issue_id)
+    }
+
+    pub fn toggle_comment_order(&mut self) {
+        if let Some(target) = self.selected.clone() {
+            self.toggles.toggle_comment_order(&target.connection_id, &target.issue_id);
+        }
+    }
+
+    pub fn comment_expanded(&self) -> &BTreeSet<usize> {
+        let (connection_id, issue_id) = self.selected_key();
+        self.toggles.comment_expanded(connection_id, issue_id)
+    }
+
+    pub fn toggle_comment(&mut self, index: usize) {
+        if let Some(target) = self.selected.clone() {
+            self.toggles.toggle_comment(&target.connection_id, &target.issue_id, index);
+        }
+    }
+
+    pub fn subtasks_show_all(&self) -> bool {
+        let (connection_id, issue_id) = self.selected_key();
+        self.toggles.subtasks_show_all(connection_id, issue_id)
+    }
+
+    pub fn toggle_subtasks_all(&mut self) {
+        if let Some(target) = self.selected.clone() {
+            self.toggles.toggle_subtasks_all(&target.connection_id, &target.issue_id);
+        }
+    }
+
+    pub fn linked_resolved_expanded(&self) -> &BTreeSet<u64> {
+        let (connection_id, issue_id) = self.selected_key();
+        self.toggles.linked_resolved_expanded(connection_id, issue_id)
+    }
+
+    pub fn toggle_linked_resolved(&mut self, group: u64) {
+        if let Some(target) = self.selected.clone() {
+            self.toggles.toggle_linked_resolved(&target.connection_id, &target.issue_id, group);
+        }
+    }
+
+    fn restore_list_filters(&mut self) -> bool {
+        let Some(kept) = self.list_filters.take() else { return false };
+        let ListFilters { draft, source, state, filter, hide_reviewed } = kept;
+        let reload = self.filter != filter || self.state != state;
+        self.draft = draft;
+        self.source = source;
+        self.state = state;
+        self.filter = filter;
+        self.hide_reviewed = hide_reviewed;
+        self.stale();
+        reload
+    }
+
+    pub fn abandon_reference(&mut self) -> bool {
+        self.requested.is_none() && self.selected.is_none() && self.restore_list_filters()
+    }
+
+    pub fn linkify(
+        &self,
+        id: &str,
+        text: &str,
+        binding: gitvane_core::issue_references::ReferenceBinding,
+    ) -> SharedString {
+        if let Some(cached) = self.linkify_cache.borrow().get(id)
+            && cached.source == text
+            && cached.prefixes == binding.prefixes
+            && cached.provider_path.as_deref() == binding.provider_path
+        {
+            return cached.result.clone();
+        }
+        let result = SharedString::from(super::linkify_issue_references(text, binding));
+        self.linkify_cache.borrow_mut().insert(
+            id.to_owned(),
+            LinkifiedText {
+                source: text.to_owned(),
+                prefixes: binding.prefixes.to_vec(),
+                provider_path: binding.provider_path.map(str::to_owned),
+                result: result.clone(),
+            },
+        );
+        result
+    }
+
+    pub fn deselect(&mut self) -> bool {
         self.selected = None;
+        self.trail.clear();
         self.detail_expanded = false;
-        self.detail_menu = false;
         self.status_menu = false;
+        self.saved_query_suspended = false;
         self.describe();
+        self.restore_list_filters()
     }
 
     fn describe(&mut self) -> Option<(u64, IssueTarget)> {
@@ -1401,6 +1765,10 @@ impl IssuesModel {
         }
     }
 
+    pub fn description_loading(&self) -> bool {
+        matches!(self.description, Description::Loading)
+    }
+
     pub fn detail_expanded(&self) -> bool {
         self.detail_expanded
     }
@@ -1408,14 +1776,6 @@ impl IssuesModel {
     pub fn expand_detail(&mut self) -> Option<(u64, IssueTarget)> {
         self.detail_expanded = self.selected.is_some();
         if matches!(self.description, Description::Idle) { self.describe() } else { None }
-    }
-
-    pub fn detail_menu_open(&self) -> bool {
-        self.detail_menu
-    }
-
-    pub fn set_detail_menu(&mut self, open: bool) {
-        self.detail_menu = open;
     }
 
     pub fn index_of(&self, key: &str) -> Option<usize> {
@@ -1500,11 +1860,16 @@ impl IssuesModel {
     }
 
     pub fn comment(&self) -> &str {
-        &self.comment
+        self.selected
+            .as_ref()
+            .and_then(|target| self.comments.get(target))
+            .map_or("", String::as_str)
     }
 
     pub fn set_comment(&mut self, comment: String) {
-        self.comment = comment;
+        if let Some(target) = &self.selected {
+            self.comments.insert(target.clone(), comment);
+        }
     }
 
     pub fn pull_request_url(&self) -> &str {
@@ -1523,8 +1888,26 @@ impl IssuesModel {
         self.pull_request_title = title;
     }
 
-    pub fn clear_comment(&mut self) {
-        self.comment.clear();
+    pub fn settle_comment(&mut self, target: &IssueTarget, posted: &str) {
+        let Some(added) =
+            self.comments.get(target).and_then(|draft| draft.trim_start().strip_prefix(posted))
+        else {
+            return;
+        };
+        let added = added.trim_start().to_owned();
+        self.comments.insert(target.clone(), added);
+    }
+
+    pub fn settle_pull_request(&mut self, target: &IssueTarget) {
+        if self.selected.as_ref() == Some(target) {
+            self.clear_pull_request();
+        }
+    }
+
+    pub fn settle_transitions(&mut self, target: &IssueTarget) {
+        if self.selected.as_ref() == Some(target) {
+            self.clear_transitions();
+        }
     }
 
     pub fn clear_pull_request(&mut self) {
@@ -1547,7 +1930,7 @@ impl IssuesModel {
     }
 
     pub fn comment_body(&self) -> Option<String> {
-        let body = self.comment.trim();
+        let body = self.comment().trim();
         (!body.is_empty()).then(|| body.to_owned())
     }
 

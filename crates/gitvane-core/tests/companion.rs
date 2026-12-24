@@ -22,6 +22,7 @@ use gitvane_core::review_drafts::{
     DraftChange, DraftPlace, change_review_draft_impl, load_review_draft_impl,
     remove_review_draft_comment_impl,
 };
+use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, create_stack_impl};
 use providers::companion_iroh::{CompanionAdmission, CompanionService};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
@@ -36,6 +37,7 @@ use reqwest::{Method, Request, StatusCode};
 use serde_json::json;
 use shared_errors::{CompanionRejection, Error, Result};
 use shared_types::DiffFileStatus;
+use shared_types::RepositoryAgentChoice;
 use shared_types::TeamRelay;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
@@ -43,13 +45,15 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::{RunToolGrant, ToolCallAnswerer, ToolCallInput};
 use shared_types::companion::{
-    CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionCapability, CompanionChange,
-    CompanionDevice, CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff,
-    CompanionHistory, CompanionHistoryCursor, CompanionIssueChange, CompanionIssueQuery,
-    CompanionIssueWrite, CompanionOutcome, CompanionPullRequest, CompanionPullRequestWrite,
-    CompanionReply, CompanionRepositoryWork, CompanionRepositoryWrite, CompanionRequest,
-    CompanionReviewSummary, CompanionReviewWrite, CompanionSwitchChoice, CompanionToolCall,
-    CompanionVerdict, CompanionWorkNote, CompanionWorkspace, CompanionWrite,
+    COMPANION_AGENT_START_TARGET, COMPANION_RUN_ORIGIN, CompanionAction, CompanionActionRecord,
+    CompanionAgentOptions, CompanionAgentPlace, CompanionAgentTask, CompanionAgentWork,
+    CompanionAgentWrite, CompanionAnchor, CompanionCapability, CompanionChange, CompanionDevice,
+    CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff, CompanionHistory,
+    CompanionHistoryCursor, CompanionIssueChange, CompanionIssueQuery, CompanionIssueWrite,
+    CompanionOutcome, CompanionPullRequest, CompanionPullRequestWrite, CompanionReply,
+    CompanionRepositoryWork, CompanionRepositoryWrite, CompanionRequest, CompanionReviewSummary,
+    CompanionReviewWrite, CompanionRewrite, CompanionRewritePreview, CompanionSwitchChoice,
+    CompanionToolCall, CompanionVerdict, CompanionWorkNote, CompanionWorkspace, CompanionWrite,
     MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
@@ -63,6 +67,7 @@ use shared_types::pull_request_snapshot::{
 };
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::review_draft_ipc::{ReviewDraftDto, ReviewDraftVerdictDto};
+use shared_types::{STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackProvenance};
 use shared_types::{SwitchChangesChoice, SwitchWithChangesRequest};
 use store::{
     AgentRunRecord, CommitOid, LocalDirectoryPath, OutboxState, ProviderRepositoryRecord,
@@ -70,6 +75,7 @@ use store::{
 };
 use team_docs::{DeviceId, KeyVault};
 use tokio::sync::mpsc;
+use workspace_runtime::agent_author::MAX_AUTHOR_TITLE_BYTES;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
@@ -2544,4 +2550,548 @@ async fn a_stash_that_would_conflict_is_refused_before_any_file_is_written() {
     let held = std::fs::read_to_string(worked.browsed.directory.path().join(WORKED)).unwrap();
     assert_eq!(held, "three\n");
     assert!(!worked.repository.index().unwrap().has_conflicts());
+}
+
+impl Worked {
+    async fn preview(&self, rewrite: CompanionRewrite) -> CompanionRewritePreview {
+        let repository = self.browsed.repository.clone();
+        match self.browsed.ask(CompanionRequest::RewritePreview { repository, rewrite }).await {
+            Ok(CompanionReply::RewritePreview { preview }) => preview,
+            reply => panic!("no preview: {reply:?}"),
+        }
+    }
+
+    fn commit_on_side(&self, content: &str) -> git2::Oid {
+        let main = self.repository.head().unwrap().name().unwrap().to_owned();
+        let side = format!("refs/heads/{SIDE}");
+        if self.repository.find_reference(&side).is_err() {
+            let base = self.repository.find_commit(self.head()).unwrap();
+            self.repository.branch(SIDE, &base, false).unwrap();
+        }
+        self.repository.set_head(&side).unwrap();
+        self.checkout();
+        let commit = self.commit(content);
+        self.repository.set_head(&main).unwrap();
+        self.checkout();
+        commit
+    }
+
+    fn checkout(&self) {
+        let mut checkout = git2::build::CheckoutBuilder::new();
+        checkout.force();
+        self.repository.checkout_head(Some(&mut checkout)).unwrap();
+    }
+
+    fn content(&self) -> String {
+        std::fs::read_to_string(self.browsed.directory.path().join(WORKED)).unwrap()
+    }
+}
+
+async fn rewriting() -> Worked {
+    let worked = worked().await;
+    worked.allow(CompanionCapability::RewriteRepository, true);
+    worked
+}
+
+fn confirmed(
+    rewrite: CompanionRewrite,
+    shown: &CompanionRewritePreview,
+) -> CompanionRepositoryWork {
+    CompanionRepositoryWork::Rewrite { rewrite, stamp: shown.stamp.clone() }
+}
+
+fn delete_side() -> CompanionRewrite {
+    CompanionRewrite::DeleteBranch { reference: format!("refs/heads/{SIDE}") }
+}
+
+#[tokio::test]
+async fn nothing_is_deleted_without_the_right_or_the_shown_preview() {
+    let worked = rewriting().await;
+    let head = worked.head();
+    worked.commit_on_side("side\n");
+    let shown = worked.preview(delete_side()).await;
+    let unshown = CompanionRepositoryWork::Rewrite { rewrite: delete_side(), stamp: String::new() };
+
+    let guessed = worked.run(1, head, unshown).await;
+    refused(guessed, CompanionRejection::StateChanged);
+    worked.allow(CompanionCapability::RewriteRepository, false);
+    let withdrawn = worked.run(2, head, confirmed(delete_side(), &shown)).await;
+    refused(withdrawn, CompanionRejection::CapabilityMissing);
+    let repository = worked.browsed.repository.clone();
+    let request = CompanionRequest::RewritePreview { repository, rewrite: delete_side() };
+    refused(worked.browsed.ask(request).await.map(drop), CompanionRejection::CapabilityMissing);
+
+    assert!(worked.repository.find_branch(SIDE, git2::BranchType::Local).is_ok());
+}
+
+#[tokio::test]
+async fn a_change_after_the_preview_refuses_every_kind_of_rewrite() {
+    let worked = rewriting().await;
+    worked.commit_on_side("side\n");
+    let head = worked.commit("two\n");
+    let commit = worked.repository.find_object(head, None).unwrap();
+    worked.repository.tag_lightweight("mark", &commit, false).unwrap();
+    worked.write("kept\n");
+    let mut stashing = git2::Repository::open(worked.browsed.directory.path()).unwrap();
+    let author = git2::Signature::now("a", "a@example.com").unwrap();
+    let stash = stashing.stash_save(&author, "kept", None).unwrap().to_string();
+    worked.write("local\n");
+    let rewrites = [
+        delete_side(),
+        CompanionRewrite::DeleteTag { name: "mark".to_owned() },
+        CompanionRewrite::DeleteStash { stash },
+        CompanionRewrite::Discard { file: None },
+    ];
+    let mut shown = Vec::new();
+    for rewrite in &rewrites {
+        shown.push(worked.preview(rewrite.clone()).await);
+    }
+
+    let first = worked.repository.find_commit(head).unwrap().parent_id(0).unwrap();
+    let first = worked.repository.find_object(first, None).unwrap();
+    worked.repository.branch(SIDE, first.as_commit().unwrap(), true).unwrap();
+    worked.repository.tag_lightweight("mark", &first, true).unwrap();
+    stashing.stash_drop(0).unwrap();
+    worked.write("local, then more\n");
+
+    assert_eq!(rewrites.len(), shown.len());
+    for (sequence, (rewrite, shown)) in (1..).zip(rewrites.into_iter().zip(shown)) {
+        let ran = worked.run(sequence, head, confirmed(rewrite, &shown)).await;
+        refused(ran, CompanionRejection::StateChanged);
+    }
+    assert_eq!(worked.content(), "local, then more\n");
+    assert!(worked.repository.find_reference("refs/tags/mark").is_ok());
+}
+
+#[tokio::test]
+async fn an_unmerged_branch_is_shown_with_its_commits_and_then_deleted() {
+    let worked = rewriting().await;
+    worked.commit_on_side("only there\n");
+
+    let shown = worked.preview(delete_side()).await;
+    assert_eq!((shown.merged, shown.count), (Some(false), 1));
+    assert_eq!(shown.commits[0].subject, "only there");
+    worked.run(1, worked.head(), confirmed(delete_side(), &shown)).await.unwrap();
+
+    assert!(worked.repository.find_branch(SIDE, git2::BranchType::Local).is_err());
+}
+
+#[tokio::test]
+async fn a_discard_from_the_phone_leaves_a_copy_that_can_be_restored() {
+    let worked = rewriting().await;
+    worked.write("local\n");
+    let rewrite = CompanionRewrite::Discard { file: None };
+
+    let shown = worked.preview(rewrite.clone()).await;
+    assert_eq!((shown.count, shown.files.clone()), (1, vec![WORKED.to_owned()]));
+    worked.run(1, worked.head(), confirmed(rewrite, &shown)).await.unwrap();
+
+    assert_eq!(worked.content(), "one\n");
+    let path = worked.browsed.directory.path().to_str().unwrap();
+    let saved = git_engine::list_discards(path).unwrap().entries;
+    assert_eq!(saved.len(), 1);
+    git_engine::restore_discard(path, &saved[0].id).unwrap();
+    assert_eq!(worked.content(), "local\n");
+}
+
+#[tokio::test]
+async fn a_rebase_with_conflicts_leaves_everything_as_before() {
+    let worked = rewriting().await;
+    worked.commit_on_side("theirs\n");
+    let head = worked.commit("ours\n");
+    let rewrite = CompanionRewrite::Rebase { onto: format!("refs/heads/{SIDE}") };
+
+    let shown = worked.preview(rewrite.clone()).await;
+    assert_eq!(shown.count, 1);
+    let ran = worked.run(1, head, confirmed(rewrite, &shown)).await;
+
+    refused(ran, CompanionRejection::RebaseConflicts);
+    assert_eq!(worked.head(), head);
+    assert_eq!(worked.content(), "ours\n");
+    assert_eq!(worked.repository.state(), git2::RepositoryState::Clean);
+}
+
+#[tokio::test]
+async fn a_forced_push_is_refused_when_the_remote_moved_after_the_preview() {
+    let worked = rewriting().await;
+    let branch = worked.branch();
+    let base = worked.head();
+    let (_directory, bare) = bare_origin(&worked);
+    let head = format!("refs/heads/{branch}");
+    let pushed = worked.commit("pushed\n");
+    let mut origin = worked.repository.find_remote("origin").unwrap();
+    origin.push(&[format!("{head}:{head}")], None).unwrap();
+    let mut config = worked.repository.config().unwrap();
+    config.set_str(&format!("branch.{branch}.remote"), "origin").unwrap();
+    config.set_str(&format!("branch.{branch}.merge"), &head).unwrap();
+    let base = worked.repository.find_object(base, None).unwrap();
+    worked.repository.reset(&base, git2::ResetType::Hard, None).unwrap();
+    let ours = worked.commit("rewritten\n");
+
+    let shown = worked.preview(CompanionRewrite::LeasePush).await;
+    assert_eq!((shown.count, shown.commits[0].subject.as_str()), (1, "pushed"));
+    let author = git2::Signature::now("b", "b@example.com").unwrap();
+    let held = bare.find_commit(pushed).unwrap();
+    let tree = held.tree().unwrap();
+    let theirs = bare.commit(Some(&head), &author, &author, "theirs", &tree, &[&held]).unwrap();
+    let ran = worked.run(1, ours, confirmed(CompanionRewrite::LeasePush, &shown)).await;
+
+    refused(ran, CompanionRejection::StateChanged);
+    assert_eq!(bare.refname_to_id(&head).unwrap(), theirs);
+}
+
+struct Linked {
+    _directory: tempfile::TempDir,
+    tree: std::path::PathBuf,
+    rewrite: CompanionRewrite,
+}
+
+async fn linked(worked: &Worked) -> Linked {
+    let directory = tempfile::tempdir().unwrap();
+    let tree = directory.path().join("tree");
+    worked.repository.worktree("tree", &tree, None).unwrap();
+    let listed = CompanionRequest::Worktrees { repository: worked.browsed.repository.clone() };
+    let worktree = match worked.browsed.ask(listed).await {
+        Ok(CompanionReply::Worktrees { worktrees }) => {
+            worktrees.into_iter().find(|held| held.name == "tree").unwrap().key
+        }
+        reply => panic!("no worktrees: {reply:?}"),
+    };
+    let rewrite = CompanionRewrite::DeleteWorktree { worktree };
+    Linked { _directory: directory, tree, rewrite }
+}
+
+impl Worked {
+    async fn refuses_to_show(&self, rewrite: CompanionRewrite, reason: CompanionRejection) {
+        let repository = self.browsed.repository.clone();
+        let request = CompanionRequest::RewritePreview { repository, rewrite };
+        refused(self.browsed.ask(request).await.map(drop), reason);
+    }
+}
+
+#[tokio::test]
+async fn a_worktree_with_a_commit_only_it_holds_is_not_deleted() {
+    let worked = rewriting().await;
+    let linked = linked(&worked).await;
+    let held = git2::Repository::open(&linked.tree).unwrap();
+    held.set_head_detached(worked.head()).unwrap();
+
+    worked.refuses_to_show(linked.rewrite, CompanionRejection::WorktreeHoldsFiles).await;
+
+    assert!(linked.tree.is_dir());
+}
+
+#[tokio::test]
+async fn a_worktree_with_an_ignored_file_is_not_deleted() {
+    let worked = rewriting().await;
+    let linked = linked(&worked).await;
+    let info = worked.repository.path().join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("exclude"), ".env\n").unwrap();
+    std::fs::write(linked.tree.join(".env"), "secret\n").unwrap();
+
+    worked.refuses_to_show(linked.rewrite, CompanionRejection::WorktreeHoldsFiles).await;
+
+    assert!(linked.tree.join(".env").is_file());
+}
+
+#[tokio::test]
+async fn an_annotated_tag_written_again_after_the_preview_stays() {
+    let worked = rewriting().await;
+    let commit = worked.repository.find_object(worked.head(), None).unwrap();
+    let author = git2::Signature::now("a", "a@example.com").unwrap();
+    worked.repository.tag("mark", &commit, &author, "first", false).unwrap();
+    let rewrite = CompanionRewrite::DeleteTag { name: "mark".to_owned() };
+    let shown = worked.preview(rewrite.clone()).await;
+
+    worked.repository.tag("mark", &commit, &author, "second", true).unwrap();
+    let ran = worked.run(1, worked.head(), confirmed(rewrite, &shown)).await;
+
+    refused(ran, CompanionRejection::StateChanged);
+    assert!(worked.repository.find_reference("refs/tags/mark").is_ok());
+}
+
+#[tokio::test]
+async fn a_rebase_over_a_merge_is_left_to_the_computer() {
+    let worked = rewriting().await;
+    let side = worked.commit_on_side("side\n");
+    let head = worked.repository.find_commit(worked.head()).unwrap();
+    let side = worked.repository.find_commit(side).unwrap();
+    let author = git2::Signature::now("a", "a@example.com").unwrap();
+    let tree = head.tree().unwrap();
+    worked
+        .repository
+        .commit(Some("HEAD"), &author, &author, "merge", &tree, &[&head, &side])
+        .unwrap();
+    worked.commit_on_side("more\n");
+
+    let rewrite = CompanionRewrite::Rebase { onto: format!("refs/heads/{SIDE}") };
+    worked.refuses_to_show(rewrite, CompanionRejection::RebaseOverMerge).await;
+}
+
+struct Running;
+
+impl StackJobContext for Running {
+    fn cancellation_requested(&self) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn complete_safe_point_cancellation(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restack_that_would_conflict_is_not_offered_and_moves_nothing() {
+    let worked = rewriting().await;
+    let trunk = worked.branch();
+    let fork = worked.head();
+    let feature = worked.commit_on_side("feature\n");
+    let moved = worked.commit("trunk\n");
+    worked.repository.set_head(&format!("refs/heads/{SIDE}")).unwrap();
+    worked.checkout();
+    let path = worked.browsed.directory.path().canonicalize().unwrap();
+    let identity = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let stack = Stack {
+        id: StackId::new("phone".to_owned()),
+        repository_identity: identity.to_str().unwrap().to_owned(),
+        trunk_branch: trunk.clone(),
+        display_name: None,
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![StackNode {
+            branch_name: SIDE.to_owned(),
+            tip_oid: feature.to_string(),
+            provider_binding: None,
+        }],
+        edges: vec![StackEdge {
+            child_branch: SIDE.to_owned(),
+            parent_branch: trunk.clone(),
+            fork_oid: fork.to_string(),
+            primary: true,
+        }],
+        native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
+    };
+    let store = Arc::clone(&worked.browsed.desktop.store);
+    let repository = path.to_str().unwrap().to_owned();
+    tokio::task::spawn_blocking(move || {
+        create_stack_impl(&STACK_SERVICES, store, repository, stack, path, &Running)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+
+    worked.refuses_to_show(CompanionRewrite::Restack, CompanionRejection::RebaseConflicts).await;
+
+    assert_eq!(worked.repository.refname_to_id(&format!("refs/heads/{SIDE}")).unwrap(), feature);
+    assert_eq!(worked.repository.refname_to_id(&format!("refs/heads/{trunk}")).unwrap(), moved);
+}
+
+struct Starting {
+    browsed: Browsed,
+    host: CompanionHost,
+    services: Arc<RunServices>,
+}
+
+async fn starting() -> Starting {
+    let browsed = browsed().await;
+    let Desktop { store, session, .. } = &browsed.desktop;
+    committed(&git2::Repository::open(browsed.directory.path()).unwrap(), "one");
+    let services = services_of(&browsed.desktop);
+    let runs = Arc::clone(&services);
+    let host = CompanionHost::new(
+        Arc::clone(session),
+        Arc::new(move || Ok(Arc::clone(&runs))),
+        Arc::new(ProviderEnvironment::from_store(Arc::clone(store), SpendCaller::Cli).unwrap()),
+        no_routes(),
+    );
+    let started = Starting { browsed, host, services };
+    started.may_start(true);
+    started
+}
+
+impl Starting {
+    fn may_start(&self, allowed: bool) {
+        let store = &self.browsed.desktop.store;
+        let device = self.browsed.phone.to_hex();
+        allow_companion(store, &device, CompanionCapability::StartAgents, allowed).unwrap();
+    }
+
+    fn choose(&self, choice: RepositoryAgentChoice) {
+        let path = self.browsed.directory.path().to_str().unwrap();
+        self.services.set_repository_choice(path, choice).unwrap();
+    }
+
+    async fn options(&self) -> Result<CompanionAgentOptions> {
+        let repository = self.browsed.repository.clone();
+        let request = CompanionRequest::AgentOptions { repository, executions_only: false };
+        match replied(&self.host, self.browsed.phone, request).await? {
+            CompanionReply::AgentOptions { options } => Ok(options),
+            reply => panic!("no agent options: {reply:?}"),
+        }
+    }
+
+    async fn start(&self, sequence: u64, task: CompanionAgentTask) -> Result<()> {
+        let work = CompanionAgentWork::StartRun { task, account: None };
+        let repository = self.browsed.repository.clone();
+        let action = CompanionAction::Agent(CompanionAgentWrite { repository, work });
+        ask(&self.host, self.browsed.phone, act(sequence, action)).await
+    }
+}
+
+fn written(title: &str, instructions: &str, stamp: &str) -> CompanionAgentTask {
+    CompanionAgentTask {
+        title: title.to_owned(),
+        instructions: instructions.to_owned(),
+        branch: "main".to_owned(),
+        branch_head: HEAD.to_owned(),
+        stamp: stamp.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn a_phone_starts_no_agent_until_the_computer_allowed_them_in_the_repository() {
+    let starting = starting().await;
+
+    assert_eq!(starting.options().await.unwrap().place, CompanionAgentPlace::NotChosen);
+    let unchosen = starting.start(1, written("Fix", "Do it", "")).await;
+    refused(unchosen, CompanionRejection::AgentChoiceNeeded);
+
+    starting.choose(RepositoryAgentChoice::NotAllowed);
+    let options = starting.options().await.unwrap();
+    assert_eq!(options.place, CompanionAgentPlace::NotAllowed);
+    assert!(options.branches.is_empty() && options.accounts.is_empty());
+    let barred = starting.start(2, written("Fix", "Do it", "")).await;
+    refused(barred, CompanionRejection::AgentChoiceNeeded);
+}
+
+#[tokio::test]
+async fn a_choice_changed_after_the_phone_showed_the_sheet_starts_nothing() {
+    let starting = starting().await;
+    starting.choose(RepositoryAgentChoice::OnThisComputer);
+    let shown = starting.options().await.unwrap();
+    let current = shown.branches.iter().find(|branch| branch.current).unwrap();
+    let mut task = written("Fix", "Do it", &shown.stamp);
+    task.branch.clone_from(&current.name);
+    task.branch_head.clone_from(&current.head);
+
+    starting.choose(RepositoryAgentChoice::InMicroVm);
+    refused(starting.start(1, task.clone()).await, CompanionRejection::StateChanged);
+    starting.choose(RepositoryAgentChoice::NotAllowed);
+    refused(starting.start(2, task).await, CompanionRejection::AgentChoiceNeeded);
+}
+
+#[tokio::test]
+async fn one_sequence_number_is_one_attempt_to_start() {
+    let starting = starting().await;
+    let task = written("Fix", "Do it", "");
+
+    refused(starting.start(1, task.clone()).await, CompanionRejection::AgentChoiceNeeded);
+    refused(starting.start(1, task).await, CompanionRejection::ActionReplayed);
+
+    let device = starting.browsed.phone.to_hex();
+    let store = &starting.browsed.desktop.store;
+    let logged = store::list_companion_actions(store, Some(&device)).unwrap();
+    assert_eq!(logged.len(), 1);
+    assert!(logged[0].target.starts_with(COMPANION_AGENT_START_TARGET));
+}
+
+#[tokio::test]
+async fn a_phone_whose_right_to_start_was_taken_back_neither_reads_nor_starts() {
+    let starting = starting().await;
+    starting.choose(RepositoryAgentChoice::OnThisComputer);
+    starting.options().await.unwrap();
+
+    starting.may_start(false);
+
+    refused(starting.options().await.map(drop), CompanionRejection::CapabilityMissing);
+    let started = starting.start(1, written("Fix", "Do it", "")).await;
+    refused(started, CompanionRejection::CapabilityMissing);
+}
+
+#[tokio::test]
+async fn task_text_from_a_phone_is_bounded_and_holds_no_control_characters() {
+    let starting = starting().await;
+    let long = "t".repeat(MAX_AUTHOR_TITLE_BYTES + 1);
+    let unfit = [
+        ("", "Do it"),
+        (long.as_str(), "Do it"),
+        ("two\nlines", "Do it"),
+        ("Fix\u{202e}txt", "Do it"),
+        ("Fix", "  "),
+        ("Fix", "bell\u{7}"),
+    ];
+
+    for (sequence, (title, instructions)) in (1..).zip(unfit) {
+        let started = starting.start(sequence, written(title, instructions, "")).await;
+        refused(started, CompanionRejection::MessageInvalid);
+    }
+}
+
+#[tokio::test]
+async fn a_phone_starts_five_agents_in_ten_minutes_at_most() {
+    let desktop = desktop();
+    let (_repository, phone, _run) = phone_with_run(&desktop).await;
+    let store = &desktop.store;
+    let device = phone.to_hex();
+    allow_companion(store, &device, CompanionCapability::StartAgents, true).unwrap();
+    let begin = |sequence: u64, target: &str, at_ms| {
+        let action = CompanionActionRecord {
+            device: device.clone(),
+            fingerprint: phone.fingerprint(),
+            name: "Phone".to_owned(),
+            sequence,
+            capability: CompanionCapability::StartAgents,
+            approve: None,
+            target: target.to_owned(),
+            at_ms,
+            outcome: CompanionOutcome::Started,
+        };
+        store::begin_companion_action(store, &action).map(drop)
+    };
+    let start = format!("{COMPANION_AGENT_START_TARGET} next");
+
+    for sequence in 1..=5 {
+        begin(sequence, &start, 2 * MINUTE_MS).unwrap();
+    }
+    refused(begin(6, &start, 11 * MINUTE_MS), CompanionRejection::AgentStartLimit);
+    begin(7, "pause", 11 * MINUTE_MS).unwrap();
+    begin(8, &start, 12 * MINUTE_MS).unwrap();
+}
+
+#[tokio::test]
+async fn an_error_after_the_right_was_checked_leaves_the_outcome_unknown() {
+    let desktop = desktop();
+    let (_repository, phone, run_id) = phone_with_run(&desktop).await;
+    let device = phone.to_hex();
+    allow_companion(&desktop.store, &device, CompanionCapability::StartAgents, true).unwrap();
+    let services = services_of(&desktop);
+    let host = CompanionHost::new(
+        Arc::clone(&desktop.session),
+        Arc::new(move || Ok(Arc::clone(&services))),
+        Arc::new(
+            ProviderEnvironment::from_store(Arc::clone(&desktop.store), SpendCaller::Cli).unwrap(),
+        ),
+        no_routes(),
+    );
+    let repository = first_repository(&host, phone).await;
+    let work = CompanionAgentWork::PauseRun { run_id, revision: 0 };
+    let action = CompanionAction::Agent(CompanionAgentWrite { repository, work });
+
+    refused(ask(&host, phone, act(1, action)).await, CompanionRejection::OutcomeUnknown);
+}
+
+#[tokio::test]
+async fn the_mark_of_a_phone_is_not_counted_as_a_model_vendor() {
+    let desktop = desktop();
+    let run_id = AgentRunId::generate().unwrap();
+    let mut record = queued_run(run_id, "repository".to_owned());
+    record.run.provider = Some(format!("{COMPANION_RUN_ORIGIN}Telephone"));
+    desktop.store.insert_agent_run(record).await.unwrap();
+
+    let tools = desktop.store.list_agent_run_tools("repository".to_owned()).await.unwrap();
+
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[&run_id].provider, None);
 }

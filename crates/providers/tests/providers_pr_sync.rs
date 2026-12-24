@@ -415,6 +415,11 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     capped_mr["state"] = json!("closed");
     capped_mr["closed_at"] = json!("2026-09-08T12:00:00Z");
     capped_mr["changes_count"] = json!("1000+");
+    capped_mr["labels"] = json!([
+        { "name": "bug", "color": "00aabb" },
+        { "name": "urgent", "color": "#d9534f" },
+        { "name": "docs", "color": "url(x)" },
+    ]);
     let items = json!([mr, capped_mr]);
     let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
     let adapter = test_gitlab_adapter(scope.clone(), transport.clone());
@@ -444,6 +449,17 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     assert!(item.facts.deletions.is_none());
     assert_eq!(item.facts.changes_count, Some(7));
     assert!(!item.facts.changes_count_capped);
+    let label_colors: Vec<_> = page.items[1]
+        .display
+        .labels
+        .iter()
+        .flatten()
+        .map(|label| (label.name.as_str(), label.color.as_deref()))
+        .collect();
+    assert_eq!(
+        label_colors,
+        [("bug", Some("#00aabb")), ("urgent", Some("#d9534f")), ("docs", None)]
+    );
     assert_eq!(page.items[1].facts.changes_count, None);
     assert!(page.items[1].facts.changes_count_capped);
     assert_eq!(page.items[1].state, PullRequestSyncState::Closed);

@@ -140,4 +140,24 @@ pub enum CompanionRejection {
     ActionUnconfirmed,
     #[error("the computer refused the request for a reason this app does not know")]
     HostRefused,
+    #[error("this worktree is kept; remove it on the computer")]
+    WorktreeProtected,
+    #[error("a copy of the changes cannot be saved; discard on the computer")]
+    DiscardNotSaved,
+    #[error("conflicts; nothing was changed, do it on the computer")]
+    RebaseConflicts,
+    #[error("there is nothing to do here")]
+    NothingToDo,
+    #[error("this worktree has files that are only here; delete it on the computer")]
+    WorktreeHoldsFiles,
+    #[error("the range contains merges; rebase on the computer")]
+    RebaseOverMerge,
+    #[error("choose on the computer first whether agents may start in this repository")]
+    AgentChoiceNeeded,
+    #[error("agents are not set up on the computer; set them up there")]
+    AgentSetupNeeded,
+    #[error("too many agent starts from this phone; wait ten minutes")]
+    AgentStartLimit,
+    #[error("this commit comes from outside the repository; start it on the computer")]
+    AgentConfirmationNeeded,
 }

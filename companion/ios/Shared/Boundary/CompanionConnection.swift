@@ -29,7 +29,10 @@ protocol CompanionConnection: AnyObject, Sendable {
         async throws -> CompanionFileDiff
     func refs(repository: String) async throws -> CompanionRefs
     func stashes(repository: String) async throws -> CompanionStashes
+    func rewritePreview(repository: String, rewrite: CompanionRewrite) async throws
+        -> CompanionRewritePreview
     func workspace(repository: String) async throws -> CompanionWorkspace
+    func agentOptions(repository: String, executionsOnly: Bool) async throws -> CompanionAgentOptions
     func pullRequest(repository: String, number: UInt64) async throws -> CompanionPullRequest
     func jobLog(repository: String, check: String) async throws -> CompanionJobLog
     func reviewerCandidates(repository: String, query: String) async throws -> [ReviewerCandidate]

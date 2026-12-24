@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, FlowRejection, Result};
@@ -745,6 +745,10 @@ impl FlowLibraryModel {
 
     pub fn set_run_filter(&mut self, filter: RunFilter) {
         self.runs.set_filter(filter);
+    }
+
+    pub fn apply_starters(&mut self, starters: HashMap<String, String>) {
+        self.runs.set_starters(starters);
     }
 
     pub fn apply_executions(&mut self, flow_id: &str, executions: Vec<FlowExecution>) {

@@ -10,6 +10,7 @@ use shared_types::{StackOperationId, StackRefreshedCheckout};
 #[cfg(not(target_os = "macos"))]
 use crate::checkout_filters::require_unfiltered_checkout;
 use crate::discard::marked_changes;
+use crate::native_rebase::added_path_collision;
 use crate::path_identity::encode;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{LinkedWorktreeWriteGuard, git_err};
@@ -472,7 +473,10 @@ pub(super) fn require_present_checkouts(checkouts: &[CheckedOutBranch]) -> Resul
     Ok(())
 }
 
-pub(super) fn require_clean_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
+pub(super) fn require_clean_checkouts(
+    checkouts: &[CheckedOutBranch],
+    moves: &[BranchMove],
+) -> Result<(), Error> {
     for checkout in checkouts {
         let Some(repository) = open_checkout(checkout)? else {
             continue;
@@ -499,6 +503,16 @@ pub(super) fn require_clean_checkouts(checkouts: &[CheckedOutBranch]) -> Result<
                 worktree_path: checkout.worktree_path.display().to_string(),
                 paths: marked.iter().map(|path| encode(path)).collect(),
             }));
+        }
+        for moved in moves.iter().filter(|moved| moved.branch_name == checkout.branch_name) {
+            let head = head_commit(&repository)?;
+            if let Some(path) = added_path_collision(&repository, head, &[moved.target])? {
+                return Err(rejected(StackRejection::StackCheckoutRefreshUntrackedCollision {
+                    branch_name: checkout.branch_name.clone(),
+                    worktree_path: checkout.worktree_path.display().to_string(),
+                    untracked_path: path.display().to_string(),
+                }));
+            }
         }
     }
     Ok(())

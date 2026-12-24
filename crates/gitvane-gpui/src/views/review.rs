@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueScope};
@@ -37,7 +38,10 @@ use crate::element_ids::{
 use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
 };
-use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, track_routine, tracked_view};
+use crate::jobs::{
+    BackgroundJobs, JobCanceller, JobOutcome, settle, track, track_cancellable, track_routine,
+    tracked_view,
+};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
     report_syntax_failures,
@@ -47,8 +51,8 @@ use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckDetail, CheckLog, CiInsightsBody,
     CommentRef, CommentTarget, CommitCard, ComposerSurface, ConstellationSession,
     DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout, DraftComposer,
-    DraftRecoveryAction, InspectionRequest, LineAnchor, LineRange, MarkChange, OwnershipEffect,
-    OwnershipGapsModel, PreviewFile, PreviewRuntimeState, ProviderReviewModel,
+    DraftRecoveryAction, InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, MarkChange,
+    OwnershipEffect, OwnershipGapsModel, PreviewFile, PreviewRuntimeState, ProviderReviewModel,
     PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
     PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups,
     ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns, ReviewSideTab, ReviewStackNav, ReviewTarget,
@@ -58,8 +62,8 @@ use crate::model::{
     prepare_files, read_files, refused, replay_held, split_status_diagnostics, thread_slot,
 };
 use crate::model::{
-    CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
-    ReviewThread, ReviewThreadsStatus,
+    CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, PictureId,
+    ReviewAvailability, ReviewThread, ReviewThreadsStatus,
 };
 use crate::molecules::{
     DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen, TicketLinks,
@@ -68,7 +72,7 @@ use crate::molecules::{
 use crate::organisms::{
     BlameTools, CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction,
     ComposerBuilder, DependencyLens, DetailPlacement, DiffViewer, FocusAction, HunkAction,
-    HunkStepAction, LayoutAction, NodeCanvas, PendingEdit, PullRequestDetail,
+    HunkStepAction, LayoutAction, LfsDownloadAction, NodeCanvas, PendingEdit, PullRequestDetail,
     RepositoryPullRequestsHandler, RerunUi, ReviewAction, ReviewGutters, ReviewHandler,
     ReviewMarkControl, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
     check_log_modal, diff_viewer, discard_confirmation, node_canvas, pull_request_detail,
@@ -78,7 +82,7 @@ use crate::organisms::{
 use crate::organisms::{CardReview, ThreadAction, ThreadIntent};
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
-use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture};
+use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture, is_remote_path};
 use crate::shortcuts::{
     REVIEW_NEXT_PULL_REQUEST_ID, REVIEW_PREVIOUS_PULL_REQUEST_ID, ShortcutRegistry,
 };
@@ -97,8 +101,8 @@ use shared_types::provider::{
     ProviderReviewStatus, ProviderReviewSubmit,
 };
 use shared_types::{
-    AgentRunId, DiffLine, DiffSide, DiffTarget, ReviewAnalysisScope, ReviewNodeId,
-    ReviewRepositoryProgress,
+    AgentRunId, DiffLine, DiffSide, DiffTarget, LfsDownloadRequest, LfsPreviewUse,
+    ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress,
 };
 use tokio::sync::{broadcast, mpsc, watch};
 
@@ -2358,6 +2362,156 @@ impl ReviewView {
         });
     }
 
+    fn reload_lfs_image(
+        &mut self,
+        oid: &str,
+        generation: u64,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let renderer = cx.svg_renderer();
+        let wanted = self.model.diff().wanted();
+        let matches: Vec<PictureId> = self
+            .model
+            .diff()
+            .pending_images()
+            .into_iter()
+            .filter(|picture| picture.oid == oid)
+            .collect();
+        for picture in &matches {
+            self.model.diff_mut().reset_image(picture);
+        }
+        let loads = matches
+            .into_iter()
+            .map(|picture| {
+                let (path, renderer) = (path.clone(), renderer.clone());
+                let loading =
+                    self.runtime.image_blob(path, picture.clone(), wanted.clone(), renderer);
+                (picture, loading)
+            })
+            .collect();
+        load_diff_images(
+            &self.jobs,
+            &self.messages,
+            generation,
+            loads,
+            |view: &mut Self| view.model.diff_mut(),
+            cx,
+        );
+    }
+
+    fn reload_lfs_uasset(
+        &mut self,
+        oid: &str,
+        generation: u64,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self
+            .model
+            .diff()
+            .pending_uassets()
+            .into_iter()
+            .find(|(_, blob)| blob.oid.as_deref() == Some(oid));
+        let Some((key, source)) = found else {
+            return;
+        };
+        self.model.diff_mut().reset_uasset(&key);
+        let loading = self.runtime.uasset_summary(path, source);
+        load_diff_uassets(
+            &self.jobs,
+            &self.messages,
+            generation,
+            vec![(key, loading)],
+            |view: &mut Self| view.model.diff_mut(),
+            cx,
+        );
+    }
+
+    fn apply_lfs_download(
+        &mut self,
+        oid: &str,
+        preview: LfsPreviewUse,
+        size: u64,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.model.diff().generation();
+        match preview {
+            LfsPreviewUse::Image => self.reload_lfs_image(oid, generation, path, cx),
+            LfsPreviewUse::Uasset => self.reload_lfs_uasset(oid, generation, path, cx),
+            LfsPreviewUse::Text => {
+                if self.model.diff_mut().mark_lfs_found(oid, size) {
+                    self.load_local_diff(cx);
+                }
+            }
+        }
+    }
+
+    fn start_lfs_download(&mut self, target: LfsDownloadTarget, cx: &mut Context<Self>) {
+        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            return;
+        };
+        if self.model.diff().is_downloading_lfs(&target.oid) {
+            return;
+        }
+        self.model.diff_mut().set_downloading_lfs(target.oid.clone(), true);
+        cx.notify();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let canceller: JobCanceller = {
+            let cancelled = Arc::clone(&cancelled);
+            Rc::new(move |_id: u64, _cx: &mut App| {
+                cancelled.store(true, std::sync::atomic::Ordering::SeqCst)
+            })
+        };
+        let request = LfsDownloadRequest {
+            blob_oid: target.oid.clone(),
+            remote_name: None,
+            preview: target.preview,
+        };
+        let loading = self.runtime.download_lfs_object(path.clone(), request, cancelled);
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let oid = target.oid.clone();
+        let preview = target.preview;
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track_cancellable(
+                &jobs,
+                &messages,
+                copy::LFS_DOWNLOAD_JOB_LABEL,
+                canceller,
+                loading,
+                cx,
+            )
+            .await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                view.model.diff_mut().set_downloading_lfs(oid.clone(), false);
+                match outcome {
+                    Ok(result) => view.apply_lfs_download(&oid, preview, result.size, path, cx),
+                    Err(error) if crate::jobs::is_cancelled(&error) => {}
+                    Err(error) => {
+                        let key = MessageKey::bare(
+                            format!("lfs-download:{oid}"),
+                            MessageKind::LfsDownloadFailed,
+                        );
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_keyed(
+                                key,
+                                copy::LFS_DOWNLOAD_FAILED,
+                                Some(error.to_string()),
+                                cx,
+                            )
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn load_sources(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let requests = self.model.diff_mut().source_requests();
         if requests.is_empty() {
@@ -3879,6 +4033,16 @@ impl Render for ReviewView {
             Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_blame(cx)))
         };
         let on_blame_hover = Self::blame_hover_action(&entity);
+        let on_lfs_download: LfsDownloadAction = {
+            let entity = entity.clone();
+            Rc::new(move |target: LfsDownloadTarget, cx: &mut App| {
+                entity.update(cx, |view, cx| view.start_lfs_download(target, cx));
+            })
+        };
+        let lfs_remote = match &self.linked {
+            Some(linked) => is_remote_path(&linked.path),
+            None => true,
+        };
         let picture_of = |email: &str| self.model.picture_of(email);
         let head = self.model.blame_target().map(|target| target.revision);
         let blame_card = self.blame_card_host(cx);
@@ -3936,6 +4100,8 @@ impl Render for ReviewView {
                     on_toggle: &on_mark,
                 }),
                 relation: None,
+                on_lfs_download: &on_lfs_download,
+                lfs_remote,
             },
             &on_layout,
         );

@@ -150,6 +150,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "issue.tracker.browse",
     "issue.provider.browse",
     "issue.provider.transition",
+    "issue.provider.comment",
     "issue.comment",
     "issue.set",
     "issue.time",
@@ -239,6 +240,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "stack.land",
     "stack.land-recover",
     "stack.bind-provider",
+    "lfs.download",
 ];
 const BRANCH_DELETE_TOOL: &str = "branch.delete";
 const REMOTE_BRANCH_ARGS: [&str; 2] = ["on_remote", "into"];

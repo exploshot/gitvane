@@ -6,8 +6,8 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
-    action_click, badge, caps_title, edit_action, icon_button, label_badge, muted_text, press_if,
-    surface, text_input,
+    action_click, badge, caps_title, edit_action, icon_button, label_badge, meta_text, muted_text,
+    press_if, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,9 +25,10 @@ use crate::model::{
     ReviewVerdict, ReviewerView, comment_block, control_block, link_references,
 };
 use crate::molecules::{
-    DraftEditor, DropdownAlign, IssueOpen, SwitcherChoice, assignee_stack, choice_row,
-    control_button, draft_editor, dropdown_host, empty_state, issue_key_links, outbox_conflict_row,
-    pull_request_action_bar, pull_request_summary,
+    DetailColumns, DetailHeader, DraftEditor, DropdownAlign, IssueOpen, SwitcherChoice,
+    assignee_stack, choice_row, control_button, detail_columns, detail_header, draft_editor,
+    dropdown_host, empty_state, issue_key_links, outbox_conflict_row, pr_person_row,
+    pr_state_badges, pull_request_action_bar, section_frame,
 };
 use crate::organisms::conversation_comment_row;
 use crate::organisms::{
@@ -72,9 +73,7 @@ fn section_with_action(
     action: Option<AnyElement>,
     body: impl IntoElement,
 ) -> Div {
-    layout::column(layout::COMPACT)
-        .child(gpui_base::h_flex().justify_between().child(caps_title(title)).children(action))
-        .child(div().min_w_0().child(body))
+    section_frame(caps_title(title), action, Some(body.into_any_element()))
 }
 
 fn outbox_section(conflicts: &OutboxConflicts<'_>) -> Option<Div> {
@@ -321,7 +320,7 @@ fn reviewers_section(
     )
 }
 
-fn sections(
+fn side_sections(
     props: &PullRequestDetail<'_>,
     bar: &PullRequestBarView,
     on_action: &RepositoryPullRequestsHandler,
@@ -362,23 +361,25 @@ fn sections(
             .map(|designation| section(copy::REPO_PR_SECTION_STACK, body_text(designation))),
         issue_key_links(REPO_PR_ISSUES_ID, props.issues, props.on_issue)
             .map(|issues| section(copy::REPO_PR_SECTION_ISSUES, issues)),
-        detail.description.as_deref().map(|text| {
-            let text = link_references(text, row.reference_urls.as_deref());
-            let images = crate::description_images::DescriptionImages::new(
-                &row.connection_id,
-                &row.repository_remote_id,
-                &row.repository,
-                row.head.as_ref().and_then(|head| head.branch.as_deref()),
-            );
-            section(
-                copy::REPO_PR_SECTION_DESCRIPTION,
-                div().type_primary().child(images.wrap(REPO_PR_DESCRIPTION_ID, text)),
-            )
-        }),
     ]
     .into_iter()
     .flatten()
     .collect()
+}
+
+fn description_section(row: &PullRequestRowView) -> Option<Div> {
+    let text = row.detail.description.as_deref()?;
+    let text = link_references(text, row.reference_urls.as_deref());
+    let images = crate::description_images::DescriptionImages::new(
+        &row.connection_id,
+        &row.repository_remote_id,
+        &row.repository,
+        row.head.as_ref().and_then(|head| head.branch.as_deref()),
+    );
+    Some(section(
+        copy::REPO_PR_SECTION_DESCRIPTION,
+        div().type_primary().child(images.wrap(REPO_PR_DESCRIPTION_ID, text)),
+    ))
 }
 
 pub fn detail_frame(placement: DetailPlacement, header: Div, body: Div) -> Stateful<Div> {
@@ -426,32 +427,49 @@ pub fn pull_request_detail(
     on_action: &RepositoryPullRequestsHandler,
 ) -> AnyElement {
     let row = detail.row;
+    let bar = &detail.bar;
+    let side = layout::column(layout::NORMAL).children(side_sections(detail, bar, on_action));
+    let read = layout::column(layout::NORMAL)
+        .children(description_section(row))
+        .children(detail.conversation.and_then(conversation_section))
+        .children(
+            ReviewTarget::from_row(row)
+                .repository()
+                .is_ok()
+                .then(|| comment_composer(bar, comment_block(row, bar), on_action)),
+        )
+        .children(detail.outbox.as_ref().and_then(outbox_section))
+        .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
+        .children(
+            detail.preview.map(|preview| pr_preview_panel(preview, PreviewSide::Head, on_action)),
+        )
+        .children(
+            detail.comparison.map(|comparison| preview_comparison_panel(comparison, on_action)),
+        );
     detail_frame(
         detail.placement,
-        div().child(pull_request_summary(row)).child(pull_request_action_bar(
-            row,
-            &detail.bar,
-            RepositoryPullRequestsAction::bar,
-            on_action,
-        )),
         div()
-            .children(sections(detail, &detail.bar, on_action))
-            .children(detail.conversation.and_then(conversation_section))
-            .children(
-                ReviewTarget::from_row(row).repository().is_ok().then(|| {
-                    comment_composer(&detail.bar, comment_block(row, &detail.bar), on_action)
-                }),
-            )
-            .children(detail.outbox.as_ref().and_then(outbox_section))
-            .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
-            .children(
-                detail
-                    .preview
-                    .map(|preview| pr_preview_panel(preview, PreviewSide::Head, on_action)),
-            )
-            .children(
-                detail.comparison.map(|comparison| preview_comparison_panel(comparison, on_action)),
-            ),
+            .child(detail_header(DetailHeader {
+                key: Some(meta_text(copy::pr_number(row.number)).into_any_element()),
+                title: SharedString::from(row.title.clone()),
+                state: Some(
+                    layout::inline(layout::COMPACT)
+                        .flex_wrap()
+                        .children(pr_state_badges(row))
+                        .into_any_element(),
+                ),
+                actions: pull_request_action_bar(
+                    row,
+                    bar,
+                    RepositoryPullRequestsAction::bar,
+                    on_action,
+                )
+                .into_any_element(),
+                close: None,
+                page: false,
+            }))
+            .children(pr_person_row(row)),
+        detail_columns(DetailColumns { read, side, late: None }, true),
     )
     .children(
         detail

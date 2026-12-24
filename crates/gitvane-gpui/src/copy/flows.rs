@@ -147,6 +147,10 @@ pub fn flow_version_summary(version: u32, nodes: usize, connections: usize) -> S
     )
 }
 
+pub fn flow_started_from(phone: &str) -> String {
+    format!("Started from {phone}")
+}
+
 pub fn flow_version_saved(version: u32) -> String {
     format!("Saved version {version}")
 }

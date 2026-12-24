@@ -638,6 +638,7 @@ fn remove_agent_worktree(
         | Error::WorktreeRemoveDirtyCounts { .. }
         | Error::WorktreeRemoveIgnored { .. }
         | Error::WorktreeRemoveLocked { .. }
+        | Error::WorktreeRemoveNested { .. }
         | Error::WorktreeStagedDeletionFailed { .. }
         | Error::WorktreeRemovalPartiallySucceeded { .. }
         | Error::WorktreeRollbackFailed { .. } => error,

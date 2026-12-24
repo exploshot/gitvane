@@ -17,6 +17,20 @@ struct FixtureWorld: Sendable {
     var resolved: Set<String> = ["t1"]
     var replies: [CompanionReviewComment] = []
     var pull = FixtureWorld.openPull
+    var agentPlace = CompanionAgentPlace.computer
+
+    var agentOptions: CompanionAgentOptions {
+        CompanionAgentOptions(
+            place: agentPlace, ready: agentPlace == .computer,
+            accounts: [CompanionAgentAccount(key: "one", name: "Work plan", paidByKey: false)],
+            automaticPaidByKey: true,
+            branches: [CompanionAgentBranch(name: "main", head: "8c41f0be2277", current: true)],
+            flows: [
+                CompanionAgentFlow(id: "review", name: "Implement and review", version: 1, onComputer: false, paidByKey: false),
+                CompanionAgentFlow(id: "release", name: "Release train", version: 2, onComputer: true, paidByKey: false),
+            ],
+            executions: [], stamp: "shown")
+    }
 
     var isBusy: Bool { repositories.count > 1 }
 
@@ -79,7 +93,39 @@ struct FixtureWorld: Sendable {
                 untracked: true, conflicted: false),
         ],
         count: 3, filesSeen: "files", stagedSeen: "staged", blocker: nil, mayChange: true,
-        maySync: true)
+        maySync: true, mayRewrite: true)
+
+    static func preview(of rewrite: CompanionRewrite) -> CompanionRewritePreview {
+        var preview = CompanionRewritePreview(
+            stamp: "shown", head: workspace.head, branch: workspace.branch, name: "feat/graph-lanes",
+            target: nil, merged: nil, defaultBranch: false, count: 0, more: false, files: [], commits: [])
+        let subjects = ["Count lanes once per page", "Keep the cursor valid after a refresh"]
+        let commits = { (author: String?) in
+            subjects.map { CompanionRewriteCommit(subject: $0, author: author) }
+        }
+        switch rewrite {
+        case .deleteBranch:
+            preview.merged = false
+            preview.count = 2
+            preview.commits = commits(nil)
+        case .discard:
+            preview.name = ""
+            preview.count = 1
+            preview.files = ["crates/git-engine/src/lib.rs"]
+        case .rebase:
+            preview.name = "main"
+            preview.target = workspace.branch
+            preview.count = 2
+            preview.commits = commits(nil)
+        case .leasePush:
+            preview.name = "origin/feat/graph-pages"
+            preview.count = 2
+            preview.commits = commits("lin")
+        case .deleteTag, .deleteStash, .deleteWorktree, .restack:
+            break
+        }
+        return preview
+    }
 
     static let stashed = [
         commit("4", "On feat/graph-pages: half a benchmark", "", minutes: 300, names: ["feat/graph-pages"]),
@@ -229,8 +275,8 @@ struct FixtureWorld: Sendable {
 
     func worktrees(_ repository: String) -> [CompanionWorktree] {
         [
-            CompanionWorktree(name: "gitvane", branch: "feat/graph-lanes", locked: false, current: true),
-            CompanionWorktree(name: "review-412", branch: "review/412", locked: true, current: false),
+            CompanionWorktree(key: "w1", name: "gitvane", branch: "feat/graph-lanes", locked: false, current: true),
+            CompanionWorktree(key: "w2", name: "review-412", branch: "review/412", locked: true, current: false),
         ]
     }
 

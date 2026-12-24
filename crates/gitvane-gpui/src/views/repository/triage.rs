@@ -4,8 +4,8 @@ mod outbox;
 use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{IconName, ScrollRegion, icon, press};
 use crate::atoms::{
-    muted_text, reveal_row, scroll_column, scrolled_rows, scrolled_top, secondary_button,
-    section_title, virtual_list,
+    caps_title, muted_text, reveal_row, scroll_column, scrolled_rows, scrolled_top,
+    secondary_button, virtual_list,
 };
 use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_J, KEY_K, KEY_SLASH, KEY_SPACE, KEY_UP, TRIAGE_INPUT_ID,
@@ -18,7 +18,9 @@ use crate::model::{
     times::{epoch_seconds, relative_short},
     triage::{Inbox, reviewed},
 };
-use crate::molecules::{DropdownAlign, dropdown_host, issue_cells, issue_icon, menu_row};
+use crate::molecules::{
+    DropdownAlign, dropdown_host, issue_cells, issue_icon, menu_row, section_frame,
+};
 use crate::views::open_external;
 use crate::{copy, theme};
 use gitvane_core::issue_intake::TriageAction;
@@ -29,6 +31,7 @@ use gpui_base::{h_flex, v_flex};
 use shared_types::jira_outbox::{ASSIGNEE_CLEAR, JiraEdit, JiraField, JiraQueueAction};
 use shared_types::outbox::OutboxState;
 use shared_types::{IssueTransition, TrackerConnection, TrackerIssuePreview};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -61,7 +64,7 @@ pub(super) struct Triage {
     links_connection: Option<String>,
     links_revision: u64,
     collapsed: std::collections::BTreeSet<&'static str>,
-    inbox: Inbox,
+    pub(super) inbox: Inbox,
     editor: Option<Editor>,
     limit_draft: Option<(Editor, String)>,
     transitions: Vec<IssueTransition>,
@@ -107,6 +110,9 @@ impl RepositoryView {
     pub(super) fn open_jira(&mut self, cx: &mut Context<Self>) {
         self.triage.close();
         self.triage.open = true;
+        if self.issues.deselect() {
+            self.refresh_issues(cx);
+        }
         self.triage.busy = true;
         self.triage.focus_pending = true;
         let generation = self.triage.generation;
@@ -830,7 +836,7 @@ impl RepositoryView {
                         "triage-detail-{}",
                         issue.issue_id
                     )))
-                    .child(self.triage_detail(issue, cx)),
+                    .child(self.triage_detail(issue, None, true, cx).stacked()),
                 ),
             );
         }
@@ -969,7 +975,13 @@ impl RepositoryView {
         });
     }
 
-    fn triage_section(&self, label: &'static str, content: Div, cx: &mut Context<Self>) -> Div {
+    fn triage_section(
+        &self,
+        label: &'static str,
+        action: Option<gpui::AnyElement>,
+        content: Div,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let closed = self.triage.collapsed.contains(label);
         let glyph = if closed { IconName::ChevronRight } else { IconName::ChevronDown };
         let title = h_flex()
@@ -978,7 +990,7 @@ impl RepositoryView {
             .gap_1()
             .items_center()
             .child(icon(glyph, theme::palette().text_muted))
-            .child(section_title(label))
+            .child(caps_title(label))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if !this.triage.collapsed.remove(label) {
                     this.triage.collapsed.insert(label);
@@ -990,11 +1002,16 @@ impl RepositoryView {
             .py_2()
             .border_t_1()
             .border_color(rgb(theme::palette().border))
-            .child(title)
-            .when(!closed, |el| el.child(content))
+            .child(section_frame(title, action, (!closed).then(|| content.into_any_element())))
     }
 
-    pub(super) fn triage_detail(&self, issue: &TrackerIssuePreview, cx: &mut Context<Self>) -> Div {
+    pub(super) fn triage_detail(
+        &self,
+        issue: &TrackerIssuePreview,
+        composer: Option<Div>,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> crate::molecules::DetailColumns {
         let images = self
             .issues
             .provider_repository()
@@ -1067,50 +1084,111 @@ impl RepositoryView {
         } else {
             None
         };
-        let mut development = layout::column(layout::COMPACT)
-            .children(self.issues.branches_mentioning(&issue.issue_id).into_iter().map(muted_text));
-        development = development.when(self.triage.open, |development| {
-            development.child(
-                layout::inline(layout::COMPACT)
-                    .flex_wrap()
-                    .child(secondary_button(
-                        "jira-start",
-                        copy::ISSUE_START_WORK,
-                        cx.listener(|this, _, _, cx| {
-                            if this.issues.write_busy() {
-                                return;
-                            }
-                            let Some(issue) = this.triage.inbox.current() else { return };
-                            match crate::model::IssuesModel::branch_for(issue) {
-                                Ok(operation) => this.start_issue_work(operation, cx),
-                                Err(error) => this.report_operation_error(
-                                    copy::ISSUE_BRANCH_FAILED,
-                                    &error,
-                                    cx,
-                                ),
-                            }
-                        }),
-                    ))
-                    .child(secondary_button(
-                        "jira-flow",
-                        copy::JIRA_PREPARE_FLOW,
-                        cx.listener(|this, _, _, cx| {
-                            if let Some(issue) = this.triage.inbox.current() {
-                                cx.emit(RepositoryEvent::PrepareAgentFlow(
-                                    crate::model::IssuesModel::flow_for(issue, this.path.clone()),
-                                ));
-                            }
-                        }),
-                    )),
-            )
-        });
-        crate::molecules::issue_detail_content(
+        let branches = self.issues.branches_mentioning(&issue.issue_id);
+        let has_development = self.triage.open || !branches.is_empty();
+        let development = layout::column(layout::COMPACT)
+            .children(branches.into_iter().map(muted_text))
+            .when(self.triage.open, |development| {
+                development.child(
+                    layout::inline(layout::COMPACT)
+                        .flex_wrap()
+                        .child(secondary_button(
+                            "jira-start",
+                            copy::ISSUE_START_WORK,
+                            cx.listener(|this, _, _, cx| {
+                                if this.issues.write_busy() {
+                                    return;
+                                }
+                                let Some(issue) = this.triage.inbox.current() else { return };
+                                match crate::model::IssuesModel::branch_for(issue) {
+                                    Ok(operation) => this.start_issue_work(operation, cx),
+                                    Err(error) => this.report_operation_error(
+                                        copy::ISSUE_BRANCH_FAILED,
+                                        &error,
+                                        cx,
+                                    ),
+                                }
+                            }),
+                        ))
+                        .child(secondary_button(
+                            "jira-flow",
+                            copy::JIRA_PREPARE_FLOW,
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(issue) = this.triage.inbox.current() {
+                                    cx.emit(RepositoryEvent::PrepareAgentFlow(
+                                        crate::model::IssuesModel::flow_for(
+                                            issue,
+                                            this.path.clone(),
+                                        ),
+                                    ));
+                                }
+                            }),
+                        )),
+                )
+            });
+        let binding = self.settings.issue_binding();
+        let connection_id = issue.connection_id.clone();
+        let entity = cx.entity();
+        let on_linked: crate::molecules::LinkedIssueOpen =
+            Rc::new(move |key: &str, cx: &mut gpui::App| {
+                let connection_id = connection_id.clone();
+                entity.update(cx, |view, cx| {
+                    view.open_linked_reference(key, Some(connection_id.as_str()), cx)
+                });
+            });
+        let on_pull_request: crate::molecules::LinkedIssueOpen = {
+            let entity = cx.entity();
+            Rc::new(move |key: &str, cx: &mut gpui::App| {
+                entity.update(cx, |view, cx| view.open_linked_reference(key, None, cx));
+            })
+        };
+        let (comment_order, comment_expanded, subtasks_show_all, linked_resolved_expanded) =
+            if self.triage.open {
+                (
+                    self.triage.inbox.comment_order(),
+                    self.triage.inbox.comment_expanded(),
+                    self.triage.inbox.subtasks_show_all(),
+                    self.triage.inbox.linked_resolved_expanded(),
+                )
+            } else {
+                (
+                    self.issues.comment_order(),
+                    self.issues.comment_expanded(),
+                    self.issues.subtasks_show_all(),
+                    self.issues.linked_resolved_expanded(),
+                )
+            };
+        let description_loading = !self.triage.open && self.issues.description_loading();
+        let props = crate::molecules::IssueDetailProps {
             issue,
-            move |id, text| images.clone().wrap(id, text).into_any_element(),
+            now: epoch_seconds(SystemTime::now()),
             attachments,
+            composer,
             pull_requests,
-            development,
-            |label, content| self.triage_section(label, content, cx),
+            development: has_development.then_some(development),
+            compact,
+            shows_points: self.triage.open
+                || self.issues.tracker_connection(&issue.connection_id).is_some_and(|connection| {
+                    connection.source == shared_types::TrackerSource::Jira
+                }),
+            on_issue: Some(&on_linked),
+            on_pull_request: Some(&on_pull_request),
+            comment_order,
+            comment_expanded,
+            subtasks_show_all,
+            linked_resolved_expanded,
+            description_loading,
+        };
+        let handler = self.issues_handler(cx);
+        let issues = &self.issues;
+        crate::molecules::issue_detail_content(
+            props,
+            move |id, text| {
+                let text = issues.linkify(&id, &text, binding);
+                images.clone().wrap(id, text).into_any_element()
+            },
+            |label, action, content| self.triage_section(label, action, content, cx),
+            &handler,
         )
     }
 }

@@ -36,6 +36,8 @@ mod issue_tracker;
 mod issue_tracker_https;
 #[path = "../jira.rs"]
 mod jira;
+#[path = "../lfs.rs"]
+mod lfs;
 #[path = "../model_keys.rs"]
 mod model_keys;
 #[path = "../model_provider_status.rs"]
@@ -60,6 +62,8 @@ mod provider_connectivity;
 mod provider_contracts;
 #[path = "../provider_inbox_contract.rs"]
 mod provider_inbox_contract;
+#[path = "../provider_issue_comment.rs"]
+mod provider_issue_comment;
 #[path = "../provider_issues.rs"]
 mod provider_issues;
 #[path = "../provider_link.rs"]

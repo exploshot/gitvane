@@ -115,6 +115,9 @@ struct BranchesView: View {
         .navigationTitle(Text(.branchesTitle))
         .navigationBarTitleDisplayMode(.inline)
         .modifier(SwitchBlockedDialog(host: host, repository: repository.id))
+        .onChange(of: host.rewrites) {
+            Task { await reading.load { try await host.connection.refs(repository: repository.id) } }
+        }
         .task(id: host.isConnected) { await host.refreshWorkspace(repository.id) }
         .onChange(of: host.workspaces[repository.id]?.branch) { old, _ in
             guard old != nil else { return }
@@ -145,6 +148,8 @@ struct BranchesView: View {
                 NavigationLink(value: Destination.history(repository, reference: "refs/tags/\(tag)")) {
                     Text(verbatim: HostText.revealed(tag)).font(.callout.monospaced())
                 }
+                .modifier(
+                    DeleteAction(host: host, repository: repository.id, rewrite: .deleteTag(name: tag)))
             }
         } header: {
             Text(.tagsTitle)
@@ -184,6 +189,9 @@ struct StashesView: View {
             if reading.value?.stashes.isEmpty == true {
                 EmptyNote(title: .stashesEmpty, symbol: "tray", detail: .stashesEmptyDetail)
             }
+        }
+        .onChange(of: host.rewrites) {
+            Task { await reading.load { try await host.connection.stashes(repository: repository.id) } }
         }
         .navigationTitle(Text(.stashesTitle))
         .navigationBarTitleDisplayMode(.inline)

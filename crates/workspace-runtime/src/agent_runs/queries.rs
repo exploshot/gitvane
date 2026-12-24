@@ -1,6 +1,7 @@
 use super::*;
 use crate::agent_run_remote::RunInstruction;
 use shared_errors::CompanionRejection;
+use shared_types::companion::without_phone_origin;
 
 const MAX_PHONE_FINGERPRINT_BYTES: usize = 64;
 
@@ -61,7 +62,11 @@ impl RunServices {
             record.run.required_isolation,
             input,
         )?
-        .with_origin(record.run.display_name, record.run.provider, record.run.ticket_ref)
+        .with_origin(
+            record.run.display_name,
+            without_phone_origin(record.run.provider),
+            record.run.ticket_ref,
+        )
     }
 
     pub(crate) async fn settle_flow_local_tasks(

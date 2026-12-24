@@ -28,6 +28,7 @@ pub const ISSUE_LINK: &str = "Link";
 pub const ISSUE_NO_STATE: &str = "state unavailable";
 pub const ISSUE_NO_UPDATED: &str = "\u{2014}";
 pub const ISSUE_UNASSIGNED: &str = "unassigned";
+pub const ISSUE_COMMENT_NO_AUTHOR: &str = "no author";
 
 pub const ISSUES_SCOPE_OPEN: &str = "All open";
 pub const ISSUES_SCOPE_ASSIGNED: &str = "Assigned to me";
@@ -100,6 +101,12 @@ pub const ISSUE_BRANCHES: &str = "Branches";
 pub const ISSUE_LINKED_ISSUES: &str = "Linked issues";
 pub const ISSUE_LINKED_PULL_REQUESTS: &str = "Linked pull requests";
 pub const ISSUE_COMMENTS: &str = "Comments";
+pub const ISSUE_COMMENT_PLACEHOLDER: &str = "Write a comment";
+pub const ISSUE_COMMENTED: &str = "Comment posted.";
+pub const ISSUE_COMMENT_FAILED: &str = "Could not post the comment";
+pub const ISSUE_COMMENT_UNCERTAIN: &str =
+    "The comment may have been posted. Check the issue in the browser before you post it again.";
+pub const JOB_POSTING_ISSUE_COMMENT: &str = "Posting comment";
 pub const JIRA_ACTIONS: &str = "Jira actions";
 pub const JIRA_PREPARE_FLOW: &str = "Prepare agent flow";
 pub const JIRA_LOAD_TRANSITIONS: &str = "Load transitions";
@@ -166,6 +173,12 @@ pub fn issue_comment_line(author: Option<&str>, body: &str) -> String {
 
 pub fn issue_linked_line(link_type: &str, id: &str, summary: &str) -> String {
     format!("{link_type} {id}{}{summary}", super::DETAIL_SEPARATOR)
+}
+
+pub fn issue_relation(relation: &str, count: usize) -> String {
+    let mut letters = relation.chars();
+    let first: String = letters.next().into_iter().flat_map(char::to_uppercase).collect();
+    format!("{first}{}{}{count}", letters.as_str(), super::DETAIL_SEPARATOR)
 }
 
 pub fn provider_card_checks(
@@ -354,4 +367,22 @@ pub const MEDIA_SHOW: &str = "Show image";
 pub const MEDIA_FULLSCREEN: &str = "Fullscreen";
 pub const MEDIA_CLOSE: &str = "Close · Esc";
 
-pub const ISSUE_NO_REPORTER: &str = "–";
+pub const ISSUE_BACK_TO_SAVED_QUERY: &str = "Back to saved query";
+
+pub fn issue_back_to(key: &str) -> String {
+    format!("Back to {key}")
+}
+pub fn issue_parent_of(key: &str) -> String {
+    format!("Subtask of {key}")
+}
+pub fn issue_subtasks_progress(resolved: u32, total: u32) -> String {
+    format!("{resolved} of {total} done")
+}
+pub const ISSUE_COMMENTS_OLDEST: &str = "Oldest first";
+pub const ISSUE_COMMENTS_NEWEST: &str = "Newest first";
+pub const ISSUE_COMMENT_SHOW_WHOLE: &str = "Show whole comment";
+pub const ISSUE_COMMENT_SHOW_LESS: &str = "Show less";
+pub const ISSUE_LINKED_RESOLVED: &str = "resolved";
+pub fn issue_linked_folded(count: usize, state: &str) -> String {
+    format!("{count} {state}")
+}

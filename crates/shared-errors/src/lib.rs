@@ -38,6 +38,8 @@ mod agent_bus;
 pub use agent_bus::AgentBusRejection;
 mod model_key;
 pub use model_key::ModelKeyRefusal;
+mod lfs_download;
+pub use lfs_download::LfsDownloadRefusal;
 mod rate_limit_kind;
 pub use rate_limit_kind::RateLimitKind;
 mod agent_run;
@@ -207,6 +209,13 @@ fn remote_oid_display(oid: &Option<String>) -> &str {
 fn cause_suffix(cause: &Option<String>) -> String {
     match cause {
         Some(cause) => format!(": {cause}"),
+        None => String::new(),
+    }
+}
+
+fn lfs_download_host_display(host: &Option<String>) -> String {
+    match host {
+        Some(host) => format!(" ({host})"),
         None => String::new(),
     }
 }
@@ -1083,6 +1092,9 @@ pub enum Error {
     #[error("credential for '{host}' is missing")]
     MissingCredential { host: String, username: Option<String> },
 
+    #[error("Git LFS download refused{}: {reason}", lfs_download_host_display(host))]
+    LfsDownload { host: Option<String>, reason: LfsDownloadRefusal },
+
     #[error("automatic fetch refused for '{remote_name}': {reason}")]
     AutomaticFetchRefused { remote_name: String, reason: AutomaticFetchRefusal },
 
@@ -1359,6 +1371,9 @@ pub enum Error {
 
     #[error("'{worktree_path}' is a symlink and cannot be removed as a worktree")]
     WorktreeRemoveSymlink { worktree_path: String },
+
+    #[error("'{worktree_path}' holds another worktree at '{nested_path}'; remove that one first")]
+    WorktreeRemoveNested { worktree_path: String, nested_path: String },
 
     #[error("worktree was removed, but staged directory remains at {staging_path}: {detail}")]
     WorktreeStagedDeletionFailed {

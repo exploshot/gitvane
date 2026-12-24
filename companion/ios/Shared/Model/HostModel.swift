@@ -25,6 +25,12 @@ enum Reachability: Equatable {
     }
 }
 
+struct RewriteRequest: Identifiable, Equatable {
+    let id = UUID()
+    let repository: String
+    let rewrite: CompanionRewrite?
+}
+
 struct BlockedSwitch: Equatable {
     let repository: String
     let target: String
@@ -58,7 +64,14 @@ final class HostModel {
     private(set) var worktrees: [String: [CompanionWorktree]] = [:]
     private(set) var issues: [IssueReference: CompanionIssue] = [:]
     private(set) var workspaces: [String: CompanionWorkspace] = [:]
+    private(set) var agents: [String: CompanionAgentOptions] = [:]
+    private(set) var executions: [String: [CompanionFlowExecution]] = [:]
+    private(set) var startedRun: String?
+    var starting: AgentStartRequest?
     var blockedSwitch: BlockedSwitch?
+    var rewriting: RewriteRequest?
+    private(set) var rewrites = 0
+    private(set) var rejectedPush: String?
     private(set) var actions: [CompanionActionRecord] = []
     private(set) var toolCalls: [CompanionToolCall] = []
     private var toolCallRight: Right?
@@ -130,6 +143,8 @@ final class HostModel {
             return Right($0, of: computer, after: actions)
         }
     }
+
+    var mayStartAgents: Bool { rights.contains { $0.capability == .startAgents && $0.allowed } }
 
     var needsAnswer: Int { toolCalls.count + snapshot.needsAnswer }
 
@@ -376,6 +391,60 @@ final class HostModel {
         return await send(action, keeping: UnsentKey(repository: repository, work), reason: nil)
     }
 
+    func ask(_ rewrite: CompanionRewrite?, in repository: String) {
+        rewriting = RewriteRequest(repository: repository, rewrite: rewrite)
+    }
+
+    func preview(_ rewrite: CompanionRewrite, in repository: String) async throws
+        -> CompanionRewritePreview
+    {
+        guard isConnected else { throw CompanionError.NotConnected }
+        await refreshWorkspace(repository)
+        return try await connection.rewritePreview(repository: repository, rewrite: rewrite)
+    }
+
+    func rewrite(
+        _ rewrite: CompanionRewrite, shown: CompanionRewritePreview, in repository: String
+    ) async -> Bool {
+        let work = CompanionRepositoryWork.rewrite(rewrite: rewrite, stamp: shown.stamp)
+        let action = CompanionAction.repository(
+            repository: repository, head: shown.head, branch: shown.branch, work: work)
+        let done = await send(
+            action, keeping: UnsentKey(repository: repository, work), reason: .ownerRewrite)
+        if done {
+            rewrites += 1
+            rejectedPush = nil
+        }
+        return done
+    }
+
+    func readAgents(_ repository: String) async throws -> CompanionAgentOptions {
+        let read = try await connection.agentOptions(repository: repository, executionsOnly: false)
+        agents[repository] = read
+        return read
+    }
+
+    func refreshExecutions(_ repository: String) async {
+        guard isConnected, mayStartAgents else { return }
+        await reading(reports: false) {
+            executions[repository] = try await connection.agentOptions(
+                repository: repository, executionsOnly: true
+            ).executions
+        }
+    }
+
+    func startAgent(_ work: CompanionAgentWork, in repository: String) async -> Bool {
+        startedRun = nil
+        return await send(
+            .agent(repository: repository, work: work),
+            keeping: UnsentKey(agentTaskIn: repository), reason: .ownerStartAgent)
+    }
+
+    func controlAgent(_ work: CompanionAgentWork, in repository: String) async -> Bool {
+        await send(
+            .agent(repository: repository, work: work), keeping: nil, reason: .ownerControlAgent)
+    }
+
     func refreshSummary(_ review: ReviewReference, reports: Bool = true) async {
         guard isConnected else { return }
         await reading(reports: reports) {
@@ -394,6 +463,12 @@ final class HostModel {
         }
         if let read { pulls[review] = read }
         return read
+    }
+
+    private func needsFace(_ action: CompanionAction) -> Bool {
+        if case .repository(_, _, _, .rewrite) = action { return true }
+        if case .agent(_, let work) = action { return work.runsCode }
+        return merges(action)
     }
 
     private func merges(_ action: CompanionAction) -> Bool {
@@ -479,6 +554,21 @@ final class HostModel {
         case .repository(let repository, let head, let branch, let work):
             workspaces[repository]
                 .map { $0.head == head && $0.branch == branch && $0.allows(work) } ?? false
+        case .agent(let repository, let work):
+            shows(work, in: repository)
+        }
+    }
+
+    private func shows(_ work: CompanionAgentWork, in repository: String) -> Bool {
+        switch work {
+        case .pauseRun(let run, let revision), .resumeRun(let run, let revision):
+            snapshot.run(run)?.revision == revision
+        case .startRun, .startFlow:
+            agents[repository].map { $0.shows(work) } ?? false
+        case .stopFlow(let execution, let revision), .resumeFlow(let execution, let revision):
+            executions[repository].map {
+                $0.contains { $0.execution == execution && $0.revision == revision }
+            } ?? false
         }
     }
 
@@ -533,7 +623,7 @@ final class HostModel {
         await reading(reports: false) {
             actions = try await connection.actions()
             guard let recorded = actions.first(where: { $0.sequence == attempt.sequence }),
-                recorded.outcome == .done
+                recorded.outcome.isCarriedOut
             else { return }
             isSent = true
             delivered(attempt, for: key)
@@ -571,6 +661,8 @@ final class HostModel {
     private enum Recorded {
         case done
         case noted(CompanionWorkNote)
+        case runStarted(String)
+        case flowStarted
         case failed(code: String)
         case unknown
         case running
@@ -596,7 +688,7 @@ final class HostModel {
                 ? .neverArrived(sequence: attempt.sequence) : .none
         }
         switch try await outcome(of: attempt.sequence) {
-        case .done, .noted:
+        case .done, .noted, .runStarted, .flowStarted:
             delivered(attempt, for: key)
             let isSameRequest = attempt.action.isSameRequest(as: action)
             if isSameRequest, key.target.keepsText { settled[key] = action }
@@ -604,7 +696,7 @@ final class HostModel {
         case .failed:
             forget(attemptFor: key)
             return .none
-        case .running where attempt.action.isRepositoryWork:
+        case .running where attempt.action.isRepositoryWork || attempt.action.isAgentWork:
             throw CompanionError.Refused(code: Refusal.repositoryBusy)
         case .unknown, .missing, .running:
             throw unknownOutcome(of: attempt, for: key)
@@ -655,7 +747,7 @@ final class HostModel {
             }
             try require(action)
             if let reason {
-                guard await confirmed(reason, byBiometry: merges(action)) else { return false }
+                guard await confirmed(reason, byBiometry: needsFace(action)) else { return false }
                 try require(action)
             }
             let sequence = try earlierSequence ?? sequences.take()
@@ -681,10 +773,14 @@ final class HostModel {
             switch try await outcome(of: sequence) {
             case .done: break
             case .noted(let note): carried = note.text
+            case .runStarted(let run):
+                startedRun = run
+                carried = .agentStarted
+            case .flowStarted: carried = .agentFlowStarted
             case .failed(let code):
                 forget(attemptFor: key)
                 throw CompanionError.Refused(code: code)
-            case .running where action.isRepositoryWork:
+            case .running where action.isRepositoryWork || action.isAgentWork:
                 say(.stillWorking)
                 await readAgain(action)
                 return false
@@ -696,6 +792,11 @@ final class HostModel {
             await readAgain(action)
             return true
         } catch {
+            if case .repository(let repository, _, _, .push) = action,
+                case CompanionError.Refused(code: Refusal.pushRefused) = error
+            {
+                rejectedPush = repository
+            }
             if let blocked = BlockedSwitch(action, refusedBy: error) {
                 blockedSwitch = blocked
             } else {
@@ -717,6 +818,8 @@ final class HostModel {
             switch recorded.outcome {
             case .done: return .done
             case .noted(let note): return .noted(note)
+            case .runStarted(let run): return .runStarted(run)
+            case .flowStarted: return .flowStarted
             case .failed(Refusal.outcomeUnknown), .failed(Refusal.repositoryOutcomeUnknown):
                 return .unknown
             case .failed(let code): return .failed(code: code)
@@ -776,6 +879,10 @@ final class HostModel {
         if case .repository(let repository, _, _, _) = action {
             await refreshRepository(repository)
             await refreshWorkspace(repository)
+        }
+        if case .agent(let repository, _) = action {
+            await refreshRepository(repository)
+            await refreshExecutions(repository)
         }
         if let shown { notice = shown }
     }

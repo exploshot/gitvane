@@ -11,6 +11,7 @@ mod centre_bar;
 mod changed_file_row;
 mod ci_tables;
 mod code_search_hit;
+mod comment_card;
 mod commit_hash;
 mod commit_header;
 mod commit_hovercard;
@@ -27,6 +28,8 @@ mod dependency_policy_row;
 mod dependency_row;
 mod dependency_status_pills;
 mod derivation_editor;
+mod detail_columns;
+mod detail_header;
 mod device_code_panel;
 mod diagram_source_block;
 mod directory_row;
@@ -56,6 +59,7 @@ mod inspector_field_row;
 mod issue_hovercard;
 mod issue_row;
 mod issue_text;
+mod lfs_download;
 mod local_pull_request_row;
 mod log_box;
 mod managed_row;
@@ -96,6 +100,7 @@ mod review_mark_toggle;
 mod row_columns;
 mod secret_field;
 mod section_caption;
+mod section_frame;
 mod section_header;
 mod selectable_tab;
 mod settings_group;
@@ -130,6 +135,7 @@ pub use centre_bar::{CentreTabView, centre_bar, centre_tab, tab_track};
 pub use changed_file_row::{RowReveal, changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_rows, ci_slow_rows, ci_slow_table};
 pub use code_search_hit::{code_file_header, code_line_hit, code_search_hit};
+pub use comment_card::{CommentCard, CommentFold, CommentTime, comment_card};
 pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
 pub use commit_hovercard::{
@@ -157,6 +163,8 @@ pub use dependency_row::{
 };
 pub use dependency_status_pills::{dependency_status_pills, severity_badge, update_badge};
 pub use derivation_editor::derivation_editor;
+pub use detail_columns::{DetailColumns, detail_columns};
+pub use detail_header::{DetailHeader, detail_header};
 pub use device_code_panel::{DeviceCodeActions, DeviceCodeIds, device_code_panel};
 pub use diagram_source_block::diagram_source_block;
 pub use directory_row::directory_row;
@@ -192,8 +200,8 @@ pub use insight_charts::{
 pub use inspection_row::inspection_row;
 pub use inspector_field_row::{inspector_field_row, inspector_mono_field_row, labelled_row};
 pub use issue_hovercard::{
-    SourcePick, SourcePicker, card_sections, issue_detail_content, issue_hovercard,
-    issue_hovercard_loading,
+    IssueDetailProps, LinkedIssueOpen, SourcePick, SourcePicker, card_sections,
+    issue_detail_content, issue_hovercard, issue_hovercard_loading,
 };
 pub use issue_row::{
     IssueMenu, IssueRowStyle, StatusOptions, issue_cells, issue_headings, issue_icon, issue_row,
@@ -203,6 +211,7 @@ pub use issue_text::{
     IssueClick, IssueHover, IssueOpen, TicketHover, TicketLinks, issue_click, issue_key_links,
     issue_links, issue_text,
 };
+pub use lfs_download::{LfsDownloadState, lfs_download_row};
 pub use local_pull_request_row::local_pull_request_row;
 pub use log_box::{LogLine, log_box, log_list};
 pub use managed_row::{detail_text, managed_row, value_row};
@@ -243,7 +252,7 @@ pub use pull_request_people::{assignee_stack, label_badges, reviewer_stack};
 pub use pull_request_row::{
     PullRequestRowOptions, StackDisclosure, author_chip, ci_status, pull_request_row,
 };
-pub use pull_request_summary::pull_request_summary;
+pub use pull_request_summary::{pr_person_row, pr_state_badges, pull_request_summary};
 pub use radio_row::{disabled_radio_row, radio_row};
 pub use rebase_step_row::{
     DragPreview, DropHandler, RebaseStepHandlers, rebase_preview_row, rebase_step_row,
@@ -260,6 +269,7 @@ pub use review_mark_toggle::review_mark_toggle;
 pub use row_columns::{faded, fixed_column, graph_cell, graph_row_states, name_column};
 pub use secret_field::{SecretField, secret_field};
 pub use section_caption::section_caption;
+pub use section_frame::section_frame;
 pub use section_header::{
     SectionAction, SectionArrange, SectionMenu, SectionMove, arrangeable_section, section_header,
 };

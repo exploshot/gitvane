@@ -9,9 +9,12 @@ use shared_errors::{CompanionRejection, Error as CoreError, TransportCause};
 use shared_types::check_outcome::CheckOutcome as CoreCheckOutcome;
 use shared_types::companion::{
     CompanionAction as CoreAction, CompanionActionRecord as CoreActionRecord,
-    CompanionAnchor as CoreAnchor, CompanionApproval as CoreApproval,
-    CompanionBranch as CoreBranch, CompanionCapability as CoreCapability,
-    CompanionChange as CoreChange, CompanionChanges as CoreChanges, CompanionCommit as CoreCommit,
+    CompanionAgentOptions as CoreAgentOptions, CompanionAgentPlace as CoreAgentPlace,
+    CompanionAgentTask as CoreAgentTask, CompanionAgentWork as CoreAgentWork,
+    CompanionAgentWrite as CoreAgentWrite, CompanionAnchor as CoreAnchor,
+    CompanionApproval as CoreApproval, CompanionBranch as CoreBranch,
+    CompanionCapability as CoreCapability, CompanionChange as CoreChange,
+    CompanionChanges as CoreChanges, CompanionCommit as CoreCommit,
     CompanionDashboard as CoreDashboard, CompanionDashboardRow as CoreDashboardRow,
     CompanionDeviceInfo as CoreDeviceInfo, CompanionDiffContent as CoreDiffContent,
     CompanionDiffLine as CoreDiffLine, CompanionDiffLineKind as CoreDiffLineKind,
@@ -28,7 +31,8 @@ use shared_types::companion::{
     CompanionRepositoryWork as CoreRepositoryWork, CompanionRepositoryWrite as CoreRepositoryWrite,
     CompanionReview as CoreReview, CompanionReviewComment as CoreReviewComment,
     CompanionReviewFile as CoreReviewFile, CompanionReviewSummary as CoreReviewSummary,
-    CompanionReviewWrite as CoreReviewWrite, CompanionRun as CoreRun,
+    CompanionReviewWrite as CoreReviewWrite, CompanionRewrite as CoreRewrite,
+    CompanionRewritePreview as CoreRewritePreview, CompanionRun as CoreRun,
     CompanionRunStep as CoreRunStep, CompanionStashes as CoreStashes,
     CompanionStatus as CoreStatus, CompanionSwitchChoice as CoreSwitchChoice,
     CompanionToolCall as CoreToolCall, CompanionVerdict as CoreVerdict,
@@ -166,6 +170,8 @@ pub enum CompanionCapability {
     WriteIssues,
     ChangeRepository,
     SyncRepository,
+    RewriteRepository,
+    StartAgents,
 }
 
 impl From<CoreCapability> for CompanionCapability {
@@ -183,6 +189,8 @@ impl From<CoreCapability> for CompanionCapability {
             CoreCapability::WriteIssues => Self::WriteIssues,
             CoreCapability::ChangeRepository => Self::ChangeRepository,
             CoreCapability::SyncRepository => Self::SyncRepository,
+            CoreCapability::RewriteRepository => Self::RewriteRepository,
+            CoreCapability::StartAgents => Self::StartAgents,
         }
     }
 }
@@ -216,6 +224,8 @@ pub enum CompanionOutcome {
     Done,
     Failed { code: String },
     Noted { note: CompanionWorkNote },
+    RunStarted { run_id: String },
+    FlowStarted { execution: String },
 }
 
 #[derive(uniffi::Enum)]
@@ -244,6 +254,8 @@ impl From<CoreOutcome> for CompanionOutcome {
             CoreOutcome::Done => Self::Done,
             CoreOutcome::Failed { code } => Self::Failed { code },
             CoreOutcome::Noted { note } => Self::Noted { note: note.into() },
+            CoreOutcome::RunStarted { run_id } => Self::RunStarted { run_id: run_id.to_hex() },
+            CoreOutcome::FlowStarted { execution } => Self::FlowStarted { execution },
         }
     }
 }
@@ -331,6 +343,7 @@ impl From<CoreStatus> for CompanionStatus {
 
 #[derive(uniffi::Record)]
 pub struct CompanionWorktree {
+    pub key: String,
     pub name: String,
     pub branch: Option<String>,
     pub locked: bool,
@@ -340,6 +353,7 @@ pub struct CompanionWorktree {
 impl From<CoreWorktree> for CompanionWorktree {
     fn from(worktree: CoreWorktree) -> Self {
         Self {
+            key: worktree.key,
             name: worktree.name,
             branch: worktree.branch,
             locked: worktree.locked,
@@ -1557,6 +1571,167 @@ pub enum CompanionAction {
         branch: Option<String>,
         work: CompanionRepositoryWork,
     },
+    Agent {
+        repository: String,
+        work: CompanionAgentWork,
+    },
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionAgentWork {
+    StartRun { task: CompanionAgentTask, account: Option<String> },
+    StartFlow { task: CompanionAgentTask, flow: String, version: u32 },
+    PauseRun { run_id: String, revision: u64 },
+    ResumeRun { run_id: String, revision: u64 },
+    StopFlow { execution: String, revision: u64 },
+    ResumeFlow { execution: String, revision: u64 },
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionAgentTask {
+    pub title: String,
+    pub instructions: String,
+    pub branch: String,
+    pub branch_head: String,
+    pub stamp: String,
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionAgentPlace {
+    NotAllowed,
+    NotChosen,
+    Computer,
+    MicroVm,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionAgentOptions {
+    pub place: CompanionAgentPlace,
+    pub ready: bool,
+    pub accounts: Vec<CompanionAgentAccount>,
+    pub automatic_paid_by_key: bool,
+    pub branches: Vec<CompanionAgentBranch>,
+    pub flows: Vec<CompanionAgentFlow>,
+    pub executions: Vec<CompanionFlowExecution>,
+    pub stamp: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionAgentAccount {
+    pub key: String,
+    pub name: String,
+    pub paid_by_key: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionAgentBranch {
+    pub name: String,
+    pub head: String,
+    pub current: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionAgentFlow {
+    pub id: String,
+    pub name: String,
+    pub version: u32,
+    pub on_computer: bool,
+    pub paid_by_key: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionFlowExecution {
+    pub execution: String,
+    pub revision: u64,
+    pub interrupted: bool,
+    pub flow: String,
+    pub title: String,
+}
+
+impl From<CoreAgentOptions> for CompanionAgentOptions {
+    fn from(options: CoreAgentOptions) -> Self {
+        Self {
+            place: match options.place {
+                CoreAgentPlace::NotAllowed => CompanionAgentPlace::NotAllowed,
+                CoreAgentPlace::NotChosen => CompanionAgentPlace::NotChosen,
+                CoreAgentPlace::Computer => CompanionAgentPlace::Computer,
+                CoreAgentPlace::MicroVm => CompanionAgentPlace::MicroVm,
+            },
+            ready: options.ready,
+            accounts: options
+                .accounts
+                .into_iter()
+                .map(|account| CompanionAgentAccount {
+                    key: account.key,
+                    name: account.name,
+                    paid_by_key: account.paid_by_key,
+                })
+                .collect(),
+            automatic_paid_by_key: options.automatic_paid_by_key,
+            branches: options
+                .branches
+                .into_iter()
+                .map(|branch| CompanionAgentBranch {
+                    name: branch.name,
+                    head: branch.head,
+                    current: branch.current,
+                })
+                .collect(),
+            flows: options
+                .flows
+                .into_iter()
+                .map(|flow| CompanionAgentFlow {
+                    id: flow.id,
+                    name: flow.name,
+                    version: flow.version,
+                    on_computer: flow.on_computer,
+                    paid_by_key: flow.paid_by_key,
+                })
+                .collect(),
+            executions: options
+                .executions
+                .into_iter()
+                .map(|execution| CompanionFlowExecution {
+                    execution: execution.execution,
+                    revision: execution.revision,
+                    interrupted: execution.interrupted,
+                    flow: execution.flow,
+                    title: execution.title,
+                })
+                .collect(),
+            stamp: options.stamp,
+        }
+    }
+}
+
+fn to_core_agent_work(work: CompanionAgentWork) -> Result<CoreAgentWork, CompanionError> {
+    let task = |task: CompanionAgentTask| CoreAgentTask {
+        title: task.title,
+        instructions: task.instructions,
+        branch: task.branch,
+        branch_head: task.branch_head,
+        stamp: task.stamp,
+    };
+    Ok(match work {
+        CompanionAgentWork::StartRun { task: written, account } => {
+            CoreAgentWork::StartRun { task: task(written), account }
+        }
+        CompanionAgentWork::StartFlow { task: written, flow, version } => {
+            CoreAgentWork::StartFlow { task: task(written), flow, version }
+        }
+        CompanionAgentWork::PauseRun { run_id, revision } => {
+            CoreAgentWork::PauseRun { run_id: to_run_id(run_id)?, revision }
+        }
+        CompanionAgentWork::ResumeRun { run_id, revision } => {
+            CoreAgentWork::ResumeRun { run_id: to_run_id(run_id)?, revision }
+        }
+        CompanionAgentWork::StopFlow { execution, revision } => {
+            CoreAgentWork::StopFlow { execution, revision }
+        }
+        CompanionAgentWork::ResumeFlow { execution, revision } => {
+            CoreAgentWork::ResumeFlow { execution, revision }
+        }
+    })
 }
 
 #[derive(uniffi::Enum)]
@@ -1571,6 +1746,78 @@ pub enum CompanionRepositoryWork {
     Fetch,
     Pull,
     Push { publish: bool, seen: String },
+    Rewrite { rewrite: CompanionRewrite, stamp: String },
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionRewrite {
+    DeleteBranch { reference: String },
+    DeleteTag { name: String },
+    DeleteStash { stash: String },
+    DeleteWorktree { worktree: String },
+    Discard { file: Option<String> },
+    Rebase { onto: String },
+    Restack,
+    LeasePush,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionRewritePreview {
+    pub stamp: String,
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub name: String,
+    pub target: Option<String>,
+    pub merged: Option<bool>,
+    pub default_branch: bool,
+    pub count: u64,
+    pub more: bool,
+    pub files: Vec<String>,
+    pub commits: Vec<CompanionRewriteCommit>,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionRewriteCommit {
+    pub subject: String,
+    pub author: Option<String>,
+}
+
+impl From<CoreRewritePreview> for CompanionRewritePreview {
+    fn from(preview: CoreRewritePreview) -> Self {
+        Self {
+            stamp: preview.stamp,
+            head: preview.head,
+            branch: preview.branch,
+            name: preview.name,
+            target: preview.target,
+            merged: preview.merged,
+            default_branch: preview.default_branch,
+            count: preview.count,
+            more: preview.more,
+            files: preview.files,
+            commits: preview
+                .commits
+                .into_iter()
+                .map(|commit| CompanionRewriteCommit {
+                    subject: commit.subject,
+                    author: commit.author,
+                })
+                .collect(),
+        }
+    }
+}
+
+fn to_core_rewrite(rewrite: CompanionRewrite) -> CoreRewrite {
+    match rewrite {
+        CompanionRewrite::DeleteBranch { reference } => CoreRewrite::DeleteBranch { reference },
+        CompanionRewrite::DeleteTag { name } => CoreRewrite::DeleteTag { name },
+        CompanionRewrite::DeleteStash { stash } => CoreRewrite::DeleteStash { stash },
+        CompanionRewrite::DeleteWorktree { worktree } => CoreRewrite::DeleteWorktree { worktree },
+        CompanionRewrite::Discard { file } => CoreRewrite::Discard { file },
+        CompanionRewrite::Rebase { onto } => CoreRewrite::Rebase { onto },
+        CompanionRewrite::Restack => CoreRewrite::Restack,
+        CompanionRewrite::LeasePush => CoreRewrite::LeasePush,
+    }
 }
 
 #[derive(uniffi::Enum, Clone, Copy)]
@@ -1605,6 +1852,9 @@ fn to_core_work(work: CompanionRepositoryWork) -> CoreRepositoryWork {
         CompanionRepositoryWork::Push { publish, seen } => {
             CoreRepositoryWork::Push { publish, seen }
         }
+        CompanionRepositoryWork::Rewrite { rewrite, stamp } => {
+            CoreRepositoryWork::Rewrite { rewrite: to_core_rewrite(rewrite), stamp }
+        }
     }
 }
 
@@ -1623,6 +1873,7 @@ pub struct CompanionWorkspace {
     pub blocker: Option<CompanionWorkBlocker>,
     pub may_change: bool,
     pub may_sync: bool,
+    pub may_rewrite: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -1667,6 +1918,7 @@ impl From<CoreWorkspace> for CompanionWorkspace {
             staged_seen: workspace.staged_seen,
             may_change: workspace.may_change,
             may_sync: workspace.may_sync,
+            may_rewrite: workspace.may_rewrite,
             blocker: workspace.blocker.map(|blocker| match blocker {
                 CoreWorkBlocker::OperationInProgress => CompanionWorkBlocker::OperationInProgress,
                 CoreWorkBlocker::DetachedHead => CompanionWorkBlocker::DetachedHead,
@@ -1728,6 +1980,10 @@ fn to_core_action(action: CompanionAction) -> Result<CoreAction, CompanionError>
         CompanionAction::Repository { repository, head, branch, work } => {
             let work = to_core_work(work);
             CoreAction::Repository(CoreRepositoryWrite { repository, head, branch, work })
+        }
+        CompanionAction::Agent { repository, work } => {
+            let work = to_core_agent_work(work)?;
+            CoreAction::Agent(CoreAgentWrite { repository, work })
         }
     })
 }
@@ -1921,6 +2177,25 @@ impl CompanionClient {
         repository: String,
     ) -> Result<CompanionWorkspace, CompanionError> {
         self.core.workspace(repository).await.map(CompanionWorkspace::from).map_err(map_error)
+    }
+
+    pub async fn rewrite_preview(
+        &self,
+        repository: String,
+        rewrite: CompanionRewrite,
+    ) -> Result<CompanionRewritePreview, CompanionError> {
+        let rewrite = to_core_rewrite(rewrite);
+        let preview = self.core.rewrite_preview(repository, rewrite).await;
+        preview.map(CompanionRewritePreview::from).map_err(map_error)
+    }
+
+    pub async fn agent_options(
+        &self,
+        repository: String,
+        executions_only: bool,
+    ) -> Result<CompanionAgentOptions, CompanionError> {
+        let options = self.core.agent_options(repository, executions_only).await;
+        options.map(CompanionAgentOptions::from).map_err(map_error)
     }
 
     pub async fn stashes(&self, repository: String) -> Result<CompanionStashes, CompanionError> {

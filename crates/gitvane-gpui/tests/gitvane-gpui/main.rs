@@ -68,10 +68,14 @@ mod idle_support;
 mod index_ready;
 #[path = "../index_wake.rs"]
 mod index_wake;
+#[path = "../issue_detail_navigation.rs"]
+mod issue_detail_navigation;
 #[path = "../issue_intake.rs"]
 mod issue_intake;
 #[path = "../issue_text.rs"]
 mod issue_text;
+#[path = "../lfs_download_attribution.rs"]
+mod lfs_download_attribution;
 #[path = "../lru.rs"]
 mod lru;
 #[path = "../managed_settings.rs"]

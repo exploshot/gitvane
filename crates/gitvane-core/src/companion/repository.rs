@@ -8,7 +8,7 @@ use shared_errors::{CompanionRejection, Error, Result};
 use shared_types::companion::{
     CompanionBranch, CompanionChanges, CompanionCommit, CompanionDiffContent, CompanionFileDiff,
     CompanionHistory, CompanionHistoryCursor, CompanionRefs, CompanionReply, CompanionReviewFile,
-    CompanionStashes,
+    CompanionRewrite, CompanionStashes,
 };
 use shared_types::{
     BranchRef, CommitNode, DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffTarget,
@@ -16,6 +16,7 @@ use shared_types::{
 };
 use team_docs::DeviceId;
 use tokio::sync::{Mutex as AsyncMutex, OnceCell, OwnedMutexGuard};
+use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::commit_diff::{commit_diff_target, stash_diff_targets};
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -79,7 +80,9 @@ pub(super) enum RepositoryRead {
     ChangeFile { commit: String, stash: bool, key: String, from: u64 },
     Refs,
     Stashes,
-    Workspace { may_change: bool, may_sync: bool },
+    Workspace { may_change: bool, may_sync: bool, may_rewrite: bool },
+    Rewrite(CompanionRewrite),
+    Agents { services: Arc<RunServices>, executions_only: bool },
 }
 
 pub(super) struct RepositoryReader {
@@ -277,8 +280,12 @@ impl RepositoryReader {
             }
             RepositoryRead::Refs => self.refs().await,
             RepositoryRead::Stashes => self.stashes().await,
-            RepositoryRead::Workspace { may_change, may_sync } => {
-                self.workspace(may_change, may_sync).await
+            RepositoryRead::Workspace { may_change, may_sync, may_rewrite } => {
+                self.workspace(may_change, may_sync, may_rewrite).await
+            }
+            RepositoryRead::Rewrite(rewrite) => self.rewrite_preview(rewrite).await,
+            RepositoryRead::Agents { services, executions_only } => {
+                self.agent_options(services, executions_only).await
             }
         }
     }

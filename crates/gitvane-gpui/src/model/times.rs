@@ -7,7 +7,7 @@ use shared_errors::{Error, Result};
 use crate::copy;
 
 const RELATIVE_NOW_SECONDS: i64 = 45;
-pub(crate) const MILLIS_PER_SECOND: i64 = 1_000;
+pub const MILLIS_PER_SECOND: i64 = 1_000;
 pub(crate) const SECONDS_PER_MINUTE: i64 = 60;
 pub(crate) const SECONDS_PER_HOUR: i64 = 3_600;
 pub(crate) const SECONDS_PER_DAY: i64 = 86_400;

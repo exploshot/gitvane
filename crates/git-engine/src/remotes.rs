@@ -40,7 +40,7 @@ mod ssh_identity;
 #[path = "ssh_session.rs"]
 mod ssh_session;
 
-pub(crate) use remote_urls::is_ssh;
+pub(crate) use remote_urls::{file_config_url, is_ssh};
 pub use ssh_identity::ssh_login_user;
 pub(crate) use ssh_session::SshContext;
 use ssh_session::SshSession;
@@ -2040,6 +2040,14 @@ fn local_tag_target(repo: &Repository, tag_name: &str) -> Result<(String, Oid, b
         .target()
         .ok_or_else(|| Error::Validation { reason: PUSH_REF_WITHOUT_TARGET.to_owned() })?;
     Ok((tag_ref, oid, true))
+}
+
+pub(crate) fn rewritten_configured_url(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+    url: &str,
+) -> Result<String, Error> {
+    remote_urls::rewritten_url(repo_path, environment, url)
 }
 
 pub(crate) fn effective_remote_url(

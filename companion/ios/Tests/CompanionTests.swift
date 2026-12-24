@@ -227,6 +227,7 @@ struct CompanionTests {
     private final class CountingOwner: OwnerCheck, @unchecked Sendable {
         private(set) var faces = 0
         private(set) var others = 0
+        var answer = OwnerAnswer.confirmed
 
         func confirm(_ reason: String) async -> OwnerAnswer {
             others += 1
@@ -235,7 +236,7 @@ struct CompanionTests {
 
         func confirmByBiometry(_ reason: String) async -> OwnerAnswer {
             faces += 1
-            return .confirmed
+            return answer
         }
     }
 
@@ -263,6 +264,22 @@ struct CompanionTests {
         #expect(await !merge(on: host))
         #expect(await merge(on: host))
         #expect((owner.faces, owner.others) == (2, 0))
+    }
+
+    @Test func aBranchIsDeletedOnlyAfterFaceID() async throws {
+        let connection = FixtureConnection()
+        let owner = CountingOwner()
+        let host = try await merger(connection, owner: owner)
+        let repository = FixtureWorld.busy.repositories[0].id
+        let rewrite = CompanionRewrite.deleteBranch(reference: "refs/heads/main")
+        let shown = try await host.preview(rewrite, in: repository)
+        owner.answer = .declined
+        #expect(await !host.rewrite(rewrite, shown: shown, in: repository))
+        #expect(await connection.acted.isEmpty)
+        owner.answer = .confirmed
+        #expect(await host.rewrite(rewrite, shown: shown, in: repository))
+        #expect((owner.faces, owner.others) == (2, 0))
+        #expect(await connection.acted.count == 1)
     }
 
     @Test func aDoubleTapMergesOnce() async throws {

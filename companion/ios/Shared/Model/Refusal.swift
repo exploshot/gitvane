@@ -11,6 +11,7 @@ enum Refusal {
     static let readTimedOut = "companion_read_timed_out"
     static let repositoryBusy = "companion_repository_busy"
     static let switchBlocked = "companion_switch_blocked"
+    static let pushRefused = "companion_push_refused"
     static let switchBlockedCanCarry = "companion_switch_blocked_can_carry"
 
     static let texts: [String: LocalizedStringResource] = [
@@ -75,7 +76,7 @@ enum Refusal {
         "companion_hook_refused": .refusedHookRefused,
         "companion_signing_failed": .refusedSigningFailed,
         "companion_sign_in_needed": .refusedSignInNeeded,
-        "companion_push_refused": .refusedPushRejected,
+        pushRefused: .refusedPushRejected,
         "companion_pull_diverged": .refusedPullDiverged,
         "companion_local_changes_in_the_way": .refusedLocalChanges,
         "companion_pull_conflicts": .refusedPullConflicts,
@@ -84,6 +85,16 @@ enum Refusal {
         switchBlockedCanCarry: .refusedSwitchBlockedCanCarry,
         "companion_branch_elsewhere": .refusedBranchElsewhere,
         "companion_submodule_changed": .refusedSubmoduleChanged,
+        "companion_worktree_protected": .refusedWorktreeProtected,
+        "companion_discard_not_saved": .refusedDiscardNotSaved,
+        "companion_rebase_conflicts": .refusedRebaseConflicts,
+        "companion_nothing_to_do": .refusedNothingToDo,
+        "companion_worktree_holds_files": .refusedWorktreeHoldsFiles,
+        "companion_rebase_over_merge": .refusedRebaseOverMerge,
+        "companion_agent_choice_needed": .refusedAgentChoiceNeeded,
+        "companion_agent_setup_needed": .refusedAgentSetupNeeded,
+        "companion_agent_start_limit": .refusedAgentStartLimit,
+        "companion_agent_confirmation_needed": .refusedAgentConfirmationNeeded,
     ]
 
     static func text(for code: String) -> String {

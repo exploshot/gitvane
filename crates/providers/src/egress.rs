@@ -1972,7 +1972,7 @@ fn host_matches(allowed: &str, actual: &str) -> bool {
     }
 }
 
-fn forbidden(address: IpAddr) -> bool {
+pub(crate) fn forbidden(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(ip) => forbidden_v4(ip),
         IpAddr::V6(ip) => {

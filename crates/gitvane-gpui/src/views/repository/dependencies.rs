@@ -30,7 +30,8 @@ use crate::views::{dependency_card_host, dependency_token_hover, spawn_token_rel
 
 impl RepositoryView {
     pub(super) fn comparing(&self) -> bool {
-        self.diff.subject().is_some() && self.diff.subject() == self.compare_subject.as_deref()
+        let compared = self.shown_compare.as_ref().map(|shown| shown.subject.as_str());
+        compared.is_some() && self.diff.subject() == compared
     }
 
     pub(super) fn dependencies_in(&self, slot: DiffSlot) -> &DependencyInsightsModel {

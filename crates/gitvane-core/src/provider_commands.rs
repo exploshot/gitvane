@@ -181,6 +181,10 @@ pub trait ProviderCommandConnection: Send + Sync {
         &'a self,
         write: ProviderCommentWrite,
     ) -> ProviderFuture<'a, ProviderReviewReceipt>;
+    fn post_issue_comment<'a>(
+        &'a self,
+        request: ProviderIssueCommentRequest,
+    ) -> ProviderFuture<'a, ProviderIssueCommentOutcome>;
 }
 
 pub trait ProviderCommandSource: Send + Sync {
@@ -1381,6 +1385,14 @@ pub async fn write_provider_review_comment_impl(
 ) -> Result<ProviderReviewReceipt, Error> {
     let connection = source.connection(&write.repository().connection_id).await?;
     connection.write_review_comment(write).await
+}
+
+pub async fn post_provider_issue_comment_impl(
+    source: &impl ProviderCommandSource,
+    request: ProviderIssueCommentRequest,
+) -> Result<ProviderIssueCommentOutcome, Error> {
+    let connection = source.connection(&request.repository.connection_id).await?;
+    connection.post_issue_comment(request).await
 }
 
 pub async fn run_provider_pull_request_action_impl(

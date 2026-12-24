@@ -21,6 +21,7 @@ const LFS_NOT_DOWNLOADED: &str = "not downloaded";
 const LFS_DAMAGED: &str = "damaged";
 const LFS_SIZE_UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
 const LFS_SIZE_STEP: f64 = 1024.0;
+const LFS_DOWNLOAD_HINT_PREFIX: &str = "  gv lfs download ";
 
 pub fn hunks(entries: &[HunkEntry]) -> String {
     if entries.is_empty() {
@@ -70,10 +71,29 @@ fn lfs_size_and_state(status: &LfsBlobStatus) -> (u64, &'static str) {
     }
 }
 
+fn matching_lfs_blob(file: &DiffFile) -> Option<&DiffBlob> {
+    if lfs_blob_status(&file.new_blob).is_some() {
+        file.new_blob.as_ref()
+    } else if lfs_blob_status(&file.old_blob).is_some() {
+        file.old_blob.as_ref()
+    } else {
+        None
+    }
+}
+
 fn lfs_notice_line(file: &DiffFile) -> Option<String> {
-    let status = lfs_blob_status(&file.new_blob).or_else(|| lfs_blob_status(&file.old_blob))?;
+    let blob = matching_lfs_blob(file)?;
+    let status = blob.lfs.as_ref()?;
     let (size, state) = lfs_size_and_state(status);
-    Some(format!("Git LFS file, {}, {state}\n", lfs_size(size)))
+    let mut line = format!("Git LFS file, {}, {state}\n", lfs_size(size));
+    if matches!(status, LfsBlobStatus::NotDownloaded { .. })
+        && let Some(oid) = &blob.oid
+    {
+        line.push_str(LFS_DOWNLOAD_HINT_PREFIX);
+        line.push_str(oid);
+        line.push('\n');
+    }
+    Some(line)
 }
 
 fn render_file(file: &DiffFile, lfs_notice: bool) -> String {

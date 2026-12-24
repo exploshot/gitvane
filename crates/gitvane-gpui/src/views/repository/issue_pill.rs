@@ -28,7 +28,10 @@ enum IssueCardOrigin {
 
 impl RepositoryView {
     pub fn markdown_link_target(&self, url: &str) -> Option<CardTarget> {
-        self.settings.markdown_link_target(url)
+        match url.strip_prefix(crate::model::GITVANE_ISSUE_LINK_SCHEME) {
+            Some(key) => Some(CardTarget::Reference(key.to_owned())),
+            None => self.settings.markdown_link_target(url),
+        }
     }
 
     pub fn open_issue(

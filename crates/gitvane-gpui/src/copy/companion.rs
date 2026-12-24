@@ -136,6 +136,18 @@ pub const fn companion_permission(capability: CompanionCapability) -> Permission
             "Fetch, pull and push",
             "Fetch, pull and push the current branch. Never a forced push.",
         ),
+        CompanionCapability::RewriteRepository => permission(
+            Repository,
+            2,
+            "Delete and rewrite",
+            "Delete, discard, rebase, restack and force push with lease. Face ID each time.",
+        ),
+        CompanionCapability::StartAgents => permission(
+            Agents,
+            5,
+            "Start agents",
+            "Start, pause, resume and stop agent runs and flows. Face ID for each start.",
+        ),
         CompanionCapability::WriteIssues => {
             permission(Issues, 0, "Issue changes", "Comment on issues and change their state.")
         }
@@ -180,7 +192,9 @@ pub fn companion_action_title(
         (CompanionCapability::WriteIssues, _) => "Phone action: change issue",
         (CompanionCapability::ChangeRepository, _) => "Phone action: change repository",
         (CompanionCapability::SyncRepository, _) => "Phone action: fetch, pull or push",
+        (CompanionCapability::RewriteRepository, _) => "Phone action: delete or rewrite",
         (CompanionCapability::ReadToolOutput, _) => "Phone action: read tool results",
+        (CompanionCapability::StartAgents, _) => "Phone action: start or stop agents",
         (CompanionCapability::DecideToolCalls, Some(false)) => "Phone action: deny tool call",
         (CompanionCapability::DecideToolCalls, _) => "Phone action: allow tool call once",
     }

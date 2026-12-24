@@ -5,21 +5,24 @@ use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gpui::prelude::*;
 use gpui::{
-    AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, WeakEntity,
-    Window, div,
+    AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Stateful,
+    WeakEntity, Window, div,
 };
 use shared_errors::Error;
-use shared_types::provider::{ProviderIssue, ProviderReferenceOutcome, ProviderRepository};
+use shared_types::provider::{
+    ProviderIssue, ProviderIssueCommentOutcome, ProviderIssueCommentRequest,
+    ProviderReferenceOutcome, ProviderRepository,
+};
 use shared_types::{BranchRef, RefKind, TrackerIssueOutcome};
 use tokio::sync::mpsc;
 use workspace_runtime::mutations::MutationOperation;
 
 use super::issue_pill::refusal_line;
 use super::{RepositoryEvent, RepositoryState, RepositorySubview, RepositoryView};
-use crate::atoms::{reveal_row, scrolled_rows, scrolled_top, viewport_rows};
+use crate::atoms::{TextInput, reveal_row, scrolled_rows, scrolled_top, text_input, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
-    ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
+    ISSUE_COMMENT_INPUT_ID, ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID,
     JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, KEY_J, KEY_K, KEY_SPACE,
 };
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
@@ -30,7 +33,7 @@ use crate::model::{
 };
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
-    issue_sources, issues_panel,
+    issue_comment_box, issue_sources, issues_panel,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
@@ -39,7 +42,13 @@ use crate::views::{load_when_settled, open_external};
 
 const UNDATED_ISSUE_STAMP: i64 = i64::MIN;
 
-type JiraWritten = (&'static str, fn(&mut IssuesModel));
+enum ReferenceOrigin {
+    Open,
+    Linked(IssueTarget, Point<Pixels>),
+    Back(Point<Pixels>),
+}
+
+type JiraWritten = (&'static str, Box<dyn FnOnce(&mut IssuesModel, &IssueTarget)>);
 
 pub(super) fn shift_issue_scroll(handle: &gpui::ScrollHandle, before: usize, after: usize) {
     if before != after {
@@ -113,30 +122,38 @@ impl RepositoryView {
             }
             IssuesAction::SetSource(_) | IssuesAction::SetScope(_) => {}
             IssuesAction::OpenIssue(index) | IssuesAction::SelectIssue(index) => {
-                self.issue_selection_settle = None;
-                self.issue_card.dismiss();
-                self.issues.clear_request();
-                if let Some(target) = self.issues.target(index)
-                    && self.issues.tracker_connection(&target.connection_id).is_some_and(
-                        |connection| connection.source == shared_types::TrackerSource::Jira,
-                    )
-                {
-                    self.load_issue_links(target.connection_id, false, cx);
-                }
-                if let Some((generation, target)) = self.issues.select(index) {
-                    self.load_issue_description(generation, target, cx);
-                }
-                if matches!(action, IssuesAction::OpenIssue(_))
-                    && let Some((generation, target)) = self.issues.expand_detail()
-                {
-                    self.load_issue_description(generation, target, cx);
-                }
-                self.load_provider_issue_detail(index, cx);
+                self.select_issue_core(
+                    index,
+                    false,
+                    matches!(action, IssuesAction::OpenIssue(_)),
+                    cx,
+                );
             }
+            IssuesAction::NavigateLinked(index) => self.select_issue_core(index, true, true, cx),
+            IssuesAction::GoBack => self.go_back_in_detail(cx),
+            IssuesAction::OpenParent => self.open_parent_issue(cx),
             IssuesAction::CloseDetail => {
                 self.issues.clear_request();
-                self.issues.deselect();
+                if self.issues.deselect() {
+                    self.refresh_issues(cx);
+                }
             }
+            IssuesAction::ToggleCommentOrder if self.triage.open => {
+                self.triage.inbox.toggle_comment_order()
+            }
+            IssuesAction::ToggleCommentOrder => self.issues.toggle_comment_order(),
+            IssuesAction::ToggleComment(index) if self.triage.open => {
+                self.triage.inbox.toggle_comment(index)
+            }
+            IssuesAction::ToggleComment(index) => self.issues.toggle_comment(index),
+            IssuesAction::ToggleSubtasksAll if self.triage.open => {
+                self.triage.inbox.toggle_subtasks_all()
+            }
+            IssuesAction::ToggleSubtasksAll => self.issues.toggle_subtasks_all(),
+            IssuesAction::ToggleLinkedResolved(group) if self.triage.open => {
+                self.triage.inbox.toggle_linked_resolved(group)
+            }
+            IssuesAction::ToggleLinkedResolved(group) => self.issues.toggle_linked_resolved(group),
             IssuesAction::LoadTransitions => self.load_transitions(cx),
             IssuesAction::ChooseTransition(index) => self.issues.choose_transition(index),
             IssuesAction::ApplyTransition => self.apply_transition(cx),
@@ -159,25 +176,17 @@ impl RepositoryView {
                 }
             }
             IssuesAction::CloseStatusMenu => self.issues.set_status_menu(false),
-            IssuesAction::PostComment => self.start_jira(
-                copy::JOB_COMMENTING_JIRA_ISSUE,
-                copy::JIRA_COMMENT_FAILED,
-                Some((copy::JIRA_COMMENTED, IssuesModel::clear_comment)),
-                self.issues.comment_body().map(JiraIssueAction::Comment),
-                cx,
-            ),
+            IssuesAction::PostComment => self.post_issue_comment(cx),
             IssuesAction::LinkPullRequest => self.start_jira(
                 copy::JOB_LINKING_JIRA_PR,
                 copy::JIRA_LINK_FAILED,
-                Some((copy::JIRA_PR_LINKED, IssuesModel::clear_pull_request)),
+                Some((copy::JIRA_PR_LINKED, Box::new(IssuesModel::settle_pull_request))),
                 self.issues
                     .pull_request_link()
                     .map(|(url, title)| JiraIssueAction::RemotePrLink { url, title }),
                 cx,
             ),
-            IssuesAction::SetDetailMenu(open) => self.issues.set_detail_menu(open),
             IssuesAction::OpenInBrowser(index) => {
-                self.issues.set_detail_menu(false);
                 if let Some((repository, number)) = self.issues.provider_target(index) {
                     let resolving = self.runtime.provider_issue_url(repository, number);
                     self.spawn_issue_write(
@@ -399,6 +408,9 @@ impl RepositoryView {
                         view.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
                     }
                     view.restore_issue_anchor(anchor);
+                    if let Some(index) = view.issues.outdated_provider_detail() {
+                        view.load_provider_issue_detail(index, cx);
+                    }
                 }
                 Err(error) => view.provider_read_failed(
                     generation,
@@ -531,18 +543,192 @@ impl RepositoryView {
         connection: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        self.dismiss_issue_cards();
-        self.show_subview(RepositorySubview::Issues, cx);
-        self.issues.request(key);
+        let on_page = self.issues.selected().is_some() && self.issues.detail_expanded();
+        if self.subview == RepositorySubview::Issues && (self.triage.open || on_page) {
+            return self.open_linked_issue(key, connection, cx);
+        }
+        let from_saved_query =
+            self.issues.selected().is_none() && self.issues.saved_query_suspended();
         self.issues.deselect();
+        if from_saved_query {
+            self.issues.suspend_saved_query();
+        }
+        self.issues.request(key);
         match self.issues.reference_index(key, connection) {
             Some(index) => {
+                self.dismiss_issue_cards();
+                self.show_subview(RepositorySubview::Issues, cx);
                 if self.triage.open {
                     self.triage.close();
                 }
                 self.issues_action(IssuesAction::OpenIssue(index), cx)
             }
-            None => self.read_issue_reference(key.to_owned(), connection.map(str::to_owned), cx),
+            None => self.read_issue_reference(
+                key.to_owned(),
+                connection.map(str::to_owned),
+                ReferenceOrigin::Open,
+                cx,
+            ),
+        }
+    }
+
+    fn select_issue_core(
+        &mut self,
+        index: usize,
+        keep_trail: bool,
+        force_expand: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.issue_selection_settle = None;
+        self.issue_card.dismiss();
+        self.issues.clear_request();
+        if let Some(target) = self.issues.target(index)
+            && self
+                .issues
+                .tracker_connection(&target.connection_id)
+                .is_some_and(|connection| connection.source == shared_types::TrackerSource::Jira)
+        {
+            self.load_issue_links(target.connection_id, false, cx);
+        }
+        let selected =
+            if keep_trail { self.issues.navigate_to(index) } else { self.issues.select(index) };
+        if let Some((generation, target)) = selected {
+            self.load_issue_description(generation, target, cx);
+        }
+        if force_expand && let Some((generation, target)) = self.issues.expand_detail() {
+            self.load_issue_description(generation, target, cx);
+        }
+        self.load_provider_issue_detail(index, cx);
+    }
+
+    pub(super) fn open_linked_issue(
+        &mut self,
+        key: &str,
+        connection: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = self.issues.selected().cloned();
+        let offset = self.issue_detail_scroll.offset();
+        self.dismiss_issue_cards();
+        if self.triage.open {
+            self.triage.open = false;
+            self.issues.suspend_saved_query();
+        }
+        self.issues.request(key);
+        match self.issues.reference_index(key, connection) {
+            Some(index) => {
+                if let Some(origin) = origin {
+                    self.issues.push_trail_entry(origin, offset);
+                }
+                self.issues_action(IssuesAction::NavigateLinked(index), cx);
+            }
+            None => {
+                let reference_origin = match origin {
+                    Some(origin) => ReferenceOrigin::Linked(origin, offset),
+                    None => ReferenceOrigin::Open,
+                };
+                self.read_issue_reference(
+                    key.to_owned(),
+                    connection.map(str::to_owned),
+                    reference_origin,
+                    cx,
+                );
+            }
+        }
+    }
+
+    pub(super) fn open_linked_reference(
+        &mut self,
+        key: &str,
+        connection: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        match self.markdown_link_target(key) {
+            Some(crate::model::CardTarget::PullRequest(number)) => {
+                self.dismiss_issue_cards();
+                if self.triage.open {
+                    self.triage.open = false;
+                    self.issues.suspend_saved_query();
+                }
+                self.select_repository_pull_request(number, cx);
+                self.show_subview(RepositorySubview::PullRequests, cx);
+            }
+            Some(crate::model::CardTarget::Reference(reference)) => {
+                self.open_linked_issue(&reference, connection, cx)
+            }
+            _ if crate::model::is_browsable(key) => {
+                let url = key.to_owned();
+                self.open_browser_job(
+                    copy::PROVIDER_REFERENCE_JOB,
+                    copy::PROVIDER_REFERENCE_FAILURE,
+                    async move { Ok(url) },
+                    cx,
+                )
+            }
+            _ => self.open_linked_issue(key, connection, cx),
+        }
+    }
+
+    pub(super) fn go_back_in_detail(&mut self, cx: &mut Context<Self>) {
+        let Some((target, offset)) = self.issues.pop_trail() else {
+            if self.issues.resume_saved_query() {
+                self.triage.open = true;
+                if self.issues.deselect() {
+                    self.refresh_issues(cx);
+                }
+                cx.notify();
+            }
+            return;
+        };
+        self.issues.request(&target.issue_id);
+        match self.issues.reference_index(&target.issue_id, Some(&target.connection_id)) {
+            Some(index) => {
+                self.issues_action(IssuesAction::NavigateLinked(index), cx);
+                self.issues.queue_scroll_restore(offset);
+            }
+            None => self.read_issue_reference(
+                target.issue_id,
+                Some(target.connection_id),
+                ReferenceOrigin::Back(offset),
+                cx,
+            ),
+        }
+    }
+
+    fn open_parent_issue(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self.issues.selected_index() else { return };
+        let Some(preview) = self.issues.visible().get(index).copied() else { return };
+        let issue = self.issues.detail_issue(preview);
+        let Some(parent) = crate::model::parent_key(issue) else { return };
+        let connection = issue.connection_id.clone();
+        self.open_linked_issue(&parent, Some(&connection), cx);
+    }
+
+    fn resolve_reference(
+        &mut self,
+        key: &str,
+        connection: Option<&str>,
+        origin: ReferenceOrigin,
+        cx: &mut Context<Self>,
+    ) {
+        match origin {
+            ReferenceOrigin::Open => self.open_issue_in_list(key, connection, cx),
+            ReferenceOrigin::Linked(target, offset) => {
+                match self.issues.reference_index(key, connection) {
+                    Some(index) => {
+                        self.issues.push_trail_entry(target, offset);
+                        self.issues_action(IssuesAction::NavigateLinked(index), cx);
+                    }
+                    None => self.warn(copy::ISSUE_PILL_NOT_FOUND, None, cx),
+                }
+            }
+            ReferenceOrigin::Back(offset) => match self.issues.reference_index(key, connection) {
+                Some(index) => {
+                    self.issues_action(IssuesAction::NavigateLinked(index), cx);
+                    self.issues.queue_scroll_restore(offset);
+                }
+                None => self.warn(copy::ISSUE_PILL_NOT_FOUND, None, cx),
+            },
         }
     }
 
@@ -564,6 +750,7 @@ impl RepositoryView {
         &mut self,
         key: String,
         connection: Option<String>,
+        origin: ReferenceOrigin,
         cx: &mut Context<Self>,
     ) {
         let runtime = self.runtime.clone();
@@ -599,7 +786,8 @@ impl RepositoryView {
                 match outcome {
                     Ok((Some((repository, issue)), _)) => {
                         view.issues.include_provider_reference(repository, &issue);
-                        view.open_issue_in_list(&format!("#{}", issue.number), None, cx);
+                        let key = format!("#{}", issue.number);
+                        view.resolve_reference(&key, None, origin, cx);
                     }
                     Ok((_, Some(outcomes))) => {
                         let found = outcomes.into_iter().find_map(|outcome| match outcome {
@@ -613,7 +801,15 @@ impl RepositoryView {
                             _ => None,
                         });
                         match found {
-                            Some(issue) => view.open_tracker_reference(issue, cx),
+                            Some(issue) => {
+                                let key = issue.issue_id.clone();
+                                let connection_id = issue.connection_id.clone();
+                                if view.issues.include_reference(issue) {
+                                    view.resolve_reference(&key, Some(&connection_id), origin, cx);
+                                } else {
+                                    view.warn(copy::ISSUE_PILL_NOT_FOUND, None, cx);
+                                }
+                            }
                             None => view.warn(copy::ISSUE_PILL_NOT_FOUND, None, cx),
                         }
                     }
@@ -621,6 +817,9 @@ impl RepositoryView {
                     Err(error) => {
                         view.report_read_error(copy::ISSUES_PROVIDER_DETAIL_FAILED, &error, cx)
                     }
+                }
+                if view.issues.abandon_reference() {
+                    view.refresh_issues(cx);
                 }
             },
         );
@@ -686,6 +885,16 @@ impl RepositoryView {
         });
     }
 
+    pub(super) fn apply_ready_issue_scroll_restore(&mut self) {
+        let Some(offset) = self.issues.peek_scroll_restore() else { return };
+        if self.issue_detail_scroll.max_offset().y >= -offset.y {
+            self.issue_detail_scroll.set_offset(offset);
+            self.issues.take_scroll_restore();
+        } else if self.issue_detail_scroll.offset() != Point::default() {
+            self.issues.take_scroll_restore();
+        }
+    }
+
     fn spawn_issue_write<T: 'static>(
         &mut self,
         job: &'static str,
@@ -731,7 +940,7 @@ impl RepositoryView {
             self.start_jira(
                 copy::JOB_APPLYING_ISSUE_TRANSITION,
                 copy::ISSUE_TRANSITION_FAILED,
-                Some((copy::ISSUE_TRANSITIONED, IssuesModel::clear_transitions)),
+                Some((copy::ISSUE_TRANSITIONED, Box::new(IssuesModel::settle_transitions))),
                 self.issues.chosen_transition_id().map(JiraIssueAction::Transition),
                 cx,
             );
@@ -744,13 +953,79 @@ impl RepositoryView {
             working,
             move |view, _, cx| {
                 view.announce(copy::ISSUE_TRANSITIONED, cx);
-                if view.issues.selected() == Some(&target) {
-                    view.issues.clear_transitions();
-                }
+                view.issues.settle_transitions(&target);
                 view.refresh_issues(cx);
             },
             cx,
         );
+    }
+
+    fn post_issue_comment(&mut self, cx: &mut Context<Self>) {
+        let (Some(target), Some(body)) =
+            (self.issues.selected().cloned(), self.issues.comment_body())
+        else {
+            return;
+        };
+        let provider =
+            self.issues.selected_index().and_then(|index| self.issues.provider_target(index));
+        let posted = body.clone();
+        let Some((repository, number)) = provider else {
+            self.start_jira(
+                copy::JOB_COMMENTING_JIRA_ISSUE,
+                copy::JIRA_COMMENT_FAILED,
+                Some((
+                    copy::JIRA_COMMENTED,
+                    Box::new(move |issues: &mut IssuesModel, target: &IssueTarget| {
+                        issues.settle_comment(target, &posted)
+                    }),
+                )),
+                Some(JiraIssueAction::Comment(body)),
+                cx,
+            );
+            return;
+        };
+        let posting = self.runtime.post_issue_comment(ProviderIssueCommentRequest {
+            repository: repository.clone(),
+            number,
+            body,
+        });
+        self.spawn_issue_write(
+            copy::JOB_POSTING_ISSUE_COMMENT,
+            copy::ISSUE_COMMENT_FAILED,
+            posting,
+            move |view, outcome, cx| match outcome {
+                ProviderIssueCommentOutcome::Posted { comment } => {
+                    view.announce(copy::ISSUE_COMMENTED, cx);
+                    view.issues.append_provider_comment(&repository, number, comment);
+                    view.issues.settle_comment(&target, &posted);
+                    if let Some(index) = view.issues.selected_index() {
+                        view.load_provider_issue_detail(index, cx);
+                    }
+                }
+                ProviderIssueCommentOutcome::Uncertain { detail } => {
+                    view.warn(copy::ISSUE_COMMENT_UNCERTAIN, Some(detail), cx)
+                }
+            },
+            cx,
+        );
+    }
+
+    fn issue_comment_field(&self, cx: &Context<Self>) -> TextInput {
+        let entity = cx.entity();
+        text_input(
+            ISSUE_COMMENT_INPUT_ID,
+            self.issues.comment(),
+            copy::ISSUE_COMMENT_PLACEHOLDER,
+            move |text, _, cx| {
+                entity.update(cx, |view, cx| {
+                    view.issues.set_comment(text);
+                    cx.notify();
+                })
+            },
+        )
+        .multiline(theme::ISSUE_COMMENT_MIN_HEIGHT_PX)
+        .tab_navigates()
+        .selector(ISSUE_COMMENT_INPUT_ID)
     }
 
     fn start_jira(
@@ -777,9 +1052,7 @@ impl RepositoryView {
             move |view, transitions, cx| match written {
                 Some((line, clear)) => {
                     view.announce(line, cx);
-                    if view.issues.selected() == Some(&target) {
-                        clear(&mut view.issues);
-                    }
+                    clear(&mut view.issues, &target);
                     view.refresh_issues(cx);
                 }
                 None => view.issues.set_transitions(&target, transitions),
@@ -806,16 +1079,26 @@ impl RepositoryView {
         );
     }
 
-    pub(super) fn issues_panel(&self, branches: &[BranchRef], cx: &mut Context<Self>) -> Div {
+    pub(super) fn issues_panel(
+        &self,
+        branches: &[BranchRef],
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let results = if self.triage.open {
             self.saved_query_results(cx)
         } else {
-            self.repository_issue_results(branches, cx)
+            self.repository_issue_results(branches, width, cx)
         };
         issue_sources(self.issues.source(), self.triage.open, &self.issues_handler(cx), results)
     }
 
-    fn repository_issue_results(&self, branches: &[BranchRef], cx: &mut Context<Self>) -> Div {
+    fn repository_issue_results(
+        &self,
+        branches: &[BranchRef],
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let (body, visible) = self.issues.presentation();
         let input = self.search_field(if matches!(body, IssuesBody::Unlinked(_)) {
             ISSUES_PREFIX_INPUT_ID
@@ -868,20 +1151,43 @@ impl RepositoryView {
                 issue,
                 anchor: self.issue_card.anchor(),
             }),
-            detail: detail_view.as_ref().map(|(index, view, issue)| IssueDetail {
-                index: *index,
-                view,
-                issue,
-                transitions: self.issues.transitions(),
-                chosen_transition: self.issues.transition_choice(),
-                menu_open: self.issues.detail_menu_open(),
-                expanded: self.issues.detail_expanded(),
-                rich: if self.issues.detail_expanded() {
-                    Some(self.triage_detail(self.issues.detail_issue(issue), cx))
-                } else {
-                    view.jira.then(|| self.triage_detail(issue, cx))
-                },
-                jira,
+            detail: detail_view.as_ref().map(|(index, view, issue)| {
+                let expanded = self.issues.detail_expanded();
+                let stacked = !expanded || width < theme::DETAIL_STACKED_BELOW_PX;
+                let detail_issue = self.issues.detail_issue(issue);
+                let composer =
+                    (view.jira || self.issues.provider_target(*index).is_some()).then(|| {
+                        issue_comment_box(
+                            self.issue_comment_field(cx),
+                            !self.issues.write_busy() && self.issues.comment_body().is_some(),
+                            &self.issues_handler(cx),
+                        )
+                    });
+                let sections = self.triage_detail(detail_issue, composer, stacked, cx);
+                let rich = crate::molecules::detail_columns(sections, stacked);
+                IssueDetail {
+                    index: *index,
+                    view,
+                    issue,
+                    transitions: self.issues.transitions(),
+                    chosen_transition: self.issues.transition_choice(),
+                    expanded,
+                    rich,
+                    detail_scroll: &self.issue_detail_scroll,
+                    back_to: self
+                        .issues
+                        .trail_head()
+                        .map(|target| {
+                            gpui::SharedString::from(copy::issue_back_to(&target.issue_id))
+                        })
+                        .or_else(|| {
+                            self.issues
+                                .saved_query_suspended()
+                                .then(|| gpui::SharedString::from(copy::ISSUE_BACK_TO_SAVED_QUERY))
+                        }),
+                    parent: crate::model::parent_key(detail_issue),
+                    jira,
+                }
             }),
         };
         let entity = cx.entity();
@@ -1027,16 +1333,14 @@ impl RepositoryView {
 
     fn issue_jira_inputs(&self) -> JiraInputs {
         JiraInputs {
-            comment: self.search_field(JIRA_COMMENT_INPUT_ID),
             pull_request_url: self.search_field(JIRA_PR_URL_INPUT_ID),
             busy: self.issues.write_busy(),
-            can_comment: self.issues.comment_body().is_some(),
             can_link: self.issues.pull_request_link().is_some(),
             pull_request_title: self.search_field(JIRA_PR_TITLE_INPUT_ID),
         }
     }
 
-    fn issues_handler(&self, cx: &mut Context<Self>) -> IssuesHandler {
+    pub(super) fn issues_handler(&self, cx: &mut Context<Self>) -> IssuesHandler {
         Self::bind(&cx.entity(), Self::issues_action)
     }
 }

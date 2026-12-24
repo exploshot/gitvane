@@ -10,9 +10,9 @@ use shared_errors::{
     CommitCause, CompanionRejection, Error, Result, StashMutationRefusal, SwitchMutationRefusal,
 };
 use shared_types::companion::{
-    CompanionPushTarget, CompanionReply, CompanionRepositoryWork, CompanionRepositoryWrite,
-    CompanionSwitchChoice, CompanionWorkBlocker, CompanionWorkFile, CompanionWorkNote,
-    CompanionWorkspace, MAX_COMPANION_TEXT_CHARACTERS,
+    CompanionOutcome, CompanionPushTarget, CompanionReply, CompanionRepositoryWork,
+    CompanionRepositoryWrite, CompanionSwitchChoice, CompanionWorkBlocker, CompanionWorkFile,
+    CompanionWorkNote, CompanionWorkspace, MAX_COMPANION_TEXT_CHARACTERS,
 };
 use shared_types::{
     BranchRef, CommitRequest, FetchRequest, PullRefusalReason, PullRequest, PullStatus,
@@ -39,23 +39,23 @@ use crate::team_document_endpoint::local_key_vault;
 const MAX_WORK_FILES: usize = 500;
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const REMOTE_BRANCH_PREFIX: &str = "refs/remotes/";
-const PHONE_COMMAND_LIMIT: Duration = Duration::from_secs(5 * 60);
+pub(super) const PHONE_COMMAND_LIMIT: Duration = Duration::from_secs(5 * 60);
 const SIGNING_ENABLED: &str = "true";
 const UNEXPECTED_PUSH_TARGET: &str = "the push target read returned another result";
 
-pub(super) type Noted = Arc<OnceLock<CompanionWorkNote>>;
+pub(super) type Noted = Arc<OnceLock<CompanionOutcome>>;
 
 #[derive(Clone)]
-struct Seen {
+pub(super) struct Seen {
     right: Right,
-    path: String,
+    pub(super) path: String,
     head: Option<String>,
     branch: Option<String>,
     passed: Arc<AtomicBool>,
 }
 
 impl Seen {
-    fn unchanged(&self) -> Result<()> {
+    pub(super) fn unchanged(&self) -> Result<()> {
         self.right.require()?;
         if operation_in_progress(&self.path)? {
             return Err(rejected(CompanionRejection::OperationInProgress));
@@ -67,11 +67,15 @@ impl Seen {
         Ok(())
     }
 
-    fn passed(&self) -> bool {
+    pub(super) fn passed(&self) -> bool {
         self.passed.load(Ordering::SeqCst)
     }
 
-    fn pass(&self) {
+    pub(super) fn holds_head(&self) -> Result<bool> {
+        Ok(head_of(&self.path)?.0 == self.head)
+    }
+
+    pub(super) fn pass(&self) {
         self.passed.store(true, Ordering::SeqCst);
     }
 
@@ -115,13 +119,17 @@ impl Seen {
     }
 }
 
-struct PushCheck {
+pub(super) struct PushCheck {
     publish: bool,
     remembered: Option<String>,
     seen: String,
 }
 
 impl PushCheck {
+    pub(super) fn seen(&self) -> &str {
+        &self.seen
+    }
+
     fn require(&self, path: &str) -> Result<()> {
         let environment = GitEnvironmentPolicy::HonourCaller;
         let target = if self.publish {
@@ -136,7 +144,7 @@ impl PushCheck {
     }
 }
 
-async fn push_target(
+pub(super) async fn push_target(
     session: &DashboardSession,
     path: &Path,
     publish: bool,
@@ -186,26 +194,27 @@ fn short_branch(branch: &str) -> &str {
     }
 }
 
-fn shown_target(check: PushCheck, target: &PushRefspecRequest) -> CompanionPushTarget {
+pub(super) fn shown_target(check: &PushCheck, target: &PushRefspecRequest) -> CompanionPushTarget {
     let branch = &target.destination_branch;
     CompanionPushTarget {
         remote: text(&target.remote_name),
         branch: text(short_branch(branch)),
-        seen: check.seen,
+        seen: check.seen.clone(),
     }
 }
 
-fn head_of(path: &str) -> Result<(Option<String>, Option<String>)> {
+pub(super) fn head_of(path: &str) -> Result<(Option<String>, Option<String>)> {
     match git_engine::resolve_head_state(path)? {
         (None, None) => Ok((None, git_engine::unborn_branch(path)?)),
         held => Ok(held),
     }
 }
 
-struct RepositoryJob {
-    session: Arc<DashboardSession>,
-    path: PathBuf,
-    seen: Seen,
+pub(super) struct RepositoryJob {
+    pub(super) session: Arc<DashboardSession>,
+    pub(super) path: PathBuf,
+    pub(super) common: PathBuf,
+    pub(super) seen: Seen,
     noted: Noted,
 }
 
@@ -226,10 +235,13 @@ impl RepositoryJob {
             CompanionRepositoryWork::Fetch => self.fetch().await,
             CompanionRepositoryWork::Pull => self.pull().await,
             CompanionRepositoryWork::Push { publish, seen } => self.push(publish, seen).await,
+            CompanionRepositoryWork::Rewrite { rewrite, stamp } => {
+                self.rewrite(rewrite, stamp).await
+            }
         }
     }
 
-    async fn mutate(
+    pub(super) async fn mutate(
         &self,
         operation: MutationOperation,
         also: impl FnOnce(&str) -> Result<()> + Send + 'static,
@@ -242,7 +254,7 @@ impl RepositoryJob {
     }
 
     fn note(&self, note: CompanionWorkNote) {
-        if self.noted.set(note).is_err() {
+        if self.noted.set(CompanionOutcome::Noted { note }).is_err() {
             tracing::debug!(?note, "a second note of one phone action is not kept");
         }
     }
@@ -428,7 +440,7 @@ impl RepositoryJob {
         }
     }
 
-    fn interrupted(&self, before: &[String], error: Error) -> Result<()> {
+    pub(super) fn interrupted(&self, before: &[String], error: Error) -> Result<()> {
         if !self.seen.passed() {
             return Err(error);
         }
@@ -451,7 +463,7 @@ impl RepositoryJob {
         }
     }
 
-    async fn transport(
+    pub(super) async fn transport(
         &self,
         operation: TransportOperation,
         push: Option<PushCheck>,
@@ -622,7 +634,7 @@ fn pulled(status: PullStatus, reason: Option<PullRefusalReason>) -> Result<()> {
     Err(rejected(refused))
 }
 
-fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
+pub(super) fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
     use CompanionRejection as Refused;
     let reason = match error {
         Error::Companion { .. } => return error,
@@ -678,7 +690,7 @@ fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
     rejected(reason)
 }
 
-fn operation_in_progress(path: &str) -> Result<bool> {
+pub(super) fn operation_in_progress(path: &str) -> Result<bool> {
     let running = git_engine::in_progress_operations(path)?;
     Ok(running.merging
         || running.rebasing
@@ -687,7 +699,7 @@ fn operation_in_progress(path: &str) -> Result<bool> {
         || running.open_sequence.is_some())
 }
 
-fn changed_files(path: &str) -> Result<Vec<String>> {
+pub(super) fn changed_files(path: &str) -> Result<Vec<String>> {
     let status = git_engine::get_repository_status(path)?;
     let mut changed: Vec<String> = status
         .entries
@@ -714,7 +726,7 @@ fn file_stamp(root: &str, path: &str) -> Result<String> {
     }
 }
 
-fn file_key(root: &str, entry: &StatusEntry) -> Result<String> {
+pub(super) fn file_key(root: &str, entry: &StatusEntry) -> Result<String> {
     let state = format!(
         "{:?}{:?}\0{}\0{}",
         entry.index_status,
@@ -725,7 +737,7 @@ fn file_key(root: &str, entry: &StatusEntry) -> Result<String> {
     Ok(encode_hex(&digest(state.as_bytes())))
 }
 
-fn list_id(root: &str, status: &RepositoryStatus) -> Result<String> {
+pub(super) fn list_id(root: &str, status: &RepositoryStatus) -> Result<String> {
     let mut keys =
         status.entries.iter().map(|entry| file_key(root, entry)).collect::<Result<Vec<_>>>()?;
     keys.sort_unstable();
@@ -743,7 +755,7 @@ fn same_file(path: &str, key: &str) -> Result<()> {
     listed_entry(path, &git_engine::get_repository_status(path)?, key).map(drop)
 }
 
-fn listed_entry<'a>(
+pub(super) fn listed_entry<'a>(
     root: &str,
     status: &'a RepositoryStatus,
     key: &str,
@@ -772,6 +784,7 @@ impl RepositoryReader {
         &self,
         may_change: bool,
         may_sync: bool,
+        may_rewrite: bool,
     ) -> Result<CompanionReply> {
         let path = self.repository.path.clone();
         let local = path
@@ -817,7 +830,7 @@ impl RepositoryReader {
         let push_target = match &head {
             Some(_) if branch.is_some() => {
                 match push_target(&self.session, &path, diverged.is_none()).await {
-                    Ok((check, target)) => Some(shown_target(check, &target)),
+                    Ok((check, target)) => Some(shown_target(&check, &target)),
                     Err(error) => {
                         tracing::debug!(code = error.code(), "no push target for the phone");
                         None
@@ -846,6 +859,7 @@ impl RepositoryReader {
                 blocker,
                 may_change,
                 may_sync,
+                may_rewrite,
             },
         })
     }
@@ -858,7 +872,8 @@ impl CompanionHost {
         right: Right,
         noted: Noted,
     ) -> Result<Work> {
-        let path = self.repository(&write.repository)?.path;
+        let repository = self.repository(&write.repository)?;
+        let (path, common) = (repository.path, repository.common);
         let local = path
             .to_str()
             .ok_or_else(|| rejected(CompanionRejection::RepositoryUnknown))?
@@ -870,7 +885,7 @@ impl CompanionHost {
             branch: write.branch,
             passed: Arc::default(),
         };
-        let job = RepositoryJob { session: Arc::clone(&self.session), path, seen, noted };
+        let job = RepositoryJob { session: Arc::clone(&self.session), path, common, seen, noted };
         Ok(Box::pin(async move {
             let seen = job.seen.clone();
             job.run(write.work).await.map_err(|error| seen.refusal(error))

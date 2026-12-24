@@ -201,6 +201,24 @@ fn an_interrupted_provider_issue_load_resumes_and_a_late_page_keeps_the_complete
     model.apply_provider_comment_page(resumed, &page);
 
     assert!(model.begin_provider_detail(index).is_none());
+
+    model.select(index);
+    let shown = |model: &IssuesModel| {
+        model.visible()[index].details.as_ref().is_some_and(|kept| kept.comments.is_some())
+    };
+    model.begin_refresh();
+    let (refreshed, _) = model.begin_provider().expect("provider refresh");
+    model.apply_provider(refreshed, provider_batch(&[1], None), false);
+    assert!(shown(&model));
+    assert_eq!(model.outdated_provider_detail(), None);
+
+    let mut changed = provider_batch(&[1], None).expect("page");
+    changed.1.items[0].comment_count = Some(1);
+    model.begin_refresh();
+    let (refreshed, _) = model.begin_provider().expect("provider refresh");
+    model.apply_provider(refreshed, Some(changed), false);
+    assert!(shown(&model));
+    assert_eq!(model.outdated_provider_detail(), Some(index));
 }
 
 #[test]
@@ -319,7 +337,18 @@ fn following_the_cursor_preserves_unsent_drafts() {
     let _ = model.select(0);
     assert_eq!(model.comment(), "keep");
     assert_eq!(model.pull_request_url(), "https://example.org");
-    model.clear_comment();
+    let target = model.selected().expect("selected").clone();
+    model.settle_comment(&target, "posted earlier");
+    let _ = model.select(1);
+    assert_eq!(model.comment(), "");
+    let _ = model.select(0);
+    assert_eq!(model.comment(), "keep");
+    model.set_comment("keep and this too".to_owned());
+    model.settle_comment(&target, "keep");
+    assert_eq!(model.comment(), "and this too");
+    model.settle_comment(&target, "and this");
+    assert_eq!(model.comment(), "too");
+    model.settle_comment(&target, "too");
     model.clear_pull_request();
     assert!(model.can_follow_cursor());
 }

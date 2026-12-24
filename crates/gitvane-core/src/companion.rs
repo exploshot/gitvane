@@ -17,15 +17,16 @@ use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
 use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
 use shared_types::agent_tooling::{ToolCallAnswerer, WaitingToolCall};
 use shared_types::companion::{
-    COMPANION_FILE_STAGING_TARGET, CompanionAction, CompanionActionRecord, CompanionAnchor,
-    CompanionApproval, CompanionCapability, CompanionChange, CompanionDevice, CompanionDeviceInfo,
+    COMPANION_AGENT_START_TARGET, COMPANION_FILE_STAGING_TARGET, CompanionAction,
+    CompanionActionRecord, CompanionAgentWork, CompanionAnchor, CompanionApproval,
+    CompanionCapability, CompanionChange, CompanionDevice, CompanionDeviceInfo,
     CompanionDiffContent, CompanionDiffLine, CompanionDiffLineKind, CompanionFile,
     CompanionFileComment, CompanionFileDiff, CompanionIssueChange, CompanionOutcome,
     CompanionReply, CompanionRepository, CompanionRepositoryWork, CompanionRequest,
     CompanionReview, CompanionReviewComment, CompanionReviewFile, CompanionReviewSummary,
-    CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall, CompanionWorktree,
-    CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS, PairingLink, bounded_host_addresses,
-    pairing_addresses, valid_relay_scheme,
+    CompanionRewrite, CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall,
+    CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS, PairingLink,
+    bounded_host_addresses, pairing_addresses, valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{ProviderChangedFile, ProviderReviewComment};
@@ -69,13 +70,17 @@ use crate::waiting_tool_calls::{
     HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
 };
 
+mod agents;
 mod inbox;
 mod issues;
 mod pull_request;
 mod refresh;
 mod repository;
+mod rewrite;
 mod work;
 mod writing;
+
+pub use agents::flow_starters;
 
 use repository::RepositoryRead;
 use writing::comment_rights;
@@ -115,6 +120,25 @@ const KEY_BLOCK_END: &str = "-----END ";
 const SESSION_ENDED: &str = "companion session ended";
 
 type Work = BoxFuture<'static, Result<()>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlowStep {
+    Approve,
+    Reject,
+    Resume,
+    Stop,
+}
+
+impl FlowStep {
+    fn operation(self, id: String, expected_revision: u64) -> FlowOperation {
+        match self {
+            Self::Approve => FlowOperation::Approve { id, expected_revision },
+            Self::Reject => FlowOperation::Reject { id, expected_revision },
+            Self::Resume => FlowOperation::Resume { id, expected_revision },
+            Self::Stop => FlowOperation::Stop { id, expected_revision },
+        }
+    }
+}
 
 pub type RunServicesSource = Arc<dyn Fn() -> Result<Arc<RunServices>> + Send + Sync>;
 
@@ -495,6 +519,19 @@ impl CompanionHost {
         });
     }
 
+    fn withdraw_unclaimed(&self, device: &str) -> bool {
+        self.pairing.send_if_modified(|held| {
+            let unclaimed = held.as_ref().is_some_and(|held| {
+                held.confirm.is_some()
+                    && matches!(&held.stage, PairingStage::Confirm(phone) if phone.id == device)
+            });
+            if unclaimed {
+                *held = None;
+            }
+            unclaimed
+        })
+    }
+
     fn take_offer(
         &self,
         secret: [u8; 32],
@@ -543,10 +580,13 @@ impl CompanionHost {
         let (expires, host) =
             self.take_offer(digest(secret.as_bytes()), phone, confirm).ok_or_else(refused)?;
         deliver(replies, CompanionReply::Waiting).await?;
-        let mut capabilities = tokio::time::timeout_at(expires, confirmed)
-            .await
-            .map_err(|_| refused())?
-            .map_err(|_| refused())?;
+        let mut confirmed = confirmed;
+        let answer = match tokio::time::timeout_at(expires, &mut confirmed).await {
+            Ok(answer) => answer,
+            Err(_) if self.withdraw_unclaimed(&device.to_hex()) => return Err(refused()),
+            Err(_) => confirmed.await,
+        };
+        let mut capabilities = answer.map_err(|_| refused())?;
         capabilities.retain(|held| CompanionCapability::UNANNOUNCED.contains(held));
         deliver(replies, CompanionReply::Paired { host, capabilities }).await
     }
@@ -896,7 +936,7 @@ impl CompanionHost {
                 let live = if self.reads_tool_output(device)? {
                     outside_key_block(&live.text, &mut in_key_block).to_owned()
                 } else {
-                    agents::agent_messages(&live.text)
+                    ::agents::agent_messages(&live.text)
                 };
                 if !live.trim().is_empty() {
                     let text = self.without_private_data(&detail.run, &live)?;
@@ -911,7 +951,7 @@ impl CompanionHost {
                 let raw = self.reads_tool_output(device)?;
                 let output = output.map(|text| match raw {
                     true => text,
-                    false => agents::agent_messages(&text),
+                    false => ::agents::agent_messages(&text),
                 });
                 return match output.filter(|text| !text.trim().is_empty()) {
                     Some(text) => {
@@ -953,6 +993,26 @@ impl CompanionHost {
         if !waits_for_decision(current.state) || current.revision != revision {
             return Err(rejected(CompanionRejection::ApprovalSettled));
         }
+        let step = if approve { FlowStep::Approve } else { FlowStep::Reject };
+        self.flow_step(execution, revision, step, right).await
+    }
+
+    async fn flow_step(
+        &self,
+        execution: String,
+        revision: u64,
+        step: FlowStep,
+        right: Right,
+    ) -> Result<Work> {
+        let store = self.session.store();
+        let current = store.get_flow_execution(execution.clone()).await?;
+        if current.revision != revision {
+            return Err(rejected(CompanionRejection::StateChanged));
+        }
+        let after = move |error: Error| match step {
+            FlowStep::Approve | FlowStep::Reject => error,
+            FlowStep::Resume | FlowStep::Stop => agents::after_check(error),
+        };
         let services = (self.runs)()?;
         let owner = match services.bus() {
             Some(_) => None,
@@ -967,25 +1027,23 @@ impl CompanionHost {
             if let Some(owner) = owner {
                 let probe = RepositoryOperation::Flow(FlowOperation::Get { id: execution.clone() });
                 if let Some(host) = owner.serving(&probe).await? {
-                    let (id, expected_revision) = (execution, revision);
-                    let operation = if approve {
-                        FlowOperation::Approve { id, expected_revision }
-                    } else {
-                        FlowOperation::Reject { id, expected_revision }
-                    };
+                    let operation = step.operation(execution, revision);
                     right.require()?;
-                    return host.request(RepositoryOperation::Flow(operation)).await.map(drop);
+                    let answered = host.request(RepositoryOperation::Flow(operation)).await;
+                    return answered.map(drop).map_err(after);
                 }
             }
             let guest = installed_check_guest(services.as_ref(), &current.package.repository_path)?;
             let runner = live_flow_runner(services, Arc::clone(&store), guest, scope);
             let service = FlowService::new(store, runner);
             right.require()?;
-            if approve {
-                service.approve_remote(execution, revision).await.map(drop)
-            } else {
-                service.reject_remote(execution, revision).await.map(drop)
-            }
+            let done = match step {
+                FlowStep::Approve => service.approve_remote(execution, revision).await,
+                FlowStep::Reject => service.reject_remote(execution, revision).await,
+                FlowStep::Resume => service.resume_remote(execution, revision).await,
+                FlowStep::Stop => service.stop_remote(execution, revision).await,
+            };
+            done.map(drop).map_err(after)
         }))
     }
 
@@ -1089,10 +1147,17 @@ impl CompanionHost {
                     CompanionRepositoryWork::Fetch => "fetch",
                     CompanionRepositoryWork::Pull => "pull",
                     CompanionRepositoryWork::Push { .. } => "push",
+                    CompanionRepositoryWork::Rewrite { rewrite, .. } => rewrite_name(rewrite),
                 };
                 let repository = self.repository_name(&write.repository)?;
                 let subject = match &write.work {
-                    CompanionRepositoryWork::SwitchBranch { target, .. } => Some(target),
+                    CompanionRepositoryWork::SwitchBranch { target, .. }
+                    | CompanionRepositoryWork::Rewrite {
+                        rewrite:
+                            CompanionRewrite::DeleteBranch { reference: target }
+                            | CompanionRewrite::DeleteTag { name: target },
+                        ..
+                    } => Some(target),
                     _ => write.branch.as_ref(),
                 };
                 let subject = subject.map_or("", String::as_str);
@@ -1104,6 +1169,32 @@ impl CompanionHost {
                     }
                     _ => text(&line),
                 }
+            }
+            CompanionAction::Agent(write) => {
+                let repository = self.repository_name(&write.repository)?;
+                let line = match &write.work {
+                    CompanionAgentWork::StartRun { task, .. } => {
+                        let title = &task.title;
+                        format!("{COMPANION_AGENT_START_TARGET} {repository} {title:?}")
+                    }
+                    CompanionAgentWork::StartFlow { task, .. } => {
+                        let title = &task.title;
+                        format!("{COMPANION_AGENT_START_TARGET} {repository} flow {title:?}")
+                    }
+                    CompanionAgentWork::PauseRun { run_id, .. } => {
+                        format!("{repository} pause {}", run_id.to_hex())
+                    }
+                    CompanionAgentWork::ResumeRun { run_id, .. } => {
+                        format!("{repository} resume {}", run_id.to_hex())
+                    }
+                    CompanionAgentWork::StopFlow { execution, .. } => {
+                        format!("{repository} stop flow {execution:?}")
+                    }
+                    CompanionAgentWork::ResumeFlow { execution, .. } => {
+                        format!("{repository} resume flow {execution:?}")
+                    }
+                };
+                text(&line)
             }
             CompanionAction::Review(review) => {
                 let written = match &review.write {
@@ -1129,7 +1220,33 @@ impl CompanionHost {
         let read = RepositoryRead::Workspace {
             may_change: rights.contains(&CompanionCapability::ChangeRepository),
             may_sync: rights.contains(&CompanionCapability::SyncRepository),
+            may_rewrite: rights.contains(&CompanionCapability::RewriteRepository),
         };
+        self.repository_read(device, repository, read).await
+    }
+
+    async fn rewrite_read(
+        &self,
+        device: &DeviceId,
+        repository: &str,
+        rewrite: CompanionRewrite,
+    ) -> Result<CompanionReply> {
+        if !self.require(device)?.capabilities.contains(&CompanionCapability::RewriteRepository) {
+            return Err(rejected(CompanionRejection::CapabilityMissing));
+        }
+        self.repository_read(device, repository, RepositoryRead::Rewrite(rewrite)).await
+    }
+
+    async fn agent_read(
+        &self,
+        device: &DeviceId,
+        repository: &str,
+        executions_only: bool,
+    ) -> Result<CompanionReply> {
+        if !self.require(device)?.capabilities.contains(&CompanionCapability::StartAgents) {
+            return Err(rejected(CompanionRejection::CapabilityMissing));
+        }
+        let read = RepositoryRead::Agents { services: (self.runs)()?, executions_only };
         self.repository_read(device, repository, read).await
     }
 
@@ -1158,6 +1275,7 @@ impl CompanionHost {
             CompanionAction::PullRequest(write) => self.change_pull_request(write, right).await,
             CompanionAction::Issue(write) => self.write_issue(write, right).await,
             CompanionAction::Repository(write) => self.change_repository(write, right, noted).await,
+            CompanionAction::Agent(write) => self.change_agents(write, right, noted, target).await,
         }
     }
 
@@ -1200,7 +1318,7 @@ impl CompanionHost {
             };
             record.outcome = match &outcome {
                 Ok(()) => match noted.get() {
-                    Some(note) => CompanionOutcome::Noted { note: *note },
+                    Some(outcome) => outcome.clone(),
                     None => CompanionOutcome::Done,
                 },
                 Err(error) => CompanionOutcome::Failed { code: error.code().to_owned() },
@@ -1256,7 +1374,9 @@ impl CompanionHost {
             });
             for action in interrupted {
                 let reason = match action.capability {
-                    CompanionCapability::ChangeRepository | CompanionCapability::SyncRepository => {
+                    CompanionCapability::ChangeRepository
+                    | CompanionCapability::SyncRepository
+                    | CompanionCapability::RewriteRepository => {
                         CompanionRejection::RepositoryOutcomeUnknown
                     }
                     _ => CompanionRejection::OutcomeUnknown,
@@ -1334,6 +1454,12 @@ impl CompanionHost {
             }
             CompanionRequest::Workspace { repository } => {
                 self.workspace_read(&device, &repository).await?
+            }
+            CompanionRequest::RewritePreview { repository, rewrite } => {
+                self.rewrite_read(&device, &repository, rewrite).await?
+            }
+            CompanionRequest::AgentOptions { repository, executions_only } => {
+                self.agent_read(&device, &repository, executions_only).await?
             }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,
@@ -1420,6 +1546,19 @@ async fn settle(work: impl Future<Output = Result<()>> + Send + 'static) -> Resu
 fn announce(acted: &broadcast::Sender<CompanionActionRecord>, record: CompanionActionRecord) {
     if acted.send(record).is_err() {
         tracing::debug!("no one follows companion actions");
+    }
+}
+
+fn rewrite_name(rewrite: &CompanionRewrite) -> &'static str {
+    match rewrite {
+        CompanionRewrite::DeleteBranch { .. } => "delete branch",
+        CompanionRewrite::DeleteTag { .. } => "delete tag",
+        CompanionRewrite::DeleteStash { .. } => "delete stash",
+        CompanionRewrite::DeleteWorktree { .. } => "delete worktree",
+        CompanionRewrite::Discard { .. } => "discard changes",
+        CompanionRewrite::Rebase { .. } => "rebase",
+        CompanionRewrite::Restack => "restack",
+        CompanionRewrite::LeasePush => "force push with lease",
     }
 }
 
@@ -1715,6 +1854,7 @@ fn paged_diff(
 
 fn worktree_summary(worktree: &Worktree) -> CompanionWorktree {
     CompanionWorktree {
+        key: rewrite::worktree_key(worktree),
         name: file_name(Path::new(&worktree.path)),
         branch: worktree.branch_name.as_deref().map(text),
         locked: worktree.locked,

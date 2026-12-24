@@ -82,7 +82,7 @@ async fn github_comment_on_issue_rejects_empty_and_oversized_bodies_without_send
         let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
         let result = adapter.comment_on_issue(&repository, HEAD_NUMBER, body).await;
         assert!(
-            matches!(&result, Err(error) if matches!(error.root_cause(), Error::Validation { .. })),
+            matches!(&result, Err(Error::Dispatch { source, .. }) if matches!(**source, Error::Validation { .. })),
             "{result:?}"
         );
         transport.assert_zero_requests();
@@ -105,7 +105,7 @@ async fn github_comment_on_issue_distinguishes_a_rights_error_from_an_uncertain_
     let adapter = GithubAdapter::new(client(scope.clone(), forbidden.clone())).unwrap();
     let rights_error = adapter.comment_on_issue(&repository, HEAD_NUMBER, "Nice work").await;
     assert!(
-        matches!(&rights_error, Err(error) if matches!(error.root_cause(), Error::ProviderPermissionDenied { .. })),
+        matches!(&rights_error, Err(Error::Dispatch { source, .. }) if matches!(**source, Error::ProviderPermissionDenied { .. })),
         "{rights_error:?}"
     );
     forbidden.assert_exhausted(2);

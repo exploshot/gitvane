@@ -1706,7 +1706,6 @@ async fn remote_lfs_read_and_sixteen_mibibyte_store_round_trip() -> TestResult {
     let info = reply.into_lfs_download_info()?;
     assert_eq!(info.oid, oid);
     assert_eq!(info.size, size as u64);
-    assert_eq!(info.endpoint_host, "files.example.test");
     assert_eq!(info.endpoint_url, "https://files.example.test/repo/info/lfs");
     let mut encoded = "YWFh".repeat(size / 3);
     encoded.push_str("YQ==");

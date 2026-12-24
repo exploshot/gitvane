@@ -339,7 +339,6 @@ pub async fn download_remote_lfs_object(
     let object = LfsObject::from_pointer(&info.oid, info.size, request.preview)?;
     let source = git_engine::LfsEndpointSource::from_remote_workspace(
         info.endpoint_url,
-        &info.endpoint_host,
         request.allow_server.as_deref(),
     )?;
     let endpoint = LfsEndpoint::new(&source, None)?;

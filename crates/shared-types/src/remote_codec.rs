@@ -369,9 +369,9 @@ fn decoded_request_limit(method: RpcMethod) -> usize {
 }
 
 fn transfer_method(bytes: &[u8]) -> Result<RpcMethod> {
-    struct MethodVisitor;
-    impl<'de> serde::de::Visitor<'de> for MethodVisitor {
-        type Value = RpcMethod;
+    struct MethodVisitor<'a>(&'a mut Option<RpcMethod>);
+    impl<'de> serde::de::Visitor<'de> for MethodVisitor<'_> {
+        type Value = ();
         fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             formatter.write_str("a request method before its parameters")
         }
@@ -381,7 +381,8 @@ fn transfer_method(bytes: &[u8]) -> Result<RpcMethod> {
         ) -> std::result::Result<Self::Value, A::Error> {
             while let Some(key) = map.next_key::<&str>()? {
                 if key == "method" {
-                    return map.next_value();
+                    *self.0 = Some(map.next_value()?);
+                    return Ok(());
                 }
                 if key == "params" {
                     return Err(serde::de::Error::custom("method required before parameters"));
@@ -392,13 +393,13 @@ fn transfer_method(bytes: &[u8]) -> Result<RpcMethod> {
         }
     }
     use serde::de::Deserializer as _;
-    let method = serde_json::Deserializer::from_slice(bytes)
-        .deserialize_map(MethodVisitor)
-        .map_err(|_| refusal(RemoteProtocolRefusal::InvalidEnvelope))?;
-    if !chunked_method(method) {
-        return Err(refusal(RemoteProtocolRefusal::InvalidEnvelope));
+    let mut method = None;
+    let scanned =
+        serde_json::Deserializer::from_slice(bytes).deserialize_map(MethodVisitor(&mut method));
+    match (method, scanned) {
+        (Some(method), _) if chunked_method(method) => Ok(method),
+        _ => Err(refusal(RemoteProtocolRefusal::InvalidEnvelope)),
     }
-    Ok(method)
 }
 
 #[derive(Default)]

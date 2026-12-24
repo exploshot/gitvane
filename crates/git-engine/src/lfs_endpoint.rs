@@ -55,25 +55,15 @@ pub fn remote_workspace_lfs_endpoint(
     repo_path: &str,
     remote_name: &str,
 ) -> Result<LfsEndpointSource, Error> {
-    let mut source =
-        resolve_lfs_endpoint(repo_path, remote_name, GitEnvironmentPolicy::ScrubInherited)?;
-    source.foreign = true;
-    Ok(source)
+    resolve_lfs_endpoint(repo_path, remote_name, GitEnvironmentPolicy::ScrubInherited)
 }
 
 impl LfsEndpointSource {
     pub fn from_remote_workspace(
         url: String,
-        host: &str,
         accepted_server: Option<&str>,
     ) -> Result<Self, Error> {
         let mut source = validated_https_endpoint(url)?;
-        if source.remote().host() != host {
-            return Err(Error::LfsDownload {
-                host: None,
-                reason: LfsDownloadRefusal::EndpointInvalid,
-            });
-        }
         if accepted_server != Some(source.remote().host()) {
             return Err(Error::LfsDownload {
                 host: Some(source.remote().host().to_owned()),

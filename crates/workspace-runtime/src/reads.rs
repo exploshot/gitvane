@@ -46,7 +46,7 @@ use crate::message_insights::{MessageInsightsSample, analyze_sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_types::MessageInsights;
 
-const DEFAULT_LFS_REMOTE: &str = "origin";
+const DEFAULT_REMOTE: &str = "origin";
 const STARTUP_TARGET: &str = "gitvane::startup";
 const RANGE_READ_EVENT: &str = "history_range_read";
 const MILLIS_PER_SECOND: f64 = 1000.0;
@@ -68,6 +68,23 @@ const METADATA_REFRESH_SETTLE: Duration = Duration::from_millis(40);
 pub type InProgressOperations = git_engine::InProgressOperations;
 
 pub const MAX_ISSUE_PREFIX_REFS: usize = 256;
+
+pub fn default_remote_name<'a>(
+    remotes: &'a [RemoteEntry],
+    remembered: Option<&str>,
+) -> Option<&'a str> {
+    let named = |name: &str| remotes.iter().find(|remote| remote.name == name);
+    if let Some(remembered) = remembered.and_then(named) {
+        return Some(&remembered.name);
+    }
+    if let Some(origin) = named(DEFAULT_REMOTE) {
+        return Some(&origin.name);
+    }
+    match remotes {
+        [only] => Some(&only.name),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2171,25 +2188,16 @@ fn dispatch_read(
             let remotes = git_engine::list_remotes(path)?;
             let name = match remote_name.as_deref() {
                 Some(name) => name,
-                None => match remotes.iter().find(|remote| remote.name == DEFAULT_LFS_REMOTE) {
-                    Some(origin) => &origin.name,
-                    None => match remotes.as_slice() {
-                        [only] => &only.name,
-                        _ => {
-                            return Err(Error::LfsDownload {
-                                host: None,
-                                reason: shared_errors::LfsDownloadRefusal::NoRemote,
-                            });
-                        }
-                    },
-                },
+                None => default_remote_name(&remotes, None).ok_or(Error::LfsDownload {
+                    host: None,
+                    reason: shared_errors::LfsDownloadRefusal::NoRemote,
+                })?,
             };
             let endpoint = git_engine::remote_workspace_lfs_endpoint(path, name)?;
             Ok(ReadResult::LfsDownloadInfo(shared_types::RemoteLfsDownloadInfo {
                 oid: object.oid().to_owned(),
                 size: object.size(),
                 endpoint_url: endpoint.url().to_owned(),
-                endpoint_host: endpoint.remote().host().to_owned(),
             }))
         }
         ReadOperation::ImageBlob { oid } => {

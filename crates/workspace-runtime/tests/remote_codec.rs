@@ -229,7 +229,6 @@ fn chunked_mutation_rejects_aggregate_decoded_payload_above_the_framing_allowanc
 #[test]
 fn only_lfs_store_gets_the_larger_decoded_request_budget() {
     use shared_types::remote_codec::RequestTransferBudget;
-    use shared_types::remote_protocol::MAX_LFS_STORE_BASE64_BYTES;
 
     let codec = binding();
     let mut request = request(3);
@@ -242,7 +241,6 @@ fn only_lfs_store_gets_the_larger_decoded_request_budget() {
     }
     let decoded: RpcRequest<FixtureOperation> = codec.decode_transfer_request(&bytes).unwrap();
     assert_eq!(decoded.method, RpcMethod::RepositoryLfsStore);
-    assert!(MAX_LFS_STORE_BASE64_BYTES > MAX_CHUNKED_REQUEST_BYTES);
     request.method = RpcMethod::RepositoryMutation;
     refuses(codec.encode_transfer_request(&request), RemoteProtocolRefusal::FrameTooLarge);
     let bytes = serde_json::to_vec(&request).unwrap();

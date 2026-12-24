@@ -821,7 +821,6 @@ pub struct RemoteLfsDownloadInfo {
     pub oid: String,
     pub size: u64,
     pub endpoint_url: String,
-    pub endpoint_host: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

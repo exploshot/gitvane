@@ -397,10 +397,10 @@ async fn a_remote_workspace_endpoint_never_receives_a_credential() {
     let url = local_source.url().to_owned();
     let host = local_source.remote().host();
     assert!(matches!(
-        LfsEndpointSource::from_remote_workspace(url.clone(), host, None),
+        LfsEndpointSource::from_remote_workspace(url.clone(), None),
         Err(Error::LfsDownload { host: Some(reported), reason: LfsDownloadRefusal::RemoteNeedsConsent }) if reported == host
     ));
-    let source = LfsEndpointSource::from_remote_workspace(url, host, Some(host)).unwrap();
+    let source = LfsEndpointSource::from_remote_workspace(url, Some(host)).unwrap();
     assert!(source.is_foreign());
     let endpoint = LfsEndpoint::new(&source, Some(host)).unwrap();
     let credential = git_engine::GitCredential::UserPassPlaintext {

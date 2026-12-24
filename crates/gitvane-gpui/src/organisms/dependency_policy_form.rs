@@ -6,8 +6,8 @@ use gpui::{App, Div, SharedString, Stateful, Window, div, rgb};
 use shared_types::{PolicyKind, PolicyScope, WAIVER_MAX_DAYS};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusWire, TextInput, action_click, button, caps_title,
-    dialog_actions, meta_text, muted_text, press, press_if, stepper, text_input, toggle,
+    ActionHandler, ButtonKind, FocusWire, TextInput, action_press, action_press_if, button,
+    caps_title, dialog_actions, meta_text, muted_text, stepper, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -53,7 +53,7 @@ pub(super) fn kind_segments(
                 dependency_policy_kind_id(index),
                 copy::dependency_policy_kind_label(*kind),
                 selected == Some(*kind),
-                press_if(enabled, action_click(on_action, DependencyAction::OpenPolicyForm(*kind))),
+                action_press_if(enabled, on_action, DependencyAction::OpenPolicyForm(*kind)),
             )
         })
         .collect()
@@ -105,7 +105,7 @@ fn waiver_fieldset(
                     toggle(
                         DEPENDENCY_POLICY_ACK_ID,
                         form.draft.accepted,
-                        press(action_click(on_action, DependencyAction::TogglePolicyAcknowledged)),
+                        action_press(on_action, DependencyAction::TogglePolicyAcknowledged),
                     ),
                     DEPENDENCY_POLICY_ACK_ID,
                     app,
@@ -129,9 +129,10 @@ fn duration_field(
                 dependency_policy_days_id(*days),
                 copy::dependency_policy_duration(*days),
                 form.draft.days == *days,
-                press_if(
+                action_press_if(
                     !capped || *days <= WAIVER_MAX_DAYS,
-                    action_click(on_action, DependencyAction::SetPolicyDays(*days)),
+                    on_action,
+                    DependencyAction::SetPolicyDays(*days),
                 ),
             )
         })
@@ -146,19 +147,15 @@ fn duration_field(
             until,
             Some(focus),
             (
-                press_if(
+                action_press_if(
                     days > POLICY_MIN_DAYS,
-                    action_click(
-                        on_action,
-                        DependencyAction::SetPolicyDays(days - POLICY_DAYS_STEP),
-                    ),
+                    on_action,
+                    DependencyAction::SetPolicyDays(days - POLICY_DAYS_STEP),
                 ),
-                press_if(
+                action_press_if(
                     days < form.max_days,
-                    action_click(
-                        on_action,
-                        DependencyAction::SetPolicyDays(days + POLICY_DAYS_STEP),
-                    ),
+                    on_action,
+                    DependencyAction::SetPolicyDays(days + POLICY_DAYS_STEP),
                 ),
             ),
         )),
@@ -183,7 +180,7 @@ pub fn dependency_policy_form(
                 dependency_policy_scope_id(index),
                 scope_label(*scope),
                 draft.scope == *scope,
-                press(action_click(on_action, DependencyAction::SetPolicyScope(*scope))),
+                action_press(on_action, DependencyAction::SetPolicyScope(*scope)),
             )
         })
         .collect();
@@ -221,7 +218,7 @@ pub fn dependency_policy_form(
                     ButtonKind::Ghost,
                     DEPENDENCY_POLICY_CANCEL_ID,
                     copy::CANCEL,
-                    press(action_click(on_action, DependencyAction::CancelPolicyForm)),
+                    action_press(on_action, DependencyAction::CancelPolicyForm),
                 ),
                 DEPENDENCY_POLICY_CANCEL_ID,
                 app,
@@ -231,7 +228,7 @@ pub fn dependency_policy_form(
                     ButtonKind::Primary,
                     DEPENDENCY_POLICY_SAVE_ID,
                     copy::DEPENDENCY_POLICY_SAVE,
-                    press_if(form.ready, action_click(on_action, DependencyAction::SavePolicy)),
+                    action_press_if(form.ready, on_action, DependencyAction::SavePolicy),
                 ),
                 DEPENDENCY_POLICY_SAVE_ID,
                 app,

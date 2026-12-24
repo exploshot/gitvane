@@ -4,7 +4,7 @@ use gpui_base::v_flex;
 
 use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, press_if,
+    ActionHandler, ButtonKind, action_press, action_press_if, button, edit_action, muted_text,
     text_input,
 };
 use crate::copy;
@@ -91,16 +91,13 @@ pub fn secret_save_dialog(
                 ButtonKind::Secondary,
                 SECRET_SAVE_CANCEL_ID,
                 copy::CANCEL,
-                press(action_click(on_action, SecretSaveAction::Close)),
+                action_press(on_action, SecretSaveAction::Close),
             ),
             submit: button(
                 ButtonKind::Primary,
                 SECRET_SAVE_SUBMIT_ID,
                 if dialog.busy { copy::SECRET_SAVE_WAITING } else { copy::SECRET_SAVE_SUBMIT },
-                press_if(
-                    dialog.target().is_some(),
-                    action_click(on_action, SecretSaveAction::Submit),
-                ),
+                action_press_if(dialog.target().is_some(), on_action, SecretSaveAction::Submit),
             ),
         },
         focus,

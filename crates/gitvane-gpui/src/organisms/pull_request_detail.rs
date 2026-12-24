@@ -6,8 +6,8 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant, TooltipExt,
-    action_click, badge, caps_title, edit_action, icon_button, label_badge, meta_text, muted_text,
-    press_if, surface, text_input,
+    action_click, action_press_if, badge, caps_title, edit_action, icon_button, label_badge,
+    meta_text, muted_text, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -219,13 +219,11 @@ fn labels_section(
                             IconName::Minus,
                             blocked.unwrap_or(copy::PR_ACTION_REMOVE_LABEL),
                             IconButtonKind::Compact,
-                            press_if(
+                            action_press_if(
                                 blocked.is_none(),
-                                action_click(
-                                    on_action,
-                                    RepositoryPullRequestsAction::bar(
-                                        PullRequestBarAction::RemoveLabel(label.name.clone()),
-                                    ),
+                                on_action,
+                                RepositoryPullRequestsAction::bar(
+                                    PullRequestBarAction::RemoveLabel(label.name.clone()),
                                 ),
                             ),
                         ))
@@ -292,14 +290,12 @@ fn reviewers_section(
                                         None => copy::PR_ACTION_REMOVE_REVIEWER,
                                     },
                                     IconButtonKind::Compact,
-                                    press_if(
+                                    action_press_if(
                                         blocked.is_none(),
-                                        action_click(
-                                            on_action,
-                                            RepositoryPullRequestsAction::bar(
-                                                PullRequestBarAction::RemoveReviewer(
-                                                    reviewer.login.clone(),
-                                                ),
+                                        on_action,
+                                        RepositoryPullRequestsAction::bar(
+                                            PullRequestBarAction::RemoveReviewer(
+                                                reviewer.login.clone(),
                                             ),
                                         ),
                                     ),

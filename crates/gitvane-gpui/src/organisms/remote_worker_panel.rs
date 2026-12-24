@@ -4,8 +4,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ScrollRegion, action_click, button, edit_action, muted_text,
-    press_if, section_title, text_input,
+    ActionHandler, ButtonKind, ScrollRegion, action_press_if, button, edit_action, muted_text,
+    section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -121,10 +121,7 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
                 ButtonKind::Secondary,
                 WORKER_LAUNCH_ID,
                 copy::WORKER_LAUNCH,
-                press_if(
-                    panel.launchable && editable,
-                    action_click(on_action, WorkerAction::Launch),
-                ),
+                action_press_if(panel.launchable && editable, on_action, WorkerAction::Launch),
             ))
     });
     div()

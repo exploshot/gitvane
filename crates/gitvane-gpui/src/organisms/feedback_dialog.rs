@@ -4,8 +4,8 @@ use gpui::{AnyElement, App, Div, ObjectFit, ScrollHandle, SharedString, div, img
 use shared_types::{FeedbackAttachment, FeedbackAttachmentKind};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusRing, action_click, button, dialog_panel, edit_action, log_row,
-    meta_text, muted_text, press_if, scrolled_rows, section_title, text_action, text_input, toggle,
+    ActionHandler, ButtonKind, FocusRing, action_press_if, button, dialog_panel, edit_action,
+    log_row, meta_text, muted_text, scrolled_rows, section_title, text_action, text_input, toggle,
     virtual_list,
 };
 use crate::copy;
@@ -66,10 +66,7 @@ fn anonymous_row(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
         .child(toggle(
             FEEDBACK_ANONYMOUS_ID,
             form.anonymous(),
-            press_if(
-                !form.locked(),
-                action_click(props.on_action, FeedbackAction::ToggleAnonymous),
-            ),
+            action_press_if(!form.locked(), props.on_action, FeedbackAction::ToggleAnonymous),
         ))
         .child(section_title(copy::FEEDBACK_ANONYMOUS))
 }
@@ -85,10 +82,7 @@ fn kind_row(form: &FeedbackForm, props: &FeedbackDialogProps, cx: &App) -> Div {
                 feedback_kind_id(index),
                 kind.name.clone(),
                 form.kind() == Some(index),
-                press_if(
-                    !form.locked(),
-                    action_click(props.on_action, FeedbackAction::SelectKind(index)),
-                ),
+                action_press_if(!form.locked(), props.on_action, FeedbackAction::SelectKind(index)),
             )
         })
         .collect();
@@ -98,9 +92,10 @@ fn kind_row(form: &FeedbackForm, props: &FeedbackDialogProps, cx: &App) -> Div {
                 text_action(
                     FEEDBACK_RELOAD_ID,
                     copy::FEEDBACK_RELOAD,
-                    press_if(
+                    action_press_if(
                         form.pending() == FeedbackPending::Idle,
-                        action_click(props.on_action, FeedbackAction::Reload),
+                        props.on_action,
+                        FeedbackAction::Reload,
                     ),
                 ),
             ),
@@ -143,10 +138,7 @@ fn attachment_rows(form: &FeedbackForm, props: &FeedbackDialogProps) -> Vec<AnyE
                 .child(text_action(
                     feedback_remove_id(index),
                     copy::FEEDBACK_REMOVE,
-                    press_if(
-                        !form.locked(),
-                        action_click(props.on_action, FeedbackAction::Remove(index)),
-                    ),
+                    action_press_if(!form.locked(), props.on_action, FeedbackAction::Remove(index)),
                 ))
                 .into_any_element()
         })
@@ -189,7 +181,7 @@ fn attachments_section(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div 
                 .child(text_action(
                     FEEDBACK_IMAGES_ID,
                     copy::FEEDBACK_ADD_IMAGES,
-                    press_if(can_add, action_click(props.on_action, FeedbackAction::AddImages)),
+                    action_press_if(can_add, props.on_action, FeedbackAction::AddImages),
                 ))
                 .child(meta_text(copy::FEEDBACK_IMAGE_HINT)),
         )
@@ -198,9 +190,10 @@ fn attachments_section(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div 
                 .child(toggle(
                     FEEDBACK_LOGS_ID,
                     form.has_logs(),
-                    press_if(
+                    action_press_if(
                         idle && (form.has_logs() || form.attachment_slots() > 0),
-                        action_click(props.on_action, FeedbackAction::ToggleLogs),
+                        props.on_action,
+                        FeedbackAction::ToggleLogs,
                     ),
                 ))
                 .child(section_title(copy::FEEDBACK_LOGS)),
@@ -229,10 +222,7 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
                 div().flex().justify_end().child(text_action(
                     FEEDBACK_FORGET_EMAIL_ID,
                     copy::FEEDBACK_FORGET_EMAIL,
-                    press_if(
-                        !form.locked(),
-                        action_click(props.on_action, FeedbackAction::ForgetEmail),
-                    ),
+                    action_press_if(!form.locked(), props.on_action, FeedbackAction::ForgetEmail),
                 ))
             }))
     };
@@ -246,7 +236,7 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
                 text_action(
                     FEEDBACK_CLOSE_ID,
                     copy::FEEDBACK_CLOSE,
-                    press_if(!form.locked(), action_click(props.on_action, FeedbackAction::Close)),
+                    action_press_if(!form.locked(), props.on_action, FeedbackAction::Close),
                 ),
             ),
         )
@@ -261,6 +251,6 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
             ButtonKind::Primary,
             FEEDBACK_SEND_ID,
             send_label(form),
-            press_if(form.can_send(), action_click(props.on_action, FeedbackAction::Submit)),
+            action_press_if(form.can_send(), props.on_action, FeedbackAction::Submit),
         )))
 }

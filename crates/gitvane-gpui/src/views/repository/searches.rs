@@ -8,9 +8,9 @@ use crate::copy;
 use crate::element_ids::{
     COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPARE_PATH_INPUT_ID, CONTEXT_PROMPT_ID,
     DEPENDENCIES_REF_FILTER_ID, DEPENDENCIES_SEARCH_ID, GRAPH_FIND_ID, INSIGHTS_FROM_ID,
-    INSIGHTS_THROUGH_ID, ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
-    JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
-    SIDEBAR_FILTER_ID, STACK_INPUT_ID, SWITCHER_SEARCH_ID, WORKING_FILTER_ID,
+    INSIGHTS_THROUGH_ID, ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID, JIRA_PR_TITLE_INPUT_ID,
+    JIRA_PR_URL_INPUT_ID, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID, SIDEBAR_FILTER_ID,
+    STACK_INPUT_ID, SWITCHER_SEARCH_ID, WORKING_FILTER_ID,
 };
 use crate::model::{CompareField, FindScope};
 
@@ -24,7 +24,7 @@ pub(super) struct SearchSpec {
     write: Write,
 }
 
-pub(super) const SEARCHES: [SearchSpec; 21] = [
+pub(super) const SEARCHES: [SearchSpec; 20] = [
     SearchSpec {
         id: crate::element_ids::TRIAGE_INPUT_ID,
         placeholder: None,
@@ -129,15 +129,6 @@ pub(super) const SEARCHES: [SearchSpec; 21] = [
         read: |view| view.issues.draft(),
         write: |view, text, _, cx| {
             view.issues.set_draft(text);
-            cx.notify();
-        },
-    },
-    SearchSpec {
-        id: JIRA_COMMENT_INPUT_ID,
-        placeholder: Some(copy::JIRA_COMMENT_PLACEHOLDER),
-        read: |view| view.issues.comment(),
-        write: |view, text, _, cx| {
-            view.issues.set_comment(text);
             cx.notify();
         },
     },

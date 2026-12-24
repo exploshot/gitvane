@@ -10,17 +10,17 @@ use shared_types::{IssueTransition, TrackerIssuePreview};
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
-    muted_text, press, press_if, refresh_button, scrollbar_frame, scrolled_rows, secondary_button,
-    section_title, text_action, virtual_list,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, TextInput, action_click, button,
+    icon_button, muted_text, press, press_if, refresh_button, scrollbar_frame, scrolled_rows,
+    secondary_button, section_title, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    ISSUE_DETAIL_BACK_ID, ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_MORE_ID,
-    ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_PARENT_ID, ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR,
-    ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR,
-    ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID,
-    JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID,
+    ISSUE_COMMENT_POST_ID, ISSUE_DETAIL_BACK_ID, ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID,
+    ISSUE_DETAIL_MORE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_PARENT_ID, ISSUE_DETAIL_SCROLL_ID,
+    ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR,
+    ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID,
+    JIRA_APPLY_TRANSITION_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID,
     SCROLL_FRAME_SUFFIX, issue_action_id, issue_row_id, issues_scope_id, issues_sort_id,
     issues_source_id, issues_state_id, jira_transition_id,
 };
@@ -48,11 +48,9 @@ pub struct IssueCard<'a> {
 }
 
 pub struct JiraInputs {
-    pub comment: Div,
     pub pull_request_url: Div,
     pub pull_request_title: Div,
     pub busy: bool,
-    pub can_comment: bool,
     pub can_link: bool,
 }
 
@@ -177,6 +175,15 @@ fn issue_table(
         .child(virtual_list(ISSUES_ROWS_ID, scroll, total, window, theme::ROW_H_PX, shown))
 }
 
+pub fn issue_comment_box(field: TextInput, ready: bool, on_action: &IssuesHandler) -> Div {
+    layout::column(layout::NORMAL).child(field).child(layout::row(layout::NORMAL).child(button(
+        ButtonKind::Secondary,
+        ISSUE_COMMENT_POST_ID,
+        copy::JIRA_COMMENT,
+        press_if(ready, action_click(on_action, IssuesAction::PostComment)),
+    )))
+}
+
 fn jira_section(
     index: usize,
     transitions: &[IssueTransition],
@@ -184,8 +191,7 @@ fn jira_section(
     inputs: JiraInputs,
     on_action: &IssuesHandler,
 ) -> Div {
-    let JiraInputs { comment, pull_request_url, pull_request_title, busy, can_comment, can_link } =
-        inputs;
+    let JiraInputs { pull_request_url, pull_request_title, busy, can_link } = inputs;
     layout::column(layout::COMPACT)
         .child(section_title(copy::JIRA_ACTIONS))
         .child(text_action(
@@ -219,12 +225,6 @@ fn jira_section(
                     )
                 })),
         )
-        .child(comment)
-        .child(text_action(
-            JIRA_COMMENT_ID,
-            copy::JIRA_COMMENT,
-            press_if(!busy && can_comment, action_click(on_action, IssuesAction::PostComment)),
-        ))
         .child(pull_request_url)
         .child(pull_request_title)
         .child(text_action(

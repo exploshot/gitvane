@@ -186,8 +186,8 @@ pub use history_purge::{PurgeHandler, history_purge_panel};
 pub use icon_rail::icon_rail;
 pub use insights::{InsightsDashboard, insights_panel};
 pub use issues::{
-    IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issue_sources,
-    issues_panel,
+    IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
+    issue_comment_box, issue_sources, issues_panel,
 };
 pub use layer_build::layer_build;
 pub use local_pull_requests::local_pull_requests_list;

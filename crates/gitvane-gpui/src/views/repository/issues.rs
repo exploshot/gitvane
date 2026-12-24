@@ -9,17 +9,20 @@ use gpui::{
     WeakEntity, Window, div,
 };
 use shared_errors::Error;
-use shared_types::provider::{ProviderIssue, ProviderReferenceOutcome, ProviderRepository};
+use shared_types::provider::{
+    ProviderIssue, ProviderIssueCommentOutcome, ProviderIssueCommentRequest,
+    ProviderReferenceOutcome, ProviderRepository,
+};
 use shared_types::{BranchRef, RefKind, TrackerIssueOutcome};
 use tokio::sync::mpsc;
 use workspace_runtime::mutations::MutationOperation;
 
 use super::issue_pill::refusal_line;
 use super::{RepositoryEvent, RepositoryState, RepositorySubview, RepositoryView};
-use crate::atoms::{reveal_row, scrolled_rows, scrolled_top, viewport_rows};
+use crate::atoms::{TextInput, reveal_row, scrolled_rows, scrolled_top, text_input, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
-    ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
+    ISSUE_COMMENT_INPUT_ID, ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID,
     JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, KEY_J, KEY_K, KEY_SPACE,
 };
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
@@ -30,7 +33,7 @@ use crate::model::{
 };
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
-    issue_sources, issues_panel,
+    issue_comment_box, issue_sources, issues_panel,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
@@ -173,13 +176,7 @@ impl RepositoryView {
                 }
             }
             IssuesAction::CloseStatusMenu => self.issues.set_status_menu(false),
-            IssuesAction::PostComment => self.start_jira(
-                copy::JOB_COMMENTING_JIRA_ISSUE,
-                copy::JIRA_COMMENT_FAILED,
-                Some((copy::JIRA_COMMENTED, IssuesModel::clear_comment)),
-                self.issues.comment_body().map(JiraIssueAction::Comment),
-                cx,
-            ),
+            IssuesAction::PostComment => self.post_issue_comment(cx),
             IssuesAction::LinkPullRequest => self.start_jira(
                 copy::JOB_LINKING_JIRA_PR,
                 copy::JIRA_LINK_FAILED,
@@ -962,6 +959,64 @@ impl RepositoryView {
         );
     }
 
+    fn post_issue_comment(&mut self, cx: &mut Context<Self>) {
+        let provider =
+            self.issues.selected_index().and_then(|index| self.issues.provider_target(index));
+        let (Some((repository, number)), Some(target), Some(body)) =
+            (provider, self.issues.selected().cloned(), self.issues.comment_body())
+        else {
+            self.start_jira(
+                copy::JOB_COMMENTING_JIRA_ISSUE,
+                copy::JIRA_COMMENT_FAILED,
+                Some((copy::JIRA_COMMENTED, IssuesModel::clear_comment)),
+                self.issues.comment_body().map(JiraIssueAction::Comment),
+                cx,
+            );
+            return;
+        };
+        let posting = self.runtime.post_issue_comment(ProviderIssueCommentRequest {
+            repository,
+            number,
+            body,
+        });
+        self.spawn_issue_write(
+            copy::JOB_POSTING_ISSUE_COMMENT,
+            copy::ISSUE_COMMENT_FAILED,
+            posting,
+            move |view, outcome, cx| match outcome {
+                ProviderIssueCommentOutcome::Posted { comment } => {
+                    view.announce(copy::ISSUE_COMMENTED, cx);
+                    view.issues.append_provider_comment(number, comment);
+                    if view.issues.selected() == Some(&target) {
+                        view.issues.clear_comment();
+                    }
+                }
+                ProviderIssueCommentOutcome::Uncertain { detail } => {
+                    view.warn(copy::ISSUE_COMMENT_UNCERTAIN, Some(detail), cx)
+                }
+            },
+            cx,
+        );
+    }
+
+    fn issue_comment_field(&self, cx: &Context<Self>) -> TextInput {
+        let entity = cx.entity();
+        text_input(
+            ISSUE_COMMENT_INPUT_ID,
+            self.issues.comment(),
+            copy::ISSUE_COMMENT_PLACEHOLDER,
+            move |text, _, cx| {
+                entity.update(cx, |view, cx| {
+                    view.issues.set_comment(text);
+                    cx.notify();
+                })
+            },
+        )
+        .multiline(theme::ISSUE_COMMENT_MIN_HEIGHT_PX)
+        .tab_navigates()
+        .selector(ISSUE_COMMENT_INPUT_ID)
+    }
+
     fn start_jira(
         &mut self,
         job: &'static str,
@@ -1091,8 +1146,15 @@ impl RepositoryView {
                 let expanded = self.issues.detail_expanded();
                 let stacked = !expanded || width < theme::DETAIL_STACKED_BELOW_PX;
                 let detail_issue = self.issues.detail_issue(issue);
-                let rich =
-                    crate::molecules::detail_columns(self.triage_detail(detail_issue, cx), stacked);
+                let mut sections = self.triage_detail(detail_issue, cx);
+                if view.jira || self.issues.provider_target(*index).is_some() {
+                    sections.read = sections.read.child(issue_comment_box(
+                        self.issue_comment_field(cx),
+                        !self.issues.write_busy() && self.issues.comment_body().is_some(),
+                        &self.issues_handler(cx),
+                    ));
+                }
+                let rich = crate::molecules::detail_columns(sections, stacked);
                 IssueDetail {
                     index: *index,
                     view,
@@ -1261,10 +1323,8 @@ impl RepositoryView {
 
     fn issue_jira_inputs(&self) -> JiraInputs {
         JiraInputs {
-            comment: self.search_field(JIRA_COMMENT_INPUT_ID),
             pull_request_url: self.search_field(JIRA_PR_URL_INPUT_ID),
             busy: self.issues.write_busy(),
-            can_comment: self.issues.comment_body().is_some(),
             can_link: self.issues.pull_request_link().is_some(),
             pull_request_title: self.search_field(JIRA_PR_TITLE_INPUT_ID),
         }

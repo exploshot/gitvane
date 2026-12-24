@@ -16,8 +16,8 @@ use shared_types::provider::{
     ProviderRepository, ProviderRequestState,
 };
 use shared_types::{
-    BranchCreateRequest, IssueTransition, JiraFieldKind, TrackerAssignee, TrackerConnection,
-    TrackerField, TrackerIssueListFailure, TrackerIssuePreview, TrackerProject,
+    BranchCreateRequest, IssueComment, IssueTransition, JiraFieldKind, TrackerAssignee,
+    TrackerConnection, TrackerField, TrackerIssueListFailure, TrackerIssuePreview, TrackerProject,
     TrackerProjectLookupFailure, TrackerSource, TrackerStateCategory,
 };
 use workspace_runtime::mutations::MutationOperation;
@@ -869,6 +869,22 @@ impl IssuesModel {
         if !complete {
             self.apply_provider_detail(generation, issue);
         }
+    }
+
+    pub fn append_provider_comment(&mut self, number: u64, comment: IssueComment) {
+        let ProviderListing::Linked(linked) = &mut self.provider else { return };
+        let Some(entry) = linked.entries.iter_mut().find(|entry| entry.number == number) else {
+            return;
+        };
+        if let Some(count) = entry.preview.comment_count.as_mut() {
+            *count += 1;
+        }
+        if let Some(comments) =
+            entry.preview.details.as_mut().and_then(|details| details.comments.as_mut())
+        {
+            comments.push(comment);
+        }
+        self.stale();
     }
 
     pub fn include_provider_reference(

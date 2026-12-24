@@ -37,7 +37,7 @@ use gitvane_core::flow_start;
 use gitvane_core::forge_repositories::list_forge_repositories;
 use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueMarks, IssueScope, cached_provider_issue_page,
-    read_tracker_bindings, refresh_provider_issue_page,
+    post_provider_issue_comment, read_tracker_bindings, refresh_provider_issue_page,
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::lfs_download::{LfsDownloads, download_lfs_object as run_lfs_download};
@@ -116,7 +116,8 @@ use shared_types::preview::{
     PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
 };
 use shared_types::provider::{
-    ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
+    ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
+    ProviderIssueCommentOutcome, ProviderIssueCommentRequest, ProviderIssuePage,
     ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
     ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
     ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus,
@@ -1838,6 +1839,15 @@ impl RepositoryRuntime {
                 &transition_id,
             )
             .await
+        })
+    }
+
+    pub fn post_issue_comment(
+        &self,
+        request: ProviderIssueCommentRequest,
+    ) -> RuntimeFuture<ProviderIssueCommentOutcome> {
+        self.on_providers(move |providers| async move {
+            post_provider_issue_comment(&providers?.environment, request).await
         })
     }
 

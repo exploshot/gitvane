@@ -760,7 +760,12 @@ fn only_finishing_the_shown_conflict_target_closes_it() {
     ));
     let expected =
         MergeRecoveryToken { worktree_path: repository.to_string_lossy().into_owned(), ..token() };
-    let merge = MutationOperation::AbortMerge { expected, discard: false };
+    let merge = MutationOperation::AbortMerge {
+        expected,
+        discard: false,
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
+    };
     assert!(!ends_conflicts(&merge, repository, repository, &scope));
     assert!(ends_conflicts(&merge, repository, repository, &ConflictScope::Repository));
     assert!(!ends_conflicts(&merge, repository, worktree, &ConflictScope::Repository));

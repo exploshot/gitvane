@@ -16,11 +16,11 @@ use shared_types::history_reorder::{
 use shared_types::{
     BranchIntegrationOperation, BranchIntegrationRequest, BranchIntegrationSession,
     CherryPickOutcome, CommitOutcome, ConflictBlob, ConflictEditor, ConflictEditorHunk,
-    ConflictHunk, ConflictResolutionChoice, MergeCleanup, MergeConflict, MergeOutcome,
-    MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution, RebasePause, RebasePlan,
-    RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase, RebaseRecoveryUnavailable,
-    RebaseRecoveryUnavailableReason, RebaseStep, RepositoryUnavailableReason,
-    WorktreeUnavailableReason,
+    ConflictHunk, ConflictResolutionChoice, DiscardCaptureOutcome, MergeCleanup, MergeConflict,
+    MergeOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution, RebasePause,
+    RebasePlan, RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase,
+    RebaseRecoveryUnavailable, RebaseRecoveryUnavailableReason, RebaseStep,
+    RepositoryUnavailableReason, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -444,7 +444,7 @@ fn merge_result(status: MergeStatus) -> MutationResult {
         head_oid: HEAD_OID.to_owned(),
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
-        discard_backup: None,
+        discard: DiscardCaptureOutcome::default(),
     })
 }
 

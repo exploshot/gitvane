@@ -108,9 +108,16 @@ pub fn discard_merge_recovery(
     repo_path: &str,
     expected: &MergeRecoveryToken,
     environment: GitEnvironmentPolicy,
+    confirm_without_backup: bool,
+    confirmed_unsaved_paths: &[String],
 ) -> Result<MergeOutcome, Error> {
     require_session(repo_path, expected)?;
-    let outcome = crate::merge_discard::discard_merge(repo_path, environment)?;
+    let outcome = crate::merge_discard::discard_merge(
+        repo_path,
+        environment,
+        confirm_without_backup,
+        confirmed_unsaved_paths,
+    )?;
     let after = open_repository(repo_path)?;
     require_completed(&after, expected)?;
     if outcome.head_oid != expected.head_oid {

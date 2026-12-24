@@ -1768,7 +1768,7 @@ pub struct RemoteOnlyCommit {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct MergeOutcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_changes: Option<crate::SwitchReturnOutcome>,
@@ -1776,8 +1776,8 @@ pub struct MergeOutcome {
     pub head_oid: String,
     pub structurally_resolved_paths: Vec<String>,
     pub cleanup: MergeCleanup,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub discard_backup: Option<String>,
+    #[serde(flatten)]
+    pub discard: DiscardCaptureOutcome,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]

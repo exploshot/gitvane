@@ -295,9 +295,9 @@ pub fn reset_hard_consequence(
     })
 }
 
-type PathSet = BTreeSet<Vec<u8>>;
+pub(crate) type PathSet = BTreeSet<Vec<u8>>;
 
-fn reset_hard_affected_paths(
+pub(crate) fn reset_hard_affected_paths(
     repo: &Repository,
     head_tree: &Tree<'_>,
     target_tree: &Tree<'_>,
@@ -336,7 +336,7 @@ fn reset_hard_affected_paths(
     Ok((workdir, staged))
 }
 
-fn resized_paths(repo: &Repository, index: &Index) -> Result<PathSet, Error> {
+pub(crate) fn resized_paths(repo: &Repository, index: &Index) -> Result<PathSet, Error> {
     let root = repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })?;
     let mut resized = PathSet::new();
     for entry in index.iter().filter(|entry| entry.file_size != 0) {

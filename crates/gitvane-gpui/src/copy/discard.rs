@@ -71,6 +71,7 @@ pub fn discard_operation_label(operation: DiscardOperation) -> &'static str {
         DiscardOperation::Paths => "Files",
         DiscardOperation::Hunk => "Hunk",
         DiscardOperation::ResetHard => "Hard reset",
+        DiscardOperation::Merge => "Merge",
     }
 }
 

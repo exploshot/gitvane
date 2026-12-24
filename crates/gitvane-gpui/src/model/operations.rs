@@ -541,6 +541,8 @@ pub fn finish_plan(
             MutationOperation::AbortMerge {
                 expected: token.ok_or(OperationRefusal::NoMergeSession)?,
                 discard: false,
+                confirm_without_backup: false,
+                confirmed_unsaved_paths: Vec::new(),
             },
             copy::JOB_ABORTING,
             copy::ABORT_FAILED,

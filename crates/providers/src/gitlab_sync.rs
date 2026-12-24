@@ -44,6 +44,7 @@ const MISSING_PAGE_PARAMETER: &str = "pagination page parameter is missing";
 const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provider origin";
 const LOGIN_FIELD: &str = "username";
 const GITLAB_CHANGE_COUNT_CAPPED: &str = "1000+";
+const LABEL_COLOR_DIGITS: usize = 6;
 pub(crate) const MAX_SYNC_DESCRIPTION_BYTES: usize = 65_536;
 pub const MAX_GITLAB_DIFF_PAGES: usize = 4;
 pub const MAX_GITLAB_DIFF_BYTES: usize = 2 * 1024 * 1024;
@@ -857,6 +858,12 @@ fn parse_gitlab_record(
     })
 }
 
+fn label_color(color: &str) -> Option<String> {
+    let digits = color.trim_start_matches('#');
+    (digits.len() == LABEL_COLOR_DIGITS && digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| format!("#{digits}"))
+}
+
 pub(crate) fn parse_labels(
     value: &Value,
 ) -> Result<(Vec<PullRequestLabel>, Option<Vec<PullRequestLabelDisplay>>)> {
@@ -871,9 +878,10 @@ pub(crate) fn parse_labels(
             for node in nodes {
                 let (name, color) = match node {
                     Value::String(name) => (name.clone(), None),
-                    Value::Object(_) => {
-                        (wire::text(node, "name")?, wire::optional_text(node, "color")?)
-                    }
+                    Value::Object(_) => (
+                        wire::text(node, "name")?,
+                        wire::optional_text(node, "color")?.as_deref().and_then(label_color),
+                    ),
                     _ => return Err(wire::rejected("labels.item")),
                 };
                 parsed.push(PullRequestLabel::new(&name)?);

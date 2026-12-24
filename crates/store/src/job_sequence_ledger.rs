@@ -18,7 +18,6 @@ const MAX_QUERY_KEY_BYTES: usize =
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerHighWater {
-    pub sequence: u32,
     pub rejection_floor: u32,
 }
 

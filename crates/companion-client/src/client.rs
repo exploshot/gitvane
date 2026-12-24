@@ -14,7 +14,7 @@ use shared_types::companion::{
     CompanionHistoryCursor, CompanionInbox, CompanionIssue, CompanionIssueList,
     CompanionIssueQuery, CompanionJobLog, CompanionPullRequest, CompanionRefs, CompanionReply,
     CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewSummary, CompanionRun,
-    CompanionStashes, CompanionStatus, CompanionToolCall, CompanionWorktree,
+    CompanionStashes, CompanionStatus, CompanionToolCall, CompanionWorkspace, CompanionWorktree,
     MAX_COMPANION_TEXT_CHARACTERS, bounded_host_addresses, valid_relay_scheme,
 };
 use shared_types::provider::ProviderReviewerCandidate;
@@ -708,6 +708,13 @@ impl CompanionClient {
     pub async fn refs(&self, repository: String) -> Result<CompanionRefs> {
         match self.request(CompanionRequest::Refs { repository }).await? {
             CompanionReply::Refs { refs } => Ok(refs),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn workspace(&self, repository: String) -> Result<CompanionWorkspace> {
+        match self.request(CompanionRequest::Workspace { repository }).await? {
+            CompanionReply::Workspace { workspace } => Ok(workspace),
             _ => self.unexpected(),
         }
     }

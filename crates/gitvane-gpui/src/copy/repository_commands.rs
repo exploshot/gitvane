@@ -40,6 +40,7 @@ pub const PUSH_HINT: &str = "Push the current local branch to the same branch na
 pub const PULL_UP_TO_DATE: &str = "Already up to date";
 pub const PULL_PAUSED: &str = "Pull paused for conflict resolution";
 pub const PULL_CANCELLED: &str = "Pull cancelled";
+pub const PULL_LEFT_LOCAL_CHANGES: &str = "Pulled, with your uncommitted changes set aside";
 pub const TRANSPORT_OUTCOME_UNKNOWN: &str =
     "The remote connection dropped before the result arrived; the view was reloaded";
 pub const PULL_CANCEL_FAILED: &str = "Could not cancel the pull";

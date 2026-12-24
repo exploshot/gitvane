@@ -613,14 +613,17 @@ impl SettingsView {
                 );
             }
             ManagedCommand::ManageCompanion(device) => self.manage_phone(device, cx),
-            ManagedCommand::ShowCompanionPairing(_) => {
-                self.companion.show(companion::CompanionDialog::Pairing)
+            ManagedCommand::ShowCompanionPairing(stage) => {
+                self.open_pairing_dialog(Some(stage.as_ref()), cx)
             }
             ManagedCommand::ShowCompanionDetails(_) => {
                 self.companion.show(companion::CompanionDialog::Details)
             }
             ManagedCommand::PairCompanion => {
-                self.companion.show(companion::CompanionDialog::Pairing);
+                self.companion.show(companion::CompanionDialog::Pairing {
+                    view: companion::PairingView::Scan { code: None },
+                    remaining: None,
+                });
                 return self.execute_managed(command, cx);
             }
             ManagedCommand::SettleCompanion { .. } | ManagedCommand::RevokeCompanion(_) => {
@@ -668,6 +671,9 @@ impl SettingsView {
             }
             Err(error) => {
                 view.models.busy.end(&command);
+                if command == ManagedCommand::PairCompanion {
+                    view.close_unopened_pairing();
+                }
                 if matches!(error, Error::ModelKeyRemovalFailed) {
                     view.offer_removal_again(command, &error, cx);
                     return;
@@ -742,11 +748,9 @@ impl SettingsView {
         }
         match next {
             Ok(stage) => {
-                if stage.is_none() {
-                    self.expire_pairing();
-                }
+                self.sync_pairing_dialog(stage.as_ref(), cx);
                 if let Some(PairingStage::Confirm(phone)) = &stage
-                    && !(shown && self.open_waiting_phone())
+                    && !(shown && self.open_waiting_phone(phone, cx))
                 {
                     let phone = copy::companion_subject(&phone.name, &phone.fingerprint);
                     self.messages.update(cx, |messages, cx| {
@@ -1575,6 +1579,9 @@ impl SettingsView {
                 vec![muted_row(self.empty_line()).into_any_element()]
             }
             ManagedState::Loaded(_) if page == ManagedPage::GitAccounts => Vec::new(),
+            ManagedState::Loaded(rows) if page == ManagedPage::Companion => {
+                vec![self.companion_page_body(rows, cx).into_any_element()]
+            }
             ManagedState::Loaded(rows) if page == ManagedPage::About => {
                 let on_command = Self::command_handler(cx);
                 rows.iter()

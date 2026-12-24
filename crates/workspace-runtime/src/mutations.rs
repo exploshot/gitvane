@@ -999,8 +999,38 @@ pub async fn execute_admitted_guarded_mutation<F>(
 where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
 {
+    execute_checked_guarded_mutation(
+        scope,
+        scheduler,
+        admission,
+        gate,
+        request,
+        MutationChecks { external_checkpoint, process_limit: None, before_effect: || Ok(()) },
+    )
+    .await
+}
+
+pub struct MutationChecks<F, B> {
+    pub external_checkpoint: F,
+    pub process_limit: Option<std::time::Duration>,
+    pub before_effect: B,
+}
+
+pub async fn execute_checked_guarded_mutation<F, B>(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    admission: Arc<RepositoryAdmission>,
+    gate: Arc<dyn MutationAdmission>,
+    request: AdmittedMutationRequest,
+    checks: MutationChecks<F, B>,
+) -> Result<MutationResult, Error>
+where
+    F: Fn() -> Result<(), Error> + Send + Sync + 'static,
+    B: FnOnce() -> Result<(), Error> + Send + 'static,
+{
     let AdmittedMutationRequest { operation, job, environment, submodule_source, data_dir } =
         request;
+    let MutationChecks { external_checkpoint, process_limit, before_effect } = checks;
     let job = Some(match job {
         Some(job) => job,
         None => crate::jobs::mutation_submission_job(named_job_for_request(
@@ -1031,6 +1061,7 @@ where
             };
             let mut result = None;
             let mut staged = None;
+            let mut before_effect = Some(before_effect);
             let executed = guard.execute_with_publication(&mut |publication| {
                 let checkpoint = || {
                     scope.validate_repository_admission(&admission)?;
@@ -1053,20 +1084,25 @@ where
                     checkpoint()?;
                     context.begin_mutation_publication()
                 };
+                if let Some(check) = before_effect.take() {
+                    admission.with_binding(check)?;
+                }
                 result = Some(admission.with_binding(|| {
-                    dispatch_mutation(
-                        path,
-                        operation.clone(),
-                        MutationSettings {
-                            environment,
-                            submodule_source: submodule_source.as_deref(),
-                            data_dir: &data_dir,
-                        },
-                        &checkpoint,
-                        &progress,
-                        &begin_publication,
-                        &mut staged,
-                    )
+                    git_engine::with_process_limit(process_limit, || {
+                        dispatch_mutation(
+                            path,
+                            operation.clone(),
+                            MutationSettings {
+                                environment,
+                                submodule_source: submodule_source.as_deref(),
+                                data_dir: &data_dir,
+                            },
+                            &checkpoint,
+                            &progress,
+                            &begin_publication,
+                            &mut staged,
+                        )
+                    })
                 })?);
                 Ok(())
             });

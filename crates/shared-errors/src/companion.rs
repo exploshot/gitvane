@@ -62,8 +62,66 @@ pub enum CompanionRejection {
     AutoMergeOn,
     #[error("the checks of this commit are not all green")]
     ChecksNotGreen,
+    #[error("an agent or another operation is working in this repository")]
+    RepositoryBusy,
+    #[error("a merge, rebase or similar is in progress; finish it on the computer")]
+    OperationInProgress,
+    #[error("no branch is checked out; switch to a branch first")]
+    DetachedHead,
+    #[error("this branch has no upstream yet")]
+    NoUpstream,
+    #[error("the computer cannot tell which remote to use")]
+    NoRemote,
+    #[error("nothing is staged")]
+    NothingStaged,
+    #[error("there is nothing to stash")]
+    NothingToStash,
+    #[error("the message is empty or too long")]
+    MessageInvalid,
+    #[error("a conflicted file is resolved on the computer")]
+    ConflictedFile,
+    #[error("no author name and email are configured on the computer")]
+    IdentityMissing,
+    #[error("a hook refused it; see the computer")]
+    HookRefused,
+    #[error("signing failed on the computer")]
+    SigningFailed,
+    #[error("sign in to the provider on the computer")]
+    SignInNeeded,
+    #[error("the push was rejected; do it on the computer")]
+    PushRefused,
+    #[error("the branch has diverged; pull on the computer")]
+    PullDiverged,
+    #[error("local changes are in the way")]
+    LocalChangesInTheWay,
+    #[error("the pull has conflicts and was undone; do it on the computer")]
+    PullConflicts,
+    #[error("the stash does not apply cleanly; do it on the computer")]
+    StashConflicts,
+    #[error("local changes block the switch; stash them or cancel")]
+    SwitchBlocked,
+    #[error("local changes block the switch; take them along, stash them or cancel")]
+    SwitchBlockedCanCarry,
+    #[error("the branch is checked out in another worktree")]
+    BranchElsewhere,
+    #[error("a submodule has changes; handle it on the computer")]
+    SubmoduleChanged,
     #[error("the computer does not know whether this was carried out")]
     OutcomeUnknown,
+    #[error("the computer does not know whether the repository was changed")]
+    RepositoryOutcomeUnknown,
+    #[error("the computer cannot reach the remote")]
+    RemoteUnreachable,
+    #[error("a hook or a signature took too long and was ended")]
+    CommandTimedOut,
+    #[error("ended midway; files may be partly updated; look at the computer")]
+    EndedMidway,
+    #[error("the computer does not fetch this remote for a phone; do it on the computer")]
+    RemoteNeedsComputer,
+    #[error("git does not say where this branch would be pushed to")]
+    NoPushTarget,
+    #[error("git cannot stash these files")]
+    StashRefused,
     #[error("this computer has no network address a phone can reach")]
     NoAddress,
     #[error("the pairing code could not be drawn")]

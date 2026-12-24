@@ -77,13 +77,15 @@ pub use pressable::{
 };
 pub use progress_bar::{progress_bar, progress_bar_indeterminate, toned_bar};
 pub use pull_request_state_icon::{pull_request_state_icon, pull_request_state_visual};
-pub use qr_code::{qr_code, qr_side};
+pub use qr_code::qr_code;
 pub use rail_item::rail_item;
 pub use ref_chip::{ref_chip, ref_glyph};
 pub use reveal::{hover_reveal, reveal_spring};
 pub use review_cards::{highlight_card, order_circle, side_card};
 pub use row_state::{edge_bar, hover_wash, selected_row, selected_wash};
-pub use scroll_area::{ScrollRegion, scroll_column, scrollbar_frame, scrollbar_frame_x};
+pub use scroll_area::{
+    ScrollRegion, scroll_column, scrollbar_frame, scrollbar_frame_x, steady_scrollbar_frame,
+};
 pub use skeleton::{skeleton_block, skeleton_line};
 pub use slider::{
     SliderRange, released_slider_state, slider_state, slider_value, sync_slider, value_slider,

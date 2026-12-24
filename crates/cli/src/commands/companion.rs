@@ -67,6 +67,8 @@ pub enum Capability {
     PullRequests,
     Merge,
     Issues,
+    LocalChanges,
+    RemoteSync,
 }
 
 impl From<Capability> for CompanionCapability {
@@ -82,6 +84,8 @@ impl From<Capability> for CompanionCapability {
             Capability::PullRequests => Self::ManagePullRequests,
             Capability::Merge => Self::MergePullRequests,
             Capability::Issues => Self::WriteIssues,
+            Capability::LocalChanges => Self::ChangeRepository,
+            Capability::RemoteSync => Self::SyncRepository,
         }
     }
 }
@@ -187,6 +191,8 @@ fn capability_name(capability: CompanionCapability) -> &'static str {
         CompanionCapability::ManagePullRequests => "pull-requests",
         CompanionCapability::MergePullRequests => "merge",
         CompanionCapability::WriteIssues => "issues",
+        CompanionCapability::ChangeRepository => "local-changes",
+        CompanionCapability::SyncRepository => "remote-sync",
     }
 }
 
@@ -200,6 +206,7 @@ fn action_line(action: &CompanionActionRecord) -> String {
         CompanionOutcome::Started => "started",
         CompanionOutcome::Done => "done",
         CompanionOutcome::Failed { code } => code.as_str(),
+        CompanionOutcome::Noted { .. } => "done with a note",
     };
     format!(
         "action {} {} {:?} {}{decision} {} {outcome}\n",

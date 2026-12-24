@@ -180,6 +180,9 @@ struct ComputerView: View {
                     if case .failed(let code) = action.outcome {
                         Text(verbatim: Refusal.text(for: code)).font(.footnote)
                     }
+                    if case .noted(let note) = action.outcome {
+                        Text(note.text).font(.footnote)
+                    }
                     Ago(date: action.at)
                 }
                 .padding(.vertical, Spacing.hairline)

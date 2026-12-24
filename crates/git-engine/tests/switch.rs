@@ -168,9 +168,13 @@ fn return_stash_conflicts_name_the_kept_stash_and_paths() {
             .switch(MAIN, SwitchChangesChoice::Unspecified, false)
             .expect("switch succeeds despite restore conflict");
         assert_eq!(outcome.checkout.branch_name.as_deref(), Some(MAIN));
-        let warning = outcome.post_checkout_warning.expect("restore warning");
-        assert!(warning.contains(&stash.oid[..8]), "{warning}");
-        assert!(warning.contains(FILE), "{warning}");
+        let returned = outcome.switch_return.expect("return outcome");
+        assert_eq!(returned.status, SwitchReturnStatus::Kept);
+        assert_eq!(returned.stash_oid, stash.oid);
+        let detail = returned.detail.expect("restore detail");
+        assert!(detail.contains(&stash.oid[..8]), "{detail}");
+        assert!(detail.contains(FILE), "{detail}");
+        assert_eq!(outcome.post_checkout_warning, None);
         let remaining = fixture.stashes();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].oid, stash.oid);

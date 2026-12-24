@@ -43,7 +43,12 @@ enum PreviewHost {
     static let computer = {
         Computer(
             address: ComputerAddress(node: FixtureWorld.node, relay: nil, addresses: ["192.168.1.20:49152"]),
-            paired: PairedComputer(host: "Studio Mac", capabilities: [.decideApprovals, .steerRuns, .decideToolCalls, .writeIssues]))
+            paired: PairedComputer(
+                host: "Studio Mac",
+                capabilities: [
+                    .decideApprovals, .steerRuns, .decideToolCalls, .writeIssues, .changeRepository,
+                    .syncRepository,
+                ]))
     }()
 
     static func model() -> AppModel {
@@ -59,7 +64,8 @@ enum PreviewHost {
         secrets.refuseReads(screen == "unread")
         let state = states[link] ?? .connected
         let isQuiet = settings.string(forKey: "world") == "quiet"
-        let answers = settings.string(forKey: "refusal").map { [FixtureConnection.Answer.refused($0)] }
+        let refused = settings.string(forKey: "refusal") ?? refusals[screen]
+        let answers = refused.map { [FixtureConnection.Answer.refused($0)] }
             ?? settings.string(forKey: "answers").flatMap { Self.scripted[$0] }
         var world = isQuiet ? FixtureWorld.quiet : .busy
         world.draft = drafts[settings.string(forKey: "draft") ?? ""] ?? []
@@ -78,7 +84,30 @@ enum PreviewHost {
             lossGrace: settings.bool(forKey: "settled") ? .zero : HostModel.lossGrace)
         show(screen, in: app)
         if settings.bool(forKey: "decide") { decide(in: app) }
+        if let work = attempted[screen] { attempt(work, in: app) }
+        if screen == "commitMessage" {
+            app.host?.keep(
+                "Page the commit graph in fixed blocks", for: UnsentKey(commitIn: FixtureWorld.busy.repositories[0].id))
+        }
         return app
+    }
+
+    private static let refusals: [String: String] = [
+        "switchBlocked": Refusal.switchBlockedCanCarry, "pushRejected": "companion_push_refused",
+    ]
+
+    private static let attempted: [String: CompanionRepositoryWork] = [
+        "switchBlocked": .switchBranch(target: "refs/heads/main", choice: nil),
+        "pushRejected": .push(publish: false, seen: "target"),
+    ]
+
+    private static func attempt(_ work: CompanionRepositoryWork, in app: AppModel) {
+        Task {
+            try await Task.sleep(for: .seconds(1))
+            let repository = FixtureWorld.busy.repositories[0].id
+            await app.host?.refreshWorkspace(repository)
+            _ = await app.host?.work(work, in: repository)
+        }
     }
 
     private static let scripted: [String: [FixtureConnection.Answer]] = [
@@ -146,6 +175,15 @@ enum PreviewHost {
         switch screen {
         case "repositories": app.tab = .repositories
         case "repository":
+            app.tab = .repositories
+            app.paths[.repositories] = [.repository(world.repositories[0])]
+        case "changes", "commitMessage":
+            app.tab = .repositories
+            app.paths[.repositories] = [.repository(world.repositories[0]), .changes(world.repositories[0])]
+        case "switchBlocked":
+            app.tab = .repositories
+            app.paths[.repositories] = [.repository(world.repositories[0]), .branches(world.repositories[0])]
+        case "pushRejected":
             app.tab = .repositories
             app.paths[.repositories] = [.repository(world.repositories[0])]
         case "history", "commit", "commitDiff", "branches", "stash":

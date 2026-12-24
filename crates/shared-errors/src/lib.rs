@@ -240,6 +240,14 @@ pub enum CommitCause {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RebasedLeft {
+    #[error("your uncommitted changes conflict with it; they are kept in the stash")]
+    ConflictsKeptInStash,
+    #[error("your staged changes could not be staged again; they are in the files, unstaged")]
+    StagingNotRestored,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RebaseCause {
     CheckoutCollision,
@@ -845,6 +853,9 @@ pub enum Error {
         render_conflict_location(paths)
     )]
     PullConflict { paths: Vec<String> },
+
+    #[error("the rebase finished, but {left}")]
+    RebasedLocalChanges { left: RebasedLeft },
 
     #[error("merge recovery refused: {reason}")]
     MergeRecovery { reason: MergeRecoveryRejection },

@@ -103,7 +103,9 @@ pub fn follow_companion_actions(
                 Ok(action) => {
                     let severity = match action.outcome {
                         CompanionOutcome::Failed { .. } => MessageSeverity::Warning,
-                        CompanionOutcome::Started | CompanionOutcome::Done => MessageSeverity::Info,
+                        CompanionOutcome::Started
+                        | CompanionOutcome::Done
+                        | CompanionOutcome::Noted { .. } => MessageSeverity::Info,
                     };
                     let title = copy::companion_action_title(action.capability, action.approve);
                     let detail = Some(companion_action_line(&action));

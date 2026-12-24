@@ -1,7 +1,7 @@
 use crate::element_ids::{SCROLLBAR_OVERLAY_SELECTOR, SCROLLBAR_SUFFIX};
 use gpui::prelude::*;
 use gpui::{Div, ElementId, ScrollHandle, Stateful, div};
-use gpui_base::{Scrollbar, ScrollbarHandle, v_flex};
+use gpui_base::{Scrollbar, ScrollbarHandle, ScrollbarMode, v_flex};
 use gpui_component::scroll::{Scrollable, ScrollableElement};
 
 pub trait ScrollRegion: ScrollableElement + Sized {
@@ -41,13 +41,29 @@ pub(super) fn framed<H: ScrollbarHandle + Clone>(
     handle: &H,
     body: impl IntoElement,
 ) -> Stateful<Div> {
-    div().id(id.clone()).relative().flex().flex_col().flex_1().min_h_0().child(body).child(
+    let bar = Scrollbar::vertical(handle).id((id.clone(), SCROLLBAR_SUFFIX));
+    with_scrollbar(id, body, bar)
+}
+
+fn with_scrollbar(id: ElementId, body: impl IntoElement, bar: Scrollbar) -> Stateful<Div> {
+    div().id(id).relative().flex().flex_col().flex_1().min_h_0().child(body).child(
         div()
             .debug_selector(|| SCROLLBAR_OVERLAY_SELECTOR.to_owned())
             .absolute()
             .inset_0()
-            .child(Scrollbar::vertical(handle).id((id, SCROLLBAR_SUFFIX)).viewport_from_layout()),
+            .child(bar.viewport_from_layout()),
     )
+}
+
+pub fn steady_scrollbar_frame(
+    id: impl Into<ElementId>,
+    handle: &ScrollHandle,
+    scroller: Stateful<Div>,
+) -> Stateful<Div> {
+    let id = id.into();
+    let bar =
+        Scrollbar::vertical(handle).id((id.clone(), SCROLLBAR_SUFFIX)).mode(ScrollbarMode::Always);
+    with_scrollbar(id, scroller.overflow_y_scroll().track_scroll(handle).flex_1().min_h_0(), bar)
 }
 
 pub fn scrollbar_frame_x(

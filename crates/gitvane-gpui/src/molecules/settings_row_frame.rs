@@ -205,43 +205,13 @@ pub fn select_control<A: Clone + 'static>(
     } else {
         trigger
     };
-<<<<<<< HEAD
-    settings_row_frame(
-        selector.to_owned(),
-        [section_title(label).into_any_element()],
-        [dropdown_host(
-            selector,
-            trigger,
-            panel,
-            theme::SETTINGS_CONTROL_WIDTH_PX,
-            DropdownAlign::Start,
-            move |_, _, cx| dismiss(close.clone(), cx),
-        )
-        .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
-        .into_any_element()],
-||||||| 467836eb11
-    settings_row_frame(
-        selector.to_owned(),
-        [section_title(label).into_any_element()],
-        [dropdown_host(
-            selector,
-            trigger,
-            panel,
-            theme::MENU_WIDTH_PX,
-            DropdownAlign::End,
-            move |_, _, cx| dismiss(close.clone(), cx),
-        )
-        .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
-        .into_any_element()],
-=======
     dropdown_host(
         selector,
         trigger,
         panel,
-        theme::MENU_WIDTH_PX,
-        DropdownAlign::End,
+        theme::SETTINGS_CONTROL_WIDTH_PX,
+        DropdownAlign::Start,
         move |_, _, cx| dismiss(close.clone(), cx),
->>>>>>> feat/4373-dropdown
     )
     .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
 }

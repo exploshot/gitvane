@@ -1,6 +1,7 @@
 use super::*;
 use crate::agent_run_remote::RunInstruction;
 use shared_errors::CompanionRejection;
+use shared_types::companion::without_phone_origin;
 
 const MAX_PHONE_FINGERPRINT_BYTES: usize = 64;
 

@@ -62,7 +62,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "paid by key"
+            "value" : "may be paid by key"
           }
         }
       }
@@ -73,7 +73,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "paid by key, runs move here when subscriptions are at their limit or busy"
+            "value" : "may be paid by key"
           }
         }
       }
@@ -3587,7 +3587,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The computer already received this request, so its outcome is not known here. Check the pull request before you send it again."
+            "value" : "The computer already received this request, so its outcome is not known here. Check on the computer before you send it again."
           }
         }
       }
@@ -6307,7 +6307,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It is not known whether this was carried out. Check the pull request before you send it again."
+            "value" : "It is not known whether this was carried out. Check on the computer before you send it again."
           }
         }
       }

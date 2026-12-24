@@ -147,10 +147,6 @@ impl RunHost {
         Ok(settle_response(response))
     }
 
-    pub async fn control(&self, common: &Path, operation: AgentRunOperation) -> Result<AgentRun> {
-        self.control_while(common, operation, || Ok(())).await
-    }
-
     async fn control_while(
         &self,
         common: &Path,

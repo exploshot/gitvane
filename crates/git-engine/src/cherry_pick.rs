@@ -152,6 +152,11 @@ fn run_control(
 ) -> Result<String, Error> {
     let (succeeded, detail) = run_command(&mut control_command(repo, action, environment)?)?;
     if !succeeded {
+        let detail = if action == GIT_QUIT {
+            detail
+        } else {
+            crate::sequence_state::recovery_failure_detail(repo, OPERATION, detail)?
+        };
         return Err(Error::Git { operation: OPERATION, detail });
     }
     Ok(detail)

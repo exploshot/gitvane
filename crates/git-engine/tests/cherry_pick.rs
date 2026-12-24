@@ -234,6 +234,39 @@ fn a_sequence_given_up_with_a_reset_is_forgotten_without_losing_picks_or_staged_
 }
 
 #[test]
+fn failed_quit_preserves_its_diagnostic_without_continue_or_abort_advice() {
+    let fixture = fixture("cherry-pick-quit-refused");
+    let (_, first, conflict, last) = conflicting_sequence(&fixture);
+    let picks = [first.to_string(), conflict.to_string(), last.to_string()];
+    assert_conflicted(cherry_pick_commits(path(&fixture), &picks, ENVIRONMENT));
+    let repo = Repository::open(path(&fixture)).unwrap();
+    std::fs::remove_file(repo.path().join("CHERRY_PICK_HEAD")).unwrap();
+    assert_eq!(repo.state(), RepositoryState::Clean);
+    assert!(repo.index().unwrap().has_conflicts());
+    let before = head(&repo);
+    let index = std::fs::read(repo.path().join("index")).unwrap();
+    let todo = std::fs::read(repo.path().join("sequencer/todo")).unwrap();
+    repo.config().unwrap().set_str("core.abbrev", "invalid").unwrap();
+    let output =
+        test_support::git_command(path(&fixture)).args(["cherry-pick", "--quit"]).output().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("core.abbrev"));
+
+    let error = forget_sequence(path(&fixture), ENVIRONMENT).unwrap_err();
+
+    let Error::Git { operation, detail } = error else {
+        panic!("expected git's quit failure");
+    };
+    assert_eq!(operation, "cherry_pick");
+    assert!(detail.contains("core.abbrev"), "{detail}");
+    assert!(!detail.contains("retry continue or abort"), "{detail}");
+    assert!(!detail.contains("blocking paths"), "{detail}");
+    assert_eq!(head(&repo), before);
+    assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index);
+    assert_eq!(std::fs::read(repo.path().join("sequencer/todo")).unwrap(), todo);
+}
+
+#[test]
 fn a_left_over_sequence_never_takes_over_a_merge() {
     let fixture = fixture("cherry-pick-left-over-merge");
     let repo = left_over_sequence(&fixture, OURS);

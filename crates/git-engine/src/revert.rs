@@ -187,9 +187,10 @@ fn run_revert_control(
     if output.status.success() {
         return Ok(detail);
     }
+    let detail = if detail.is_empty() { GIT_FAILURE.to_string() } else { detail };
     Err(Error::Git {
         operation: REVERT,
-        detail: if detail.is_empty() { GIT_FAILURE.to_string() } else { detail },
+        detail: crate::sequence_state::recovery_failure_detail(repo, REVERT, detail)?,
     })
 }
 

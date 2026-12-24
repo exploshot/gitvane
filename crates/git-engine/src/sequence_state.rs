@@ -16,6 +16,57 @@ const SEQUENCE_REVERT: &str = "revert";
 const SEQUENCE_LAST_STEP_PATH: &str = "sequencer/abort-safety";
 pub(crate) const SEQUENCE_START_PATH: &str = "sequencer/head";
 const MAX_SEQUENCE_START_BYTES: u64 = 80;
+const MAX_RECOVERY_PATH_CHARS: usize = 200;
+
+pub(crate) fn recovery_failure_detail(
+    repo: &Repository,
+    operation: &'static str,
+    detail: String,
+) -> Result<String, Error> {
+    let paths = repo
+        .index()
+        .map_err(|error| git_err(operation, error))
+        .and_then(|index| recovery_conflict_paths(operation, &index));
+    match paths {
+        Ok(paths) => Ok(recovery_paths_detail(detail, &paths)),
+        Err(Error::Git { .. } | Error::GitContention { .. }) => Ok(detail),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn recovery_conflict_paths(
+    operation: &'static str,
+    index: &git2::Index,
+) -> Result<Vec<String>, Error> {
+    let failed = |error| git_err(operation, error);
+    let mut paths = std::collections::BTreeSet::new();
+    for conflict in index.conflicts().map_err(failed)? {
+        let conflict = conflict.map_err(failed)?;
+        for entry in [conflict.ancestor, conflict.our, conflict.their].into_iter().flatten() {
+            paths.insert(String::from_utf8_lossy(&entry.path).into_owned());
+        }
+    }
+    Ok(paths.into_iter().collect())
+}
+
+pub(crate) fn recovery_paths_detail(detail: String, paths: &[String]) -> String {
+    if paths.is_empty() {
+        return detail;
+    }
+    let shown = paths
+        .iter()
+        .take(shared_errors::MAX_DISPLAYED_CONFLICT_PATHS)
+        .map(|path| shared_types::text_safety::revealed(path, MAX_RECOVERY_PATH_CHARS, |_| false).0)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let total = paths.len();
+    format!(
+        "{detail}; blocking paths ({total} total, showing up to {}): {shown}; resolve and stage conflicts \
+         or save local changes outside this operation, then retry continue or abort; \
+         `gv conflicts list` lists unresolved conflicts",
+        shared_errors::MAX_DISPLAYED_CONFLICT_PATHS
+    )
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PendingSequence {

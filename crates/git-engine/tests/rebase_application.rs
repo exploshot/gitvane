@@ -347,10 +347,13 @@ fn paused_rebase_checkout_collision_remains_abortable() {
     );
 }
 
-fn fail_ref_publication(fixture: &Fixture) -> (RebasePause, PathBuf, Vec<u8>) {
+fn fail_ref_publication(fixture: &Fixture, path: &Path) -> (RebasePause, PathBuf, Vec<u8>) {
     let pause = fixture.pause();
     let sequencer = Repository::open(&pause.sequencer_path).unwrap();
-    test_support::write_and_stage(&sequencer, "edited.txt", "survives publication failure\n");
+    fs::write(sequencer.workdir().unwrap().join(path), "survives publication failure\n").unwrap();
+    let mut index = sequencer.index().unwrap();
+    index.add_path(path).unwrap();
+    index.write().unwrap();
     drop(sequencer);
     let branch = fixture.repository.head().unwrap().name().unwrap().to_string();
     let log_path = fixture.repository.path().join("logs").join(branch);
@@ -372,7 +375,7 @@ fn fail_ref_publication(fixture: &Fixture) -> (RebasePause, PathBuf, Vec<u8>) {
 fn abort_after_a_failed_ref_publication_restores_the_original_checkout() {
     let fixture = Fixture::new();
     let original = fixture.snapshot();
-    let (pause, _, _) = fail_ref_publication(&fixture);
+    let (pause, _, _) = fail_ref_publication(&fixture, Path::new("edited.txt"));
     let edited = fixture.directory.path().join("edited.txt");
     let rebased = fs::read_to_string(&edited).unwrap();
     let source = Repository::open(fixture.path()).unwrap();
@@ -382,7 +385,11 @@ fn abort_after_a_failed_ref_publication_restores_the_original_checkout() {
 
     let refused = git_engine::abort_rebase(fixture.path(), pause.clone()).unwrap_err();
 
-    assert!(matches!(refused, Error::Rebase { detail, .. } if detail.contains("local changes")));
+    assert!(matches!(&refused, Error::Rebase { detail, .. } if detail.contains("local changes")));
+    let detail = refused.to_string();
+    assert!(detail.contains("blocking paths (1 total"), "{detail}");
+    assert!(detail.contains("edited.txt"), "{detail}");
+    assert!(detail.contains("retry continue or abort"), "{detail}");
     let source = Repository::open(fixture.path()).unwrap();
     assert_eq!(source.index().unwrap().write_tree().unwrap(), staged);
     test_support::write_and_stage(&source, "edited.txt", &rebased);
@@ -395,11 +402,54 @@ fn abort_after_a_failed_ref_publication_restores_the_original_checkout() {
     assert!(Repository::open(fixture.path()).unwrap().statuses(None).unwrap().is_empty());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn abort_refusal_preserves_staged_non_utf8_paths_and_escapes_their_display() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let fixture = Fixture::new();
+    let original = fixture.snapshot();
+    let path = Path::new(OsStr::from_bytes(b"blocked-\xff-\xe2\x80\xae.txt"));
+    let (pause, _, _) = fail_ref_publication(&fixture, path);
+    let edited = fixture.directory.path().join(path);
+    let rebased = fs::read(&edited).unwrap();
+    fs::write(&edited, "staged only\n").unwrap();
+    let source = Repository::open(fixture.path()).unwrap();
+    let mut index = source.index().unwrap();
+    index.add_path(path).unwrap();
+    index.write().unwrap();
+    let staged = index.write_tree().unwrap();
+    fs::write(&edited, &rebased).unwrap();
+
+    let refused = git_engine::abort_rebase(fixture.path(), pause.clone()).unwrap_err();
+
+    let Error::Rebase { detail, .. } = refused else {
+        panic!("expected a rebase refusal");
+    };
+    assert!(detail.contains("local changes"), "{detail}");
+    assert!(detail.contains("blocking paths (1 total"), "{detail}");
+    assert!(detail.contains("blocked-\u{fffd}-\\u{202e}.txt"), "{detail}");
+    assert!(!detail.contains('\u{202e}'), "{detail}");
+    assert!(detail.contains("retry continue or abort"), "{detail}");
+    let source = Repository::open(fixture.path()).unwrap();
+    let mut index = source.index().unwrap();
+    assert_eq!(index.write_tree().unwrap(), staged);
+    assert_eq!(fs::read(&edited).unwrap(), rebased);
+    index.add_path(path).unwrap();
+    index.write().unwrap();
+
+    let recovery = git_engine::abort_rebase(fixture.path(), pause).unwrap();
+
+    assert_eq!(recovery.phase, RebaseRecoveryPhase::Aborted);
+    assert_eq!(fixture.snapshot(), original);
+    assert!(!edited.exists());
+}
+
 #[test]
 fn ref_publication_failure_after_checkout_retries_retained_result() {
     let fixture = Fixture::new();
     let old = fixture.repository.head().unwrap().target().unwrap();
-    let (pause, log_path, log) = fail_ref_publication(&fixture);
+    let (pause, log_path, log) = fail_ref_publication(&fixture, Path::new("edited.txt"));
     assert_eq!(fixture.repository.head().unwrap().target(), Some(old));
     let state: serde_json::Value = serde_json::from_slice(
         &fs::read(Path::new(&pause.sequencer_path).join(".git/ngg-rebase-session.json")).unwrap(),

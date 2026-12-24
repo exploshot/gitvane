@@ -24,9 +24,9 @@ use crate::element_ids::{
 };
 use crate::model::{cli_gate, setting_enabled};
 use crate::molecules::{
-    SelectState, SettingRowMeta, ShortcutHandler, SyntaxEditorHandlers, SyntaxEditorState,
-    derivation_editor, ecosystem_editor, select_control, setting_row_frame, settings_group,
-    shortcut_editor, syntax_colors_editor,
+    DropdownAlign, SelectState, SettingRowMeta, ShortcutHandler, SyntaxEditorHandlers,
+    SyntaxEditorState, derivation_editor, ecosystem_editor, select_control, setting_row_frame,
+    settings_group, shortcut_editor, syntax_colors_editor,
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme::{self, ThemeStyle};
@@ -135,6 +135,7 @@ impl RenderOnce for FetchScopeDropdown {
                 .iter()
                 .map(|&choice| (copy::choice_label(choice), FetchScopeAction::Choose(choice)))
                 .collect(),
+            DropdownAlign::End,
             &on_action,
         )
     }

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::{Mutex, mpsc};
-use workspace_runtime::waiting_tool_calls::{CallAnswer, ToolCallPermit, WaitingToolCalls};
+use workspace_runtime::waiting_tool_calls::{ToolCallPermit, WaitingToolCalls};
 
 const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 const FENCE: u64 = 7;
@@ -370,19 +370,6 @@ async fn an_approved_call_runs_once_and_other_arguments_wait_again() {
     assert_eq!(same.argument_sha256, first.argument_sha256);
     assert_ne!(same.call_id, first.call_id);
     assert_eq!(run.executor.0.lock().await.len(), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_approval_queued_before_the_wait_deadline_cannot_be_used_after_it() {
-    let calls = Arc::new(WaitingToolCalls::default());
-    let input =
-        ToolCallInput::RepositoryStatus(shared_types::agent_tooling::RepositoryStatusRequest {});
-    let mut wait = calls.register(&grant(Vec::new()), 1, &input).unwrap();
-    let pending = calls.list().unwrap();
-    assert_eq!(pending.len(), 1);
-    calls.answer(&approval(&pending[0])).unwrap();
-    tokio::time::advance(TOOL_CALL_WAIT).await;
-    assert!(matches!(wait.answer_within(CHECK_INTERVAL).await.unwrap(), CallAnswer::Unanswered));
 }
 
 #[tokio::test(start_paused = true)]

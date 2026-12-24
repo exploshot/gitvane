@@ -513,7 +513,8 @@ async fn taking_back_one_global_permission_ends_it_in_every_repository_that_save
     assert!(saved.len() > 1);
     let known = saved.iter().find(|row| row.repository_path.is_some()).expect("known origin");
     assert_eq!(known.repository_path.as_deref(), fixture.main.to_str());
-    let identity = repository_identity_from_directory(&fixture.main).expect("main identity");
+    let identity =
+        repository_identity_from_directory(&fixture.main.join(".git")).expect("main identity");
     assert_eq!(known.origin_repository_identity, identity.as_str());
     let unknown = saved.iter().find(|row| row.repository_path.is_none()).expect("unknown origin");
     assert_eq!(unknown.origin_repository_identity, REPOSITORY);

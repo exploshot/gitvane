@@ -42,6 +42,7 @@ impl ConflictCase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConflictScope {
     Repository,
+    Stash(String),
     Worktree(PathBuf),
     Session(Box<BranchIntegrationSession>),
 }
@@ -452,8 +453,13 @@ fn titles_of(conflict: &MergeConflict) -> [String; 2] {
     for hunk in conflict.hunks.iter().rev() {
         for (title, label) in titles.iter_mut().zip([&hunk.ours_label, &hunk.theirs_label]) {
             if !label.trim().is_empty() {
-                label.trim().clone_into(title);
+                *title = shared_types::text_safety::sanitize(label.trim());
             }
+        }
+    }
+    for (title, label) in titles.iter_mut().zip(&conflict.side_labels) {
+        if let Some(label) = label {
+            *title = shared_types::text_safety::sanitize(label);
         }
     }
     titles
@@ -610,14 +616,52 @@ fn file(conflict: &MergeConflict) -> ConflictFile {
 
 impl ConflictsModel {
     pub fn new(scope: ConflictScope, conflicts: &[MergeConflict]) -> Self {
+        let files = conflicts
+            .iter()
+            .map(|conflict| {
+                let mut file = file(conflict);
+                if let ConflictScope::Session(session) = &scope {
+                    let request = &session.request;
+                    file.titles = match request.operation {
+                        BranchIntegrationOperation::Rebase => [
+                            shared_types::text_safety::sanitize(match &conflict.side_labels[0] {
+                                Some(label) => label,
+                                None => &request.target_ref,
+                            }),
+                            shared_types::text_safety::sanitize(match &session.pause {
+                                Some(pause) => &pause.edit_commit_oid,
+                                None => &request.source_ref,
+                            }),
+                        ],
+                        BranchIntegrationOperation::Merge
+                        | BranchIntegrationOperation::FastForward => [
+                            shared_types::text_safety::sanitize(&request.target_ref),
+                            shared_types::text_safety::sanitize(&request.source_ref),
+                        ],
+                    };
+                }
+                if let ConflictScope::Stash(oid) = &scope {
+                    file.titles[side_index(ConflictSide::Theirs)] =
+                        shared_types::text_safety::sanitize(oid);
+                }
+                file
+            })
+            .collect();
         Self {
             scope,
-            files: conflicts.iter().map(file).collect(),
+            files,
             selected: 0,
             ancestor_shown: false,
             undo: Vec::new(),
             redo: Vec::new(),
             editing_session: None,
+        }
+    }
+
+    pub(super) fn set_theirs_title(&mut self, title: &str) {
+        let title = shared_types::text_safety::sanitize(title);
+        for file in &mut self.files {
+            file.titles[side_index(ConflictSide::Theirs)] = title.clone();
         }
     }
 
@@ -628,6 +672,7 @@ impl ConflictsModel {
     pub fn sides_swapped(&self, operation: Option<OperationKind>) -> bool {
         match &self.scope {
             ConflictScope::Repository => operation == Some(OperationKind::Rebase),
+            ConflictScope::Stash(_) => false,
             ConflictScope::Worktree(_) => true,
             ConflictScope::Session(session) => {
                 session.request.operation == BranchIntegrationOperation::Rebase

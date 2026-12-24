@@ -46,20 +46,22 @@ fn field_row(
     } else {
         form.integration().fields().first()
     };
-    labeled_input(
-        field.label(),
-        text_input(
-            account_field_id(field.label()),
-            form.text(field),
-            field_placeholder(form, field),
-            edit_action(on_action, move |text| AccountAction::Edit(field, text)),
-        )
-        .multiline_when(field.multiline(), theme::TRUSTED_ROOT_MIN_HEIGHT_PX)
-        .masked(field.masked())
-        .autofocus(initial == Some(&field))
-        .readonly(field == AccountField::BaseUrl && form.editing().is_some())
-        .on_enter_action(on_action, enter_action(field)),
+    let id = account_field_id(field.label());
+    let input = text_input(
+        id.clone(),
+        form.text(field),
+        field_placeholder(form, field),
+        edit_action(on_action, move |text| AccountAction::Edit(field, text)),
     )
+    .multiline_when(field.multiline(), theme::TRUSTED_ROOT_MIN_HEIGHT_PX)
+    .autofocus(initial == Some(&field))
+    .readonly(field == AccountField::BaseUrl && form.editing().is_some())
+    .on_enter_action(on_action, enter_action(field));
+    if field.masked() {
+        labeled_input(field.label(), crate::molecules::secret_input(id, form.text(field), input))
+    } else {
+        labeled_input(field.label(), input)
+    }
 }
 
 fn field_placeholder(form: &AccountForm, field: AccountField) -> &'static str {

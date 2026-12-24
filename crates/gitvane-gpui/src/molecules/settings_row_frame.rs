@@ -214,6 +214,6 @@ pub fn field_row(id: SharedString, label: &'static str, input: TextInput) -> Div
         .child(layout::column(layout::COMPACT).child(section_title(label)).child(input))
 }
 
-pub fn labeled_input(label: &'static str, input: TextInput) -> Div {
+pub fn labeled_input(label: &'static str, input: impl IntoElement) -> Div {
     layout::column(layout::COMPACT).child(section_title(label)).child(input)
 }

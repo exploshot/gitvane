@@ -482,6 +482,7 @@ pub(crate) async fn warn_rewrite(
         return Ok(());
     };
     if yes {
+        eprintln!("{}", views::sanitize(&warning));
         return Ok(());
     }
     Err(Failure::LocalWithWarning {

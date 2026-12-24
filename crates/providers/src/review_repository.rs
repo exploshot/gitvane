@@ -54,18 +54,31 @@ impl ReviewRepositoryIdentity {
             return Err(refused(ReviewRepositoryRejection::IdentityMismatch));
         }
         let origin = connected.instance().web_origin();
+        let segments = validated_segments(&cached.full_path, connected.instance().kind())?;
+        let mismatch = || {
+            refused(ReviewRepositoryRejection::OriginMismatch {
+                expected: shared_types::text_safety::sanitize(&format!(
+                    "{}/{}",
+                    origin.host(),
+                    cached.full_path
+                )),
+                actual: shared_types::text_safety::sanitize(&format!(
+                    "{}/{}",
+                    key.host(),
+                    cached.full_path
+                )),
+            })
+        };
         if origin.host() != cached.host {
-            return Err(refused(ReviewRepositoryRejection::OriginMismatch));
+            return Err(mismatch());
         }
-        let mut url = Url::parse(&origin.canonical())
-            .map_err(|_| refused(ReviewRepositoryRejection::OriginMismatch))?;
+        let mut url = Url::parse(&origin.canonical()).map_err(|_| mismatch())?;
         let prefix: Vec<String> = url
             .path_segments()
-            .ok_or_else(|| refused(ReviewRepositoryRejection::OriginMismatch))?
+            .ok_or_else(mismatch)?
             .filter(|segment| !segment.is_empty())
             .map(str::to_owned)
             .collect();
-        let segments = validated_segments(&cached.full_path, connected.instance().kind())?;
         {
             let mut path = url
                 .path_segments_mut()
@@ -155,7 +168,7 @@ impl ReviewRepositoryCredentialSource {
             }
         };
         let remote = RemoteIdentity::parse(identity.remote().url())
-            .map_err(|_| refused(ReviewRepositoryRejection::OriginMismatch))?;
+            .map_err(|_| refused(ReviewRepositoryRejection::InvalidLocator))?;
         Ok(Self { scope: identity.scope().clone(), remote, username: username.to_owned(), token })
     }
 
@@ -171,7 +184,10 @@ impl ReviewRepositoryCredentialSource {
             return Err(refused(ReviewRepositoryRejection::IdentityMismatch));
         }
         if remote != &self.remote || remote.scheme() != RemoteScheme::Https {
-            return Err(refused(ReviewRepositoryRejection::OriginMismatch));
+            return Err(refused(ReviewRepositoryRejection::OriginMismatch {
+                expected: remote_origin(&self.remote),
+                actual: remote_origin(remote),
+            }));
         }
         if intent != RemoteIntent::Fetch
             || !allowed.user_pass_plaintext
@@ -196,6 +212,15 @@ impl CredentialSource for ReviewRepositoryCredentialSource {
             request.username_from_url(),
         )
     }
+}
+
+fn remote_origin(remote: &RemoteIdentity) -> String {
+    shared_types::text_safety::sanitize(&format!(
+        "{:?}://{}:{}",
+        remote.scheme(),
+        remote.host(),
+        remote.port()
+    ))
 }
 
 fn refused(reason: ReviewRepositoryRejection) -> Error {

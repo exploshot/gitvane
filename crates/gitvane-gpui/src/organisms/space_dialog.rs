@@ -70,12 +70,15 @@ pub fn space_dialog(
     let input = lines.field.map(|(label, placeholder)| {
         let on_edit = edit_action(on_action, |text| SpaceAction::Edit(Zeroizing::new(text)));
         let id = space_control_id(SPACE_DIALOG_SELECTOR, &label);
-        layout::column(layout::COMPACT).child(section_title(label)).child(
-            text_input(id, &dialog.text, placeholder, on_edit)
-                .masked(masked)
-                .autofocus(true)
-                .on_enter_action(on_action, SpaceAction::Submit),
-        )
+        let input = text_input(id.clone(), &dialog.text, placeholder, on_edit)
+            .autofocus(true)
+            .on_enter_action(on_action, SpaceAction::Submit);
+        let input = if masked {
+            crate::molecules::secret_input(id, &dialog.text, input).into_any_element()
+        } else {
+            input.into_any_element()
+        };
+        layout::column(layout::COMPACT).child(section_title(label)).child(input)
     });
     let options: Vec<String> = match &dialog.step {
         SpaceStep::Admit { seats, .. } => seats.iter().map(|(_, label)| label.clone()).collect(),

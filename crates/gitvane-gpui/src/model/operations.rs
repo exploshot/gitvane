@@ -276,6 +276,14 @@ impl IntegrationDialog {
         Ok(Self { preview, chosen: None, moved, loading: false })
     }
 
+    pub fn rewrite_warning(&self) -> Option<String> {
+        self.candidate()?
+            .remote_rewrite
+            .as_ref()
+            .map(shared_types::RemoteRewrite::warning_text)
+            .filter(|text| !text.is_empty())
+    }
+
     pub fn moved_commits(&self) -> &[String] {
         &self.moved
     }
@@ -574,7 +582,7 @@ pub fn finish_plan(
 pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, OperationRefusal> {
     let resolutions = conflicts.resolutions()?;
     let operations = match conflicts.scope() {
-        ConflictScope::Repository | ConflictScope::Worktree(_) => {
+        ConflictScope::Repository | ConflictScope::Stash(_) | ConflictScope::Worktree(_) => {
             vec![MutationOperation::ResolveConflicts { resolutions }]
         }
         ConflictScope::Session(session) => {
@@ -715,7 +723,9 @@ pub fn ends_conflicts(
                 && session.source_worktree_path.as_deref().map(Path::new) == Some(target);
         }
         (_, ConflictScope::Session(_)) => return false,
-        (_, ConflictScope::Repository) if target != repository => return false,
+        (_, ConflictScope::Repository | ConflictScope::Stash(_)) if target != repository => {
+            return false;
+        }
         (_, ConflictScope::Worktree(path)) if target != path => return false,
         _ => {}
     }
@@ -820,6 +830,19 @@ impl OperationsModel {
             return false;
         }
         let mut loaded = ConflictsModel::new(scope, conflicts);
+        if let ConflictScope::Worktree(path) = loaded.scope() {
+            let commit = self.recoveries.iter().find_map(|entry| {
+                let shared_types::RebaseRecoveryEntry::Available(recovery) = entry else {
+                    return None;
+                };
+                let pause = recovery.execution.pause.as_ref()?;
+                (std::path::Path::new(&pause.sequencer_path) == path)
+                    .then(|| pause.edit_commit_oid.clone())
+            });
+            if let Some(commit) = commit {
+                loaded.set_theirs_title(&commit);
+            }
+        }
         if let Some(previous) = &self.conflicts
             && previous.scope() == loaded.scope()
         {

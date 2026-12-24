@@ -864,7 +864,7 @@ impl From<&shared_errors::ReviewRepositoryRejection> for IpcReviewRepositoryRefu
             shared_errors::ReviewRepositoryRejection::InvalidHost => Self::InvalidHost,
             shared_errors::ReviewRepositoryRejection::InvalidRemoteId => Self::InvalidRemoteId,
             shared_errors::ReviewRepositoryRejection::InvalidLocator => Self::InvalidLocator,
-            shared_errors::ReviewRepositoryRejection::OriginMismatch => Self::OriginMismatch,
+            shared_errors::ReviewRepositoryRejection::OriginMismatch { .. } => Self::OriginMismatch,
             shared_errors::ReviewRepositoryRejection::UnsafeTransport => Self::UnsafeTransport,
             shared_errors::ReviewRepositoryRejection::UnsafeDirectory => Self::UnsafeDirectory,
             shared_errors::ReviewRepositoryRejection::IdentityMismatch => Self::IdentityMismatch,

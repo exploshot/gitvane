@@ -486,6 +486,7 @@ pub struct RepositoryView {
     discard_focus: FocusHandle,
     composer_focus: Option<ComposerField>,
     rebase_modal: modal_focus::ModalFocus,
+    integration_modal: modal_focus::ModalFocus,
     identity: Option<CommitIdentity>,
     remote_host: Option<String>,
     host: RemoteHostState,
@@ -734,6 +735,7 @@ impl RepositoryView {
             discard_focus: cx.focus_handle(),
             composer_focus: None,
             rebase_modal: modal_focus::ModalFocus::new(cx),
+            integration_modal: modal_focus::ModalFocus::new(cx),
             identity: None,
             remote_host: header.location,
             host: RemoteHostState::NoSession,
@@ -986,6 +988,7 @@ impl RepositoryView {
             || self.discard_prompt.is_some()
             || self.revision_browser_open()
             || self.rejected_push.pending.is_some()
+            || self.operations.dialog.is_some()
     }
 
     fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {

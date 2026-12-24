@@ -68,6 +68,12 @@ impl Render for RepositoryView {
         self.submodule_modal.take_focus(window, cx);
         self.revision_browser.take_focus(window, cx);
         self.rebase_modal.take_focus(window, cx);
+        self.integration_modal.take_focus(window, cx);
+        if self.operations.dialog.is_none()
+            && self.integration_modal.focus.contains_focused(window, cx)
+        {
+            window.focus(&self.root_focus, cx);
+        }
         self.undo_modal.take_focus(window, cx);
         if self.undo.confirmation.is_none() && self.undo_modal.focus.contains_focused(window, cx) {
             window.focus(&self.root_focus, cx);

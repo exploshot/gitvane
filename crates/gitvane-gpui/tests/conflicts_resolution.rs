@@ -52,6 +52,7 @@ fn fixture_conflict(
         .collect();
     let line_count = base.iter().filter(|byte| **byte == b'\n').count() + 1;
     MergeConflict {
+        side_labels: [None, None],
         workdir_oid: None,
         path: "file.txt".to_owned(),
         ancestor: None,

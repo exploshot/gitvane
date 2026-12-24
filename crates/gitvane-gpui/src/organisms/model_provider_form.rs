@@ -25,18 +25,20 @@ fn field_row(
     on_action: &ActionHandler<ModelFormAction>,
 ) -> Div {
     let label = field.label();
-    labeled_input(
-        label,
-        text_input(
-            model_field_id(label),
-            form.text(field),
-            field.placeholder(),
-            edit_action(on_action, move |text| ModelFormAction::Edit(field, text)),
-        )
-        .masked(field == ModelField::Key)
-        .autofocus(form.fields().first() == Some(&field))
-        .on_enter_action(on_action, ModelFormAction::Submit),
+    let id = model_field_id(label);
+    let input = text_input(
+        id.clone(),
+        form.text(field),
+        field.placeholder(),
+        edit_action(on_action, move |text| ModelFormAction::Edit(field, text)),
     )
+    .autofocus(form.fields().first() == Some(&field))
+    .on_enter_action(on_action, ModelFormAction::Submit);
+    if field == ModelField::Key {
+        labeled_input(label, crate::molecules::secret_input(id, form.text(field), input))
+    } else {
+        labeled_input(label, input)
+    }
 }
 
 fn remove_confirmation(label: &str, on_action: &ActionHandler<ModelFormAction>) -> Div {

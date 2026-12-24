@@ -584,7 +584,9 @@ impl RepositoryView {
         let conflicts = self.operations.conflicts.as_ref()?;
         match conflicts.scope() {
             ConflictScope::Session(session) => Some(session.request.clone()),
-            ConflictScope::Repository | ConflictScope::Worktree(_) => None,
+            ConflictScope::Repository | ConflictScope::Stash(_) | ConflictScope::Worktree(_) => {
+                None
+            }
         }
     }
 
@@ -815,9 +817,15 @@ impl RepositoryView {
         settings: Option<BranchIntegrationSettings>,
         cx: &mut Context<Self>,
     ) {
-        let chosen = settings.as_ref().and_then(|settings| dialog.default_choice(settings));
+        let chosen = settings.as_ref().and_then(|settings| dialog.default_choice(settings)).filter(
+            |operation| {
+                *operation != shared_types::BranchIntegrationOperation::Rebase
+                    || dialog.rewrite_warning().is_none()
+            },
+        );
         let Some(operation) = chosen else {
             self.operations.dialog = Some(dialog);
+            self.integration_modal.open();
             return;
         };
         dialog.choose(operation);
@@ -877,7 +885,9 @@ impl RepositoryView {
     fn open_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
         let epoch = self.operations.begin_conflicts_load();
         let loading = match &scope {
-            ConflictScope::Repository => self.runtime.merge_conflicts(self.path.clone()),
+            ConflictScope::Repository | ConflictScope::Stash(_) => {
+                self.runtime.merge_conflicts(self.path.clone())
+            }
             ConflictScope::Worktree(path) => self.runtime.merge_conflicts(path.clone()),
             ConflictScope::Session(session) => {
                 let session: BranchIntegrationSession = (**session).clone();
@@ -1099,7 +1109,11 @@ impl RepositoryView {
         let handler = self.operation_handler(cx);
         let mut panels = Vec::new();
         if let Some(dialog) = &self.operations.dialog {
-            panels.push(integration_dialog(dialog, &handler));
+            panels.push(gpui::div().child(integration_dialog(
+                dialog,
+                &self.integration_modal.focus,
+                &handler,
+            )));
         }
         if let Some(conflicts) = &self.operations.conflicts {
             let panel = conflicts_panel(

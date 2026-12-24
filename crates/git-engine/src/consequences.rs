@@ -89,7 +89,7 @@ const PREVIEW: &str = "preview_destructive_operation";
 const FETCH_HEAD: &str = "FETCH_HEAD";
 const FETCH_TIME_FORMAT: &str = "%Y-%m-%d %H:%M UTC";
 
-fn remote_rewrite(
+pub(crate) fn remote_rewrite(
     path: &str,
     repo: &Repository,
     head: Oid,

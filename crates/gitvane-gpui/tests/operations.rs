@@ -76,6 +76,7 @@ fn blob(text: &str) -> ConflictBlob {
 
 fn conflict(path: &str, ours: Option<ConflictBlob>, theirs: Option<ConflictBlob>) -> MergeConflict {
     MergeConflict {
+        side_labels: [None, None],
         workdir_oid: None,
         path: path.to_owned(),
         ancestor: None,
@@ -116,6 +117,7 @@ fn conflict_hunk() -> ConflictHunk {
 
 fn editable_conflict() -> MergeConflict {
     MergeConflict {
+        side_labels: [None, None],
         workdir_oid: None,
         path: "e.rs".to_owned(),
         ancestor: Some(blob("a\nbase\nz\n")),
@@ -272,6 +274,36 @@ fn merge_finish_needs_a_token_and_refuses_skip() {
         finish_plan(OperationKind::Merge, OperationAction::Integrate, Some(token())).unwrap_err(),
         OperationRefusal::ActionUnsupported
     );
+}
+
+#[test]
+fn conflict_headers_keep_known_revisions_without_markers() {
+    let mut conflicts = conflicts();
+    assert_eq!(conflicts.len(), EXPECTED_FILES);
+    for conflict in &mut conflicts {
+        conflict.hunks.clear();
+        conflict.side_labels = [Some("feature/topic".to_owned()), Some(FEATURE_OID.to_owned())];
+    }
+    let model = ConflictsModel::new(ConflictScope::Repository, &conflicts);
+    assert_eq!(model.files().len(), conflicts.len());
+    assert!(model.files().iter().all(|file| {
+        file.title(ConflictSide::Ours) == "feature/topic"
+            && file.title(ConflictSide::Theirs) == FEATURE_OID
+    }));
+    let model = ConflictsModel::new(
+        ConflictScope::Session(Box::new(session(
+            BranchIntegrationOperation::Rebase,
+            Some(pause()),
+            None,
+            None,
+        ))),
+        &conflicts,
+    );
+    assert_eq!(model.files().len(), conflicts.len());
+    assert!(model.files().iter().all(|file| {
+        file.title(ConflictSide::Ours) == "feature/topic"
+            && file.title(ConflictSide::Theirs) == FEATURE_OID
+    }));
 }
 
 #[test]

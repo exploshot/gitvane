@@ -8,8 +8,8 @@ use gpui::{
 };
 use gpui_base::input::{InputBaseState, InputModeKind};
 use gpui_component::input::{
-    Editor, EditorState, IndentInline, Input, InputEvent, InputState, OutdentInline, Position,
-    TabSize, Textarea, TextareaState,
+    Editor, EditorState, IndentInline, Input, InputContentType, InputEvent, InputState,
+    OutdentInline, Position, TabSize, Textarea, TextareaState,
 };
 use team_docs::Zeroizing;
 
@@ -226,6 +226,7 @@ pub struct TextInput {
     invalid: bool,
     embedded: bool,
     masked: bool,
+    secret: bool,
     readonly: bool,
     tab_navigates: bool,
     reveal_row: Option<u32>,
@@ -251,6 +252,7 @@ pub fn text_input(
         invalid: false,
         embedded: false,
         masked: false,
+        secret: false,
         readonly: false,
         tab_navigates: false,
         reveal_row: None,
@@ -292,6 +294,7 @@ impl TextInput {
 
     pub fn masked(mut self, masked: bool) -> Self {
         self.masked = masked;
+        self.secret = true;
         self
     }
 
@@ -384,6 +387,11 @@ impl RenderOnce for TextInput {
             FieldState { surface, shared, _subscriptions: subscriptions }
         });
         let surface = field.read(cx).surface.clone();
+        if let Surface::Line(state) = &surface
+            && state.read(cx).presentation().is_masked() != masked
+        {
+            state.update(cx, |state, cx| state.set_masked(masked, window, cx));
+        }
         let shared = field.read(cx).shared.clone();
         *shared.handlers.borrow_mut() = self.handlers;
         if shared.placeholder.replace(placeholder) != placeholder {
@@ -413,6 +421,7 @@ impl RenderOnce for TextInput {
         let surface_bg = rgb(palette.surface);
         let control = match &surface {
             Surface::Line(state) => Input::new(state)
+                .when(self.secret, |input| input.content_type(InputContentType::Password))
                 .readonly(self.readonly)
                 .appearance(!self.embedded)
                 .bg(surface_bg)

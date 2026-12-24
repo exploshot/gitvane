@@ -217,9 +217,6 @@ impl ManagedReviewRemote {
         };
         validate_dns_host(host).map_err(|_| refused(Rejection::UnsafeTransport))?;
         let host_key = review_host(host, port).map_err(|_| refused(Rejection::UnsafeTransport))?;
-        if host_key != expected_host {
-            return Err(refused(Rejection::OriginMismatch));
-        }
         let parts: Vec<_> = path.split('/').collect();
         if !(MIN_LOCATOR_DEPTH..=MAX_LOCATOR_DEPTH).contains(&parts.len())
             || !path.ends_with(GIT_SUFFIX)
@@ -233,6 +230,12 @@ impl ManagedReviewRemote {
             })
         {
             return Err(refused(Rejection::InvalidLocator));
+        }
+        if host_key != expected_host {
+            return Err(refused(Rejection::OriginMismatch {
+                expected: shared_types::text_safety::sanitize(&format!("{expected_host}/{path}")),
+                actual: shared_types::text_safety::sanitize(&format!("{host_key}/{path}")),
+            }));
         }
         let authority = if port == DEFAULT_HTTPS_PORT {
             host.to_owned()

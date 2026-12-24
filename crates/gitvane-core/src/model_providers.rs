@@ -686,15 +686,21 @@ fn cli_availability_for_settings() -> Result<(Option<bool>, Option<bool>)> {
 }
 
 pub async fn agent_settings_status(
-    _store: &SqlStore,
     data_dir: &Path,
+    repository_choice: Option<RepositoryAgentChoice>,
 ) -> Result<AgentSettingsStatus> {
-    let (effective_backend, fallback_reason, layers) = match guest_layer_status(data_dir).await {
-        Ok(layers) => match scratch_root_refusal(data_dir).await? {
-            Some(reason) => (None, Some(reason), Vec::new()),
-            None => (Some(IsolationClass::MicroVm), None, layers),
+    let (effective_backend, fallback_reason, layers) = match repository_choice {
+        Some(RepositoryAgentChoice::OnThisComputer) => {
+            (Some(IsolationClass::Host), None, Vec::new())
+        }
+        Some(RepositoryAgentChoice::NotAllowed) => (None, None, Vec::new()),
+        Some(RepositoryAgentChoice::InMicroVm) | None => match guest_layer_status(data_dir).await {
+            Ok(layers) => match scratch_root_refusal(data_dir).await? {
+                Some(reason) => (None, Some(reason), Vec::new()),
+                None => (Some(IsolationClass::MicroVm), None, layers),
+            },
+            Err(error) => (None, Some(recoverable_guest_refusal(error)?), Vec::new()),
         },
-        Err(error) => (None, Some(recoverable_guest_refusal(error)?), Vec::new()),
     };
     let antigravity_installed = match effective_backend {
         Some(IsolationClass::MicroVm) => {
@@ -707,13 +713,14 @@ pub async fn agent_settings_status(
             Some(guest_cli_layer_available(CODEX_LAYER_NAME, &layers)?),
             Some(guest_cli_layer_available(CLAUDE_CODE_LAYER_NAME, &layers)?),
         ),
-        Some(IsolationClass::Host) | None => {
+        Some(IsolationClass::Host) => {
             blocking_account_task(move || {
                 let (claude, codex) = cli_availability_for_settings()?;
                 Ok((codex, claude))
             })
             .await?
         }
+        None => (None, None),
     };
     Ok(AgentSettingsStatus {
         codex_installed,

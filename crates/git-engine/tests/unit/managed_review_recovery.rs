@@ -145,6 +145,31 @@ fn sandbox_symlink_escape_is_rejected() {
 }
 
 #[test]
+fn origin_mismatch_names_both_repositories_without_url_credentials() {
+    let error = ManagedReviewRemote::parse(
+        "https://found.fixture.invalid/team/repo.git",
+        "expected.fixture.invalid",
+    )
+    .unwrap_err();
+    assert!(matches!(
+        &error,
+        Error::ReviewRepository { reason: Rejection::OriginMismatch { expected, actual } }
+            if expected == "expected.fixture.invalid/team/repo.git"
+                && actual == "found.fixture.invalid/team/repo.git"
+    ));
+    let message = error.to_string();
+    assert!(message.contains("expected.fixture.invalid/team/repo.git"));
+    assert!(message.contains("found.fixture.invalid/team/repo.git"));
+    let refused = ManagedReviewRemote::parse(
+        "https://private-user:private-password@found.fixture.invalid/team/repo.git?token=private-token",
+        "expected.fixture.invalid",
+    ).unwrap_err().to_string();
+    assert!(!refused.contains("private-user"));
+    assert!(!refused.contains("private-password"));
+    assert!(!refused.contains("private-token"));
+}
+
+#[test]
 fn fetch_disables_hooks_submodules_redirects_and_unsafe_transports() {
     for url in [
         "file:///tmp/repo.git",
@@ -157,7 +182,9 @@ fn fetch_disables_hooks_submodules_redirects_and_unsafe_transports() {
     ] {
         assert!(matches!(
             reason(ManagedReviewRemote::parse(url, "github.com")),
-            Rejection::UnsafeTransport | Rejection::OriginMismatch | Rejection::InvalidLocator
+            Rejection::UnsafeTransport
+                | Rejection::OriginMismatch { .. }
+                | Rejection::InvalidLocator
         ));
     }
     for hostile in [

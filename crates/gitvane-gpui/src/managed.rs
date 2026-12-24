@@ -62,11 +62,8 @@ pub(crate) const BUILD_ACCOUNT_RELAY_URL: Option<&str> =
     option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
 const BUILD_COMMIT: Option<&str> = option_env!("GITVANE_BUILD_COMMIT");
 
-fn core_agent_status(
-    store: Arc<SqlStore>,
-    data_dir: PathBuf,
-) -> RuntimeFuture<AgentSettingsStatus> {
-    Box::pin(async move { model_providers::agent_settings_status(&store, &data_dir).await })
+fn core_agent_status(data_dir: PathBuf) -> RuntimeFuture<AgentSettingsStatus> {
+    Box::pin(async move { model_providers::agent_settings_status(&data_dir, None).await })
 }
 
 fn core_snapshot_usage(
@@ -320,7 +317,7 @@ impl ManagedBackend {
     }
 
     pub fn agent_status(&self) -> RuntimeFuture<AgentSettingsStatus> {
-        run_on(&self.handle, core_agent_status(Arc::clone(&self.store), self.data_dir.clone()))
+        run_on(&self.handle, core_agent_status(self.data_dir.clone()))
     }
 
     pub fn snapshot_usage(&self) -> RuntimeFuture<PullRequestSnapshotUsage> {

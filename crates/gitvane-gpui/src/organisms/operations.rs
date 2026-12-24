@@ -93,13 +93,19 @@ pub fn operations_toolbar(
 
 pub fn integration_dialog(
     dialog: &IntegrationDialog,
+    focus: &FocusHandle,
     on_action: &ActionHandler<OperationAction>,
-) -> Div {
+) -> AnyElement {
     let counts = dialog.candidate().map(integration_commits_line);
-    panel_frame(INTEGRATION_DIALOG_SELECTOR)
+    let body = panel_frame(INTEGRATION_DIALOG_SELECTOR)
         .child(panel_header(copy::INTEGRATION_TITLE))
         .child(muted_text(SharedString::from(dialog.source_ref().to_owned())))
         .children(counts.map(|line| muted_text(SharedString::from(line))))
+        .children(dialog.rewrite_warning().map(|warning| {
+            layout::column(layout::COMPACT)
+                .child(section_title(copy::INTEGRATION_REBASE))
+                .child(muted_text(warning))
+        }))
         .children(dialog.options().into_iter().map(|option| {
             let slug = integration_slug(option.operation);
             let chosen = dialog.chosen() == Some(option.operation);
@@ -139,7 +145,23 @@ pub fn integration_dialog(
                     copy::CANCEL,
                     press(action_click(on_action, OperationAction::CloseIntegration)),
                 )),
-        )
+        );
+    let escape = Rc::clone(on_action);
+    modal_shell(
+        &ModalShell {
+            selector: INTEGRATION_DIALOG_SELECTOR,
+            width_px: theme::FORM_DIALOG_WIDTH_PX,
+            height_px: theme::REBASE_MODAL_HEIGHT_PX,
+            focus,
+        },
+        ModalSections {
+            header: div(),
+            toolbar: div(),
+            body: body.flex_1().min_h_0().scroll_y(INTEGRATION_DIALOG_SELECTOR),
+            footer: div(),
+        },
+        move |_: &KeyDownEvent, _, cx| escape(OperationAction::CloseIntegration, cx),
+    )
 }
 fn moved_commits(dialog: &IntegrationDialog, on_action: &ActionHandler<OperationAction>) -> Div {
     let remaining = dialog.remaining_commits();

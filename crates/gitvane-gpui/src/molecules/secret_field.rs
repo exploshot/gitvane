@@ -1,12 +1,13 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, ClipboardString, Global, SharedString,
-    Window,
+    Window, div,
 };
 use team_docs::Zeroizing;
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, IconButtonKind, IconName, button, icon_button, mono_text,
+    ButtonKind, ClickHandler, IconButtonKind, IconName, ScrollRegion, TextInput, button,
+    icon_button, mono_text,
 };
 use crate::copy;
 use crate::element_ids::secret_save_button_id;
@@ -61,13 +62,28 @@ fn copy_concealed(value: &SharedString, cx: &mut App) {
 
 #[derive(IntoElement)]
 pub struct SecretField {
-    id: &'static str,
+    id: SharedString,
     value: SharedString,
     save: Option<ClickHandler>,
+    input: Option<TextInput>,
 }
 
 pub fn secret_field(id: &'static str, value: &Zeroizing<String>) -> SecretField {
-    SecretField { id, value: SharedString::from(value.as_str().to_owned()), save: None }
+    SecretField {
+        id: id.into(),
+        value: SharedString::from(value.as_str().to_owned()),
+        save: None,
+        input: None,
+    }
+}
+
+pub fn secret_input(id: SharedString, value: &str, input: TextInput) -> SecretField {
+    SecretField {
+        id: format!("{id}-secret").into(),
+        value: value.to_owned().into(),
+        save: None,
+        input: Some(input),
+    }
 }
 
 impl SecretField {
@@ -79,8 +95,8 @@ impl SecretField {
 
 impl RenderOnce for SecretField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, value, save } = self;
-        let revealed = window.use_keyed_state(id, cx, |_, _| false);
+        let Self { id, value, save, input } = self;
+        let revealed = window.use_keyed_state(id.clone(), cx, |_, _| false);
         let shown = *revealed.read(cx);
         let toggle_revealed = revealed.clone();
         let toggle = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -91,14 +107,19 @@ impl RenderOnce for SecretField {
         let copy = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
             copy_concealed(&copy_value, cx);
         };
-        let shown_text = if shown {
-            mono_text(value, theme::palette().text)
-                .debug_selector(move || format!("{id}-value"))
-                .min_w_0()
-                .whitespace_normal()
-        } else {
-            mono_text(SharedString::from(copy::SECRET_FIELD_MASK), theme::palette().text)
-                .debug_selector(move || format!("{id}-mask"))
+        let selector = id.clone();
+        let shown_text = match input {
+            Some(input) => div().flex_1().min_w_0().child(input.masked(!shown)).into_any_element(),
+            None => mono_text(
+                if shown { value } else { copy::SECRET_FIELD_MASK.into() },
+                theme::palette().text,
+            )
+            .debug_selector(move || format!("{selector}-{}", if shown { "value" } else { "mask" }))
+            .flex_1()
+            .min_w_0()
+            .whitespace_nowrap()
+            .scroll_x(format!("{id}-scroll"))
+            .into_any_element(),
         };
         let actions: Vec<AnyElement> = vec![
             icon_button(
@@ -119,11 +140,11 @@ impl RenderOnce for SecretField {
             .into_any_element(),
         ];
         let save = save.map(|save| {
-            let id = secret_save_button_id(id);
+            let id = secret_save_button_id(&id);
             button(ButtonKind::Secondary, id, copy::SECRET_FIELD_SAVE, Some(save))
         });
-        layout::inline(layout::COMPACT)
-            .debug_selector(move || id.to_owned())
+        layout::row(layout::COMPACT)
+            .debug_selector(move || id.to_string())
             .child(shown_text)
             .children(actions)
             .children(save)

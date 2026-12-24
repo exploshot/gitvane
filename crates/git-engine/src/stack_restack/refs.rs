@@ -3,18 +3,19 @@ use std::path::{Path, PathBuf};
 
 #[cfg(not(target_os = "macos"))]
 use git2::build::CheckoutBuilder;
-use git2::{DiffOptions, ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions, Tree};
+use git2::{DiffOptions, ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackRefreshedCheckout};
 
 #[cfg(not(target_os = "macos"))]
 use crate::checkout_filters::require_unfiltered_checkout;
 use crate::discard::marked_changes;
+use crate::native_rebase::added_path_collision;
 use crate::path_identity::encode;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
-use crate::repository::{LinkedWorktreeWriteGuard, git_err, open_repository};
+use crate::repository::{LinkedWorktreeWriteGuard, git_err};
 use crate::stack_graph::rejected;
-use crate::validation::{canonical_input_path, validated_oid};
+use crate::validation::canonical_input_path;
 use crate::worktrees::{directory_missing, list_worktrees};
 
 pub const STACK_RESTACK_BACKUP_REF_PREFIX: &str = "refs/ngg/stack/";
@@ -504,12 +505,14 @@ pub(super) fn require_clean_checkouts(
             }));
         }
         for moved in moves.iter().filter(|moved| moved.branch_name == checkout.branch_name) {
-            refuse_ignored_target_collisions(
-                &repository,
-                moved.target,
-                &checkout.branch_name,
-                &checkout.worktree_path.display().to_string(),
-            )?;
+            let head = head_commit(&repository)?;
+            if let Some(path) = added_path_collision(&repository, head, moved.target)? {
+                return Err(rejected(StackRejection::StackCheckoutRefreshUntrackedCollision {
+                    branch_name: checkout.branch_name.clone(),
+                    worktree_path: checkout.worktree_path.display().to_string(),
+                    untracked_path: path.display().to_string(),
+                }));
+            }
         }
     }
     Ok(())
@@ -759,57 +762,22 @@ fn refuse_untracked_target_collisions(
         .head()
         .and_then(|head| head.peel_to_tree())
         .map_err(|err| git_err(OPERATION, err))?;
-    refuse_collisions(repository, &head_tree, Status::WT_NEW, branch_name, worktree_path)
-}
-
-pub fn require_no_ignored_collision(
-    repo_path: &str,
-    branch_name: &str,
-    target_oid: &str,
-) -> Result<(), Error> {
-    let repository = open_repository(repo_path)?;
-    let target = validated_oid(target_oid)?;
-    refuse_ignored_target_collisions(&repository, target, branch_name, repo_path)
-}
-
-fn refuse_ignored_target_collisions(
-    repository: &Repository,
-    target: Oid,
-    branch_name: &str,
-    worktree_path: &str,
-) -> Result<(), Error> {
-    let tree = repository
-        .find_commit(target)
-        .and_then(|commit| commit.tree())
-        .map_err(|err| git_err(OPERATION, err))?;
-    refuse_collisions(repository, &tree, Status::IGNORED, branch_name, worktree_path)
-}
-
-fn refuse_collisions(
-    repository: &Repository,
-    tree: &Tree<'_>,
-    kept: Status,
-    branch_name: &str,
-    worktree_path: &str,
-) -> Result<(), Error> {
-    let ignored = kept == Status::IGNORED;
     let mut status_options = StatusOptions::new();
     status_options
         .include_untracked(true)
-        .include_ignored(ignored)
+        .include_ignored(false)
         .recurse_untracked_dirs(true)
-        .recurse_ignored_dirs(ignored)
         .update_index(false);
     let statuses =
         repository.statuses(Some(&mut status_options)).map_err(|err| git_err(OPERATION, err))?;
     for entry in statuses.iter() {
-        if !entry.status().contains(kept) {
+        if !entry.status().contains(Status::WT_NEW) {
             continue;
         }
         let path = entry.path().map_err(|err| git_err(OPERATION, err))?;
         let path = Path::new(path);
         for candidate in path.ancestors().filter(|candidate| !candidate.as_os_str().is_empty()) {
-            match tree.get_path(candidate) {
+            match head_tree.get_path(candidate) {
                 Ok(entry) if candidate == path || entry.kind() != Some(ObjectType::Tree) => {
                     return Err(rejected(StackRejection::StackCheckoutRefreshUntrackedCollision {
                         branch_name: branch_name.to_string(),

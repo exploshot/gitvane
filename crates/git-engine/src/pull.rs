@@ -20,7 +20,7 @@ use crate::{
     repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
     validation::validated_oid,
-    worktrees::nested_repository_at,
+    worktrees::{nested_repository_at, registered_worktree_below},
 };
 
 const PULL: &str = "pull";
@@ -509,7 +509,10 @@ pub fn has_tracked_changes(repo_path: &str) -> Result<bool, Error> {
 pub fn disposable_worktree_folders(worktree_path: &str) -> Result<Option<Vec<String>>, Error> {
     let repo = open_repository(worktree_path)?;
     let submodules = repo.submodules().map_err(|err| git_err(PULL, err))?;
-    if !submodules.is_empty() || tracked_changes(&repo)? {
+    if !submodules.is_empty()
+        || tracked_changes(&repo)?
+        || registered_worktree_below(&repo, Path::new(worktree_path))?.is_some()
+    {
         return Ok(None);
     }
     let mut options = StatusOptions::new();

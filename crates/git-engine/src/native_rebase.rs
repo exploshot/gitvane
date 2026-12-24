@@ -1,9 +1,11 @@
 use std::{
-    path::PathBuf,
+    collections::BTreeSet,
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
-use git2::{DiffOptions, Oid, Repository, RepositoryState};
+use git2::{Delta, DiffOptions, ErrorCode, FileMode, Oid, Repository, RepositoryState};
 use shared_errors::{Error, RebaseCause, RebasedLeft};
 use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 
@@ -13,7 +15,10 @@ use crate::{
     git_environment::{
         GitEnvironmentPolicy, capture_to_files, select_repository_location, worktree_git_command,
     },
-    rebase::{checkout_rebase_tree, ensure_no_active_rebase_in, list_rebase_recoveries},
+    rebase::{
+        checkout_collision_error, checkout_rebase_tree, ensure_no_active_rebase_in,
+        list_rebase_recoveries,
+    },
     repository::open_repository,
     sequence_state::repository_operation_in_progress,
     structural_replay,
@@ -25,7 +30,11 @@ const DIRECTORY_FLAG: &str = "-C";
 const REBASE_COMMAND: &str = "rebase";
 const AUTOSTASH_FLAG: &str = "--autostash";
 const ONTO_FLAG: &str = "--onto";
-const NO_UPDATE_REFS_FLAG: &str = "--no-update-refs";
+const CONFIG_FLAG: &str = "-c";
+const KEEP_OTHER_REFS_CONFIG: &str = "rebase.updateRefs=false";
+const IGNORE_CASE_CONFIG: &str = "core.ignorecase";
+const COLLISION_STEP: &str = "checkout";
+const COLLISION_DETAIL: &str = "a file that is not tracked would be overwritten";
 const CONTINUE_FLAG: &str = "--continue";
 const SKIP_FLAG: &str = "--skip";
 const ABORT_FLAG: &str = "--abort";
@@ -180,7 +189,7 @@ fn run_native_rebase_with_autostash(
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
-    let RebaseMode { autostash, origin, alone } = mode;
+    let RebaseMode { autostash, .. } = mode;
     let upstream = validated_oid(upstream_oid)?;
     let newbase = newbase_oid.map(validated_oid).transpose()?;
     let expected_head = validated_oid(expected_head_oid)?;
@@ -220,14 +229,16 @@ fn run_native_rebase_with_autostash(
     if !replay_base_in_history {
         preflight_untracked_collision(&repo, expected_head, replay_base)?;
     }
-    let mut arguments = match &newbase_text {
+    if (newbase.is_some() || !replay_base_in_history)
+        && let Some(path) = added_path_collision(&repo, expected_head, replay_base)?
+    {
+        return Err(collision(&path));
+    }
+    let arguments = match &newbase_text {
         Some(newbase) => vec![ONTO_FLAG, newbase.as_str(), upstream_oid],
         None => vec![upstream_oid],
     };
-    if alone {
-        arguments.insert(0, NO_UPDATE_REFS_FLAG);
-    }
-    match run_with_policy(&repo, repo_path, &arguments, autostash, origin, environment, policy) {
+    match run_with_policy(&repo, repo_path, &arguments, mode, environment, policy) {
         Err(left @ (Error::RebaseConflict { .. } | Error::OperationTimedOut { .. })) => {
             return Err(left);
         }
@@ -270,6 +281,85 @@ fn run_native_rebase_with_autostash(
         u32::try_from(applied).map_err(|_| rebase_error(APPLIED_COUNT_OVERFLOW.to_owned()))?
     };
     Ok(RebaseExecution { sequencer_head_oid: head_oid(&repo)?, applied_step_count, pause: None })
+}
+
+pub fn require_no_ignored_collision(repo_path: &str, target_oid: &str) -> Result<(), Error> {
+    let repo = open_repository(repo_path)?;
+    let target = validated_oid(target_oid)?;
+    let head = head_oid(&repo)?;
+    let head = validated_oid(&head)?;
+    match added_path_collision(&repo, head, target)? {
+        Some(path) => Err(collision(&path)),
+        None => Ok(()),
+    }
+}
+
+fn collision(path: &Path) -> Error {
+    checkout_collision_error(COLLISION_STEP, format!("{COLLISION_DETAIL}: {}", path.display()))
+}
+
+pub(crate) fn added_path_collision(
+    repo: &Repository,
+    head: Oid,
+    target: Oid,
+) -> Result<Option<PathBuf>, Error> {
+    let failed = |error: git2::Error| rebase_error(error.to_string());
+    let tree = |oid| repo.find_commit(oid).and_then(|commit| commit.tree()).map_err(failed);
+    let workdir = repo.workdir().ok_or_else(|| rebase_error(COLLISION_DETAIL.to_owned()))?;
+    let diff =
+        repo.diff_tree_to_tree(Some(&tree(head)?), Some(&tree(target)?), None).map_err(failed)?;
+    let folded = match repo.config().map_err(failed)?.get_bool(IGNORE_CASE_CONFIG) {
+        Ok(folded) => folded,
+        Err(error) if error.code() == ErrorCode::NotFound => false,
+        Err(error) => return Err(failed(error)),
+    };
+    let key = |path: &[u8]| if folded { path.to_ascii_lowercase() } else { path.to_vec() };
+    let index = repo.index().map_err(failed)?;
+    let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| key(&entry.path)).collect();
+    for delta in diff.deltas().filter(|delta| delta.status() == Delta::Added) {
+        let added = delta
+            .new_file()
+            .path()
+            .ok_or_else(|| rebase_error(MISSING_CONFLICT_PATH.to_owned()))?;
+        let submodule = delta.new_file().mode() == FileMode::Commit;
+        for candidate in added.ancestors().filter(|held| !held.as_os_str().is_empty()) {
+            let found = match std::fs::symlink_metadata(workdir.join(candidate)) {
+                Ok(found) => found,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(rebase_error(error.to_string())),
+            };
+            if !found.is_dir() {
+                if !tracked.contains(&key(candidate.as_os_str().as_bytes())) {
+                    return Ok(Some(candidate.to_path_buf()));
+                }
+            } else if candidate == added && !submodule {
+                let mut folders = vec![candidate.to_path_buf()];
+                while let Some(folder) = folders.pop() {
+                    let read = std::fs::read_dir(workdir.join(&folder))
+                        .map_err(|error| rebase_error(error.to_string()))?;
+                    for entry in read {
+                        let entry = entry.map_err(|error| rebase_error(error.to_string()))?;
+                        let held = folder.join(entry.file_name());
+                        let kind =
+                            entry.file_type().map_err(|error| rebase_error(error.to_string()))?;
+                        if kind.is_dir() {
+                            folders.push(held);
+                        } else if !tracked.contains(&key(held.as_os_str().as_bytes())) {
+                            return Ok(Some(held));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn preflight_untracked_collision(repo: &Repository, head: Oid, target: Oid) -> Result<(), Error> {
@@ -396,8 +486,7 @@ fn run_native_rebase_step(
         &repo,
         repo_path,
         &[flag],
-        false,
-        RebaseOrigin::recorded_in(&repo)?,
+        RebaseMode { autostash: false, origin: RebaseOrigin::recorded_in(&repo)?, alone: false },
         environment,
         policy,
     )?;
@@ -410,7 +499,8 @@ pub fn abort_native_rebase(
 ) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, &[ABORT_FLAG], false, RebaseOrigin::Direct, environment)?;
+    let mode = RebaseMode { autostash: false, origin: RebaseOrigin::Direct, alone: false };
+    run(&repo, repo_path, &[ABORT_FLAG], mode, environment)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
@@ -435,13 +525,16 @@ fn run(
     repo: &Repository,
     repo_path: &str,
     arguments: &[&str],
-    autostash: bool,
-    origin: RebaseOrigin,
+    mode: RebaseMode,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
+    let RebaseMode { autostash, origin, alone } = mode;
     let mut command = git_command(repo, environment)?;
     if let Some(action) = origin.reflog_action() {
         command.env(GIT_REFLOG_ACTION, action);
+    }
+    if alone {
+        command.args([CONFIG_FLAG, KEEP_OTHER_REFS_CONFIG]);
     }
     command.arg(REBASE_COMMAND);
     if autostash {
@@ -483,8 +576,7 @@ fn run_with_policy(
     repo: &Repository,
     repo_path: &str,
     arguments: &[&str],
-    autostash: bool,
-    origin: RebaseOrigin,
+    mode: RebaseMode,
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<(), Error> {
@@ -492,7 +584,8 @@ fn run_with_policy(
     let mut continuing = false;
     loop {
         let requested = if continuing { &continuation[..] } else { arguments };
-        match run(repo, repo_path, requested, autostash && !continuing, origin, environment) {
+        let mode = RebaseMode { autostash: mode.autostash && !continuing, ..mode };
+        match run(repo, repo_path, requested, mode, environment) {
             Err(Error::RebaseConflict { commit_oid, sequencer_path, .. })
                 if policy.is_enabled() =>
             {

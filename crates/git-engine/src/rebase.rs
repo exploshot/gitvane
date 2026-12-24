@@ -3145,7 +3145,10 @@ fn rebase_error(operation: &'static str, detail: impl Into<String>) -> Error {
     Error::Rebase { step: operation.to_string(), detail: detail.into(), cause: RebaseCause::Other }
 }
 
-fn checkout_collision_error(operation: &'static str, detail: impl Into<String>) -> Error {
+pub(crate) fn checkout_collision_error(
+    operation: &'static str,
+    detail: impl Into<String>,
+) -> Error {
     Error::Rebase {
         step: operation.to_string(),
         detail: detail.into(),

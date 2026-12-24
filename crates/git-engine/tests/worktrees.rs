@@ -436,6 +436,24 @@ fn remove_worktree_uses_registration_name_when_checkout_directory_has_a_differen
 }
 
 #[test]
+fn a_worktree_that_holds_another_worktree_is_not_removed_at_any_force() {
+    let fixture = build_fixture("remove-holding-another");
+    let added = add_feature_worktree(&fixture);
+    let inner = Path::new(&added.worktree.path).join("ignored").join("inner");
+    std::fs::create_dir_all(inner.parent().unwrap()).unwrap();
+    fixture.repo.worktree("inner", &inner, None).unwrap();
+
+    for force in [0, 1, 2] {
+        let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, force)
+            .expect_err("the outer worktree must be kept");
+        assert!(
+            matches!(&error, Error::WorktreeRemoveNested { nested_path, .. } if nested_path.ends_with("inner"))
+        );
+    }
+    assert!(inner.join("README.md").is_file());
+}
+
+#[test]
 fn remove_worktree_with_missing_checkout_removes_only_registration() {
     let fixture = build_fixture("remove-missing-checkout");
     let added = add_feature_worktree(&fixture);

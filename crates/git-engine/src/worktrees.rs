@@ -1753,6 +1753,37 @@ fn staged_removal_in_progress(staging: &Path) -> Result<bool, Error> {
     }
 }
 
+pub(crate) fn registered_worktree_below(
+    repo: &Repository,
+    checkout: &Path,
+) -> Result<Option<PathBuf>, Error> {
+    let Some(root) = canonicalize_or_missing(checkout, REMOVE_OPERATION)? else {
+        return Ok(None);
+    };
+    for record in collect_worktree_records(repo, false)? {
+        let held = PathBuf::from(record.path);
+        let found = match held.canonicalize() {
+            Ok(found) => found,
+            Err(error) if is_absent(&error) => continue,
+            Err(_) => held,
+        };
+        if found != root && found.starts_with(&root) {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+fn refuse_nested_worktree(repo: &Repository, checkout: &Path) -> Result<(), Error> {
+    match registered_worktree_below(repo, checkout)? {
+        Some(nested) => Err(Error::WorktreeRemoveNested {
+            worktree_path: path_as_string(checkout, REMOVE_OPERATION)?,
+            nested_path: path_as_string(&nested, REMOVE_OPERATION)?,
+        }),
+        None => Ok(()),
+    }
+}
+
 fn remove_worktree_internal(
     repo_path: &str,
     worktree_path: &str,
@@ -1832,6 +1863,7 @@ fn remove_worktree_internal(
         if !metadata.is_file() || !worktree_links_match(&admin, checkout)? {
             return Err(invalid_worktree(REMOVE_OPERATION, INVALID_WORKTREE_GITLINK));
         }
+        refuse_nested_worktree(&repo, checkout)?;
     }
     let depth_capped = checkout_exists
         && crate::staged_directory_removal::path_at_staged_depth_cap(checkout)
@@ -2033,6 +2065,7 @@ pub(crate) fn move_to_removal_staging(
     admin_identity: RemovalIdentity,
     verified: Option<&crate::staged_directory_removal::VerifiedCheckout>,
 ) -> Result<StagedWorktreeRemoval, Error> {
+    refuse_nested_worktree(repo, checkout)?;
     let checkout_parent = checkout
         .parent()
         .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;

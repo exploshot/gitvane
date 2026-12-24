@@ -114,7 +114,7 @@ pub enum MutationOperation {
         upstream_oid: String,
         newbase_oid: Option<String>,
         expected_head_oid: String,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_other_branches: bool,
     },
     ContinueNativeRebase {},

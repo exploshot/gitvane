@@ -6,7 +6,9 @@ use git_engine::{
     BoundedCommitWalk, STACK_MERGE_DETECTION_MAX_COMMITS, StackMergeDetector, TagTarget,
 };
 use providers::git_config_credentials::GitConfigCredentialSource;
-use shared_errors::{CompanionRejection, DiscardRejection, Error, Result, StackRejection};
+use shared_errors::{
+    CompanionRejection, DiscardRejection, Error, RebaseCause, Result, StackRejection,
+};
 use shared_types::companion::{
     CompanionReply, CompanionRewrite, CompanionRewriteCommit, CompanionRewritePreview,
 };
@@ -127,7 +129,10 @@ fn in_the_way(error: Error) -> Error {
                 StackRejection::CheckedOutBranchDirty { .. }
                 | StackRejection::CheckedOutBranchMarkedChanges { .. }
                 | StackRejection::StackCheckoutRefreshUntrackedCollision { .. },
-        } => rejected(CompanionRejection::LocalChangesInTheWay),
+        }
+        | Error::Rebase { cause: RebaseCause::CheckoutCollision, .. } => {
+            rejected(CompanionRejection::LocalChangesInTheWay)
+        }
         error => error,
     }
 }
@@ -375,7 +380,7 @@ fn rebase(path: &str, rewrite: &CompanionRewrite, onto: &str) -> Result<Planned>
     if git_engine::range_has_merge(path, &head, &tip)? {
         return Err(rejected(CompanionRejection::RebaseOverMerge));
     }
-    git_engine::require_no_ignored_collision(path, &branch, &tip).map_err(in_the_way)?;
+    git_engine::require_no_ignored_collision(path, &tip).map_err(in_the_way)?;
     let (missing, more, _) = commits_between(path, &tip, std::slice::from_ref(&head))?;
     if missing == 0 && !more {
         return Err(nothing());
@@ -708,19 +713,15 @@ impl RepositoryJob {
             return error;
         }
         tracing::warn!(code = error.code(), "a phone rewrite stopped");
-        let error = in_the_way(error);
-        if matches!(error, Error::Companion { .. }) {
-            return error;
+        if run_blocking(COMPANION_OPERATION, same).await.is_err() {
+            return rejected(CompanionRejection::EndedMidway);
         }
-        rejected(match operation_in_progress(&self.seen.path) {
-            Ok(true) => CompanionRejection::OperationInProgress,
-            Ok(false) => match run_blocking(COMPANION_OPERATION, same).await {
-                Ok(()) => CompanionRejection::HostRefused,
-                Err(_) => CompanionRejection::EndedMidway,
-            },
-            Err(unreadable) => return unreadable,
-        })
+        match in_the_way(error) {
+            refused @ Error::Companion { .. } => refused,
+            _ => rejected(CompanionRejection::HostRefused),
+        }
     }
+
     async fn undo_rebase(&self) -> Result<()> {
         let undone = self
             .session

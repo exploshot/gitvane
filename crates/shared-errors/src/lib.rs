@@ -1360,6 +1360,9 @@ pub enum Error {
     #[error("'{worktree_path}' is a symlink and cannot be removed as a worktree")]
     WorktreeRemoveSymlink { worktree_path: String },
 
+    #[error("'{worktree_path}' holds another worktree at '{nested_path}'; remove that one first")]
+    WorktreeRemoveNested { worktree_path: String, nested_path: String },
+
     #[error("worktree was removed, but staged directory remains at {staging_path}: {detail}")]
     WorktreeStagedDeletionFailed {
         staging_path: PathBuf,

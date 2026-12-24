@@ -30,7 +30,6 @@ use crate::structural_replay::DroppedEntity;
 use pause::{
     Resolution, cached_tree, materialize, pause_path, recover_site, resolution_key, resolve,
 };
-pub use refs::require_no_ignored_collision;
 use refs::{
     BranchMove, abort_ref_residue_present, backup_ref, base_ref, branch_ref, branch_tip,
     cancelled_ref, carry_ref, checked_out_branches, delete_abort_refs, delete_backups,

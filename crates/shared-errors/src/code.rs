@@ -852,6 +852,7 @@ define_error_codes! {
     Error::WorktreeNotAWorkingTree { .. } => "worktree_not_a_working_tree", NotFound,
     Error::WorktreeRemoveLocked { .. } => "worktree_remove_locked", Refused,
     Error::WorktreeRemoveSymlink { .. } => "worktree_remove_symlink", Refused,
+    Error::WorktreeRemoveNested { .. } => "worktree_remove_nested", Refused,
     Error::WorktreeStagedDeletionFailed { .. } => "worktree_staged_deletion_failed", Internal,
     Error::WorktreeBranchCheckedOut { .. } => "worktree_branch_checked_out", Refused,
     Error::WorktreePathRegistered { .. } => "worktree_path_registered", Refused,

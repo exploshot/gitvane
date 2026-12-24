@@ -143,3 +143,26 @@ fn untracked_file_that_would_be_overwritten_is_named_and_preserved() {
         .unwrap();
     assert_eq!(references.len(), 0);
 }
+
+#[test]
+fn a_native_rebase_never_overwrites_an_ignored_file() {
+    let fixture = Fixture::new(Some(COLLISION_PATH), COLLISION_PATH);
+    let path = fixture.directory.path().join(COLLISION_PATH);
+    fs::write(&path, LOCAL_CONTENT).unwrap();
+
+    let error = git_engine::run_native_rebase(
+        fixture.path(),
+        &fixture.upstream.to_string(),
+        &fixture.topic.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap_err();
+
+    assert!(matches!(
+        error,
+        Error::Rebase { cause: shared_errors::RebaseCause::CheckoutCollision, .. }
+    ));
+    assert_eq!(fs::read_to_string(path).unwrap(), LOCAL_CONTENT);
+    assert_eq!(fixture.repository.head().unwrap().target(), Some(fixture.topic));
+}

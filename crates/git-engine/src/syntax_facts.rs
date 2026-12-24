@@ -12,6 +12,8 @@ use crate::structural_parse::{
     syntax_children,
 };
 
+const MAX_RECEIVER_NODES: usize = 2_048;
+const MAX_RECEIVER_DEPTH: usize = 32;
 const MIN_NAME_BYTES: usize = 3;
 const MAX_NAME_BYTES: usize = 128;
 const MAX_LINE_WORDS: usize = 96;
@@ -52,6 +54,7 @@ pub struct SyntaxImport {
 pub struct SyntaxFacts {
     pub definitions: Vec<SyntaxDefinition>,
     pub references: Vec<SyntaxName>,
+    pub member_references: Vec<SyntaxDefinition>,
     pub imports: Vec<SyntaxImport>,
     pub public_lines: BTreeSet<u32>,
     pub multiline_text: Vec<RangeInclusive<u32>>,
@@ -172,6 +175,7 @@ struct Budget<'a> {
     review: &'a mut SyntaxBudget,
     visited: [usize; 2],
     declarations: bool,
+    receiver_elapsed: Duration,
 }
 
 impl Budget<'_> {
@@ -280,6 +284,114 @@ fn csharp_type(kind: &str) -> bool {
             | "interface_declaration"
             | "enum_declaration"
     )
+}
+
+fn member_reference(
+    member: Node<'_>,
+    root: Node<'_>,
+    source: &str,
+    line: u32,
+    remaining: &mut usize,
+) -> Result<Option<SyntaxDefinition>> {
+    let receiver = member.child_by_field_name("expression");
+    let field = receiver.is_some_and(|receiver| receiver.kind() == "member_access_expression");
+    let receiver = receiver.and_then(|receiver| {
+        if !field {
+            return Some(receiver);
+        }
+        receiver.child_by_field_name("expression").filter(|object| object.kind() == "this")?;
+        receiver.child_by_field_name("name")
+    });
+    let (Some(receiver), Some(name)) = (receiver, member.child_by_field_name("name")) else {
+        return Ok(None);
+    };
+    if !identifier(receiver) || !identifier(name) || member.has_error() {
+        return Ok(None);
+    }
+    let mut pending = vec![(root, 0, root.byte_range())];
+    let mut nearest = None;
+    let mut owner = None;
+    while let Some((node, depth, mut scope)) = pending.pop() {
+        if *remaining == 0 || depth > MAX_RECEIVER_DEPTH {
+            return Ok(None);
+        }
+        *remaining -= 1;
+        if node.is_error() || node.is_missing() || node.kind().contains("comment") {
+            continue;
+        }
+        if csharp_type(node.kind())
+            || node.child_by_field_name("parameters").is_some()
+            || matches!(
+                node.kind(),
+                "block"
+                    | "for_statement"
+                    | "foreach_statement"
+                    | "using_statement"
+                    | "catch_clause"
+            )
+        {
+            scope = node.byte_range();
+            if !scope.contains(&member.start_byte()) {
+                continue;
+            }
+        }
+        let binding = match node.kind() {
+            "variable_declarator"
+            | "property_declaration"
+            | "parameter"
+            | "declaration_expression"
+            | "declaration_pattern"
+            | "recursive_pattern"
+            | "var_pattern"
+            | "from_clause"
+            | "catch_declaration" => node.child_by_field_name("name"),
+            "foreach_statement" => node.child_by_field_name("left"),
+            "implicit_parameter" => Some(node),
+            _ => None,
+        };
+        let variable = node.kind() == "variable_declarator";
+        if let Some(binding) = binding
+            && text(binding, source)? == text(receiver, source)?
+            && (!field
+                || node.kind() == "property_declaration"
+                || node
+                    .parent()
+                    .and_then(|parent| parent.parent())
+                    .is_some_and(|parent| parent.kind() == "field_declaration"))
+        {
+            let typed = if variable { node.parent() } else { Some(node) };
+            let declared = typed.and_then(|typed| typed.child_by_field_name("type"));
+            let declared = match declared {
+                Some(declared) if !variable && declared.kind() == "implicit_type" => None,
+                Some(declared) if declared.kind() == "implicit_type" => syntax_children(node)
+                    .map(|(child, _)| child)
+                    .find(|child| child.kind() == "object_creation_expression")
+                    .and_then(|value| value.child_by_field_name("type")),
+                declared => declared,
+            };
+            if nearest.is_none_or(|size| scope.len() < size) {
+                nearest = Some(scope.len());
+                owner = declared.filter(|declared| identifier(*declared) && !declared.has_error());
+            } else if nearest == Some(scope.len()) {
+                owner = None;
+            }
+        }
+        for (child, _) in syntax_children(node) {
+            if pending.len() >= *remaining {
+                return Ok(None);
+            }
+            pending.push((child, depth + 1, scope.clone()));
+        }
+    }
+    let Some(owner) = owner else { return Ok(None) };
+    if !usable(text(owner, source)?) {
+        return Ok(None);
+    }
+    Ok(Some(SyntaxDefinition {
+        line,
+        name: text(name, source)?.to_owned(),
+        owner: Some(text(owner, source)?.to_owned()),
+    }))
 }
 
 fn csharp_definition<'tree>(
@@ -482,6 +594,7 @@ fn walk(
         language,
         FactsLanguage::Indexed(StructuralLanguage::TypeScript | StructuralLanguage::Tsx)
     );
+    let mut members = Vec::new();
     for declarations in [true, false] {
         budget.declarations = declarations;
         let mut scope = Vec::new();
@@ -605,6 +718,19 @@ fn walk(
                 let name = text(node, source)?;
                 if usable(name) {
                     facts.references.push(SyntaxName { line: first, name: budget.copy(name)? });
+                    if !broken
+                        && language == FactsLanguage::CSharp
+                        && let Some(member) = node.parent().filter(|parent| {
+                            parent.kind() == "member_access_expression"
+                                && parent.child_by_field_name("name") == Some(node)
+                        })
+                        && member.parent().is_some_and(|parent| {
+                            parent.kind() == "invocation_expression"
+                                && parent.child_by_field_name("function") == Some(member)
+                        })
+                    {
+                        members.push((member, first));
+                    }
                 }
             }
             if matches!(
@@ -670,6 +796,16 @@ fn walk(
             pending[start..].reverse();
         }
     }
+    let started = Instant::now();
+    let mut remaining = MAX_RECEIVER_NODES;
+    for (member, line) in members {
+        if let Some(reference) =
+            member_reference(member, tree.root_node(), source, line, &mut remaining)?
+        {
+            facts.member_references.push(reference);
+        }
+    }
+    budget.receiver_elapsed += started.elapsed();
     Ok(())
 }
 
@@ -757,10 +893,11 @@ pub fn syntax_facts(
             + MAX_STRUCTURAL_PARSE_DURATION.min(MAX_SYNTAX_DURATION.saturating_sub(review.elapsed)),
         visited: [0; 2],
         declarations: false,
+        receiver_elapsed: Duration::ZERO,
         review,
     };
     let result = parse_facts(path, source, lines, &mut budget);
-    budget.review.elapsed += started.elapsed();
+    budget.review.elapsed += started.elapsed().saturating_sub(budget.receiver_elapsed);
     match result {
         Err(Error::CodeIndexSkipped {
             reason: reason @ (CodeIndexSkip::NodeBudget | CodeIndexSkip::ParseTimeout),

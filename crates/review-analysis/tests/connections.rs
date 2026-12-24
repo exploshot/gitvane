@@ -124,6 +124,51 @@ fn csharp_connections_have_exact_definitions_owners_and_test_subjects() {
     assert_eq!(connections(&analysis), expected);
 }
 
+const FIELD_CALL: &str = "return timetable.Previous();";
+
+fn csharp_field_receiver_analysis(declared_type: &str, body: &str) -> ReviewAnalysis {
+    let gap = "\n".repeat(16);
+    let office_base = format!(
+        "class Office {{\n    {declared_type} timetable;\n{gap}    int Depart() {{ {body} }}\n}}\n"
+    );
+    let office_head = office_base.replace("timetable.Previous()", "timetable.Next()");
+    let analysis = analyze_changes(
+        &[
+            ("ferry/Office.cs", &office_base),
+            ("schedule/Timetable.cs", "class Timetable { public int Next() { return 1; } }\n"),
+        ],
+        &[
+            ("ferry/Office.cs", &office_head),
+            ("schedule/Timetable.cs", "class Timetable { public int Next() { return 2; } }\n"),
+        ],
+    );
+    assert_eq!(analysis.files.len(), 2);
+    for file in &analysis.files {
+        assert_eq!(file.section_tree.as_ref().expect("sections").sections.len(), 1);
+    }
+    analysis
+}
+
+#[test]
+fn csharp_field_receiver_connects_without_its_type_in_the_hunk() {
+    let analysis = csharp_field_receiver_analysis("Timetable", FIELD_CALL);
+    assert_eq!(
+        connections(&analysis),
+        BTreeSet::from(symbol_edges("schedule/Timetable.cs", "ferry/Office.cs", "Next")),
+    );
+}
+
+#[test]
+fn csharp_field_receiver_rejects_the_same_member_on_another_type() {
+    assert_eq!(connections(&csharp_field_receiver_analysis("Other", FIELD_CALL)), BTreeSet::new());
+}
+
+#[test]
+fn csharp_loop_variable_hides_the_field_of_the_same_name() {
+    let body = "foreach (Other timetable in others) { return timetable.Previous(); } return 0;";
+    assert_eq!(connections(&csharp_field_receiver_analysis("Timetable", body)), BTreeSet::new());
+}
+
 #[test]
 fn general_names_require_import_or_test_evidence_between_files() {
     let sources = [

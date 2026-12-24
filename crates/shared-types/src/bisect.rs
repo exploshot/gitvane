@@ -29,6 +29,7 @@ pub struct BisectPreview {
 pub enum BisectOrigin {
     Own,
     Other,
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

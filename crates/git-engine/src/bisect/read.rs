@@ -246,12 +246,9 @@ pub(super) fn read_bisect_paths(repo: &Repository) -> Result<Option<Vec<String>>
     else {
         return Ok(Some(Vec::new()));
     };
-    let Ok(text) = std::str::from_utf8(&raw) else {
-        return Ok(None);
-    };
-    let Some(tokens) = tokenize_sq_quoted(text) else {
-        return Ok(None);
-    };
+    let text = std::str::from_utf8(&raw).map_err(|_| malformed_bisect_data(BISECT_NAMES_FILE))?;
+    let tokens =
+        tokenize_sq_quoted(text).ok_or_else(|| malformed_bisect_data(BISECT_NAMES_FILE))?;
     if tokens.is_empty() {
         return Ok(Some(Vec::new()));
     }
@@ -280,13 +277,15 @@ pub(super) fn tokenize_sq_quoted(text: &str) -> Option<Vec<String>> {
                 None => return None,
                 Some('\'') => {
                     let mut lookahead = chars.clone();
-                    if lookahead.next() == Some('\\') && lookahead.next() == Some('\'') {
-                        chars.next();
-                        chars.next();
-                        token.push('\'');
-                        continue;
-                    }
-                    break;
+                    let escaped = match (lookahead.next(), lookahead.next(), lookahead.next()) {
+                        (Some('\\'), Some(escaped @ ('\'' | '!')), Some('\'')) => Some(escaped),
+                        _ => None,
+                    };
+                    let Some(escaped) = escaped else { break };
+                    chars.next();
+                    chars.next();
+                    chars.next();
+                    token.push(escaped);
                 }
                 Some(other) => token.push(other),
             }
@@ -398,10 +397,14 @@ pub(super) fn bisect_vars(
 ) -> Result<BisectVars, Error> {
     let stdout =
         run_git_bisect_query(repo, environment, &["rev-list", "--bisect-vars"], query, checkpoint)?;
-    Ok(parse_bisect_vars(&stdout))
+    parse_bisect_vars(&stdout)
 }
 
-fn parse_bisect_vars(raw: &[u8]) -> BisectVars {
+fn parse_bisect_number(value: &str, field: &str) -> Result<u32, Error> {
+    value.parse::<i64>().ok().and_then(non_negative_u32).ok_or_else(|| malformed_bisect_data(field))
+}
+
+fn parse_bisect_vars(raw: &[u8]) -> Result<BisectVars, Error> {
     let text = String::from_utf8_lossy(raw);
     let mut next_commit = None;
     let mut remaining = None;
@@ -411,12 +414,12 @@ fn parse_bisect_vars(raw: &[u8]) -> BisectVars {
         let value = value.trim().trim_matches('\'');
         match key {
             "bisect_rev" if is_canonical_oid(value) => next_commit = Some(value.to_owned()),
-            "bisect_all" => remaining = value.parse::<i64>().ok().and_then(non_negative_u32),
-            "bisect_steps" => steps = value.parse::<i64>().ok().and_then(non_negative_u32),
+            "bisect_all" => remaining = Some(parse_bisect_number(value, "bisect_all")?),
+            "bisect_steps" => steps = Some(parse_bisect_number(value, "bisect_steps")?),
             _ => {}
         }
     }
-    BisectVars { next_commit, remaining, steps }
+    Ok(BisectVars { next_commit, remaining, steps })
 }
 
 fn non_negative_u32(value: i64) -> Option<u32> {
@@ -491,7 +494,7 @@ pub(super) fn current_head_oid(repo: &Repository) -> Result<Option<String>, Erro
     }
 }
 
-fn malformed_bisect_file(name: &str) -> Error {
+fn malformed_bisect_data(name: &str) -> Error {
     Error::Bisect { reason: BisectRejection::Git { detail: format!("{name} is malformed") } }
 }
 
@@ -502,10 +505,10 @@ fn read_bisect_expected_rev(repo: &Repository) -> Result<Option<String>, Error> 
         return Ok(None);
     };
     let text =
-        std::str::from_utf8(&raw).map_err(|_| malformed_bisect_file(BISECT_EXPECTED_REV_FILE))?;
+        std::str::from_utf8(&raw).map_err(|_| malformed_bisect_data(BISECT_EXPECTED_REV_FILE))?;
     let trimmed = text.trim();
     if !is_canonical_oid(trimmed) {
-        return Err(malformed_bisect_file(BISECT_EXPECTED_REV_FILE));
+        return Err(malformed_bisect_data(BISECT_EXPECTED_REV_FILE));
     }
     Ok(Some(trimmed.to_owned()))
 }
@@ -651,10 +654,10 @@ pub(super) fn read_one_worktree_bisect_state(
     Ok(Some(base.finish(BisectPhase::Testing, Vec::new(), false, vars.steps)))
 }
 
-fn unreadable_state(worktree_path: String, error: &Error) -> BisectState {
+fn unreadable_state(worktree_path: String, origin: BisectOrigin, error: &Error) -> BisectState {
     BisectState {
         worktree_path,
-        origin: BisectOrigin::Other,
+        origin,
         phase: BisectPhase::Unreadable { detail: error.to_string() },
         terms: BisectTerms::default(),
         current: None,
@@ -667,6 +670,16 @@ fn unreadable_state(worktree_path: String, error: &Error) -> BisectState {
         steps_left: None,
         first_parent: false,
         paths: None,
+    }
+}
+
+fn unreadable_origin(checkout: &Path) -> BisectOrigin {
+    let marked = crate::repository::open_admitted_linked_worktree(checkout, READ_OPERATION)
+        .and_then(|linked| bisect_marker_present(&linked, READ_OPERATION));
+    match marked {
+        Ok(true) => BisectOrigin::Own,
+        Ok(false) => BisectOrigin::Other,
+        Err(_) => BisectOrigin::Unknown,
     }
 }
 
@@ -698,14 +711,19 @@ pub fn read_bisect_states(
             Ok(false) => continue,
             Ok(true) => {}
             Err(error) => {
-                states.push(unreadable_state(record.path, &error));
+                states.push(unreadable_state(record.path, unreadable_origin(checkout), &error));
                 continue;
             }
         }
         match read_one_worktree(&record.path, environment, checkpoint) {
             Ok(Some(state)) => states.push(state),
             Ok(None) => {}
-            Err(error) => states.push(unreadable_state(record.path, &error)),
+            Err(error @ (Error::JobCancelled { .. } | Error::RepositoryMetadataChanged { .. })) => {
+                return Err(error);
+            }
+            Err(error) => {
+                states.push(unreadable_state(record.path, unreadable_origin(checkout), &error));
+            }
         }
     }
     Ok(states)

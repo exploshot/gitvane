@@ -347,7 +347,7 @@ pub fn step_bisect(
         return Err(bisect_git_error(&output));
     }
     read::read_one_worktree_bisect_state(&linked, worktree_path, is_ours, environment, &|| Ok(()))?
-        .ok_or_else(|| Error::Bisect { reason: BisectRejection::NotRunning })
+        .ok_or(Error::Bisect { reason: BisectRejection::NotRunning })
 }
 
 pub fn stop_bisect(

@@ -110,6 +110,9 @@ impl RepositoryView {
     pub(super) fn open_jira(&mut self, cx: &mut Context<Self>) {
         self.triage.close();
         self.triage.open = true;
+        if self.issues.deselect() {
+            self.refresh_issues(cx);
+        }
         self.triage.busy = true;
         self.triage.focus_pending = true;
         let generation = self.triage.generation;
@@ -1117,7 +1120,7 @@ impl RepositoryView {
             Rc::new(move |key: &str, cx: &mut gpui::App| {
                 let connection_id = connection_id.clone();
                 entity.update(cx, |view, cx| {
-                    view.open_linked_issue(key, Some(connection_id.as_str()), cx)
+                    view.open_linked_reference(key, Some(connection_id.as_str()), cx)
                 });
             });
         let on_pull_request: crate::molecules::LinkedIssueOpen = {

@@ -200,7 +200,7 @@ pub use inspection_row::inspection_row;
 pub use inspector_field_row::{inspector_field_row, inspector_mono_field_row, labelled_row};
 pub use issue_hovercard::{
     IssueDetailProps, LinkedIssueOpen, SourcePick, SourcePicker, card_sections,
-    compact_issue_summary, issue_detail_content, issue_hovercard, issue_hovercard_loading,
+    issue_detail_content, issue_hovercard, issue_hovercard_loading,
 };
 pub use issue_row::{
     IssueMenu, IssueRowStyle, StatusOptions, issue_cells, issue_headings, issue_icon, issue_row,

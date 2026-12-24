@@ -13,10 +13,10 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, RateLimitKind, Result};
 use shared_types::jira_outbox::ASSIGNEE_SELF;
 use shared_types::{
-    IssueComment, IssueDetails, IssueRelation, IssueSource, IssueTransition, JiraAttachment,
-    JiraDetails, JiraFieldKind, TrackerAssignee, TrackerConnection, TrackerField,
-    TrackerIssueOutcome, TrackerIssuePreview, TrackerLinkedIssue, TrackerProject, TrackerSource,
-    TrackerStateCategory, TrackerSubtaskProgress, TrackerUnavailableReason,
+    IssueComment, IssueDetails, IssueTransition, JiraAttachment, JiraDetails, JiraFieldKind,
+    TrackerAssignee, TrackerConnection, TrackerField, TrackerIssueOutcome, TrackerIssuePreview,
+    TrackerLinkType, TrackerLinkedIssue, TrackerProject, TrackerSource, TrackerStateCategory,
+    TrackerSubtaskProgress, TrackerUnavailableReason,
 };
 
 use crate::contract::auth::ApiToken;
@@ -1447,16 +1447,6 @@ pub fn parse_issue_preview(
     partial |= links_partial;
     let (subtasks, subtask_progress, subtasks_partial) = jira_subtasks(fields)?;
     partial |= subtasks_partial;
-    let issue_relations = base_links
-        .iter()
-        .map(|link| IssueRelation {
-            source: IssueSource::Jira,
-            id: link.issue_id.clone(),
-            title: link.summary.clone(),
-            relationship: link.link_type.clone(),
-            web_url: None,
-        })
-        .collect();
     let mut linked_issues = base_links;
     linked_issues.extend(subtasks);
     Ok(TrackerIssuePreview {
@@ -1492,7 +1482,7 @@ pub fn parse_issue_preview(
             jira: None,
             description,
             comments,
-            linked_issues: Some(issue_relations),
+            linked_issues: None,
             linked_pull_requests: None,
             partial,
         }),
@@ -1577,8 +1567,6 @@ fn jira_linked_issues(fields: &Value) -> Result<(Vec<TrackerLinkedIssue>, bool)>
     Ok((links, rows.len() > JIRA_RELATION_LIMIT))
 }
 
-const JIRA_SUBTASK_RELATION: &str = "parent for";
-
 fn jira_subtasks(
     fields: &Value,
 ) -> Result<(Vec<TrackerLinkedIssue>, Option<TrackerSubtaskProgress>, bool)> {
@@ -1610,7 +1598,7 @@ fn jira_subtasks(
         linked.push(TrackerLinkedIssue {
             issue_id,
             summary: wire::text(subtask_fields, "summary")?,
-            link_type: JIRA_SUBTASK_RELATION.to_owned(),
+            link_type: TrackerLinkType::ParentFor.command().to_owned(),
             state: optional_tracker_field(subtask_fields, "status")?,
             resolved_at_millis: None,
         });

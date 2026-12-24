@@ -1022,6 +1022,7 @@ pub const ISSUES_LIST_ID: &str = "issues-list";
 pub const ISSUES_ROWS_ID: &str = "issues-rows";
 pub const ISSUE_DETAIL_SELECTOR: &str = "issue-detail";
 pub const ISSUE_DETAIL_CLOSE_ID: &str = "issue-detail-close";
+pub const ISSUE_DETAIL_MORE_ID: &str = "issue-detail-more";
 pub const ISSUE_DETAIL_SCROLL_ID: &str = "issue-detail-scroll";
 pub const ISSUE_DETAIL_BROWSER_ID: &str = "issue-detail-browser";
 pub const ISSUE_DETAIL_OPEN_ID: &str = "issue-detail-open";
@@ -2431,6 +2432,8 @@ formatted_id!(pr_defer_preset_id(minutes: u64) -> String, "{PR_DEFER_PRESET_PREF
 
 pub const HOVERCARD_FOOTER_SELECTOR: &str = "hovercard-footer";
 pub const ISSUE_RICH_CONTENT_SELECTOR: &str = "issue-rich-content";
+pub const ISSUE_SUBTASKS_SELECTOR: &str = "issue-subtasks";
+pub const ISSUE_PARTIAL_SELECTOR: &str = "issue-partial";
 pub const ISSUE_CARD_SECTIONS_SELECTOR: &str = "issue-card-sections";
 
 pub const SECRET_SAVE_SELECTOR: &str = "secret-save";

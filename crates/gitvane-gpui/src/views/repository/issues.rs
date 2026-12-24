@@ -131,7 +131,9 @@ impl RepositoryView {
             IssuesAction::OpenParent => self.open_parent_issue(cx),
             IssuesAction::CloseDetail => {
                 self.issues.clear_request();
-                self.issues.deselect();
+                if self.issues.deselect() {
+                    self.refresh_issues(cx);
+                }
             }
             IssuesAction::ToggleCommentOrder if self.triage.open => {
                 self.triage.inbox.toggle_comment_order()
@@ -541,12 +543,21 @@ impl RepositoryView {
         connection: Option<&str>,
         cx: &mut Context<Self>,
     ) {
+        let on_page = self.issues.selected().is_some() && self.issues.detail_expanded();
+        if self.subview == RepositorySubview::Issues && (self.triage.open || on_page) {
+            return self.open_linked_issue(key, connection, cx);
+        }
+        let from_saved_query =
+            self.issues.selected().is_none() && self.issues.saved_query_suspended();
+        self.issues.deselect();
+        if from_saved_query {
+            self.issues.suspend_saved_query();
+        }
         self.issues.request(key);
         match self.issues.reference_index(key, connection) {
             Some(index) => {
                 self.dismiss_issue_cards();
                 self.show_subview(RepositorySubview::Issues, cx);
-                self.issues.deselect();
                 if self.triage.open {
                     self.triage.close();
                 }
@@ -604,10 +615,7 @@ impl RepositoryView {
             self.issues.suspend_saved_query();
         }
         self.issues.request(key);
-        let snapshot = self.issues.filters_snapshot();
-        let found = self.issues.reference_index(key, connection);
-        self.issues.restore_filters(snapshot);
-        match found {
+        match self.issues.reference_index(key, connection) {
             Some(index) => {
                 if let Some(origin) = origin {
                     self.issues.push_trail_entry(origin, offset);
@@ -648,6 +656,15 @@ impl RepositoryView {
             Some(crate::model::CardTarget::Reference(reference)) => {
                 self.open_linked_issue(&reference, connection, cx)
             }
+            _ if crate::model::is_browsable(key) => {
+                let url = key.to_owned();
+                self.open_browser_job(
+                    copy::PROVIDER_REFERENCE_JOB,
+                    copy::PROVIDER_REFERENCE_FAILURE,
+                    async move { Ok(url) },
+                    cx,
+                )
+            }
             _ => self.open_linked_issue(key, connection, cx),
         }
     }
@@ -656,16 +673,15 @@ impl RepositoryView {
         let Some((target, offset)) = self.issues.pop_trail() else {
             if self.issues.resume_saved_query() {
                 self.triage.open = true;
-                self.issues.deselect();
+                if self.issues.deselect() {
+                    self.refresh_issues(cx);
+                }
                 cx.notify();
             }
             return;
         };
         self.issues.request(&target.issue_id);
-        let snapshot = self.issues.filters_snapshot();
-        let found = self.issues.reference_index(&target.issue_id, Some(&target.connection_id));
-        self.issues.restore_filters(snapshot);
-        match found {
+        match self.issues.reference_index(&target.issue_id, Some(&target.connection_id)) {
             Some(index) => {
                 self.issues_action(IssuesAction::NavigateLinked(index), cx);
                 self.issues.queue_scroll_restore(offset);
@@ -698,10 +714,7 @@ impl RepositoryView {
         match origin {
             ReferenceOrigin::Open => self.open_issue_in_list(key, connection, cx),
             ReferenceOrigin::Linked(target, offset) => {
-                let snapshot = self.issues.filters_snapshot();
-                let found = self.issues.reference_index(key, connection);
-                self.issues.restore_filters(snapshot);
-                match found {
+                match self.issues.reference_index(key, connection) {
                     Some(index) => {
                         self.issues.push_trail_entry(target, offset);
                         self.issues_action(IssuesAction::NavigateLinked(index), cx);
@@ -709,18 +722,13 @@ impl RepositoryView {
                     None => self.warn(copy::ISSUE_PILL_NOT_FOUND, None, cx),
                 }
             }
-            ReferenceOrigin::Back(offset) => {
-                let snapshot = self.issues.filters_snapshot();
-                let found = self.issues.reference_index(key, connection);
-                self.issues.restore_filters(snapshot);
-                match found {
-                    Some(index) => {
-                        self.issues_action(IssuesAction::NavigateLinked(index), cx);
-                        self.issues.queue_scroll_restore(offset);
-                    }
-                    None => self.warn(copy::ISSUE_PILL_NOT_FOUND, None, cx),
+            ReferenceOrigin::Back(offset) => match self.issues.reference_index(key, connection) {
+                Some(index) => {
+                    self.issues_action(IssuesAction::NavigateLinked(index), cx);
+                    self.issues.queue_scroll_restore(offset);
                 }
-            }
+                None => self.warn(copy::ISSUE_PILL_NOT_FOUND, None, cx),
+            },
         }
     }
 
@@ -809,6 +817,9 @@ impl RepositoryView {
                     Err(error) => {
                         view.report_read_error(copy::ISSUES_PROVIDER_DETAIL_FAILED, &error, cx)
                     }
+                }
+                if view.issues.abandon_reference() {
+                    view.refresh_issues(cx);
                 }
             },
         );
@@ -1080,12 +1091,8 @@ impl RepositoryView {
                 let expanded = self.issues.detail_expanded();
                 let stacked = !expanded || width < theme::DETAIL_STACKED_BELOW_PX;
                 let detail_issue = self.issues.detail_issue(issue);
-                let rich = if expanded {
-                    let sections = self.triage_detail(detail_issue, cx);
-                    crate::molecules::detail_columns(sections, stacked)
-                } else {
-                    crate::molecules::compact_issue_summary(detail_issue)
-                };
+                let rich =
+                    crate::molecules::detail_columns(self.triage_detail(detail_issue, cx), stacked);
                 IssueDetail {
                     index: *index,
                     view,

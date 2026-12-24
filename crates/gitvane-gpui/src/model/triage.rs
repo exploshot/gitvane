@@ -120,12 +120,12 @@ impl Inbox {
         }
     }
 
-    pub fn linked_resolved_expanded(&self) -> &BTreeSet<usize> {
+    pub fn linked_resolved_expanded(&self) -> &BTreeSet<u64> {
         let (connection_id, issue_id) = self.current_key();
         self.toggles.linked_resolved_expanded(connection_id, issue_id)
     }
 
-    pub fn toggle_linked_resolved(&mut self, group: usize) {
+    pub fn toggle_linked_resolved(&mut self, group: u64) {
         if let Some((connection_id, issue_id)) = self.current_owned_key() {
             self.toggles.toggle_linked_resolved(&connection_id, &issue_id, group);
         }

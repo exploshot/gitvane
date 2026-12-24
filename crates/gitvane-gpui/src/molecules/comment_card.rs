@@ -23,7 +23,7 @@ pub struct CommentFold {
 
 pub struct CommentCard {
     pub id: ElementId,
-    pub author: SharedString,
+    pub author: Option<SharedString>,
     pub time: Option<CommentTime>,
     pub body: AnyElement,
     pub fold: Option<CommentFold>,
@@ -60,8 +60,17 @@ pub fn comment_card(card: CommentCard) -> Div {
                 .bg(rgb(palette.surface_raised))
                 .border_b_1()
                 .border_color(palette.row_divider.rgba())
-                .child(avatar(initials(&author), theme::AVATAR_GRAPH_PX))
-                .child(div().min_w_0().flex_1().truncate().child(author))
+                .children(
+                    author.as_ref().map(|name| avatar(initials(name), theme::AVATAR_GRAPH_PX)),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .when_none(&author, |name| name.child(copy::ISSUE_COMMENT_NO_AUTHOR))
+                        .children(author),
+                )
                 .children(time_label),
         )
         .child(

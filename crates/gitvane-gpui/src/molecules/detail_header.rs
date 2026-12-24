@@ -13,19 +13,26 @@ pub struct DetailHeader {
 
 pub fn detail_header(header: DetailHeader) -> Div {
     let DetailHeader { key, title, state, actions, close } = header;
-    h_flex()
-        .items_start()
-        .justify_between()
-        .gap_2()
+    layout::column(layout::COMPACT)
         .child(
-            layout::wrap(layout::NORMAL)
-                .items_center()
-                .min_w_0()
-                .flex_1()
-                .children(key)
-                .child(title)
-                .children(state)
-                .child(actions),
+            h_flex()
+                .items_start()
+                .gap_2()
+                .child(
+                    layout::wrap(layout::NORMAL)
+                        .items_center()
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            layout::inline(layout::NORMAL)
+                                .items_center()
+                                .flex_grow()
+                                .children(key)
+                                .children(state),
+                        )
+                        .child(actions),
+                )
+                .children(close),
         )
-        .children(close)
+        .child(title)
 }

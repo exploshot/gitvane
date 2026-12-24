@@ -16,12 +16,13 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    ISSUE_DETAIL_BACK_ID, ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID,
-    ISSUE_DETAIL_PARENT_ID, ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
-    ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
-    ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID,
-    JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, SCROLL_FRAME_SUFFIX, issue_action_id, issue_row_id,
-    issues_scope_id, issues_sort_id, issues_source_id, issues_state_id, jira_transition_id,
+    ISSUE_DETAIL_BACK_ID, ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_MORE_ID,
+    ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_PARENT_ID, ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR,
+    ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR,
+    ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID,
+    JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID,
+    SCROLL_FRAME_SUFFIX, issue_action_id, issue_row_id, issues_scope_id, issues_sort_id,
+    issues_source_id, issues_state_id, jira_transition_id,
 };
 use crate::model::{
     CardView, IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter,
@@ -233,7 +234,8 @@ fn jira_section(
         ))
 }
 
-fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
+fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &IssueContext) -> Div {
+    let on_menu = Rc::clone(on_context);
     let IssueDetail {
         index,
         view,
@@ -297,6 +299,13 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
                     ISSUE_DETAIL_BROWSER_ID,
                     copy::REPO_PR_OPEN_BROWSER,
                     action_click(on_action, IssuesAction::OpenInBrowser(index)),
+                ))
+                .child(icon_button(
+                    ISSUE_DETAIL_MORE_ID,
+                    IconName::Ellipsis,
+                    copy::ISSUE_MORE_ACTIONS,
+                    IconButtonKind::Compact,
+                    press(move |_, window, cx| on_menu(index, window.mouse_position(), cx)),
                 ))
                 .into_any_element(),
             close: Some(
@@ -433,7 +442,7 @@ pub fn issues_panel(
     if props.detail.as_ref().is_some_and(|detail| detail.expanded)
         && let Some(detail) = props.detail.take()
     {
-        return v_flex().flex_1().min_h_0().child(issue_detail(detail, on_action));
+        return v_flex().flex_1().min_h_0().child(issue_detail(detail, on_action, on_context));
     }
     let rows_shown = matches!(props.body, IssuesBody::Rows(_));
     let toolbar = toolbar(&props, rows_shown.then_some(props.previews.len()), on_action);
@@ -511,7 +520,7 @@ pub fn issues_panel(
                         .min_h_0()
                         .child(list_shell.flex().flex_col().flex_1().min_h_0().child(list)),
                 )
-                .children(detail.map(|detail| issue_detail(detail, on_action))),
+                .children(detail.map(|detail| issue_detail(detail, on_action, on_context))),
         )
         .children(rows_shown.then(|| {
             div()

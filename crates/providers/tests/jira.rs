@@ -287,7 +287,7 @@ fn cloud_v3_issue_parses_adf_fields_and_comment() {
     let details = preview.details.expect("details");
     assert_eq!(details.description.as_deref(), Some("Implement **Cloud** issue support\\."));
     assert_eq!(details.comments.expect("comments")[0].body, "Reviewed");
-    assert_eq!(details.linked_issues.expect("relations")[0].id, "PROJ-124");
+    assert_eq!(details.linked_issues, None);
 }
 
 #[tokio::test]

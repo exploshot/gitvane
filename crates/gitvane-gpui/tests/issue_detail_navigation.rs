@@ -195,12 +195,14 @@ fn linkify_cache_key_includes_the_reference_binding() {
 }
 
 #[test]
-fn restoring_filters_undoes_a_relaxed_search_and_source() {
+fn closing_a_linked_issue_restores_the_search_of_the_list() {
     let mut model = loaded();
     model.set_draft("needle".to_owned());
-    let snapshot = model.filters_snapshot();
-    model.set_draft(String::new());
-    model.restore_filters(snapshot);
+    model.request("PROJ-2");
+    let index = model.reference_index("PROJ-2", None).expect("the linked issue is loaded");
+    model.navigate_to(index);
+    assert_ne!(model.draft(), "needle");
+    model.deselect();
     assert_eq!(model.draft(), "needle");
 }
 

@@ -171,7 +171,7 @@ pub enum IssuesAction {
     ToggleCommentOrder,
     ToggleComment(usize),
     ToggleSubtasksAll,
-    ToggleLinkedResolved(usize),
+    ToggleLinkedResolved(u64),
 }
 
 impl IssuesAction {
@@ -217,7 +217,7 @@ pub struct IssueDetailToggles {
     comment_order: CommentOrder,
     comment_expanded: BTreeSet<usize>,
     subtasks_show_all: bool,
-    linked_resolved_expanded: BTreeSet<usize>,
+    linked_resolved_expanded: BTreeSet<u64>,
 }
 
 impl IssueDetailToggles {
@@ -249,7 +249,7 @@ impl IssueDetailToggles {
     }
 
     pub fn comment_expanded(&self, connection_id: &str, issue_id: &str) -> &BTreeSet<usize> {
-        const EMPTY: BTreeSet<usize> = BTreeSet::new();
+        static EMPTY: BTreeSet<usize> = BTreeSet::new();
         if self.matches(connection_id, issue_id) { &self.comment_expanded } else { &EMPTY }
     }
 
@@ -269,16 +269,12 @@ impl IssueDetailToggles {
         self.subtasks_show_all = !self.subtasks_show_all;
     }
 
-    pub fn linked_resolved_expanded(
-        &self,
-        connection_id: &str,
-        issue_id: &str,
-    ) -> &BTreeSet<usize> {
-        const EMPTY: BTreeSet<usize> = BTreeSet::new();
+    pub fn linked_resolved_expanded(&self, connection_id: &str, issue_id: &str) -> &BTreeSet<u64> {
+        static EMPTY: BTreeSet<u64> = BTreeSet::new();
         if self.matches(connection_id, issue_id) { &self.linked_resolved_expanded } else { &EMPTY }
     }
 
-    pub fn toggle_linked_resolved(&mut self, connection_id: &str, issue_id: &str, group: usize) {
+    pub fn toggle_linked_resolved(&mut self, connection_id: &str, issue_id: &str, group: u64) {
         self.enter(connection_id, issue_id);
         if !self.linked_resolved_expanded.remove(&group) {
             self.linked_resolved_expanded.insert(group);
@@ -496,6 +492,7 @@ pub struct IssuesModel {
     sort: IssueSort,
     source: Option<IssueOrigin>,
     filter: IssueFilter,
+    list_filters: Option<ListFilters>,
     branches: Vec<String>,
     provider: ProviderListing,
     provider_paging: Paging,
@@ -529,11 +526,13 @@ pub struct IssuesModel {
     linkify_cache: RefCell<BTreeMap<String, (String, Vec<String>, Option<String>, SharedString)>>,
 }
 
-#[derive(Debug, Clone)]
-pub struct IssueFiltersSnapshot {
+#[derive(Debug)]
+struct ListFilters {
     draft: String,
     source: Option<IssueOrigin>,
     state: IssueStateFilter,
+    filter: IssueFilter,
+    hide_reviewed: bool,
 }
 
 fn failure_line(failure: &TrackerIssueListFailure) -> String {
@@ -645,10 +644,7 @@ pub fn parent_link(issue: &TrackerIssuePreview) -> Option<ParentLink> {
     }
     let more_fields = &issue.details.as_ref()?.jira.as_ref()?.more_fields;
     let (_, value) = more_fields.iter().find(|(kind, _)| *kind == JiraFieldKind::Parent)?;
-    let (key, title) = match value.split_once(copy::DETAIL_SEPARATOR) {
-        Some(parts) => parts,
-        None => (value.as_str(), value.as_str()),
-    };
+    let (key, title) = value.split_once(copy::DETAIL_SEPARATOR)?;
     Some(ParentLink { key: key.to_owned(), title: title.to_owned(), state: None })
 }
 
@@ -692,6 +688,7 @@ impl IssuesModel {
     }
 
     pub fn set_draft(&mut self, draft: String) {
+        self.list_filters = None;
         self.draft = draft;
         self.stale();
         self.unlatch();
@@ -763,6 +760,7 @@ impl IssuesModel {
     }
 
     pub fn set_hide_reviewed(&mut self, hide: bool) {
+        self.list_filters = None;
         self.hide_reviewed = hide;
         self.stale();
     }
@@ -810,12 +808,14 @@ impl IssuesModel {
     }
 
     pub fn set_scope(&mut self, filter: IssueFilter) {
+        self.list_filters = None;
         self.filter = filter;
         self.listing = None;
         self.stale();
     }
 
     pub fn set_source(&mut self, source: Option<IssueOrigin>) {
+        self.list_filters = None;
         self.source = source;
         self.stale();
         if self.state == IssueStateFilter::Closed && !self.source.is_some_and(IssueOrigin::provider)
@@ -1092,6 +1092,7 @@ impl IssuesModel {
         let crossing =
             (state == IssueStateFilter::Closed) != (self.state == IssueStateFilter::Closed);
         self.provider_refresh |= crossing;
+        self.list_filters = None;
         self.state = state;
         self.stale();
         self.clear_cancelled();
@@ -1386,6 +1387,15 @@ impl IssuesModel {
 
     pub fn request(&mut self, key: &str) {
         self.requested = Some(key.to_owned());
+        if self.list_filters.is_none() {
+            self.list_filters = Some(ListFilters {
+                draft: self.draft.clone(),
+                source: self.source,
+                state: self.state,
+                filter: self.filter,
+                hide_reviewed: self.hide_reviewed,
+            });
+        }
         self.filter = IssueFilter::Open;
         self.stale();
     }
@@ -1408,9 +1418,11 @@ impl IssuesModel {
         };
         let mut shown = self.visible().iter().position(|issue| named(issue));
         if shown.is_none() && self.origins().any(|(issue, _)| named(issue)) {
+            let list_filters = self.list_filters.take();
             self.set_draft(String::new());
             self.set_hide_reviewed(false);
             self.set_source(None);
+            self.list_filters = list_filters;
             let category = self
                 .origins()
                 .find(|(issue, _)| named(issue))
@@ -1490,6 +1502,7 @@ impl IssuesModel {
 
     pub fn select(&mut self, index: usize) -> Option<(u64, IssueTarget)> {
         self.trail.clear();
+        self.saved_query_suspended = false;
         self.navigate_to(index)
     }
 
@@ -1589,29 +1602,32 @@ impl IssuesModel {
         }
     }
 
-    pub fn linked_resolved_expanded(&self) -> &BTreeSet<usize> {
+    pub fn linked_resolved_expanded(&self) -> &BTreeSet<u64> {
         let (connection_id, issue_id) = self.selected_key();
         self.toggles.linked_resolved_expanded(connection_id, issue_id)
     }
 
-    pub fn toggle_linked_resolved(&mut self, group: usize) {
+    pub fn toggle_linked_resolved(&mut self, group: u64) {
         if let Some(target) = self.selected.clone() {
             self.toggles.toggle_linked_resolved(&target.connection_id, &target.issue_id, group);
         }
     }
 
-    pub fn filters_snapshot(&self) -> IssueFiltersSnapshot {
-        IssueFiltersSnapshot { draft: self.draft.clone(), source: self.source, state: self.state }
+    fn restore_list_filters(&mut self) -> bool {
+        let Some(kept) = self.list_filters.take() else { return false };
+        let ListFilters { draft, source, state, filter, hide_reviewed } = kept;
+        let reload = self.filter != filter || self.state != state;
+        self.draft = draft;
+        self.source = source;
+        self.state = state;
+        self.filter = filter;
+        self.hide_reviewed = hide_reviewed;
+        self.stale();
+        reload
     }
 
-    pub fn restore_filters(&mut self, snapshot: IssueFiltersSnapshot) {
-        let IssueFiltersSnapshot { draft, source, state } = snapshot;
-        if self.draft != draft || self.source != source || self.state != state {
-            self.draft = draft;
-            self.source = source;
-            self.state = state;
-            self.stale();
-        }
+    pub fn abandon_reference(&mut self) -> bool {
+        self.requested.is_none() && self.selected.is_none() && self.restore_list_filters()
     }
 
     pub fn linkify(
@@ -1641,12 +1657,14 @@ impl IssuesModel {
         result
     }
 
-    pub fn deselect(&mut self) {
+    pub fn deselect(&mut self) -> bool {
         self.selected = None;
         self.trail.clear();
         self.detail_expanded = false;
         self.status_menu = false;
+        self.saved_query_suspended = false;
         self.describe();
+        self.restore_list_filters()
     }
 
     fn describe(&mut self) -> Option<(u64, IssueTarget)> {

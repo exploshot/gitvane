@@ -468,7 +468,7 @@ pub fn pull_request_detail(
                 close: None,
             }))
             .children(pr_person_row(row)),
-        detail_columns(DetailColumns { read, side }, true),
+        detail_columns(DetailColumns { read, side, late: None }, true),
     )
     .children(
         detail

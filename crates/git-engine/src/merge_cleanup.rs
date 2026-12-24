@@ -121,6 +121,8 @@ const ADMIN_COMMONDIR: &str = "commondir";
 #[cfg(unix)]
 const ADMIN_LOGS: &str = "logs";
 #[cfg(unix)]
+const MAX_HEAD_LOG_BYTES: u64 = 16 * 1024 * 1024;
+#[cfg(unix)]
 const ADMIN_HEAD_LOG: &str = "logs/HEAD";
 #[cfg(unix)]
 const ADMIN_REFS: &str = "refs";
@@ -2910,8 +2912,8 @@ fn restored_admin_matches(common: &Path, saved: &Path) -> io::Result<bool> {
     };
     for name in names {
         let admin = admin_root.join(name);
-        let restored = std::fs::symlink_metadata(&admin).is_ok_and(|metadata| metadata.is_dir());
-        if restored && directories_match(saved, &admin)? {
+        let present = merge_cleanup_metadata(&admin)?.is_some_and(|metadata| metadata.is_dir());
+        if present && directories_match(saved, &admin)? {
             return Ok(true);
         }
     }
@@ -2919,8 +2921,8 @@ fn restored_admin_matches(common: &Path, saved: &Path) -> io::Result<bool> {
 }
 
 #[cfg(unix)]
-fn snapshot_text(path: &Path) -> io::Result<String> {
-    String::from_utf8(read_merge_cleanup_bytes(path, MAX_RECORD_BYTES)?)
+fn snapshot_text(path: &Path, limit: u64) -> io::Result<String> {
+    String::from_utf8(read_merge_cleanup_bytes(path, limit)?)
         .map_err(|error| cleanup_step(path, CleanupCheck::RecordRead, io::Error::other(error)))
 }
 
@@ -2984,14 +2986,15 @@ fn sweep_prune_snapshot(repo: &Repository, common: &Path, snapshot: &Path) -> io
         validate_cleanup(allowed, &snapshot.join(&entry.relative), check)?;
     }
     let common_link = saved.join(ADMIN_COMMONDIR);
-    let linked_common = saved.join(snapshot_text(&common_link)?.trim_end_matches(['\r', '\n']));
+    let linked_common =
+        saved.join(snapshot_text(&common_link, MAX_RECORD_BYTES)?.trim_end_matches(['\r', '\n']));
     validate_cleanup(
         linked_common.canonicalize()? == common,
         &common_link,
         CleanupCheck::Repository,
     )?;
     let gitdir = saved.join(WORKTREE_ADMIN_GITDIR);
-    let target = snapshot_text(&gitdir)?;
+    let target = snapshot_text(&gitdir, MAX_RECORD_BYTES)?;
     let target = Path::new(target.trim_end_matches(['\r', '\n']));
     validate_cleanup(
         target.is_absolute()
@@ -3017,11 +3020,10 @@ fn sweep_prune_snapshot(repo: &Repository, common: &Path, snapshot: &Path) -> io
                 &admin,
                 CleanupCheck::SnapshotRegistration,
             )?;
-            let live_target = snapshot_text(&admin.join(WORKTREE_ADMIN_GITDIR))?;
-            let live_target = Path::new(live_target.trim_end_matches(['\r', '\n']));
+            let live_target = snapshot_text(&admin.join(WORKTREE_ADMIN_GITDIR), MAX_RECORD_BYTES)?;
+            let live_target = admin.join(live_target.trim_end_matches(['\r', '\n']));
             validate_cleanup(
-                live_target.is_absolute()
-                    && live_target.file_name().is_some_and(|name| name == WORKTREE_GIT_METADATA),
+                live_target.file_name().is_some_and(|name| name == WORKTREE_GIT_METADATA),
                 &admin,
                 CleanupCheck::SnapshotRegistration,
             )?;
@@ -3039,7 +3041,7 @@ fn sweep_prune_snapshot(repo: &Repository, common: &Path, snapshot: &Path) -> io
         }
     }
     let head_path = saved.join(HEAD_REFERENCE);
-    let head = snapshot_text(&head_path)?;
+    let head = snapshot_text(&head_path, MAX_RECORD_BYTES)?;
     let head = head.trim_end_matches(['\r', '\n']);
     let logged;
     let recorded = if let Some(reference) = head.strip_prefix(SYMBOLIC_HEAD_PREFIX) {
@@ -3048,7 +3050,7 @@ fn sweep_prune_snapshot(repo: &Repository, common: &Path, snapshot: &Path) -> io
             &head_path,
             CleanupCheck::LocalBranch,
         )?;
-        logged = snapshot_text(&saved.join(ADMIN_HEAD_LOG))?;
+        logged = snapshot_text(&saved.join(ADMIN_HEAD_LOG), MAX_HEAD_LOG_BYTES)?;
         logged
             .lines()
             .last()
@@ -3093,6 +3095,9 @@ fn sweep_prune_snapshot(repo: &Repository, common: &Path, snapshot: &Path) -> io
     let mut reachable = false;
     for branch in repo.branches(None).map_err(git_failure)? {
         let (branch, _) = branch.map_err(git_failure)?;
+        if branch.get().kind() != Some(git2::ReferenceType::Direct) {
+            continue;
+        }
         let tip = branch.get().peel_to_commit().map_err(git_failure)?.id();
         if tip == oid || repo.graph_descendant_of(tip, oid).map_err(git_failure)? {
             reachable = true;
@@ -3276,15 +3281,6 @@ pub(crate) fn collect_merge_cleanup_recovery(
         .map_err(|source| cleanup_recovery_error(repo.commondir(), source))?;
     let (paths, stale_snapshots) = scan_merge_cleanup_records(&common)?;
     let mut recovery = MergeCleanupRecovery::default();
-    for snapshot in stale_snapshots {
-        let swept = if replay_records {
-            sweep_prune_snapshot(repo, &common, &snapshot).map(|()| true)
-        } else {
-            Err(invalid_cleanup(&snapshot, CleanupCheck::Replay))
-        };
-        let unblocking = PendingMergeCleanupScope { named: true, ..Default::default() };
-        recovery.record(repo, &snapshot, unblocking, swept);
-    }
     for record in paths {
         let path = &record.path;
         let intent_path = match &record.intent {
@@ -3354,6 +3350,15 @@ pub(crate) fn collect_merge_cleanup_recovery(
             }
         }
         recovery.record(repo, path, scope, replay);
+    }
+    for snapshot in stale_snapshots {
+        let swept = if replay_records {
+            sweep_prune_snapshot(repo, &common, &snapshot).map(|()| true)
+        } else {
+            Err(invalid_cleanup(&snapshot, CleanupCheck::Replay))
+        };
+        let unblocking = PendingMergeCleanupScope { named: true, ..Default::default() };
+        recovery.record(repo, &snapshot, unblocking, swept);
     }
     Ok(recovery)
 }

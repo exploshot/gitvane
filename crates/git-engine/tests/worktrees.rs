@@ -2318,6 +2318,13 @@ fn prune_orphaned_admin_snapshot(reachable: bool) {
     std::fs::remove_dir_all(&checkout).unwrap();
     repo.find_branch(FEATURE_BRANCH, git2::BranchType::Local).unwrap().delete().unwrap();
     assert!(snapshot.join("admin/index").is_file());
+    repo.reference_symbolic(
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/renamed",
+        true,
+        "missing remote default",
+    )
+    .unwrap();
 
     let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
 

@@ -22,7 +22,7 @@ use crate::molecules::{
 };
 use crate::organisms::dependency_chips;
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::h_flex, v_flex;
 use gpui_component::scroll::Scrollable;
 
 pub fn dependency_row(row: &DependencyRowView) -> Div {
@@ -114,11 +114,15 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
                 DependencyLineView::Tree { position, row, tree } => {
                     inventory_row(row, Some((*position, tree)), on_action).into_any_element()
                 }
-                DependencyLineView::Message(text) => div()
+                DependencyLineView::Message(text) => h_flex()
                     .h(px(theme::ROW_H_PX))
                     .px(px(theme::SPACE_12_PX))
-                    .truncate()
-                    .child(meta_text(SharedString::from(text.clone())))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(meta_text(SharedString::from(text.clone()))),
+                    )
                     .into_any_element(),
                 DependencyLineView::Group(group) => {
                     dependency_group_row(group, on_action).into_any_element()

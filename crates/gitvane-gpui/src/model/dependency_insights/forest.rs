@@ -741,6 +741,8 @@ fn project_manifest(
     }
     if tree.truncated {
         projection.lines.push(ForestLine::Message(copy::DEPENDENCY_TREE_TRUNCATED.to_owned()));
+    } else if filtered && projection.paths.is_empty() {
+        projection.lines.clear();
     }
     projection.retained = retained;
     Ok(Some(projection))

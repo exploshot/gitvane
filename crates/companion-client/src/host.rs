@@ -26,7 +26,22 @@ const CLOSE_DONE: u32 = 0;
 pub struct PairedHost {
     pub node: String,
     pub relay: Option<String>,
+    #[serde(default)]
+    pub relay_pinned: bool,
     pub addresses: Vec<SocketAddr>,
+}
+
+impl PairedHost {
+    pub fn learn(&mut self, relay: Option<&str>, addresses: &[SocketAddr]) {
+        if !self.relay_pinned
+            && let Some(relay) = relay
+        {
+            self.relay = Some(relay.to_owned());
+        }
+        if !addresses.is_empty() {
+            self.addresses = addresses.to_vec();
+        }
+    }
 }
 
 pub(crate) struct Route {

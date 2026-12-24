@@ -32,6 +32,7 @@ pub struct SpaceRow {
     pub accounts: BTreeMap<String, SpaceAccountName>,
     pub conflicts: Vec<ConflictedDocument>,
     pub removed_trusted: Vec<(DeviceId, SpaceDevice)>,
+    pub removed_members: Vec<(DeviceId, SpaceDevice)>,
 }
 
 impl SpaceRow {

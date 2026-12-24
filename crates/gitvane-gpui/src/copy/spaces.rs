@@ -38,6 +38,7 @@ pub const SPACE_VERSION_TAKEN: &str = "took the version of the space";
 pub const SPACE_DROP_TRUST: &str = "Drop manual trust";
 pub const SPACE_TRUSTED_LINE: &str =
     "Removed from the space, but still trusted by hand in a linked repository.";
+pub const SPACE_REMOVED_MEMBER: &str = "removed member";
 pub const SPACE_RETRY: &str = "Try again";
 pub const SPACE_MARK_SEEN: &str = "Mark as seen";
 pub const SPACE_BADGE_YOURS: &str = "Yours";

@@ -4,7 +4,7 @@ use shared_errors::{DispatchPhase, Error, Result};
 
 use crate::contract::dto::{ReviewVerdict, WriteOutcome};
 use crate::contract::identity::RepositoryIdentity;
-use crate::github::{GithubAdapter, map_write, positive_number};
+use crate::github::{GithubAdapter, map_write, positive_number, pre_send};
 use crate::github_graphql::{
     AddComment, AddPullRequestReview, AddPullRequestReviewThread, AddPullRequestReviewThreadReply,
     AddReaction, ConvertPullRequestToDraft, DeletePullRequestReview,
@@ -445,9 +445,9 @@ impl GithubAdapter {
         number: u64,
         body: &str,
     ) -> Result<WriteOutcome<shared_types::IssueComment>> {
-        let body = comment_body(body, BODY_FIELD)?;
-        let path = self.repository_path(repository).await?;
-        let number = positive_number(number)?;
+        let body = pre_send(comment_body(body, BODY_FIELD))?;
+        let path = pre_send(self.repository_path(repository).await)?;
+        let number = pre_send(positive_number(number))?;
         let outcome = post_comment(self.client(), path, number, "comments", body).await?;
         map_write(outcome, |value| {
             crate::provider_issues::github_comment(value)?.ok_or_else(|| wire::rejected("comment"))

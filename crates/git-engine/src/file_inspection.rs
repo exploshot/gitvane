@@ -352,11 +352,10 @@ pub fn file_history_with_index(
                     path: current_path,
                     previous_path,
                     parent_sha: parent.map(|value| value.to_string()),
-                    summary: commit
-                        .summary()
-                        .map_err(|_| refused(path, INVALID_TEXT))?
-                        .ok_or_else(|| refused(path, INVALID_TEXT))?
-                        .to_owned(),
+                    summary: match commit.summary().map_err(|_| refused(path, INVALID_TEXT))? {
+                        Some(summary) => summary.to_owned(),
+                        None => String::new(),
+                    },
                     author: commit
                         .author()
                         .name()

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,9 +18,9 @@ use store::{
 };
 use team_docs::{
     DeviceCode, DeviceKey, DocumentIdentity, KeyVault, MAX_PAYLOAD_BYTES, MultiplanDocument,
-    PROGRAMME_ROTATION_BYTES, ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ReplicaDocument,
-    Seat, SpaceChange, SpaceEntry, UpdateForm, WEEK_MS, WeeklyTotal, WeeklyTotalsDocument,
-    encode_hex, week_start_ms,
+    PROGRAMME_ROTATION_BYTES, PresenceFrame, ProgrammeOutline, ProgrammePlan, ProgrammeStatement,
+    RelayedPresence, ReplicaDocument, Seat, SpaceChange, SpaceEntry, UpdateForm, WEEK_MS,
+    WeeklyTotal, WeeklyTotalsDocument, encode_hex, week_start_ms,
 };
 use workspace_runtime::multiplan::now_ms;
 use workspace_runtime::multiplan_actions::create;
@@ -292,6 +292,41 @@ async fn a_member_is_seen_on_shared_plans_only_and_until_they_fall_silent() {
 
     tokio::time::advance(Duration::from_secs(11)).await;
     assert!(watcher.present().expect("members").is_empty());
+}
+
+#[tokio::test]
+async fn a_relayed_frame_is_neither_replayed_nor_moved_to_another_device() {
+    let (_held, path) = bare_repository();
+    let base = rollout();
+    let id = &base.multiplan.id;
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    hold(&owner, &path, &base, &["one"]).await;
+    assert_eq!(owner.publish().await, 1);
+    reader.pull().await;
+    let seen = shared(&reader, READER).await;
+    let pointer = present(&owner, OWNER, id).await;
+    let watcher = present(&reader, READER, seen[0].id()).await;
+    let plan = format!("{id}-one");
+    let frames = [(); 3].map(|()| pointing(&pointer, &plan));
+    let [first, second, third] = &frames;
+    let hear = |device: &str, sent: Option<&PresenceDelivery>| {
+        let data = sent.map(|sent| sent.frame.clone());
+        let space = PresenceFrame::space(&first.frame).expect("space");
+        let relayed = RelayedPresence { space, device: device.to_owned(), data };
+        watcher.hear_relayed(relayed, &HashSet::new()).expect("heard");
+        watcher.present().expect("members").len()
+    };
+
+    assert_eq!(hear("member", Some(first)), 1);
+    assert_eq!(hear("foreign", Some(second)), 1);
+    assert_eq!(hear("foreign", None), 1);
+    assert_eq!(hear("member", None), 0);
+    assert_eq!(hear("member", Some(second)), 0);
+    assert_eq!(hear("member", Some(third)), 1);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(11)).await;
+    assert_eq!(hear("member", Some(third)), 0);
 }
 
 fn key(seed: u8) -> DeviceKey {

@@ -1,9 +1,10 @@
 #!/bin/sh
 set -eu
 
-app=$1
 output=$2
 bundle=$3
+app=$(mktemp -d)/$bundle
+cp -R "$1" "$app"
 certificate=/run/secrets/apple-certificate-base64
 password=/run/secrets/apple-certificate-password
 api_key=/run/secrets/app-store-connect-api-key

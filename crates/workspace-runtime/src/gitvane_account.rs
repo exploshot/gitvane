@@ -1,21 +1,22 @@
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use crate::live_spaces::{LiveSpaces, SpaceSchedule};
 use crate::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SaasState};
 use crate::space_admin::SpaceAccount;
 use crate::space_log::SpaceLog;
+use crate::space_presence::SpacePresence;
 use shared_errors::{Error, RelayWatchError, Result};
 use shared_types::gitvane_account::{
     GitVaneAccountStatus, GitVaneConnectionState, GitVaneEnrollment, GitVaneEnrollmentPoll,
     RelayWatchEvent, RepositoryHint, SLOW_DOWN_INCREMENT_SECONDS,
 };
-use team_docs::SpaceId;
-use tokio::sync::{Mutex, Notify, broadcast, watch};
+use team_docs::{RelayedPresence, SpaceId};
+use tokio::sync::{Mutex, Notify, broadcast, mpsc, watch};
 use tokio::time::Instant;
 
 const REDACTED_CREDENTIAL: &str = "<redacted>";
@@ -120,6 +121,7 @@ pub struct GitVaneAccountService {
     account: watch::Sender<GitVaneAccountStatus>,
     generation: AtomicU64,
     watch_session: Mutex<Option<WatchSession>>,
+    presence: OnceLock<Arc<SpacePresence>>,
 }
 
 impl GitVaneAccountService {
@@ -132,7 +134,12 @@ impl GitVaneAccountService {
             account: watch::channel(account_status(GitVaneConnectionState::Disconnected, None)).0,
             generation: AtomicU64::new(0),
             watch_session: Mutex::new(None),
+            presence: OnceLock::new(),
         }
+    }
+
+    pub fn carry_presence(&self, room: Arc<SpacePresence>) {
+        self.presence.get_or_init(|| room);
     }
 
     pub async fn begin(&self) -> Result<GitVaneEnrollment> {
@@ -268,7 +275,7 @@ impl GitVaneAccountService {
             self.account.subscribe(),
             cancelled,
             coordinator,
-            spaces,
+            (spaces, self.presence.get().cloned()),
             events.clone(),
             permit,
         ));
@@ -397,6 +404,12 @@ pub enum AccountEvent {
 
 pub trait AccountWatch: Send {
     fn next_event(&mut self) -> RelayFuture<'_, Option<AccountEvent>>;
+    fn hand_presence_to(&mut self, sink: mpsc::Sender<RelayedPresence>) -> bool;
+    fn send_presence<'a>(
+        &'a mut self,
+        space: SpaceId,
+        frame: Option<&'a [u8]>,
+    ) -> RelayFuture<'a, ()>;
     fn spaces(&mut self) -> (&mut dyn SpaceAccount, &mut dyn SpaceLog);
 }
 
@@ -450,7 +463,7 @@ async fn run_watch(
     mut account: watch::Receiver<GitVaneAccountStatus>,
     mut cancel: watch::Receiver<bool>,
     coordinator: Arc<PullRequestSyncCoordinator>,
-    spaces: Arc<LiveSpaces>,
+    (spaces, presence): (Arc<LiveSpaces>, Option<Arc<SpacePresence>>),
     events: broadcast::Sender<WatchHint>,
     _permit: EnrollingGuard<'static>,
 ) -> Result<()> {
@@ -468,7 +481,7 @@ async fn run_watch(
                 if changed.is_err() { return Ok(()); }
                 authorized = true;
             }
-            outcome = watch_connected(relay, &coordinator, &spaces, &events), if connected && authorized => {
+            outcome = watch_connected(relay, &coordinator, &spaces, presence.as_deref(), &events), if connected && authorized => {
                 outcome?;
                 authorized = false;
             }
@@ -480,6 +493,7 @@ async fn watch_connected(
     relay: &dyn AccountRelay,
     coordinator: &PullRequestSyncCoordinator,
     spaces: &LiveSpaces,
+    presence: Option<&SpacePresence>,
     events: &broadcast::Sender<WatchHint>,
 ) -> Result<()> {
     let mut spaces = SpaceSchedule::new(spaces);
@@ -490,10 +504,18 @@ async fn watch_connected(
         let result: Result<()> = async {
             let mut session = relay.watch(events.clone()).await?;
             spaces.refresh();
+            let carried = presence.filter(|room| session.hand_presence_to(room.relay().sink()));
+            let _open = carried.map(SpacePresence::relay_opened).transpose()?;
             loop {
                 let event = tokio::select! {
                     biased;
                     event = session.next_event() => event?,
+                    room = posted(carried) => {
+                        for (space, frame) in room.relay().take()? {
+                            session.send_presence(space, frame.as_deref()).await?;
+                        }
+                        continue;
+                    }
                     () = spaces.ready() => {
                         let (account, log) = session.spaces();
                         spaces.work(account, log).await?;
@@ -554,6 +576,16 @@ async fn watch_connected(
             retry_delay(failures, relay.watch_jitter())
         };
         tokio::time::sleep(delay).await;
+    }
+}
+
+async fn posted(room: Option<&SpacePresence>) -> &SpacePresence {
+    match room {
+        Some(room) => {
+            room.relay().posted().await;
+            room
+        }
+        None => std::future::pending().await,
     }
 }
 

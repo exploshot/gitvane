@@ -6,6 +6,7 @@ struct Computer: Codable, Hashable, Identifiable {
     let pairedAt: Date
     let capabilities: Set<CompanionCapability>
     var revoked = false
+    var ownRelay: String?
 
     var id: String { address.node }
 
@@ -14,6 +15,13 @@ struct Computer: Codable, Hashable, Identifiable {
         name = HostText.line(paired.host)
         pairedAt = .now
         capabilities = Set(paired.capabilities)
+    }
+
+    var dialAddress: ComputerAddress {
+        var dialled = address
+        dialled.relay = address.relay.flatMap { RelayAddress.isSecure($0) ? $0 : nil }
+        dialled.ownRelay = ownRelay
+        return dialled
     }
 
     mutating func move(to device: CompanionDeviceInfo) {
@@ -47,13 +55,7 @@ struct Right: Equatable {
 }
 
 extension CompanionCapability: CaseIterable {
-    public static var allCases: [Self] {
-        [
-            .decideApprovals, .cancelRuns, .steerRuns, .writeReviews, .submitReviews, .readToolOutput,
-            .decideToolCalls, .managePullRequests, .mergePullRequests, .writeIssues, .changeRepository,
-            .syncRepository, .rewriteRepository, .startAgents,
-        ]
-    }
+    public static var allCases: [Self] { companionCapabilities() }
 }
 
 extension CompanionActionRecord {

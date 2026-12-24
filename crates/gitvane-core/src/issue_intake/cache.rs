@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, Result};
+use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::provider::{
     ProviderIssueCommentOutcome, ProviderIssueCommentRequest, ProviderIssuePage,
     ProviderIssueState, ProviderKind, ProviderRepository,
@@ -93,22 +93,33 @@ pub async fn refresh_provider_issue_page(
     result
 }
 
-pub async fn post_provider_issue_comment(
+async fn forget_issue_pages(
     environment: &ProviderEnvironment,
-    request: ProviderIssueCommentRequest,
-) -> Result<ProviderIssueCommentOutcome> {
+    repository: &ProviderRepository,
+) -> Result<()> {
     let service = environment.provider();
     let (_, account) =
-        service.registered_connected_account_identity(&request.repository.connection_id).await?;
+        service.registered_connected_account_identity(&repository.connection_id).await?;
     for state in [ProviderIssueState::Open, ProviderIssueState::Closed] {
         let key = CacheKey::Forge {
             account: account.as_str().to_owned(),
-            remote_id: request.repository.remote_id.clone(),
+            remote_id: repository.remote_id.clone(),
             state,
             cursor: None,
         };
         issue_cache::invalidate(environment.store(), &key).await?;
     }
+    Ok(())
+}
+
+pub async fn post_provider_issue_comment(
+    environment: &ProviderEnvironment,
+    request: ProviderIssueCommentRequest,
+) -> Result<ProviderIssueCommentOutcome> {
+    let service = environment.provider();
+    forget_issue_pages(environment, &request.repository)
+        .await
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     post_provider_issue_comment_impl(service.as_ref(), request).await
 }
 

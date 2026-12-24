@@ -91,6 +91,7 @@ struct RepositoryView: View {
             if let status = host.snapshot.statuses[repository.id] { statusSection(status) }
             if let worktrees = host.worktrees[repository.id] { worktreeSection(worktrees) }
             historySection
+            pullRequestSection
             issuesSection
             runSection
         }
@@ -163,6 +164,15 @@ struct RepositoryView: View {
             }
             NavigationLink(value: Destination.stashes(repository)) {
                 Label { Text(.stashesTitle) } icon: { Image(systemName: "tray.full") }
+            }
+        }
+        .surfaceRow()
+    }
+
+    private var pullRequestSection: some View {
+        Section {
+            NavigationLink(value: Destination.newPullRequest(repository)) {
+                Label { Text(.pullNew) } icon: { Image(systemName: "arrow.triangle.pull") }
             }
         }
         .surfaceRow()

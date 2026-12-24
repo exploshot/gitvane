@@ -115,6 +115,16 @@ fn open_items(space: &SpaceRow, ready: bool, on_action: &Handler) -> Vec<AnyElem
     conflicts.chain(trusted).collect()
 }
 
+fn removed_rows(space: &SpaceRow) -> impl Iterator<Item = AnyElement> {
+    let kept = |device: &DeviceId| space.removed_trusted.iter().all(|(known, _)| known != device);
+    space.removed_members.iter().filter(move |(device, _)| kept(device)).map(|(device, entry)| {
+        let removed = Some(copy::SPACE_REMOVED_MEMBER.to_owned());
+        let line = copy::space_device_line(*device, removed);
+        let line = mono_text(line, theme::palette().text_muted);
+        row(&entry.device_id, muted_text(entry.label.clone()), line, [])
+    })
+}
+
 fn space_group(model: &SpacesModel, space: &SpaceRow, on_action: &Handler) -> AnyElement {
     let (state, tone) = match model.states.get(&space.space) {
         None | Some(SpaceState::Waiting) => (SpaceState::Waiting, BadgeTone::Neutral),
@@ -156,7 +166,9 @@ fn space_group(model: &SpacesModel, space: &SpaceRow, on_action: &Handler) -> An
         copy::space_name(space.space),
         Some(summary.into()),
         Some(badge(copy::space_state_label(state), tone).into_any_element()),
-        rows.chain(open_items(space, own.is_some(), on_action)).chain([actions.into_any_element()]),
+        rows.chain(open_items(space, own.is_some(), on_action))
+            .chain(removed_rows(space))
+            .chain([actions.into_any_element()]),
     )
     .into_any_element()
 }

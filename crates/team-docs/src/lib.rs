@@ -23,9 +23,9 @@ pub use signed_update::SignedUpdate;
 pub use space::{
     Acceptance, AdmissionCode, Anchor, AnchoredPoint, DeviceCode, DocumentIdentity, EntryHeader,
     LivePresence, MAX_ENTRY_BYTES, MAX_PAYLOAD_BYTES, MAX_SPACE_DEVICES, MemberId,
-    PRESENCE_FRAME_BYTES, PresenceFrame, RecordChange, RecordId, RecoveryKey, Seat, SpaceChange,
-    SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, UpdateForm, UpdateOrigin, VerifiedUpdate,
-    refuse,
+    PRESENCE_FRAME_BYTES, PresenceFrame, RecordChange, RecordId, RecoveryKey, RelayedPresence,
+    Seat, SpaceChange, SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, UpdateForm, UpdateOrigin,
+    VerifiedUpdate, refuse,
 };
 pub use zeroize::Zeroizing;
 

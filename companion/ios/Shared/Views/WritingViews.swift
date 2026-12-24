@@ -109,7 +109,7 @@ struct WriteSheet: View {
 
     private var title: LocalizedStringResource {
         switch target.id.target {
-        case .lines, .summary, .change, .commit, .work, .agentTitle, .agentTask: .commentOnLines
+        case .lines, .summary, .change, .commit, .work, .agentTitle, .agentTask, .newPull: .commentOnLines
         case .reply: .commentReply
         case .edit, .draft: .commentEdit
         case .issueComment, .issueMove: .issueCommentTitle
@@ -119,7 +119,7 @@ struct WriteSheet: View {
     private var footnote: LocalizedStringResource {
         switch target.id.target {
         case .lines, .draft: .commentPending
-        case .reply, .edit, .summary, .change, .commit, .work, .agentTitle, .agentTask: .commentPublic
+        case .reply, .edit, .summary, .change, .commit, .work, .agentTitle, .agentTask, .newPull: .commentPublic
         case .issueComment, .issueMove: .issueCommentPublic
         }
     }
@@ -153,7 +153,7 @@ struct WriteSheet: View {
                         .comment(body: $0),
                         on: IssueReference(repository: target.review.repository, tracker: tracker, key: key))
                 }
-            case .summary, .change, .issueMove, .commit, .work, .agentTitle, .agentTask:
+            case .summary, .change, .issueMove, .commit, .work, .agentTitle, .agentTask, .newPull:
                 EmptyView()
             }
         }

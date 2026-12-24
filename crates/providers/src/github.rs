@@ -18,7 +18,8 @@ use crate::contract::{
         ServerVersion,
     },
     description::{
-        DescriptionUpdate, prepare_description, update_description as update_description_workflow,
+        DescriptionUpdate, confirm_title, prepare_description,
+        update_description as update_description_workflow, validate_outgoing_description,
     },
     dto::*,
     identity::*,
@@ -1352,6 +1353,11 @@ impl GithubAdapter {
                 let outcome = self.client.put(&borrow_path(&path), payload).await?;
                 map_write(outcome, |_| Ok(()))
             }
+            ProviderPullRequestAction::SetText { title, .. } => {
+                path.extend(["pulls".into(), number_path]);
+                let outcome = self.client.patch(&borrow_path(&path), payload).await?;
+                map_write(outcome, |value| confirm_title(value, title))
+            }
             ProviderPullRequestAction::RerunFailedChecks => {
                 self.rerun_failed_workflow_runs(path, &expected_head).await
             }
@@ -1470,8 +1476,13 @@ impl GithubAdapter {
         body: &str,
         draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let request =
-            wire::OutgoingChangeRequest::new(source_branch, target_branch, title, body, "body")?;
+        let request = pre_send(wire::OutgoingChangeRequest::new(
+            source_branch,
+            target_branch,
+            title,
+            body,
+            "body",
+        ))?;
         let mut path = pre_send(self.repository_path(repository).await)?;
         path.push("pulls".into());
         let outcome = self
@@ -1783,6 +1794,10 @@ fn action_payload(action: &ProviderPullRequestAction, expected_head: &str) -> Re
                 labels.iter().map(|label| github_label(label)).collect::<Result<Vec<_>>>()?;
             Ok(json!({ "labels": labels }))
         }
+        ProviderPullRequestAction::SetText { title, body } => Ok(json!({
+            "title": wire::bounded_text(title, "title")?,
+            "body": validate_outgoing_description(body)?,
+        })),
         ProviderPullRequestAction::RerunFailedChecks
         | ProviderPullRequestAction::RerunJob { .. }
         | ProviderPullRequestAction::EnableAutoMerge { .. }

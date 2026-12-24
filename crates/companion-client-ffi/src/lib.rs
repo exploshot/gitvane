@@ -25,21 +25,22 @@ use shared_types::companion::{
     CompanionIssueChange as CoreIssueChange, CompanionIssueList as CoreIssueList,
     CompanionIssueQuery as CoreIssueQuery, CompanionIssueRow as CoreIssueRow,
     CompanionIssueWrite as CoreIssueWrite, CompanionMergeBlocker as CoreMergeBlocker,
-    CompanionOutcome as CoreOutcome, CompanionPullRequest as CorePullRequest,
-    CompanionPullRequestWrite as CorePullRequestWrite, CompanionRefs as CoreRefs,
-    CompanionRepository as CoreRepository, CompanionRepositoryState as CoreRepositoryState,
-    CompanionRepositoryWork as CoreRepositoryWork, CompanionRepositoryWrite as CoreRepositoryWrite,
-    CompanionReview as CoreReview, CompanionReviewComment as CoreReviewComment,
-    CompanionReviewFile as CoreReviewFile, CompanionReviewSummary as CoreReviewSummary,
-    CompanionReviewWrite as CoreReviewWrite, CompanionRewrite as CoreRewrite,
-    CompanionRewritePreview as CoreRewritePreview, CompanionRun as CoreRun,
-    CompanionRunStep as CoreRunStep, CompanionStashes as CoreStashes,
+    CompanionNewPullRequest as CoreNewPullRequest, CompanionOutcome as CoreOutcome,
+    CompanionPullBranches as CorePullBranches, CompanionPullRequest as CorePullRequest,
+    CompanionPullRequestWrite as CorePullRequestWrite, CompanionPullText as CorePullText,
+    CompanionRefs as CoreRefs, CompanionRepository as CoreRepository,
+    CompanionRepositoryState as CoreRepositoryState, CompanionRepositoryWork as CoreRepositoryWork,
+    CompanionRepositoryWrite as CoreRepositoryWrite, CompanionReview as CoreReview,
+    CompanionReviewComment as CoreReviewComment, CompanionReviewFile as CoreReviewFile,
+    CompanionReviewSummary as CoreReviewSummary, CompanionReviewWrite as CoreReviewWrite,
+    CompanionRewrite as CoreRewrite, CompanionRewritePreview as CoreRewritePreview,
+    CompanionRun as CoreRun, CompanionRunStep as CoreRunStep, CompanionStashes as CoreStashes,
     CompanionStatus as CoreStatus, CompanionSwitchChoice as CoreSwitchChoice,
     CompanionToolCall as CoreToolCall, CompanionVerdict as CoreVerdict,
     CompanionWorkBlocker as CoreWorkBlocker, CompanionWorkFile as CoreWorkFile,
     CompanionWorkNote as CoreWorkNote, CompanionWorkspace as CoreWorkspace,
     CompanionWorktree as CoreWorktree, CompanionWrite as CoreWrite,
-    CompanionWriting as CoreWriting,
+    CompanionWriting as CoreWriting, valid_relay_scheme,
 };
 use shared_types::flow::FlowExecutionState as CoreFlowExecutionState;
 use shared_types::provider::ProviderMergeMethod as CoreMergeMethod;
@@ -107,16 +108,29 @@ pub struct ComputerAddress {
     pub node: String,
     pub relay: Option<String>,
     pub addresses: Vec<String>,
+    #[uniffi(default = None)]
+    pub own_relay: Option<String>,
 }
 
-fn to_paired_host(address: ComputerAddress) -> Result<PairedHost, CompanionError> {
-    let addresses = address
-        .addresses
-        .iter()
-        .map(|address| address.parse::<SocketAddr>())
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| CompanionError::InvalidAddress)?;
-    Ok(PairedHost { node: address.node, relay: address.relay, addresses })
+impl TryFrom<ComputerAddress> for PairedHost {
+    type Error = CompanionError;
+
+    fn try_from(address: ComputerAddress) -> Result<Self, Self::Error> {
+        let addresses = address
+            .addresses
+            .iter()
+            .map(|address| address.parse::<SocketAddr>())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| CompanionError::InvalidAddress)?;
+        let (relay, relay_pinned) = match address.own_relay {
+            Some(own) => (Some(own), true),
+            None => (address.relay, false),
+        };
+        if relay.as_deref().is_some_and(|relay| !valid_relay_scheme(relay)) {
+            return Err(CompanionError::InvalidAddress);
+        }
+        Ok(PairedHost { node: address.node, relay, relay_pinned, addresses })
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -193,6 +207,11 @@ impl From<CoreCapability> for CompanionCapability {
             CoreCapability::StartAgents => Self::StartAgents,
         }
     }
+}
+
+#[uniffi::export]
+pub fn companion_capabilities() -> Vec<CompanionCapability> {
+    CoreCapability::ALL.into_iter().map(CompanionCapability::from).collect()
 }
 
 fn capability_list(capabilities: &BTreeSet<CoreCapability>) -> Vec<CompanionCapability> {
@@ -1137,6 +1156,7 @@ pub enum CompanionChange {
     AddLabel { label: String },
     RemoveLabel { label: String },
     Merge { method: MergeMethod, target_branch: String },
+    SetText { title: String, body: String, stamp: String },
 }
 
 fn to_core_change(change: CompanionChange) -> CoreChange {
@@ -1147,6 +1167,9 @@ fn to_core_change(change: CompanionChange) -> CoreChange {
         CompanionChange::RemoveReviewer { login } => CoreChange::RemoveReviewer { login },
         CompanionChange::AddLabel { label } => CoreChange::AddLabel { label },
         CompanionChange::RemoveLabel { label } => CoreChange::RemoveLabel { label },
+        CompanionChange::SetText { title, body, stamp } => {
+            CoreChange::SetText { title, body, stamp }
+        }
         CompanionChange::Merge { method, target_branch } => {
             let method = match method {
                 MergeMethod::Merge => CoreMergeMethod::Merge,
@@ -1232,6 +1255,37 @@ pub struct CompanionPullRequest {
     pub labels: Vec<String>,
     pub merge_methods: Vec<MergeMethod>,
     pub merge_blocker: Option<MergeBlocker>,
+    pub text: Option<CompanionPullText>,
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionPullText {
+    Whole { title: String, body: String, stamp: String },
+    OnComputer,
+}
+
+impl From<CorePullText> for CompanionPullText {
+    fn from(text: CorePullText) -> Self {
+        match text {
+            CorePullText::Whole { title, body, stamp } => Self::Whole { title, body, stamp },
+            CorePullText::OnComputer => Self::OnComputer,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionPullBranches {
+    pub names: Vec<String>,
+    pub default_target: Option<String>,
+    pub may_create: bool,
+    pub cut: bool,
+}
+
+impl From<CorePullBranches> for CompanionPullBranches {
+    fn from(branches: CorePullBranches) -> Self {
+        let CorePullBranches { names, default_target, may_create, cut } = branches;
+        Self { names, default_target, may_create, cut }
+    }
 }
 
 impl From<CorePullRequest> for CompanionPullRequest {
@@ -1262,6 +1316,7 @@ impl From<CorePullRequest> for CompanionPullRequest {
             labels: pull_request.labels,
             merge_methods: pull_request.merge_methods.into_iter().map(MergeMethod::from).collect(),
             merge_blocker: pull_request.merge_blocker.map(MergeBlocker::from),
+            text: pull_request.text.map(CompanionPullText::from),
         }
     }
 }
@@ -1552,6 +1607,14 @@ pub enum CompanionAction {
         number: u64,
         head: String,
         write: CompanionWrite,
+    },
+    NewPullRequest {
+        repository: String,
+        source: String,
+        target: String,
+        title: String,
+        body: String,
+        draft: bool,
     },
     PullRequest {
         repository: String,
@@ -1966,6 +2029,16 @@ fn to_core_action(action: CompanionAction) -> Result<CoreAction, CompanionError>
             let write = to_core_write(write);
             CoreAction::Review(CoreReviewWrite { repository, number, head, write })
         }
+        CompanionAction::NewPullRequest { repository, source, target, title, body, draft } => {
+            CoreAction::NewPullRequest(CoreNewPullRequest {
+                repository,
+                source,
+                target,
+                title,
+                body,
+                draft,
+            })
+        }
         CompanionAction::PullRequest { repository, number, head, change } => {
             let change = to_core_change(change);
             CoreAction::PullRequest(CorePullRequestWrite { repository, number, head, change })
@@ -2017,7 +2090,7 @@ impl CompanionClient {
         let phone_key = Zeroizing::new(phone_key);
         let key: &[u8; 32] =
             phone_key.as_slice().try_into().map_err(|_| CompanionError::InvalidKey)?;
-        let host = to_paired_host(address)?;
+        let host = PairedHost::try_from(address)?;
         let core = CoreClient::new(key, host).map_err(map_error)?;
         Ok(Arc::new(Self { core }))
     }
@@ -2168,6 +2241,19 @@ impl CompanionClient {
             .map_err(map_error)
     }
 
+    pub async fn file_history(
+        &self,
+        repository: String,
+        revision: Option<String>,
+        file: String,
+    ) -> Result<CompanionHistory, CompanionError> {
+        self.core
+            .file_history(repository, revision, file)
+            .await
+            .map(CompanionHistory::from)
+            .map_err(map_error)
+    }
+
     pub async fn refs(&self, repository: String) -> Result<CompanionRefs, CompanionError> {
         self.core.refs(repository).await.map(CompanionRefs::from).map_err(map_error)
     }
@@ -2211,6 +2297,17 @@ impl CompanionClient {
             .pull_request(repository, number)
             .await
             .map(CompanionPullRequest::from)
+            .map_err(map_error)
+    }
+
+    pub async fn pull_request_branches(
+        &self,
+        repository: String,
+    ) -> Result<CompanionPullBranches, CompanionError> {
+        self.core
+            .pull_request_branches(repository)
+            .await
+            .map(CompanionPullBranches::from)
             .map_err(map_error)
     }
 

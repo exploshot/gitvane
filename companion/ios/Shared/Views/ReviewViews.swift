@@ -2,38 +2,81 @@ import SwiftUI
 
 struct ReviewsView: View {
     let host: HostModel
+    @State private var search = ""
+    @State private var filter = ReviewFilter.all
 
     var body: some View {
-        let shown = host.snapshot.repositories.filter { host.snapshot.reviews[$0.id]?.isEmpty == false }
-        List(shown, id: \.id) { repository in
-            Section {
-                ForEach(host.snapshot.reviews[repository.id] ?? [], id: \.number) { review in
-                    let reference = ReviewReference(repository: repository.id, number: review.number)
-                    NavigationLink(value: Destination.review(reference)) { ReviewRow(review: review) }
+        let listed = host.snapshot.repositories.filter { host.snapshot.reviews[$0.id]?.isEmpty == false }
+        let shown = listed.filter { !reviews(of: $0).isEmpty }
+        List {
+            if !listed.isEmpty {
+                Picker(selection: $filter) {
+                    Text(.filterAll).tag(ReviewFilter.all)
+                    Text(.issueOpen).tag(ReviewFilter.open)
+                    Text(.issueClosed).tag(ReviewFilter.closed)
+                } label: {
+                    Text(.issuesState)
                 }
+                .pickerStyle(.segmented)
                 .surfaceRow()
-            } header: {
-                HostLine(repository.name)
+            }
+            ForEach(shown, id: \.id) { repository in
+                Section {
+                    ForEach(reviews(of: repository), id: \.number) { review in
+                        let reference = ReviewReference(repository: repository.id, number: review.number)
+                        NavigationLink(value: Destination.review(reference)) { ReviewRow(review: review) }
+                    }
+                    .surfaceRow()
+                } header: {
+                    HostLine(repository.name)
+                }
             }
         }
         .page()
         .overlay {
-            if shown.isEmpty {
+            if listed.isEmpty {
                 if host.snapshot.takenAt == nil, !host.isConnected {
                     EmptyNote(title: .nothingLoaded, symbol: "tray", detail: .nothingLoadedDetail)
                 } else {
                     EmptyNote(title: .reviewsEmpty, symbol: "text.bubble", detail: .reviewsEmptyDetail)
                 }
+            } else if shown.isEmpty {
+                EmptyNote(title: .searchEmpty, symbol: "magnifyingglass", detail: .searchEmptyDetail)
             }
         }
+        .searchable(text: $search, prompt: Text(.reviewsSearch))
         .navigationTitle(Text(.tabReviews))
         .refreshable { await load() }
         .task(id: host.isConnected) { await load() }
     }
 
+    private func reviews(of repository: CompanionRepository) -> [CompanionReview] {
+        let asked = ActionText.trimmed(search)
+        return (host.snapshot.reviews[repository.id] ?? []).filter { review in
+            filter.holds(review.state)
+                && (asked.isEmpty || "#\(review.number)".contains(asked)
+                    || review.title.localizedStandardContains(asked)
+                    || review.author?.localizedStandardContains(asked) == true)
+        }
+    }
+
     private func load() async {
         if host.snapshot.repositories.isEmpty { await host.refresh() }
         await host.refreshReviews()
+    }
+}
+
+private enum ReviewFilter {
+    case all
+    case open
+    case closed
+
+    func holds(_ state: ReviewState) -> Bool {
+        switch self {
+        case .all: true
+        case .open: state == .open
+        case .closed: state != .open
+        }
     }
 }
 

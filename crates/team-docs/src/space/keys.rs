@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::Serialize;
 use shared_errors::{RelaySpaceError, Result};
@@ -436,6 +436,21 @@ impl SpaceKeys {
             .any(|member| member.role.is_admin())
     }
 
+    fn removed_members(&self) -> Vec<SpaceDevice> {
+        let present: HashSet<MemberId> =
+            self.head.members.iter().map(|member| member.member).collect();
+        let gone: BTreeMap<String, SpaceDevice> = self
+            .earlier
+            .iter()
+            .flat_map(|epoch| &epoch.members)
+            .filter(|known| known.role != SpaceRole::Recovery)
+            .filter(|known| !present.contains(&known.member))
+            .filter(|known| self.head.member(known.device).is_none())
+            .map(|known| (known.device.to_hex(), known.listed()))
+            .collect();
+        gone.into_values().collect()
+    }
+
     pub fn status(&self) -> SpaceStatus {
         let devices = self.head.members.iter().map(Member::listed).collect();
         SpaceStatus {
@@ -443,6 +458,7 @@ impl SpaceKeys {
             epoch: self.head.number,
             record: encode_hex(self.head.record.as_bytes()),
             devices,
+            removed_members: self.removed_members(),
         }
     }
 

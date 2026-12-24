@@ -496,6 +496,7 @@ define_error_codes! {
     Error::Companion { reason: CompanionRejection::RemoteUnreachable } => "companion_remote_unreachable", Unavailable,
     Error::Companion { reason: CompanionRejection::CommandTimedOut } => "companion_command_timed_out", Unavailable,
     Error::Companion { reason: CompanionRejection::EndedMidway } => "companion_ended_midway", Conflict,
+    Error::Companion { reason: CompanionRejection::RemoteNeedsComputer } => "companion_remote_needs_computer", Refused,
     Error::Companion { reason: CompanionRejection::NoPushTarget } => "companion_no_push_target", Refused,
     Error::Companion { reason: CompanionRejection::StashRefused } => "companion_stash_refused", Refused,
     Error::Companion { reason: CompanionRejection::NoAddress } => "companion_no_address", Unavailable,

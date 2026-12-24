@@ -579,14 +579,6 @@ impl RepositoryJob {
             .strip_prefix(LOCAL_BRANCH_PREFIX)
             .ok_or_else(|| rejected(CompanionRejection::NoPushTarget))?;
         let upstream_ref = format!("{REMOTE_BRANCH_PREFIX}{remote}/{name}");
-        let refspec = format!("+{destination}:{upstream_ref}");
-        let request = FetchRequest {
-            remote_name: remote,
-            refspecs: vec![refspec],
-            prune: false,
-            download_tags: false,
-        };
-        self.transport(TransportOperation::Fetch { request }, None).await?;
         let request = shared_types::BranchUpstreamRequest { branch_name: branch, upstream_ref };
         self.mutate(MutationOperation::SetBranchUpstream { request }, |_| Ok(())).await?;
         Ok(())
@@ -646,6 +638,7 @@ fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
         | Error::CredentialStoreUnavailable { .. }
         | Error::CredentialFile { .. } => Refused::SignInNeeded,
         Error::PushRejected { .. } | Error::PushNonFastForward { .. } => Refused::PushRefused,
+        Error::AutomaticFetchRefused { .. } => Refused::RemoteNeedsComputer,
         Error::PullConflict { .. } | Error::RebaseConflict { .. } => Refused::PullConflicts,
         Error::StashMutationRefused { reason, .. } => match reason {
             StashMutationRefusal::NoLocalChanges => Refused::NothingToStash,

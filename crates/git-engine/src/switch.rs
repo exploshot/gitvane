@@ -549,11 +549,15 @@ fn apply_pending_switch_return(
         }
         restore_stash(repo_path, &stash, environment)
     };
-    apply().map(Some).map_err(|error| Error::Git {
-        operation: SWITCH,
-        detail: format!(
-            "the changes of stash {} were not restored: {error}",
-            stash.oid.chars().take(STASH_OID_PREFIX_LEN).collect::<String>()
-        ),
-    })
+    Ok(Some(match apply() {
+        Ok(returned) => returned,
+        Err(error) => SwitchReturnOutcome {
+            stash_oid: stash.oid.clone(),
+            status: SwitchReturnStatus::Kept,
+            detail: Some(format!(
+                "the changes of stash {} were not restored: {error}",
+                stash.oid.chars().take(STASH_OID_PREFIX_LEN).collect::<String>()
+            )),
+        },
+    }))
 }

@@ -116,6 +116,8 @@ pub enum CompanionRejection {
     CommandTimedOut,
     #[error("ended midway; files may be partly updated; look at the computer")]
     EndedMidway,
+    #[error("the computer does not fetch this remote for a phone; do it on the computer")]
+    RemoteNeedsComputer,
     #[error("git does not say where this branch would be pushed to")]
     NoPushTarget,
     #[error("git cannot stash these files")]

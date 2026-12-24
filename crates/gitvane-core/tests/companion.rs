@@ -2386,7 +2386,7 @@ async fn a_push_goes_only_where_the_phone_saw_it_would_go() {
 }
 
 #[tokio::test]
-async fn a_first_push_sets_the_upstream_that_a_pull_then_follows() {
+async fn a_first_push_sets_the_upstream_and_a_local_remote_is_pulled_on_the_computer() {
     let worked = worked().await;
     let branch = worked.branch();
     let ours = worked.head();
@@ -2399,16 +2399,13 @@ async fn a_first_push_sets_the_upstream_that_a_pull_then_follows() {
     worked.run(1, ours, publish).await.unwrap();
 
     assert_eq!(bare.refname_to_id(&head).unwrap(), ours);
+    assert_eq!(noted(&worked, 1), CompanionOutcome::Done);
     assert_eq!(worked.workspace().await.upstream, Some(format!("origin/{branch}")));
 
-    let author = git2::Signature::now("b", "b@example.com").unwrap();
-    let held = bare.find_commit(ours).unwrap();
-    let theirs = bare
-        .commit(Some(&head), &author, &author, "theirs", &held.tree().unwrap(), &[&held])
-        .unwrap();
-    worked.run(2, ours, CompanionRepositoryWork::Pull).await.unwrap();
+    let pulled = worked.run(2, ours, CompanionRepositoryWork::Pull).await;
 
-    assert_eq!(worked.head(), theirs);
+    refused(pulled, CompanionRejection::RemoteNeedsComputer);
+    assert_eq!(worked.head(), ours);
 }
 
 #[tokio::test]

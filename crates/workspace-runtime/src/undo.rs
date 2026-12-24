@@ -5,6 +5,8 @@ use shared_types::{ResetMode, UndoKind};
 use crate::mutations::MutationOperation;
 use crate::transport::TransportOperation;
 
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+
 pub(crate) fn finish(path: &str, pending: PendingUndo, environment: GitEnvironmentPolicy) {
     if let Err(error) = git_engine::finish_undo(path, pending, environment) {
         tracing::warn!(%error, "undo journal finish failed");
@@ -29,7 +31,8 @@ pub(crate) fn journalled<T>(
 }
 
 pub(crate) fn local_merge_scope(target_branch: &str) -> UndoScope {
-    branch_scope(UndoKind::Merge, "Merge pull request", vec![target_branch.to_owned()])
+    let name = target_branch.trim_start_matches(LOCAL_BRANCH_PREFIX);
+    branch_scope(UndoKind::Merge, "Merge pull request", vec![name.to_owned()])
 }
 
 fn scope(kind: UndoKind, label: &str) -> UndoScope {

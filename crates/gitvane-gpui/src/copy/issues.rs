@@ -362,10 +362,6 @@ pub const TRIAGE_CUSTOM_LIMIT: &str = "Set limit…";
 pub const ISSUES_POINTS_SHORT: &str = "Pts";
 pub const ISSUES_PRIORITY_SHORT: &str = "Pri";
 
-pub const MEDIA_SHOW: &str = "Show image";
-pub const MEDIA_FULLSCREEN: &str = "Fullscreen";
-pub const MEDIA_CLOSE: &str = "Close · Esc";
-
 pub const ISSUE_BACK_TO_SAVED_QUERY: &str = "Back to saved query";
 
 pub fn issue_back_to(key: &str) -> String {
@@ -381,7 +377,6 @@ pub const ISSUE_COMMENTS_OLDEST: &str = "Oldest first";
 pub const ISSUE_COMMENTS_NEWEST: &str = "Newest first";
 pub const ISSUE_COMMENT_SHOW_WHOLE: &str = "Show whole comment";
 pub const ISSUE_COMMENT_SHOW_LESS: &str = "Show less";
-pub const ISSUE_LINKED_RESOLVED: &str = "resolved";
-pub fn issue_linked_folded(count: usize, state: &str) -> String {
-    format!("{count} {state}")
+pub fn issue_linked_folded(count: usize) -> String {
+    format!("{count} more")
 }

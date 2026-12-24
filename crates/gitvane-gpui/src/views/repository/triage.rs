@@ -1136,6 +1136,43 @@ impl RepositoryView {
                     view.open_linked_reference(key, Some(connection_id.as_str()), cx)
                 });
             });
+        let on_browser: crate::molecules::LinkedIssueOpen = {
+            let entity = cx.entity();
+            let connection_id = issue.connection_id.clone();
+            Rc::new(move |key, cx| {
+                entity.update(cx, |view, cx| {
+                    if crate::model::is_browsable(key) {
+                        let url = key.to_owned();
+                        view.open_browser_job(
+                            copy::JOB_OPENING_ISSUE,
+                            copy::ISSUE_OPEN_FAILED,
+                            async move { Ok(url) },
+                            cx,
+                        );
+                    } else {
+                        let opening = view.runtime.open_issue(
+                            view.path.clone(),
+                            connection_id.clone(),
+                            key.to_owned(),
+                        );
+                        view.spawn_tracked(
+                            copy::JOB_OPENING_ISSUE,
+                            opening,
+                            cx,
+                            |view, outcome, cx| {
+                                if let Err(error) = outcome {
+                                    view.report_operation_error(
+                                        copy::ISSUE_OPEN_FAILED,
+                                        &error,
+                                        cx,
+                                    );
+                                }
+                            },
+                        );
+                    }
+                });
+            })
+        };
         let on_pull_request: crate::molecules::LinkedIssueOpen = {
             let entity = cx.entity();
             Rc::new(move |key: &str, cx: &mut gpui::App| {
@@ -1172,6 +1209,7 @@ impl RepositoryView {
                     connection.source == shared_types::TrackerSource::Jira
                 }),
             on_issue: Some(&on_linked),
+            on_browser: Some(&on_browser),
             on_pull_request: Some(&on_pull_request),
             comment_order,
             comment_expanded,

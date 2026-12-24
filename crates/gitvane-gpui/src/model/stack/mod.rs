@@ -553,6 +553,7 @@ fn distinct_branches(choices: &[StackMembershipChoice]) -> usize {
 fn candidate_row(
     index: usize,
     candidate: &shared_types::StackDiscoveryCandidate,
+    saved: &[Stack],
     trunk: Option<&str>,
 ) -> StackCandidateRow {
     let branches: Vec<_> = std::iter::once(candidate.stack.trunk_branch.as_str())
@@ -561,7 +562,7 @@ fn candidate_row(
         .collect();
     let overlaps: Vec<&str> =
         candidate.overlapping_stack_ids.iter().map(|id| id.as_str()).collect();
-    let (detail, actions) = match overlaps.is_empty() {
+    let (mut detail, mut actions) = match overlaps.is_empty() {
         true => (String::new(), vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT)]),
         false => (
             copy::stack_candidate_overlap(&overlaps.join(copy::STACK_BRANCH_SEPARATOR)),
@@ -571,6 +572,30 @@ fn candidate_row(
             },
         ),
     };
+    let mut branches = branches;
+    if let [id] = candidate.overlapping_stack_ids.as_slice()
+        && let Some(existing) = saved.iter().find(|stack| &stack.id == id)
+    {
+        let added: Vec<_> = candidate
+            .stack
+            .nodes
+            .iter()
+            .filter(|node| {
+                !existing.nodes.iter().any(|saved| saved.branch_name == node.branch_name)
+            })
+            .collect();
+        if let [node] = added.as_slice()
+            && let Some(edge) = candidate.stack.edges.iter().find(|edge| {
+                edge.primary
+                    && edge.child_branch == node.branch_name
+                    && existing.nodes.iter().any(|saved| saved.branch_name == edge.parent_branch)
+            })
+        {
+            detail = copy::stack_candidate_addition(&edge.parent_branch);
+            actions = vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADD)];
+            branches.retain(|(name, _)| name == &node.branch_name);
+        }
+    }
     let title = branches.last().map(|(name, _)| name.clone());
     StackCandidateRow { title, author: None, numbers: Vec::new(), branches, detail, actions }
 }

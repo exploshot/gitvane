@@ -53,6 +53,7 @@ pub enum DetailPlacement {
 pub struct PullRequestDetail<'a> {
     pub placement: DetailPlacement,
     pub row: &'a PullRequestRowView,
+    pub stack: &'a crate::model::ReviewStackNav,
     pub ci: Option<&'a CiInsightsBody>,
     pub preview: Option<&'a PreviewPanelView>,
     pub comparison: Option<&'a ComparisonView>,
@@ -355,10 +356,24 @@ fn side_sections(
         assignees.map(|assignees| {
             section(copy::REPO_PR_SECTION_ASSIGNEES, assignee_stack(&row.key, assignees))
         }),
-        detail
-            .stack_designation
-            .clone()
-            .map(|designation| section(copy::REPO_PR_SECTION_STACK, body_text(designation))),
+        Some(section(
+            copy::REPO_PR_SECTION_STACK,
+            v_flex()
+                .children(detail.stack_designation.clone().map(meta_text))
+                .children(props.stack.layers().iter().enumerate().map(|(index, layer)| {
+                    crate::molecules::stack_layer_row(("pr-detail-stack-layer", index), layer, None)
+                }))
+                .children(props.stack.layers().is_empty().then(|| {
+                    muted_text(match props.stack {
+                        crate::model::ReviewStackNav::Pending => copy::JOB_LOADING_REVIEW_STACK,
+                        crate::model::ReviewStackNav::Failed => copy::REVIEW_STACK_LOAD_FAILED,
+                        crate::model::ReviewStackNav::Unlinked => copy::REVIEW_LINK_REQUIRED,
+                        _ => copy::REVIEW_STACK_ABSENT,
+                    })
+                }))
+                .h(px(theme::DETAIL_STACK_HEIGHT_PX))
+                .scroll_y("pr-detail-stack"),
+        )),
         issue_key_links(REPO_PR_ISSUES_ID, props.issues, props.on_issue)
             .map(|issues| section(copy::REPO_PR_SECTION_ISSUES, issues)),
     ]

@@ -1,8 +1,10 @@
 use crate::molecules::content_layout as layout;
-use gpui::Div;
 use gpui::prelude::*;
+use gpui::{Div, ElementId, FontWeight, Stateful};
 
-use crate::atoms::muted_text;
+use crate::atoms::{ClickHandler, badge, meta_text, muted_text, pressable};
+use crate::copy;
+use crate::model::ReviewStackLayer;
 use crate::model::StackGrid;
 use crate::theme::ThemeStyle;
 
@@ -30,4 +32,27 @@ pub fn stack_grid(selector: &'static str, grid: &StackGrid) -> Option<Div> {
                     .children(row.iter().map(|cell| grow_cell().child(cell.clone())))
             })),
     )
+}
+
+pub fn stack_layer_row(
+    id: impl Into<ElementId>,
+    layer: &ReviewStackLayer,
+    on_click: Option<ClickHandler>,
+) -> Stateful<Div> {
+    let title = layout::flexible()
+        .truncate()
+        .when(layer.is_current(), |title| title.font_weight(FontWeight::SEMIBOLD))
+        .child(layer.branch.clone());
+    let row = layout::inline(layout::NORMAL)
+        .child(title)
+        .children(layer.relation.map(|relation| meta_text(relation.label())))
+        .children(layer.state.as_ref().map(|state| badge(state.label.clone(), state.tone)))
+        .child(match layer.number {
+            Some(number) => meta_text(copy::pr_number(number)),
+            None => meta_text(copy::REVIEW_STACK_UNBOUND),
+        });
+    match on_click {
+        Some(on_click) => pressable(row, id, Some(on_click)),
+        None => row.id(id),
+    }
 }

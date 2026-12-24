@@ -1029,6 +1029,7 @@ impl RepositoryView {
             }
             PullRequestKey::Move(movement) => {
                 if self.repository_pull_requests.select_cursor(movement).is_some() {
+                    self.pr_stack = crate::model::ReviewStackNav::Pending;
                     load_when_settled(
                         self,
                         |view| &mut view.pr_selection_settle,
@@ -1159,6 +1160,21 @@ impl RepositoryView {
         number: u64,
         cx: &mut Context<Self>,
     ) {
+        if let Some(row) = self.repository_pull_requests.selected_row() {
+            let key = row.key.clone();
+            self.pr_stack = crate::model::ReviewStackNav::Pending;
+            crate::views::conversation::spawn_review_stack(
+                Ok(self.runtime.clone()),
+                row,
+                self.jobs.clone(),
+                self.messages.clone(),
+                move |view: &mut Self| {
+                    (view.repository_pull_requests.selected_row().is_some_and(|row| row.key == key))
+                        .then_some(&mut view.pr_stack)
+                },
+                cx,
+            );
+        }
         self.refresh_merge_options(false, cx);
         self.load_conversation(Ok(repository.clone()), number, cx);
         self.load_linked_issues(cx);
@@ -1358,6 +1374,7 @@ impl RepositoryView {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
                     placement,
+                    stack: &self.pr_stack,
                     row,
                     ci: model.ci(),
                     preview: preview.as_ref(),

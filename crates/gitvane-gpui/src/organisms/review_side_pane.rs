@@ -3,10 +3,7 @@ use gpui::prelude::*;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, Div, ElementId, FontWeight, ListState, SharedString, Stateful, deferred, div, px,
-    rgb,
-};
+use gpui::{AnyElement, Div, ElementId, ListState, SharedString, Stateful, deferred, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, CountStyle, IconButtonKind, IconName, ScrollRegion,
@@ -36,9 +33,8 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
     GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
-    ReviewGroupRow, ReviewIntent, ReviewRuns, ReviewRunsIntent, ReviewSideTab, ReviewStackLayer,
-    ReviewStackNav, ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadUi,
-    grouped_threads, updated_ago,
+    ReviewGroupRow, ReviewIntent, ReviewRuns, ReviewRunsIntent, ReviewSideTab, ReviewStackNav,
+    ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
     CentreTabView, DraftEditor, changed_file_row, dismissable_overlay, draft_editor, empty_state,
@@ -700,35 +696,6 @@ fn groups_section(
     })
 }
 
-fn stack_layer_row(
-    index: usize,
-    layer: &ReviewStackLayer,
-    on_action: &ReviewHandler,
-) -> AnyElement {
-    let title = layout::flexible()
-        .truncate()
-        .when(layer.is_current(), |title| title.font_weight(FontWeight::SEMIBOLD))
-        .child(layer.branch.clone());
-    let row = layout::inline(layout::NORMAL)
-        .child(title)
-        .children(layer.relation.map(|relation| meta_text(relation.label())))
-        .children(layer.state.as_ref().map(|state| badge(state.label.clone(), state.tone)))
-        .child(match layer.number {
-            Some(number) => meta_text(copy::pr_number(number)),
-            None => meta_text(copy::REVIEW_STACK_UNBOUND),
-        });
-    pressable(
-        row,
-        review_stack_layer_id(index),
-        action_press_if(
-            !layer.is_current() && layer.number.is_some(),
-            on_action,
-            ReviewAction::OpenStackLayer(index),
-        ),
-    )
-    .into_any_element()
-}
-
 fn stack_choice(nav: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Div> {
     let stacks = nav.stacks();
     let chosen = nav.chosen().map(|stack| &stack.id);
@@ -761,12 +728,17 @@ pub fn stack_modal(nav: &ReviewStackNav, on_action: &ReviewHandler) -> AnyElemen
                     .children(gate.map(|gate| badge(gate.label.clone(), gate.tone))),
             )
             .children(stack_choice(nav, on_action))
-            .children(
-                nav.layers()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, layer)| stack_layer_row(index, layer, on_action)),
-            )
+            .children(nav.layers().iter().enumerate().map(|(index, layer)| {
+                crate::molecules::stack_layer_row(
+                    review_stack_layer_id(index),
+                    layer,
+                    action_press_if(
+                        !layer.is_current() && layer.number.is_some(),
+                        on_action,
+                        ReviewAction::OpenStackLayer(index),
+                    ),
+                )
+            }))
             .child(text_action(
                 REVIEW_STACK_CLOSE_ID,
                 copy::REVIEW_STACK_CLOSE,

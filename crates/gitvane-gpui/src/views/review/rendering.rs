@@ -414,6 +414,7 @@ impl Render for ReviewView {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
                     placement: DetailPlacement::Pane,
+                    stack: &self.stack,
                     confirmation: self.bar.confirmation(row),
                     row,
                     ci: None,

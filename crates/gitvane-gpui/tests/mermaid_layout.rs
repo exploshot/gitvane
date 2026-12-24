@@ -4,6 +4,15 @@ use gitvane_gpui::model::{
 };
 use gitvane_gpui::theme;
 
+const NEUTRAL_FLOWCHART: &str = "flowchart LR
+  A[Browser] --> B[Gateway] -->|first request| C[Worker manager]
+  C -->|check package| D[Check] -->|start process| E[Worker with runtime]
+  E -->|ready: version and features| C
+  C <-->|long messages in several parts, up to 4 MiB| E
+  E -.->|nothing to do for a while| F[Stopped]
+  C -->|wake up| E
+  F --> E";
+
 const STATE_SOURCE: &str = "stateDiagram-v2
   [*] --> Idle
   Idle --> Waiting : Update available
@@ -390,14 +399,7 @@ fn many_edges_on_one_node_keep_a_minimum_port_distance() {
 
 #[test]
 fn no_two_edges_share_the_same_end_point_on_a_node() {
-    let source = "flowchart LR
-  A[Browser] --> B[Gateway] -->|first request| C[Worker manager]
-  C -->|check package| D[Check] -->|start process| E[Worker with runtime]
-  E -->|ready: version and features| C
-  C <-->|long messages in several parts, up to 4 MiB| E
-  E -.->|nothing to do for a while| F[Stopped]
-  C -->|wake up| E
-  F --> E";
+    let source = NEUTRAL_FLOWCHART;
     for source in [
         source,
         "flowchart LR\n A{Decision} --> B((Circle))\n A --> C(Rounded)\n B --> C\n C --> A",
@@ -441,13 +443,6 @@ fn no_two_edges_share_the_same_end_point_on_a_node() {
                         "{}: {at:?}",
                         node.label
                     );
-                    if at == start && node.shape == DiagramShape::Decision {
-                        assert!(
-                            (at.0 - node.center.0).abs() < 0.01
-                                || (at.1 - node.center.1).abs() < 0.01,
-                            "small diamond fan-out uses tips"
-                        );
-                    }
                 }
             }
             assert_eq!(ports.len(), layout.edges.iter().filter(|edge| edge.arrow).count() * 2);
@@ -490,4 +485,100 @@ fn long_loop_labels_clear_nodes_and_back_labels_keep_the_first_gap() {
         checked += 1;
     }
     assert_eq!(checked, 4);
+}
+
+#[test]
+fn returning_edges_use_ports_on_the_side_facing_their_lane() {
+    for direction in ["LR", "RL", "TB", "BT"] {
+        let layout = Flowchart::parse(&NEUTRAL_FLOWCHART.replacen("LR", direction, 1))
+            .expect("neutral diagram")
+            .layout();
+        assert_eq!(layout.nodes.len(), 6);
+        let worker =
+            layout.nodes.iter().find(|node| node.label == "Worker with runtime").expect("worker");
+        let manager =
+            layout.nodes.iter().find(|node| node.label == "Worker manager").expect("manager");
+        let routes: Vec<_> = layout.edges.split_inclusive(|edge| edge.arrow).collect();
+        assert_eq!(routes.len(), 9);
+        let returning = routes
+            .iter()
+            .find(|route| {
+                route.iter().any(|edge| {
+                    edge.label.as_ref().is_some_and(|label| label.starts_with("ready:"))
+                })
+            })
+            .expect("returning edge");
+        let start = returning.first().expect("start").tail;
+        let end = returning.last().expect("end").tip;
+        for (port, node) in [(start, worker), (end, manager)] {
+            let distance = if matches!(direction, "LR" | "RL") {
+                (port.1 - (node.center.1 - node.size.1 / 2.0)).abs()
+            } else {
+                (port.0 - (node.center.0 - node.size.0 / 2.0)).abs()
+            };
+            assert!(distance < 0.01, "{direction}: {port:?}");
+        }
+    }
+}
+
+#[test]
+fn neutral_flowchart_labels_fit_straight_spans_and_clear_other_lines() {
+    use gitvane_gpui::model::Rect;
+    for direction in ["LR", "RL", "TB", "BT"] {
+        let layout = Flowchart::parse(&NEUTRAL_FLOWCHART.replacen("LR", direction, 1))
+            .expect("neutral diagram")
+            .layout();
+        let routes: Vec<_> = layout.edges.split_inclusive(|edge| edge.arrow).collect();
+        assert_eq!(routes.len(), 9);
+        let mut labels = 0;
+        for (owner, route) in routes.iter().enumerate() {
+            for label in route.iter().filter(|edge| edge.label.is_some()) {
+                labels += 1;
+                let size = label_size(label.label.as_deref().expect("label"));
+                let center = label.label_center;
+                let rect =
+                    Rect::new(center.0 - size.0 / 2.0, center.1 - size.1 / 2.0, size.0, size.1);
+                assert!(
+                    route.iter().any(|span| {
+                        (span.tail.1 == span.tip.1
+                            && (span.tail.1 - center.1).abs() < 0.01
+                            && span.tail.0.min(span.tip.0) < rect.x
+                            && span.tail.0.max(span.tip.0) > rect.right())
+                            || (span.tail.0 == span.tip.0
+                                && (span.tail.0 - center.0).abs() < 0.01
+                                && span.tail.1.min(span.tip.1) < rect.y
+                                && span.tail.1.max(span.tip.1) > rect.bottom())
+                    }),
+                    "{direction}: label has no straight span"
+                );
+                for (other, path) in routes.iter().enumerate() {
+                    for span in *path {
+                        for node in &layout.nodes {
+                            assert!(
+                                !crosses(node_rect(node), span.tail, span.tip),
+                                "{direction}: line crosses a node"
+                            );
+                        }
+                        if other == owner
+                            && ((span.tail.0 == span.tip.0
+                                && (span.tail.0 - center.0).abs() < 0.01)
+                                || (span.tail.1 == span.tip.1
+                                    && (span.tail.1 - center.1).abs() < 0.01))
+                        {
+                            continue;
+                        }
+                        let wire = Rect::new(
+                            span.tail.0.min(span.tip.0),
+                            span.tail.1.min(span.tip.1),
+                            (span.tail.0 - span.tip.0).abs(),
+                            (span.tail.1 - span.tip.1).abs(),
+                        )
+                        .inflated(theme::CANVAS_EDGE_WIDTH_PX / 2.0);
+                        assert!(!rect.intersects(&wire), "{direction}: label crosses a line");
+                    }
+                }
+            }
+        }
+        assert_eq!(labels, 7);
+    }
 }

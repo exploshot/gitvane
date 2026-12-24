@@ -197,6 +197,7 @@ pub struct PullRequestPanel {
     bar: PullRequestBarState,
     ci: Option<CiInsightsBody>,
     conversation: Option<Vec<ConversationComment>>,
+    stack: crate::model::ReviewStackNav,
     linked_issues: LinkedIssueKeys,
     offline: RepositoryOfflineMarks,
     offline_generation: u64,
@@ -282,6 +283,7 @@ impl PullRequestPanel {
             bar: PullRequestBarState::default(),
             ci: None,
             conversation: None,
+            stack: crate::model::ReviewStackNav::Pending,
             linked_issues: LinkedIssueKeys::default(),
             offline: RepositoryOfflineMarks::new(),
             offline_generation: 0,
@@ -793,11 +795,26 @@ impl PullRequestPanel {
         self.bar.reset();
         self.ci = None;
         self.conversation = None;
+        self.stack = crate::model::ReviewStackNav::Pending;
         self.load_outbox(cx);
         cx.notify();
     }
 
     fn load_selected_details(&mut self, cx: &mut Context<Self>) {
+        if let Some(row) = self.selected_row() {
+            let key = row.key.clone();
+            self.stack = crate::model::ReviewStackNav::Pending;
+            crate::views::conversation::spawn_review_stack(
+                self.runtime.repositories().cloned(),
+                &row,
+                self.jobs.clone(),
+                self.messages.clone(),
+                move |panel: &mut Self| {
+                    (panel.selected.as_ref() == Some(&key)).then_some(&mut panel.stack)
+                },
+                cx,
+            );
+        }
         self.refresh_merge_options(false, cx);
         self.load_ci(cx);
     }
@@ -1309,6 +1326,7 @@ impl PullRequestPanel {
             (None, Some(row)) => pull_request_detail(
                 &PullRequestDetail {
                     placement: DetailPlacement::Pane,
+                    stack: &self.stack,
                     row,
                     ci: self.ci.as_ref(),
                     preview: None,

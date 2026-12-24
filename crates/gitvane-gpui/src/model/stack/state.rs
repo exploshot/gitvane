@@ -628,7 +628,9 @@ impl StackModel {
                 .candidates
                 .iter()
                 .enumerate()
-                .map(|(index, candidate)| candidate_row(index, candidate, trunk))
+                .map(|(index, candidate)| {
+                    candidate_row(index, candidate, &data.listing.stacks, trunk)
+                })
                 .chain(
                     data.remote.stacks.iter().enumerate().map(|(index, stack)| {
                         remote_candidate_row(index, stack, pull_requests, trunk)
@@ -753,11 +755,15 @@ impl StackModel {
         let hidden = hidden_branches(selected, collapsed);
         let (nodes, edges, kept) = pruned(selected, &hidden);
         let (rails, trunk_rail) = stack_rails(&nodes, &edges, trunk);
-        let total = rails.len();
+        let mut numbers = vec![0; selected.nodes.len()];
+        for (position, index) in
+            stack_order(&selected.nodes, &selected.edges).into_iter().enumerate()
+        {
+            numbers[index] = selected.nodes.len() - position;
+        }
         let table = rails
             .into_iter()
-            .enumerate()
-            .map(|(position, (visible_index, rail))| {
+            .map(|(visible_index, rail)| {
                 let index = kept[visible_index];
                 let node = &selected.nodes[index];
                 let below = descendants(&children, node.branch_name.as_str()).len();
@@ -766,7 +772,7 @@ impl StackModel {
                 let summary = node_summary(data, &node.branch_name);
                 let linked = linked_pull_request(node, pull_requests);
                 StackTableRow {
-                    number: (total - position).to_string(),
+                    number: numbers[index].to_string(),
                     rail,
                     title: layer_title(node, summary),
                     branch: node.branch_name.clone(),

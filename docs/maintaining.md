@@ -33,6 +33,24 @@ It runs at most eight jobs side by side: musl clippy, the credential attribute t
 
 It is informational only, never the proof for landing: the pull request's own branch can change this very workflow file, so a green run here says nothing about code a maintainer has not yet read. "Verify a contribution" above remains the only gate that matters, and the only one GitHub's branch protection requires.
 
+## Releases and backports
+
+1. Set the version in `Cargo.toml` on `main`, at most once per version, and write what is new for users.
+2. Run the full `make verify` on the exact commit that will carry the tag. It has to be green.
+3. Push the tag, once: a `v*` tag cannot be moved or deleted. `v0.1.0-beta.1` and `v0.1.0-rc.1` are test versions of `0.1.0`; `v0.1.0` is the release. The tag push builds and checks both packages.
+4. Make the draft: `gh workflow run desktop-bundles.yml --ref <tag> -f publish=true`. This run builds the packages again. The rule is in `tools/ci/release_draft.py`: a test version may come without Apple's paid signature and is marked as a pre-release, a release needs a notarized macOS app.
+5. Download the files from the draft, compare them with `SHA256SUMS` and install them on a clean Mac and a clean Ubuntu.
+6. Read the notes of the draft, correct them and publish.
+
+**When a version is bad:** do not replace its files. Say so in its notes, fix the fault on `main` and publish the next version.
+
+**Backports.** Before 1.0 only the newest version gets fixes. From 1.0 on:
+
+- A branch `release/<major>.<minor>` is made only when a fix is needed there.
+- The fix lands on `main` first and is then picked into the branch. Only fixes for security and data loss are picked.
+- The same checks and the same release steps apply.
+- `SECURITY.md` names the supported versions.
+
 ## Settings of the public repository
 
 | Where | Setting |

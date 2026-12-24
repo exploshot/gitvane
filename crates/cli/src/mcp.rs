@@ -1827,53 +1827,21 @@ async fn run_tool(
             let closed = target.close().await;
             Failure::settle(output, closed)
         }
-        Command::Log {
-            limit,
-            cursor,
-            graph,
-            author,
-            since,
-            until,
-            oneline,
-            follow,
-            refs,
-            pickaxe_string,
-            pickaxe_regex,
-            path,
-            paths,
-        } => {
-            let bounded_limit = if follow.is_some()
-                || path.is_some()
-                || !paths.is_empty()
-                || pickaxe_string.is_some()
-                || pickaxe_regex.is_some()
+        mut command => {
+            if let Command::Log {
+                limit, follow, path, paths, pickaxe_string, pickaxe_regex, ..
+            } = &mut command
+                && follow.is_none()
+                && path.is_none()
+                && paths.is_empty()
+                && pickaxe_string.is_none()
+                && pickaxe_regex.is_none()
             {
-                limit
-            } else {
-                Some(limit.map_or(MCP_LOG_PAGE_LIMIT, |value| value.min(MCP_LOG_PAGE_LIMIT)))
-            };
-            run_contained(
-                Command::Log {
-                    limit: bounded_limit,
-                    cursor,
-                    graph,
-                    author,
-                    since,
-                    until,
-                    oneline,
-                    follow,
-                    refs,
-                    pickaxe_string,
-                    pickaxe_regex,
-                    path,
-                    paths,
-                },
-                &cli.global,
-                None,
-            )
-            .await
+                *limit =
+                    Some(limit.map_or(MCP_LOG_PAGE_LIMIT, |value| value.min(MCP_LOG_PAGE_LIMIT)));
+            }
+            run_contained(command, &cli.global, None).await
         }
-        command => run_contained(command, &cli.global, None).await,
     }
 }
 

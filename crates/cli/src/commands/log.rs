@@ -1,5 +1,7 @@
 use crate::commands::revision::resolve_revision;
-use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch};
+use crate::reply::{
+    Failure, OperationResult, Output, expect_read, expect_variant, result_mismatch,
+};
 use crate::target::Target;
 use crate::views::{self, short_sha};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -165,13 +167,6 @@ struct PathLogRequest<'a> {
     refs: &'a [String],
     paths: &'a [String],
     limit: Option<u32>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PathLogPage<'a> {
-    operation: &'static str,
-    data: PathLogData<'a>,
 }
 
 #[derive(Serialize)]
@@ -386,7 +381,7 @@ async fn path_history(
     let cursor_line = next_cursor.as_ref().map(cursor_line);
     let output = Output::new(
         COMMAND,
-        &PathLogPage {
+        &OperationResult {
             operation: PATH_HISTORY_OPERATION,
             data: PathLogData {
                 request: PathLogRequest { refs: &selection.refs, paths: &selection.paths, limit },

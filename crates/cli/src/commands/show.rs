@@ -1,6 +1,6 @@
 use crate::commands::diff::stat_entries;
 use crate::commands::revision::resolve_revision;
-use crate::reply::{Failure, Output, expect_read};
+use crate::reply::{Failure, OperationResult, Output, expect_read};
 use crate::target::Target;
 use crate::views;
 use serde::Serialize;
@@ -22,12 +22,6 @@ struct ShowResult {
     commit: CommitNode,
     files: Vec<DiffFile>,
     stats: Vec<DiffFileStats>,
-}
-
-#[derive(Serialize)]
-struct ShowListing {
-    operation: &'static str,
-    data: ShowResult,
 }
 
 pub async fn run(
@@ -60,7 +54,7 @@ pub async fn run(
         let text = header(&commit);
         return Output::new(
             COMMAND,
-            &ShowListing {
+            &OperationResult {
                 operation: COMMAND,
                 data: ShowResult { commit, files: Vec::new(), stats: Vec::new() },
             },
@@ -76,7 +70,7 @@ pub async fn run(
         let text = format!("{}\n\n{}", header(&commit), views::diff_stats(&stats));
         return Output::new(
             COMMAND,
-            &ShowListing {
+            &OperationResult {
                 operation: COMMAND,
                 data: ShowResult { commit, files: Vec::new(), stats },
             },
@@ -94,19 +88,16 @@ pub async fn run(
         .for_each(|line| line.raw_content.clear());
     Output::new(
         COMMAND,
-        &ShowListing { operation: COMMAND, data: ShowResult { commit, files, stats: Vec::new() } },
+        &OperationResult {
+            operation: COMMAND,
+            data: ShowResult { commit, files, stats: Vec::new() },
+        },
         text,
     )
 }
 
 fn header(commit: &CommitNode) -> String {
     format!("{COMMIT_PREFIX}{}\n{}", views::sanitize(&commit.sha), views::sanitize(&commit.summary))
-}
-
-#[derive(Serialize)]
-struct ShowFileAtRevision {
-    operation: &'static str,
-    data: ShowFileAtRevisionData,
 }
 
 #[derive(Serialize)]
@@ -134,7 +125,7 @@ async fn file_at_revision(target: &Target, revision: &str, path: &str) -> Result
         .map_err(|_| Error::FileInspectionRefused { path: path.clone(), reason: BINARY_FILE })?;
     Output::new(
         COMMAND,
-        &ShowFileAtRevision {
+        &OperationResult {
             operation: COMMAND,
             data: ShowFileAtRevisionData { revision: sha, path, content: content.clone() },
         },

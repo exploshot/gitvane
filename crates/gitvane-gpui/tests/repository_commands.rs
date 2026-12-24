@@ -347,7 +347,6 @@ fn rejected_push_pull_failure_keeps_dialog_and_does_not_push() {
 #[test]
 fn rejected_push_overwrite_confirms_and_replaces_the_remote_branch() {
     use crate::{click_support::click, git_fixture::git, repository_mount, support};
-    use gitvane_gpui::element_ids::DISCARD_CONFIRM_ID;
 
     let (root, tokio, repository, remote_oid) = rejected_push_feature_fixture();
     let local_head = git(&repository, &["rev-parse", "HEAD"]);
@@ -357,9 +356,9 @@ fn rejected_push_overwrite_confirms_and_replaces_the_remote_branch() {
     open_rejected_push(window, &jobs);
     click(window, "rejected-push-overwrite".into());
     repository_mount::wait_until(window, "overwrite confirmation shown", |window| {
-        support::bounds(window, DISCARD_CONFIRM_ID.into()).is_some()
+        support::bounds(window, "rejected-push-overwrite-confirm".into()).is_some()
     });
-    click(window, DISCARD_CONFIRM_ID.into());
+    click(window, "rejected-push-overwrite-confirm".into());
     repository_mount::wait_until(window, "remote branch was overwritten", |_| {
         git(&root.path().join("remote.git"), &["rev-parse", "refs/heads/feature"]) == local_head
     });
@@ -372,7 +371,6 @@ fn rejected_push_overwrite_confirms_and_replaces_the_remote_branch() {
 fn rejected_push_overwrite_reloads_when_remote_moves_before_confirm() {
     use crate::repository_mount::commit_files;
     use crate::{click_support::click, git_fixture::git, repository_mount, support};
-    use gitvane_gpui::element_ids::DISCARD_CONFIRM_ID;
 
     let (root, tokio, repository, remote_oid) = rejected_push_feature_fixture();
     let local_head = git(&repository, &["rev-parse", "HEAD"]);
@@ -382,7 +380,7 @@ fn rejected_push_overwrite_reloads_when_remote_moves_before_confirm() {
     open_rejected_push(window, &jobs);
     click(window, "rejected-push-overwrite".into());
     repository_mount::wait_until(window, "overwrite confirmation shown", |window| {
-        support::bounds(window, DISCARD_CONFIRM_ID.into()).is_some()
+        support::bounds(window, "rejected-push-overwrite-confirm".into()).is_some()
     });
     assert_eq!(
         git(&root.path().join("remote.git"), &["rev-parse", "refs/heads/feature"]),
@@ -392,7 +390,7 @@ fn rejected_push_overwrite_reloads_when_remote_moves_before_confirm() {
     commit_files(&seed, &[("remote2.txt".into(), "remote again\n".into())], "remote again");
     git(&seed, &["push", "--quiet", "../remote.git", "HEAD:refs/heads/feature"]);
     let moved_oid = git(&seed, &["rev-parse", "HEAD"]);
-    click(window, DISCARD_CONFIRM_ID.into());
+    click(window, "rejected-push-overwrite-confirm".into());
     repository_mount::wait_until(window, "dialog reloaded with the moved remote", |window| {
         jobs.read_with(&*window, |jobs, _| jobs.active_count() == 0)
             && support::bounds(window, "rejected-push-overwrite".into()).is_some()

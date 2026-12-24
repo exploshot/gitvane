@@ -915,7 +915,7 @@ impl RepositoryView {
                         })
                     },
                 )
-                .multiline(theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX)
+                .multiline(theme::REWORD_MESSAGE_FIELD_HEIGHT_PX)
                 .autofocus(true)
                 .into_any_element(),
             )

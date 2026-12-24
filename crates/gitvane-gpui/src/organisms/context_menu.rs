@@ -172,19 +172,21 @@ fn prompt(field: AnyElement, on_action: &ContextHandler) -> Div {
         .debug_selector(|| CONTEXT_PROMPT_SELECTOR.to_owned())
         .p_2()
         .child(field)
-        .child(
-            layout::row(layout::LOOSE)
-                .child(secondary_button(
-                    CONTEXT_PROMPT_SUBMIT_ID,
-                    copy::PROMPT_SUBMIT,
-                    action_click(on_action, ContextAction::Submit),
-                ))
-                .child(text_action(
-                    CONTEXT_PROMPT_CANCEL_ID,
-                    copy::CANCEL,
-                    action_press(on_action, ContextAction::Cancel),
-                )),
-        )
+        .child(prompt_actions(on_action))
+}
+
+fn prompt_actions(on_action: &ContextHandler) -> Div {
+    layout::row(layout::LOOSE)
+        .child(secondary_button(
+            CONTEXT_PROMPT_SUBMIT_ID,
+            copy::PROMPT_SUBMIT,
+            action_click(on_action, ContextAction::Submit),
+        ))
+        .child(text_action(
+            CONTEXT_PROMPT_CANCEL_ID,
+            copy::CANCEL,
+            action_press(on_action, ContextAction::Cancel),
+        ))
 }
 
 pub fn context_menu(
@@ -246,18 +248,22 @@ pub fn reword_modal(
     consequence: &ConsequenceView,
     on_action: &ContextHandler,
 ) -> AnyElement {
-    let panel = surface(SurfaceVariant::Menu).gap_2().child(section_title(title));
-    let panel = panel
-        .child(super::discard_confirmation::warning_slot(
-            CONTEXT_PROMPT_SELECTOR,
-            consequence.lines.iter().cloned().map(|line| muted_text(line).into_any_element()),
-        ))
-        .child(
-            div()
-                .h(px(theme::BUTTON_H_PX))
-                .children(consequence.prefer_revert.then(|| revert_action(on_action))),
-        );
-    deferred(modal_frame(panel.child(prompt(field, on_action)))).with_priority(1).into_any_element()
+    let warning = super::discard_confirmation::warning_slot(
+        CONTEXT_PROMPT_SELECTOR,
+        consequence.lines.iter().cloned().map(|line| muted_text(line).into_any_element()),
+    );
+    let actions = prompt_actions(on_action)
+        .h(px(theme::BUTTON_H_PX))
+        .child(div().flex_1())
+        .children(consequence.prefer_revert.then(|| revert_action(on_action)));
+    let form = layout::column(layout::NORMAL)
+        .debug_selector(|| CONTEXT_PROMPT_SELECTOR.to_owned())
+        .p_2()
+        .child(field)
+        .child(warning)
+        .child(actions);
+    let panel = surface(SurfaceVariant::Menu).gap_2().child(section_title(title)).child(form);
+    deferred(modal_frame(panel)).with_priority(1).into_any_element()
 }
 
 pub fn confirmation_modal(

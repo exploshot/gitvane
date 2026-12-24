@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Create a draft GitHub Release; requires a v* tag ref and the Apple signing secrets
+        description: Create a draft GitHub Release; requires a v* tag ref; without a -beta.N or -rc.N suffix also the Apple signing secrets
         type: boolean
         default: false
   push:
@@ -151,8 +151,8 @@ jobs:
             test "$(cat "dist/gpui-bundle-$target/source-revision.txt")" = "$GITHUB_SHA"
             (cd "dist/gpui-bundle-$target" && sha256sum -c SHA256SUMS)
           done
-          test "$(cat dist/gpui-bundle-macos/signing.txt)" = notarized
           mkdir dist/release
+          python3 tools/ci/release_draft.py "$GITHUB_REF_NAME" dist/gpui-bundle-macos/signing.txt dist/gpui-bundle-linux dist/release-notes.md > dist/release-flags
           cp dist/gpui-bundle-linux/*.deb dist/gpui-bundle-macos/*.app.zip dist/release/
           test "$(find dist/release -type f | wc -l)" -eq 2
           (cd dist/release && sha256sum -- * > SHA256SUMS)
@@ -160,7 +160,7 @@ jobs:
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/release/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "GitVane $GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/release/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "GitVane $GITHUB_REF_NAME" --generate-notes --notes-file dist/release-notes.md $(cat dist/release-flags)
 
       - name: Leave tailnet
         if: always()

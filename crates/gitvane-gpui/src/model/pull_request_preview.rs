@@ -670,6 +670,7 @@ impl PreviewModel {
     fn fill_open(&self, view: &mut PreviewPanelView, opened: &PreviewReviewState) {
         view.can_refresh = !self.busy;
         match opened.settings.as_ref() {
+            None if opened.preconditions.iter().any(|reason| reason.is_image()) => {}
             None => view.notice = Some(copy::PREVIEW_NO_CONFIGURATION),
             Some(settings) => {
                 let proposal = &settings.proposal;

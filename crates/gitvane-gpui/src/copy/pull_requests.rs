@@ -56,7 +56,6 @@ pub const PR_NO_ACCOUNT_DETAIL: &str =
 pub const PR_OPEN_ACCOUNTS: &str = "Open accounts settings";
 pub const PR_REFRESH: &str = "Sync";
 pub const PR_VIEW_EMPTY: &str = "No pull requests yet";
-pub const PR_VIEW_EMPTY_DETAIL: &str = "Connect a provider account to see your inbox.";
 pub const PR_DRAFT: &str = "Draft";
 pub const PR_YOUR_REVIEW_REQUESTED: &str = "Your review requested";
 pub const PR_CHANGE_SIZE_TOO_LARGE: &str = "Too large to size";

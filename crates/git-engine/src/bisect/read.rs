@@ -155,12 +155,11 @@ fn read_bounded_bisect_file(
     name: &str,
     max_bytes: u64,
 ) -> Result<Option<Vec<u8>>, Error> {
-    let Some(mut file) = open_bisect_file(repo, name)? else {
+    let Some(file) = open_bisect_file(repo, name)? else {
         return Ok(None);
     };
     let mut buffer = Vec::new();
     let read = file
-        .by_ref()
         .take(max_bytes.saturating_add(1))
         .read_to_end(&mut buffer)
         .map_err(|error| Error::Git { operation: READ_OPERATION, detail: error.to_string() })?;

@@ -239,6 +239,7 @@ pub use agent_setup::{
 };
 pub use agent_start_question::{
     AccountPreferenceQuestion, AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart,
+    StartAnswer,
 };
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,

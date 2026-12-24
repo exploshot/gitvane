@@ -906,16 +906,13 @@ impl AgentsView {
                     self.task = None;
                 }
             }
-            AgentRunAction::ChooseAgentAccess(choice) => self.answer_agent_access(choice, cx),
-            AgentRunAction::ConfirmForkRun => self.confirm_fork_run(cx),
+            AgentRunAction::PickStartAnswer(answer) => self.start_question.pick(answer),
+            AgentRunAction::ConfirmStartAnswer => self.confirm_start_answer(cx),
             AgentRunAction::CancelStartQuestion => self.start_question.cancel(),
             AgentRunAction::OpenAgentAccessQuestion => {
                 if let Some(path) = self.repository.clone() {
                     self.start_question.open_choice(path);
                 }
-            }
-            AgentRunAction::ChooseAccountPreference(key_account_use) => {
-                self.answer_account_preference(key_account_use, cx)
             }
         }
         cx.notify();

@@ -24,12 +24,12 @@ use crate::model::{
     agent_choice_label,
 };
 use crate::molecules::{
-    SettingRowMeta, empty_state, setting_row_frame, settings_group, settings_groups,
+    SettingRowMeta, empty_state, radio_row, setting_row_frame, settings_group, settings_groups,
     settings_row_frame,
 };
 use crate::organisms::{
-    SettingsPageHeader, agent_access_option_row, discard_confirmation, settings_nav_group,
-    settings_page, settings_shell, settings_tree_frame, settings_tree_row, tracker_empty_line,
+    SettingsPageHeader, discard_confirmation, settings_nav_group, settings_page, settings_shell,
+    settings_tree_frame, settings_tree_row, tracker_empty_line,
 };
 use crate::theme;
 
@@ -193,13 +193,12 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
         .child(muted_text(copy::agent_access_active_run_count(body.active_runs)))
         .into_any_element();
     let options = AGENT_ACCESS_OPTIONS.map(|(id, label, detail, choice)| {
-        agent_access_option_row(
-            id,
+        radio_row(
+            id.into(),
             label,
-            detail,
+            Some(detail.into()),
             body.current == Some(choice),
-            RepositorySettingsAction::SetAgentChoice(choice),
-            on_action,
+            Box::new(action_click(on_action, RepositorySettingsAction::SetAgentChoice(choice))),
         )
         .into_any_element()
     });

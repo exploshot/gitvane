@@ -40,6 +40,7 @@ const GIT_NOT_ALLOWED: &str =
     "Reviews that were shared stay out of Git until you run gv space unlink --allow-git\n";
 const PENDING: &str = "yes, run gv space sync";
 const NOT_PENDING: &str = "no";
+const REMOVED_MEMBER_WORD: &str = "removed member";
 const MEMBER_PREFIX_CHARS: usize = 8;
 const LOSS_WARNING: &str = "Without this code the space is lost when all your devices are lost. \
     The code does not replace your GitVane account: without the account the relay refuses the space.";
@@ -94,13 +95,14 @@ pub fn account_spaces(spaces: &[RelaySpace]) -> String {
 }
 
 pub fn members(status: &SpaceStatus) -> Result<String> {
-    let rows = status
-        .devices
-        .iter()
-        .map(|device| {
+    let held = status.devices.iter().map(|device| (device, role_word(device.role)));
+    let gone = status.removed_members.iter().map(|device| (device, REMOVED_MEMBER_WORD));
+    let rows = held
+        .chain(gone)
+        .map(|(device, role)| {
             Ok([
                 sanitize(&device.label),
-                role_word(device.role).to_owned(),
+                role.to_owned(),
                 device.member_id.chars().take(MEMBER_PREFIX_CHARS).collect(),
                 fingerprint(&device.device_id)?,
                 device.device_id.clone(),

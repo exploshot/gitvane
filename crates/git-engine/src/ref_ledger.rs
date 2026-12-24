@@ -13,10 +13,22 @@ use crate::path_identity::encode;
 use crate::repository::git_err;
 use crate::validation::is_absent;
 
+pub(crate) const DISCARD_REF_PREFIX: &str = "refs/ngg/discard/";
+pub(crate) const UNDO_REF_PREFIX: &str = "refs/ngg/undo/";
+pub(crate) const RECOVERY_REF_PREFIXES: [&str; 2] = [DISCARD_REF_PREFIX, UNDO_REF_PREFIX];
 pub(crate) const RECOVERY_MARKER_ROOT: &str = "gitvane";
 const OBJECTS_DIRECTORY: &str = "objects";
 const OBJECT_FOLDER_LENGTH: usize = 2;
 const MAIN_WORKTREE: &str = "main";
+
+// NGG-4364: discard/undo refs only protect objects from gc, never reachable.
+pub(crate) fn is_recovery_ref(name: &str) -> bool {
+    is_recovery_ref_bytes(name.as_bytes())
+}
+
+pub(crate) fn is_recovery_ref_bytes(name: &[u8]) -> bool {
+    RECOVERY_REF_PREFIXES.iter().any(|prefix| name.starts_with(prefix.as_bytes()))
+}
 
 pub(crate) fn unix_now() -> Result<i64, Error> {
     SystemTime::now()

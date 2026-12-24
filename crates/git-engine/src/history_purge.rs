@@ -556,7 +556,7 @@ fn ensure_no_remaining_purge_references(
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
-        if crate::ref_prefixes::is_recovery_ref(name) {
+        if crate::ref_ledger::is_recovery_ref(name) {
             continue;
         }
         if pending_backups.get(name).is_some_and(|old_oid| {

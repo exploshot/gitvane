@@ -6,7 +6,7 @@ use shared_errors::Error;
 use shared_types::{UndoKind, UndoStep, UndoStepStatus, UndoStepsListing};
 
 use crate::git_environment::GitEnvironmentPolicy;
-use crate::ref_prefixes::UNDO_REF_PREFIX;
+use crate::ref_ledger::UNDO_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::sequence_state::repository_operation_in_progress;
 

@@ -343,7 +343,7 @@ impl LocalBranchScan {
         for reference in self.repository.references().map_err(|err| git_err(OPERATION, err))? {
             let reference = reference.map_err(|err| git_err(OPERATION, err))?;
             let name = reference.name_bytes();
-            if crate::ref_prefixes::is_recovery_ref_bytes(name) {
+            if crate::ref_ledger::is_recovery_ref_bytes(name) {
                 continue;
             }
             targets.push(ReferenceTarget {
@@ -593,7 +593,7 @@ fn branch_tip_reachable_from_other_ref(
         let name = reference.name().map_err(|err| git_err(OPERATION, err))?;
         if is_branch_own_ref(name, branch)
             || is_removal_backup_ref(name)
-            || crate::ref_prefixes::is_recovery_ref(name)
+            || crate::ref_ledger::is_recovery_ref(name)
         {
             continue;
         }

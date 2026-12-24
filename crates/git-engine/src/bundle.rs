@@ -75,7 +75,7 @@ pub fn bundle_create(
     if request.all {
         command
             .args(
-                crate::ref_prefixes::RECOVERY_REF_PREFIXES
+                crate::ref_ledger::RECOVERY_REF_PREFIXES
                     .map(|prefix| format!("{GIT_EXCLUDE_FLAG}{prefix}{RECOVERY_REF_GLOB_SUFFIX}")),
             )
             .arg(GIT_ALL);

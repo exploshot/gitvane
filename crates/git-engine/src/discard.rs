@@ -24,7 +24,7 @@ use crate::external_filter::with_clean_filters;
 use crate::git_environment::{GitEnvironmentPolicy, capture_capped_output};
 use crate::merge_cleanup::is_hidden;
 use crate::path_identity::encode;
-use crate::ref_prefixes::DISCARD_REF_PREFIX;
+use crate::ref_ledger::DISCARD_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::reset::diff_paths;
 use crate::sequence_state::repository_operation_in_progress;

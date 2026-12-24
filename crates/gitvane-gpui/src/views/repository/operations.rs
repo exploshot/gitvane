@@ -693,7 +693,7 @@ impl RepositoryView {
                     Some((summary, capture)) => {
                         self.announce_discard(summary, &capture, self.path.clone(), cx)
                     }
-                    None if integrated => self.announce_integration(cx),
+                    None if integrated => self.announce(copy::INTEGRATION_APPLIED, cx),
                     None => self.announce(copy::job_finished(job), cx),
                 }
             }
@@ -844,7 +844,7 @@ impl RepositoryView {
                     None => {
                         view.close_finished(false, cx);
                         view.warn_leftover(outcome.leftover(), cx);
-                        view.announce_integration(cx);
+                        view.announce(copy::INTEGRATION_APPLIED, cx);
                         view.load_recoverable(cx);
                         view.reload(cx);
                     }

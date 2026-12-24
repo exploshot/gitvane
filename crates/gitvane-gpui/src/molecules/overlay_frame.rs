@@ -5,10 +5,21 @@ use gpui::{
 
 use crate::atoms::FocusRing;
 use crate::element_ids::KEY_ESCAPE;
-use crate::shortcuts::{FocusNext, FocusPrev};
+use crate::shortcuts::{FocusNext, FocusPrev, MODAL_CONTEXT, RedoRepository, UndoRepository};
 
 pub fn backdrop() -> Div {
-    div().absolute().top_0().left_0().size_full().occlude().flex().items_center().justify_center()
+    div()
+        .key_context(MODAL_CONTEXT)
+        .capture_action(|_: &UndoRepository, _, cx| cx.stop_propagation())
+        .capture_action(|_: &RedoRepository, _, cx| cx.stop_propagation())
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
 }
 
 pub fn dismissable_overlay(

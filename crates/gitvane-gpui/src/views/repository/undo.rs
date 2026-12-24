@@ -13,15 +13,15 @@ impl RepositoryView {
     pub(super) fn load_undo_steps(&mut self, cx: &mut Context<Self>) {
         self.undo.epoch = self.undo.epoch.wrapping_add(1);
         let epoch = self.undo.epoch;
-        self.undo.listing = None;
         let reading = self.runtime.read_operation(
             self.path.clone(),
             ReadOperation::ListUndoSteps {},
             ReadResult::into_list_undo_steps,
         );
-        self.spawn_loading(copy::UNDO_LOAD_JOB, reading, cx, move |view, result, _| {
+        self.spawn_restore(reading, cx, move |view, result, cx| {
             if view.undo.epoch == epoch {
                 view.undo.listing = Some(result);
+                cx.notify();
             }
         });
     }
@@ -164,19 +164,6 @@ impl RepositoryView {
             },
         );
         cx.notify();
-    }
-
-    pub(super) fn announce_integration(&mut self, cx: &mut Context<Self>) {
-        let action = self.retry_action(copy::UNDO_LABEL, cx, |view, cx| view.start_undo(false, cx));
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(
-                MessageSeverity::Info,
-                copy::INTEGRATION_APPLIED,
-                None,
-                Some(action),
-                cx,
-            )
-        });
     }
 
     pub(super) fn git_undo_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

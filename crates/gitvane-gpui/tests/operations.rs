@@ -975,11 +975,11 @@ fn undo_toolbar_bounds_stay_fixed_while_loading_disabled_and_enabled() {
 }
 
 #[test]
-fn undo_shortcut_in_text_field_leaves_the_git_step_alone() {
+fn git_undo_redo_keys_work_outside_inputs_and_leave_inputs_and_modals_alone() {
     use crate::{click_support::click, git_fixture::git, repository_mount, support};
     use gitvane_gpui::{
         element_ids::*,
-        shortcuts::{Chord, Platform},
+        shortcuts::{CODE_EDITOR_CONTEXT, Chord, MODAL_CONTEXT, Platform, TEXT_FIELD_CONTEXT},
     };
     let (root, tokio, repository) = undo_fixture();
     repository_mount::commit_files(
@@ -992,17 +992,88 @@ fn undo_shortcut_in_text_field_leaves_the_git_step_alone() {
     let before = git(&repository, &["rev-parse", "HEAD"]);
     let mut cx = gpui::TestAppContext::single();
     support::install_shortcuts(&mut cx);
-    let (_, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let (shell, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
     undo_jobs_idle(window, &dashboard);
-    click(window, COMPOSER_SUMMARY_ID.into());
-    window.simulate_input("text undo");
-    support::redraw(window);
-    let key = Chord::parse("Mod+KeyZ").expect("chord").keystroke(Platform::current());
-    window.simulate_keystrokes(&key);
-    undo_jobs_idle(window, &dashboard);
-    assert_eq!(git(&repository, &["rev-parse", "HEAD"]), before);
-    click(window, REPOSITORY_UNDO_ID.into());
-    repository_mount::wait_until(window, "Git undo button did not run", |_| {
-        git(&repository, &["rev-parse", "HEAD"]) == second
-    });
+    for (chord, current, expected) in
+        [("Mod+KeyZ", &before, &second), ("Mod+Shift+KeyZ", &second, &before)]
+    {
+        let key = Chord::parse(chord).expect("chord").keystroke(Platform::current());
+        let steps = git_engine::list_undo_steps(repository.to_str().expect("path"))
+            .expect("steps before key");
+        assert_eq!(steps.entries.len(), 1);
+        for (field, context) in
+            [(COMPOSER_SUMMARY_ID, TEXT_FIELD_CONTEXT), (SIDEBAR_FILTER_ID, "Input")]
+        {
+            click(window, field.into());
+            support::redraw(window);
+            assert!(window.update(|window, _| {
+                window.context_stack().iter().any(|entry| entry.contains(context))
+            }));
+            window.simulate_keystrokes(&key);
+            undo_jobs_idle(window, &dashboard);
+            assert_eq!(git(&repository, &["rev-parse", "HEAD"]), *current);
+            assert_eq!(
+                git_engine::list_undo_steps(repository.to_str().expect("path")).expect("steps"),
+                steps
+            );
+        }
+        click(window, commit_row_selector(current));
+        repository_mount::wait_until(window, "source edit action missing", |window| {
+            support::bounds(window, DIFF_EDIT_ID.into()).is_some()
+        });
+        click(window, DIFF_EDIT_ID.into());
+        repository_mount::wait_until(window, "source editor never focused", |window| {
+            window.update(|window, _| {
+                window.context_stack().iter().any(|entry| entry.contains(CODE_EDITOR_CONTEXT))
+            })
+        });
+        window.simulate_keystrokes(&key);
+        undo_jobs_idle(window, &dashboard);
+        assert_eq!(git(&repository, &["rev-parse", "HEAD"]), *current);
+        assert_eq!(
+            git_engine::list_undo_steps(repository.to_str().expect("path")).expect("steps"),
+            steps
+        );
+        click(window, SOURCE_CANCEL_ID.into());
+        let repository_view = shell
+            .read_with(&*window, |shell, _| shell.repository_view().cloned())
+            .expect("repository view");
+        repository_view.update(window, |view, cx| {
+            view.open_surface(gitvane_gpui::model::RepositorySurface::Discards, cx)
+        });
+        support::redraw(window);
+        assert!(window.update(|window, _| {
+            let contexts = window.context_stack();
+            contexts.iter().any(|entry| entry.contains(MODAL_CONTEXT))
+                && !contexts.iter().any(|entry| {
+                    entry.contains(TEXT_FIELD_CONTEXT)
+                        || entry.contains(CODE_EDITOR_CONTEXT)
+                        || entry.contains("Input")
+                })
+        }));
+        window.simulate_keystrokes(&key);
+        window.update(|window, cx| {
+            let action: Box<dyn gpui::Action> = if chord == "Mod+KeyZ" {
+                Box::new(gitvane_gpui::shortcuts::UndoRepository)
+            } else {
+                Box::new(gitvane_gpui::shortcuts::RedoRepository)
+            };
+            window.dispatch_action(action, cx);
+        });
+        undo_jobs_idle(window, &dashboard);
+        assert_eq!(git(&repository, &["rev-parse", "HEAD"]), *current);
+        assert_eq!(
+            git_engine::list_undo_steps(repository.to_str().expect("path")).expect("steps"),
+            steps
+        );
+        click(window, DISCARDS_CLOSE_ID.into());
+        support::redraw(window);
+        click(window, commit_row_selector(current));
+        support::redraw(window);
+        window.simulate_keystrokes(&key);
+        repository_mount::wait_until(window, "Git shortcut did not run outside inputs", |_| {
+            git(&repository, &["rev-parse", "HEAD"]) == *expected
+        });
+        undo_jobs_idle(window, &dashboard);
+    }
 }

@@ -9,7 +9,6 @@ pub const UNDO_OPERATION_IN_PROGRESS: &str = "Finish the current Git operation f
 pub const UNDO_BUSY: &str = "Wait for the current operation to finish.";
 pub const UNDO_JOB: &str = "Undoing Git step";
 pub const REDO_JOB: &str = "Redoing Git step";
-pub const UNDO_LOAD_JOB: &str = "Loading undo steps";
 pub const UNDO_FAILED: &str = "Could not undo the Git step.";
 pub const REDO_FAILED: &str = "Could not redo the Git step.";
 pub const UNDO_FILES_WARNING: &str =

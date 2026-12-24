@@ -29,6 +29,19 @@ const TEST_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const TEST_BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const RETRY_DUE_OFFSET_SECONDS: i64 = 1;
 
+#[test]
+fn conflict_retry_doubles_until_the_time_cap_even_for_extreme_attempt_counts() {
+    use gitvane_core::provider_adapter::conflict_retry_seconds;
+
+    assert_eq!(conflict_retry_seconds(0), 60);
+    assert_eq!(conflict_retry_seconds(1), 120);
+    assert_eq!(conflict_retry_seconds(2), 240);
+    assert_eq!(conflict_retry_seconds(3), 480);
+    assert_eq!(conflict_retry_seconds(4), 900);
+    assert_eq!(conflict_retry_seconds(5), 900);
+    assert_eq!(conflict_retry_seconds(u32::MAX), 900);
+}
+
 async fn sync_pull_requests_for_adapter_refreshing_facts(
     store: &SqlStore,
     adapter: &Adapter,

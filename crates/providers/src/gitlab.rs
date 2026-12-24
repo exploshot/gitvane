@@ -452,7 +452,6 @@ impl GitlabAdapter {
     pub fn capabilities(&self) -> CapabilitySet {
         gitlab_capabilities()
     }
-    // GitLab reviewers carry no team-request shape.
     pub async fn viewer_teams(&self) -> Result<shared_types::ViewerTeamsOutcome> {
         Ok(shared_types::ViewerTeamsOutcome::Unavailable(
             shared_types::PrTeamMembershipUnavailableReason::UnsupportedProvider,
@@ -869,9 +868,6 @@ impl GitlabAdapter {
         })
     }
 
-    // The source branch tip is authoritative; sha and diff_refs
-    // refresh asynchronously after a push and only gate the diff positions.
-    // A fork source may be unreadable, so a fork reads the MR's own sha.
     pub async fn verified_review_head(
         &self,
         repository: &RepositoryIdentity,
@@ -1498,7 +1494,6 @@ impl GitlabAdapter {
             |value| parse_approval_confirmation(value, self.scope().account()),
         )
     }
-    // PUT target_branch; re-read the MR and compare, no retry.
     pub async fn retarget_target_branch(
         &self,
         repository: &RepositoryIdentity,
@@ -1565,7 +1560,6 @@ impl GitlabAdapter {
         ).await?;
         map_write(outcome, |value| parse_change_request(value, self.scope().instance(), repository))
     }
-    // PUT description; re-read the MR and compare, no retry.
     pub async fn update_description(
         &self,
         repository: &RepositoryIdentity,
@@ -2319,7 +2313,7 @@ fn check_state(value: &Value) -> Result<(CheckStatus, Option<CheckConclusion>)> 
         "failed" => (CheckStatus::Completed, Some(CheckConclusion::Failure)),
         "canceled" => (CheckStatus::Completed, Some(CheckConclusion::Cancelled)),
         "skipped" => (CheckStatus::Completed, Some(CheckConclusion::Skipped)),
-        _ => (CheckStatus::Completed, None),
+        _ => return Err(wire::rejected("pipeline status")),
     })
 }
 fn pipeline_name(id: impl std::fmt::Display) -> String {

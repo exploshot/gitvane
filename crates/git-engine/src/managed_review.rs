@@ -90,6 +90,7 @@ const HEAD_SUFFIX: &str = "/head";
 const CONFIG_NAME: &str = "config";
 const HTTPS_PREFIX: &str = "https://";
 const PORT_SEPARATOR: char = ':';
+const KEY_PORT_SEPARATOR: char = '_';
 const DEFAULT_HTTPS_PORT: u16 = 443;
 const GIT_SUFFIX: &str = ".git";
 const DIRECTORY_FLAGS: OFlags =
@@ -125,6 +126,10 @@ pub struct ManagedReviewKey {
     remote_id: String,
 }
 impl ManagedReviewKey {
+    pub fn parse_with_port(host: &str, port: u16, remote_id: &str) -> Result<Self> {
+        validate_dns_host(host)?;
+        Self::parse(&review_host(host, port)?, remote_id)
+    }
     pub fn parse(host: &str, remote_id: &str) -> Result<Self> {
         validate_host(host)?;
         if remote_id.is_empty()
@@ -145,6 +150,32 @@ impl ManagedReviewKey {
     }
 }
 fn validate_host(host: &str) -> Result<()> {
+    if host.len() > MAX_LOCATOR_SEGMENT_BYTES {
+        return Err(refused(Rejection::InvalidHost));
+    }
+    let hostname = match host.split_once(KEY_PORT_SEPARATOR) {
+        Some((hostname, port)) => {
+            let number = port.parse::<u16>().map_err(|_| refused(Rejection::InvalidHost))?;
+            if number == DEFAULT_HTTPS_PORT || review_host(hostname, number)? != host {
+                return Err(refused(Rejection::InvalidHost));
+            }
+            hostname
+        }
+        None => host,
+    };
+    validate_dns_host(hostname)
+}
+fn review_host(host: &str, port: u16) -> Result<String> {
+    if port == 0 {
+        return Err(refused(Rejection::InvalidHost));
+    }
+    Ok(if port == DEFAULT_HTTPS_PORT {
+        host.to_owned()
+    } else {
+        format!("{host}{KEY_PORT_SEPARATOR}{port}")
+    })
+}
+fn validate_dns_host(host: &str) -> Result<()> {
     if host.is_empty()
         || host.len() > MAX_HOST_BYTES
         || host.parse::<IpAddr>().is_ok()
@@ -179,14 +210,14 @@ impl ManagedReviewRemote {
         let (authority, path) =
             remainder.split_once('/').ok_or_else(|| refused(Rejection::InvalidLocator))?;
         let (host, port) = match authority.split_once(PORT_SEPARATOR) {
-            Some((host, port)) => (
-                host,
-                Some(port.parse::<u16>().map_err(|_| refused(Rejection::UnsafeTransport))?)
-                    .filter(|port| *port != DEFAULT_HTTPS_PORT),
-            ),
-            None => (authority, None),
+            Some((host, port)) => {
+                (host, port.parse::<u16>().map_err(|_| refused(Rejection::UnsafeTransport))?)
+            }
+            None => (authority, DEFAULT_HTTPS_PORT),
         };
-        if host != expected_host {
+        validate_dns_host(host).map_err(|_| refused(Rejection::UnsafeTransport))?;
+        let host_key = review_host(host, port).map_err(|_| refused(Rejection::UnsafeTransport))?;
+        if host_key != expected_host {
             return Err(refused(Rejection::OriginMismatch));
         }
         let parts: Vec<_> = path.split('/').collect();
@@ -203,11 +234,12 @@ impl ManagedReviewRemote {
         {
             return Err(refused(Rejection::InvalidLocator));
         }
-        let authority = match port {
-            Some(port) => format!("{host}{PORT_SEPARATOR}{port}"),
-            None => host.to_owned(),
+        let authority = if port == DEFAULT_HTTPS_PORT {
+            host.to_owned()
+        } else {
+            format!("{host}{PORT_SEPARATOR}{port}")
         };
-        Ok(Self { url: format!("{HTTPS_PREFIX}{authority}/{path}"), host: host.to_owned() })
+        Ok(Self { url: format!("{HTTPS_PREFIX}{authority}/{path}"), host: host_key })
     }
     pub fn url(&self) -> &str {
         &self.url

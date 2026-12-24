@@ -35,7 +35,12 @@ async fn managed_key(
             table: REPOSITORY_TABLE,
             detail: REPOSITORY_NOT_CACHED.to_owned(),
         })?;
-    git_engine::ManagedReviewKey::parse(account.host.as_str(), &repository.remote_repository_id)
+    let origin = providers::transport::origin::InstanceOrigin::parse(&account.origin)?;
+    git_engine::ManagedReviewKey::parse_with_port(
+        account.host.as_str(),
+        origin.port(),
+        &repository.remote_repository_id,
+    )
 }
 
 pub async fn pinned_review_keys(

@@ -361,7 +361,9 @@ pub async fn fetch_object(
             }
         }
     }
-    object.verify(&body)?;
+    object
+        .verify(&body)
+        .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::ContentMismatch))?;
     Ok(body)
 }
 

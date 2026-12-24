@@ -385,7 +385,9 @@ pub use discard::{
 
 pub mod undo;
 
-pub use undo::{UndoKind, UndoOutcome, UndoRequest, UndoStep, UndoStepStatus, UndoStepsListing};
+pub use undo::{
+    UndoKind, UndoOutcome, UndoRefEffect, UndoRequest, UndoStep, UndoStepStatus, UndoStepsListing,
+};
 
 pub mod branch_integration;
 pub mod durable;

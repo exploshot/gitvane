@@ -69,8 +69,10 @@ fn begin_then_finish_records_an_applied_step() {
     let path = scratch.path();
     let environment = GitEnvironmentPolicy::ScrubInherited;
 
-    let pending =
-        begin_undo(path, head_scope(UndoKind::Commit, "Commit"), environment).unwrap().unwrap();
+    set_branch(&scratch.repo, SECOND, root);
+    let mut scope = head_scope(UndoKind::Commit, "Commit");
+    scope.branches.push(SECOND.to_owned());
+    let pending = begin_undo(path, scope, environment).unwrap().unwrap();
     let next = test_support::commit_child_tree(
         &scratch.repo,
         None,
@@ -80,6 +82,7 @@ fn begin_then_finish_records_an_applied_step() {
         &test_support::test_signature(),
     );
     set_branch(&scratch.repo, MAIN, next);
+    set_branch(&scratch.repo, SECOND, next);
     finish_undo(path, pending, environment).unwrap();
 
     let listing = list_undo_steps(path).unwrap();
@@ -87,6 +90,24 @@ fn begin_then_finish_records_an_applied_step() {
     assert_eq!(listing.entries[0].status, UndoStepStatus::Applied);
     assert_eq!(listing.entries[0].kind, UndoKind::Commit);
     assert!(listing.unreadable_entries.is_empty());
+    let effect = listing.entries[0].ref_effect.as_ref().unwrap();
+    assert_eq!(effect.name, MAIN);
+    assert_eq!(effect.before.as_deref(), Some(&root.to_string()[..7]));
+    assert_eq!(effect.after.as_deref(), Some(&next.to_string()[..7]));
+    assert_eq!(effect.additional_refs, 1);
+    let mut wire = serde_json::to_value(&listing.entries[0]).unwrap();
+    assert_eq!(wire["refEffect"]["name"], MAIN);
+    assert_eq!(wire["refEffect"]["additionalRefs"], 1);
+    assert_eq!(
+        serde_json::from_value::<shared_types::UndoStep>(wire.clone()).unwrap(),
+        listing.entries[0]
+    );
+    wire.as_object_mut().unwrap().remove("refEffect");
+    assert!(serde_json::from_value::<shared_types::UndoStep>(wire).unwrap().ref_effect.is_none());
+    let undone = git_engine::apply_undo(path, &undo_request(), environment).unwrap();
+    assert_eq!(undone.step.ref_effect.as_ref(), Some(effect));
+    let redone = git_engine::apply_redo(path, &undone.opposite, environment).unwrap();
+    assert_eq!(redone.step.ref_effect.as_ref(), Some(effect));
 }
 
 #[test]

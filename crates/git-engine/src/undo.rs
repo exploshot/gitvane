@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use git2::{ErrorCode, ObjectType, Oid, Reference, Repository, RepositoryState, Signature};
 use shared_errors::Error;
-use shared_types::{UndoKind, UndoStep, UndoStepStatus, UndoStepsListing};
+use shared_types::{UndoKind, UndoRefEffect, UndoStep, UndoStepStatus, UndoStepsListing};
 
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::ref_ledger::{UNDO_REF_PREFIX, UNDO_TAG_REF_PREFIX};
@@ -33,6 +33,7 @@ const SIGNATURE_NAME: &str = "gitvane";
 const SIGNATURE_EMAIL: &str = "gitvane@localhost";
 const UNRESOLVED_REF: &str = "reference has neither a direct nor a symbolic target";
 const MALFORMED_MANIFEST: &str = "undo entry manifest could not be parsed";
+const SHORT_OID_LENGTH: usize = 7;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", tag = "type")]
@@ -801,6 +802,32 @@ pub fn finish_undo(
     Ok(())
 }
 
+fn ref_effect(message: &UndoMessage) -> Option<UndoRefEffect> {
+    if message.status == UndoMessageStatus::Pending {
+        return None;
+    }
+    let mut changed = message.refs.iter().filter(|tracked| {
+        tracked.before != tracked.after
+            && !matches!(tracked.before, Some(RefValueRecord::Symbolic { .. }))
+            && !matches!(tracked.after, Some(RefValueRecord::Symbolic { .. }))
+    });
+    let first = changed.next()?;
+    let short_oid = |value: &Option<RefValueRecord>| match value {
+        Some(RefValueRecord::Object { oid }) => Some(oid.chars().take(SHORT_OID_LENGTH).collect()),
+        _ => None,
+    };
+    let name = match first.name.strip_prefix(crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX) {
+        Some(branch) => branch,
+        None => &first.name,
+    };
+    Some(UndoRefEffect {
+        name: name.to_owned(),
+        before: short_oid(&first.before),
+        after: short_oid(&first.after),
+        additional_refs: changed.count(),
+    })
+}
+
 pub fn list_undo_steps(repo_path: &str) -> Result<UndoStepsListing, Error> {
     let mut repo = open_repository(repo_path)?;
     let identity = crate::ref_ledger::worktree_identity(&repo);
@@ -846,6 +873,7 @@ pub fn list_undo_steps(repo_path: &str) -> Result<UndoStepsListing, Error> {
             }
         };
         entries.push(UndoStep {
+            ref_effect: ref_effect(&entry.message),
             moves_files,
             expected_entry_oid: entry.oid.to_string(),
             entry_id: entry.id,

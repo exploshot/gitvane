@@ -1,8 +1,8 @@
 use super::{render_table, sanitize};
-use shared_types::{UndoStep, UndoStepsListing};
+use shared_types::{UndoStep, UndoStepStatus, UndoStepsListing};
 
 const TITLE: &str = "Undo journal";
-const HEADERS: [&str; 5] = ["ID", "KIND", "STATUS", "CREATED_AT_MS", "LABEL"];
+const HEADERS: [&str; 6] = ["ID", "KIND", "STATUS", "CREATED_AT_MS", "LABEL", "NEXT EFFECT"];
 const EMPTY: &str = "Undo journal\nNo undo steps.\n";
 
 pub fn render(listing: &UndoStepsListing) -> String {
@@ -21,12 +21,19 @@ pub fn render(listing: &UndoStepsListing) -> String {
     text
 }
 
-fn row(step: &UndoStep) -> [String; 5] {
+fn row(step: &UndoStep) -> [String; 6] {
     [
         sanitize(&step.entry_id),
         format!("{:?}", step.kind),
         format!("{:?}", step.status),
         step.created_at_ms.to_string(),
         sanitize(&step.label),
+        effect(step),
     ]
+}
+
+fn effect(step: &UndoStep) -> String {
+    let redo = step.status == UndoStepStatus::Undone;
+    let effect = step.ref_effect.as_ref().and_then(|effect| effect.describe(redo));
+    effect.map(|effect| sanitize(&effect)).into_iter().collect()
 }

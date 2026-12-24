@@ -530,6 +530,7 @@ pub(super) fn moves_files(repo: &Repository, message: &UndoMessage) -> Result<bo
 
 fn step(entry: &UndoEntry, oid: Oid, moves_files: bool) -> UndoStep {
     UndoStep {
+        ref_effect: super::ref_effect(&entry.message),
         moves_files,
         entry_id: entry.id.clone(),
         expected_entry_oid: oid.to_string(),

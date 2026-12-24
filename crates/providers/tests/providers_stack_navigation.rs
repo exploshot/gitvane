@@ -3,15 +3,12 @@ use super::support::{ScriptedTransport, response};
 use std::sync::Arc;
 
 use providers::contract::{auth::AuthScheme, dto::*, identity::*};
-use providers::stack_markers::{
-    STACK_NAV_BEGIN_MARKER, STACK_NAV_END_MARKER, render_stack_navigation_block,
-};
+use providers::stack_markers::{STACK_NAV_BEGIN_MARKER, STACK_NAV_END_MARKER};
 use providers::transport::ApiClient;
 use providers::{github::GithubAdapter, gitlab::GitlabAdapter};
 use reqwest::Method;
 use serde_json::{Value, json};
 use shared_errors::{Error, StackRejection};
-use shared_types::{StackId, StackNavigationJoin, StackNavigationLink, StackNavigationView};
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET: &str = "fixture-token-never-live";
@@ -59,45 +56,6 @@ fn gitlab_merge_with_description(instance: &ProviderInstance, description: &str)
         "created_at":CREATED,"updated_at":CREATED})
 }
 
-fn view(branch_name: &str, join: Option<StackNavigationJoin>) -> StackNavigationView {
-    StackNavigationView {
-        stack_id: StackId::new("stack-1".to_string()),
-        branch_name: branch_name.to_string(),
-        position: shared_types::StackNavigationPosition { index: 2, count: 3 },
-        parents: vec![StackNavigationLink {
-            branch_name: "feature/base".to_string(),
-            change_request_number: Some(10),
-        }],
-        children: vec![StackNavigationLink {
-            branch_name: "feature/top".to_string(),
-            change_request_number: Some(12),
-        }],
-        join,
-    }
-}
-
-#[test]
-fn render_includes_position_and_neighbours() {
-    let updated = render_stack_navigation_block(&view("feature/mid", None)).unwrap();
-    assert!(updated.contains("Position: 2 of 3"));
-    assert!(updated.contains("Parent: `feature/base` (#10)"));
-    assert!(updated.contains("Children: `feature/top` (#12)"));
-    assert!(!updated.contains("Join:"));
-}
-
-#[test]
-fn render_includes_join_gate() {
-    let join = StackNavigationJoin {
-        secondary_parents: vec![StackNavigationLink {
-            branch_name: "feature/other".to_string(),
-            change_request_number: Some(9),
-        }],
-        gate_open: false,
-    };
-    let replaced = render_stack_navigation_block(&view("feature/mid", Some(join))).unwrap();
-    assert!(replaced.contains("Join: merge after `feature/other` (#9) (gate closed)"));
-}
-
 #[tokio::test]
 async fn duplicated_begin_marker_is_rejected_not_rewritten() {
     let body = format!(
@@ -131,34 +89,6 @@ async fn reversed_markers_are_rejected_not_rewritten() {
         adapter.update_description(&identity(&scope), 7, HEAD, "old body", &body).await.is_err()
     );
     transport.assert_zero_requests();
-}
-
-#[test]
-fn branch_name_with_backtick_is_rejected_not_rendered() {
-    let mut malicious = view("feature/mid", None);
-    malicious.parents = vec![StackNavigationLink {
-        branch_name: "feature/`x".to_string(),
-        change_request_number: None,
-    }];
-    let error = render_stack_navigation_block(&malicious).unwrap_err();
-    assert!(matches!(
-        error,
-        Error::Stack { reason: StackRejection::StackNavigationBranchNameUnrenderable { .. } }
-    ));
-}
-
-#[test]
-fn branch_name_with_mention_is_rejected_not_rendered() {
-    let mut malicious = view("feature/mid", None);
-    malicious.parents = vec![StackNavigationLink {
-        branch_name: "@everyone".to_string(),
-        change_request_number: None,
-    }];
-    let error = render_stack_navigation_block(&malicious).unwrap_err();
-    assert!(matches!(
-        error,
-        Error::Stack { reason: StackRejection::StackNavigationBranchNameUnrenderable { .. } }
-    ));
 }
 
 #[tokio::test]

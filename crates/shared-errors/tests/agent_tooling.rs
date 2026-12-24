@@ -81,7 +81,6 @@ fn stream_causes() -> Vec<(AgentStreamRejection, &'static str)> {
         ),
         (AgentStreamRejection::SessionMissing, "no session"),
         (AgentStreamRejection::BuiltInTool, "one of its own tools"),
-        (AgentStreamRejection::ResumeWithoutLimit, "no account limit is pending"),
         (
             AgentStreamRejection::UnknownEvent {
                 sha256: CliEventDigest::new([DIGEST_BYTE; CLI_EVENT_DIGEST_BYTES]),

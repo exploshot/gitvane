@@ -9,8 +9,8 @@ use shared_types::agent_tooling::{
 
 use super::{consequence_confirmation, scrim_modal};
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ScrollRegion, action_click, badge, button, meta_text,
-    muted_text, press_if, secondary_button, skeleton_block, toggle,
+    ActionHandler, BadgeTone, ButtonKind, ScrollRegion, TooltipExt, action_click, badge, button,
+    meta_text, muted_text, press_if, secondary_button, skeleton_block, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -126,8 +126,18 @@ fn saved_row(saved: &SavedToolApproval, on_action: &Handler) -> Div {
         .then(|| meta_text(copy::AGENT_TOOLING_SAVED_SHARED).truncate());
     let headline =
         format!("{}{sep}{scope}{sep}{repository}", copy::tooling_tool(saved.approval.tool()));
+    let saved_time = saved.saved_at_seconds.and_then(|seconds| {
+        let exact = chrono::DateTime::from_timestamp(seconds, 0)?.to_rfc3339();
+        let now = crate::model::times::epoch_seconds(std::time::SystemTime::now());
+        Some(
+            meta_text(crate::model::times::relative_short(seconds, now))
+                .id((gpui::ElementId::from(agent_tooling_take_back_id(&saved.id)), "saved-time"))
+                .hint(exact),
+        )
+    });
     let head = layout::inline(layout::NORMAL)
         .child(layout::flexible().truncate().child(headline))
+        .children(saved_time)
         .child(secondary_button(
             agent_tooling_take_back_id(&saved.id),
             copy::AGENT_TOOLING_TAKE_BACK,

@@ -280,8 +280,11 @@ pub async fn run_with_service(
                 return output(APPROVALS_COMMAND, &TakenBack { taken_back }, text);
             }
             let rows = service.list_saved_tool_approvals().await.map_err(safe_error)?;
-            let text =
-                if rows.is_empty() { NO_SAVED_APPROVALS.to_owned() } else { approvals_text(&rows) };
+            let text = if rows.is_empty() {
+                NO_SAVED_APPROVALS.to_owned()
+            } else {
+                approvals_text(&rows)?
+            };
             output(APPROVALS_COMMAND, &rows, text)
         }
         ToolCommand::Waiting => {
@@ -366,7 +369,9 @@ fn status_text(status: &ToolingConfigurationStatus) -> String {
     lines.join("\n")
 }
 
-fn approvals_text(rows: &[SavedToolApproval]) -> String {
+fn approvals_text(rows: &[SavedToolApproval]) -> Result<String, Error> {
+    let now =
+        providers::contract::time::Clock::unix_seconds(&providers::contract::time::SystemClock)?;
     let mut lines = rows
         .iter()
         .take(MAX_HUMAN_ROWS)
@@ -381,16 +386,24 @@ fn approvals_text(rows: &[SavedToolApproval]) -> String {
                 row.approval.tool().wire_name(),
                 row.approval.scope()
             );
-            match row.approval.run_id() {
+            let line = match row.approval.run_id() {
                 Some(run) => format!("{line}\t{run}"),
                 None => line,
-            }
+            };
+            Ok(match row.saved_at_seconds {
+                Some(saved) => {
+                    let relative = gitvane_core::relative_time::relative_short(saved, now);
+                    let exact = providers::contract::time::Timestamp::from_epoch_seconds(saved)?;
+                    format!("{line}\t{relative}\t{}", exact.as_str())
+                }
+                None => line,
+            })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, Error>>()?;
     if let Some(hidden) = rows.len().checked_sub(MAX_HUMAN_ROWS).filter(|hidden| *hidden > 0) {
         lines.push(format!("{MORE_ROWS}{hidden}"));
     }
-    lines.join("\n")
+    Ok(lines.join("\n"))
 }
 
 fn calls_text(calls: &[ToolCallRecord]) -> String {

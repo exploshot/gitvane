@@ -837,12 +837,13 @@ impl<S: ToolingSource> AgentToolingService<S> {
     pub async fn list_saved_tool_approvals(&self) -> Result<Vec<SavedToolApproval>> {
         let stored = list_tool_approvals(&self.store).await?;
         let known = self
-            .repository_paths(stored.iter().map(|(origin, _)| origin.clone()).collect())
+            .repository_paths(stored.iter().map(|(origin, _, _)| origin.clone()).collect())
             .await?;
         stored
             .into_iter()
-            .map(|(origin_repository_identity, approval)| {
+            .map(|(origin_repository_identity, approval, saved_at_seconds)| {
                 Ok(SavedToolApproval {
+                    saved_at_seconds,
                     id: saved_approval_id(&origin_repository_identity, &approval)?,
                     repository_path: known.get(&origin_repository_identity).cloned(),
                     origin_repository_identity,
@@ -856,7 +857,7 @@ impl<S: ToolingSource> AgentToolingService<S> {
         let chosen = match selection {
             TakeBack::One(id) => {
                 let mut chosen = None;
-                for (origin, approval) in list_tool_approvals(&self.store).await? {
+                for (origin, approval, _) in list_tool_approvals(&self.store).await? {
                     if saved_approval_id(&origin, &approval)? == id {
                         chosen = Some(approval);
                         break;
@@ -870,8 +871,8 @@ impl<S: ToolingSource> AgentToolingService<S> {
                 list_tool_approvals(&self.store)
                     .await?
                     .into_iter()
-                    .filter(|(origin, _)| origin == identity.as_str())
-                    .map(|(_, approval)| approval)
+                    .filter(|(origin, _, _)| origin == identity.as_str())
+                    .map(|(_, approval, _)| approval)
                     .collect()
             }
             TakeBack::All => return clear_tool_approvals(&self.store).await,

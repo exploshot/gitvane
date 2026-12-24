@@ -326,7 +326,12 @@ fn every_scope_is_listed_as_it_was_saved() {
         let saved = approval(scope, GitVaneTool::CommitDiff);
         runtime.block_on(put_tool_approval(&store, REPOSITORY, &saved)).expect("approval stored");
         let listed = runtime.block_on(list_tool_approvals(&store)).expect("saved approvals");
-        assert_eq!(listed, vec![(REPOSITORY.to_owned(), saved)]);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].0, REPOSITORY);
+        assert_eq!(listed[0].1, saved);
+        assert!(listed[0].2.is_some_and(|time| time > 0));
+        runtime.block_on(put_tool_approval(&store, REPOSITORY, &saved)).expect("saved again");
+        assert_eq!(runtime.block_on(list_tool_approvals(&store)).expect("same timestamp"), listed);
     }
 }
 
@@ -353,7 +358,7 @@ fn several_permissions_are_revoked_in_one_commit() {
     let runtime = runtime();
     save_two(&runtime, &store);
     let saved = runtime.block_on(list_tool_approvals(&store)).expect("saved approvals");
-    let saved = saved.into_iter().map(|(_, approval)| approval).collect::<Vec<_>>();
+    let saved = saved.into_iter().map(|(_, approval, _)| approval).collect::<Vec<_>>();
     assert_eq!(saved.len(), 2);
     let before = commit_count(&store);
     let revoked = runtime.block_on(revoke_tool_approvals(&store, saved)).expect("revoked");
@@ -384,4 +389,36 @@ fn an_unreadable_permission_fails_the_list_but_not_taking_back_all() {
     assert!(runtime.block_on(list_tool_approvals(&store)).is_err());
     assert_eq!(runtime.block_on(clear_tool_approvals(&store)).expect("cleared"), 3);
     assert!(runtime.block_on(list_tool_approvals(&store)).expect("none left").is_empty());
+}
+
+#[test]
+fn legacy_approvals_keep_their_permissions_without_an_invented_saved_time() {
+    let directory = scratch();
+    let path = directory.path().join(store::DURABLE_ENGINE_FILE_NAME);
+    let approval = approval(ToolApprovalScope::PerRepository, GitVaneTool::CommitDiff);
+    let key = RecordKey::new()
+        .text("per_repository")
+        .text("")
+        .text(REPOSITORY)
+        .text(DIGEST)
+        .text(approval.tool().wire_name())
+        .text(REPOSITORY);
+    let physical = [MCP_TOOL_APPROVALS.prefix().bytes, key.as_bytes()].concat();
+    let payload = postcard::to_allocvec(&(REPOSITORY, DIGEST, approval.tool().wire_name()))
+        .expect("legacy approval");
+    let stored = [1_u64.to_be_bytes().as_slice(), &[1], &payload].concat();
+    crate::legacy_records::legacy_engine(&path, 25, &[(physical, stored.clone())]);
+    {
+        let store = open_app_sql_store(directory.path()).expect("migrated store");
+        let rows = runtime().block_on(list_tool_approvals(&store)).expect("legacy approvals");
+        assert_eq!(rows, vec![(REPOSITORY.to_owned(), approval, None)]);
+    }
+    let records =
+        crate::legacy_records::records_with_prefix(&path, MCP_TOOL_APPROVALS.prefix().bytes);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].1, [stored.as_slice(), &[0]].concat());
+    let store = open_app_sql_store(directory.path()).expect("reopen");
+    let rows = runtime().block_on(list_tool_approvals(&store)).expect("still readable");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].2, None);
 }

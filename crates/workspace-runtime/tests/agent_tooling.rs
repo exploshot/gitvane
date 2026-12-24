@@ -504,12 +504,12 @@ async fn taking_back_one_global_permission_ends_it_in_every_repository_that_save
     .expect("same permission");
     store::put_tool_approval(store, REPOSITORY, &same).await.expect("saved from the other one");
     let stored = store::list_tool_approvals(store).await.expect("stored rows");
-    assert_eq!(stored.iter().filter(|(_, approval)| *approval == same).count(), 2);
+    assert_eq!(stored.iter().filter(|(_, approval, _)| *approval == same).count(), 2);
     let elsewhere = || store::matching_tool_approvals(store, run_id(), REPOSITORY, digest);
     assert!(elsewhere().await.expect("before").contains(&GitVaneTool::CommitDiff));
     let mut saved = service.list_saved_tool_approvals().await.expect("saved approvals");
     saved.retain(|row| row.approval == same);
-    assert_eq!(saved.len(), stored.iter().filter(|(_, approval)| *approval == same).count());
+    assert_eq!(saved.len(), stored.iter().filter(|(_, approval, _)| *approval == same).count());
     assert!(saved.len() > 1);
     let known = saved.iter().find(|row| row.repository_path.is_some()).expect("known origin");
     assert_eq!(known.repository_path.as_deref(), fixture.main.to_str());

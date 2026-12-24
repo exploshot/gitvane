@@ -58,6 +58,7 @@ pub mod pull_request_snapshots;
 pub mod pull_request_sync;
 pub mod pull_request_teams;
 pub mod pull_requests;
+pub mod relative_time;
 pub mod remote_connections;
 pub mod remote_consent;
 pub mod remote_integrations;

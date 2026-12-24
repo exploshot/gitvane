@@ -214,6 +214,25 @@ pub fn worktree_name_branch(name: &str, branch: &str) -> String {
     format!("{name}{DETAIL_SEPARATOR}{branch}")
 }
 pub const WORKTREE_ROW_UNAVAILABLE: &str = "Unavailable";
+pub const WORKTREE_OVERLAP_HINT_PREFIX: &str = "Also uncommitted in";
+pub fn worktree_overlap_partner_line(
+    partner: &str,
+    files: &[String],
+    hidden_files: usize,
+) -> String {
+    let mut shown = files.join(", ");
+    if hidden_files > 0 {
+        shown.push_str(&format!(" (+{hidden_files} more)"));
+    }
+    format!("{WORKTREE_OVERLAP_HINT_PREFIX} {partner}: {shown}")
+}
+pub fn worktree_overlap_hint(lines: &[String], hidden_partners: usize) -> String {
+    let mut text = lines.join("\n");
+    if hidden_partners > 0 {
+        text.push_str(&format!("\n+{hidden_partners} more"));
+    }
+    text
+}
 pub fn graph_wip_count(symbol: &str, count: usize) -> String {
     format!("{symbol} {count}")
 }

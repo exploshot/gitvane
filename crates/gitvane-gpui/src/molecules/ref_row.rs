@@ -10,7 +10,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{ref_row_id, ref_row_selector};
-use crate::model::{RefRowView, WorktreeReadout};
+use crate::model::{RefRowKind, RefRowView, WorktreeReadout};
+use crate::molecules::worktree_overlap_mark;
 use crate::theme;
 
 fn counter(text: String, color: u32) -> Div {
@@ -96,7 +97,11 @@ pub fn ref_row(
                 .text_color(rgb(palette.text_muted))
                 .child(SharedString::from(meta))
         }))
-        .child(counters(row));
+        .child(counters(row))
+        .children(
+            (row.kind == RefRowKind::Worktree)
+                .then(|| worktree_overlap_mark(&row.id, row.overlap_hint.as_deref())),
+        );
     pressable(base, ref_row_id(&row.id), press(on_click))
         .hover(move |style| style.bg(hover_fill))
         .when_some(row.tooltip.clone(), |element, tooltip| element.card_hint(tooltip))

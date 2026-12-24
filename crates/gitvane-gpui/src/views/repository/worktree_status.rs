@@ -46,6 +46,7 @@ impl RepositoryView {
     }
 
     pub(super) fn sync_graph_worktrees(&mut self) {
+        self.refresh_worktree_overlap_hints();
         let anchor = self.held_anchor();
         self.graph.set_wip(self.graph_worktrees());
         if let Some(anchor) = anchor {
@@ -75,6 +76,7 @@ impl RepositoryView {
     pub(super) fn load_worktree_counts(&mut self, worktrees: &[Worktree], cx: &mut Context<Self>) {
         let targets = worktree_status_targets(&self.path, worktrees);
         self.worktree_counts.retain(|path, _| targets.contains(path));
+        self.worktree_touched.retain(|path, _| targets.contains(path));
         let departed = self.worktree_health.retarget(&targets);
         self.dismiss_worktree_messages(&departed, cx);
         let rows = worktree_rows(&self.path, None, worktrees, &self.worktree_counts);
@@ -85,6 +87,25 @@ impl RepositoryView {
             .collect::<Vec<_>>();
         self.worktree_queue.extend(pending);
         self.pump_worktree_reads(cx);
+    }
+
+    fn refresh_worktree_overlap_hints(&mut self) {
+        let listed = match &self.state {
+            RepositoryState::Ready(data) => data.worktrees.listed(),
+            _ => None,
+        };
+        let Some(worktrees) = listed.filter(|worktrees| worktrees.len() > 1) else {
+            self.worktree_overlaps.clear();
+            return;
+        };
+        let current = self.working.touched_paths();
+        let mut touched: BTreeMap<&str, &BTreeSet<String>> =
+            self.worktree_touched.iter().map(|(path, files)| (path.as_str(), files)).collect();
+        if let Some(tree) = current_worktree(&self.path, worktrees) {
+            touched.insert(&tree.path, &current);
+        }
+        let hints = worktree_overlap_hints(&touched, worktrees);
+        self.worktree_overlaps = hints;
     }
 
     pub(super) fn forget_worktree_reads(&mut self, cx: &mut Context<Self>) {
@@ -187,12 +208,14 @@ impl RepositoryView {
                 Ok(status) => {
                     let readout = WorktreeReadout::Counts(ChangeCounts::of_status(&status));
                     self.worktree_counts.insert(path.clone(), readout);
+                    self.worktree_touched.insert(path.clone(), touched_paths(&status));
                     self.worktree_health.recovered(&path);
                     self.dismiss_worktree_messages(std::slice::from_ref(&path), cx);
                     continue;
                 }
                 Err(failure) => failure,
             };
+            self.worktree_touched.remove(&path);
             let retryable = failure != WorktreeFailure::EndpointUnsupported;
             let reason = failure.unavailable_reason();
             if let Some(reason) = reason.filter(|_| self.inspects(Path::new(&path))) {
@@ -261,4 +284,12 @@ impl RepositoryView {
         }
         self.pump_worktree_reads(cx);
     }
+}
+
+fn touched_paths(status: &RepositoryStatus) -> BTreeSet<String> {
+    status
+        .entries
+        .iter()
+        .flat_map(|entry| std::iter::once(entry.path.clone()).chain(entry.orig_path.clone()))
+        .collect()
 }

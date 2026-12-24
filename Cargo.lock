@@ -3236,6 +3236,7 @@ dependencies = [
  "test-support",
  "tracing",
  "tree-sitter",
+ "tree-sitter-c-sharp",
  "tree-sitter-go",
  "tree-sitter-json",
  "tree-sitter-python",
@@ -8527,6 +8528,8 @@ version = "0.1.0"
 dependencies = [
  "git-engine",
  "git2",
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
  "shared-errors",
  "shared-types",

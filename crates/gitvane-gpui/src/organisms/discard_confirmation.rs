@@ -84,6 +84,26 @@ pub fn consequence_confirmation(
         text,
         consequence,
         (ButtonKind::Secondary, copy::CANCEL),
+        true,
+        on_confirm,
+        on_cancel,
+    )
+}
+
+// NGG-4365: no Ctrl/Cmd+Enter where nothing can be brought back
+pub fn consequence_confirmation_without_shortcut(
+    ids: ConfirmationIds,
+    text: &ManagementConfirmation,
+    consequence: &ConsequenceView,
+    on_confirm: ClickHandler,
+    on_cancel: ClickHandler,
+) -> Div {
+    labelled_confirmation(
+        ids,
+        text,
+        consequence,
+        (ButtonKind::Secondary, copy::CANCEL),
+        false,
         on_confirm,
         on_cancel,
     )
@@ -94,13 +114,14 @@ pub fn labelled_confirmation(
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
     (confirm_kind, cancel_label): (ButtonKind, &'static str),
+    shortcut_enabled: bool,
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
     let on_confirm: SharedClickHandler = Rc::from(on_confirm);
     let on_cancel: SharedClickHandler = Rc::from(on_cancel);
     let confirmable = consequence.confirmable;
-    let confirm_key: Option<KeyAction> = confirmable.then(|| {
+    let confirm_key: Option<KeyAction> = (confirmable && shortcut_enabled).then(|| {
         let on_confirm = Rc::clone(&on_confirm);
         Rc::new(move |window: &mut Window, cx: &mut App| {
             on_confirm(&ClickEvent::default(), window, cx)
@@ -117,10 +138,16 @@ pub fn labelled_confirmation(
         .child(muted_text(SharedString::from(text.subject.clone())))
         .child(muted_text(text.warning))
         .map(|panel| {
+            let lines = consequence_text(consequence);
             if consequence.reserves_space {
-                panel.child(warning_slot(ids.selector, consequence_text(consequence)))
+                panel.child(warning_slot(ids.selector, lines))
             } else {
-                panel.children(consequence_text(consequence))
+                panel.children((!lines.is_empty()).then(|| {
+                    layout::column(layout::NORMAL)
+                        .max_h(px(theme::CONFIRMATION_LINES_MAX_HEIGHT_PX))
+                        .scroll_y_fit(format!("{}-lines", ids.selector))
+                        .children(lines)
+                }))
             }
         });
 
@@ -138,7 +165,9 @@ pub fn labelled_confirmation(
                                 on_confirm(event, window, cx)
                             }),
                         )
-                        .when(confirmable, |confirm| confirm.child(ConfirmHint)),
+                        .when(confirmable && shortcut_enabled, |confirm| {
+                            confirm.child(ConfirmHint)
+                        }),
                     )
                     .child(focus_ring(
                         secondary_button(ids.cancel_id, cancel_label, move |event, window, cx| {

@@ -338,6 +338,7 @@ pub fn confirmation_card(
         text,
         consequence,
         (ButtonKind::Danger, copy::CANCEL),
+        true,
         on_confirm,
         on_cancel,
     )

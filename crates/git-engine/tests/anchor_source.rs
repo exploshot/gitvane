@@ -205,3 +205,19 @@ fn a_traversing_or_absolute_path_does_not_resolve_as_a_tree_entry() {
     let accepted = revision.read_blob_text(TEXT_PATH).expect("safe path read");
     assert_eq!(accepted, Some(TEXT_BODY.to_string()));
 }
+
+#[test]
+fn bounded_text_reads_report_typed_sizes_before_returning_content() {
+    let (directory, oid) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
+    let source =
+        RevisionBlobSource::open(directory.path().to_str().expect("fixture path")).expect("source");
+    let revision = source.revision(&oid).expect("revision");
+    assert_eq!(
+        revision.read_blob_text_bounded(TEXT_PATH, TEXT_BODY.len()).expect("boundary"),
+        Some(TEXT_BODY.to_owned())
+    );
+    assert!(
+        matches!(revision.read_blob_text_bounded(TEXT_PATH, TEXT_BODY.len() - 1), Err(Error::CodeIndexSkipped { reason: shared_errors::CodeIndexSkip::Oversize { bytes, limit } }) if bytes == TEXT_BODY.len() && limit == bytes - 1)
+    );
+    assert_eq!(revision.read_blob_text_bounded("missing.txt", 0).expect("missing"), None);
+}

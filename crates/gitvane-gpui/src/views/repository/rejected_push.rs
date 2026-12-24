@@ -59,7 +59,7 @@ impl RepositoryView {
         plan: CommandPlan,
         cx: &mut Context<Self>,
     ) {
-        self.close_panels();
+        self.close_panels_keeping_conflicts();
         let pending = Rc::new(PendingPush { path, plan });
         self.rejected_push = RejectedPushState::new(cx);
         self.rejected_push.pending = Some(pending);

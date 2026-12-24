@@ -97,6 +97,10 @@ pub const TOOLBAR_COMPACT_COMMANDS_ID: &str = "toolbar-compact-commands";
 pub const HOVERCARD_BRIDGE_ID: &str = "hovercard-bridge";
 pub const KEY_ENTER: &str = "enter";
 pub const KEY_SPACE: &str = "space";
+
+pub fn is_destructive_dialog_cancel_key(key: &str) -> bool {
+    matches!(key, KEY_ESCAPE | KEY_ENTER | KEY_SPACE)
+}
 pub const KEY_TAB: &str = "tab";
 pub const KEY_SLASH: &str = "/";
 pub const KEY_G: &str = "g";
@@ -787,6 +791,22 @@ pub const DISCARD_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: DISCARD_CANCEL_ID,
     selector: DISCARD_CONFIRM_SELECTOR,
 };
+pub const DISCARD_SAVE_REQUIRED_CONFIRM_SELECTOR: &str = "discard-save-required-confirmation";
+pub const DISCARD_SAVE_REQUIRED_CONFIRM_ID: &str = "discard-save-required-confirm";
+pub const DISCARD_SAVE_REQUIRED_CANCEL_ID: &str = "discard-save-required-cancel";
+pub const DISCARD_SAVE_REQUIRED_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: DISCARD_SAVE_REQUIRED_CONFIRM_ID,
+    cancel_id: DISCARD_SAVE_REQUIRED_CANCEL_ID,
+    selector: DISCARD_SAVE_REQUIRED_CONFIRM_SELECTOR,
+};
+pub const DISCARDS_DELETE_CONFIRM_SELECTOR: &str = "discards-delete-confirmation";
+pub const DISCARDS_DELETE_CONFIRM_ID: &str = "discards-delete-confirm";
+pub const DISCARDS_DELETE_CANCEL_ID: &str = "discards-delete-cancel";
+pub const DISCARDS_DELETE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: DISCARDS_DELETE_CONFIRM_ID,
+    cancel_id: DISCARDS_DELETE_CANCEL_ID,
+    selector: DISCARDS_DELETE_CONFIRM_SELECTOR,
+};
 pub const LOCAL_REVIEW_MERGE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: LOCAL_REVIEW_MERGE_CONFIRM_ID,
     cancel_id: LOCAL_REVIEW_MERGE_CANCEL_ID,
@@ -885,6 +905,18 @@ pub const CONFLICT_HUNK_LIST_ID: &str = "conflict-hunk-list";
 pub const CONFLICT_CASE_SELECTOR: &str = "conflict-case";
 pub const CONFLICT_PANE_ANCESTOR_SLUG: &str = "ancestor";
 pub const CONFLICT_RESULT_EDITOR_ID: &str = "conflict-result-editor";
+pub const CONFLICT_PANE_BOTH_OURS_SLUG: &str = "both-ours";
+pub const CONFLICT_PANE_BOTH_THEIRS_SLUG: &str = "both-theirs";
+pub const CONFLICT_PANE_NEITHER_SLUG: &str = "neither";
+pub const CONFLICT_OVERVIEW_SELECTOR: &str = "conflict-overview";
+pub const CONFLICT_OVERVIEW_LIST_ID: &str = "conflict-overview-list";
+pub const CONFLICT_LINE_PICKER_ID: &str = "conflict-line-picker";
+pub const CONFLICT_UNDO_ID: &str = "conflict-undo";
+pub const CONFLICT_REDO_ID: &str = "conflict-redo";
+pub const CONFLICT_NEXT_OPEN_ID: &str = "conflict-next-open";
+pub const CONFLICTS_LEAVE_MODAL_SELECTOR: &str = "conflicts-leave-modal";
+const CONFLICT_OVERVIEW_PREFIX: &str = "conflict-overview-";
+const CONFLICT_HUNK_LINE_INFIX: &str = "-line-";
 pub const REBASE_PANEL_SELECTOR: &str = "rebase-panel";
 pub const REBASE_MODAL_SELECTOR: &str = "rebase-modal";
 pub const REBASE_APPLY_ID: &str = "rebase-apply";
@@ -915,6 +947,8 @@ prefixed_id!(recovery_close_id, RECOVERY_CLOSE_PREFIX = "recovery-close-", usize
 prefixed_id!(session_resume_id, SESSION_RESUME_PREFIX = "session-resume-", usize);
 prefixed_id!(conflict_file_id, CONFLICT_FILE_PREFIX = "conflict-file-", usize);
 formatted_id!(conflict_hunk_id(index: usize, slug: &str) -> SharedString, "{CONFLICT_HUNK_PREFIX}{index}-{slug}");
+formatted_id!(conflict_hunk_line_id(hunk: usize, slug: &str, line: usize) -> SharedString, "{CONFLICT_HUNK_PREFIX}{hunk}-{slug}{CONFLICT_HUNK_LINE_INFIX}{line}");
+prefixed_id!(conflict_overview_tick_id, CONFLICT_OVERVIEW_PREFIX, usize);
 prefixed_id!(conflict_pane_id, CONFLICT_PANE_PREFIX = "conflict-pane-", &str);
 prefixed_id!(rebase_step_id, REBASE_STEP_PREFIX = "rebase-step-", usize);
 prefixed_id!(rebase_row_id, REBASE_ROW_PREFIX = "rebase-row-", usize);
@@ -1081,6 +1115,14 @@ prefixed_id!(
     &str
 );
 prefixed_id!(submodule_modal_row_id, SUBMODULE_MODAL_ROW_PREFIX = "submodule-modal-row-", usize);
+pub const SWITCH_DIALOG_SELECTOR: &str = "switch-dialog";
+pub const SWITCH_DIALOG_CANCEL_ID: &str = "switch-dialog-cancel";
+pub const SWITCH_DIALOG_CARRY_ID: &str = "switch-dialog-carry";
+pub const SWITCH_DIALOG_STASH_SWITCH_ID: &str = "switch-dialog-stash-switch";
+pub const SWITCH_DIALOG_STASH_RETURN_ID: &str = "switch-dialog-stash-return";
+pub const SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID: &str = "switch-dialog-untracked-checkbox";
+pub const SWITCH_DIALOG_NOTICE_ID: &str = "switch-dialog-notice";
+pub const SWITCH_DIALOG_BODY_ID: &str = "switch-dialog-body";
 const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
 pub const MANAGEMENT_OPTION_ID: &str = "management-option";
 pub const MANAGEMENT_HEALTH_BASE_ID: &str = "management-health-base";
@@ -1134,6 +1176,18 @@ formatted_id!(worktrees_filter_id(slug: &str) -> SharedString, "worktrees-filter
 prefixed_id!(worktrees_row_id, WORKTREES_ROW_PREFIX, usize);
 formatted_id!(worktrees_header_id(slug: &str) -> SharedString, "worktrees-header-{slug}");
 formatted_id!(worktrees_action_id(index: usize, action: &str) -> SharedString, "{WORKTREES_ROW_PREFIX}{index}-{action}");
+pub const DISCARDS_MODAL_SELECTOR: &str = "discards-modal";
+pub const DISCARDS_EMPTY_SELECTOR: &str = "discards-empty";
+pub const DISCARDS_LOADING_SELECTOR: &str = "discards-loading";
+pub const DISCARDS_FAILED_SELECTOR: &str = "discards-failed";
+pub const DISCARDS_CLOSE_ID: &str = "discards-close";
+pub const DISCARDS_LIST_ID: &str = "discards-list";
+pub const DISCARDS_ROW_PREFIX: &str = "discards-row-";
+pub const DISCARD_ACTION_RESTORE: &str = "restore";
+pub const DISCARD_ACTION_DELETE: &str = "delete";
+pub const WORKING_DISCARDS_OPEN_ID: &str = "working-discards-open";
+formatted_id!(discards_row_selector => discards_row_id(id: &str), "{DISCARDS_ROW_PREFIX}{id}");
+formatted_id!(discards_action_id(id: &str, action: &str) -> SharedString, "{DISCARDS_ROW_PREFIX}{id}-{action}");
 pub const SLUG_STASHES: &str = "stashes";
 pub const SLUG_SUBMODULES: &str = "submodules";
 pub const SLUG_SUBTREES: &str = "subtrees";

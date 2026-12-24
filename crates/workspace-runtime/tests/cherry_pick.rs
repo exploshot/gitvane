@@ -118,6 +118,7 @@ async fn admitted_conflict_resolution_and_continue_preserve_the_cherry_pick_sequ
     fixture
         .mutate(MutationOperation::ResolveConflicts {
             resolutions: vec![ConflictResolution {
+                workdir_oid: conflicts[0].workdir_oid.clone(),
                 path: FILE.to_owned(),
                 choice: ConflictResolutionChoice::Theirs,
             }],

@@ -1302,12 +1302,16 @@ impl RepositoryView {
     }
 
     fn run_pull_request_command(&mut self, command: PullRequestCommand, cx: &mut Context<Self>) {
+        let is_checkout = matches!(&command, PullRequestCommand::Checkout(_));
         match pull_request_command_work(&self.runtime, Some(&self.path), command.clone()) {
             Ok(work) => spawn_pull_request_command(
                 &command,
                 work,
                 self.jobs.clone(),
                 self.messages.clone(),
+                move |view: &mut Self, error: &Error, cx: &mut Context<Self>| {
+                    is_checkout && view.switch_blocked(None, error, cx)
+                },
                 |view: &mut Self, delivered, cx| {
                     let posted = view.repository_pull_requests.bar_mut().finish(delivered);
                     view.refresh_merge_options(true, cx);

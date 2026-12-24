@@ -190,17 +190,11 @@ fn checkout_targets_branch_and_remote_names() {
     let data = data();
     let head = data.head_branch();
     let local = effect(&feature(), ContextCommand::Checkout, head).expect("local checkout");
-    assert!(matches!(
-        plan_operation(local),
-        MutationOperation::Checkout { request } if request.target == "feature"
-    ));
+    assert!(matches!(local, ContextEffect::Switch(target) if target == "feature"));
     let remote = ContextTarget::Remote(remote_branch(), tipped_context());
     assert_eq!(items(&remote, head).len(), EXPECTED_REMOTE_ITEMS);
     let checkout = effect(&remote, ContextCommand::Checkout, head).expect("remote checkout");
-    assert!(matches!(
-        plan_operation(checkout),
-        MutationOperation::Checkout { request } if request.target == "origin/main"
-    ));
+    assert!(matches!(checkout, ContextEffect::Switch(target) if target == "origin/main"));
 }
 
 #[test]

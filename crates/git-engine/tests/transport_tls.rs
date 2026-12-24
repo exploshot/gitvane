@@ -54,11 +54,7 @@ impl Server {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
-        acceptor.set_private_key(key).unwrap();
-        acceptor.set_certificate(cert).unwrap();
-        acceptor.check_private_key().unwrap();
-        let acceptor = acceptor.build();
+        let acceptor = tls_acceptor(cert, key);
         let stop = Arc::new(AtomicBool::new(false));
         let requests = Arc::new(Mutex::new(Vec::new()));
         let connections = Arc::new(AtomicUsize::new(0));
@@ -108,7 +104,7 @@ impl Drop for Server {
         }
     }
 }
-fn read_request(stream: &mut openssl::ssl::SslStream<TcpStream>) -> Vec<u8> {
+pub(crate) fn read_headers(stream: &mut openssl::ssl::SslStream<TcpStream>) -> Vec<u8> {
     let mut data = Vec::new();
     let mut byte = [0];
     while !data.ends_with(b"\r\n\r\n") {
@@ -117,6 +113,13 @@ fn read_request(stream: &mut openssl::ssl::SslStream<TcpStream>) -> Vec<u8> {
             Ok(_) => data.push(byte[0]),
         }
         assert!(data.len() < 32_768);
+    }
+    data
+}
+pub(crate) fn read_request(stream: &mut openssl::ssl::SslStream<TcpStream>) -> Vec<u8> {
+    let mut data = read_headers(stream);
+    if !data.ends_with(b"\r\n\r\n") {
+        return data;
     }
     let headers = String::from_utf8(data.clone()).unwrap();
     if headers.to_ascii_lowercase().contains("expect: 100-continue") {
@@ -162,7 +165,14 @@ fn read_line(stream: &mut openssl::ssl::SslStream<TcpStream>) -> Vec<u8> {
     line
 }
 
-fn identity() -> (X509, PKey<Private>) {
+pub(crate) fn tls_acceptor(cert: &X509, key: &PKey<Private>) -> SslAcceptor {
+    let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
+    acceptor.set_private_key(key).unwrap();
+    acceptor.set_certificate(cert).unwrap();
+    acceptor.check_private_key().unwrap();
+    acceptor.build()
+}
+pub(crate) fn identity() -> (X509, PKey<Private>) {
     issued_identity("localhost", None)
 }
 fn issued_identity(
@@ -198,7 +208,7 @@ fn issued_identity(
     (cert.build(), key)
 }
 #[derive(Default)]
-struct Credentials(AtomicUsize);
+pub(crate) struct Credentials(AtomicUsize);
 
 impl CredentialSource for Credentials {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
@@ -247,7 +257,7 @@ fn fetch(
 fn authenticated(request: &[u8]) -> bool {
     String::from_utf8_lossy(request).to_ascii_lowercase().contains("authorization: basic ")
 }
-fn packet(body: &[u8]) -> Vec<u8> {
+pub(crate) fn packet(body: &[u8]) -> Vec<u8> {
     let mut bytes = format!("{:04x}", body.len() + 4).into_bytes();
     bytes.extend(body);
     bytes

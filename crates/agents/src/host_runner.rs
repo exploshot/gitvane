@@ -359,6 +359,7 @@ impl HostSession {
             let result = async {
                 let mut out_of_time = false;
                 let natural = tokio::select! {
+                    biased;
                     result = supervised.child.wait() => Some(result),
                     () = tokio::time::sleep(limits.max_runtime) => {
                         out_of_time = true;

@@ -43,7 +43,7 @@ fn agent_tooling_errors_expose_no_token_cli_event_or_mcp_payload() {
     }
 }
 
-const EXPECTED_STREAM_CAUSES: usize = 12;
+const EXPECTED_STREAM_CAUSES: usize = 11;
 const DIGEST_BYTE: u8 = 0xab;
 fn stream_causes() -> Vec<(AgentStreamRejection, &'static str)> {
     vec![

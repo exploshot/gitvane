@@ -481,3 +481,66 @@ fn a_stale_head_refusal_reports_the_current_commit_and_branch() {
         other => panic!("expected a stale head refusal, got {other:?}"),
     }
 }
+
+#[test]
+fn a_blocked_merge_uses_the_switch_choices_and_restores_a_failed_attempt() {
+    let fixture = Fixture::new();
+    fixture.partial();
+    let path = fixture.path().to_str().unwrap();
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    let policy = git_engine::StructuralPolicy::Disabled;
+    let error =
+        git_engine::start_merge(path, TARGET, false, None, environment, policy).unwrap_err();
+    let Error::SwitchMutationRefused {
+        context,
+        reason: SwitchMutationRefusal::FilesInTheWay { tracked, carry_available, .. },
+        ..
+    } = error
+    else {
+        panic!("expected local changes dialog");
+    };
+    assert_eq!(tracked, [FILE.to_owned()]);
+    assert!(!carry_available);
+    fixture.assert_partial();
+    assert_eq!(fixture.stashes().len(), 0);
+    let request = SwitchWithChangesRequest {
+        target: context.target,
+        choice: SwitchChangesChoice::StashAndSwitch,
+        include_untracked: false,
+        expected_head_oid: context.head_oid,
+        expected_branch: context.head_branch,
+    };
+    let failed = git_engine::with_integration_changes(
+        path,
+        &request,
+        git_engine::IntegrationChangesMode::Merge { no_ff: false },
+        environment,
+        || git_engine::start_merge(path, "missing-branch", false, None, environment, policy),
+        |outcome| {
+            matches!(
+                outcome.status,
+                shared_types::MergeStatus::Merged | shared_types::MergeStatus::UpToDate
+            )
+        },
+    );
+    assert!(failed.unwrap_err().to_string().contains("changes were put back"));
+    fixture.assert_partial();
+    assert_eq!(fixture.stashes().len(), 0);
+    let merged = git_engine::with_integration_changes(
+        path,
+        &request,
+        git_engine::IntegrationChangesMode::Merge { no_ff: false },
+        environment,
+        || git_engine::start_merge(path, &request.target, false, None, environment, policy),
+        |outcome| {
+            matches!(
+                outcome.status,
+                shared_types::MergeStatus::Merged | shared_types::MergeStatus::UpToDate
+            )
+        },
+    )
+    .unwrap();
+    assert_eq!(merged.status, shared_types::MergeStatus::Merged);
+    assert_eq!(git(fixture.path(), &["rev-parse", "HEAD"]), request.target);
+    assert_eq!(fixture.stashes().len(), 1);
+}

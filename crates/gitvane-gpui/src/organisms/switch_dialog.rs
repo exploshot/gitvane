@@ -36,10 +36,7 @@ pub fn switch_dialog(
         },
         ModalSections {
             header: modal_bar().child(
-                div()
-                    .type_primary()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(copy::switch_dialog_title(&state.target)),
+                div().type_primary().font_weight(gpui::FontWeight::SEMIBOLD).child(state.title()),
             ),
             toolbar: div().px_3().h_6().flex_none().children(state.head_moved.then(|| {
                 div()
@@ -177,14 +174,14 @@ fn footer(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
                 }))
                 .child(choice_button(
                     SWITCH_DIALOG_STASH_RETURN_ID,
-                    copy::SWITCH_DIALOG_STASH_RETURN,
+                    state.stash_label(true),
                     SwitchChangesChoice::StashAndReturn,
                     state,
                     on_action,
                 ))
                 .child(choice_button(
                     SWITCH_DIALOG_STASH_SWITCH_ID,
-                    copy::SWITCH_DIALOG_STASH_SWITCH,
+                    state.stash_label(false),
                     SwitchChangesChoice::StashAndSwitch,
                     state,
                     on_action,

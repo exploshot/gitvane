@@ -304,8 +304,8 @@ pub use preview_snapshot::{
 pub use project_config::{read_project_file, write_project_files};
 pub use pull::{
     PullCheckpoint, configured_pull_policy, disposable_worktree_folders, has_tracked_changes,
-    pull_branch, pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_checkpoint,
-    pull_remote_name, range_has_merge,
+    pull_branch, pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_changes,
+    pull_branch_with_checkpoint, pull_remote_name, range_has_merge,
 };
 pub use push_target::{
     configured_push_target, publish_push_target, push_address_digest, reject_push_mapped_remote,
@@ -399,7 +399,10 @@ pub use subtrees::{
     SubtreeSource, add_subtree_with_remote, list_subtrees, pull_subtree_with_remote,
     push_subtree_with_remote, subtree_push_credential_identity, subtree_source,
 };
-pub use switch::{resolve_head_state, switch_with_changes, unborn_branch};
+pub use switch::{
+    IntegrationChangesMode, resolve_head_state, switch_with_changes, unborn_branch,
+    with_integration_changes,
+};
 pub use tags::{TagTarget, create_tag, delete_tag, list_tags, tag_targets};
 pub use team_document_refs::{
     Converged, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef, TeamDocumentReads,

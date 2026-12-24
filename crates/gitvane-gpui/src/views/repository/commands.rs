@@ -438,6 +438,16 @@ impl RepositoryView {
                 true
             }
             Err(error) => {
+                if path == self.path
+                    && plan.kind == CommandKind::Pull
+                    && self.integration_blocked(
+                        crate::model::SwitchDialogOperation::Pull(Box::new(plan.clone())),
+                        &error,
+                        cx,
+                    )
+                {
+                    return false;
+                }
                 if plan.kind == CommandKind::Push
                     && matches!(
                         error,

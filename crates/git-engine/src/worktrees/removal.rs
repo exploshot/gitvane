@@ -438,6 +438,16 @@ fn remove_worktree_internal(
             recovery,
         });
     }
+    let linked = open_admitted_linked_worktree(checkout, REMOVE_OPERATION)?;
+    let (nested, _, _) = worktree_removal_status(&linked, checkout, None)?;
+    if let Some(block) = nested {
+        return Err(worktree_err(
+            REMOVE_OPERATION,
+            &format!("{NESTED_REPOSITORY_BLOCKER}: {}: {block}", checkout.display()),
+        ));
+    }
+    crate::discard::capture_removed_worktree(&linked, &repo)?;
+    drop(linked);
     let removal = move_to_removal_staging(
         &repo,
         checkout,

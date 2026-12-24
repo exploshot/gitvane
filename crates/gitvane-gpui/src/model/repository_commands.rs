@@ -454,7 +454,7 @@ impl CommandPlan {
     fn pull_report(&self, outcome: &PullOutcome) -> Result<CommandReport> {
         let policy = self.policy.ok_or_else(invalid_outcome)?;
         require(
-            matches!(&self.operation, TransportOperation::Pull { request } if request.target.is_some())
+            matches!(&self.operation, TransportOperation::Pull { request } | TransportOperation::PullWithChanges { request, .. } if request.target.is_some())
                 || status_fits_policy(outcome.status, policy),
         )?;
         self.require_pull_identity(outcome)?;

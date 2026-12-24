@@ -2,7 +2,7 @@ use shared_errors::{SwitchMutationRefusal, render_conflict_location};
 use shared_types::{SwitchReturnStatus, SwitchWithChangesOutcome};
 
 pub const SWITCH_DIALOG_HEAD_MOVED: &str =
-    "The branch or commit moved. Choose how to switch again.";
+    "The branch or commit moved. Choose how to continue again.";
 pub const SWITCH_DIALOG_DETACHED: &str = "Restore later needs a branch; HEAD is detached.";
 pub const SWITCH_DIALOG_UNBORN: &str = "There is no commit yet; changes cannot be stashed.";
 pub const SWITCH_DIALOG_CARRY: &str = "Take the changes along";
@@ -15,9 +15,9 @@ pub const SWITCH_DIALOG_IGNORED_HEADER: &str = "Ignored files";
 pub const SWITCH_DIALOG_TRACKED_HINT: &str =
     "Stashing takes every local change to tracked files, not only the files listed above.";
 pub const SWITCH_DIALOG_IGNORED_HINT: &str =
-    "Move these files out of the repository, then retry the switch.";
+    "Move these files out of the repository, then retry the operation.";
 pub const SWITCH_DIALOG_UNTRACKED_REQUIRED: &str =
-    "Tick the box above to stash the untracked files blocking this switch.";
+    "Tick the box above to stash the untracked files blocking this operation.";
 pub const OPEN_THAT_WORKTREE: &str = "Open that worktree";
 pub const SWITCH_BLOCKED_OPEN_REPOSITORY: &str =
     "Open the repository window to choose how to handle these changes.";
@@ -77,3 +77,11 @@ pub fn switch_success_detail(outcome: &SwitchWithChangesOutcome) -> Option<Strin
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
+
+pub const MERGE_DIALOG_TITLE: &str = "Merging is blocked by local changes";
+pub const PULL_DIALOG_TITLE: &str = "Pulling is blocked by local changes";
+pub const PULL_REBASE_DIALOG_TITLE: &str = "Pulling with rebase is blocked by local changes";
+pub const MERGE_DIALOG_STASH: &str = "Stash and merge";
+pub const MERGE_DIALOG_STASH_RETURN: &str = "Stash, merge, restore later";
+pub const PULL_DIALOG_STASH: &str = "Stash and pull";
+pub const PULL_DIALOG_STASH_RETURN: &str = "Stash, pull, restore later";

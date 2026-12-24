@@ -43,7 +43,7 @@ pub fn discard_not_saved_detail(reason: DiscardNotSavedReason) -> &'static str {
 
 pub const DISCARD_SAVE_REQUIRED_TITLE: &str = "Some changes cannot be saved";
 pub const DISCARD_SAVE_REQUIRED_WARNING: &str = "Continuing discards these paths without a way to bring them back. Everything else is \
-    still saved and can be restored.";
+    still saved and can be restored. Ignored files are not saved.";
 pub const DISCARD_WITHOUT_BACKUP: &str = "Discard without backup";
 pub const DISCARD_PROMPT_STALE: &str =
     "That checkout is no longer shown; nothing was discarded. Try again from here.";
@@ -113,3 +113,10 @@ pub fn discard_restore_summary(outcome: &DiscardRestoreOutcome) -> String {
 pub fn discard_conflict_line(conflict: &DiscardConflict) -> String {
     format!("{}: {}", conflict.path, conflict.reason)
 }
+
+pub const DISCARD_FILE_WARNING: &str = "Working-tree changes to this file are discarded. You can bring this back: discarded changes are kept for 14 days or 500 MB per repository, whichever comes first. Ignored files are not saved.";
+pub const DISCARD_RESET_WARNING: &str = "The current branch moves to this commit and uncommitted changes are discarded. You can bring this back: discarded changes are kept for 14 days or 500 MB per repository, whichever comes first. Ignored files are not saved.";
+pub const DISCARD_WORKTREE_WARNING: &str = "Local changes are saved in discarded changes for this checkout before the directory is removed. Ignored files are not saved.";
+
+pub const DISCARD_WORKTREE_BRANCH_WARNING: &str = "The worktree directory and its branch are deleted. Local changes are saved in discarded changes for this checkout first. Ignored files are not saved.";
+pub const DISCARD_BRANCH_WARNING: &str = "The branch and its worktree are removed. Undo restores the branch, not the worktree directory. Local changes are saved in discarded changes for this checkout first. Ignored files are not saved.";

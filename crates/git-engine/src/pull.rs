@@ -106,6 +106,39 @@ pub fn configured_pull_policy(
     }
 }
 
+fn effective_pull_policy(
+    repo_path: &str,
+    request: &PullRequest,
+    branch: Option<&str>,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<PullPolicy, Error> {
+    if request.target.is_some() {
+        return Ok(match configured_pull_policy(repo_path, branch, environment)? {
+            Some(policy) => policy,
+            None => request.policy,
+        });
+    }
+    Ok(request.policy)
+}
+
+fn pull_changes_mode(
+    repo_path: &str,
+    request: &PullRequest,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<crate::switch::IntegrationChangesMode, Error> {
+    let policy =
+        effective_pull_policy(repo_path, request, request.expected_branch.as_deref(), environment)?;
+    if policy == PullPolicy::Rebase {
+        return Ok(crate::switch::IntegrationChangesMode::Rebase);
+    }
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let config = repo.config().map_err(|error| git_err(PULL, error))?;
+    Ok(crate::switch::IntegrationChangesMode::Merge {
+        no_ff: policy == PullPolicy::Merge
+            && configured_pull_ff(&config)? == PullFastForward::Never,
+    })
+}
+
 pub fn pull_remote_name(
     repo_path: &str,
     environment: crate::GitEnvironmentPolicy,
@@ -169,6 +202,8 @@ struct PullControl<'a> {
     cancelled: &'a dyn Fn() -> bool,
     checkpoint: &'a PullCheckpoint<'a>,
     abort_conflicts: bool,
+    expected_target: Option<&'a str>,
+    prompt: bool,
 }
 
 pub type PullCheckpoint<'a> = dyn Fn(TransportCheckpointPhase) -> Result<(), Error> + 'a;
@@ -181,12 +216,17 @@ pub fn pull_branch(
     environment: crate::GitEnvironmentPolicy,
     policy: crate::StructuralPolicy,
 ) -> Result<PullOutcome, Error> {
-    pull_branch_with_checkpoint(
+    pull_branch_with_conflict_policy(
         repo_path,
         request,
         source,
-        cancelled,
-        &|_| Ok(()),
+        PullControl {
+            cancelled,
+            checkpoint: &|_| Ok(()),
+            abort_conflicts: false,
+            expected_target: None,
+            prompt: false,
+        },
         environment,
         policy,
     )
@@ -205,7 +245,13 @@ pub fn pull_branch_with_checkpoint(
         repo_path,
         request,
         source,
-        PullControl { cancelled, checkpoint, abort_conflicts: false },
+        PullControl {
+            cancelled,
+            checkpoint,
+            abort_conflicts: false,
+            expected_target: None,
+            prompt: true,
+        },
         environment,
         policy,
     )
@@ -224,9 +270,58 @@ pub fn pull_branch_aborting_conflicts_with_checkpoint(
         repo_path,
         request,
         source,
-        PullControl { cancelled, checkpoint, abort_conflicts: true },
+        PullControl {
+            cancelled,
+            checkpoint,
+            abort_conflicts: true,
+            expected_target: None,
+            prompt: false,
+        },
         environment,
         policy,
+    )
+}
+
+pub fn pull_branch_with_changes(
+    repo_path: &str,
+    requests: (&PullRequest, &shared_types::SwitchWithChangesRequest),
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+    checkpoint: &PullCheckpoint<'_>,
+    environment: crate::GitEnvironmentPolicy,
+    policy: crate::StructuralPolicy,
+) -> Result<PullOutcome, Error> {
+    let (request, changes) = requests;
+    crate::switch::with_integration_changes(
+        repo_path,
+        changes,
+        pull_changes_mode(repo_path, request, environment)?,
+        environment,
+        || {
+            pull_branch_with_conflict_policy(
+                repo_path,
+                request,
+                source,
+                PullControl {
+                    cancelled,
+                    checkpoint,
+                    abort_conflicts: false,
+                    expected_target: Some(&changes.target),
+                    prompt: true,
+                },
+                environment,
+                policy,
+            )
+        },
+        |outcome| {
+            matches!(
+                outcome.status,
+                PullStatus::UpToDate
+                    | PullStatus::FastForwarded
+                    | PullStatus::Merged
+                    | PullStatus::Rebased
+            )
+        },
     )
 }
 
@@ -238,7 +333,7 @@ fn pull_branch_with_conflict_policy(
     environment: crate::GitEnvironmentPolicy,
     policy: crate::StructuralPolicy,
 ) -> Result<PullOutcome, Error> {
-    let PullControl { cancelled, checkpoint, abort_conflicts } = control;
+    let PullControl { cancelled, checkpoint, abort_conflicts, expected_target, prompt } = control;
     let repo = crate::caller_config::open(repo_path, environment)?;
     let config = repo.config().map_err(|error| git_err(PULL, error))?;
     let mut outcome = PullOutcome {
@@ -270,14 +365,7 @@ fn pull_branch_with_conflict_policy(
     if request.expected_branch.as_deref().is_some_and(|expected| expected != branch_name) {
         return Ok(refused(outcome, PullRefusalReason::HeadChanged));
     }
-    let pull_policy = if request.target.is_some() {
-        match configured_pull_policy(repo_path, Some(branch_name), environment)? {
-            Some(policy) => policy,
-            None => request.policy,
-        }
-    } else {
-        request.policy
-    };
+    let pull_policy = effective_pull_policy(repo_path, request, Some(branch_name), environment)?;
     outcome.branch_name = Some(branch_name.to_string());
     if repository_operation_in_progress(&repo)? {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
@@ -339,16 +427,30 @@ fn pull_branch_with_conflict_policy(
     if repository_operation_in_progress(&repo)? {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
     }
+    if expected_target.is_some_and(|expected| expected != target.id().to_string()) {
+        return Ok(refused(outcome, PullRefusalReason::RemoteChanged));
+    }
     let has_local_changes = dirty(&repo)?;
     if target.id() == previous
         || repo.graph_descendant_of(previous, target.id()).map_err(|err| git_err(PULL, err))?
     {
         return Ok(outcome);
     }
+    let fast_forward =
+        repo.graph_descendant_of(target.id(), previous).map_err(|err| git_err(PULL, err))?;
+    if pull_policy == PullPolicy::FastForwardOnly && !fast_forward {
+        return Ok(refused(outcome, PullRefusalReason::Diverged));
+    }
+    if prompt {
+        crate::switch::check_integration_changes(
+            &repo,
+            target.id(),
+            pull_changes_mode(repo_path, request, environment)?,
+        )?;
+    }
     let no_ff =
         pull_policy == PullPolicy::Merge && configured_pull_ff(&config)? == PullFastForward::Never;
-    if repo.graph_descendant_of(target.id(), previous).map_err(|err| git_err(PULL, err))? && !no_ff
-    {
+    if fast_forward && !no_ff {
         if cancelled() {
             outcome.status = PullStatus::Cancelled;
             return Ok(outcome);
@@ -393,9 +495,6 @@ fn pull_branch_with_conflict_policy(
         outcome.head_oid = outcome.target_oid.clone();
         outcome.status = PullStatus::FastForwarded;
         return Ok(outcome);
-    }
-    if pull_policy == PullPolicy::FastForwardOnly {
-        return Ok(refused(outcome, PullRefusalReason::Diverged));
     }
     match repo.merge_base(previous, target.id()) {
         Ok(_) => {}

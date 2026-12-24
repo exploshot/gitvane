@@ -6,6 +6,7 @@ use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use git2::{
     Delta, Diff, DiffFile, DiffOptions, ErrorCode, FileMode, Index, IndexEntry, IndexTime,
@@ -517,7 +518,13 @@ fn save(
     if files.iter().all(Files::is_empty) {
         return Ok((None, states));
     }
-    let id = write_entry(repo, request.operation, &files, encode_paths(unsaved.keys()))?;
+    let id = write_entry(
+        repo,
+        request.operation,
+        &files,
+        encode_paths(unsaved.keys()),
+        worktree_identity(repo),
+    )?;
     Ok((Some(id), states))
 }
 
@@ -539,6 +546,7 @@ fn write_entry(
     operation: DiscardOperation,
     files: &[Files; 4],
     unsaved_paths: Vec<String>,
+    worktree: String,
 ) -> Result<String, Error> {
     let mut builder = repo.treebuilder(None).map_err(git_error)?;
     for (name, files) in TREES.into_iter().zip(files) {
@@ -555,7 +563,7 @@ fn write_entry(
         version: DISCARD_MESSAGE_VERSION,
         operation,
         created_at: unix_now()?,
-        worktree: worktree_identity(repo),
+        worktree,
         unsaved_paths,
     };
     let message = serde_json::to_string(&message)
@@ -608,6 +616,7 @@ pub(crate) fn capture_around<T>(
     request: DiscardRequest,
     run: impl FnOnce() -> Result<T, Error>,
 ) -> Result<(T, DiscardCaptureOutcome), Error> {
+    let _lease = crate::checkout_reservations::lock_common(repo.commondir())?;
     let mut unsaved = BTreeMap::new();
     let outcome = save(repo, &request, &mut unsaved);
     if request.confirm_without_backup {
@@ -641,13 +650,130 @@ pub(crate) fn capture_around<T>(
     let mut evicted = 0;
     let cleanup_warning = discard_id
         .as_deref()
-        .and_then(|id| cleanup(repo, id, request.environment, &mut evicted).err())
+        .and_then(|id| cleanup(repo, Some(id), request.environment, &mut evicted).err())
         .map(|error| error.to_string());
     let unsaved_paths = encode_paths(unsaved.keys());
     Ok((
         value,
         DiscardCaptureOutcome { discard_id, unsaved_paths, not_saved, cleanup_warning, evicted },
     ))
+}
+
+pub(crate) fn capture_removed_worktree(
+    source: &Repository,
+    destination: &Repository,
+) -> Result<(), Error> {
+    let index = source.index().map_err(git_error)?;
+    if index.has_conflicts() || repository_operation_in_progress(source)? {
+        return Err(rejected(DiscardRejection::OperationInProgress));
+    }
+    let head_tree = match source.head() {
+        Ok(head) => Some(head.peel_to_tree().map_err(git_error)?),
+        Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
+        Err(error) => return Err(git_error(error)),
+    };
+    let mut baseline = Index::new_ext(source.object_format()).map_err(git_error)?;
+    if let Some(tree) = &head_tree {
+        baseline.read_tree(tree).map_err(git_error)?;
+    }
+    let after: Files = baseline.iter().map(|entry| (entry.path, (entry.id, entry.mode))).collect();
+    let staged_paths = diff_paths(
+        &source.diff_tree_to_index(head_tree.as_ref(), Some(&index), None).map_err(git_error)?,
+    );
+    let mut workdir_paths = staged_paths.clone();
+    workdir_paths.extend(marked_changes(source, &index)?);
+    let mut options = git2::StatusOptions::new();
+    options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
+    for entry in source.statuses(Some(&mut options)).map_err(git_error)?.iter() {
+        workdir_paths.insert(entry.path_bytes().to_vec());
+    }
+    for path in workdir_paths.clone() {
+        for file in standing(source, &path)? {
+            let relative = Path::new(OsStr::from_bytes(&file));
+            if staged_paths.contains(&file)
+                || !source.status_should_ignore(relative).map_err(git_error)?
+            {
+                workdir_paths.insert(file);
+            }
+        }
+    }
+    let request = DiscardRequest {
+        operation: DiscardOperation::Paths,
+        workdir_paths,
+        staged_paths,
+        after,
+        environment: GitEnvironmentPolicy::ScrubInherited,
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
+    };
+    let mut unsaved = BTreeMap::new();
+    let (files, states) =
+        collect(source, &request, &mut unsaved).map_err(|refusal| Error::Repo {
+            operation: OPERATION,
+            path: source.workdir().map(Path::to_path_buf),
+            detail: format!(
+                "{}: {}",
+                lost_paths(&request, &unsaved, refusal.all_lost).join(", "),
+                refusal.detail
+            ),
+        })?;
+    if files.iter().any(|files| !files.is_empty()) {
+        let id = write_entry(
+            source,
+            request.operation,
+            &files,
+            Vec::new(),
+            worktree_identity(destination),
+        )?;
+        cleanup(source, Some(&id), request.environment, &mut 0)?;
+    }
+    require_unchanged(source, &states)
+}
+
+pub(crate) fn cleanup_on_open(repo: &Repository) {
+    static OPENED: OnceLock<Mutex<BTreeSet<PathBuf>>> = OnceLock::new();
+    let common = repo.commondir().to_path_buf();
+    let path = match repo.workdir() {
+        Some(path) => path.to_path_buf(),
+        None => return,
+    };
+    let register_later = match OPENED.get_or_init(Mutex::default).try_lock() {
+        Ok(mut opened) => {
+            if !opened.insert(common.clone()) {
+                return;
+            }
+            false
+        }
+        Err(std::sync::TryLockError::WouldBlock) => true,
+        Err(error) => {
+            tracing::warn!(%error, "discard cleanup could not be scheduled");
+            return;
+        }
+    };
+    let binding = crate::repository::capture_repository_binding();
+    if let Err(error) = std::thread::Builder::new().name(OPERATION.to_owned()).spawn(move || {
+        crate::repository::enter_repository_binding(binding);
+        let result = (|| {
+            if register_later {
+                let mut opened = OPENED
+                    .get_or_init(Mutex::default)
+                    .lock()
+                    .map_err(|error| unsavable(&error.to_string()))?;
+                if !opened.insert(common) {
+                    return Ok(());
+                }
+            }
+            let path = path.to_str().ok_or_else(|| unsavable(NO_WORKDIR))?;
+            let repo = open_repository(path)?;
+            let _lease = crate::checkout_reservations::lock_common(repo.commondir())?;
+            cleanup(&repo, None, GitEnvironmentPolicy::ScrubInherited, &mut 0)
+        })();
+        if let Err(error) = result {
+            tracing::warn!(%error, "discard cleanup failed");
+        }
+    }) {
+        tracing::warn!(%error, "discard cleanup could not be started");
+    }
 }
 
 struct DiscardEntry {
@@ -773,7 +899,7 @@ pub(crate) fn delete_all_discards(
 // NGG-4365: oldest evicted first; a blob shared by entries counts once.
 fn cleanup(
     repo: &Repository,
-    kept: &str,
+    kept: Option<&str>,
     environment: GitEnvironmentPolicy,
     evicted: &mut usize,
 ) -> Result<(), Error> {
@@ -790,7 +916,7 @@ fn cleanup(
     crate::ref_ledger::recency_order(
         &mut entries,
         |entry: &DiscardEntry| entry.id.as_str(),
-        &BTreeSet::from([kept.to_owned()]),
+        &kept.into_iter().map(str::to_owned).collect(),
     );
     let mut blobs: BTreeMap<Oid, u64> = BTreeMap::new();
     let mut full = false;
@@ -798,7 +924,7 @@ fn cleanup(
         blobs.extend(&entry.blobs);
         full |= blobs.values().sum::<u64>() > DISCARD_MAX_REPO_BYTES;
         let expired = now.saturating_sub(created_at) > DISCARD_RETENTION_SECONDS;
-        if entry.id == kept || !(full || expired) {
+        if Some(entry.id.as_str()) == kept || !(full || expired) {
             continue;
         }
         match repo.find_reference(&discard_ref_name(&entry.id)) {
@@ -815,6 +941,7 @@ fn cleanup(
 
 pub fn restore_discard(repo_path: &str, id: &str) -> Result<DiscardRestoreOutcome, Error> {
     let repo = open_repository(repo_path)?;
+    let _lease = crate::checkout_reservations::lock_common(repo.commondir())?;
     if repository_operation_in_progress(&repo)? {
         return Err(rejected(DiscardRejection::OperationInProgress));
     }

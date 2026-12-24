@@ -517,6 +517,42 @@ fn remove_worktree_with_branch_reports_partial_success_when_branch_delete_fails(
 }
 
 #[test]
+fn removing_local_changes_requires_a_backup_restorable_in_the_surviving_checkout() {
+    let fixture = build_fixture("remove-worktree-ledger");
+    let checkout = add_feature_worktree(&fixture);
+    let linked = Repository::open(&checkout).unwrap();
+    let tracked = Path::new(&checkout).join(README_FILE);
+    let untracked = Path::new(&checkout).join(DIRTY_FILE);
+    std::fs::write(&tracked, "staged edit\n").unwrap();
+    test_support::stage(&linked, README_FILE);
+    std::fs::write(&tracked, "unstaged edit\n").unwrap();
+    std::fs::write(&untracked, "untracked edit\n").unwrap();
+    let markers = fixture.repo.commondir().join("gitvane/discards");
+    std::fs::create_dir_all(markers.parent().unwrap()).unwrap();
+    std::fs::write(&markers, "blocked").unwrap();
+
+    assert!(git_engine::remove_worktree(repo_path(&fixture), &checkout, 1).is_err());
+    assert_eq!(std::fs::read_to_string(&tracked).unwrap(), "unstaged edit\n");
+    assert_eq!(std::fs::read_to_string(&untracked).unwrap(), "untracked edit\n");
+    assert!(Path::new(&checkout).join(".git").exists());
+    std::fs::remove_file(markers).unwrap();
+    drop(linked);
+
+    git_engine::remove_worktree(repo_path(&fixture), &checkout, 1).unwrap();
+    assert!(!Path::new(&checkout).exists());
+    let listing = git_engine::list_discards(repo_path(&fixture)).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    let restored =
+        git_engine::restore_discard(repo_path(&fixture), &listing.entries[0].id).unwrap();
+    assert_eq!(restored.status, shared_types::DiscardRestoreStatus::Applied);
+    assert_eq!(std::fs::read_to_string(fixture.path.join(README_FILE)).unwrap(), "unstaged edit\n");
+    assert_eq!(std::fs::read_to_string(fixture.path.join(DIRTY_FILE)).unwrap(), "untracked edit\n");
+    let reopened = Repository::open(&fixture.path).unwrap();
+    let entry = reopened.index().unwrap().get_path(Path::new(README_FILE), 0).unwrap();
+    assert_eq!(reopened.find_blob(entry.id).unwrap().content(), b"staged edit\n");
+}
+
+#[test]
 fn remove_worktree_with_branch_force_overrides_locked_and_dirty_blockers() {
     let fixture = build_fixture("remove-with-branch-forced");
     let worktree_path = add_feature_worktree(&fixture);

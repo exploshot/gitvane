@@ -27,6 +27,13 @@ const EXECUTABLE_MODE: i32 = 0o100755;
 const INDEX_STAGE: i32 = 0;
 const MISSING_DELTA_PATH: &str = "switch change did not identify a path";
 const STASH_OID_PREFIX_LEN: usize = 8;
+const CARRY_MAX_REBASE_COMMITS: usize = 256;
+
+#[derive(Clone, Copy)]
+pub enum IntegrationChangesMode {
+    Merge { no_ff: bool },
+    Rebase,
+}
 
 #[derive(Default)]
 struct Blockers {
@@ -167,6 +174,11 @@ fn tracked_carry_available(
     if paths.is_empty() {
         return Ok(true);
     }
+    let root =
+        repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKTREE.to_owned() })?;
+    let path =
+        root.to_str().ok_or_else(|| Error::Validation { reason: NON_UTF8_PATH.to_owned() })?;
+    let repo = open_repository(path)?;
     let mut index = repo.index().map_err(|error| git_err(SWITCH, error))?;
     let staged: Vec<_> =
         paths.iter().filter_map(|path| index.get_path(Path::new(path), INDEX_STAGE)).collect();
@@ -331,38 +343,15 @@ pub fn switch_with_changes(
             &request.target,
         ));
     }
-    let message = if request.choice == SwitchChangesChoice::StashAndReturn {
-        let branch = before.1.as_ref().ok_or_else(|| {
-            refused(SwitchMutationRefusal::DetachedHead, &before, &request.target)
-        })?;
-        return_message(&repo, branch)?
-    } else {
-        STASH_MESSAGE.to_owned()
-    };
+    let stash = save_choice_stash(
+        repo_path,
+        &repo,
+        &before,
+        request,
+        !blockers.untracked.is_empty(),
+        !blockers.is_empty(),
+    )?;
     drop(repo);
-    let stash = if matches!(
-        request.choice,
-        SwitchChangesChoice::StashAndSwitch | SwitchChangesChoice::StashAndReturn
-    ) || (request.choice == SwitchChangesChoice::Carry && !blockers.is_empty())
-    {
-        match crate::stash::save_stash(
-            repo_path,
-            &StashSaveRequest {
-                message: Some(message),
-                include_untracked: !blockers.untracked.is_empty(),
-                keep_index: false,
-            },
-        ) {
-            Ok(stash) => Some(stash),
-            Err(Error::StashMutationRefused {
-                reason: StashMutationRefusal::NoLocalChanges,
-                ..
-            }) => None,
-            Err(error) => return Err(error),
-        }
-    } else {
-        None
-    };
     let mut outcome =
         perform_switch(repo_path, &request.target, &before, stash.as_ref(), environment).map_err(
             |error| match &stash {
@@ -403,6 +392,266 @@ pub fn switch_with_changes(
     }
     outcome.stash = stash;
     Ok(outcome)
+}
+
+fn save_choice_stash(
+    repo_path: &str,
+    repo: &Repository,
+    before: &(Option<Oid>, Option<String>),
+    request: &SwitchWithChangesRequest,
+    include_untracked: bool,
+    carry_needed: bool,
+) -> Result<Option<StashEntry>, Error> {
+    if !(matches!(
+        request.choice,
+        SwitchChangesChoice::StashAndSwitch | SwitchChangesChoice::StashAndReturn
+    ) || (request.choice == SwitchChangesChoice::Carry && carry_needed))
+    {
+        return Ok(None);
+    }
+    let message = if request.choice == SwitchChangesChoice::StashAndReturn {
+        let branch = before
+            .1
+            .as_ref()
+            .ok_or_else(|| refused(SwitchMutationRefusal::DetachedHead, before, &request.target))?;
+        return_message(repo, branch)?
+    } else {
+        STASH_MESSAGE.to_owned()
+    };
+    match crate::stash::save_stash(
+        repo_path,
+        &StashSaveRequest { message: Some(message), include_untracked, keep_index: false },
+    ) {
+        Ok(stash) => Ok(Some(stash)),
+        Err(Error::StashMutationRefused {
+            reason: StashMutationRefusal::NoLocalChanges, ..
+        }) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn integration_tree(
+    repo: &Repository,
+    from: Oid,
+    to: Oid,
+    rebase: bool,
+) -> Result<Option<Oid>, Error> {
+    let failed = |error| git_err(SWITCH, error);
+    let base = repo.find_commit(from).map_err(failed)?;
+    let target = repo.find_commit(to).map_err(failed)?;
+    if !rebase {
+        let mut merged = repo.merge_commits(&base, &target, None).map_err(failed)?;
+        return if merged.has_conflicts() {
+            Ok(None)
+        } else {
+            merged.write_tree_to(repo).map(Some).map_err(failed)
+        };
+    }
+    let mut walk = crate::branch_containment::range_walk(repo, from, &[to], &[], SWITCH)?;
+    walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::REVERSE).map_err(failed)?;
+    let mut tree = target.tree().map_err(failed)?;
+    for (count, oid) in walk.enumerate() {
+        let commit = repo.find_commit(oid.map_err(failed)?).map_err(failed)?;
+        if count >= CARRY_MAX_REBASE_COMMITS || commit.parent_count() != 1 {
+            return Ok(None);
+        }
+        let parent = commit.parent(0).map_err(failed)?;
+        let mut merged = repo
+            .merge_trees(
+                &parent.tree().map_err(failed)?,
+                &tree,
+                &commit.tree().map_err(failed)?,
+                None,
+            )
+            .map_err(failed)?;
+        if merged.has_conflicts() {
+            return Ok(None);
+        }
+        tree = repo.find_tree(merged.write_tree_to(repo).map_err(failed)?).map_err(failed)?;
+    }
+    Ok(Some(tree.id()))
+}
+
+fn integration_blockers(
+    repo: &Repository,
+    to: Oid,
+    mode: IntegrationChangesMode,
+) -> Result<Blockers, Error> {
+    let before = head_state(repo)?;
+    let rebase = matches!(mode, IntegrationChangesMode::Rebase);
+    let requires_clean_index = matches!(mode, IntegrationChangesMode::Merge { no_ff: true })
+        || match before.0 {
+            Some(from) => {
+                !repo.graph_descendant_of(to, from).map_err(|error| git_err(SWITCH, error))?
+            }
+            None => true,
+        };
+    let mut found = blockers(repo, before.0, to)?;
+    let mut options = StatusOptions::new();
+    options.update_index(false);
+    for entry in repo.statuses(Some(&mut options)).map_err(|error| git_err(SWITCH, error))?.iter() {
+        let staged = Status::INDEX_NEW
+            | Status::INDEX_MODIFIED
+            | Status::INDEX_DELETED
+            | Status::INDEX_RENAMED
+            | Status::INDEX_TYPECHANGE;
+        if !entry.status().intersects(Status::WT_NEW | Status::IGNORED)
+            && requires_clean_index
+            && (rebase || entry.status().intersects(staged))
+        {
+            let path = std::str::from_utf8(entry.path_bytes())
+                .map_err(|error| Error::Validation { reason: format!("{NON_UTF8_PATH}: {error}") })?
+                .to_owned();
+            if !found.tracked.contains(&path) {
+                found.tracked.push(path);
+            }
+        }
+    }
+    for path in crate::discard::marked_changes(
+        repo,
+        &repo.index().map_err(|error| git_err(SWITCH, error))?,
+    )? {
+        let path = String::from_utf8(path)
+            .map_err(|error| Error::Validation { reason: format!("{NON_UTF8_PATH}: {error}") })?;
+        if !found.tracked.contains(&path) {
+            found.tracked.push(path);
+        }
+    }
+    if found.is_empty() {
+        return Ok(Blockers { carry_available: true, ..found });
+    }
+    if let Some(from) = before.0 {
+        found.carry_available = found.untracked.is_empty()
+            && found.ignored.is_empty()
+            && match integration_tree(repo, from, to, rebase)? {
+                Some(tree) => tracked_carry_available(
+                    repo,
+                    &repo
+                        .find_commit(from)
+                        .and_then(|commit| commit.tree())
+                        .map_err(|error| git_err(SWITCH, error))?,
+                    &repo.find_tree(tree).map_err(|error| git_err(SWITCH, error))?,
+                    &found.tracked,
+                )?,
+                None => false,
+            };
+    }
+
+    Ok(found)
+}
+
+pub(crate) fn check_integration_changes(
+    repo: &Repository,
+    to: Oid,
+    mode: IntegrationChangesMode,
+) -> Result<(), Error> {
+    let before = head_state(repo)?;
+    if let Some(from) = before.0
+        && (to == from
+            || repo.graph_descendant_of(from, to).map_err(|error| git_err(SWITCH, error))?)
+    {
+        return Ok(());
+    }
+    let found = integration_blockers(repo, to, mode)?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(found.refusal(&head_state(repo)?, &to.to_string()))
+}
+
+pub fn with_integration_changes<T>(
+    repo_path: &str,
+    request: &SwitchWithChangesRequest,
+    mode: IntegrationChangesMode,
+    environment: crate::GitEnvironmentPolicy,
+    run: impl FnOnce() -> Result<T, Error>,
+    completed: impl FnOnce(&T) -> bool,
+) -> Result<T, Error> {
+    let repo = open_repository(repo_path)?;
+    crate::checkout::require_clean_operation(&repo)?;
+    let before = head_state(&repo)?;
+    let expected =
+        request.expected_head_oid.as_deref().map(crate::validation::validated_oid).transpose()?;
+    if before.0 != expected || before.1 != request.expected_branch {
+        return Err(refused(SwitchMutationRefusal::StaleHead, &before, &request.target));
+    }
+    if crate::agent_worktrees::is_managed_filter_worktree(&repo)? {
+        return Err(refused(SwitchMutationRefusal::AgentWorktree, &before, &request.target));
+    }
+    let to = crate::validation::validated_oid(&request.target)?;
+    let found = integration_blockers(&repo, to, mode)?;
+    if request.choice == SwitchChangesChoice::Unspecified
+        || !found.ignored.is_empty()
+        || (request.choice == SwitchChangesChoice::Carry && !found.carry_available)
+    {
+        return Err(found.refusal(&before, &request.target));
+    }
+    if !found.untracked.is_empty() && !request.include_untracked {
+        return Err(refused(
+            SwitchMutationRefusal::UntrackedConsentRequired { paths: found.untracked },
+            &before,
+            &request.target,
+        ));
+    }
+    if let Some(path) = crate::merge_cleanup::first_dirty_submodule(repo_path, environment)? {
+        return Err(refused(
+            SwitchMutationRefusal::SubmoduleChanges { path },
+            &before,
+            &request.target,
+        ));
+    }
+    let stash = save_choice_stash(
+        repo_path,
+        &repo,
+        &before,
+        request,
+        !found.untracked.is_empty(),
+        !found.is_empty(),
+    )?;
+    let result = run();
+    let succeeded = result.as_ref().is_ok_and(completed);
+    if let Some(stash) = stash {
+        let repo = open_repository(repo_path)?;
+        let unchanged = head_state(&repo)? == before;
+        let active = crate::sequence_state::repository_operation_in_progress(&repo)?;
+        if !active
+            && ((!succeeded && unchanged)
+                || (succeeded && request.choice == SwitchChangesChoice::Carry))
+        {
+            let restored = restore_stash(repo_path, &stash, environment)
+                .map_err(|error| stash_failure(&stash, error, &before, &request.target))?;
+            if let Some(detail) = restored.detail {
+                return Err(stash_failure(
+                    &stash,
+                    Error::Git { operation: SWITCH, detail },
+                    &before,
+                    &request.target,
+                ));
+            }
+            if let Err(error) = result {
+                return Err(Error::Git {
+                    operation: SWITCH,
+                    detail: format!("{error}; changes were put back"),
+                });
+            }
+        } else if !succeeded || request.choice == SwitchChangesChoice::Carry {
+            let detail = match &result {
+                Err(error) => error.to_string(),
+                Ok(_) => restore_message(&SwitchReturnOutcome {
+                    stash_oid: stash.oid.clone(),
+                    status: SwitchReturnStatus::Kept,
+                    detail: None,
+                }),
+            };
+            return Err(stash_failure(
+                &stash,
+                Error::Git { operation: SWITCH, detail },
+                &before,
+                &request.target,
+            ));
+        }
+    }
+    result
 }
 
 fn perform_switch(

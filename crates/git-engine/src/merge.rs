@@ -104,7 +104,15 @@ fn run_merge(
     if repository_operation_in_progress(&repo)? {
         return Err(Error::Validation { reason: MERGE_ALREADY_ACTIVE.to_owned() });
     }
-    crate::revision::resolve_revision(repo_path, revision)?;
+    let target = crate::revision::resolve_revision(repo_path, revision)?;
+    if flag == Some(FF_ONLY) {
+        refuse_diverged(repo_path, revision)?;
+    }
+    crate::switch::check_integration_changes(
+        &repo,
+        crate::validation::validated_oid(&target)?,
+        crate::switch::IntegrationChangesMode::Merge { no_ff: flag == Some(NO_FF) },
+    )?;
     let before = head_oid(&repo)?;
     let mut command = command(&repo, environment)?;
     command.arg(MERGE).arg(NO_EDIT).arg(NO_STAT);

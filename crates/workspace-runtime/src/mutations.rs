@@ -399,6 +399,10 @@ pub enum MutationOperation {
     SwitchWithChanges {
         request: SwitchWithChangesRequest,
     },
+    MergeWithChanges {
+        request: SwitchWithChangesRequest,
+        operation: Box<MutationOperation>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -645,6 +649,7 @@ impl MutationOperation {
             Self::DropStash { .. } => "drop_stash",
             Self::MergeLocalPullRequest { .. } => "merge_local_pull_request",
             Self::SwitchWithChanges { .. } => "switch_with_changes",
+            Self::MergeWithChanges { .. } => "merge_with_changes",
         }
     }
 }
@@ -764,6 +769,10 @@ impl MutationResult {
     );
 
     pub fn matches(&self, operation: &MutationOperation) -> bool {
+        if let MutationOperation::MergeWithChanges { operation, .. } = operation {
+            return matches!(operation.as_ref(), MutationOperation::StartMerge { .. })
+                && self.matches(operation);
+        }
         matches!(
             (self, operation),
             (Self::SaveWorkingFile(_), MutationOperation::SaveWorkingFile { .. })
@@ -1793,6 +1802,32 @@ fn dispatch_mutation(
         }
         MutationOperation::MergeLocalPullRequest { .. } => {
             Err(Error::Multiplan { reason: shared_errors::MultiplanRejection::ApprovalRequired })
+        }
+        MutationOperation::MergeWithChanges { request, operation } => {
+            let MutationOperation::StartMerge { revision, no_ff, .. } = operation.as_ref() else {
+                return Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() });
+            };
+            if git_engine::resolve_revision(path, revision)? != request.target {
+                return Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() });
+            }
+            git_engine::with_integration_changes(
+                path,
+                &request,
+                git_engine::IntegrationChangesMode::Merge { no_ff: *no_ff },
+                environment,
+                || {
+                    dispatch_mutation(
+                        path,
+                        *operation,
+                        MutationSettings { environment, submodule_source, data_dir },
+                        checkpoint,
+                        progress,
+                        begin_publication,
+                        staged,
+                    )
+                },
+                |result| matches!(result, MutationResult::StartMerge(outcome) if matches!(outcome.status, shared_types::MergeStatus::Merged | shared_types::MergeStatus::UpToDate)),
+            )
         }
         MutationOperation::SwitchWithChanges { request } => {
             git_engine::switch_with_changes(path, &request, environment)

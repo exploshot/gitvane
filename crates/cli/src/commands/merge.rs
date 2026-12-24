@@ -15,7 +15,8 @@ const INVALID_SESSION: &str = "invalid merge recovery session JSON";
 const SESSION_HELP: &str =
     "Expected session JSON from merge status; defaults to the current session";
 const RESOLUTION_HELP: &str = "Include a staged resolution edit outside the merge; repeat for each exact repository-relative path (no pathspecs)";
-const DISCARD_HELP: &str = "Back up the merge, index and worktree diff, then reset the worktree to HEAD even with unrelated staged or modified files";
+const DISCARD_HELP: &str = "Save the merge's files and staged changes as a discard entry, then reset the worktree to HEAD even with unrelated staged or modified files; restoring that entry does not resume the merge";
+const CONFIRM_WITHOUT_BACKUP_HELP: &str = "Proceed even if a backup cannot be saved first";
 const IDLE_TEXT: &str = "No interrupted merge\n";
 const READY_TEXT: &str = "ready to resume";
 const CONFLICTED_TEXT: &str = "conflicts pending";
@@ -54,6 +55,8 @@ pub enum MergeCommand {
         session_json: Option<String>,
         #[arg(long, help = DISCARD_HELP)]
         discard: bool,
+        #[arg(long, requires = "discard", help = CONFIRM_WITHOUT_BACKUP_HELP)]
+        confirm_without_backup: bool,
     },
 }
 
@@ -75,9 +78,17 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
                 CONTINUE_COMMAND,
             )
         }
-        MergeCommand::Abort { session_json, discard } => {
+        MergeCommand::Abort { session_json, discard, confirm_without_backup } => {
             let expected = expected_session(target, session_json).await?;
-            (MutationOperation::AbortMerge { expected, discard }, ABORT_COMMAND)
+            (
+                MutationOperation::AbortMerge {
+                    expected,
+                    discard,
+                    confirm_without_backup,
+                    confirmed_unsaved_paths: Vec::new(),
+                },
+                ABORT_COMMAND,
+            )
         }
     };
     let result = target.mutate(operation.clone()).await?;

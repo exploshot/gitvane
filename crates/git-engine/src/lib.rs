@@ -285,7 +285,6 @@ pub use merge_cleanup::{
     merge_cleanup_journal_path, move_merge_cleanup_recovery_with, recovery_checkout_with,
     stage_merge_cleanup_worktree_with,
 };
-pub use merge_discard::MERGE_DISCARD_WORKING_PATCH;
 pub use merge_recovery::{
     abort_merge_recovery, discard_merge_recovery, merge_recovery_state, resume_merge,
 };

@@ -336,7 +336,7 @@ fn reset_hard_affected_paths(
     Ok((workdir, staged))
 }
 
-fn resized_paths(repo: &Repository, index: &Index) -> Result<PathSet, Error> {
+pub(crate) fn resized_paths(repo: &Repository, index: &Index) -> Result<PathSet, Error> {
     let root = repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })?;
     let mut resized = PathSet::new();
     for entry in index.iter().filter(|entry| entry.file_size != 0) {

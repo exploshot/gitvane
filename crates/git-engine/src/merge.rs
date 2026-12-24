@@ -1,6 +1,7 @@
 use git2::{Oid, Repository, RepositoryState};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
+use shared_types::DiscardCaptureOutcome;
 pub use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -152,7 +153,7 @@ fn run_merge(
         head_oid: oid,
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
-        discard_backup: None,
+        discard: DiscardCaptureOutcome::default(),
     })
 }
 
@@ -280,7 +281,7 @@ pub fn continue_merge(
             head_oid: head_oid(&after)?,
             structurally_resolved_paths: Vec::new(),
             cleanup: MergeCleanup::default(),
-            discard_backup: None,
+            discard: DiscardCaptureOutcome::default(),
         })
     });
     match (continued, restored) {
@@ -366,7 +367,7 @@ pub fn abort_merge(
         head_oid: head_oid(&after)?,
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
-        discard_backup: None,
+        discard: DiscardCaptureOutcome::default(),
     })
 }
 
@@ -410,7 +411,7 @@ fn paused_merge_or_error(
         head_oid,
         structurally_resolved_paths,
         cleanup: MergeCleanup::default(),
-        discard_backup: None,
+        discard: DiscardCaptureOutcome::default(),
     })
 }
 

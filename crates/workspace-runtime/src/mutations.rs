@@ -166,6 +166,10 @@ pub enum MutationOperation {
         expected: shared_types::MergeRecoveryToken,
         #[serde(default)]
         discard: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        confirm_without_backup: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        confirmed_unsaved_paths: Vec<String>,
     },
     IntegrateBranches {
         request: BranchIntegrationRequest,
@@ -1481,9 +1485,20 @@ fn dispatch_mutation(
             }
             Ok(MutationResult::ContinueMerge(outcome))
         }
-        MutationOperation::AbortMerge { expected, discard } => {
+        MutationOperation::AbortMerge {
+            expected,
+            discard,
+            confirm_without_backup,
+            confirmed_unsaved_paths,
+        } => {
             let outcome = if discard {
-                git_engine::discard_merge_recovery(path, &expected, environment)?
+                git_engine::discard_merge_recovery(
+                    path,
+                    &expected,
+                    environment,
+                    confirm_without_backup,
+                    &confirmed_unsaved_paths,
+                )?
             } else {
                 git_engine::abort_merge_recovery(path, &expected, environment)?
             };

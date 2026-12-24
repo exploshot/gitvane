@@ -1,4 +1,6 @@
-use shared_types::{MergeCleanup, MergeOutcome, MergeRecoveryToken, MergeStatus};
+use shared_types::{
+    DiscardCaptureOutcome, MergeCleanup, MergeOutcome, MergeRecoveryToken, MergeStatus,
+};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 const WORKTREE: &str = "/repository/lane";
@@ -27,7 +29,7 @@ fn outcome(status: MergeStatus) -> MergeOutcome {
         head_oid: HEAD_OID.to_owned(),
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
-        discard_backup: None,
+        discard: DiscardCaptureOutcome::default(),
     }
 }
 
@@ -83,15 +85,28 @@ fn merge_recovery_mutations_round_trip_the_expected_session() {
         serde_json::from_value(serde_json::to_value(&resumed).unwrap()).unwrap();
     assert!(decoded.matches(&resume));
 
-    let abort = MutationOperation::AbortMerge { expected: session(), discard: false };
+    let abort = MutationOperation::AbortMerge {
+        expected: session(),
+        discard: false,
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
+    };
     let abort_json = serde_json::to_value(&abort).unwrap();
     let abort: MutationOperation = serde_json::from_value(abort_json.clone()).unwrap();
     assert_eq!(serde_json::to_value(&abort).unwrap(), abort_json);
-    let MutationOperation::AbortMerge { expected, discard } = &abort else {
+    let MutationOperation::AbortMerge {
+        expected,
+        discard,
+        confirm_without_backup,
+        confirmed_unsaved_paths,
+    } = &abort
+    else {
         panic!("merge abort expected")
     };
     assert_eq!(*expected, session());
     assert!(!*discard);
+    assert!(!*confirm_without_backup);
+    assert!(confirmed_unsaved_paths.is_empty());
     let aborted = MutationResult::AbortMerge(outcome(MergeStatus::Aborted));
     let decoded: MutationResult =
         serde_json::from_value(serde_json::to_value(&aborted).unwrap()).unwrap();

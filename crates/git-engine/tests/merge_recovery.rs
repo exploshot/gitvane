@@ -1,12 +1,12 @@
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use git_engine::{GitEnvironmentPolicy, StructuralPolicy};
 use git2::{Oid, Repository, RepositoryState, WorktreeAddOptions, build::CheckoutBuilder};
-use shared_errors::{Error, MergeRecoveryRejection};
+use shared_errors::{DiscardRejection, Error, MergeRecoveryRejection};
 use shared_types::{
-    ConflictResolution, ConflictResolutionChoice, MergeRecoveryState, MergeRecoveryToken,
-    MergeStatus,
+    ConflictResolution, ConflictResolutionChoice, DiscardOperation, DiscardRestoreStatus,
+    MergeRecoveryState, MergeRecoveryToken, MergeStatus,
 };
 const CONFLICT: &str = "conflict.txt";
 const KEEP: &str = "keep.txt";
@@ -384,63 +384,100 @@ fn lane_merge_abort_preserves_changes_present_before_merge_start() {
     assert_eq!(std::fs::read_to_string(fixture.path.join(UNTRACKED)).unwrap(), USER_EDIT);
 }
 
-const DISCARD_BACKUP_DIRECTORY: &str = "gitvane-merge-discard";
-const DISCARD_INDEX_FILE: &str = "index";
-const DISCARD_HEAD_FILE: &str = "HEAD";
-const DISCARD_MERGE_HEAD_FILE: &str = "MERGE_HEAD";
-const DISCARD_MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
 const NOT_UPTODATE_EDIT: &str = "edited after staging\n";
+const CONFLICT_MARKER: &str = "<<<<<<<";
+const MERGE_HEAD_FILE: &str = "MERGE_HEAD";
+const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 
 #[test]
-fn lane_merge_discard_ends_an_unreconcilable_merge_and_keeps_a_restoring_backup() {
+fn lane_merge_discard_can_be_restored_from_the_ledger() {
     let fixture = fixture();
     let session = fixture.token();
-    fixture.resolve();
+    let conflicted = std::fs::read_to_string(fixture.path.join(CONFLICT)).unwrap();
+    assert!(conflicted.contains(CONFLICT_MARKER), "fixture must start with a live conflict");
     fixture.stage(KEEP);
     std::fs::write(fixture.path.join(KEEP), NOT_UPTODATE_EDIT).unwrap();
-    std::fs::write(fixture.path.join(UNTRACKED), USER_EDIT).unwrap();
     let refused = git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT);
     assert!(matches!(
         refused,
         Err(Error::MergeRecovery { reason: MergeRecoveryRejection::UnrelatedStagedChanges { .. } })
     ));
     assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+
     let outcome =
-        git_engine::discard_merge_recovery(fixture.path(), &session, ENVIRONMENT).unwrap();
+        git_engine::discard_merge_recovery(fixture.path(), &session, ENVIRONMENT, false, &[])
+            .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Aborted));
-    let backup = PathBuf::from(outcome.discard_backup.unwrap());
-    assert!(backup.starts_with(fixture.repo.commondir().join(DISCARD_BACKUP_DIRECTORY)));
     assert_eq!(fixture.repo.state(), RepositoryState::Clean);
     assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.ours));
     assert_eq!(std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(), "original keep\n");
     assert_eq!(std::fs::read_to_string(fixture.path.join(CONFLICT)).unwrap(), ORIGINAL);
-    let entries: Vec<String> = std::fs::read_dir(&backup)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    let expected_files = [
-        DISCARD_MERGE_HEAD_FILE,
-        DISCARD_MERGE_MESSAGE_FILE,
-        DISCARD_HEAD_FILE,
-        DISCARD_INDEX_FILE,
-        git_engine::MERGE_DISCARD_WORKING_PATCH,
-    ];
-    assert!(entries.len() >= expected_files.len());
-    for file in expected_files {
-        assert!(entries.iter().any(|name| name == file), "{file} missing from {entries:?}");
-    }
+
+    let listing = git_engine::list_discards(fixture.path()).unwrap();
+    assert_eq!(listing.entries.len(), 1, "a merge discard must leave exactly one ledger entry");
+    assert_eq!(listing.entries[0].operation, DiscardOperation::Merge);
+    assert_eq!(outcome.discard.discard_id.as_deref(), Some(listing.entries[0].id.as_str()));
+
+    let restored = git_engine::restore_discard(fixture.path(), &listing.entries[0].id).unwrap();
+    assert_eq!(restored.status, DiscardRestoreStatus::Applied);
     assert_eq!(
-        std::fs::read_to_string(backup.join(DISCARD_MERGE_HEAD_FILE)).unwrap().trim(),
-        fixture.theirs.to_string()
+        std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(),
+        NOT_UPTODATE_EDIT,
+        "restore must bring back the unstaged working-tree edit, not the staged one"
     );
-    let patch = backup.join(git_engine::MERGE_DISCARD_WORKING_PATCH);
-    let status = test_support::git_command(&fixture.path)
-        .args(["apply", "--whitespace=nowarn"])
-        .arg(&patch)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    assert_eq!(std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(), NOT_UPTODATE_EDIT);
+    assert_eq!(
+        std::fs::read_to_string(fixture.path.join(CONFLICT)).unwrap(),
+        conflicted,
+        "restore must bring back the file exactly as the merge left it, conflict markers included"
+    );
+
+    let reopened = Repository::open(&fixture.path).unwrap();
+    assert_eq!(
+        reopened.state(),
+        RepositoryState::Clean,
+        "restoring a merge discard must not resume the merge"
+    );
+    assert!(!reopened.path().join(MERGE_HEAD_FILE).exists());
+    let index = reopened.index().unwrap();
+    let entry = index.get_path(Path::new(KEEP), 0).unwrap();
+    assert_eq!(
+        reopened.find_blob(entry.id).unwrap().content(),
+        USER_EDIT.as_bytes(),
+        "restore must re-stage the ordinary staged edit"
+    );
+}
+
+#[test]
+fn lane_merge_discard_refusal_leaves_everything_in_place() {
+    let fixture = fixture();
+    let session = fixture.token();
+    let oversized = vec![b'a'; (MAX_FILE_BYTES + 1) as usize];
+    std::fs::write(fixture.path.join(KEEP), &oversized).unwrap();
+    let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
+    let merge_head_before = std::fs::read(fixture.repo.path().join(MERGE_HEAD_FILE)).unwrap();
+    let conflict_before = std::fs::read(fixture.path.join(CONFLICT)).unwrap();
+
+    let error =
+        git_engine::discard_merge_recovery(fixture.path(), &session, ENVIRONMENT, false, &[])
+            .unwrap_err();
+    let Error::Discard { reason: DiscardRejection::SaveRequired { paths, reason } } = error else {
+        panic!("an unsavable file must refuse the discard before touching anything");
+    };
+    assert_eq!(paths, [KEEP.to_string()]);
+    assert!(!reason.is_empty());
+
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+    assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index_before);
+    assert_eq!(
+        std::fs::read(fixture.repo.path().join(MERGE_HEAD_FILE)).unwrap(),
+        merge_head_before
+    );
+    assert_eq!(std::fs::read(fixture.path.join(CONFLICT)).unwrap(), conflict_before);
+    assert_eq!(std::fs::metadata(fixture.path.join(KEEP)).unwrap().len(), oversized.len() as u64);
+    assert!(
+        git_engine::list_discards(fixture.path()).unwrap().entries.is_empty(),
+        "a refused discard must not leave a ledger entry behind"
+    );
 }
 
 #[test]

@@ -128,7 +128,14 @@ fn two_running_bisects_require_selection_and_current_worktree_wins() {
         let path = fixture.temp.path().join(name).to_str().unwrap().to_owned();
         let (exit, reply) = json_in(
             &fixture.path,
-            ["worktree", "add-detached", &path, &commits.last().unwrap().to_string(), name],
+            [
+                "worktree",
+                "add-detached",
+                &path,
+                &commits.last().unwrap().to_string(),
+                "--name",
+                name,
+            ],
         );
         assert_eq!(exit, 0, "{reply}");
         let output = std::process::Command::new("git")

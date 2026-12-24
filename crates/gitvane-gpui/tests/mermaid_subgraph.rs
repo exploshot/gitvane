@@ -13,7 +13,11 @@ fn exact_source_parses_as_a_native_diagram() {
         "Gateway public\nhttps-<port> listeners\ncerts: wildcard on dev,\nedge-tls-* on IONOS"
     );
     assert_eq!(
-        layout.edges.iter().filter(|edge| edge.label.as_deref() == Some("TLS passthrough")).count(),
+        layout
+            .edges
+            .iter()
+            .filter(|edge| edge.label.as_ref().is_some_and(|(label, _)| label == "TLS passthrough"))
+            .count(),
         2
     );
 }

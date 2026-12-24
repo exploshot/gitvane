@@ -17,17 +17,13 @@ fn link_key(id: &RecordId) -> RecordKey {
     RecordKey::new().text(id.as_str())
 }
 
-fn side_key(id: &RecordId) -> RecordKey {
-    RecordKey::new().text(id.as_str())
-}
-
 pub(crate) fn stage_delete(
     writes: &mut WriteSet,
     record: &RepositoryProviderLinkRecord,
 ) -> Result<()> {
     writes.delete(&REPOSITORY_PROVIDER_LINKS, &link_key(&record.id))?;
-    writes.delete(&REPOSITORY_PROVIDER_LINKS_BY_LOCAL, &side_key(&record.local_repository_id))?;
-    writes.delete(&REPOSITORY_PROVIDER_LINKS_BY_PROVIDER, &side_key(&record.provider_repository_id))
+    writes.delete(&REPOSITORY_PROVIDER_LINKS_BY_LOCAL, &link_key(&record.local_repository_id))?;
+    writes.delete(&REPOSITORY_PROVIDER_LINKS_BY_PROVIDER, &link_key(&record.provider_repository_id))
 }
 
 pub(crate) fn stage_delete_exact(
@@ -80,12 +76,12 @@ pub(crate) fn stage_upsert(
     writes.put(&REPOSITORY_PROVIDER_LINKS, &link_key(&record.id), record)?;
     writes.put(
         &REPOSITORY_PROVIDER_LINKS_BY_LOCAL,
-        &side_key(&record.local_repository_id),
+        &link_key(&record.local_repository_id),
         &record.id,
     )?;
     writes.put(
         &REPOSITORY_PROVIDER_LINKS_BY_PROVIDER,
-        &side_key(&record.provider_repository_id),
+        &link_key(&record.provider_repository_id),
         &record.id,
     )
 }
@@ -95,7 +91,7 @@ fn resolve(
     index: &crate::engine::Keyspace<RecordId>,
     id: &RecordId,
 ) -> Result<Option<RepositoryProviderLinkRecord>> {
-    match snapshot.get(index, &side_key(id))? {
+    match snapshot.get(index, &link_key(id))? {
         Some(owner) => {
             Ok(snapshot.get(&REPOSITORY_PROVIDER_LINKS, &link_key(&owner.value))?.map(|r| r.value))
         }

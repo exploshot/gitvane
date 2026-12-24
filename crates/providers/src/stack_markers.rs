@@ -4,7 +4,6 @@ use shared_types::{StackNavigationLink, StackNavigationView};
 
 pub const STACK_NAV_BEGIN_MARKER: &str = "<!-- gitvane:stack-nav:begin -->";
 pub const STACK_NAV_END_MARKER: &str = "<!-- gitvane:stack-nav:end -->";
-pub const MAX_STACK_NAV_BODY_BYTES: usize = 60_000;
 
 const NAV_HEADING: &str = "**Stack navigation** (managed by GitVane, do not edit below)";
 const NAV_POSITION_PREFIX: &str = "Position: ";
@@ -19,7 +18,6 @@ const NAV_JOIN_CLOSED_SUFFIX: &str = " (gate closed)";
 const NAV_LINK_SEPARATOR: &str = ", ";
 const NAV_UNBOUND_LINK: &str = "(no pull request)";
 const NAV_LINE_SEPARATOR: &str = "\n";
-const BLOCK_SEPARATOR: &str = "\n\n";
 const CODE_SPAN_DELIMITER: char = '`';
 
 pub fn render_stack_navigation_block(view: &StackNavigationView) -> Result<String> {
@@ -90,84 +88,18 @@ fn safe_branch_name(branch_name: &str) -> Result<&str> {
     Ok(branch_name)
 }
 
-pub fn upsert_stack_navigation_block(
-    existing_body: &str,
-    view: &StackNavigationView,
-) -> Result<String> {
-    let bounds = locate_markers(existing_body, &view.branch_name)?;
-    let block = wrap_block(&render_stack_navigation_block(view)?);
-    let rendered = match bounds {
-        Some((begin, end)) => replace_span(existing_body, begin, end, &block),
-        None => insert_block(existing_body, &block),
-    };
-    enforce_body_bound(&rendered, &view.branch_name)?;
-    Ok(rendered)
-}
-
-pub fn remove_stack_navigation_block(existing_body: &str, branch_name: &str) -> Result<String> {
-    match locate_markers(existing_body, branch_name)? {
-        Some((begin, end)) => Ok(replace_span(existing_body, begin, end, "")),
-        None => Ok(existing_body.to_string()),
-    }
-}
-
-fn wrap_block(content: &str) -> String {
-    format!(
-        "{STACK_NAV_BEGIN_MARKER}{BLOCK_SEPARATOR}{content}{NAV_LINE_SEPARATOR}{STACK_NAV_END_MARKER}"
-    )
-}
-
-fn insert_block(body: &str, block: &str) -> String {
-    format!("{body}{block}")
-}
-
-fn replace_span(body: &str, begin: usize, end: usize, block: &str) -> String {
-    format!("{}{}{}", &body[..begin], block, &body[end..])
-}
-
 pub(crate) fn assert_markers_well_formed(body: &str) -> Result<()> {
-    locate_markers(body, "")?;
-    Ok(())
-}
-
-fn locate_markers(body: &str, branch_name: &str) -> Result<Option<(usize, usize)>> {
     let begins: Vec<usize> = find_all(body, STACK_NAV_BEGIN_MARKER);
     let ends: Vec<usize> = find_all(body, STACK_NAV_END_MARKER);
-    match (begins.len(), ends.len()) {
-        (0, 0) => Ok(None),
-        (1, 1) => {
-            let begin = begins[0];
-            let end = ends[0];
-            if end <= begin {
-                return Err(markers_corrupted(branch_name));
-            }
-            Ok(Some((begin, end + STACK_NAV_END_MARKER.len())))
-        }
-        _ => Err(markers_corrupted(branch_name)),
+    match (begins.as_slice(), ends.as_slice()) {
+        ([], []) => Ok(()),
+        ([begin], [end]) if end > begin => Ok(()),
+        _ => Err(Error::Stack {
+            reason: StackRejection::StackNavigationMarkersCorrupted { branch_name: String::new() },
+        }),
     }
 }
 
 fn find_all(haystack: &str, needle: &str) -> Vec<usize> {
     haystack.match_indices(needle).map(|(index, _)| index).collect()
-}
-
-fn markers_corrupted(branch_name: &str) -> Error {
-    Error::Stack {
-        reason: StackRejection::StackNavigationMarkersCorrupted {
-            branch_name: branch_name.to_owned(),
-        },
-    }
-}
-
-fn enforce_body_bound(body: &str, branch_name: &str) -> Result<()> {
-    if body.len() > MAX_STACK_NAV_BODY_BYTES {
-        return Err(Error::Stack {
-            reason: StackRejection::StackNavigationBodyTooLarge {
-                branch_name: branch_name.to_owned(),
-                size: body.len(),
-                max: MAX_STACK_NAV_BODY_BYTES,
-            },
-        });
-    }
-    Ok(())
 }

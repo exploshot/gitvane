@@ -1,7 +1,7 @@
 use shared_errors::{SwitchMutationRefusal, render_conflict_location};
 use shared_types::SwitchReturnStatus;
 
-use crate::model::rebase::short_oid;
+use crate::model::short_oid;
 
 pub const SWITCH_DIALOG_HEAD_MOVED: &str =
     "The branch or commit moved. Choose how to continue again.";

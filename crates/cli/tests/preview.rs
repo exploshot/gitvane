@@ -79,7 +79,10 @@ fn recorded_vm_with_id(
     vm_session_id: &str,
 ) -> (store::SqlStore, PreviewIdentity, std::path::PathBuf, u64) {
     let store = store::open_app_sql_store(data).expect("store");
-    let identity = identity(repository, revision);
+    let identity = PreviewIdentity {
+        pull_request_id: vm_session_id.to_owned(),
+        ..identity(repository, revision)
+    };
     let proposal = proposal();
     store
         .put_preview_layers(

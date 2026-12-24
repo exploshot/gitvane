@@ -11,10 +11,10 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use git2::{DiffOptions, Index, IndexConflict, IndexEntry, ObjectType, Patch, Repository};
+use git2::{DiffOptions, Index, IndexConflict, IndexEntry, ObjectType, Oid, Patch, Repository};
 use rustix::fs::{
-    AtFlags, FileType, Mode, OFlags, RawMode, mkdirat, open, openat, renameat, statat, symlinkat,
-    unlinkat,
+    AtFlags, FileType, Mode, OFlags, RawMode, mkdirat, open, openat, readlinkat, renameat, statat,
+    symlinkat, unlinkat,
 };
 use rustix::io::dup;
 use shared_errors::{ConflictAgentRefusal, Error};
@@ -63,6 +63,10 @@ pub const MAX_CONFLICT_RESOLUTIONS: usize = 256;
 pub const MAX_MERGED_CONFLICT_CONTENT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_MERGED_CONFLICT_BATCH_BYTES: usize = 64 * 1024 * 1024;
 const CONFLICT_WORKDIR_TOO_LARGE: &str = "conflict worktree file exceeds the size limit";
+const CONFLICT_CHANGED_ON_DISK: &str = "the conflicted file changed on disk since it was listed; list the conflicts again before resolving";
+const CONFLICT_NOT_EDITABLE: &str = "conflict has no plain-text markers to compose both sides from";
+const CONFLICT_MARKERS_LEFT: &str = "the merged text still contains conflict markers";
+const CONFLICT_NOT_UTF8: &str = "conflict content is binary or not valid UTF-8";
 
 pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error> {
     let repo = open_repository(repo_path)?;
@@ -187,7 +191,7 @@ fn resolve_merge_conflicts_bound(
             .get(&resolution.path)
             .ok_or_else(|| conflict_error(&resolution.path, "no conflict at path"))?;
         validate_conflict_paths(conflict, &resolution.path)?;
-        conflict_workdir_file(&repo, &resolution.path, worktree_pin)?;
+        verify_unchanged_conflict(&repo, resolution, worktree_pin)?;
         prepared.push(prepare_resolution(&repo, conflict, resolution)?);
     }
 
@@ -248,6 +252,74 @@ fn resolve_merge_conflicts_bound(
     guard.verify()?;
     index.write().map_err(|err| git_err("index_write", err))?;
     guard.verify()
+}
+
+fn verify_unchanged_conflict(
+    repo: &Repository,
+    resolution: &ConflictResolution,
+    worktree_pin: Option<&std::fs::File>,
+) -> Result<(), Error> {
+    let path = &resolution.path;
+    let content = conflict_workdir_content(repo, path, worktree_pin)?;
+    if workdir_content_oid(repo, path, content.as_ref())? != resolution.workdir_oid {
+        return Err(conflict_error(path, CONFLICT_CHANGED_ON_DISK));
+    }
+    Ok(())
+}
+
+fn workdir_content_oid(
+    repo: &Repository,
+    path: &str,
+    content: Option<&WorkdirContent>,
+) -> Result<Option<String>, Error> {
+    let Some(WorkdirContent::File(bytes) | WorkdirContent::Symlink(bytes)) = content else {
+        return Ok(None);
+    };
+    Oid::hash_object_ext(ObjectType::Blob, bytes, repo.object_format())
+        .map(|oid| Some(oid.to_string()))
+        .map_err(|err| conflict_err(path, "hash_conflict", err.message()))
+}
+
+fn has_conflict_markers(content: &[u8]) -> bool {
+    content.split(|byte| *byte == b'\n').any(|line| {
+        line.strip_prefix(CONFLICT_START)
+            .is_some_and(|rest| rest.first().is_none_or(u8::is_ascii_whitespace))
+    })
+}
+
+pub fn compose_conflict_both(conflict: &MergeConflict, ours_first: bool) -> Result<Vec<u8>, Error> {
+    let editor = conflict
+        .editor
+        .as_ref()
+        .ok_or_else(|| conflict_error(&conflict.path, CONFLICT_NOT_EDITABLE))?;
+    if editor.hunks.len() != conflict.hunks.len() {
+        return Err(conflict_error(&conflict.path, "conflict editor hunks do not match"));
+    }
+    let base = utf8_conflict_lines(&conflict.path, &editor.content)?;
+    let mut text = Vec::new();
+    let mut next = 0usize;
+    for (hunk, range) in conflict.hunks.iter().zip(&editor.hunks) {
+        if range.start_line < next
+            || range.start_line > range.end_line
+            || range.end_line > base.len()
+        {
+            return Err(conflict_error(&conflict.path, "conflict editor hunk range is invalid"));
+        }
+        base[next..range.start_line].iter().for_each(|line| text.extend_from_slice(line));
+        let ours = &base[range.start_line..range.end_line];
+        let theirs = utf8_conflict_lines(&conflict.path, &hunk.theirs)?;
+        let (first, second): (&[&[u8]], &[&[u8]]) =
+            if ours_first { (ours, &theirs) } else { (&theirs, ours) };
+        first.iter().chain(second).for_each(|line| text.extend_from_slice(line));
+        next = range.end_line;
+    }
+    base[next..].iter().for_each(|line| text.extend_from_slice(line));
+    Ok(text)
+}
+
+fn utf8_conflict_lines<'a>(path: &str, content: &'a [u8]) -> Result<Vec<&'a [u8]>, Error> {
+    std::str::from_utf8(content).map_err(|_| conflict_error(path, CONFLICT_NOT_UTF8))?;
+    Ok(content.split_inclusive(|byte| *byte == b'\n').collect())
 }
 
 pub fn validate_conflict_resolutions(resolutions: &[ConflictResolution]) -> Result<(), Error> {
@@ -313,7 +385,12 @@ fn conflict_file(
 ) -> Result<MergeConflict, Error> {
     let path = conflict_path(&conflict)?;
     validate_conflict_paths(&conflict, &path)?;
-    let editor = workdir_conflict_hunks(repo, &path)?;
+    let content = conflict_workdir_content(repo, &path, None)?;
+    let workdir_oid = workdir_content_oid(repo, &path, content.as_ref())?;
+    let editor = match &content {
+        Some(WorkdirContent::File(bytes)) => parse_conflict_hunks(bytes),
+        Some(WorkdirContent::Symlink(_)) | None => None,
+    };
     let mut hunks = editor.as_ref().map_or_else(Vec::new, |(_, hunks, _)| hunks.clone());
     let hunk_bytes = hunks
         .iter()
@@ -382,7 +459,7 @@ fn conflict_file(
         None => None,
     };
 
-    Ok(MergeConflict { path, ancestor, ours, theirs, hunks, editor })
+    Ok(MergeConflict { path, workdir_oid, ancestor, ours, theirs, hunks, editor })
 }
 
 fn line_offsets(content: &[u8]) -> Vec<usize> {
@@ -556,6 +633,9 @@ fn prepare_resolution(
     let selected = selected_entry(conflict, &resolution.choice, &resolution.path)?;
     let content = match (&resolution.choice, selected) {
         (ConflictResolutionChoice::Merged { content }, Some(entry)) => {
+            if has_conflict_markers(content) {
+                return Err(conflict_error(&resolution.path, CONFLICT_MARKERS_LEFT));
+            }
             Some((owned_index_entry(entry), content.clone()))
         }
         (ConflictResolutionChoice::Merged { .. }, None) => {
@@ -674,15 +754,12 @@ fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec
         .map_err(|err| conflict_err(path, "find_blob", err.message()))
 }
 
-type WorkdirConflictHunks = (ConflictEditor, Vec<ConflictHunk>, Vec<u8>);
+enum WorkdirContent {
+    File(Vec<u8>),
+    Symlink(Vec<u8>),
+}
 
-fn workdir_conflict_hunks(
-    repo: &Repository,
-    path: &str,
-) -> Result<Option<WorkdirConflictHunks>, Error> {
-    let Some(file) = conflict_workdir_file(repo, path, None)? else {
-        return Ok(None);
-    };
+fn read_bounded_workdir_file(path: &str, file: std::fs::File) -> Result<Vec<u8>, Error> {
     if file.metadata().map_err(|err| conflict_io_err(path, "inspect_conflict", err))?.len()
         > MAX_CONFLICT_WORKDIR_BYTES
     {
@@ -695,14 +772,14 @@ fn workdir_conflict_hunks(
     if content.len() as u64 > MAX_CONFLICT_WORKDIR_BYTES {
         return Err(conflict_error(path, CONFLICT_WORKDIR_TOO_LARGE));
     }
-    parse_conflict_hunks(&content, path).map(Some)
+    Ok(content)
 }
 
-fn conflict_workdir_file(
+fn conflict_workdir_content(
     repo: &Repository,
     path: &str,
     worktree_pin: Option<&std::fs::File>,
-) -> Result<Option<std::fs::File>, Error> {
+) -> Result<Option<WorkdirContent>, Error> {
     let Some((parent, name)) = conflict_parent(repo, path, worktree_pin)? else {
         return Ok(None);
     };
@@ -713,7 +790,9 @@ fn conflict_workdir_file(
     };
     let kind = FileType::from_raw_mode(info.st_mode);
     if kind == FileType::Symlink {
-        return Ok(None);
+        let target = readlinkat(&parent, &name, Vec::new())
+            .map_err(|err| conflict_io_err(path, "read_conflict_symlink", err.into()))?;
+        return Ok(Some(WorkdirContent::Symlink(target.into_bytes())));
     }
     if kind != FileType::RegularFile {
         return Err(Error::Validation {
@@ -733,7 +812,7 @@ fn conflict_workdir_file(
             reason: format!("path '{path}' is not a regular conflict file"),
         });
     }
-    Ok(Some(file))
+    read_bounded_workdir_file(path, file).map(|bytes| Some(WorkdirContent::File(bytes)))
 }
 
 fn stage_conflict_path(
@@ -887,17 +966,16 @@ fn remove_conflict_path(
     }
 }
 
-fn parse_conflict_hunks(
-    content: &[u8],
-    path: &str,
-) -> Result<(ConflictEditor, Vec<ConflictHunk>, Vec<u8>), Error> {
+fn parse_conflict_hunks(content: &[u8]) -> Option<(ConflictEditor, Vec<ConflictHunk>, Vec<u8>)> {
     let mut parser = ConflictHunkParser::new();
 
     for line in content.split_inclusive(|byte| *byte == b'\n') {
-        parser.push(line, path)?;
+        if !parser.push(line) {
+            return None;
+        }
     }
 
-    parser.finish(path)
+    parser.finish()
 }
 
 enum ConflictHunkState {
@@ -952,7 +1030,7 @@ impl ConflictHunkParser {
         }
     }
 
-    fn push(&mut self, line: &[u8], path: &str) -> Result<(), Error> {
+    fn push(&mut self, line: &[u8]) -> bool {
         self.file_line += 1;
         match self.state {
             ConflictHunkState::Outside => {
@@ -976,7 +1054,7 @@ impl ConflictHunkParser {
                 } else if line.starts_with(CONFLICT_DIVIDER) {
                     self.state = ConflictHunkState::Theirs;
                 } else if line.starts_with(CONFLICT_START) || line.starts_with(CONFLICT_END) {
-                    return Err(conflict_error(path, "malformed conflict hunk"));
+                    return false;
                 } else {
                     self.ours.extend_from_slice(line);
                     self.editor_content.extend_from_slice(line);
@@ -990,7 +1068,7 @@ impl ConflictHunkParser {
                     || line.starts_with(CONFLICT_ANCESTOR)
                     || line.starts_with(CONFLICT_END)
                 {
-                    return Err(conflict_error(path, "malformed conflict hunk"));
+                    return false;
                 } else {
                     self.ancestor.extend_from_slice(line);
                 }
@@ -1027,7 +1105,7 @@ impl ConflictHunkParser {
                     || line.starts_with(CONFLICT_ANCESTOR)
                     || line.starts_with(CONFLICT_DIVIDER)
                 {
-                    return Err(conflict_error(path, "malformed conflict hunk"));
+                    return false;
                 } else {
                     self.theirs.extend_from_slice(line);
                     self.theirs_content.extend_from_slice(line);
@@ -1035,12 +1113,12 @@ impl ConflictHunkParser {
                 }
             }
         }
-        Ok(())
+        true
     }
 
-    fn finish(self, path: &str) -> Result<(ConflictEditor, Vec<ConflictHunk>, Vec<u8>), Error> {
+    fn finish(self) -> Option<(ConflictEditor, Vec<ConflictHunk>, Vec<u8>)> {
         match self.state {
-            ConflictHunkState::Outside => Ok((
+            ConflictHunkState::Outside => Some((
                 ConflictEditor {
                     content: self.editor_content,
                     hunks: self.editor_hunks,
@@ -1050,7 +1128,7 @@ impl ConflictHunkParser {
                 self.hunks,
                 self.theirs_content,
             )),
-            _ => Err(conflict_error(path, "unterminated conflict hunk")),
+            _ => None,
         }
     }
 }

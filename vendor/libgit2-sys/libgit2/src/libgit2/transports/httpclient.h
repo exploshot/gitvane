@@ -192,6 +192,13 @@ extern bool git_http_response_is_redirect(git_http_response *response);
 extern void git_http_response_dispose(git_http_response *response);
 
 /**
+ * Makes the next request open a new connection. Credentials are kept.
+ *
+ * @param client the client to disconnect
+ */
+extern void git_http_client_disconnect(git_http_client *client);
+
+/**
  * Frees any memory associated with the client.  If any sockets are open,
  * they will be closed.
  *

@@ -41,6 +41,7 @@ fn proposal(bundle: &ConflictAgentBundle) -> ConflictAgentProposal {
     ConflictAgentProposal {
         node: bundle.node().clone(),
         resolutions: vec![ConflictResolution {
+            workdir_oid: None,
             path: CONFLICT_PATH.to_owned(),
             choice: ConflictResolutionChoice::Merged { content: b"resolved".to_vec() },
         }],

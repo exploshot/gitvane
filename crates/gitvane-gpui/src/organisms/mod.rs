@@ -35,6 +35,7 @@ mod dependency_policy_form;
 mod dependency_sidebar;
 mod diff_viewer;
 mod discard_confirmation;
+mod discards_modal;
 mod feedback_dialog;
 mod flow_decision_confirmation;
 mod flow_designer;
@@ -106,6 +107,7 @@ mod stack;
 mod stash_page;
 mod status_bar;
 mod submodule_modal;
+mod switch_dialog;
 mod tab_strip;
 mod working_tree;
 mod worktrees_modal;
@@ -116,7 +118,9 @@ pub use agent_environment_panel::{agent_environment_confirmation, agent_environm
 pub use agent_map::agent_map;
 pub use agent_metrics::agent_metrics;
 pub use agent_pool_panel::agent_pool_panel;
-pub use agent_run_choice_modal::{AgentAccessModal, AgentAccessOption, agent_access_modal};
+pub use agent_run_choice_modal::{
+    AgentAccessModal, AgentAccessOption, agent_access_modal, agent_access_option_row,
+};
 pub use agent_run_inspector::{
     DetailPanel, agent_map_console, agent_run_confirmation, agent_run_inspector, sync_console,
 };
@@ -161,8 +165,11 @@ pub use diff_viewer::{
     ModeAction, ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
 };
 pub use discard_confirmation::{
-    consequence_confirmation, danger_panel, danger_tint_panel, discard_confirmation,
-    labelled_confirmation,
+    consequence_confirmation, consequence_confirmation_without_shortcut, danger_panel,
+    danger_tint_panel, discard_confirmation, labelled_confirmation,
+};
+pub use discards_modal::{
+    DiscardsModal, DiscardsModalHandler, discards_delete_confirmation_panel, discards_modal,
 };
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_decision_confirmation::flow_decision_confirmation;
@@ -206,8 +213,8 @@ pub use node_canvas::{
     framed_canvas, node_canvas, pan_zoom_action, visible_cards, wire_layer,
 };
 pub use operations::{
-    ConflictScrolls, conflicts_panel, integration_dialog, integration_undo, operations_toolbar,
-    paused_rebases, rebase_panel, recovered_sessions, sequence_abort,
+    ConflictScrolls, conflicts_leave_modal, conflicts_panel, integration_dialog, integration_undo,
+    operations_toolbar, paused_rebases, rebase_panel, recovered_sessions, sequence_abort,
 };
 pub use presence_overlay::presence_overlay;
 pub use preview_comparison_panel::preview_comparison_panel;
@@ -282,6 +289,7 @@ pub use stack::{
 pub use stash_page::{StashPage, stash_page};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use submodule_modal::{SubmoduleModal, SubmoduleModalHandler, submodule_modal};
+pub use switch_dialog::{SwitchDialogHandler, switch_dialog};
 pub use tab_strip::{RepositoryTab, TabPressHandler, TabScroll, TabStrip, tab_strip};
 pub use working_tree::{
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,

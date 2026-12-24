@@ -35,6 +35,7 @@ use workspace_runtime::repository_watch_hub::HubSubscription;
 
 use self::history_detail::HistoryDetail;
 use self::history_sidebar::HistorySidebar;
+use self::modal_focus::ModalFocus;
 use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
@@ -51,14 +52,15 @@ use crate::element_ids::{
     COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID,
     DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID,
     HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID,
-    INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE,
-    KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID, REMOTES_SWITCHER_ID,
-    REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
+    INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP,
+    MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
+    REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
     REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
     REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
     REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
-    compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
+    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_DISCARDS_OPEN_ID, WORKING_FILTER_ID,
+    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    is_destructive_dialog_cancel_key, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -78,9 +80,9 @@ use crate::model::{
     BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CodeSearchEffect,
     CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard, CommitDrafts,
     CommitHeader, CommitMoment, CommitSelection, CompareField, CompareFiles, CompareForm,
-    ComposerField, ComposerModel, ComposerRefusal, ContainsFilter, ContextAction, ContextIntent,
-    ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel,
-    DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
+    ComposerField, ComposerModel, ComposerRefusal, ConflictsModel, ContainsFilter, ContextAction,
+    ContextIntent, ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect,
+    DetailModel, DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
     DivergenceKey, FileLocation, FileState, FindScope, FindState, GraphColumn, GraphColumns,
     GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus,
     HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill,
@@ -94,15 +96,19 @@ use crate::model::{
     RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView,
     RunDraft, SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture,
     SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
-    StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu, TaskBase,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision, current_worktree,
-    message_notices, next_hit, reorder_block, row_scroll_offset_px, saved_view_id, short_oid,
-    sidebar_sections, stash_label, unavailable_line, watch_start_effect, with_saved_views,
-    with_worktree_readouts, worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitchDialogState,
+    SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
+    current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
+    saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
+    with_saved_views, with_worktree_readouts, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
-use crate::model::{ComposerAction, Revised, Unavailable, diff_read};
+use crate::model::{
+    ComposerAction, Revised, Unavailable, diff_read, discard_capture, discard_summary,
+    save_required_mutation,
+};
 use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
 use crate::molecules::{
@@ -169,6 +175,8 @@ mod coupling;
 mod dependencies;
 mod dependency_tab;
 mod diff_pane;
+mod discard;
+mod discards_modal;
 mod file_blame;
 mod history_detail;
 mod history_purge;
@@ -197,6 +205,7 @@ mod sidebar_layout;
 mod stack;
 mod stack_plan;
 mod submodule_modal;
+mod switch_dialog;
 mod tracked;
 mod triage;
 mod worktrees_modal;
@@ -432,6 +441,8 @@ pub struct RepositoryView {
     detail_scroll: ScrollHandle,
     inspection_scroll: ScrollHandle,
     conflict_scrolls: ConflictScrolls,
+    conflicts_focus: FocusHandle,
+    conflicts_leave: ModalFocus,
     working: WorkingTreeModel,
     inspected: Option<InspectedWorktree>,
     inspected_working: WorkingTreeModel,
@@ -452,6 +463,8 @@ pub struct RepositoryView {
     status_request: StatusRequest,
     pending_file: Option<SharedString>,
     pending_discard: Option<DiscardTarget>,
+    discard_prompt: Option<crate::model::DiscardSaveRequired>,
+    discard_prompt_modal: modal_focus::ModalFocus,
     composer: ComposerModel,
     source: SourceEditModel,
     file_gate: LoadGate,
@@ -505,6 +518,9 @@ pub struct RepositoryView {
     dependency_config_focus: FocusHandle,
     dependency_config_focus_pending: bool,
     dependency_table_focus: FocusHandle,
+    switch_dialog: Option<SwitchDialogState>,
+    switch_dialog_focus: FocusHandle,
+    switch_dialog_focus_pending: bool,
     history_purge: HistoryPurgeModel,
     release: ReleaseModel,
     branch_review: BranchReviewModel,
@@ -530,6 +546,7 @@ pub struct RepositoryView {
     working_keys: PullRequestKeys,
     management_focus: FocusHandle,
     worktrees_modal: worktrees_modal::WorktreesModalState,
+    discards_modal: discards_modal::DiscardsModalState,
     submodule_modal: modal_focus::ModalFocus,
     rejected_push: rejected_push::RejectedPushState,
     revision_browser: revision_browser::RevisionBrowserState,
@@ -665,6 +682,8 @@ impl RepositoryView {
             detail_scroll: ScrollHandle::new(),
             inspection_scroll: ScrollHandle::new(),
             conflict_scrolls: ConflictScrolls::default(),
+            conflicts_focus: cx.focus_handle(),
+            conflicts_leave: ModalFocus::new(cx),
             working: WorkingTreeModel::default(),
             inspected: None,
             inspected_working: WorkingTreeModel::default(),
@@ -685,6 +704,8 @@ impl RepositoryView {
             status_request: StatusRequest::Passive,
             pending_file: None,
             pending_discard: None,
+            discard_prompt: None,
+            discard_prompt_modal: modal_focus::ModalFocus::new(cx),
             composer,
             source: SourceEditModel::default(),
             file_gate: LoadGate::default(),
@@ -738,6 +759,9 @@ impl RepositoryView {
             dependency_config_focus: cx.focus_handle(),
             dependency_config_focus_pending: false,
             dependency_table_focus: cx.focus_handle(),
+            switch_dialog: None,
+            switch_dialog_focus: cx.focus_handle(),
+            switch_dialog_focus_pending: false,
             history_purge: HistoryPurgeModel::default(),
             release: ReleaseModel::default(),
             branch_review: BranchReviewModel::default(),
@@ -763,6 +787,7 @@ impl RepositoryView {
             working_keys: PullRequestKeys::default(),
             management_focus: cx.focus_handle(),
             worktrees_modal: worktrees_modal::WorktreesModalState::new(cx),
+            discards_modal: discards_modal::DiscardsModalState::new(cx),
             submodule_modal: modal_focus::ModalFocus::new(cx),
             rejected_push: rejected_push::RejectedPushState::new(cx),
             revision_browser: revision_browser::RevisionBrowserState::new(cx),
@@ -1521,7 +1546,25 @@ impl RepositoryView {
         self.insights_subscription = None;
     }
 
-    fn close_panels(&mut self) {
+    pub fn guard_conflicts_choices(&mut self, cx: &mut Context<Self>) -> bool {
+        let dirty = self.operations.conflicts.as_ref().is_some_and(ConflictsModel::has_choices);
+        if dirty {
+            self.operations.conflicts_leave_confirm = true;
+            self.conflicts_leave.open();
+            cx.notify();
+        }
+        !dirty
+    }
+
+    fn close_panels(&mut self, cx: &mut Context<Self>) -> bool {
+        let leaving = self.guard_conflicts_choices(cx);
+        if leaving {
+            self.close_panels_keeping_conflicts();
+        }
+        leaving
+    }
+
+    fn close_panels_keeping_conflicts(&mut self) {
         self.card.dismiss();
         self.branch_card.dismiss();
         self.dismiss_dependency_card();
@@ -1536,7 +1579,7 @@ impl RepositoryView {
             management: &mut self.management,
             history_purge: &mut self.history_purge,
         }
-        .close();
+        .close_keeping_conflicts();
         self.settings.close();
         self.release.close();
         self.branch_review.close();
@@ -1633,12 +1676,15 @@ impl RepositoryView {
             || self.branch_review.is_open()
             || self.context.is_open()
             || self.submodule_modal_open()
+            || self.discards_modal_open()
+            || self.discard_prompt.is_some()
             || self.revision_browser_open()
             || self.rejected_push.pending.is_some()
     }
 
     fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if self.worktrees_modal_open() || self.submodule_modal_open() {
+        if self.worktrees_modal_open() || self.submodule_modal_open() || self.discards_modal_open()
+        {
             return None;
         }
         let panel = self.management_panel(cx)?;
@@ -1709,7 +1755,12 @@ impl RepositoryView {
         self.review_diff.reset();
         self.detail_mut().inspection_mut().close();
         self.detail_mut().blame_mut().disable();
-        self.close_panels();
+        let kept_conflict_choices =
+            self.operations.conflicts.as_ref().is_some_and(ConflictsModel::has_choices);
+        self.close_panels_keeping_conflicts();
+        if kept_conflict_choices {
+            push_note(&self.messages, copy::CONFLICT_CHOICES_KEPT_UNAVAILABLE, None, cx);
+        }
         self.close_subviews();
         self.repository_pull_requests.close();
         self.subview = RepositorySubview::History;
@@ -2155,7 +2206,9 @@ impl RepositoryView {
     }
 
     fn focus_find(&mut self, cx: &mut Context<Self>) {
-        self.close_panels();
+        if !self.close_panels(cx) {
+            return;
+        }
         self.show_subview(RepositorySubview::History, cx);
         self.focus_search(GRAPH_FIND_ID, cx);
         cx.notify();
@@ -4028,6 +4081,7 @@ impl RepositoryView {
         }
         let target = self.working_target();
         let path = self.shown_path();
+        let retry_operations = operations.clone();
         let running = self.runtime.mutate_all(path.clone(), operations);
         self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
             let current = target == WorkingTarget::Current || view.inspects(&path);
@@ -4037,12 +4091,34 @@ impl RepositoryView {
             match outcome {
                 Ok(results) => {
                     view.report_stage_warnings(&results, cx);
+                    if let Some(capture) = discard_capture(&results) {
+                        view.announce_discard(
+                            discard_summary(&retry_operations).text(),
+                            &capture,
+                            path.clone(),
+                            cx,
+                        );
+                    }
                     view.finish_mutation(action, path, cx);
                 }
-                Err(error) if current || action.is_some() => {
-                    view.fail_mutation(failure, action, error, cx)
+                Err(error) => {
+                    let prompt = save_required_mutation(
+                        &error,
+                        job,
+                        failure,
+                        &retry_operations,
+                        follow,
+                        path.clone(),
+                    );
+                    match (current || action.is_some(), prompt) {
+                        (true, Some(prompt)) if view.discard_prompt.is_none() => {
+                            view.open_discard_prompt(prompt, cx)
+                        }
+                        (true, _) => view.fail_mutation(failure, action, error, cx),
+                        (false, Some(_)) => view.fail_mutation(failure, action, error, cx),
+                        (false, None) => {}
+                    }
                 }
-                Err(_) => {}
             }
         });
     }
@@ -4127,7 +4203,9 @@ impl RepositoryView {
             self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx);
             return;
         };
-        self.close_panels();
+        if !self.close_panels(cx) {
+            return;
+        }
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
         reveal_row(&self.graph_scroll, row, theme::COMMIT_ROW_HEIGHT_PX);
@@ -4145,7 +4223,9 @@ impl RepositoryView {
     }
 
     fn focus_commit(&mut self, cx: &mut Context<Self>) {
-        self.close_panels();
+        if !self.close_panels(cx) {
+            return;
+        }
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
         self.clear_selection();
@@ -4649,16 +4729,9 @@ impl RepositoryView {
                     cancel.update(cx, |view, cx| view.cancel_discard(window, cx))
                 }),
             );
-            deferred(modal_frame(panel).trap_focus(&self.discard_focus).on_key_down(cx.listener(
-                |this, event: &KeyDownEvent, window, cx| {
-                    if matches!(event.keystroke.key.as_str(), KEY_ESCAPE | KEY_ENTER | KEY_SPACE) {
-                        this.cancel_discard(window, cx);
-                        cx.stop_propagation();
-                    }
-                },
-            )))
-            .with_priority(1)
-            .into_any_element()
+            guarded_destructive_overlay(panel, &self.discard_focus, cx, |view, window, cx| {
+                view.cancel_discard(window, cx)
+            })
         })
     }
 
@@ -4761,12 +4834,13 @@ impl RepositoryView {
             RepositorySurface::Stack => self.show_subview(RepositorySubview::Stacks, cx),
             RepositorySurface::HistoryPurge => self.purge_action(PurgeAction::Open, cx),
             RepositorySurface::BranchReview => {
-                self.open_branch_review();
+                self.open_branch_review(cx);
                 cx.notify();
             }
             RepositorySurface::Releases => {
-                self.close_panels();
-                self.release.open();
+                if self.close_panels(cx) {
+                    self.release.open();
+                }
                 cx.notify();
             }
             RepositorySurface::Settings => self.settings_action(
@@ -4779,6 +4853,7 @@ impl RepositoryView {
             RepositorySurface::Worktrees => {
                 self.management_action(ManagementAction::Open(ManagementTab::Worktrees), cx)
             }
+            RepositorySurface::Discards => self.open_discards_modal(cx),
         }
     }
 
@@ -5007,6 +5082,21 @@ impl RepositoryView {
                     cx.stop_propagation();
                 }
             }));
+        let open_discards = {
+            let entity = entity.clone();
+            icon_button(
+                WORKING_DISCARDS_OPEN_ID,
+                IconName::ArchiveRestore,
+                copy::DISCARDS_OPEN,
+                IconButtonKind::Compact,
+                press(move |_, _, cx| {
+                    entity
+                        .update(cx, |view, cx| view.open_surface(RepositorySurface::Discards, cx));
+                }),
+            )
+        };
+        let filter =
+            layout::inline(px(theme::SPACE_8_PX)).child(filter.flex_1()).child(open_discards);
         let tree = working_tree(
             &WorkingTree {
                 model: self.shown(),
@@ -5841,12 +5931,14 @@ impl RepositoryView {
         }
         if subview == self.subview {
             if self.overlay_open() || self.management.branch_form_open() {
-                self.close_panels();
+                self.close_panels(cx);
                 cx.notify();
             }
             return;
         }
-        self.close_panels();
+        if !self.close_panels(cx) {
+            return;
+        }
         self.close_subviews();
         self.issues.clear_request();
         self.refresh_coupling(cx);
@@ -6588,6 +6680,24 @@ fn fill_overlay<E: Styled>(panel: E) -> E {
     panel.flex_1()
 }
 
+fn guarded_destructive_overlay(
+    panel: Div,
+    focus: &FocusHandle,
+    cx: &mut Context<RepositoryView>,
+    on_cancel_key: impl Fn(&mut RepositoryView, &mut Window, &mut Context<RepositoryView>) + 'static,
+) -> AnyElement {
+    deferred(modal_frame(panel).trap_focus(focus).on_key_down(cx.listener(
+        move |this, event: &KeyDownEvent, window, cx| {
+            if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
+                on_cancel_key(this, window, cx);
+                cx.stop_propagation();
+            }
+        },
+    )))
+    .with_priority(1)
+    .into_any_element()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DiffSlot {
     History = 0,
@@ -6738,6 +6848,10 @@ impl Render for RepositoryView {
             self.dependency_config_focus_pending = false;
             window.focus(&self.dependency_config_focus, cx);
         }
+        if self.switch_dialog_focus_pending {
+            self.switch_dialog_focus_pending = false;
+            window.focus(&self.switch_dialog_focus, cx);
+        }
         self.sync_searches(window, cx);
         self.sync_source_editor(window, cx);
         self.observe_issue_activation(window, cx);
@@ -6783,6 +6897,9 @@ impl Render for RepositoryView {
         self.composer_focus = None;
         self.settle_context_focus(window, cx);
         self.worktrees_modal.take_focus(window, cx);
+        self.discards_modal.take_focus(window, cx);
+        self.discard_prompt_modal.take_focus(window, cx);
+        self.conflicts_leave.take_focus(window, cx);
         self.submodule_modal.take_focus(window, cx);
         self.revision_browser.take_focus(window, cx);
         self.rebase_modal.take_focus(window, cx);
@@ -6855,9 +6972,14 @@ impl Render for RepositoryView {
             .children(self.rejected_push_modal(cx))
             .children(self.discard_modal(cx))
             .children(self.dependency_config_modal(cx))
+            .children(self.switch_dialog_modal(cx))
             .children(self.preview_form(&Self::preview_handler(&cx.entity())))
             .children(self.workers_modal(cx))
             .children(self.worktrees_modal(cx))
+            .children(self.discards_modal(cx))
+            .children(self.discards_delete_modal(cx))
+            .children(self.discard_prompt_modal(cx))
+            .children(self.conflicts_leave_modal(cx))
             .children(self.submodule_modal(cx))
             .children(self.revision_browser_modal(cx))
             .children(self.context_panel(window, cx))

@@ -99,7 +99,7 @@ impl AgentsView {
                     body: repository_label.map(SharedString::from),
                     options: &CHOICE_OPTIONS,
                     close_label: copy::AGENT_ACCESS_CHOICE_CLOSE,
-                    focus: &self.question_focus,
+                    focus: &self.question_focus.trap,
                 },
                 on_action,
                 AgentRunAction::CancelStartQuestion,
@@ -123,7 +123,7 @@ impl AgentsView {
                         body: Some(body.into()),
                         options: &options,
                         close_label: copy::AGENT_ACCESS_FORK_CLOSE,
-                        focus: &self.question_focus,
+                        focus: &self.question_focus.trap,
                     },
                     on_action,
                     AgentRunAction::CancelStartQuestion,
@@ -147,7 +147,7 @@ impl AgentsView {
                         body: Some(prompt.into()),
                         options,
                         close_label: copy::ACCOUNT_PREFERENCE_CLOSE,
-                        focus: &self.question_focus,
+                        focus: &self.question_focus.trap,
                     },
                     on_action,
                     AgentRunAction::CancelStartQuestion,
@@ -174,7 +174,9 @@ impl AgentsView {
             ),
             work,
             move |view, (), cx| {
-                view.runs.set_repository_choice(Some(choice));
+                if view.runs.set_repository_choice(Some(choice)) {
+                    view.repository_choice_changed(cx);
+                }
                 view.retry_pending_start(cx);
             },
             cx,

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use git_engine::syntax_facts::{SyntaxFacts, syntax_words};
 use shared_types::{DiffHunk, DiffLineOrigin};
@@ -6,12 +6,15 @@ use shared_types::{DiffHunk, DiffLineOrigin};
 const MAX_FUNCTION_CONTEXT_BYTES: usize = 120;
 const HUNK_HEADER_MARKER: &str = "@@";
 const HUNK_HEADER_SEGMENTS: usize = 3;
+const TEST_SUFFIXES: [&str; 3] = [".test", ".spec", ".stories"];
+const CSHARP_TEST_SUFFIXES: [&str; 3] = [".Tests", "Tests", "Test"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct HunkTokens {
-    pub definitions: BTreeSet<String>,
+    pub definitions: BTreeMap<String, Option<String>>,
     pub references: BTreeSet<String>,
     pub import_specifiers: BTreeSet<(String, Vec<String>)>,
+    pub script_imports: BTreeMap<String, String>,
     pub module_specifiers: BTreeSet<(String, Vec<String>)>,
     pub public_surface: bool,
     pub function_context: Option<String>,
@@ -31,6 +34,24 @@ pub(crate) fn path_stem(path: &str) -> Option<&str> {
         Some((stem, _)) => Some(stem),
         None => Some(name),
     }
+}
+
+pub(crate) fn test_subject_stem(path: &str) -> Option<&str> {
+    let stem = path_stem(path)?;
+    let lower = stem.to_ascii_lowercase();
+    for suffix in TEST_SUFFIXES {
+        if lower.ends_with(suffix) {
+            return stem.get(..stem.len() - suffix.len()).filter(|stem| !stem.is_empty());
+        }
+    }
+    if path_extension(path).is_some_and(|extension| extension.eq_ignore_ascii_case("cs")) {
+        for suffix in CSHARP_TEST_SUFFIXES {
+            if let Some(subject) = stem.strip_suffix(suffix) {
+                return (!subject.is_empty()).then_some(subject);
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn path_directory(path: &str) -> &str {
@@ -78,13 +99,11 @@ pub(crate) fn tokenize_hunk(
         }
     }
     if let Some(facts) = facts {
-        for (target, names) in [
-            (&mut tokens.definitions, &facts.definitions),
-            (&mut tokens.references, &facts.references),
-        ] {
-            for name in names.iter().filter(|name| added_lines.contains(&name.line)) {
-                target.insert(name.name.clone());
-            }
+        for name in facts.definitions.iter().filter(|name| added_lines.contains(&name.line)) {
+            tokens.definitions.insert(name.name.clone(), name.owner.clone());
+        }
+        for name in facts.references.iter().filter(|name| added_lines.contains(&name.line)) {
+            tokens.references.insert(name.name.clone());
         }
         tokens.public_surface = facts.public_lines.iter().any(|line| added_lines.contains(line));
         for import in &facts.imports {
@@ -103,7 +122,7 @@ pub(crate) fn tokenize_hunk(
             path_stem(path).filter(|stem| syntax_words(path, stem).any(|name| name == *stem))
         && tokens.references.remove(stem)
     {
-        tokens.definitions.insert(stem.to_owned());
+        tokens.definitions.insert(stem.to_owned(), None);
     }
     tokens
 }

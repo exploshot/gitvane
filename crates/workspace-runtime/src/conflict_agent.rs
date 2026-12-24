@@ -131,6 +131,24 @@ impl VerifiedPausedConflict<'_> {
         Ok(bundle)
     }
 
+    pub fn pin_proposal(
+        &self,
+        bundle: &ConflictAgentBundle,
+        proposal: &mut ConflictAgentProposal,
+    ) -> Result<()> {
+        let current = self.bundle_with(|path| {
+            let conflicts = git_engine::get_merge_conflicts(path)?;
+            for resolution in &mut proposal.resolutions {
+                resolution.workdir_oid = conflicts
+                    .iter()
+                    .find(|conflict| conflict.path == resolution.path)
+                    .and_then(|conflict| conflict.workdir_oid.clone());
+            }
+            Ok(conflicts)
+        })?;
+        if current == *bundle { Ok(()) } else { Err(refused(ConflictAgentRefusal::NodeMismatch)) }
+    }
+
     pub fn accept(
         &self,
         bundle: &ConflictAgentBundle,

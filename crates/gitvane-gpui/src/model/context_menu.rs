@@ -1,5 +1,5 @@
 use shared_types::{
-    BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutRequest,
+    BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest,
     CommitMoveDirection, ContextTargetState, DeleteRemoteBranchRequest, DestructiveOperation,
     HistoryEdit, PatchApplyRequest, RebaseAvailability, ResetMode, ResetRequest, RevertRequest,
     StashEntry, TagAnnotation, TagCreateRequest, Worktree, WorktreeLockRequest,
@@ -482,9 +482,6 @@ impl ContextCommand {
 
     fn job(self) -> Option<(&'static str, &'static str)> {
         match self {
-            Self::Checkout | Self::CheckoutCommit => {
-                Some((copy::JOB_CONTEXT_CHECKOUT, copy::CHECKOUT_FAILED))
-            }
             Self::Rename => Some((copy::JOB_CONTEXT_RENAME, copy::RENAME_FAILED)),
             Self::Delete | Self::DeleteTag => Some((copy::JOB_CONTEXT_DELETE, copy::DELETE_FAILED)),
             Self::SetUpstream => Some((copy::JOB_CONTEXT_UPSTREAM, copy::UPSTREAM_FAILED)),
@@ -537,6 +534,7 @@ impl ContextItem {
 #[derive(Debug, Clone)]
 pub enum ContextEffect {
     Plan(OperationPlan),
+    Switch(String),
     Copy(String),
     OpenFile(usize),
     Rebase { upstream: String, head: String },
@@ -963,7 +961,6 @@ pub fn apply_patch_plan(patch_text: String) -> OperationPlan {
         }],
         job: copy::JOB_APPLYING_PATCH,
         failure: copy::PATCH_APPLY_FAILED,
-        checkout: false,
     }
 }
 
@@ -972,7 +969,6 @@ fn stash_effect(plan: ManagementPlan) -> ContextEffect {
         operations: vec![plan.operation],
         job: plan.job,
         failure: plan.failure,
-        checkout: false,
     })
 }
 
@@ -999,12 +995,7 @@ fn plan(
     operation: MutationOperation,
 ) -> Result<ContextEffect, OperationRefusal> {
     let (job, failure) = command.job().ok_or(OperationRefusal::ActionUnsupported)?;
-    Ok(ContextEffect::Plan(OperationPlan {
-        operations: vec![operation],
-        job,
-        failure,
-        checkout: matches!(command, ContextCommand::Checkout | ContextCommand::CheckoutCommit),
-    }))
+    Ok(ContextEffect::Plan(OperationPlan { operations: vec![operation], job, failure }))
 }
 
 pub fn effect(
@@ -1022,12 +1013,9 @@ fn effect_on_mainline(
     mainline: u32,
 ) -> Result<ContextEffect, OperationRefusal> {
     Ok(match (target, command) {
-        (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _), C::Checkout) => plan(
-            command,
-            MutationOperation::Checkout {
-                request: CheckoutRequest { target: branch.name.clone() },
-            },
-        )?,
+        (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _), C::Checkout) => {
+            ContextEffect::Switch(branch.name.clone())
+        }
         (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _), C::CopyName) => {
             ContextEffect::Copy(branch.name.clone())
         }
@@ -1141,9 +1129,14 @@ fn effect_on_mainline(
         (ContextTarget::WorkingFile { path, group }, C::StageFile | C::UnstageFile) => {
             ContextEffect::ToggleWorkingFile { path: path.clone(), group: *group }
         }
-        (ContextTarget::WorkingFile { path, .. }, C::RestoreFile) => {
-            plan(command, MutationOperation::RestorePaths { paths: vec![path.clone()] })?
-        }
+        (ContextTarget::WorkingFile { path, .. }, C::RestoreFile) => plan(
+            command,
+            MutationOperation::RestorePaths {
+                paths: vec![path.clone()],
+                confirm_without_backup: false,
+                confirmed_unsaved_paths: Vec::new(),
+            },
+        )?,
         (ContextTarget::WorkingFile { path, group }, C::IgnoreFile) => {
             ContextEffect::IgnoreWorkingFile { path: path.clone(), group: *group }
         }
@@ -1179,7 +1172,7 @@ fn effect_on_mainline(
             ContextEffect::Surface(RepositorySurface::Releases)
         }
         (ContextTarget::Commit { sha, .. }, C::CheckoutCommit) => {
-            plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() })?
+            ContextEffect::Switch(sha.clone())
         }
         (_, C::CreateBranch) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
@@ -1303,6 +1296,8 @@ fn effect_on_mainline(
                         target_expression: None,
                         mode,
                         expected_oid: None,
+                        confirm_without_backup: false,
+                        confirmed_unsaved_paths: Vec::new(),
                     },
                 },
             )?

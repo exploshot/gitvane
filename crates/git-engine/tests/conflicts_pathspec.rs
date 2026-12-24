@@ -91,8 +91,11 @@ fn resolve_merge_conflicts_treats_metacharacters_as_literal() {
     assert_eq!(conflict.path, CONFLICT_PATH, "fixture must conflict at the literal path");
 
     write_file(&fixture.path, UNTOUCHED_PATH, USER_EDIT_CONTENT);
-    let resolutions =
-        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Ours }];
+    let resolutions = vec![ConflictResolution {
+        workdir_oid: conflict.workdir_oid,
+        path: conflict.path,
+        choice: ConflictResolutionChoice::Ours,
+    }];
     git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
         .expect("literal path resolution must succeed");
 

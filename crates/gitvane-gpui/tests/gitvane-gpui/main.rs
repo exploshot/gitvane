@@ -16,6 +16,8 @@ mod commit_detail;
 mod commit_graph;
 #[path = "../compare_files_window.rs"]
 mod compare_files_window;
+#[path = "../conflicts_resolution.rs"]
+mod conflicts_resolution;
 #[path = "../constellation_model.rs"]
 mod constellation_model;
 #[path = "../context_menu.rs"]
@@ -38,6 +40,8 @@ mod diff_reload_keeps_view;
 mod diff_scope;
 #[path = "../diff_viewer.rs"]
 mod diff_viewer;
+#[path = "../discard.rs"]
+mod discard;
 #[path = "../excalidraw.rs"]
 mod excalidraw;
 #[path = "../external_browser.rs"]
@@ -183,6 +187,8 @@ mod stack_panel;
 mod stash_preview;
 #[path = "../support/mod.rs"]
 mod support;
+#[path = "../switch_dialog.rs"]
+mod switch_dialog;
 #[path = "../tab_model.rs"]
 mod tab_model;
 #[path = "../triage_l3715.rs"]

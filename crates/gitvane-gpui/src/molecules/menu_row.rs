@@ -79,6 +79,8 @@ pub fn reason_menu_row(
     destructive: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let selector = id.clone();
     let enabled = reason.is_none();
     let label = label.into();
     named(
@@ -86,6 +88,7 @@ pub fn reason_menu_row(
         Role::MenuItem,
         label,
     )
+    .debug_selector(move || selector.to_string())
     .when_some(reason, |row, reason| row.aria_description(reason.clone()).hint(reason))
 }
 

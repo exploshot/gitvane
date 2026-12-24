@@ -161,9 +161,7 @@ impl RepositoryView {
                     ContextCommand::Checkout,
                     head.as_ref(),
                 ) {
-                    Ok(ContextEffect::Plan(plan)) => {
-                        self.spawn_plan_at(self.path.clone(), plan, reveal, cx)
-                    }
+                    Ok(ContextEffect::Switch(target)) => self.spawn_switch(target, reveal, cx),
                     Ok(effect) => self.apply_context_effect(effect, cx),
                     Err(refusal) => self.refuse_operation(refusal, cx),
                 }

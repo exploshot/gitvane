@@ -3,6 +3,7 @@ mod checkout;
 mod commit;
 mod conflicts;
 mod diff;
+mod discard;
 mod graph;
 mod history;
 mod lease;
@@ -23,6 +24,7 @@ mod stash;
 mod status;
 mod submodule;
 mod subtree;
+mod switch;
 mod tag;
 mod transport;
 mod worktrees;
@@ -45,6 +47,10 @@ pub use conflicts::{
 pub use diff::{
     hunks as diff_hunks, names as diff_names, patch as diff_patch, stats as diff_stats,
 };
+pub use discard::deleted as discard_deleted;
+pub use discard::note as discard_note;
+pub use discard::render as discards;
+pub use discard::restored as discard_restored;
 pub use graph::{GraphRefIndex, ref_index as graph_ref_index, render as graph};
 pub use history::{
     finalized as history_finalized, purges as history_purges, report as history_report,
@@ -80,6 +86,7 @@ pub use stash::saved as stash_saved;
 pub use status::{RENAME_ARROW, engine_metrics, letter, profile_writer, render as status};
 pub use submodule::{inspect as submodule_inspect, list as submodules};
 pub use subtree::{entry as subtree_entry, list as subtrees, pushed as subtree_pushed};
+pub use switch::render as switch;
 pub use tag::render as tag_created;
 pub use tag::{deleted as tag_deleted, list as tags};
 pub use transport::{fetch, pull, push, push_delete, push_worktree_note};

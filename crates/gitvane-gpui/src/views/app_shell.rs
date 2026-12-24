@@ -1281,7 +1281,30 @@ impl AppShell {
         view.update(cx, |view, cx| view.open_local_review(id, cx));
     }
 
+    fn keeps_conflict_choices(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let refused = self
+            .tabs
+            .get(index)
+            .and_then(OpenRepository::view)
+            .cloned()
+            .is_some_and(|view| !view.update(cx, RepositoryView::guard_conflicts_choices));
+        if refused {
+            self.select_tab(index, cx);
+        }
+        refused
+    }
+
+    fn quit_or_ask(&mut self, cx: &mut Context<Self>) {
+        let open = self.tabs.tabs().len();
+        if !(0..open).any(|index| self.keeps_conflict_choices(index, cx)) {
+            cx.propagate();
+        }
+    }
+
     fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.keeps_conflict_choices(index, cx) {
+            return;
+        }
         self.retire_tab_messages(index, cx);
         if self.tabs.close(index).is_none() {
             return;
@@ -3425,6 +3448,7 @@ impl Render for AppShell {
             ))
             .on_action(cx.listener(|this, _: &NewTab, _, cx| this.open_repository_picker(cx)))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active_tab(cx)))
+            .on_action(cx.listener(|this, _: &quit::QuitApplication, _, cx| this.quit_or_ask(cx)))
             .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_active_tab(-1, cx)))
             .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_active_tab(1, cx)))
             .on_action(Self::zoom_listener::<ZoomIn>(ReviewAction::Zoom(1), InterfaceZoom::In, cx))

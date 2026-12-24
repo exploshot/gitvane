@@ -10,6 +10,7 @@ use shared_types::{
     ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
 };
 use std::borrow::Cow;
+use std::path::PathBuf;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
@@ -20,7 +21,11 @@ const RESOLVE_COMMAND: &str = "conflicts.resolve";
 const PATH_HELP: &str = "Conflicted path shown by conflicts list";
 const OURS_HELP: &str = "Resolve using our side of the conflict";
 const THEIRS_HELP: &str = "Resolve using their side of the conflict";
-const CHOICE_REQUIRED: &str = "pass exactly one of --ours or --theirs";
+const BOTH_OURS_FIRST_HELP: &str = "Resolve using both sides, our side first";
+const BOTH_THEIRS_FIRST_HELP: &str = "Resolve using both sides, their side first";
+const CHOICE_REQUIRED: &str =
+    "pass exactly one of --ours, --theirs, --both-ours-first or --both-theirs-first";
+const NO_CONFLICT_AT_PATH: &str = "no conflict at path";
 const CONFLICT_OPERATION: &str = "mergeConflicts";
 const CONFLICT_LIST_LIMIT_OPERATION: &str = "cli_conflicts_list";
 const BASE64_ENCODING: &str = "base64";
@@ -38,6 +43,8 @@ struct CliConflictResult<'a> {
 #[serde(rename_all = "camelCase")]
 struct CliMergeConflict<'a> {
     path: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workdir_oid: Option<&'a str>,
     ancestor: Option<CliConflictBlob<'a>>,
     ours: Option<CliConflictBlob<'a>>,
     theirs: Option<CliConflictBlob<'a>>,
@@ -151,6 +158,7 @@ impl<'a> From<&'a MergeConflict> for CliMergeConflict<'a> {
     fn from(conflict: &'a MergeConflict) -> Self {
         Self {
             path: &conflict.path,
+            workdir_oid: conflict.workdir_oid.as_deref(),
             ancestor: conflict.ancestor.as_ref().map(CliConflictBlob::from),
             ours: conflict.ours.as_ref().map(CliConflictBlob::from),
             theirs: conflict.theirs.as_ref().map(CliConflictBlob::from),
@@ -174,10 +182,18 @@ pub enum ConflictsCommand {
 pub struct ResolveArgs {
     #[arg(value_name = "PATH", help = PATH_HELP, value_parser = parse_text)]
     pub path: String,
-    #[arg(long, help = OURS_HELP, conflicts_with = "theirs")]
+    #[arg(
+        long,
+        help = OURS_HELP,
+        conflicts_with_all = ["theirs", "both_ours_first", "both_theirs_first"]
+    )]
     pub ours: bool,
-    #[arg(long, help = THEIRS_HELP)]
+    #[arg(long, help = THEIRS_HELP, conflicts_with_all = ["both_ours_first", "both_theirs_first"])]
     pub theirs: bool,
+    #[arg(long, help = BOTH_OURS_FIRST_HELP, conflicts_with = "both_theirs_first")]
+    pub both_ours_first: bool,
+    #[arg(long, help = BOTH_THEIRS_FIRST_HELP)]
+    pub both_theirs_first: bool,
 }
 
 pub async fn run(command: ConflictsCommand, target: &Target) -> Result<Output, Failure> {
@@ -204,15 +220,34 @@ async fn list(target: &Target) -> Result<Output, Failure> {
 }
 
 async fn resolve(target: &Target, args: ResolveArgs) -> Result<Output, Failure> {
-    let choice = match (args.ours, args.theirs) {
-        (true, false) => ConflictResolutionChoice::Ours,
-        (false, true) => ConflictResolutionChoice::Theirs,
+    let path = target.conflict_path_argument(&args.path)?;
+    let result = target.read(ReadOperation::MergeConflicts {}).await?;
+    expect_read!(&result, MergeConflicts(conflicts), RESOLVE_COMMAND);
+    let conflict = conflicts.iter().find(|conflict| conflict.path == path).ok_or_else(|| {
+        Error::Conflict { path: PathBuf::from(&path), detail: NO_CONFLICT_AT_PATH.to_owned() }
+    })?;
+    let choice = match (args.ours, args.theirs, args.both_ours_first, args.both_theirs_first) {
+        (true, false, false, false) => ConflictResolutionChoice::Ours,
+        (false, true, false, false) => ConflictResolutionChoice::Theirs,
+        (false, false, true, false) => both_choice(conflict, true)?,
+        (false, false, false, true) => both_choice(conflict, false)?,
         _ => return Err(Error::Validation { reason: CHOICE_REQUIRED.to_owned() }.into()),
     };
-    let path = target.conflict_path_argument(&args.path)?;
-    let resolutions = vec![ConflictResolution { path: path.clone(), choice }];
+    let resolutions = vec![ConflictResolution {
+        path: path.clone(),
+        workdir_oid: conflict.workdir_oid.clone(),
+        choice,
+    }];
     let result = target.mutate(MutationOperation::ResolveConflicts { resolutions }).await?;
     expect_mutation!(&result, ResolveConflicts(()), RESOLVE_COMMAND);
     let text = views::conflicts_resolve(&path);
     Output::new(RESOLVE_COMMAND, &result, text)
+}
+
+fn both_choice(
+    conflict: &MergeConflict,
+    ours_first: bool,
+) -> Result<ConflictResolutionChoice, Failure> {
+    let content = git_engine::compose_conflict_both(conflict, ours_first)?;
+    Ok(ConflictResolutionChoice::Merged { content })
 }

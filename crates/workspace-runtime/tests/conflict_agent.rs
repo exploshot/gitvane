@@ -95,13 +95,15 @@ fn repoint_during_accept_cannot_resolve_a_foreign_repository() {
     let source = source_path.to_str().expect("source path");
     let verified = verified_paused_node(source, &operation, "feature/a").expect("verified pause");
     let bundle = verified.bundle().expect("paused bundle");
-    let proposal = ConflictAgentProposal {
+    let mut proposal = ConflictAgentProposal {
         node: bundle.node().clone(),
         resolutions: vec![ConflictResolution {
+            workdir_oid: None,
             path: CONFLICT_FILE.to_owned(),
             choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
         }],
     };
+    verified.pin_proposal(&bundle, &mut proposal).expect("pinned proposal");
     let result = verified.accept_with(&bundle, proposal, true, |path, pin, resolutions| {
         repoint_to_foreign(root.path(), &alias);
         git_engine::resolve_merge_conflicts_pinned(path, pin, resolutions)
@@ -126,13 +128,15 @@ fn accepted_conflict_writes_the_pinned_worktree() {
     let source = source_path.to_str().expect("source path");
     let verified = verified_paused_node(source, &operation, "feature/a").expect("verified pause");
     let bundle = verified.bundle().expect("paused bundle");
-    let proposal = ConflictAgentProposal {
+    let mut proposal = ConflictAgentProposal {
         node: bundle.node().clone(),
         resolutions: vec![ConflictResolution {
+            workdir_oid: None,
             path: CONFLICT_FILE.to_owned(),
             choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
         }],
     };
+    verified.pin_proposal(&bundle, &mut proposal).expect("pinned proposal");
     verified.accept(&bundle, proposal, true).expect("pinned resolution");
     assert_eq!(
         std::fs::read_to_string(root.path().join("paused-worktree").join(CONFLICT_FILE))
@@ -148,13 +152,15 @@ fn swapping_paused_directory_after_alias_validation_refuses_foreign_resolution()
     let source = source_path.to_str().expect("source path");
     let verified = verified_paused_node(source, &operation, "feature/a").expect("verified pause");
     let bundle = verified.bundle().expect("paused bundle");
-    let proposal = ConflictAgentProposal {
+    let mut proposal = ConflictAgentProposal {
         node: bundle.node().clone(),
         resolutions: vec![ConflictResolution {
+            workdir_oid: None,
             path: CONFLICT_FILE.to_owned(),
             choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
         }],
     };
+    verified.pin_proposal(&bundle, &mut proposal).expect("pinned proposal");
     let paused_path = root.path().join("paused-worktree");
     let original = std::fs::read(paused_path.join(CONFLICT_FILE)).expect("original paused content");
     let moved_path = root.path().join("moved-paused-worktree");
@@ -209,6 +215,7 @@ fn proposal(path: &str) -> ConflictAgentProposal {
     ConflictAgentProposal {
         node: node(),
         resolutions: vec![ConflictResolution {
+            workdir_oid: None,
             path: path.to_string(),
             choice: ConflictResolutionChoice::Merged { content: b"resolved".to_vec() },
         }],
@@ -271,4 +278,39 @@ fn failed_cli_stream_cannot_publish_an_earlier_proposal() {
         proposal_from_output(&bundle(), &output),
         Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::InvalidBundle })
     ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_proposal_pinned_before_a_hand_edit_cannot_overwrite_it() {
+    let (root, operation, source_path, _alias) = linked_conflict_fixture();
+    let verified =
+        verified_paused_node(source_path.to_str().expect("source path"), &operation, "feature/a")
+            .expect("verified pause");
+    let bundle = verified.bundle().expect("paused bundle");
+    let mut proposal = ConflictAgentProposal {
+        node: bundle.node().clone(),
+        resolutions: vec![ConflictResolution {
+            workdir_oid: None,
+            path: CONFLICT_FILE.to_owned(),
+            choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
+        }],
+    };
+    verified.pin_proposal(&bundle, &mut proposal).expect("pinned proposal");
+    assert!(proposal.resolutions[0].workdir_oid.is_some());
+    let paused = root.path().join("paused-worktree");
+    let edited = b"hand edited after the proposal was read\n";
+    std::fs::write(paused.join(CONFLICT_FILE), edited).expect("hand edit");
+    assert!(matches!(
+        verified.accept(&bundle, proposal, true),
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
+    ));
+    assert_eq!(std::fs::read(paused.join(CONFLICT_FILE)).expect("preserved edit"), edited);
+    assert!(
+        Repository::open(paused)
+            .expect("paused repository")
+            .index()
+            .expect("index")
+            .has_conflicts()
+    );
 }

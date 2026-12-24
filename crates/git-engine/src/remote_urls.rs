@@ -131,7 +131,11 @@ fn git(repo_path: &str, environment: crate::GitEnvironmentPolicy) -> Result<Comm
         command.env_remove(variable);
     }
     let repository = crate::repository::open_repository(repo_path)?;
-    crate::git_environment::select_repository_location(&mut command, &repository, environment)?;
+    crate::git_environment::select_repository_location_with_optional_worktree(
+        &mut command,
+        &repository,
+        environment,
+    )?;
     Ok(command)
 }
 

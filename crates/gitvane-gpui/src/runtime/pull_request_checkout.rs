@@ -7,8 +7,8 @@ use gitvane_core::review_checkout::{
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    BranchCreateRequest, CheckoutRefusalReason, CheckoutRequest, FetchOutcome, FetchRequest,
-    RefKind,
+    BranchCreateRequest, CheckoutRequest, FetchOutcome, FetchRequest, RefKind, SwitchChangesChoice,
+    SwitchWithChangesRequest,
 };
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::mutations::MutationOperation;
@@ -58,17 +58,27 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
     }
 
     async fn checkout(&self, request: CheckoutRequest) -> Result<()> {
-        let outcome = self
+        let (expected_head_oid, expected_branch) = self
             .session
-            .mutate(self.path.clone(), MutationOperation::Checkout { request })
+            .read(self.path.clone(), ReadOperation::ResolveHeadState {})
             .await?
-            .into_checkout_branch()?;
-        match outcome.refusal_reason {
-            None => Ok(()),
-            Some(CheckoutRefusalReason::DirtyWorktree) => {
-                Err(Error::Validation { reason: copy::PR_CHECKOUT_DIRTY.to_owned() })
-            }
-        }
+            .into_resolve_head_state()?;
+        self.session
+            .mutate(
+                self.path.clone(),
+                MutationOperation::SwitchWithChanges {
+                    request: SwitchWithChangesRequest {
+                        target: request.target,
+                        choice: SwitchChangesChoice::Unspecified,
+                        include_untracked: false,
+                        expected_head_oid,
+                        expected_branch,
+                    },
+                },
+            )
+            .await?
+            .into_switch_with_changes()?;
+        Ok(())
     }
 }
 

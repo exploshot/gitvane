@@ -76,6 +76,8 @@ pub fn failure_detail(error: &Error) -> String {
         }
     ) {
         copy::AGENT_RUNS_RERUN_FLOW_OWNED.to_owned()
+    } else if let Error::SwitchMutationRefused { reason, .. } = error {
+        copy::switch_refusal_detail(reason)
     } else {
         error.to_string()
     }

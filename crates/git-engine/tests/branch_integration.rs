@@ -274,7 +274,11 @@ fn merge_conflict_keeps_index_for_the_existing_conflict_surface() {
         fixture.path(),
         &request,
         None,
-        &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
+        &[ConflictResolution {
+            workdir_oid: conflicts[0].workdir_oid.clone(),
+            path: FILE.to_owned(),
+            choice: ConflictResolutionChoice::Theirs,
+        }],
     )
     .expect("resolve merge conflict");
     let applied = git_engine::continue_branch_integration_merge(
@@ -307,13 +311,18 @@ fn a_failed_cleanup_after_the_ref_moved_still_reports_the_merge() {
     let BranchIntegrationOutcome::Conflicted { worktree_path, .. } = outcome else {
         panic!("expected conflict outcome")
     };
+    let conflicts = git_engine::get_merge_conflicts(&worktree_path).expect("listed conflict");
     git_engine::resolve_branch_integration_conflicts(
         fixture.path(),
         None,
         &worktree_path,
         &request,
         None,
-        &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
+        &[ConflictResolution {
+            workdir_oid: conflicts[0].workdir_oid.clone(),
+            path: FILE.to_owned(),
+            choice: ConflictResolutionChoice::Theirs,
+        }],
     )
     .expect("resolve merge conflict");
     let reservation = fixture.repository.commondir().join(RESERVATION_LOCK_FILE);
@@ -437,6 +446,7 @@ fn rebase_conflict_uses_registered_sequencer_for_resolution() {
             &request,
             Some(&pause),
             &[ConflictResolution {
+                workdir_oid: conflicts[0].workdir_oid.clone(),
                 path: FILE.to_owned(),
                 choice: ConflictResolutionChoice::Theirs,
             }],
@@ -495,7 +505,11 @@ fn rebase_resolution_rejects_session_replacement_after_conflict_read() {
         &worktree_path,
         &request,
         Some(&replaced_pause),
-        &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
+        &[ConflictResolution {
+            workdir_oid: conflicts[0].workdir_oid.clone(),
+            path: FILE.to_owned(),
+            choice: ConflictResolutionChoice::Theirs,
+        }],
     );
     assert!(matches!(stale_pause, Err(Error::Validation { .. })));
     let source_repo = Repository::open(&source_path).expect("source worktree");
@@ -511,7 +525,11 @@ fn rebase_resolution_rejects_session_replacement_after_conflict_read() {
         &worktree_path,
         &request,
         Some(&pause),
-        &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
+        &[ConflictResolution {
+            workdir_oid: conflicts[0].workdir_oid.clone(),
+            path: FILE.to_owned(),
+            choice: ConflictResolutionChoice::Theirs,
+        }],
     );
     assert!(matches!(result, Err(Error::Validation { .. })));
     assert_eq!(

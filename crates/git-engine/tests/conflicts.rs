@@ -25,6 +25,33 @@ const NESTED_CONFLICT_FILE: &str = "nested/conflict.txt";
 const SYMLINK_TARGET: &str = "target.txt";
 const SYMLINK_MODE: u32 = 0o120000;
 const OURS_STAGE: i32 = 2;
+const CONTEXT_INITIAL: &str = "top\nshared\nbottom\n";
+const CONTEXT_OURS: &str = "top\nours\nbottom\n";
+const CONTEXT_THEIRS: &str = "top\ntheirs\nbottom\n";
+const BASE_CONFLICT: &[u8] =
+    b"<<<<<<< ours\nours\n||||||| base\nshared\n=======\ntheirs\n>>>>>>> theirs\n";
+const CHANGED_ON_DISK_CASES: [(&str, &[u8]); 5] = [
+    (
+        "changed-theirs",
+        b"<<<<<<< ours\nours\n||||||| base\nshared\n=======\nedited\n>>>>>>> theirs\n",
+    ),
+    (
+        "changed-base",
+        b"<<<<<<< ours\nours\n||||||| base\nedited\n=======\ntheirs\n>>>>>>> theirs\n",
+    ),
+    (
+        "changed-marker",
+        b"<<<<<<< ours\nours\n||||||| base\nshared\n=======\ntheirs\n>>>>>>> edited\n",
+    ),
+    (
+        "changed-line-ending",
+        b"<<<<<<< ours\nours\n||||||| base\nshared\n=======\ntheirs\r\n>>>>>>> theirs\n",
+    ),
+    (
+        "changed-non-utf8",
+        b"<<<<<<< ours\nours\n||||||| base\nshared\n=======\n\xff\n>>>>>>> theirs\n",
+    ),
+];
 const SWAPPED_ADMIN_INDEX: &[u8] = b"substituted index";
 const SWAP_WORKTREE_NAME: &str = "swap-conflict";
 
@@ -155,6 +182,10 @@ fn conflict_marker_content() -> String {
 }
 
 fn build_two_conflict_fixture(name: &str) -> Fixture {
+    build_two_conflict_fixture_with_ours(name, OURS_CONTENT)
+}
+
+fn build_two_conflict_fixture_with_ours(name: &str, first_ours: &str) -> Fixture {
     let path = scratch_repo_path(name);
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
@@ -174,7 +205,8 @@ fn build_two_conflict_fixture(name: &str) -> Fixture {
     let base = repo.find_commit(base_oid).expect("base commit must be findable");
 
     for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
-        write_file(&path, file_name, OURS_CONTENT);
+        let content = if file_name == CONFLICT_FILE { first_ours } else { OURS_CONTENT };
+        write_file(&path, file_name, content);
         stage(&repo, file_name);
     }
     commit(&repo, Some("HEAD"), "ours", &base);
@@ -302,7 +334,8 @@ fn resolve_started_merge(name: &str, choice: ConflictResolutionChoice, expected_
     assert!(conflict_population >= 1, "expected a listed conflict, got {conflict_population}");
     assert_eq!(conflict_population, EXPECTED_CONFLICT_COUNT);
     let conflict = conflicts.into_iter().next().expect("listed conflict must exist");
-    let resolutions = vec![ConflictResolution { path: conflict.path, choice }];
+    let resolutions =
+        vec![ConflictResolution { workdir_oid: conflict.workdir_oid, path: conflict.path, choice }];
     git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
         .expect("listed conflict must resolve");
     assert_resolved(&fixture, expected_content);
@@ -342,8 +375,11 @@ fn resolve_merge_conflicts_applies_worktree_filters() {
     std::fs::write(fixture.path.join(".gitattributes"), ATTRIBUTES)
         .expect("attributes must be writable");
     let conflict = single_conflict(&fixture);
-    let resolutions =
-        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Ours }];
+    let resolutions = vec![ConflictResolution {
+        workdir_oid: conflict.workdir_oid,
+        path: conflict.path,
+        choice: ConflictResolutionChoice::Ours,
+    }];
 
     git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
         .expect("filtered resolution must succeed");
@@ -360,6 +396,7 @@ fn resolve_merge_conflicts_accepts_supplied_merged_content() {
     let fixture = build_fixture("merged");
     let conflict = single_conflict(&fixture);
     let resolutions = vec![ConflictResolution {
+        workdir_oid: conflict.workdir_oid,
         path: conflict.path,
         choice: ConflictResolutionChoice::Merged { content: MERGED_CONTENT.to_vec() },
     }];
@@ -378,8 +415,11 @@ fn missing_conflict_path_can_be_listed_and_restored() {
 
     let conflict = single_conflict(&fixture);
     assert!(conflict.hunks.is_empty(), "missing path has no worktree hunks");
-    let resolutions =
-        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Ours }];
+    let resolutions = vec![ConflictResolution {
+        workdir_oid: conflict.workdir_oid,
+        path: conflict.path,
+        choice: ConflictResolutionChoice::Ours,
+    }];
     git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
         .expect("missing path must be restorable from the index stage");
 
@@ -395,8 +435,11 @@ fn deleted_conflict_side_can_be_listed_and_resolved() {
 
     let conflict = single_conflict(&fixture);
     assert!(conflict.ours.is_none(), "ours stage must represent deletion");
-    let resolutions =
-        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Ours }];
+    let resolutions = vec![ConflictResolution {
+        workdir_oid: conflict.workdir_oid,
+        path: conflict.path,
+        choice: ConflictResolutionChoice::Ours,
+    }];
     git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
         .expect("deleted side must resolve by removing the path");
 
@@ -428,8 +471,11 @@ fn symlink_conflict_path_can_be_listed_and_resolved() {
 
     let conflict = single_conflict(&fixture);
     assert!(conflict.hunks.is_empty(), "symlink has no text conflict hunks");
-    let resolutions =
-        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Ours }];
+    let resolutions = vec![ConflictResolution {
+        workdir_oid: conflict.workdir_oid,
+        path: conflict.path,
+        choice: ConflictResolutionChoice::Ours,
+    }];
     git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
         .expect("symlink stage must resolve");
 
@@ -456,8 +502,11 @@ fn resolving_regular_conflict_does_not_modify_outside_hardlink() {
         .expect("outside hardlink must be creatable");
 
     let conflict = single_conflict(&fixture);
-    let resolutions =
-        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Ours }];
+    let resolutions = vec![ConflictResolution {
+        workdir_oid: conflict.workdir_oid,
+        path: conflict.path,
+        choice: ConflictResolutionChoice::Ours,
+    }];
     git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
         .expect("conflict must resolve without changing the outside inode");
 
@@ -490,8 +539,11 @@ fn resolving_index_symlink_does_not_write_through_outside_target() {
 
     let conflict = single_conflict(&fixture);
     assert!(conflict.hunks.is_empty());
-    let resolutions =
-        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Ours }];
+    let resolutions = vec![ConflictResolution {
+        workdir_oid: conflict.workdir_oid,
+        path: conflict.path,
+        choice: ConflictResolutionChoice::Ours,
+    }];
     git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
         .expect("index symlink must resolve without writing through its target");
 
@@ -509,7 +561,6 @@ fn resolving_deleted_stage_removes_worktree_symlink_without_following_it() {
     let mut index = fixture.repo.index().expect("index must be readable");
     index.remove(Path::new(CONFLICT_FILE), OURS_STAGE).expect("ours stage must be removable");
     index.write().expect("conflicted index must be writable");
-    let conflict = single_conflict(&fixture);
     let outside = create_outside_path(&mut fixture, "deleted-stage-replaced-symlink");
     let outside_file = outside.join(CONFLICT_FILE);
     std::fs::write(&outside_file, INITIAL_CONTENT).expect("outside file must be writable");
@@ -517,9 +568,13 @@ fn resolving_deleted_stage_removes_worktree_symlink_without_following_it() {
         .expect("conflicted worktree path must be removable");
     symlink(&outside_file, fixture.path.join(CONFLICT_FILE))
         .expect("replacement symlink must be creatable");
+    let conflict = single_conflict(&fixture);
 
-    let resolutions =
-        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Ours }];
+    let resolutions = vec![ConflictResolution {
+        workdir_oid: conflict.workdir_oid,
+        path: conflict.path,
+        choice: ConflictResolutionChoice::Ours,
+    }];
     git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
         .expect("deleted stage must remove the worktree symlink");
 
@@ -561,7 +616,11 @@ fn resolve_merge_conflicts_rejects_traversal_absolute_and_nul_paths() {
     );
 
     for path in rejected_paths {
-        let resolutions = vec![ConflictResolution { path, choice: ConflictResolutionChoice::Ours }];
+        let resolutions = vec![ConflictResolution {
+            workdir_oid: None,
+            path,
+            choice: ConflictResolutionChoice::Ours,
+        }];
         let err = git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
             .expect_err("invalid conflict path must be rejected");
 
@@ -587,16 +646,18 @@ fn resolve_merge_conflicts_leaves_index_conflicted_when_staging_fails() {
     let index_path = fixture.repo.path().join("index");
     let original_index = std::fs::read(&index_path).expect("index must be readable");
 
-    let resolutions = vec![
-        ConflictResolution {
-            path: CONFLICT_FILE.to_string(),
-            choice: ConflictResolutionChoice::Ours,
-        },
-        ConflictResolution {
-            path: SECOND_CONFLICT_FILE.to_string(),
-            choice: ConflictResolutionChoice::Ours,
-        },
-    ];
+    let conflicts =
+        git_engine::get_merge_conflicts(repo_path(&fixture)).expect("conflicts must enumerate");
+    let resolutions = [CONFLICT_FILE, SECOND_CONFLICT_FILE].map(|path| ConflictResolution {
+        path: path.to_owned(),
+        choice: ConflictResolutionChoice::Ours,
+        workdir_oid: conflicts
+            .iter()
+            .find(|conflict| conflict.path == path)
+            .expect("listed conflict")
+            .workdir_oid
+            .clone(),
+    });
 
     let error = git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
         .expect_err("staging must reject a symlink target longer than the OS limit");
@@ -656,6 +717,7 @@ fn run_conflict_directory_swap(swap_admin: bool) {
             .expect("replacement worktree file");
     }
     let resolutions = [ConflictResolution {
+        workdir_oid: None,
         path: CONFLICT_FILE.to_owned(),
         choice: ConflictResolutionChoice::Merged { content: MERGED_CONTENT.to_vec() },
     }];
@@ -687,4 +749,139 @@ fn run_conflict_directory_swap(swap_admin: bool) {
             b"substituted worktree"
         );
     }
+}
+
+#[test]
+fn compose_conflict_both_preserves_context_lines_outside_the_hunk() {
+    let fixture = build_fixture_with_contents(
+        "compose-both-context",
+        CONFLICT_FILE,
+        CONTEXT_INITIAL,
+        CONTEXT_OURS,
+        CONTEXT_THEIRS,
+    );
+    let conflict = single_conflict(&fixture);
+
+    let ours_first =
+        git_engine::compose_conflict_both(&conflict, true).expect("editable conflict composes");
+    assert_eq!(ours_first, b"top\nours\ntheirs\nbottom\n");
+
+    let theirs_first =
+        git_engine::compose_conflict_both(&conflict, false).expect("editable conflict composes");
+    assert_eq!(theirs_first, b"top\ntheirs\nours\nbottom\n");
+}
+
+fn choose_ours(fixture: &Fixture, workdir_oid: Option<String>) -> Result<(), Error> {
+    git_engine::resolve_merge_conflicts(
+        repo_path(fixture),
+        &[ConflictResolution {
+            path: fixture.conflict_path.clone(),
+            choice: ConflictResolutionChoice::Ours,
+            workdir_oid,
+        }],
+    )
+}
+
+fn assert_refused_untouched(fixture: &Fixture, workdir_oid: Option<String>, on_disk: &[u8]) {
+    let error = choose_ours(fixture, workdir_oid).expect_err("the resolution must be refused");
+    assert!(matches!(error, Error::Conflict { .. }), "unexpected error variant: {error:?}");
+    let file = fixture.path.join(&fixture.conflict_path);
+    assert_eq!(std::fs::read(file).expect("conflicted file"), on_disk);
+    single_conflict(fixture);
+}
+
+#[test]
+fn a_conflict_file_changed_on_disk_refuses_the_resolution() {
+    for (name, changed) in CHANGED_ON_DISK_CASES {
+        let fixture = build_fixture(name);
+        for (listed, on_disk) in [(BASE_CONFLICT, changed), (changed, BASE_CONFLICT)] {
+            write_file(&fixture.path, &fixture.conflict_path, listed);
+            let stale = single_conflict(&fixture).workdir_oid;
+            assert!(stale.is_some(), "{name}: a listed file must carry its hash");
+            write_file(&fixture.path, &fixture.conflict_path, on_disk);
+            assert_refused_untouched(&fixture, stale, on_disk);
+        }
+        let listed_again = single_conflict(&fixture).workdir_oid;
+        choose_ours(&fixture, listed_again).expect("the listed file must resolve");
+        assert_resolved(&fixture, OURS_CONTENT.as_bytes());
+    }
+}
+
+#[test]
+fn a_non_utf8_change_or_a_missing_hash_refuses_the_resolution() {
+    let fixture = build_fixture("non-utf8-or-missing-hash");
+    write_file(&fixture.path, &fixture.conflict_path, b"\xff\n");
+    let stale = single_conflict(&fixture).workdir_oid;
+    write_file(&fixture.path, &fixture.conflict_path, b"\xfe\n");
+    assert_refused_untouched(&fixture, stale, b"\xfe\n");
+    assert_refused_untouched(&fixture, None, b"\xfe\n");
+}
+
+#[test]
+fn saving_merged_content_refuses_an_opening_conflict_marker() {
+    let fixture = build_fixture("merged-opening-marker");
+    let conflict = single_conflict(&fixture);
+    let original = std::fs::read(fixture.path.join(CONFLICT_FILE)).expect("original conflict");
+    let error = git_engine::resolve_merge_conflicts(
+        repo_path(&fixture),
+        &[ConflictResolution {
+            workdir_oid: conflict.workdir_oid,
+            path: conflict.path,
+            choice: ConflictResolutionChoice::Merged {
+                content: b"<<<<<<< ours\nunfinished\n".to_vec(),
+            },
+        }],
+    )
+    .expect_err("unfinished content must be refused");
+    assert!(matches!(error, Error::Conflict { .. }));
+    assert_eq!(
+        std::fs::read(fixture.path.join(CONFLICT_FILE)).expect("conflict left alone"),
+        original
+    );
+    assert!(fixture.repo.index().expect("index").has_conflicts());
+}
+
+#[test]
+fn saving_merged_content_accepts_ancestor_and_closing_marker_lines() {
+    let fixture = build_fixture("merged-other-markers");
+    let conflict = single_conflict(&fixture);
+    let content = b"||||||| literal ancestor\n>>>>>>> literal closing line\n";
+    git_engine::resolve_merge_conflicts(
+        repo_path(&fixture),
+        &[ConflictResolution {
+            workdir_oid: conflict.workdir_oid,
+            path: conflict.path,
+            choice: ConflictResolutionChoice::Merged { content: content.to_vec() },
+        }],
+    )
+    .expect("literal content must save");
+    assert_resolved(&fixture, content);
+}
+
+#[test]
+fn a_literal_opening_marker_limits_only_its_file_to_whole_side_resolution() {
+    let ours = "<<<<<<< literal content\nours\n";
+    let fixture = build_two_conflict_fixture_with_ours("literal-opening-marker", ours);
+    let listed =
+        git_engine::get_merge_conflicts(repo_path(&fixture)).expect("repository conflicts");
+    assert_eq!(listed.len(), 2);
+    let limited =
+        listed.iter().find(|file| file.path == CONFLICT_FILE).expect("literal marker file");
+    assert!(limited.editor.is_none());
+    assert!(limited.hunks.is_empty());
+    assert_eq!(limited.ours.as_ref().expect("literal ours").content, ours.as_bytes());
+    assert!(limited.theirs.is_some());
+    let other =
+        listed.iter().find(|file| file.path == SECOND_CONFLICT_FILE).expect("other conflict");
+    assert!(other.editor.is_some());
+    assert_eq!(other.hunks.len(), EXPECTED_HUNK_COUNT);
+    choose_ours(&fixture, limited.workdir_oid.clone()).expect("whole side must resolve");
+    assert_eq!(
+        std::fs::read(fixture.path.join(CONFLICT_FILE)).expect("whole side"),
+        ours.as_bytes()
+    );
+    let remaining =
+        git_engine::get_merge_conflicts(repo_path(&fixture)).expect("remaining conflict");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].path, SECOND_CONFLICT_FILE);
 }

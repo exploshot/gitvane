@@ -35,6 +35,7 @@ mod credentials;
 mod diff;
 mod diff_context;
 mod diff_stats;
+mod discard;
 mod external_filter;
 mod file_inspection;
 mod git_directory_case;
@@ -110,6 +111,7 @@ pub mod structural_policy;
 pub mod structural_print;
 pub mod structural_replay;
 mod submodule_removal;
+mod switch;
 pub mod syntax_facts;
 mod tree_search;
 pub use code_index::{
@@ -188,8 +190,8 @@ pub use commit_graph::{
 };
 pub use conflicts::{
     MAX_CONFLICT_RESOLUTIONS, MAX_MERGED_CONFLICT_BATCH_BYTES, MAX_MERGED_CONFLICT_CONTENT_BYTES,
-    get_merge_conflicts, resolve_merge_conflicts, resolve_merge_conflicts_pinned,
-    seal_conflict_agent_bundle, validate_conflict_resolutions,
+    compose_conflict_both, get_merge_conflicts, resolve_merge_conflicts,
+    resolve_merge_conflicts_pinned, seal_conflict_agent_bundle, validate_conflict_resolutions,
 };
 pub use consequences::preview_destructive_operation;
 pub use credentials::{
@@ -207,6 +209,7 @@ pub use diff::{
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::{MAX_STATS_PATHS, get_diff_file_stats, get_diff_file_stats_with_checkpoint};
+pub use discard::{delete_discard, list_discards, restore_discard};
 pub use file_inspection::{
     file_at_revision, file_blame, file_history, file_history_with_index, list_files,
 };
@@ -392,6 +395,7 @@ pub use subtrees::{
     SubtreeSource, add_subtree_with_remote, list_subtrees, pull_subtree_with_remote,
     push_subtree_with_remote, subtree_push_credential_identity, subtree_source,
 };
+pub use switch::{resolve_head_state, switch_with_changes};
 pub use tags::{create_tag, delete_tag, list_tags};
 pub use team_document_refs::{
     Converged, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef, TeamDocumentReads,

@@ -9,13 +9,14 @@ use shared_types::gitvane_account::{
 
 use super::modal_overlay::{ModalSections, ModalShell, modal_shell};
 use crate::atoms::{
-    ActionHandler, action_click, muted_text, press, press_if, section_title, text_action,
+    ActionHandler, ScrollRegion, action_click, muted_text, press, press_if, section_title,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     ACCOUNT_GITVANE_CANCEL_ID, ACCOUNT_GITVANE_CODE_SELECTOR, ACCOUNT_GITVANE_CONNECT_ID,
-    ACCOUNT_GITVANE_COPY_ID, ACCOUNT_GITVANE_DISCONNECT_ID, ACCOUNT_GITVANE_MODAL_SELECTOR,
-    ACCOUNT_GITVANE_OPEN_ID, ACCOUNT_GITVANE_ROW_SELECTOR,
+    ACCOUNT_GITVANE_COPY_ID, ACCOUNT_GITVANE_DISCONNECT_ID, ACCOUNT_GITVANE_MODAL_BODY_ID,
+    ACCOUNT_GITVANE_MODAL_SELECTOR, ACCOUNT_GITVANE_OPEN_ID, ACCOUNT_GITVANE_ROW_SELECTOR,
 };
 use crate::model::AccountAction;
 use crate::molecules::{DeviceCodeActions, DeviceCodeIds, device_code_panel, settings_row_frame};
@@ -75,10 +76,9 @@ pub fn gitvane_sign_in_modal(
     props: &GitVaneSignInModal<'_>,
     on_action: &ActionHandler<AccountAction>,
 ) -> AnyElement {
-    let body = v_flex()
-        .flex_1()
-        .min_h_0()
-        .justify_center()
+    let content = v_flex()
+        .my_auto()
+        .flex_none()
         .gap_3()
         .px_3()
         .child(muted_text(copy::ACCOUNT_GITVANE_PENDING))
@@ -96,6 +96,10 @@ pub fn gitvane_sign_in_modal(
             },
         ))
         .child(muted_text(INVITE_ONLY));
+    let body = v_flex()
+        .flex_1()
+        .min_h_0()
+        .child(v_flex().flex_1().min_h_0().child(content).scroll_y(ACCOUNT_GITVANE_MODAL_BODY_ID));
     let escape = Rc::clone(on_action);
     modal_shell(
         &ModalShell {

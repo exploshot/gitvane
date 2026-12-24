@@ -78,14 +78,18 @@ fn binary_row_does_not_offer_a_download_for_an_already_found_side() {
 }
 
 #[test]
-fn one_click_on_the_picture_download_button_starts_the_download() {
+fn one_click_on_the_second_of_two_identical_pictures_starts_the_download() {
     let root = tempfile::tempdir().expect("root");
     let repository = repository_mount::init_repository(root.path());
     let pointer = format!(
         "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 19830\n",
         "a".repeat(64)
     );
-    repository_mount::commit_files(&repository, &[("poster.png".to_owned(), pointer)], "poster");
+    repository_mount::commit_files(
+        &repository,
+        &[("poster.png".to_owned(), pointer.clone()), ("poster-copy.png".to_owned(), pointer)],
+        "poster",
+    );
     let head = git_fixture::git(&repository, &["rev-parse", "HEAD"]);
     let blob = git_fixture::git(&repository, &["rev-parse", "HEAD:poster.png"]);
     let button = lfs_download_id(&format!("{blob}-after")).to_string();

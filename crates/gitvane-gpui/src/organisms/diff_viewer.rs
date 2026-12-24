@@ -18,10 +18,10 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    DIFF_BLAME_ID, DIFF_BLAME_UNAVAILABLE_ID, DIFF_CLOSE_ID, DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR,
-    DIFF_FOCUS_ID, DIFF_FOLD_ALL_ID, DIFF_HEADER_SELECTOR, DIFF_HISTORY_ID, DIFF_HUNK_SELECTOR,
-    DIFF_LAYOUT_SPLIT_ID, DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID,
-    DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID, DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR,
+    DIFF_BLAME_ID, DIFF_BLAME_UNAVAILABLE_ID, DIFF_BLOCK_ID, DIFF_CLOSE_ID, DIFF_EDIT_ID,
+    DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_FOLD_ALL_ID, DIFF_HEADER_SELECTOR, DIFF_HISTORY_ID,
+    DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID, DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID,
+    DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID, DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR,
     DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID,
     FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
     REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id, diff_line_selector,
@@ -247,11 +247,15 @@ fn lfs_row(
     Some(lfs_download_row(lfs_download_id(&format!("{side}:{}", target.oid)), state))
 }
 
-fn block_slice(slice: usize, rows: usize, content: impl IntoElement) -> Div {
+fn block_slice(index: usize, slice: usize, rows: usize, content: impl IntoElement) -> Div {
     let remaining = rows.saturating_sub(slice) as f32 * theme::ROW_H_DENSE_PX;
     div().relative().w_full().h_full().child(
         div().absolute().top_0().left_0().right_0().h(px(remaining)).overflow_hidden().child(
-            div().relative().top(px(-(slice as f32) * theme::ROW_H_DENSE_PX)).child(content),
+            div()
+                .id((DIFF_BLOCK_ID, index - slice))
+                .relative()
+                .top(px(-(slice as f32) * theme::ROW_H_DENSE_PX))
+                .child(content),
         ),
     )
 }
@@ -432,7 +436,13 @@ fn fold_all_toggle(props: &DiffViewer) -> Stateful<Div> {
     )
 }
 
-fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool) -> AnyElement {
+fn row(
+    model: &DiffModel,
+    view: &DiffRow,
+    props: &DiffViewer,
+    index: usize,
+    leads_window: bool,
+) -> AnyElement {
     match view {
         DiffRow::File(file) => file_row(file).into_any_element(),
         DiffRow::Gap(gap) => context_gap(gap, props.on_context).into_any_element(),
@@ -469,7 +479,7 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
                 .child(muted_text(notice.line))
                 .children(lfs_row(notice.old.as_ref(), "old", model, props))
                 .children(lfs_row(notice.new.as_ref(), "new", model, props));
-            block_slice(*slice, theme::DIFF_BINARY_BLOCK_ROWS, content).into_any_element()
+            block_slice(index, *slice, theme::DIFF_BINARY_BLOCK_ROWS, content).into_any_element()
         }
         DiffRow::Binary { .. } => div().into_any_element(),
         DiffRow::ContentUnchanged => div()
@@ -478,6 +488,7 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             .into_any_element(),
         DiffRow::Thread { slice, block } if *slice == 0 || leads_window => {
             let content = block_slice(
+                index,
                 *slice,
                 block.rows,
                 inline_thread(block, props.on_thread, props.tickets),
@@ -487,6 +498,7 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
         DiffRow::Thread { .. } => div().into_any_element(),
         DiffRow::Composer { slice } if *slice == 0 || leads_window => match props.composer {
             Some(build) => block_slice(
+                index,
                 *slice,
                 theme::DIFF_COMPOSER_ROWS,
                 div()
@@ -522,7 +534,7 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
                 model.layout(),
                 key,
             );
-            block_slice(*slice, theme::DIFF_IMAGE_BLOCK_ROWS, content).into_any_element()
+            block_slice(index, *slice, theme::DIFF_IMAGE_BLOCK_ROWS, content).into_any_element()
         }
         DiffRow::ImageSlice { .. } => div().into_any_element(),
         DiffRow::UassetSlice { slice, before, after, before_target, after_target }
@@ -548,7 +560,7 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
                 model.layout(),
                 key,
             );
-            block_slice(*slice, theme::DIFF_UASSET_BLOCK_ROWS, content).into_any_element()
+            block_slice(index, *slice, theme::DIFF_UASSET_BLOCK_ROWS, content).into_any_element()
         }
         DiffRow::UassetSlice { .. } => div().into_any_element(),
     }
@@ -975,7 +987,9 @@ fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement
                 .visible(window.start..window.end)
                 .iter()
                 .enumerate()
-                .map(|(position, view)| row(model, view, props, position == 0))
+                .map(|(position, view)| {
+                    row(model, view, props, window.start + position, position == 0)
+                })
                 .collect();
             let pinned = model.pinned_header(top);
             let hscroll = (!model.flow().wrap()).then(|| HScroll {

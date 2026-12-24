@@ -29,8 +29,10 @@ const POINTER_IDLE: Duration = Duration::from_secs(30);
 const MOVED_AFTER: Duration = Duration::from_secs(5);
 const TYPING_HOLD: Duration = Duration::from_secs(3);
 const COUNTER_KEPT: Duration = Duration::from_secs(120);
+const COUNTERS_PER_AUTHOR: usize = 64;
 const RELAY_CLOCK_WINDOW_MS: u64 = 60_000;
 const CLOCK_APART: &str = "a member stays unseen over the relay: the clocks differ too much";
+const RELAY_NOT_CLOSED: &str = "the state of relayed presence was not cleared";
 const PLAN_REACH: i32 = 20 * PLAN_POINT_UNIT;
 pub const PLAN_POINT_UNIT: i32 = 1000;
 
@@ -62,7 +64,6 @@ pub enum Followed {
 }
 
 pub struct PresenceDelivery {
-    pub space: SpaceId,
     pub devices: Vec<DeviceId>,
     pub frame: Vec<u8>,
 }
@@ -142,11 +143,25 @@ impl Trust {
     fn newer(&mut self, frame: &PresenceFrame, now: Instant) -> bool {
         self.counters.retain(|_, (_, at)| now.duration_since(*at) < COUNTER_KEPT);
         let key = (frame.document, frame.author);
-        let newer = self.counters.get(&key).is_none_or(|(held, _)| *held < frame.counter);
+        let held = self.counters.get(&key).map(|(counter, _)| *counter);
+        let newer = held.is_none_or(|held| held < frame.counter);
+        if held.is_none() {
+            self.make_room(frame.author);
+        }
         if newer {
             self.counters.insert(key, (frame.counter, now));
         }
         newer
+    }
+
+    fn make_room(&mut self, author: DeviceId) {
+        let own = self.counters.iter().filter(|((_, held), _)| *held == author);
+        if own.clone().count() < COUNTERS_PER_AUTHOR {
+            return;
+        }
+        if let Some(oldest) = own.min_by_key(|(_, (_, at))| *at).map(|(key, _)| *key) {
+            self.counters.remove(&oldest);
+        }
     }
 
     fn seat(&mut self, device: String, author: DeviceId, now: Instant) {
@@ -191,6 +206,16 @@ impl Room {
         let paced = self.channels.iter().map(|_| SEND_INTERVAL).sum();
         let wait = if self.changed { paced } else { HEARTBEAT };
         Some(self.sent_at.map_or_else(Instant::now, |sent| sent + wait))
+    }
+}
+
+pub struct RelayOpen<'a>(&'a SpacePresence);
+
+impl Drop for RelayOpen<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.relay_closed() {
+            tracing::warn!(%error, "{RELAY_NOT_CLOSED}");
+        }
     }
 }
 
@@ -246,7 +271,7 @@ impl SpacePresence {
             return Ok(());
         }
         for channel in &room.channels {
-            self.relay.post(channel.keys.space(), None)?;
+            self.relay.leave(channel.keys.space())?;
         }
         *room = Room {
             programme: programme.map(str::to_owned),
@@ -381,7 +406,8 @@ impl SpacePresence {
                 let frame =
                     PresenceFrame::seal(keys, &channel.identity, room.counter, document, &state)?;
                 let devices = channel.others().map(|(device, _)| device).collect();
-                Ok(PresenceDelivery { space: keys.space(), devices, frame })
+                self.relay.post(keys.space(), document, frame.clone())?;
+                Ok(PresenceDelivery { devices, frame })
             })
             .collect()
     }
@@ -471,12 +497,12 @@ impl SpacePresence {
         &self.relay
     }
 
-    pub fn relay_opened(&self) -> Result<()> {
+    pub fn relay_opened(&self) -> Result<RelayOpen<'_>> {
         self.wake(self.room()?);
-        Ok(())
+        Ok(RelayOpen(self))
     }
 
-    pub fn relay_closed(&self) -> Result<()> {
+    fn relay_closed(&self) -> Result<()> {
         self.room()?.trust.devices.clear();
         self.relay.clear()
     }

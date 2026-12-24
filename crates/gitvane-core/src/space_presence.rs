@@ -114,7 +114,6 @@ impl Links {
     fn send(&self) -> Result<()> {
         for delivery in self.room.deliveries()? {
             self.endpoint.presence_links().send(&delivery.devices, &delivery.frame)?;
-            self.room.relay().post(delivery.space, Some(delivery.frame))?;
         }
         Ok(())
     }

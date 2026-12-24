@@ -505,9 +505,7 @@ async fn watch_connected(
             let mut session = relay.watch(events.clone()).await?;
             spaces.refresh();
             let carried = presence.filter(|room| session.hand_presence_to(room.relay().sink()));
-            if let Some(room) = carried {
-                room.relay_opened()?;
-            }
+            let _open = carried.map(SpacePresence::relay_opened).transpose()?;
             loop {
                 let event = tokio::select! {
                     biased;
@@ -546,9 +544,6 @@ async fn watch_connected(
             }
         }
         .await;
-        if let Some(room) = presence {
-            room.relay_closed()?;
-        }
         if watching_since.is_some_and(|since| since.elapsed() >= WATCH_STABLE_UPTIME) {
             failures = 0;
         }

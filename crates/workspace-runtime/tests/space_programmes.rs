@@ -18,9 +18,9 @@ use store::{
 };
 use team_docs::{
     DeviceCode, DeviceKey, DocumentIdentity, KeyVault, MAX_PAYLOAD_BYTES, MultiplanDocument,
-    PROGRAMME_ROTATION_BYTES, ProgrammeOutline, ProgrammePlan, ProgrammeStatement, RelayedPresence,
-    ReplicaDocument, Seat, SpaceChange, SpaceEntry, UpdateForm, WEEK_MS, WeeklyTotal,
-    WeeklyTotalsDocument, encode_hex, week_start_ms,
+    PROGRAMME_ROTATION_BYTES, PresenceFrame, ProgrammeOutline, ProgrammePlan, ProgrammeStatement,
+    RelayedPresence, ReplicaDocument, Seat, SpaceChange, SpaceEntry, UpdateForm, WEEK_MS,
+    WeeklyTotal, WeeklyTotalsDocument, encode_hex, week_start_ms,
 };
 use workspace_runtime::multiplan::now_ms;
 use workspace_runtime::multiplan_actions::create;
@@ -312,7 +312,8 @@ async fn a_relayed_frame_is_neither_replayed_nor_moved_to_another_device() {
     let [first, second, third] = &frames;
     let hear = |device: &str, sent: Option<&PresenceDelivery>| {
         let data = sent.map(|sent| sent.frame.clone());
-        let relayed = RelayedPresence { space: first.space, device: device.to_owned(), data };
+        let space = PresenceFrame::space(&first.frame).expect("space");
+        let relayed = RelayedPresence { space, device: device.to_owned(), data };
         watcher.hear_relayed(relayed, &HashSet::new()).expect("heard");
         watcher.present().expect("members").len()
     };

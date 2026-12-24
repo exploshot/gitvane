@@ -41,12 +41,6 @@ pub enum BranchRemovalRejection {
         observed_verdict: BranchVerdictKind,
         recomputed_verdict: BranchVerdictKind,
     },
-    #[error("no removal backup was found for branch '{branch_name}'")]
-    BackupNotFound { branch_name: String },
-    #[error("branch '{branch_name}' already exists and cannot be restored")]
-    BranchAlreadyExists { branch_name: String },
-    #[error("removal backup ref '{ref_name}' for branch '{branch_name}' is already taken")]
-    BackupRefCollision { branch_name: String, ref_name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

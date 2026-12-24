@@ -314,7 +314,7 @@ pub use branch_hygiene::{
     BranchDivergedEvidence, BranchGoneUniqueContentEvidence, BranchHealthReason,
     BranchHealthReport, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
     BranchHygieneVerdict, BranchLandedEvidence, BranchRemovalOutcome, BranchRemovalRequest,
-    BranchRemovalUndo, BranchScanLimitEvidence, BranchSupersededEvidence, BranchTipUnresolvedCause,
+    BranchScanLimitEvidence, BranchSupersededEvidence, BranchTipUnresolvedCause,
     BranchUnclassifiedReason, BranchWorktreeBinding, BranchWorktreeCleanliness,
 };
 

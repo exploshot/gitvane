@@ -32,12 +32,11 @@ const HYGIENE_COMMAND: &str = "branch.hygiene";
 const CLEANUP_PROGRESS: &str = "removing branch";
 const HYGIENE_CLASSIFY_COMMAND: &str = "branch.hygiene.classify";
 const HYGIENE_REMOVE_COMMAND: &str = "branch.hygiene.remove";
-const HYGIENE_UNDO_COMMAND: &str = "branch.hygiene.undo";
+const REMOVAL_UNDO_HINT: &str =
+    "Restore the branch with gv undo; removed worktrees are not rebuilt.\n";
 const HYGIENE_REMOVE_ABOUT: &str = "Remove a classified branch and its worktree";
-const HYGIENE_UNDO_ABOUT: &str = "Restore a branch from its removal backup";
 const REMOVAL_REQUEST_HELP: &str = "JSON request from a branch hygiene report";
 const REMOVAL_BASE_HELP: &str = "Base reference used by the report";
-const REMOVAL_BRANCH_HELP: &str = "Branch name to restore";
 const REMOVAL_CONFIRM_HELP: &str = "Confirm after reviewing the branch hygiene report";
 const CONFIRM_REQUIRED: &str = "branch removal requires --yes after reviewing branch hygiene";
 const INVALID_REMOVAL_REQUEST: &str = "invalid branch removal request";
@@ -458,13 +457,6 @@ pub enum HygieneCommand {
         #[arg(long, help = REMOVAL_CONFIRM_HELP)]
         yes: bool,
     },
-    #[command(about = HYGIENE_UNDO_ABOUT)]
-    Undo {
-        #[arg(help = REMOVAL_BRANCH_HELP, value_parser = crate::parse_text)]
-        branch_name: String,
-        #[arg(long, help = REMOVAL_CONFIRM_HELP)]
-        yes: bool,
-    },
 }
 
 pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Failure> {
@@ -626,7 +618,7 @@ async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Ou
             if let Some(path) = &outcome.removed_worktree_path {
                 text.push_str(&format!("Removed worktree {}\n", views::sanitize(path)));
             }
-            text.push_str(&format!("Backup ref {}\n", views::sanitize(&outcome.backup_ref)));
+            text.push_str(REMOVAL_UNDO_HINT);
             for recovery in &outcome.cleanup_recovery {
                 let path = views::sanitize(&recovery.path);
                 text.push_str(&match &recovery.detail {
@@ -637,23 +629,6 @@ async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Ou
                 });
             }
             Output::new(HYGIENE_REMOVE_COMMAND, &outcome, text)
-        }
-        HygieneCommand::Undo { branch_name, yes } => {
-            if !yes {
-                return Err(shared_errors::Error::Validation {
-                    reason: CONFIRM_REQUIRED.to_owned(),
-                }
-                .into());
-            }
-            let result =
-                target.mutate(MutationOperation::UndoBranchRemoval { branch_name }).await?;
-            expect_mutation!(result, UndoBranchRemoval(outcome), HYGIENE_UNDO_COMMAND);
-            let text = format!(
-                "Restored branch {} at {}\n",
-                views::sanitize(&outcome.branch_name),
-                views::sanitize(&outcome.restored_tip_oid)
-            );
-            Output::new(HYGIENE_UNDO_COMMAND, &outcome, text)
         }
     }
 }

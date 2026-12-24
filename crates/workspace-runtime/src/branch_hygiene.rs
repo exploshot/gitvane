@@ -5,7 +5,7 @@ use shared_errors::Result as SharedResult;
 use shared_types::{
     BranchHealthReason, BranchHealthReport, BranchHealthRow, BranchHygieneEntry,
     BranchHygieneReport, BranchHygieneVerdict, BranchRemovalOutcome, BranchRemovalRequest,
-    BranchRemovalUndo, BranchWorktreeCleanliness, MergeCleanup, MergeCleanupRecoveryOutcome,
+    BranchWorktreeCleanliness, MergeCleanup, MergeCleanupRecoveryOutcome,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -412,10 +412,6 @@ pub fn remove(
     environment: git_engine::GitEnvironmentPolicy,
 ) -> SharedResult<BranchRemovalOutcome> {
     git_engine::remove_branch_and_worktree(repo_path, base_ref, request, environment)
-}
-
-pub fn undo(repo_path: &str, branch_name: &str) -> SharedResult<BranchRemovalUndo> {
-    git_engine::undo_branch_removal(repo_path, branch_name)
 }
 
 pub fn protected_worktree_bases(repo_path: &str) -> SharedResult<HashSet<String>> {

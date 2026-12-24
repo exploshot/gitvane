@@ -288,7 +288,7 @@ fn rebase_conflict_resolves_merged_hunk_and_continues_plan() {
 }
 
 #[test]
-fn branch_hygiene_remove_and_undo_preserve_backup_receipts() {
+fn branch_hygiene_remove_and_undo_use_the_journal() {
     let fixture = common::repository();
     let head = fixture.repo.find_commit(fixture.head).unwrap();
     let branch = fixture.repo.branch("landed", &head, false).unwrap();
@@ -311,13 +311,12 @@ fn branch_hygiene_remove_and_undo_preserve_backup_receipts() {
         json_in(&fixture.path, ["branch", "hygiene", "remove", "HEAD", &request, "--yes"]);
     assert_eq!(remove_exit, 0, "{removed}");
     assert_eq!(removed["result"]["branchName"], "landed");
-    assert!(removed["result"]["backupRef"].as_str().unwrap().contains("landed"));
     assert_eq!(removed["result"]["removedWorktreePath"], linked_path.to_str().unwrap());
     assert!(!linked_path.exists());
     assert!(fixture.repo.find_branch("landed", git2::BranchType::Local).is_err());
-    let (undo_exit, undone) =
-        json_in(&fixture.path, ["branch", "hygiene", "undo", "landed", "--yes"]);
+    let (undo_exit, undone) = json_in(&fixture.path, ["undo", "--yes"]);
     assert_eq!(undo_exit, 0, "{undone}");
-    assert_eq!(undone["result"]["restoredTipOid"], fixture.head.to_string());
+    assert_eq!(undone["result"]["data"]["step"]["kind"], "deleteBranch");
+    assert!(!linked_path.exists());
     assert!(fixture.repo.find_branch("landed", git2::BranchType::Local).is_ok());
 }

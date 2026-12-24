@@ -212,7 +212,6 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         | MutationOperation::ResolveBranchIntegrationConflicts { .. }
         | MutationOperation::AbortBranchIntegrationMerge { .. }
         | MutationOperation::AbortBranchIntegrationRebase { .. }
-        | MutationOperation::UndoBranchRemoval { .. }
         | MutationOperation::AddWorktree { .. }
         | MutationOperation::AddWorktreeFromStart { .. }
         | MutationOperation::AddWorktreeAtRevision { .. }

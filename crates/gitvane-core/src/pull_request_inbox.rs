@@ -682,12 +682,13 @@ pub async fn list_pull_request_inbox_with(
         validated_query(query)?;
     }
     let listing = store
-        .list_pull_request_inbox(
+        .list_pull_request_inbox_page(
             provider_account_ids(connected),
             request.bucket.into(),
             request.state,
             request.filter,
             request.limit,
+            request.offset,
         )
         .await?;
     let connections: HashMap<&store::RecordId, &str> = connected

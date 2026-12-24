@@ -105,3 +105,62 @@ pub fn pr_preview_panel(
         .children(lines(&view.logs))
         .children(dropped.map(|line| muted_text(SharedString::from(line))))
 }
+
+pub fn pull_request_preview_modal(
+    preview: Option<&PreviewPanelView>,
+    comparison: Option<&crate::model::ComparisonView>,
+    focus: &gpui::FocusHandle,
+    on_action: &RepositoryPullRequestsHandler,
+) -> gpui::AnyElement {
+    use crate::atoms::ScrollRegion;
+    use crate::organisms::{ModalSections, ModalShell, modal_shell, preview_comparison_panel};
+    let close = RepositoryPullRequestsAction::Preview(PreviewSide::Head, PreviewAction::Dismiss);
+    let escape = std::rc::Rc::clone(on_action);
+    modal_shell(
+        &ModalShell {
+            selector: crate::element_ids::PR_PREVIEW_MODAL_ID,
+            width_px: theme::PR_PREVIEW_MODAL_WIDTH_PX,
+            height_px: theme::PR_PREVIEW_MODAL_HEIGHT_PX,
+            focus,
+        },
+        ModalSections {
+            header: section_title(copy::PREVIEW_OPEN),
+            toolbar: div(),
+            body: div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .gap_3()
+                .child(
+                    div().flex().flex_col().flex_1().min_w_0().min_h_0().child(
+                        layout::column(layout::NORMAL)
+                            .flex_1()
+                            .min_h_0()
+                            .children(preview.map(|preview| {
+                                pr_preview_panel(preview, PreviewSide::Head, on_action)
+                            }))
+                            .scroll_y(crate::element_ids::PR_PREVIEW_MODAL_SCROLL_ID),
+                    ),
+                )
+                .child(
+                    div().flex().flex_col().flex_1().min_w_0().min_h_0().child(
+                        layout::column(layout::NORMAL)
+                            .flex_1()
+                            .min_h_0()
+                            .children(
+                                comparison.map(|comparison| {
+                                    preview_comparison_panel(comparison, on_action)
+                                }),
+                            )
+                            .scroll_y(crate::element_ids::PR_PREVIEW_COMPARISON_SCROLL_ID),
+                    ),
+                ),
+            footer: div().child(secondary_button(
+                crate::element_ids::PR_PREVIEW_MODAL_CLOSE_ID,
+                copy::CLOSE,
+                action_click(on_action, close.clone()),
+            )),
+        },
+        move |_, _, cx| escape(close.clone(), cx),
+    )
+}

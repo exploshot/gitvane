@@ -93,6 +93,7 @@ impl PullRequestPanel {
             self.header_menu = None;
         }
         match action {
+            SavedAction::LoadMore(bucket) => self.load_more(bucket, cx),
             SavedAction::SetScope(filter) => self.set_filter(filter, cx),
             SavedAction::OpenHeaderMenu(menu) => {
                 self.saved_action(SavedAction::CloseFilters, cx);

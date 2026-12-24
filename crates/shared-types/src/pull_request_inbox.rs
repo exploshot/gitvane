@@ -186,6 +186,8 @@ pub struct PrInboxListRequest {
     pub filter: PrInboxFilter,
     pub limit: u32,
     #[serde(default)]
+    pub offset: usize,
+    #[serde(default)]
     pub provider_account_id: Option<String>,
     #[serde(default)]
     pub connection_id: Option<String>,

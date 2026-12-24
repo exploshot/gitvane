@@ -169,6 +169,7 @@ impl CompanionHost {
             &self.providers,
             &PrQueryState::Open,
             &dashboard_default_filter(),
+            [0; 2],
         )
         .await
     }

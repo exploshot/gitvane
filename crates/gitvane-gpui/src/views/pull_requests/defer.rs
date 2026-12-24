@@ -145,6 +145,7 @@ impl PullRequestPanel {
         self.rebuild(cx);
         if self.selected.is_some() && self.selected_row().is_none() {
             self.selected = None;
+            self.clear_previews();
             self.ci = None;
             self.conversation = None;
         }

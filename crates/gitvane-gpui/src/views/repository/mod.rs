@@ -200,10 +200,9 @@ mod issues;
 mod local_review;
 mod management;
 mod modal_focus;
-mod operations;
+pub(super) mod operations;
 mod ownership;
 mod pin;
-mod pull_request_preview;
 mod pull_requests;
 mod ref_menu;
 mod rejected_push;
@@ -354,10 +353,10 @@ impl gpui::Global for OpenRepositories {}
 pub struct RepositoryView {
     history_scopes: HistoryScopes,
     scroll_anchor: Option<ScrollAnchor>,
-    runtime: RepositoryRuntime,
-    path: PathBuf,
-    messages: Entity<MessageCentre>,
-    jobs: Entity<BackgroundJobs>,
+    pub(super) runtime: RepositoryRuntime,
+    pub(super) path: PathBuf,
+    pub(super) messages: Entity<MessageCentre>,
+    pub(super) jobs: Entity<BackgroundJobs>,
     state: RepositoryState,
     data_revision: u64,
     base_sections: RefCell<Option<BaseSections>>,
@@ -553,9 +552,10 @@ pub struct RepositoryView {
     saved_views: Vec<SavedRow>,
     settings: RepositorySettingsModel,
     integrations: integrations::IntegrationsState,
-    repository_pull_requests: RepositoryPullRequestsModel,
-    preview_pages: pull_request_preview::PreviewPages,
-    preview_form_focus: FocusHandle,
+    pub(super) repository_pull_requests: RepositoryPullRequestsModel,
+    pub(super) preview_pages: super::pull_request_preview::PreviewPages,
+    pub(super) preview_form_focus: FocusHandle,
+    pub(super) preview_modal_open: bool,
     outbox: OutboxList,
     local_review: LocalReviewModel,
     pull_requests_focus: FocusHandle,
@@ -804,8 +804,9 @@ impl RepositoryView {
             settings: RepositorySettingsModel::default(),
             integrations: integrations::IntegrationsState::new(cx),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
-            preview_pages: pull_request_preview::PreviewPages::default(),
+            preview_pages: super::pull_request_preview::PreviewPages::default(),
             preview_form_focus: cx.focus_handle(),
+            preview_modal_open: false,
             outbox: OutboxList::default(),
             local_review: LocalReviewModel::default(),
             pull_requests_focus: cx.focus_handle(),

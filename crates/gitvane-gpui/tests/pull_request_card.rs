@@ -33,6 +33,7 @@ fn group(
     notice: Option<DashboardPullRequestNotice>,
 ) -> DashboardPullRequestGroup {
     DashboardPullRequestGroup {
+        has_more: false,
         bucket,
         rows: Vec::new(),
         notice,

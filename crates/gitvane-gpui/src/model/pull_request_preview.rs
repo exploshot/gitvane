@@ -133,6 +133,8 @@ impl PreviewForm {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviewAction {
+    Inspect,
+    Dismiss,
     Open(u64),
     Approve(PreviewApproval),
     Export,

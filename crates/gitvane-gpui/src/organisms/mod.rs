@@ -221,7 +221,9 @@ pub use preview_configuration_dialog::preview_configuration_dialog;
 pub use provider_review::{
     ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
 };
-pub use pull_request_browser::{BrowserGroup, PullRequestRows, pull_request_browser, reveal_row};
+pub use pull_request_browser::{
+    BrowserGroup, PullRequestRows, PullRequestScrollAnchor, pull_request_browser, reveal_row,
+};
 pub use pull_request_centre::{
     PullRequestCentreHandlers, browser_groups, pull_request_centre, pull_request_list,
 };
@@ -236,7 +238,7 @@ pub use pull_request_header::{
 pub use pull_request_nav::{
     PullRequestNavHandlers, PullRequestNavView, SavedMenuHandler, pull_request_nav,
 };
-pub use pull_request_preview_panel::pr_preview_panel;
+pub use pull_request_preview_panel::{pr_preview_panel, pull_request_preview_modal};
 pub use pull_request_states::{
     pull_request_detail_loading, pull_request_loading_card, pull_request_no_account,
     repository_loading_body, skeleton_rows,

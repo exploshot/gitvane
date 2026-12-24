@@ -966,6 +966,19 @@ impl RepositoryPullRequestsModel {
         &mut self.bar
     }
 
+    pub fn prepare_preview(
+        &mut self,
+        item: &shared_types::pull_request_ipc::NormalizedPullRequest,
+    ) -> shared_errors::Result<()> {
+        let (targets, bases) = preview_inputs(std::slice::from_ref(item))?;
+        self.selected = Some(u64::try_from(item.number).map_err(|_| {
+            shared_errors::Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() }
+        })?);
+        self.preview.set_targets(targets);
+        self.comparison.set_bases(bases);
+        Ok(())
+    }
+
     pub fn preview_mut(&mut self) -> &mut PreviewModel {
         &mut self.preview
     }

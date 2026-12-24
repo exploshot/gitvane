@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use shared_types::{
     ReviewAnalysis, ReviewChangeKind, ReviewNodeId, ReviewRelationEvidence, ReviewRelationKind,
 };
-use support::analyze_changes;
+use support::{analyze_changes, analyze_with_worktree};
 
 fn analyze(sources: &[(&str, &str)]) -> ReviewAnalysis {
     analyze_changes(&[("README.md", "Example\n")], sources)
@@ -355,25 +355,84 @@ fn invalid_configs_disable_all_aliases_but_preserve_relative_imports() {
 }
 
 #[test]
-fn package_extends_entries_are_skipped_in_strings_and_arrays() {
-    for extends in [
-        r#""@tsconfig/node20/tsconfig.json""#,
-        r#"["package/config","./shared","@vue/tsconfig/base.json"]"#,
+fn package_extends_resolve_in_the_reviewed_tree_or_report_unknown_paths() {
+    let sources = [
+        ("app/use.ts", "import '@/item';\nimport './relative';\n"),
+        ("app/src/item.ts", "export {};\n"),
+        ("app/relative.ts", "export {};\n"),
+    ];
+    for (parent, package, text) in [
+        (
+            "@scope/config/base",
+            "node_modules/@scope/config/base.json",
+            r#"{"compilerOptions":{"paths":{"@/*":["../../../app/src/*"]}}}"#,
+        ),
+        (
+            "config",
+            "app/node_modules/config/tsconfig.json",
+            r#"{"compilerOptions":{"paths":{"@/*":["../../src/*"]}}}"#,
+        ),
+        (
+            "config",
+            "node_modules/config/custom.json",
+            r#"{"compilerOptions":{"paths":{"@/*":["../../app/src/*"]}}}"#,
+        ),
     ] {
-        let config =
-            format!(r#"{{"extends":{extends},"compilerOptions":{{"paths":{{"@/*":["src/*"]}}}}}}"#);
+        let config = format!(r#"{{"extends":"{parent}"}}"#);
         let analysis = analyze_changes(
             &[
-                ("tsconfig.json", &config),
-                ("shared.json", r#"{"compilerOptions":{"paths":{"wrong/*":["absent/*"]}}}"#),
+                ("app/tsconfig.json", &config),
+                (package, text),
+                ("node_modules/config/package.json", r#"{"tsconfig":"./custom.json"}"#),
             ],
-            &[("use.ts", "import '@/item';\n"), ("src/item.ts", "export {};\n")],
+            &sources,
         );
         assert_eq!(
             import_connections(&analysis),
-            BTreeSet::from([("src/item.ts", "use.ts", "@/item")])
+            BTreeSet::from([
+                ("app/src/item.ts", "app/use.ts", "@/item"),
+                ("app/relative.ts", "app/use.ts", "./relative"),
+            ])
         );
         assert!(!analysis.summary.contains("Script aliases skipped"));
+    }
+    for parent in ["missing", "@scope/missing/base.json", "config/../../outside", "/outside"] {
+        let config = format!(
+            r#"{{"extends":"{parent}","compilerOptions":{{"paths":{{"@/*":["src/*"]}}}}}}"#
+        );
+        let analysis = analyze_with_worktree(
+            &[("app/tsconfig.json", &config)],
+            &sources,
+            &[(
+                "app/node_modules/missing/tsconfig.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["../../src/*"]}}}"#,
+            )],
+        );
+        assert_eq!(
+            import_connections(&analysis),
+            BTreeSet::from([("app/relative.ts", "app/use.ts", "./relative"),])
+        );
+        assert!(analysis.summary.contains("Script aliases skipped"));
+    }
+    for package in [
+        r#"{"extends":"config"}"#,
+        r#"{"extends":"./tsconfig"}"#,
+        r#"{"extends":"../../../../outside"}"#,
+        r#"{"compilerOptions": {"#,
+    ] {
+        let analysis = analyze_changes(
+            &[
+                ("app/tsconfig.json", r#"{"extends":["./shared","config"]}"#),
+                ("app/shared.json", r#"{"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#),
+                ("node_modules/config/tsconfig.json", package),
+            ],
+            &sources,
+        );
+        assert_eq!(
+            import_connections(&analysis),
+            BTreeSet::from([("app/relative.ts", "app/use.ts", "./relative"),])
+        );
+        assert!(analysis.summary.contains("Script aliases skipped"));
     }
 }
 

@@ -11,6 +11,7 @@ mod forge_clone;
 mod hover_card;
 mod pane_persistence;
 mod pull_request_commands;
+pub(crate) mod pull_request_preview;
 mod pull_requests;
 mod repository;
 mod review;

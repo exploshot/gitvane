@@ -886,6 +886,7 @@ async fn run_inbox(command: InboxCommand, sql: &Arc<store::SqlStore>) -> Result<
                 bucket: bucket.into(),
                 state: state.into(),
                 filter: PrInboxFilter { query, include_drafts },
+                offset: 0,
                 limit,
                 provider_account_id: None,
                 connection_id: None,

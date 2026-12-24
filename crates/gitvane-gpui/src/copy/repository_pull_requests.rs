@@ -342,3 +342,5 @@ pub fn pr_view_unsupported(qualifier: &str) -> String {
 pub fn pr_view_refused(qualifier: &str) -> String {
     format!("{PR_VIEW_REFUSED_PREFIX}{qualifier}")
 }
+
+pub const PR_LOAD_MORE: &str = "Load more";

@@ -34,7 +34,7 @@ use crate::organisms::{
 };
 use crate::theme;
 
-pub(super) fn push_note<C: AppContext>(
+pub(crate) fn push_note<C: AppContext>(
     messages: &Entity<MessageCentre>,
     summary: impl Into<SharedString>,
     detail: Option<String>,
@@ -43,7 +43,7 @@ pub(super) fn push_note<C: AppContext>(
     messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
 }
 
-pub(super) fn push_failure<C: AppContext>(
+pub(crate) fn push_failure<C: AppContext>(
     messages: &Entity<MessageCentre>,
     summary: impl Into<SharedString>,
     error: &Error,
@@ -496,7 +496,7 @@ impl RepositoryView {
         self.warn(refusal.line(), None, cx);
     }
 
-    pub(super) fn report_operation_error(
+    pub(crate) fn report_operation_error(
         &mut self,
         summary: impl Into<SharedString>,
         error: &Error,

@@ -150,6 +150,7 @@ impl Render for RepositoryView {
             .children(self.discard_modal(cx))
             .children(self.dependency_config_modal(cx))
             .children(self.switch_dialog_modal(cx))
+            .children(self.preview_modal(&Self::preview_handler(&cx.entity())))
             .children(self.preview_form(&Self::preview_handler(&cx.entity())))
             .children(self.workers_modal(cx))
             .children(self.worktrees_modal(cx))

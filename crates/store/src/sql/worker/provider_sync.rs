@@ -292,6 +292,19 @@ impl SqlStore {
         filter: PrInboxFilter,
         limit: u32,
     ) -> Result<PullRequestInboxListing> {
+        self.list_pull_request_inbox_page(provider_account_ids, bucket, state, filter, limit, 0)
+            .await
+    }
+
+    pub async fn list_pull_request_inbox_page(
+        &self,
+        provider_account_ids: Vec<RecordId>,
+        bucket: PullRequestInboxBucket,
+        state: PrQueryState,
+        filter: PrInboxFilter,
+        limit: u32,
+        offset: usize,
+    ) -> Result<PullRequestInboxListing> {
         self.read_snapshot(move |snapshot| {
             pull_request_inbox::list_pull_request_inbox(
                 snapshot,
@@ -300,6 +313,7 @@ impl SqlStore {
                 &state,
                 &filter,
                 limit,
+                offset,
             )
         })
         .await

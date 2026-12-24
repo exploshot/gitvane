@@ -90,9 +90,14 @@ pub fn browser_groups<'a>(
             let mut rows: Vec<&PullRequestRowView> =
                 group.rows.iter().filter(|row| query.admits(row)).collect();
             let stacks = collapse_stacks(&mut rows, Some(group.heading), collapsed_stacks);
-            BrowserGroup { caption: Some(group.heading), rows, stacks }
+            BrowserGroup {
+                caption: Some(group.heading),
+                load_more: group.has_more.then_some(group.bucket),
+                rows,
+                stacks,
+            }
         })
-        .filter(|group| !group.rows.is_empty())
+        .filter(|group| !group.rows.is_empty() || group.load_more.is_some())
         .collect()
 }
 

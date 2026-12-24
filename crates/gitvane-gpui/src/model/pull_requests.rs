@@ -718,6 +718,7 @@ impl ReviewSummary {
 pub struct PullRequestGroupView {
     pub bucket: PrInboxBucket,
     pub heading: &'static str,
+    pub has_more: bool,
     pub rows: Vec<PullRequestRowView>,
     pub shows_empty_line: bool,
 }
@@ -1070,6 +1071,7 @@ fn group_view(
     PullRequestGroupView {
         bucket: group.bucket,
         heading: bucket_heading(group.bucket),
+        has_more: group.has_more,
         rows: group
             .rows
             .iter()

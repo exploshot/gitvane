@@ -61,6 +61,7 @@ fn failing_check_item_targets_a_review_listing_every_dashboard_row() {
         counts: DashboardPullRequestCounts::default(),
         state_counts: PrInboxStateCounts::default(),
         groups: vec![DashboardPullRequestGroup {
+            has_more: false,
             bucket: PrInboxBucket::Authored,
             rows: vec![row(FAILING, Some(FAILED_CHECKS)), row(PASSING, None)],
             notice: None,

@@ -33,7 +33,7 @@ use crate::molecules::{
 use crate::organisms::conversation_comment_row;
 use crate::organisms::{
     RepositoryPullRequestsHandler, ReviewSubmitDialog, ci_insights_panel, discard_confirmation,
-    pr_preview_panel, preview_comparison_panel, review_submit_panel, scrim_modal,
+    review_submit_panel, scrim_modal,
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -455,12 +455,19 @@ pub fn pull_request_detail(
         )
         .children(detail.outbox.as_ref().and_then(outbox_section))
         .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
-        .children(
-            detail.preview.map(|preview| pr_preview_panel(preview, PreviewSide::Head, on_action)),
-        )
-        .children(
-            detail.comparison.map(|comparison| preview_comparison_panel(comparison, on_action)),
-        );
+        .child(crate::atoms::button(
+            ButtonKind::Secondary,
+            crate::element_ids::PR_PREVIEW_DETAILS_ID,
+            copy::PREVIEW_OPEN,
+            crate::atoms::action_press_if(
+                detail.preview.is_some() || detail.comparison.is_some(),
+                on_action,
+                RepositoryPullRequestsAction::Preview(
+                    PreviewSide::Head,
+                    crate::model::PreviewAction::Inspect,
+                ),
+            ),
+        ));
     detail_frame(
         detail.placement,
         div()

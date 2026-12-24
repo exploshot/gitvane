@@ -1,6 +1,8 @@
 use shared_errors::{SwitchMutationRefusal, render_conflict_location};
 use shared_types::{SwitchReturnStatus, SwitchWithChangesOutcome};
 
+use crate::model::rebase::short_oid;
+
 pub const SWITCH_DIALOG_HEAD_MOVED: &str =
     "The branch or commit moved. Choose how to continue again.";
 pub const SWITCH_DIALOG_DETACHED: &str = "Restore later needs a branch; HEAD is detached.";
@@ -17,7 +19,7 @@ pub const SWITCH_DIALOG_TRACKED_HINT: &str =
 pub const SWITCH_DIALOG_IGNORED_HINT: &str =
     "Move these files out of the repository, then retry the operation.";
 pub const SWITCH_DIALOG_UNTRACKED_REQUIRED: &str =
-    "Tick the box above to stash the untracked files blocking this operation.";
+    "Turn on the switch above to stash the untracked files blocking this operation.";
 pub const OPEN_THAT_WORKTREE: &str = "Open that worktree";
 pub const SWITCH_BLOCKED_OPEN_REPOSITORY: &str =
     "Open the repository window to choose how to handle these changes.";
@@ -77,12 +79,14 @@ pub const MERGE_DIALOG_STASH: &str = "Stash and merge";
 pub const PULL_DIALOG_STASH: &str = "Stash and pull";
 
 pub fn local_changes_detail(returned: &shared_types::SwitchReturnOutcome) -> String {
-    let label = match returned.status {
-        SwitchReturnStatus::Applied => SWITCH_RETURN_APPLIED,
-        SwitchReturnStatus::AppliedEntryKept => SWITCH_RETURN_APPLIED_ENTRY_KEPT,
-        SwitchReturnStatus::Kept => SWITCH_RETURN_KEPT,
+    let stash = short_oid(&returned.stash_oid);
+    let mut line = match returned.status {
+        SwitchReturnStatus::Applied => SWITCH_RETURN_APPLIED.to_owned(),
+        SwitchReturnStatus::AppliedEntryKept => {
+            format!("{SWITCH_RETURN_APPLIED_ENTRY_KEPT}: {stash}")
+        }
+        SwitchReturnStatus::Kept => format!("{SWITCH_RETURN_KEPT}: {stash}"),
     };
-    let mut line = format!("{label}: {}", returned.stash_oid);
     if let Some(detail) = &returned.detail {
         line.push_str(": ");
         line.push_str(detail);

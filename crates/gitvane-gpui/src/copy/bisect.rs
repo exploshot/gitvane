@@ -40,8 +40,7 @@ pub const BISECT_PREVIEW_CLEANUP_NOTE: &str =
 pub const BISECT_BAR_TESTING: &str = "Bisecting";
 pub const BISECT_BAR_NEEDS_GOOD: &str = "Mark the current commit good or bad to continue.";
 pub const BISECT_BAR_NEEDS_BAD: &str = "Mark the current commit good or bad to continue.";
-pub const BISECT_BAR_OFF_COMMIT: &str =
-    "The bisect worktree is not on the commit it is testing; open it to continue.";
+pub const BISECT_BAR_OFF_COMMIT: &str = "The bisect worktree is not on the commit to test.";
 pub const BISECT_BAR_LEFTOVER: &str = "This bisect finished testing but was not stopped.";
 pub const BISECT_BAR_WITHOUT_CHECKOUT: &str = "This bisect has no worktree to test in.";
 pub const BISECT_BAR_UNREADABLE: &str = "This bisect's state could not be read.";

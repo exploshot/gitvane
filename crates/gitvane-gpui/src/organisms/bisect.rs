@@ -48,7 +48,7 @@ fn bisect_bar_commit(
     Some(text_action(
         BISECT_BAR_COMMIT_ID,
         copy::bisect_bar_commit_line(&short_oid(commit.oid), commit.subject),
-        press(action_click(on_action, BisectBarAction::Next)),
+        press(action_click(on_action, BisectBarAction::Reveal)),
     ))
 }
 

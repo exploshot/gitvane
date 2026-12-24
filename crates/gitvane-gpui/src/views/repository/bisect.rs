@@ -36,6 +36,7 @@ impl RepositoryView {
         );
         let state = primary.map(|(state, _)| state);
         self.bisect.note_state(state);
+        self.bisect.forced_stop = false;
         if let Some(state) = state
             && let Some(BisectResultView::Found { commit }) = bisect_result(state)
         {
@@ -54,7 +55,8 @@ impl RepositoryView {
     }
 
     fn bisect_busy(&self, cx: &App) -> bool {
-        self.jobs.read(cx).holds_any(&[copy::JOB_BISECT_STEP, copy::JOB_BISECT_STOP])
+        self.bisect.running
+            || self.bisect.forced_stop && self.jobs.read(cx).holds_any(&[copy::JOB_BISECT_STOP])
     }
 
     pub(super) fn bisect_bar_view(&self, cx: &App) -> Option<BisectBarView<'_>> {
@@ -86,18 +88,22 @@ impl RepositoryView {
         let worktree_path = state.worktree_path.clone();
         let current = state.current.clone();
         match action {
-            BisectBarAction::Good | BisectBarAction::Bad | BisectBarAction::Skip => {
+            BisectBarAction::Good
+            | BisectBarAction::Bad
+            | BisectBarAction::Skip
+            | BisectBarAction::Next => {
                 let Some(expected_commit_oid) = current else {
                     return;
                 };
                 let verdict = match action {
                     BisectBarAction::Good => BisectVerdict::Good,
                     BisectBarAction::Bad => BisectVerdict::Bad,
-                    _ => BisectVerdict::Skip,
+                    BisectBarAction::Skip => BisectVerdict::Skip,
+                    _ => BisectVerdict::Next,
                 };
                 self.step_bisect(worktree_path, expected_commit_oid, verdict, cx);
             }
-            BisectBarAction::Next => {
+            BisectBarAction::Reveal => {
                 if let Some(sha) = current {
                     self.reveal_commit(&sha, cx);
                 }
@@ -127,7 +133,9 @@ impl RepositoryView {
             MutationOperation::StepBisect { worktree_path, expected_commit_oid, verdict },
             MutationResult::into_step_bisect,
         );
+        self.bisect.running = true;
         self.spawn_tracked(copy::JOB_BISECT_STEP, future, cx, |view, outcome, cx| {
+            view.bisect.running = false;
             match outcome {
                 Ok(_) => view.reload(cx),
                 Err(error) => view.report_operation_error(copy::BISECT_STEP_FAILED, &error, cx),
@@ -161,10 +169,10 @@ impl RepositoryView {
     }
 
     fn load_bisect_preview(&mut self, cx: &mut Context<Self>) {
+        let generation = self.bisect.begin_preview();
         let Some(request) = self.bisect.preview.request() else {
             return;
         };
-        let generation = self.bisect.begin_preview();
         let path = self.path.clone();
         let loading = self.runtime.read_operation(
             path,
@@ -281,6 +289,7 @@ impl RepositoryView {
         cx.notify();
         if force {
             self.bisect.cancel_stop();
+            self.bisect.forced_stop = true;
             self.spawn_plan(
                 OperationPlan {
                     operations: vec![MutationOperation::StopBisect {
@@ -307,7 +316,9 @@ impl RepositoryView {
             },
             MutationResult::into_stop_bisect,
         );
+        self.bisect.running = true;
         self.spawn_tracked(copy::JOB_BISECT_STOP, future, cx, |view, outcome, cx| {
+            view.bisect.running = false;
             match outcome {
                 Ok(removed) => {
                     view.bisect.cancel_stop();
@@ -501,10 +512,8 @@ impl RepositoryView {
             .iter()
             .map(|mark| (mark.commit_oid.clone(), bisect_verdict_label(mark.verdict)))
             .collect();
-        let Some(good) = state.good.first() else {
-            return;
-        };
-        let Some(bad) = state.bad.first() else {
+        let (Some(good), Some(bad)) = (state.good.first(), state.bad.first()) else {
+            self.warn(copy::REFUSAL_COMMIT_UNKNOWN, None, cx);
             return;
         };
         let report = copy::bisect_report(good, bad, &first_bad, &tested);

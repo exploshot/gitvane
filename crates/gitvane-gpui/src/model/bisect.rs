@@ -91,6 +91,7 @@ pub enum BisectBarAction {
     Bad,
     Skip,
     Next,
+    Reveal,
     OpenWorktree,
     ViewResult,
     Stop,
@@ -306,6 +307,8 @@ impl BisectPreviewForm {
 pub struct BisectModel {
     pub preview: BisectPreviewForm,
     preview_loads: LoadGate,
+    pub running: bool,
+    pub forced_stop: bool,
     pub result_open: bool,
     result_seen: Option<String>,
     pub selected_candidate: Option<String>,

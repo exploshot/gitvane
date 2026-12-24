@@ -1046,6 +1046,11 @@ impl ManagementModel {
                 | Pending::RemoveWorktreeWithBranch(index)
                 | Pending::BreakLease(index),
             ) if self.pending_worktree(index).is_none() => copy::WORKTREE_ROW_CHANGED,
+            Some(
+                Pending::RemoveWorktree(index)
+                | Pending::ForceRemoveWorktree(index)
+                | Pending::RemoveWorktreeWithBranch(index),
+            ) if self.worktree_bisecting(index) => copy::WORKTREE_REMOVE_BISECT,
             _ => copy::WORKTREE_LEASE_REFUSAL,
         }
     }

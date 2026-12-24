@@ -1,9 +1,10 @@
 use std::path::Path;
 
 use gitvane_gpui::element_ids::{
-    BISECT_BAR_SELECTOR, BISECT_STOP_BUTTON_ID, BISECT_STOP_CONFIRMATION, commit_row_selector,
+    BISECT_BAR_SELECTOR, BISECT_STOP_BUTTON_ID, BISECT_STOP_CONFIRMATION, GRAPH_LIST_SELECTOR,
+    commit_row_selector,
 };
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px};
 use shared_types::bisect::BisectRequest;
 use tokio::runtime::Runtime;
 
@@ -13,7 +14,8 @@ use crate::repository_mount;
 use crate::support;
 
 const ENV: git_engine::GitEnvironmentPolicy = git_engine::GitEnvironmentPolicy::ScrubInherited;
-const COMMITS: usize = 20;
+const COMMITS: usize = 120;
+const SCROLLED_PIXELS: f32 = 1400.0;
 const SCROLL_TOLERANCE_PIXELS: f32 = 0.5;
 
 fn fixture(commits: usize) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -34,16 +36,24 @@ fn row_y(window: &mut VisualTestContext, sha: &str) -> f32 {
 fn bisect_bar_appearing_and_disappearing_keeps_the_graph_in_place() {
     let (root, repository) = fixture(COMMITS);
     let bad = git(&repository, &["rev-parse", "HEAD"]);
-    let good = git(&repository, &["rev-parse", "HEAD~10"]);
-    let anchor = git(&repository, &["rev-parse", "HEAD~5"]);
+    let good = git(&repository, &["rev-parse", "HEAD~80"]);
+    let head_row = commit_row_selector(&bad);
+    let anchor = git(&repository, &["rev-parse", "HEAD~58"]);
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let (_shell, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
     repository_mount::wait_until(window, "history never settled", |window| {
-        support::bounds(window, commit_row_selector(&anchor)).is_some()
+        support::bounds(window, head_row.clone()).is_some()
             && dashboard
                 .read_with(&*window, |dashboard, cx| dashboard.jobs().read(cx).active_count() == 0)
     });
+    let list = support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
+    window.simulate_event(ScrollEvent {
+        position: list.center(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-SCROLLED_PIXELS))),
+        ..ScrollEvent::default()
+    });
+    support::redraw(window);
     let before = row_y(window, &anchor);
 
     git(&repository, &["bisect", "start", &bad, &good]);

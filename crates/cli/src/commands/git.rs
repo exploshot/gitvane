@@ -463,7 +463,7 @@ pub(crate) fn read_text_file(
     read_bounded(file, limit)
 }
 
-fn confirmed(yes: bool) -> Result<(), Failure> {
+pub(super) fn confirmed(yes: bool) -> Result<(), Failure> {
     if yes { Ok(()) } else { Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into()) }
 }
 

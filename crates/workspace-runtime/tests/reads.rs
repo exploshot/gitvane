@@ -64,6 +64,64 @@ async fn graph_cache_read_refuses_a_repository_that_no_longer_opens() {
 }
 
 #[tokio::test]
+async fn bisect_states_are_visible_after_a_new_runtime_start() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    let repo = git2::Repository::init(&path).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree_id = repo.index().unwrap().write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let good = repo.commit(Some("HEAD"), &signature, &signature, "root", &tree, &[]).unwrap();
+    std::fs::write(path.join("f.txt"), "1").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new("f.txt")).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = repo.find_commit(good).unwrap();
+    let bad = repo.commit(Some("HEAD"), &signature, &signature, "bad", &tree, &[&parent]).unwrap();
+    let request = shared_types::bisect::BisectRequest {
+        good: good.to_string(),
+        bad: bad.to_string(),
+        first_parent: false,
+        paths: Vec::new(),
+    };
+    let state = git_engine::start_bisect(
+        path.to_str().unwrap(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let services = ReadServices {
+        remote_credentials: None,
+        graph_cache: None,
+        graph_pages: None,
+        history_index: None,
+        review_store: None,
+        code_index: None,
+    };
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let result = execute_read(
+        scope,
+        &scheduler,
+        services,
+        path,
+        ReadOperation::BisectStates {},
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap();
+    let ReadResult::BisectStates(states) = result else {
+        panic!("expected bisect states, got {result:?}")
+    };
+    assert!(states.iter().any(|entry| entry.worktree_path == state.worktree_path));
+}
+
+#[tokio::test]
 async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repo");
@@ -280,6 +338,8 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::PublishPushTarget(_)
             | ReadResult::PushMappedRemote(_)
             | ReadResult::Discards(_)
+            | ReadResult::PreviewBisect(_)
+            | ReadResult::BisectStates(_)
             | ReadResult::LogPage { .. } => panic!("unexpected operation"),
             ReadResult::ConfiguredFetchRefspecs(refspecs) => {
                 assert_eq!(refspecs.len(), 1);

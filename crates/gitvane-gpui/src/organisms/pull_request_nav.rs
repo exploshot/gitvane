@@ -179,7 +179,7 @@ fn saved_node(
 fn saved_section(
     kind: SavedKind,
     title: &'static str,
-    saved: &SavedPullRequests,
+    (saved, on_top): (&SavedPullRequests, bool),
     add: Option<Stateful<Div>>,
     handlers: (&SavedHandler, &SavedMenuHandler),
 ) -> Option<Div> {
@@ -187,7 +187,7 @@ fn saved_section(
     if rows.is_empty() && add.is_none() {
         return None;
     }
-    let applied = saved.applied().filter(|(applied_kind, _)| *applied_kind == kind);
+    let applied = saved.applied().filter(|(applied_kind, _)| on_top && *applied_kind == kind);
     let list_focused = kind == SavedKind::View && saved.focused() == Some(SavedField::List);
     Some(v_flex().child(group_heading(title, add)).children(rows.iter().enumerate().map(
         |(index, row)| {
@@ -200,6 +200,7 @@ fn saved_section(
 
 pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) -> Div {
     let saved = view.saved;
+    let saved_on_top = !view.local_selected && !view.multiplan_selected;
     let on_action = handlers.on_action;
     let saved_handlers = (on_action, handlers.on_menu);
     let add_filter = icon_button(
@@ -221,13 +222,19 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
     let filters = saved_section(
         SavedKind::Filter,
         copy::PR_NAV_FILTERS,
-        saved,
+        (saved, saved_on_top),
         Some(add_filter),
         saved_handlers,
     )
     .filter(|_| !view.local_only);
-    let views = saved_section(SavedKind::View, copy::PR_NAV_VIEWS, saved, add_view, saved_handlers)
-        .filter(|_| !view.local_only);
+    let views = saved_section(
+        SavedKind::View,
+        copy::PR_NAV_VIEWS,
+        (saved, saved_on_top),
+        add_view,
+        saved_handlers,
+    )
+    .filter(|_| !view.local_only);
     let PullRequestNavHandlers { on_multiplan, on_local, on_compose, on_programme, .. } = handlers;
     let local = local_bucket(&view, on_local);
     let programme_list = (!view.local_only || !view.programmes.is_empty())

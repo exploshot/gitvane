@@ -3,6 +3,7 @@ mod agent_worktrees;
 mod anchor_source;
 mod archive;
 mod atomic_write;
+mod bisect;
 mod branch_containment;
 mod branch_fast_forward;
 mod branch_fast_forward_tip;
@@ -153,6 +154,10 @@ pub use agent_worktrees::{
     remove_clean_agent_worktree, validate_agent_worktree_directory,
 };
 pub use archive::{ArchiveFormat, MAX_ARCHIVE_BYTES, archive_tree};
+pub use bisect::{
+    BisectStopOptions, is_own_bisect_worktree_path, preview_bisect, read_bisect_states,
+    start_bisect, step_bisect, stop_bisect,
+};
 pub use branch_containment::{list_branch_remote_containment, list_branches_containing};
 pub use branch_fast_forward::fast_forward_branch;
 pub use branch_hygiene::protected_worktree_base_branches;

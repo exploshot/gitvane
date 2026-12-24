@@ -8,6 +8,8 @@ mod agent_snapshot;
 mod agent_worktrees;
 #[path = "../anchor_source.rs"]
 mod anchor_source;
+#[path = "../bisect.rs"]
+mod bisect;
 #[path = "../branch_fast_forward.rs"]
 mod branch_fast_forward;
 #[path = "../branch_hygiene.rs"]

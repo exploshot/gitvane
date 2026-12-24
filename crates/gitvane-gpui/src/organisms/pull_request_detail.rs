@@ -456,27 +456,29 @@ pub fn pull_request_detail(
         .children(detail.outbox.as_ref().and_then(outbox_section))
         .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
         .children(detail.preview_unavailable.map(|unavailable| {
-            crate::atoms::button(
-                ButtonKind::Secondary,
-                crate::element_ids::PR_PREVIEW_DETAILS_ID,
-                copy::PREVIEW_OPEN,
-                crate::atoms::action_press_if(
-                    detail.preview.is_some() || detail.comparison.is_some(),
-                    on_action,
-                    RepositoryPullRequestsAction::Preview(
-                        PreviewSide::Head,
-                        crate::model::PreviewAction::Inspect,
+            layout::inline(layout::NORMAL).child(
+                crate::atoms::button(
+                    ButtonKind::Secondary,
+                    crate::element_ids::PR_PREVIEW_DETAILS_ID,
+                    copy::PREVIEW_OPEN,
+                    crate::atoms::action_press_if(
+                        detail.preview.is_some() || detail.comparison.is_some(),
+                        on_action,
+                        RepositoryPullRequestsAction::Preview(
+                            PreviewSide::Head,
+                            crate::model::PreviewAction::Inspect,
+                        ),
                     ),
-                ),
+                )
+                .hint(SharedString::from(
+                    if detail.preview.is_some() || detail.comparison.is_some() {
+                        copy::PREVIEW_OPEN
+                    } else {
+                        unavailable
+                    }
+                    .to_owned(),
+                )),
             )
-            .hint(SharedString::from(
-                if detail.preview.is_some() || detail.comparison.is_some() {
-                    copy::PREVIEW_OPEN
-                } else {
-                    unavailable
-                }
-                .to_owned(),
-            ))
         }));
     detail_frame(
         detail.placement,

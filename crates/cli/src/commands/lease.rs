@@ -8,6 +8,7 @@ use clap::Subcommand;
 use serde::Serialize;
 use serde_json::Value;
 use shared_errors::Error;
+use shared_types::remote_protocol::RemoteGitExit as ChildRecord;
 use std::ffi::OsString;
 use std::future::Future;
 use std::process::Command;
@@ -72,16 +73,6 @@ struct LeaseRecord {
     child: Option<ChildRecord>,
     #[serde(skip_serializing_if = "Option::is_none")]
     release_failure: Option<Value>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ChildRecord {
-    exit_code: u8,
-    stdout: String,
-    stderr: String,
-    stdout_truncated: bool,
-    stderr_truncated: bool,
 }
 
 #[derive(Debug, Serialize)]

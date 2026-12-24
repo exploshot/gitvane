@@ -24,6 +24,7 @@ use crate::provider_service::ProviderService;
 use crate::pull_request_inbox::{account_statuses, every_bucket_filter, provider_account_ids};
 use crate::pull_requests::normalize_pull_request;
 use crate::review_drafts::ConnectedAccountIdentity;
+use crate::stack_convert::stored_provider_kind_to_dto as review_provider_kind;
 
 const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
 const REVIEW_ACCOUNT_RECORD_TABLE: &str = "provider_account";
@@ -343,14 +344,6 @@ pub async fn get_review_file_diff_for_review(
         return Ok(None);
     }
     Ok(diff)
-}
-
-fn review_provider_kind(kind: store::StoredProviderKind) -> shared_types::provider::ProviderKind {
-    match kind {
-        store::StoredProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
-        store::StoredProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
-        store::StoredProviderKind::Forgejo => shared_types::provider::ProviderKind::Forgejo,
-    }
 }
 
 fn invalid(reason: impl Into<String>) -> Error {

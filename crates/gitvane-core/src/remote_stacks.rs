@@ -42,7 +42,8 @@ const REMOTE_STACK_REMOTE_NAME_INVALID: &str = "the remote name is not a plain r
 const REMOTE_STACK_NOT_ADOPTABLE: &str =
     "the remote stack's branches do not form a stack candidate locally";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RemoteStackBranch {
     pub branch_name: String,
     pub number: i32,
@@ -50,7 +51,8 @@ pub struct RemoteStackBranch {
     pub author: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RemoteStack {
     pub trunk_branch: String,
     pub branches: Vec<RemoteStackBranch>,

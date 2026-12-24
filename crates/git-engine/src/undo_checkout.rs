@@ -10,11 +10,14 @@ use git2::{
 };
 use shared_errors::{Error, UndoRejection};
 
-use super::{git_error, rejected, unsupported};
+use super::{git_error, object_error, rejected, unsupported};
 
 const INDEX_NAME: &str = "index";
 const INDEX_LOCK: &str = "index.lock";
 const PREPARED_INDEX: &str = "prepared-index";
+const BASELINE_INDEX: &str = "baseline-index";
+const MIXED_FLAGS_EFFECT: &str =
+    "mixed reset cannot preserve marked index entries at the target tree";
 const ROLLBACK_INDEX: &str = "rollback-index";
 const SYMLINK_INDEX: &str = "the repository index is a symbolic link";
 const INDEX_REQUIRED: &str = "the repository index has no on-disk path";
@@ -61,7 +64,7 @@ fn io_error(path: &Path, error: std::io::Error) -> Error {
 
 fn tree(repo: &Repository, oid: Option<Oid>) -> Result<Tree<'_>, Error> {
     match oid {
-        Some(oid) => repo.find_commit(oid).and_then(|commit| commit.tree()).map_err(git_error),
+        Some(oid) => repo.find_commit(oid).and_then(|commit| commit.tree()).map_err(object_error),
         None => super::empty_tree(repo),
     }
 }
@@ -91,11 +94,17 @@ fn local_changes(
         .recurse_untracked_dirs(true)
         .recurse_ignored_dirs(true)
         .update_index(false);
+    let index = repo.index().map_err(git_error)?;
     let statuses = repo.statuses(Some(&mut options)).map_err(git_error)?;
     let mut blocked = BTreeSet::new();
     for entry in statuses.iter() {
         let staged = entry.status().intersects(TRACKED_STAGES);
-        if mixed && !staged {
+        let intent = index
+            .get_path(Path::new(OsStr::from_bytes(entry.path_bytes())), 0)
+            .is_some_and(|entry| {
+                entry.flags_extended & git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits() != 0
+            });
+        if mixed && (!staged || intent) {
             continue;
         }
         let mut candidates = BTreeSet::from([PathBuf::from(OsStr::from_bytes(entry.path_bytes()))]);
@@ -103,7 +112,10 @@ fn local_changes(
             add_delta_paths(&mut candidates, delta);
         }
         for path in candidates {
-            if all || mixed || paths.iter().any(|changed| overlaps(changed, &path)) {
+            if (all && !entry.status().contains(Status::IGNORED))
+                || mixed
+                || paths.iter().any(|changed| overlaps(changed, &path))
+            {
                 blocked.insert(path);
             }
         }
@@ -147,7 +159,7 @@ impl Checkout {
     }
 
     pub(super) fn prepare_stash(repo: &Repository, stash: Oid, redo: bool) -> Result<Self, Error> {
-        let commit = repo.find_commit(stash).map_err(git_error)?;
+        let commit = repo.find_commit(stash).map_err(object_error)?;
         let head =
             commit.parent(STASH_HEAD_PARENT).and_then(|commit| commit.tree()).map_err(git_error)?;
         let staged = commit
@@ -277,6 +289,7 @@ impl Checkout {
             staged.read_tree(&repo.find_tree(target).map_err(git_error)?).map_err(git_error)?;
         } else if mixed {
             staged.read_tree(&after).map_err(git_error)?;
+            preserve_mixed_entries(&index, &mut staged)?;
         } else {
             for entry in index.iter() {
                 let path = Path::new(OsStr::from_bytes(&entry.path));
@@ -311,8 +324,8 @@ impl Checkout {
         if !self.files || self.paths.is_empty() {
             return Ok(());
         }
-        let baseline = repo.find_tree(source).map_err(git_error)?;
-        let target = repo.find_tree(destination).map_err(git_error)?;
+        let baseline = repo.find_tree(source).map_err(object_error)?;
+        let target = repo.find_tree(destination).map_err(object_error)?;
         crate::checkout::require_no_decomposed_names_replaced(
             repo,
             target.as_object(),
@@ -329,9 +342,13 @@ impl Checkout {
             checkout.path(path.as_path()).map_err(git_error)?;
         }
         let mut original = repo.index().map_err(git_error)?;
-        let mut baseline_index = Index::new_ext(repo.object_format()).map_err(git_error)?;
         if self.expected_index.is_some() {
+            let staging = self.staging.as_ref().ok_or_else(|| unsupported(INDEX_REQUIRED))?;
+            let mut baseline_index =
+                Index::open_ext(&staging.path().join(BASELINE_INDEX), repo.object_format())
+                    .map_err(git_error)?;
             baseline_index.read_tree(&baseline).map_err(git_error)?;
+            baseline_index.write().map_err(git_error)?;
             repo.set_index(&mut baseline_index).map_err(git_error)?;
         }
         let result = crate::checkout_filters::require_unfiltered_checkout(
@@ -355,7 +372,7 @@ impl Checkout {
 
     fn require_clean(&self, repo: &Repository) -> Result<(), Error> {
         match self.expected_index {
-            Some(index) => require_snapshot(repo, self.source, index),
+            Some(index) => require_snapshot(repo, self.source, index, &self.paths),
             None => local_changes(repo, &self.paths, self.mixed, self.all),
         }
     }
@@ -423,10 +440,15 @@ const STASH_INDEX_PARENT: usize = 1;
 const STASH_TRACKED_PARENTS: usize = 2;
 const STASH_UNTRACKED_PARENT: usize = 2;
 
-fn require_snapshot(repo: &Repository, files: Oid, staged: Oid) -> Result<(), Error> {
+fn require_snapshot(
+    repo: &Repository,
+    files: Oid,
+    staged: Oid,
+    affected: &BTreeSet<PathBuf>,
+) -> Result<(), Error> {
     let mut expected = Index::new_ext(repo.object_format()).map_err(git_error)?;
-    expected.read_tree(&repo.find_tree(files).map_err(git_error)?).map_err(git_error)?;
-    let staged = repo.find_tree(staged).map_err(git_error)?;
+    expected.read_tree(&repo.find_tree(files).map_err(object_error)?).map_err(git_error)?;
+    let staged = repo.find_tree(staged).map_err(object_error)?;
     let index = repo.index().map_err(git_error)?;
     let mut options = git2::DiffOptions::new();
     options
@@ -450,7 +472,14 @@ fn require_snapshot(repo: &Repository, files: Oid, staged: Oid) -> Result<(), Er
                 .map_err(git_error)?
                 .deltas()
             {
-                add_delta_paths(&mut paths, delta);
+                if delta.status() != git2::Delta::Ignored
+                    || [delta.old_file(), delta.new_file()]
+                        .iter()
+                        .filter_map(|file| file.path())
+                        .any(|path| affected.iter().any(|changed| overlaps(changed, path)))
+                {
+                    add_delta_paths(&mut paths, delta);
+                }
             }
             Ok(())
         },
@@ -463,6 +492,31 @@ fn require_snapshot(repo: &Repository, files: Oid, staged: Oid) -> Result<(), Er
             total: paths.len(),
             paths: paths.into_iter().map(|path| path.display().to_string()).collect(),
         }));
+    }
+    Ok(())
+}
+
+fn preserve_mixed_entries(original: &Index, target: &mut Index) -> Result<(), Error> {
+    for entry in original.iter() {
+        let intent = entry.flags_extended & git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits() != 0;
+        if !intent && !crate::merge_cleanup::is_hidden(&entry) {
+            continue;
+        }
+        let path = Path::new(OsStr::from_bytes(&entry.path));
+        match target.get_path(path, 0) {
+            Some(destination)
+                if !intent && destination.id == entry.id && destination.mode == entry.mode => {}
+            None if intent => {
+                if target
+                    .iter()
+                    .any(|other| overlaps(path, Path::new(OsStr::from_bytes(&other.path))))
+                {
+                    return Err(unsupported(MIXED_FLAGS_EFFECT));
+                }
+            }
+            _ => return Err(unsupported(MIXED_FLAGS_EFFECT)),
+        }
+        target.add(&entry).map_err(git_error)?;
     }
     Ok(())
 }

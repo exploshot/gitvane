@@ -230,6 +230,7 @@ where
                 .for_transport(&operation)
                 .try_only(unattended);
             let pending = std::cell::RefCell::new(None);
+            let undo_scope_attempted = std::cell::Cell::new(false);
             let checkpoint = |phase| {
                 scope.validate_repository_admission(&admission)?;
                 context.checkpoint()?;
@@ -244,9 +245,9 @@ where
                 external_checkpoint(phase)?;
                 publication.checkpoint()?;
                 if phase == git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate
-                    && pending.borrow().is_none()
+                    && !undo_scope_attempted.replace(true)
                     && let Some(scope) =
-                        crate::undo::transport_undo_scope(path, &operation, environment)?
+                        crate::undo::transport_undo_scope(path, &operation, environment)
                 {
                     *pending.borrow_mut() = crate::undo::begin(path, scope, environment);
                 }

@@ -67,6 +67,10 @@ struct UndoMessage {
     #[serde(default)]
     pop_after: Option<pop::PopSnapshot>,
     #[serde(default)]
+    stash_records: Vec<StashRecord>,
+    #[serde(default)]
+    stash_entry: Option<StashRecord>,
+    #[serde(default)]
     changed_at_ms: i64,
     #[serde(default)]
     branch_config_before: Option<Vec<BranchConfig>>,
@@ -121,14 +125,12 @@ pub struct PendingUndo {
     refs: Vec<ResolvedRef>,
     track_stash: bool,
     stash_before: Vec<String>,
+    stash_records: Vec<StashRecord>,
     stays_open_while_paused: bool,
     branch_config_before: Option<Vec<BranchConfig>>,
 }
 
 fn git_error(error: git2::Error) -> Error {
-    if error.code() == ErrorCode::NotFound {
-        return Error::Undo { reason: shared_errors::UndoRejection::ObjectsMissing };
-    }
     git_err(OPERATION, error)
 }
 
@@ -612,6 +614,7 @@ pub fn begin_undo(
                 .collect(),
             track_stash: message.track_stash,
             stash_before: message.stash_before,
+            stash_records: message.stash_records,
             stays_open_while_paused: true,
             branch_config_before: message.branch_config_before,
         }));
@@ -629,11 +632,14 @@ pub fn begin_undo(
         true => stash_oids(&mut repo)?,
         false => Vec::new(),
     };
+    let stash_records = if scope.stash { read_stash_records(&repo)? } else { Vec::new() };
     let branch_config_before = Some(branch_configs(&repo, refs.iter().map(|r| r.name.as_str()))?);
     let created_at_ms = next_timestamp(&repo)?;
     let message = UndoMessage {
         recording_version: RECORDING_VERSION,
         pop_after: None,
+        stash_records: stash_records.clone(),
+        stash_entry: None,
         changed_at_ms: created_at_ms,
         branch_config_before: branch_config_before.clone(),
         branch_config_after: None,
@@ -669,6 +675,7 @@ pub fn begin_undo(
         refs,
         track_stash: scope.stash,
         stash_before,
+        stash_records,
         stays_open_while_paused: !open_operation,
         branch_config_before,
     }))
@@ -726,8 +733,21 @@ pub fn finish_undo(
     } else {
         None
     };
+    let stash_entry = if pending.track_stash {
+        let after = read_stash_records(&repo)?;
+        let (before, after) = if pending.kind == UndoKind::StashSave {
+            (after.as_slice(), pending.stash_records.as_slice())
+        } else {
+            (pending.stash_records.as_slice(), after.as_slice())
+        };
+        removed_stash_record(before, after)
+    } else {
+        None
+    };
     let message = UndoMessage {
         recording_version: pending.recording_version,
+        stash_records: Vec::new(),
+        stash_entry,
         pop_after,
         changed_at_ms: next_timestamp(&repo)?,
         branch_config_before: pending.branch_config_before.clone(),
@@ -805,7 +825,16 @@ pub fn list_undo_steps(repo_path: &str) -> Result<UndoStepsListing, Error> {
                 }
             }
         };
+        let moves_files = match apply::moves_files(&repo, &entry.message) {
+            Ok(moves_files) => moves_files,
+            Err(error) => {
+                tracing::warn!(%error, "undo entry unreadable");
+                unreadable_entries.push(entry.id);
+                continue;
+            }
+        };
         entries.push(UndoStep {
+            moves_files,
             expected_entry_oid: entry.oid.to_string(),
             entry_id: entry.id,
             kind: entry.message.kind,
@@ -903,7 +932,7 @@ fn branch_configs_from<'a>(
 fn next_timestamp(repo: &Repository) -> Result<i64, Error> {
     let mut timestamp = crate::ref_ledger::unix_now_ms()?;
     for reference in crate::ref_ledger::refs_glob(OPERATION, repo, UNDO_REF_PREFIX)? {
-        if let Some(entry) = read_entry(repo, &reference)? {
+        if let Some(entry) = read_entry_tolerant(repo, &reference) {
             let previous = entry.message.changed_at_ms.max(entry.message.created_at_ms);
             let next = previous.checked_add(1).ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
             timestamp = timestamp.max(next);
@@ -931,6 +960,7 @@ pub fn undo_rebase_branches(repo_path: &str, upstream: Option<&str>) -> Result<V
                 .id()
         }
     };
+    let replayed = crate::branch_containment::dropped_commits(&repo, &[head], &[base])?;
     let worktrees = crate::worktrees::list_worktrees(repo_path)?;
     let mut names = Vec::new();
     for branch in repo.branches(Some(git2::BranchType::Local)).map_err(git_error)? {
@@ -943,9 +973,7 @@ pub fn undo_rebase_branches(repo_path: &str, upstream: Option<&str>) -> Result<V
             continue;
         }
         let tip = branch.get().peel_to_commit().map_err(git_error)?.id();
-        let in_head = tip == head || repo.graph_descendant_of(head, tip).map_err(git_error)?;
-        let in_base = tip == base || repo.graph_descendant_of(base, tip).map_err(git_error)?;
-        if in_head && !in_base {
+        if replayed.contains(&tip) {
             names.push(name.to_owned());
         }
     }
@@ -963,4 +991,71 @@ fn removed_stash<'a>(before: &'a [String], after: &[String]) -> Option<&'a str> 
             before[..*index] == after[..*index] && before[*index + 1..] == after[*index..]
         })
         .map(|(_, oid)| oid.as_str())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StashRecord {
+    oid: String,
+    name: String,
+    email: String,
+    seconds: i64,
+    offset: i32,
+    message: Option<String>,
+}
+
+fn stash_record(
+    oid: Oid,
+    signature: &Signature<'_>,
+    message: Option<&str>,
+) -> Result<StashRecord, Error> {
+    Ok(StashRecord {
+        oid: oid.to_string(),
+        name: signature.name().map_err(git_error)?.to_owned(),
+        email: signature.email().map_err(git_error)?.to_owned(),
+        seconds: signature.when().seconds(),
+        offset: signature.when().offset_minutes(),
+        message: message.map(str::to_owned),
+    })
+}
+
+fn read_stash_records(repo: &Repository) -> Result<Vec<StashRecord>, Error> {
+    let reflog = match repo.reflog("refs/stash") {
+        Ok(reflog) => reflog,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(git_error(error)),
+    };
+    reflog
+        .iter()
+        .map(|entry| {
+            stash_record(entry.id_new(), &entry.committer(), entry.message().map_err(git_error)?)
+        })
+        .collect()
+}
+
+fn recorded_stash(
+    repo: &Repository,
+    message: &UndoMessage,
+    oid: Oid,
+) -> Result<StashRecord, Error> {
+    if let Some(record) =
+        message.stash_entry.as_ref().filter(|record| record.oid == oid.to_string())
+    {
+        return Ok(record.clone());
+    }
+    let commit = repo.find_commit(oid).map_err(apply::object_error)?;
+    stash_record(oid, &commit.committer(), Some(commit.message().map_err(git_error)?))
+}
+
+fn removed_stash_record(before: &[StashRecord], after: &[StashRecord]) -> Option<StashRecord> {
+    if before.len() != after.len() + 1 {
+        return None;
+    }
+    before
+        .iter()
+        .enumerate()
+        .find(|(index, _)| {
+            before[..*index] == after[..*index] && before[*index + 1..] == after[*index..]
+        })
+        .map(|(_, record)| record.clone())
 }

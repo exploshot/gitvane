@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use git2::{Config, Repository};
@@ -17,16 +17,48 @@ const CONFIG_EFFECT: &str =
 
 pub(super) struct ConfigChange {
     path: PathBuf,
-    lock_path: PathBuf,
-    before: tempfile::NamedTempFile,
+    lock: ConfigLock,
     after: tempfile::NamedTempFile,
     original: Vec<u8>,
+    permissions: fs::Permissions,
     published: bool,
 }
 
-impl Drop for ConfigChange {
+struct ConfigLock {
+    path: PathBuf,
+    file: fs::File,
+    published: bool,
+}
+
+impl ConfigLock {
+    fn acquire(path: PathBuf) -> Result<Self, Error> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|error| io_error(&path, error))?;
+        Ok(Self { path, file, published: false })
+    }
+
+    fn publish(
+        &mut self,
+        path: &Path,
+        bytes: &[u8],
+        permissions: fs::Permissions,
+    ) -> Result<(), Error> {
+        self.file.write_all(bytes).map_err(|error| io_error(&self.path, error))?;
+        self.file.set_permissions(permissions).map_err(|error| io_error(&self.path, error))?;
+        crate::atomic_write::sync_file(&self.file).map_err(|error| io_error(&self.path, error))?;
+        fs::rename(&self.path, path).map_err(|error| io_error(path, error))?;
+        self.published = true;
+        Ok(())
+    }
+}
+
+impl Drop for ConfigLock {
     fn drop(&mut self) {
-        if let Err(error) = fs::remove_file(&self.lock_path)
+        if !self.published
+            && let Err(error) = fs::remove_file(&self.path)
             && error.kind() != ErrorKind::NotFound
         {
             tracing::warn!(%error, "undo branch configuration lock cleanup failed");
@@ -61,25 +93,22 @@ impl ConfigChange {
         if fs::symlink_metadata(&path).map_err(|error| io_error(&path, error))?.is_symlink() {
             return Err(unsupported(CONFIG_EFFECT));
         }
-        let before =
-            tempfile::NamedTempFile::new_in(parent).map_err(|error| io_error(parent, error))?;
         let after =
             tempfile::NamedTempFile::new_in(parent).map_err(|error| io_error(parent, error))?;
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&lock_path)
-            .map_err(|error| io_error(&lock_path, error))?;
+        let lock = ConfigLock::acquire(lock_path)?;
+        let metadata = fs::symlink_metadata(&path).map_err(|error| io_error(&path, error))?;
+        if !metadata.is_file() {
+            return Err(unsupported(CONFIG_EFFECT));
+        }
+        let permissions = metadata.permissions();
         let mut result =
-            Self { path, lock_path, before, after, original: Vec::new(), published: false };
+            Self { path, lock, after, original: Vec::new(), permissions, published: false };
         let current =
             branch_configs(repo, expected.iter().map(|config| config.reference.as_str()))?;
         if current != expected {
             return Err(rejected(UndoRejection::EntryChanged));
         }
         result.original = fs::read(&result.path).map_err(|error| io_error(&result.path, error))?;
-        fs::write(result.before.path(), &result.original)
-            .map_err(|error| io_error(result.before.path(), error))?;
         fs::write(result.after.path(), &result.original)
             .map_err(|error| io_error(result.after.path(), error))?;
         let mut config = Config::open(result.after.path()).map_err(git_error)?;
@@ -108,15 +137,22 @@ impl ConfigChange {
         if fs::read(&self.path).map_err(|error| io_error(&self.path, error))? != self.original {
             return Err(rejected(UndoRejection::EntryChanged));
         }
-        fs::rename(self.after.path(), &self.path).map_err(|error| io_error(&self.path, error))?;
+        let bytes =
+            fs::read(self.after.path()).map_err(|error| io_error(self.after.path(), error))?;
+        self.lock.publish(&self.path, &bytes, self.permissions.clone())?;
         self.published = true;
         Ok(())
     }
 
     pub(super) fn restore(&self) -> Result<(), Error> {
         if self.published {
-            fs::rename(self.before.path(), &self.path)
-                .map_err(|error| io_error(&self.path, error))?;
+            let mut lock = ConfigLock::acquire(self.lock.path.clone())?;
+            let expected =
+                fs::read(self.after.path()).map_err(|error| io_error(self.after.path(), error))?;
+            if fs::read(&self.path).map_err(|error| io_error(&self.path, error))? != expected {
+                return Err(rejected(UndoRejection::EntryChanged));
+            }
+            lock.publish(&self.path, &self.original, self.permissions.clone())?;
         }
         Ok(())
     }

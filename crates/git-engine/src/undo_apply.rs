@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use git2::{ErrorCode, Oid, Repository};
 use shared_errors::{Error, UndoRejection};
@@ -38,6 +38,13 @@ pub(super) fn rejected(reason: UndoRejection) -> Error {
     Error::Undo { reason }
 }
 
+pub(super) fn object_error(error: git2::Error) -> Error {
+    if error.code() == ErrorCode::NotFound {
+        return rejected(UndoRejection::ObjectsMissing);
+    }
+    git_error(error)
+}
+
 fn unsupported(effect: &str) -> Error {
     rejected(UndoRejection::UnsupportedEffect { effect: effect.to_owned() })
 }
@@ -62,7 +69,7 @@ fn entries(repo: &Repository) -> Result<Vec<UndoEntry>, Error> {
     let mut entries = Vec::new();
     let identity = worktree_identity(repo);
     for reference in crate::ref_ledger::refs_glob(OPERATION, repo, UNDO_REF_PREFIX)? {
-        if let Some(entry) = read_entry(repo, &reference)?
+        if let Some(entry) = super::read_entry_tolerant(repo, &reference)
             && entry.message.worktree == identity
         {
             entries.push(entry);
@@ -72,6 +79,16 @@ fn entries(repo: &Repository) -> Result<Vec<UndoEntry>, Error> {
 }
 
 fn select(repo: &mut Repository, request: &UndoRequest, redo: bool) -> Result<UndoEntry, Error> {
+    if let Some(id) = &request.entry_id {
+        Oid::from_str(id).map_err(git_error)?;
+        let reference =
+            repo.find_reference(&format!("{UNDO_REF_PREFIX}{id}")).map_err(git_error)?;
+        let entry =
+            read_entry(repo, &reference)?.ok_or_else(|| rejected(UndoRejection::EntryChanged))?;
+        if entry.message.worktree != worktree_identity(repo) {
+            return Err(rejected(UndoRejection::EntryChanged));
+        }
+    }
     let mut candidates = Vec::new();
     for entry in entries(repo)? {
         if entry.message.status == UndoMessageStatus::Pending
@@ -360,8 +377,156 @@ pub(super) fn supersede(repo: &Repository, environment: GitEnvironmentPolicy) ->
     Ok(())
 }
 
-fn step(entry: &UndoEntry, oid: Oid) -> UndoStep {
+type PublicationRefs = BTreeMap<String, Option<RefValueRecord>>;
+
+fn publication_refs(repo: &Repository) -> Result<PublicationRefs, Error> {
+    let mut refs = BTreeMap::from([(HEAD_REF.to_owned(), read_ref_value(repo, HEAD_REF)?)]);
+    for reference in repo.references().map_err(git_error)? {
+        let reference = reference.map_err(git_error)?;
+        let name = reference.name().map_err(git_error)?;
+        if ["refs/heads/", "refs/tags/", "refs/remotes/"]
+            .iter()
+            .any(|prefix| name.starts_with(*prefix))
+        {
+            refs.insert(name.to_owned(), Some(super::ref_value(&reference)?));
+        }
+    }
+    let mut pending: Vec<_> = refs
+        .values()
+        .filter_map(|value| match value {
+            Some(RefValueRecord::Symbolic { target }) => Some(target.clone()),
+            _ => None,
+        })
+        .collect();
+    while let Some(name) = pending.pop() {
+        if refs.contains_key(&name) {
+            continue;
+        }
+        let value = read_ref_value(repo, &name)?;
+        if let Some(RefValueRecord::Symbolic { target }) = &value {
+            pending.push(target.clone());
+        }
+        refs.insert(name, value);
+    }
+    Ok(refs)
+}
+
+fn publication_tip(
+    repo: &Repository,
+    refs: &PublicationRefs,
+    message: &UndoMessage,
+    redo: bool,
+    name: &str,
+    destination: bool,
+) -> Result<Option<Oid>, Error> {
+    let mut name = name.to_owned();
+    let mut seen = BTreeSet::new();
+    loop {
+        if !seen.insert(name.clone()) {
+            return Err(rejected(UndoRejection::EntryChanged));
+        }
+        let value = match message.refs.iter().find(|tracked| tracked.name == name) {
+            Some(tracked) if destination => target(tracked, redo).as_ref(),
+            _ => refs.get(&name).and_then(Option::as_ref),
+        };
+        match value {
+            Some(RefValueRecord::Symbolic { target }) => name = target.clone(),
+            Some(RefValueRecord::Object { oid }) => {
+                let object = repo
+                    .find_object(Oid::from_str(oid).map_err(git_error)?, None)
+                    .map_err(object_error)?;
+                return match object.peel_to_commit() {
+                    Ok(commit) => Ok(Some(commit.id())),
+                    Err(error)
+                        if matches!(error.code(), ErrorCode::Peel | ErrorCode::InvalidSpec) =>
+                    {
+                        Ok(None)
+                    }
+                    Err(error) => Err(object_error(error)),
+                };
+            }
+            None => return Ok(None),
+        }
+    }
+}
+
+fn published(
+    repo: &Repository,
+    refs: &PublicationRefs,
+    message: &UndoMessage,
+    redo: bool,
+) -> Result<Vec<String>, Error> {
+    let names: BTreeSet<_> = refs
+        .keys()
+        .map(String::as_str)
+        .chain(message.refs.iter().map(|tracked| tracked.name.as_str()))
+        .filter(|name| {
+            *name == HEAD_REF || name.starts_with("refs/heads/") || name.starts_with("refs/tags/")
+        })
+        .collect();
+    let mut heads = BTreeSet::new();
+    let mut hidden = BTreeSet::new();
+    for name in names {
+        let before = publication_tip(repo, refs, message, redo, name, false)?;
+        let after = publication_tip(repo, refs, message, redo, name, true)?;
+        if before != after {
+            heads.extend(before);
+        }
+        hidden.extend(after);
+    }
+    crate::branch_containment::published_ranges(
+        repo,
+        &heads.into_iter().collect::<Vec<_>>(),
+        &hidden.into_iter().collect::<Vec<_>>(),
+    )
+}
+
+pub(super) fn moves_files(repo: &Repository, message: &UndoMessage) -> Result<bool, Error> {
+    if message.kind == UndoKind::StashSave {
+        return Ok(true);
+    }
+    if message.status == UndoMessageStatus::Pending
+        || matches!(
+            message.kind,
+            UndoKind::Commit
+                | UndoKind::Amend
+                | UndoKind::ResetSoft
+                | UndoKind::ResetMixed
+                | UndoKind::StashApply
+                | UndoKind::StashDrop
+                | UndoKind::StashPop
+        )
+    {
+        return Ok(false);
+    }
+    let tree = |before: bool| -> Result<Option<Oid>, Error> {
+        let mut name = HEAD_REF;
+        let mut seen = BTreeSet::new();
+        loop {
+            if !seen.insert(name) {
+                return Err(rejected(UndoRejection::EntryChanged));
+            }
+            let Some(tracked) = message.refs.iter().find(|tracked| tracked.name == name) else {
+                return Ok(None);
+            };
+            match if before { &tracked.before } else { &tracked.after } {
+                Some(RefValueRecord::Symbolic { target }) => name = target,
+                Some(RefValueRecord::Object { oid }) => {
+                    return repo
+                        .find_commit(Oid::from_str(oid).map_err(git_error)?)
+                        .map(|commit| Some(commit.tree_id()))
+                        .map_err(object_error);
+                }
+                None => return Ok(None),
+            }
+        }
+    };
+    Ok(tree(true)? != tree(false)?)
+}
+
+fn step(entry: &UndoEntry, oid: Oid, moves_files: bool) -> UndoStep {
     UndoStep {
+        moves_files,
         entry_id: entry.id.clone(),
         expected_entry_oid: oid.to_string(),
         kind: entry.message.kind,
@@ -398,6 +563,16 @@ fn apply(
     {
         return Err(rejected(UndoRejection::EntryChanged));
     }
+    require_objects(&repo, &entry.message)?;
+    let moves_files = moves_files(&repo, &entry.message)?;
+    for tracked in &entry.message.refs {
+        require_ref(&repo, &tracked.name, expected(tracked, redo))?;
+    }
+    let publication_refs = publication_refs(&repo)?;
+    let remotes = published(&repo, &publication_refs, &entry.message, redo)?;
+    if !remotes.is_empty() && !request.confirm_published {
+        return Err(rejected(UndoRejection::NeedsConfirmation { remotes }));
+    }
     let name = format!("{UNDO_REF_PREFIX}{}", entry.id);
     let mut transaction = transaction(&repo, environment, OPERATION)?;
     let mut names: BTreeSet<String> =
@@ -433,8 +608,13 @@ fn apply(
     if let Some(stash) = &stash {
         stash.require_current(&repo)?;
     }
-    require_objects(&repo, &entry.message)?;
+    if publication_refs != self::publication_refs(&repo)? {
+        return Err(rejected(UndoRejection::EntryChanged));
+    }
     let mut warnings = Vec::new();
+    if !remotes.is_empty() {
+        warnings.push(format!("{PUBLISHED_WARNING}: {}", remotes.join(", ")));
+    }
     let config_expected =
         if redo { &entry.message.branch_config_before } else { &entry.message.branch_config_after };
     let config_target =
@@ -448,59 +628,15 @@ fn apply(
             None
         }
     };
-    let (move_files, mixed) = match entry.message.kind {
-        UndoKind::Commit | UndoKind::Amend | UndoKind::ResetSoft => (false, false),
-        UndoKind::ResetMixed => (false, true),
-        UndoKind::StashApply => return Err(unsupported(STASH_EFFECT)),
-        UndoKind::StashSave => (false, false),
-        UndoKind::StashDrop | UndoKind::StashPop => (false, false),
-        UndoKind::MergeCommit
-        | UndoKind::ResetHard
-        | UndoKind::Merge
-        | UndoKind::Rebase
-        | UndoKind::Checkout
-        | UndoKind::CreateBranch
-        | UndoKind::RenameBranch
-        | UndoKind::DeleteBranch
-        | UndoKind::CreateTag
-        | UndoKind::DeleteTag
-        | UndoKind::CherryPick
-        | UndoKind::Revert
-        | UndoKind::HistoryEdit => (true, false),
-    };
+    if entry.message.kind == UndoKind::StashApply {
+        return Err(unsupported(STASH_EFFECT));
+    }
+    let move_files = moves_files && entry.message.kind != UndoKind::StashSave;
+    let mixed = entry.message.kind == UndoKind::ResetMixed;
     let source = head_oid(&repo, &entry.message, redo, false)?;
     let destination = head_oid(&repo, &entry.message, redo, true)?;
     if move_files && source.is_some() && destination.is_none() {
         return Err(unsupported(UNBORN_DESTINATION));
-    }
-    {
-        let mut remotes = BTreeSet::new();
-        for tracked in &entry.message.refs {
-            if tracked.name != HEAD_REF && !tracked.name.starts_with("refs/heads/") {
-                continue;
-            }
-            if let Some(RefValueRecord::Object { oid }) = expected(tracked, redo) {
-                let old = Oid::from_str(oid).map_err(git_error)?;
-                let new = match target(tracked, redo) {
-                    Some(RefValueRecord::Object { oid }) => {
-                        Some(Oid::from_str(oid).map_err(git_error)?)
-                    }
-                    _ => None,
-                };
-                remotes.extend(crate::branch_containment::published_range(&repo, old, new)?);
-            }
-        }
-        if !remotes.is_empty() {
-            if !request.confirm_published {
-                return Err(rejected(UndoRejection::NeedsConfirmation {
-                    remotes: remotes.into_iter().collect(),
-                }));
-            }
-            warnings.push(format!(
-                "{PUBLISHED_WARNING}: {}",
-                remotes.into_iter().collect::<Vec<_>>().join(", ")
-            ));
-        }
     }
     let mut checkout = match stash.as_ref().and_then(|stash| stash.saved) {
         Some(stash) => checkout::Checkout::prepare_stash(&repo, stash, redo)?,
@@ -532,6 +668,9 @@ fn apply(
     }
     if let Some(stash) = &stash {
         stash.stage(&repo, &mut transaction, &signature, reflog)?;
+        if let Some(record) = stash.restored_record() {
+            entry.message.stash_entry = Some(record);
+        }
         if redo {
             entry.message.stash_after = Some(stash.destination.clone());
         } else {
@@ -574,7 +713,7 @@ fn apply(
     };
     Ok(UndoOutcome {
         kept_stash,
-        step: step(&entry, oid),
+        step: step(&entry, oid, moves_files),
         opposite: UndoRequest {
             entry_id: Some(entry.id),
             expected_entry_oid: Some(oid.to_string()),

@@ -1124,7 +1124,7 @@ where
                     })
                 };
                 result = Some(admission.with_binding(|| {
-                    let scope = crate::undo::undo_scope(path, &operation)?;
+                    let scope = crate::undo::undo_scope(path, &operation);
                     crate::undo::journalled(path, scope, environment, dispatch)
                 })?);
                 Ok(())

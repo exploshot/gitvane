@@ -29,9 +29,6 @@ pub use ssh_tail::{SshStderrTail, TAIL_TEXT_BYTES, loss_tail};
 mod ssh_tunnel;
 pub use ssh_tunnel::{SshTunnel, SshTunnelConfig, SshTunnelExit};
 
-mod ssh_probe;
-pub use ssh_probe::{DaemonProbeState, SshProbeConfig, SshProbeResult, probe_daemon};
-
 mod daemon_artifact;
 mod resource_bundle;
 pub use daemon_artifact::{
@@ -54,9 +51,8 @@ pub use ssh_launcher::{
 mod ssh_staging;
 pub use ssh_staging::{
     ResourceStagedObserver, STAGING_UPLOAD_CONCURRENCY, SshHostCapabilities, SshStagingConfig,
-    StagedDaemon, StagedFiles, append_error, decode_host_capabilities, decode_stage,
-    deliver_staged, discover_ssh_host, discover_ssh_host_for_consent, stage_daemon,
-    stage_remote_resources,
+    StagedDaemon, StagedFiles, append_error, decode_stage, deliver_staged,
+    discover_ssh_host_for_consent, stage_daemon, stage_remote_resources,
 };
 
 mod ssh_bootstrap;

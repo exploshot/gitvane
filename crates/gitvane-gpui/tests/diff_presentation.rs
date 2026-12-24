@@ -1,3 +1,4 @@
+use crate::diff_support::{file, text_line};
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -9,21 +10,11 @@ use gitvane_gpui::model::{
 use gitvane_gpui::theme;
 use shared_types::provider::{ProviderCommentPage, ProviderReviewComment};
 use shared_types::{
-    DiffBlob, DiffContext, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin,
-    DiffTarget, HunkLineSelection, HunkSelection,
+    DiffBlob, DiffContext, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget, HunkLineSelection,
+    HunkSelection,
 };
 
 use crate::review_verdict_before_status::{files_stage, target};
-
-fn text_line(origin: DiffLineOrigin, number: u32, text: &str) -> DiffLine {
-    DiffLine {
-        origin,
-        old_lineno: Some(number),
-        new_lineno: Some(number),
-        content: format!("{text}\n"),
-        raw_content: Vec::new(),
-    }
-}
 
 fn hunk(selectable: bool, lines: Vec<DiffLine>) -> DiffHunk {
     DiffHunk {
@@ -35,22 +26,6 @@ fn hunk(selectable: bool, lines: Vec<DiffLine>) -> DiffHunk {
         new_start: 1,
         new_lines: 4,
         lines,
-    }
-}
-
-fn file(path: &str, hunks: Vec<DiffHunk>) -> DiffFile {
-    DiffFile {
-        context: None,
-        context_unavailable_reason: None,
-        old_path: Some(path.to_owned()),
-        new_path: Some(path.to_owned()),
-        status: DiffFileStatus::Modified,
-        binary: false,
-        old_blob: None,
-        new_blob: None,
-        encoding: None,
-        hunks,
-        content_unchanged: false,
     }
 }
 

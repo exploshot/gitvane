@@ -220,23 +220,6 @@ fn stage_removal(
     })
 }
 
-pub fn delete_branch_if_tip(
-    repo_path: &str,
-    branch_name: &str,
-    backed_up_tip: Oid,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    if !local_branch_name_is_valid(branch_name).map_err(|err| git_err(REMOVE_OPERATION, err))? {
-        return Err(rejected(BranchRemovalRejection::BranchNotFound {
-            branch_name: branch_name.to_string(),
-        }));
-    }
-    let repository = open_repository(repo_path)?;
-    let transaction = transaction(&repository, environment, REMOVE_OPERATION)?;
-    let transaction = lock_branch_if_tip(&repository, branch_name, backed_up_tip, transaction)?;
-    delete_locked_branch(&repository, branch_name, transaction)
-}
-
 fn lock_branch_if_tip<'repo>(
     repository: &'repo Repository,
     branch_name: &str,

@@ -1,5 +1,5 @@
 use crate::common::{self, assert_failure, assert_success, gv_in, json_in};
-use git2::{Oid, Repository, Signature};
+use git2::{Oid, Repository};
 use serde_json::{Value, json};
 use shared_types::{SubmoduleInspection, SubmoduleListing, SubtreeEntry, SubtreeListing};
 use std::io::{BufRead, BufReader, Write};
@@ -35,17 +35,10 @@ fn commit(repository: &Repository, path: &str, message: &str) -> Oid {
 
 fn remote_repository() -> common::Fixture {
     let remote = common::repository();
-    std::fs::write(remote.path.join(REMOTE_FILE), REMOTE_FIRST).unwrap();
-    let mut index = remote.repo.index().unwrap();
-    index.add_path(Path::new(REMOTE_FILE)).unwrap();
-    index.write().unwrap();
-    let tree = remote.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    test_support::write_and_stage(&remote.repo, REMOTE_FILE, REMOTE_FIRST);
     let unrelated_root =
-        remote.repo.commit(None, &signature, &signature, FIRST_COMMIT, &tree, &[]).unwrap();
+        test_support::commit_staged_to(&remote.repo, None, &[], FIRST_COMMIT, &common::signature());
     remote.repo.head().unwrap().set_target(unrelated_root, FIRST_COMMIT).unwrap();
-    drop(tree);
-    drop(index);
     remote
 }
 
@@ -177,10 +170,7 @@ fn subproject_mutations_reject_in_repository_symlink_aliases() {
     assert!(parent.repo.index().unwrap().get_path(Path::new(SUBMODULE_PATH), 0).is_some());
 
     let subtree = common::repository();
-    let mut config = subtree.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
-    drop(config);
+    common::configure_identity(&subtree.repo);
     std::fs::create_dir(subtree.path.join("vendor")).unwrap();
     symlink("vendor", subtree.path.join(ALIAS_PATH)).unwrap();
     let url = remote.path.to_str().unwrap();
@@ -214,18 +204,9 @@ fn subtree_add_and_pull_show_local_source_in_human_output_and_return_typed_entri
     let parent = common::repository();
     let human_parent = common::repository();
     let squash_parent = common::repository();
-    let mut config = parent.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
-    drop(config);
-    let mut config = human_parent.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
-    drop(config);
-    let mut config = squash_parent.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
-    drop(config);
+    common::configure_identity(&parent.repo);
+    common::configure_identity(&human_parent.repo);
+    common::configure_identity(&squash_parent.repo);
     let url = remote.path.to_str().unwrap();
 
     let (exit, squashed) = json_in(
@@ -284,10 +265,7 @@ fn subtree_add_and_pull_show_local_source_in_human_output_and_return_typed_entri
 fn subtree_push_publishes_the_prefix_history_to_a_file_remote_branch() {
     let remote = remote_repository();
     let parent = common::repository();
-    let mut config = parent.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
-    drop(config);
+    common::configure_identity(&parent.repo);
     let url = remote.path.to_str().unwrap();
     let (exit, added) = json_in(&parent.path, ["subtree", "add", SUBTREE_PREFIX, url, REMOTE_REF]);
     assert_eq!(exit, 0, "{added}");
@@ -407,10 +385,7 @@ fn local_mcp_submodule_update_refuses_ungranted_clone_source() {
 fn local_mcp_subtree_mutations_refuse_ungranted_local_sources() {
     let destination = common::repository();
     let source = common::repository();
-    let mut config = destination.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
-    drop(config);
+    common::configure_identity(&destination.repo);
     let local = source.path.to_str().unwrap();
     git_engine::add_subtree_with_remote(
         destination.path.to_str().unwrap(),

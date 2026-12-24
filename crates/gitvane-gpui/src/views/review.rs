@@ -25,8 +25,8 @@ use workspace_runtime::pull_request_snapshot::SnapshotPriority;
 use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
 use crate::atoms::{
-    ButtonKind, RangeAction, SearchInput, action_click, button, flow_width_px, jump_to_row,
-    keep_top, muted_text, press_if, resize_list, scrolled_rows, split_pane_handle,
+    ButtonKind, RangeAction, SearchInput, action_click, action_press_if, button, flow_width_px,
+    jump_to_row, keep_top, muted_text, resize_list, scrolled_rows, split_pane_handle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -98,7 +98,7 @@ use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::provider::{
     ProviderCheck, ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
-    ProviderReviewStatus, ProviderReviewSubmit,
+    ProviderReviewSubmit,
 };
 use shared_types::{
     AgentRunId, DiffLine, DiffSide, DiffTarget, LfsDownloadRequest, LfsPreviewUse,
@@ -519,12 +519,6 @@ impl ReviewView {
                 );
             }
         });
-    }
-
-    fn apply_checks(&mut self, status: &ProviderReviewStatus, cx: &mut Context<Self>) {
-        self.model.refresh_checks(status);
-        self.refresh_check_detail(cx);
-        self.report_checks_failure(&split_status_diagnostics(status).0, cx);
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -1323,11 +1317,6 @@ impl ReviewView {
         );
     }
 
-    fn settle_linked_repository(&mut self, cx: &mut Context<Self>) {
-        self.complete_capped_files(cx);
-        self.load_local_diff(cx);
-    }
-
     fn spawn_model_tracked<T: 'static>(
         &self,
         label: impl Into<Option<&'static str>>,
@@ -1383,7 +1372,8 @@ impl ReviewView {
                     }
                 }
                 view.load_remaining_files(generation, cx);
-                view.settle_linked_repository(cx);
+                view.complete_capped_files(cx);
+                view.load_local_diff(cx);
             },
         );
     }
@@ -1484,13 +1474,6 @@ impl ReviewView {
         });
     }
 
-    fn copy_to_clipboard(&self, text: String, announcement: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Info, announcement, None, None, cx)
-        });
-    }
-
     fn copy_check_log(&mut self, cx: &mut Context<Self>) {
         let copied = self.check_detail.log().map_or_else(
             || {
@@ -1506,8 +1489,12 @@ impl ReviewView {
                     copy::REVIEW_CHECK_LOG_COPIED_TRUNCATED
                 } else {
                     copy::REVIEW_CHECK_LOG_COPIED
-                };
-                self.copy_to_clipboard(text, announcement.to_owned(), cx);
+                }
+                .to_owned();
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_severity(MessageSeverity::Info, announcement, None, None, cx)
+                });
             }
             Err(error) => self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx),
         }
@@ -2580,13 +2567,6 @@ impl ReviewView {
         }
     }
 
-    fn step_thread(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let Some(index) = self.model.adjacent_unresolved(forward) {
-            self.reveal_thread(index, cx);
-        }
-        cx.notify();
-    }
-
     fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
         let waiting = matches!(self.pending_jump.take(), Some(PendingJump::Thread(_)));
         if self.mode == ReviewMode::Constellation {
@@ -3126,7 +3106,9 @@ impl ReviewView {
         self.spawn_tracked(copy::JOB_LOADING_REVIEW_STATUS, loading, cx, |view, outcome, cx| {
             match outcome {
                 Ok(status) => {
-                    view.apply_checks(&status, cx);
+                    view.model.refresh_checks(&status);
+                    view.refresh_check_detail(cx);
+                    view.report_checks_failure(&split_status_diagnostics(&status).0, cx);
                 }
                 Err(error) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
             }
@@ -3136,11 +3118,6 @@ impl ReviewView {
     fn reload_searched_check_log(&mut self, cx: &mut Context<Self>) {
         let searched = self.check_detail.log().and_then(|log| log.searched().map(str::to_owned));
         self.reload_check_log(searched, cx);
-    }
-
-    fn refresh_check_log(&mut self, cx: &mut Context<Self>) {
-        let query = self.check_detail.log().and_then(CheckLog::search_query);
-        self.reload_check_log(query, cx);
     }
 
     fn reload_check_log(&mut self, searched: Option<String>, cx: &mut Context<Self>) {
@@ -3211,25 +3188,6 @@ impl ReviewView {
         .detach();
     }
 
-    fn open_check_log_find(&mut self) {
-        if self.check_detail.log().is_some() {
-            self.check_log_find_focus_pending = true;
-        }
-    }
-
-    fn close_check_log_find(&mut self) {
-        if let Some(log) = self.check_detail.log_mut() {
-            log.clear_find();
-            self.check_log_focus_pending = true;
-        }
-    }
-
-    fn step_check_log_find(&mut self, forward: bool) {
-        if let Some(log) = self.check_detail.log_mut() {
-            log.step(forward);
-        }
-    }
-
     fn with_check_log(&mut self, change: impl FnOnce(&mut CheckLog)) {
         if let Some(log) = self.check_detail.log_mut() {
             change(log);
@@ -3263,13 +3221,14 @@ impl ReviewView {
     fn submit_check_log_find(&mut self, forward: bool, cx: &mut Context<Self>) {
         let pending = self.check_detail.log().is_some_and(CheckLog::query_pending);
         if !pending {
-            self.step_check_log_find(forward);
+            self.with_check_log(|log| log.step(forward));
             return;
         }
         if let Some(reason) = self.check_detail.log().and_then(CheckLog::find_refusal) {
             return self.report(copy::REVIEW_CHECK_LOG_FAILED, &refused(reason), cx);
         }
-        self.refresh_check_log(cx);
+        let query = self.check_detail.log().and_then(CheckLog::search_query);
+        self.reload_check_log(query, cx);
     }
 
     fn ticket_open(repository: &Entity<RepositoryView>, review: &Entity<Self>) -> IssueOpen {
@@ -3597,12 +3556,6 @@ impl ReviewView {
         .size_0()
     }
 
-    fn reset_width(&mut self, side: SplitSide, cx: &mut Context<Self>) {
-        self.panes.update(cx, |panes, _| panes.reset(side));
-        self.save_panes(cx);
-        cx.notify();
-    }
-
     fn save_panes(&mut self, cx: &mut Context<Self>) {
         let panes = self.panes.read(cx);
         let saved =
@@ -3688,7 +3641,12 @@ impl ReviewView {
             ReviewAction::NextFile => self.step_selection(1, cx),
             ReviewAction::SetMode(mode) => self.set_mode(mode, cx),
             ReviewAction::DiffHunk { forward } => self.step_hunk(forward, cx),
-            ReviewAction::StepThread { forward } => self.step_thread(forward, cx),
+            ReviewAction::StepThread { forward } => {
+                if let Some(index) = self.model.adjacent_unresolved(forward) {
+                    self.reveal_thread(index, cx);
+                }
+                cx.notify();
+            }
             ReviewAction::OpenSubmit(verdict) => {
                 if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx)
                     && self.model.verdict_block(verdict).is_none()
@@ -3736,8 +3694,17 @@ impl ReviewView {
             ReviewAction::CancelRerunCheckJob => {
                 self.model.cancel_rerun_confirm();
             }
-            ReviewAction::OpenCheckLogFind => self.open_check_log_find(),
-            ReviewAction::CloseCheckLogFind => self.close_check_log_find(),
+            ReviewAction::OpenCheckLogFind => {
+                if self.check_detail.log().is_some() {
+                    self.check_log_find_focus_pending = true;
+                }
+            }
+            ReviewAction::CloseCheckLogFind => {
+                if let Some(log) = self.check_detail.log_mut() {
+                    log.clear_find();
+                    self.check_log_focus_pending = true;
+                }
+            }
             ReviewAction::NextCheckLogError => self.with_check_log(|log| log.step_error(true)),
             ReviewAction::PreviousCheckLogError => self.with_check_log(|log| log.step_error(false)),
             ReviewAction::ToggleCheckLogWrap => self.toggle_check_log_wrap(),
@@ -4013,9 +3980,10 @@ impl Render for ReviewView {
                         ButtonKind::Secondary,
                         REVIEW_COMPOSER_SUGGEST_ID,
                         copy::REVIEW_DRAFT_INSERT_SUGGESTION,
-                        press_if(
+                        action_press_if(
                             !busy && new_side,
-                            action_click(&on_action, ReviewAction::InsertSuggestion),
+                            &on_action,
+                            ReviewAction::InsertSuggestion,
                         ),
                     ))
                     .into_any_element()
@@ -4384,7 +4352,11 @@ impl Render for ReviewView {
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     this.begin_drag(side, event, cx)
                 }),
-                cx.listener(move |this, _: &ClickEvent, _, cx| this.reset_width(side, cx)),
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.panes.update(cx, |panes, _| panes.reset(side));
+                    this.save_panes(cx);
+                    cx.notify();
+                }),
             )
         };
         let tree_handle = handle(REVIEW_TREE_HANDLE_ID, SplitSide::ReviewTree);

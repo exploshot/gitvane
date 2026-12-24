@@ -242,7 +242,6 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.agents.codexModel" => ("gpt-test-model", json!("gpt-test-model")),
         "app.agents.claudeCodeModel" => ("claude-test-model", json!("claude-test-model")),
         "app.agents.antigravityModel" => ("gemini-test-model", json!("gemini-test-model")),
-        "app.sandboxing.isolationBackend" => ("microVm", json!("microVm")),
         "app.sandboxing.networkPolicy" => ("off", json!("off")),
         "app.sandboxing.cpuCount" => ("2", json!(2)),
         "app.sandboxing.memoryBytes" => ("1073741824", json!(1073741824u64)),

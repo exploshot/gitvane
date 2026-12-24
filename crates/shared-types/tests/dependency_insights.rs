@@ -12,10 +12,17 @@ use shared_types::{
     MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES, MAX_ADVISORY_SYNC_CADENCE_HOURS,
     MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_PATH_BYTES,
     MAX_DEPENDENCY_VERSION_BYTES, MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS,
-    OSV_BULK_EXPORT_SOURCE_NAME, PACKAGE_SOURCE_COUNT, PACKAGE_SOURCES, PackageSource,
-    ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion, SourceSpan,
-    SurfaceDensity, TransmittablePackageName,
+    OSV_BULK_EXPORT_SOURCE_NAME, PackageSource, ReleaseAvailability, ReleaseState, ResolutionState,
+    ResolvedVersion, SourceSpan, SurfaceDensity, TransmittablePackageName,
 };
+
+const PACKAGE_SOURCES: [PackageSource; 5] = [
+    PackageSource::Registry,
+    PackageSource::Git,
+    PackageSource::Path,
+    PackageSource::PrivateRegistry,
+    PackageSource::Unsupported,
+];
 
 const DEPENDENCY_INSIGHTS_SOURCE: &str = include_str!("../src/dependency_insights.rs");
 const MILLIS_PER_HOUR: i64 = 3_600 * 1_000;
@@ -153,9 +160,8 @@ fn only_a_public_registry_dependency_yields_a_transmittable_name() {
 
     let withheld: Vec<PackageSource> =
         PACKAGE_SOURCES.into_iter().filter(|source| !source.is_public_registry()).collect();
-    assert_eq!(PACKAGE_SOURCES.len(), PACKAGE_SOURCE_COUNT);
     assert_eq!(PACKAGE_SOURCES.len(), source_variant_count("PackageSource"));
-    assert_eq!(withheld.len(), PACKAGE_SOURCE_COUNT - 1);
+    assert_eq!(withheld.len(), source_variant_count("PackageSource") - 1);
     for source in withheld {
         let private = DependencyIdentity { source, ..registry_identity() };
         let error = TransmittablePackageName::try_from_identity(&private)

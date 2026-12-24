@@ -163,7 +163,6 @@ pub enum ManagementAction {
     ToggleOption,
     SaveStash,
     CreateBranch,
-    DismissBranchForm,
     AddRemote,
     SyncTeamDocument,
     CreateTeamDocument,

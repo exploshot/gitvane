@@ -3,16 +3,16 @@ use std::collections::BTreeSet;
 use shared_errors::{Error, ReviewOrderRuleSource, ReviewOrderRulesRejection};
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    DiffSide, MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_PATH_BYTES,
-    MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE, REVIEW_ANALYSIS_SCHEMA_VERSION,
-    REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_RELATION_KIND_COUNT, REVIEW_SIGNAL_COUNT,
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPageValidator, ReviewAnalysisScope,
-    ReviewBranch, ReviewChangeKind, ReviewDerivationRule, ReviewFile, ReviewFileLineCoverage,
-    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewInventoryTruncationReason,
-    ReviewNoTextualChangeReason, ReviewNodeId, ReviewNodeRanking, ReviewOrderReason,
-    ReviewOrderRuleOverride, ReviewOrderRuleTable, ReviewOrderRules, ReviewPriority,
-    ReviewRelation, ReviewRelationEvidence, ReviewRelationKind, ReviewRole, ReviewSection,
-    ReviewSectionTree, ReviewSignal, ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree,
+    DiffSide, MAX_REVIEW_PATH_BYTES, MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE,
+    REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_RELATION_KIND_COUNT,
+    REVIEW_SIGNAL_COUNT, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPageValidator,
+    ReviewAnalysisScope, ReviewBranch, ReviewChangeKind, ReviewDerivationRule, ReviewFile,
+    ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
+    ReviewInventoryTruncationReason, ReviewNoTextualChangeReason, ReviewNodeId, ReviewNodeRanking,
+    ReviewOrderReason, ReviewOrderRuleOverride, ReviewOrderRuleTable, ReviewOrderRules,
+    ReviewPriority, ReviewRelation, ReviewRelationEvidence, ReviewRelationKind, ReviewRole,
+    ReviewSection, ReviewSectionTree, ReviewSignal, ReviewStack, ReviewStackCohesion,
+    ReviewStackTree, ReviewTree,
 };
 
 const BASE_OID: &str = "1111111111111111111111111111111111111111";
@@ -53,7 +53,22 @@ fn inventory() -> ReviewAnalysisInventory {
 }
 
 fn ranking(order_rank: u32) -> ReviewNodeRanking {
-    ReviewNodeRanking::unmeasured(order_rank, &ReviewOrderRuleTable::default())
+    shared_types::review_order::ReviewNodeRanking {
+        role: shared_types::review_order::ReviewRole::Isolated,
+        order_rank,
+        order_reason: shared_types::review_order::ReviewOrderReason::NoRelationEvidence,
+        score: 0,
+        score_breakdown: shared_types::review_order::ReviewOrderRuleTable::default()
+            .signal_weights
+            .iter()
+            .map(|entry| shared_types::review_order::ReviewScoreComponent {
+                signal: entry.signal,
+                value: shared_types::review_order::ReviewSignalValue::Unavailable,
+                weight: entry.weight,
+                contribution: 0,
+            })
+            .collect(),
+    }
 }
 
 fn analysis() -> ReviewAnalysis {
@@ -170,17 +185,12 @@ fn streaming_pages_validate_cross_page_identity_and_deferred_relations() {
     validator.accept(&pages[0]).expect("first page accepts forward relation");
     validator.accept(&pages[1]).expect("second page resolves target");
     validator.finish().expect("complete inventory resolves relation");
-    assert_eq!(
-        ReviewAnalysis::from_pages(manifest.clone(), pages.clone()).expect("reassembly"),
-        value
-    );
 
     let mut duplicate_path = pages.clone();
     duplicate_path[1].files[0].path = duplicate_path[0].files[0].path.clone();
     let mut validator = ReviewAnalysisPageValidator::new(&manifest).expect("manifest validates");
     validator.accept(&duplicate_path[0]).expect("first page accepts");
     assert!(validator.accept(&duplicate_path[1]).is_err());
-    assert!(ReviewAnalysis::from_pages(manifest.clone(), duplicate_path).is_err());
 
     let mut unknown_target = pages;
     unknown_target[0].relations[0].to_node_id =
@@ -190,7 +200,6 @@ fn streaming_pages_validate_cross_page_identity_and_deferred_relations() {
         validator.accept(page).expect("page shape accepts deferred target");
     }
     assert!(validator.finish().is_err());
-    assert!(ReviewAnalysis::from_pages(manifest, unknown_target).is_err());
 }
 
 #[test]
@@ -255,13 +264,6 @@ fn validation_rejects_untrusted_anchor_scope_and_false_line_coverage() {
     let mut false_coverage = analysis();
     false_coverage.files[1].section_tree = false_coverage.files[0].section_tree.clone();
     assert!(false_coverage.validated_against(&inventory()).is_err());
-}
-
-#[test]
-fn bounded_decode_rejects_input_before_json_parsing() {
-    let oversized = vec![b' '; MAX_REVIEW_ANALYSIS_JSON_BYTES + 1];
-    assert!(oversized.len() > MAX_REVIEW_ANALYSIS_JSON_BYTES);
-    assert!(ReviewAnalysis::decode_json_slice(&oversized).is_err());
 }
 
 fn set_runtime_path(

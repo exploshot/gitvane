@@ -1,14 +1,13 @@
 use crate::commands::revision::resolve_revision;
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, OperationResult, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use git_engine::MAX_STATS_PATHS;
-use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{DiffFile, DiffFileStats, DiffFileSummary, DiffTarget};
 use std::collections::HashSet;
 use workspace_runtime::commit_diff::diff_path_matches;
-use workspace_runtime::hunk_id::{HunkEntry, list_hunks};
+use workspace_runtime::hunk_id::list_hunks;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "diff";
@@ -26,12 +25,6 @@ const AMBIGUOUS_REVISION_PATH: &str =
 const REVISION_NOT_FOUND_CODE: &str = "revision_not_found";
 const REVISION_NOT_COMMIT_CODE: &str = "revision_not_commit";
 const REVISION_INVALID_CODE: &str = "revision_invalid";
-
-#[derive(Serialize)]
-struct HunkListing {
-    operation: &'static str,
-    data: Vec<HunkEntry>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffRange {
@@ -167,7 +160,7 @@ pub async fn hunks(
     let entries = list_hunks(&files)?;
     let text =
         if filtered && files.is_empty() { String::new() } else { views::diff_hunks(&entries) };
-    Output::new(COMMAND, &HunkListing { operation: HUNKS_OPERATION, data: entries }, text)
+    Output::new(COMMAND, &OperationResult { operation: HUNKS_OPERATION, data: entries }, text)
 }
 
 async fn positional_range(

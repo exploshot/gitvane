@@ -266,7 +266,12 @@ fn mismatched_revisions_and_duplicate_versions_cannot_report_false_fix() {
 fn private_sources_and_invalid_ranges_never_become_clear() {
     let mut input = dependency(PACKAGE, BASE_VERSION);
     let mut checked = 0;
-    for source in PACKAGE_SOURCES {
+    for source in [
+        PackageSource::Git,
+        PackageSource::Path,
+        PackageSource::PrivateRegistry,
+        PackageSource::Unsupported,
+    ] {
         if source == PackageSource::Registry {
             continue;
         }

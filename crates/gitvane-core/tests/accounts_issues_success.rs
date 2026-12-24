@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use gitvane_core::issue_previews;
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, asset_admitted, connect_impl, disconnect_impl,
-    list_connections_impl, list_issues_admitted, preview_admitted, preview_request_admitted,
+    list_connections_impl, list_issues_admitted, preview_admitted, preview_request_mode_admitted,
     put_binding_admitted,
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
@@ -594,12 +594,13 @@ async fn memo_preview_test(
     request_id: &str,
     admissions: Arc<AtomicUsize>,
 ) -> std::result::Result<TrackerIssueOutcome, PreviewTestError> {
-    preview_request_admitted(
+    preview_request_mode_admitted(
         service,
         path.to_owned(),
         connection_id.to_owned(),
         issue_id.to_owned(),
         request_id.to_owned(),
+        false,
         move |store, path| async move {
             admissions.fetch_add(1, Ordering::SeqCst);
             admitted_bindings(store, path).await.map_err(PreviewTestError::from)

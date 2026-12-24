@@ -1271,7 +1271,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', 'agents', '--all-targets', '--keep-going', ...CLIPPY_DENY_WARNINGS])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--lib', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--test', 'worker', '--test', 'leases', '--test', 'process', '--no-fail-fast'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'daemon-binding', '--test', 'lease_gate', '--test', 'worker_binding', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'daemon-binding', '--test', 'worker_binding', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--test', 'lease_transport', '--test', 'worker_transport', '--no-fail-fast'])
       .stdout()
   }

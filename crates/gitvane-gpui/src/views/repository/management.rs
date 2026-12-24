@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::rc::Rc;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use gpui::prelude::*;
 use gpui::{App, ClipboardItem, Context, Div, div};
@@ -16,8 +17,8 @@ use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
     ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementTab, MenuAction, RepositorySubview, RequestPlan, SubtreeMode, SubtreePushPlan,
-    SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan, branch_busy_blocker,
+    ManagementTab, RepositorySubview, RequestPlan, SubtreeMode, SubtreePushPlan, SubtreeSubmission,
+    TeamDocumentNamePlan, TeamDocumentSyncPlan, branch_busy_blocker,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -50,7 +51,6 @@ impl RepositoryView {
                 Some(sha) => self.spawn_or_refuse(self.management.create_branch(sha), cx),
                 None => self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx),
             },
-            ManagementAction::DismissBranchForm => self.menu_action(MenuAction::Dismiss, cx),
             ManagementAction::AddRemote => self.spawn_or_refuse(self.management.add_remote(), cx),
             ManagementAction::SyncTeamDocument => match self.management.sync_team_document() {
                 Ok(plan) => self.spawn_team_document_sync(plan, cx),
@@ -251,10 +251,13 @@ impl RepositoryView {
                 };
                 match base {
                     Some(base_ref) => {
-                        let reading = self.runtime.branch_hygiene(
+                        let reading = self.runtime.read_operation(
                             self.path.clone(),
-                            base_ref,
-                            self.management.stale_after_days(),
+                            ReadOperation::BranchHygiene {
+                                base_ref,
+                                stale_after_days: self.management.stale_after_days(),
+                            },
+                            ReadResult::into_branch_hygiene,
                         );
                         self.spawn_management_read(
                             copy::JOB_LOADING_BRANCH_HEALTH,
@@ -315,7 +318,11 @@ impl RepositoryView {
     }
 
     fn inspect_submodule(&mut self, path: String, cx: &mut Context<Self>) {
-        let reading = self.runtime.inspect_submodule(self.path.clone(), path.clone());
+        let reading = self.runtime.read_operation(
+            self.path.clone(),
+            ReadOperation::SubmoduleInspection { submodule_path: path.clone() },
+            ReadResult::into_inspect_submodule,
+        );
         self.spawn_tracked(
             copy::JOB_INSPECTING_SUBMODULE,
             reading,

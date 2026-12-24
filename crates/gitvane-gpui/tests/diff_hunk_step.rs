@@ -1,5 +1,6 @@
+use crate::diff_support::{file, numbered_line};
 use gitvane_gpui::model::{DiffLayout, DiffModel, DiffRow};
-use shared_types::{DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin};
+use shared_types::{DiffHunk, DiffLineOrigin};
 
 const HUNK_COUNT: usize = 3;
 const LINES_PER_HUNK: u32 = 2;
@@ -14,31 +15,13 @@ fn hunk(index: u32) -> DiffHunk {
         new_start: start,
         new_lines: LINES_PER_HUNK,
         lines: (start..start + LINES_PER_HUNK)
-            .map(|number| DiffLine {
-                origin: DiffLineOrigin::Context,
-                old_lineno: Some(number),
-                new_lineno: Some(number),
-                content: format!("line {number}\n"),
-                raw_content: Vec::new(),
-            })
+            .map(|number| numbered_line(DiffLineOrigin::Context, number))
             .collect(),
     }
 }
 
 fn ready(layout: DiffLayout) -> DiffModel {
-    let file = DiffFile {
-        context: None,
-        context_unavailable_reason: None,
-        old_path: Some("a.rs".to_owned()),
-        new_path: Some("a.rs".to_owned()),
-        status: DiffFileStatus::Modified,
-        binary: false,
-        old_blob: None,
-        new_blob: None,
-        encoding: None,
-        hunks: (0..HUNK_COUNT as u32).map(hunk).collect(),
-        content_unchanged: false,
-    };
+    let file = file("a.rs", (0..HUNK_COUNT as u32).map(hunk).collect());
     let mut model = DiffModel::default();
     model.set_layout(layout);
     let generation = model.begin("abc1234");

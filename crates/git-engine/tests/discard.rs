@@ -1,4 +1,5 @@
 use crate::common;
+use test_support::commit_child_tree;
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -350,8 +351,8 @@ fn mirror_fetch_with_a_foreign_discard_entry_is_harmless() {
         .output()
         .unwrap();
     assert!(clone_output.status.success(), "{}", String::from_utf8_lossy(&clone_output.stderr));
-    let fetch_output = std::process::Command::new("git")
-        .args(["-C", clone_path.to_str().unwrap(), "fetch", "origin", "+refs/ngg/*:refs/ngg/*"])
+    let fetch_output = test_support::git_command(clone_path.to_str().unwrap())
+        .args(["fetch", "origin", "+refs/ngg/*:refs/ngg/*"])
         .output()
         .unwrap();
     assert!(fetch_output.status.success(), "{}", String::from_utf8_lossy(&fetch_output.stderr));
@@ -565,7 +566,7 @@ fn reset_hard_discard_saves_an_untracked_file_that_collides_with_the_target() {
     const COLLIDE_FILE: &str = "collide.txt";
     const TRACKED_CONTENT: &str = "tracked content\n";
     const SCRATCH_CONTENT: &str = "untracked scratch content\n";
-    let target = test_support::commit_child_tree(
+    let target = commit_child_tree(
         repo,
         None,
         head.id(),
@@ -958,9 +959,7 @@ fn restore_paths_refuses_a_link_leaving_the_worktree_and_saves_the_rest_once_con
     const EDITED_NORMAL: &str = "edited normal\n";
     test_support::write_and_stage(repo, NORMAL, INITIAL);
     std::os::unix::fs::symlink(NORMAL, workdir.join(LINK)).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(LINK)).unwrap();
-    index.write().unwrap();
+    test_support::stage(repo, LINK);
     test_support::commit_all(repo, "seed", None);
     write_file(&workdir, NORMAL, EDITED_NORMAL);
     std::fs::remove_file(workdir.join(LINK)).unwrap();
@@ -1350,9 +1349,7 @@ fn reset_hard_refuses_to_replace_a_clean_submodule_with_a_file() {
     let module = Repository::init(workdir.join(MODULE)).unwrap();
     test_support::write_and_stage(&module, TRACKED_FILE, INITIAL_CONTENT);
     test_support::commit_all(&module, "first", None);
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(MODULE)).unwrap();
-    index.write().unwrap();
+    test_support::stage(repo, MODULE);
     test_support::commit_all(repo, "a submodule", Some(target));
 
     let error = try_reset_hard(workdir.to_str().unwrap(), target).unwrap_err();

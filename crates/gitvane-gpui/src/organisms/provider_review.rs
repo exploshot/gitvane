@@ -10,8 +10,9 @@ use gpui::{
 use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, IconSize, SurfaceVariant, TooltipExt,
-    action_click, back_action, badge, button, control_button, heading, icon, meta_text, muted_text,
-    press, press_if, scrolled_rows, skeleton_line, surface, text_action, virtual_list,
+    action_click, action_press, action_press_if, back_action, badge, button, control_button,
+    heading, icon, meta_text, muted_text, press, press_if, scrolled_rows, skeleton_line, surface,
+    text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -266,7 +267,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
             REVIEW_PREVIEW_ID,
             copy::REVIEW_PREVIEW,
             false,
-            press_if(preview_reason.is_none(), action_click(on_action, ReviewAction::Preview)),
+            action_press_if(preview_reason.is_none(), on_action, ReviewAction::Preview),
         );
         let preview = match props.preview_hover {
             Some(hover) => preview.on_hover(keyed_hover(hover, REVIEW_PREVIEW_CARD_KEY)),
@@ -279,7 +280,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
                 verdict_id(REVIEW_ISSUE_ROW_PREFIX, &entry.key),
                 entry.label.clone(),
                 false,
-                press(action_click(on_action, action)),
+                action_press(on_action, action),
             );
             menu_highlight(row, entry.linked).into_any_element()
         });
@@ -287,8 +288,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
             .child(preview)
             .children(preview_reason.map(disabled_reason))
             .children(items.into_iter().map(|(id, label, enabled, action)| {
-                let row =
-                    menu_row(id, label, false, press_if(enabled, action_click(on_action, action)));
+                let row = menu_row(id, label, false, action_press_if(enabled, on_action, action));
                 let reason = (id == REVIEW_PATCH_ID).then_some(patch_reason).flatten();
                 v_flex().child(row).children(reason.map(disabled_reason)).into_any_element()
             }))
@@ -301,10 +301,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
         IconName::Ellipsis,
         None,
         copy::REVIEW_MORE.into(),
-        press_if(
-            ready(props),
-            action_click(on_action, ReviewAction::SetOverflow(!props.overflow_open)),
-        ),
+        action_press_if(ready(props), on_action, ReviewAction::SetOverflow(!props.overflow_open)),
     )
     .h(px(theme::CONTROL_H_PX))
     .debug_selector(|| REVIEW_MORE_ID.to_owned());
@@ -328,9 +325,10 @@ fn verdict_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                         verdict_id(REVIEW_VERDICT_PREFIX, verdict.slug()),
                         verdict.label(),
                         false,
-                        press_if(
+                        action_press_if(
                             control.blocked.is_none(),
-                            action_click(on_action, ReviewAction::OpenSubmit(verdict)),
+                            on_action,
+                            ReviewAction::OpenSubmit(verdict),
                         ),
                     ))
                     .children(control.blocked.map(disabled_reason))
@@ -343,9 +341,10 @@ fn verdict_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         IconName::MessageSquare,
         Some(copy::REVIEW_BUTTON.into()),
         copy::REVIEW_BUTTON.into(),
-        press_if(
+        action_press_if(
             ready(props),
-            action_click(on_action, ReviewAction::SetVerdictMenu(!props.verdict_menu_open)),
+            on_action,
+            ReviewAction::SetVerdictMenu(!props.verdict_menu_open),
         ),
     )
     .h(px(theme::CONTROL_H_PX))
@@ -386,7 +385,7 @@ fn list_controls(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<
         return Vec::new();
     };
     let step = |id: &'static str, label: &'static str, hint: SharedString, kind, delta| {
-        button(kind, id, label, press(action_click(on_action, ReviewAction::ListNeighbour(delta))))
+        button(kind, id, label, action_press(on_action, ReviewAction::ListNeighbour(delta)))
             .hint(hint)
             .into_any_element()
     };
@@ -468,7 +467,7 @@ fn stack_strip(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> AnyEle
         (Some((position, total)), _) => text_action(
             REVIEW_STACK_LINK_ID,
             copy::review_stack_link(position, total),
-            press(action_click(on_action, ReviewAction::SetStackModal(true))),
+            action_press(on_action, ReviewAction::SetStackModal(true)),
         )
         .into_any_element(),
         (None, Some(designation)) => {
@@ -490,7 +489,7 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                     IconName::Copy,
                     Some(SharedString::from(header.head_short.clone())),
                     copy::REVIEW_COPY_OID.into(),
-                    press(action_click(on_action, ReviewAction::CopyOid)),
+                    action_press(on_action, ReviewAction::CopyOid),
                 )
                 .debug_selector(|| REVIEW_COPY_OID_ID.to_owned()),
             )
@@ -500,7 +499,7 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                     IconName::ExternalLink,
                     Some(copy::REVIEW_LINK_REPOSITORY.into()),
                     copy::REVIEW_LINK_REPOSITORY.into(),
-                    press(action_click(on_action, ReviewAction::LinkRepository)),
+                    action_press(on_action, ReviewAction::LinkRepository),
                 )
                 .debug_selector(|| REVIEW_LINK_REPOSITORY_ID.to_owned())
             }))
@@ -616,17 +615,6 @@ fn reviewed_check(reviewed: bool) -> Div {
         .children(reviewed.then(|| icon(IconName::Check, theme::palette().success)))
 }
 
-fn tree_rows_in_window(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
-    let window = scrolled_rows(props.tree_scroll, props.rows.len(), theme::ROW_H_PX);
-    props
-        .rows
-        .iter()
-        .skip(window.start)
-        .take(window.len())
-        .map(|row| tree_row(row, props, on_action))
-        .collect()
-}
-
 pub(super) fn pane(width: f32) -> Div {
     surface(SurfaceVariant::Island).flex_none().w(px(width)).min_h_0()
 }
@@ -658,7 +646,7 @@ fn tree_header(
                     text_action(
                         REVIEW_TREE_SCOPE_CLEAR_ID,
                         copy::REVIEW_TREE_SCOPE_CLEAR,
-                        press(action_click(on_action, ReviewAction::ClearTreeScope)),
+                        action_press(on_action, ReviewAction::ClearTreeScope),
                     )
                 }))
                 .child(toggle),
@@ -669,19 +657,27 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     let toggle = text_action(
         REVIEW_TREE_TOGGLE_ID,
         if props.tree_collapsed { copy::REVIEW_TREE_EXPAND } else { copy::REVIEW_TREE_COLLAPSE },
-        press(action_click(on_action, ReviewAction::ToggleTree)),
+        action_press(on_action, ReviewAction::ToggleTree),
     );
     let frame = pane(props.tree_width).debug_selector(|| REVIEW_TREE_SELECTOR.to_owned());
     if props.tree_collapsed {
         return frame.child(untitled_panel_header().child(toggle));
     }
+    let window = scrolled_rows(props.tree_scroll, props.rows.len(), theme::ROW_H_PX);
+    let rows = props
+        .rows
+        .iter()
+        .skip(window.start)
+        .take(window.len())
+        .map(|row| tree_row(row, props, on_action))
+        .collect();
     frame.child(tree_header(props, toggle, on_action)).child(virtual_list(
         REVIEW_TREE_LIST_ID,
         props.tree_scroll,
         props.rows.len(),
-        scrolled_rows(props.tree_scroll, props.rows.len(), theme::ROW_H_PX),
+        window,
         theme::ROW_H_PX,
-        tree_rows_in_window(props, on_action),
+        rows,
     ))
 }
 
@@ -719,7 +715,7 @@ fn panes(
     overview: AnyElement,
     on_action: &ReviewHandler,
 ) -> Div {
-    let body = div().flex().flex_1().min_h_0().py(px(theme::ISLAND_GAP_PX));
+    let body = review_body();
     match props.header {
         Some(_) => body
             .child(tree(props, on_action))
@@ -733,12 +729,8 @@ fn panes(
 }
 
 pub(super) fn loading_panes(tree_width: f32, side_width: f32, gutters: ReviewGutters) -> Div {
-    div()
+    review_body()
         .debug_selector(|| REVIEW_LOADING_SELECTOR.to_owned())
-        .flex()
-        .flex_1()
-        .min_h_0()
-        .py(px(theme::ISLAND_GAP_PX))
         .child(pane(tree_width).child(skeleton_column(theme::REVIEW_SKELETON_FILES)))
         .child(gutters.tree)
         .child(
@@ -749,6 +741,10 @@ pub(super) fn loading_panes(tree_width: f32, side_width: f32, gutters: ReviewGut
         )
         .child(gutters.side)
         .child(pane(side_width).child(skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES)))
+}
+
+pub(super) fn review_body() -> Div {
+    div().flex().flex_1().min_h_0().py(px(theme::ISLAND_GAP_PX))
 }
 
 pub(super) fn unavailable_body() -> Div {

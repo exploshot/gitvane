@@ -162,13 +162,12 @@ pub struct AccountPool {
 
 pub struct AccountLeaseGuard {
     pool: Arc<AccountPool>,
-    run_id: AgentRunId,
     lease: Option<AccountLease>,
 }
 
 impl AccountLeaseGuard {
     pub fn new(pool: Arc<AccountPool>, lease: AccountLease) -> Self {
-        Self { pool, run_id: lease.run_id, lease: Some(lease) }
+        Self { pool, lease: Some(lease) }
     }
 
     pub fn lease(&self) -> Result<&AccountLease> {
@@ -177,17 +176,6 @@ impl AccountLeaseGuard {
 
     pub fn leased_account(&self) -> Result<ModelAccount> {
         self.pool.leased_account(self.lease()?)
-    }
-
-    pub fn resume(&mut self, package: &PoolPackage) -> Result<PoolAdmission> {
-        if self.lease.is_some() || package.run_id != self.run_id {
-            return Err(invalid(InvalidRequestSite::PoolResumeLeaseMismatch));
-        }
-        let admission = self.pool.acquire(package)?;
-        if let PoolAdmission::Leased(lease) = &admission {
-            self.lease = Some(lease.clone());
-        }
-        Ok(admission)
     }
 
     pub fn complete(&mut self) -> Result<()> {
@@ -341,31 +329,7 @@ impl AccountPool {
         })
     }
 
-    pub fn new_durable(
-        registry: &AccountRegistry,
-        accounts: Vec<ModelAccount>,
-        clock: Arc<dyn AccountPoolClock>,
-        store: Arc<SqlStore>,
-    ) -> Result<Self> {
-        let (current_registry, revision) = store.load_configured_account_registry_revision()?;
-        if &current_registry != registry {
-            return Err(unavailable());
-        }
-        Self::new_durable_guarded(registry, accounts, clock, store, revision)?
-            .ok_or_else(unavailable)
-    }
-
     pub fn new_durable_at_revision(
-        registry: &AccountRegistry,
-        accounts: Vec<ModelAccount>,
-        clock: Arc<dyn AccountPoolClock>,
-        store: Arc<SqlStore>,
-        revision: String,
-    ) -> Result<Option<Self>> {
-        Self::new_durable_guarded(registry, accounts, clock, store, revision)
-    }
-
-    fn new_durable_guarded(
         registry: &AccountRegistry,
         accounts: Vec<ModelAccount>,
         clock: Arc<dyn AccountPoolClock>,

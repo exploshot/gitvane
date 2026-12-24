@@ -193,7 +193,7 @@ fn revert_merge_without_mainline_matches_git_refusal_and_preserves_state() {
     index.add_path(Path::new(OTHER_FILE)).unwrap();
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let merge = fixture
         .repo
         .commit(

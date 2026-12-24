@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+use git_fixtures::commit_blob_tree;
+
 use std::os::unix::fs::PermissionsExt;
 #[path = "agent_runs/flow_local_tasks.rs"]
 mod flow_local_tasks;
@@ -146,10 +148,8 @@ async fn fixture_with_launch_and_capacity(launch: RunLaunchConfig, capacity: usi
     let scratch = tempfile::tempdir().expect("scratch");
     let path = scratch.path().join("repository");
     let repository = git2::Repository::init(&path).expect("repository");
-    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
-    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree ID");
-    let tree = repository.find_tree(tree_id).expect("tree");
-    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).expect("commit");
+    let signature = git_fixtures::signature("Fixture", "fixture@example.invalid");
+    commit_blob_tree(&repository, Some("HEAD"), &[], &[], "fixture", &signature);
     let path = path.canonicalize().expect("canonical repository");
     let scope = Arc::new(RepositoryScope::default());
     scope

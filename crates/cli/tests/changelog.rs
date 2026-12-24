@@ -9,7 +9,7 @@ fn changelog_json_and_text_share_grouped_release_data() {
     fixture.repo.tag_lightweight("v1", &first, false).unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     let tree = parent.tree().unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let second = fixture
         .repo
         .commit(
@@ -47,7 +47,7 @@ fn changelog_control_bytes_are_safe_in_text_and_json_output() {
     fixture.repo.tag_lightweight("v1", &first, false).unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     let tree = parent.tree().unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let second = fixture
         .repo
         .commit(

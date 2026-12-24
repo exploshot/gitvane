@@ -34,7 +34,7 @@ fn restoring_settings() -> AppSettings {
     }
 }
 
-fn seed_legacy_app_settings(store: &SqlStore, settings: &AppSettings) {
+fn seed_legacy_app_settings(store: &SqlStore, settings: &impl serde::Serialize) {
     let mut payload = vec![DURABLE_RECORD_ENCODING_VERSION];
     payload.extend(serde_json::to_vec(settings).expect("encode settings"));
     write_blob(
@@ -72,11 +72,22 @@ fn seed_repository_records(
 }
 
 #[test]
-fn app_settings_record_migrates_into_the_file_once() {
+fn old_isolation_backend_settings_preserve_other_values_in_json_and_files() {
     let root = tempfile::tempdir().expect("root");
-    let settings = restoring_settings();
+    let mut settings = restoring_settings();
+    settings.appearance.theme = shared_types::AppearanceTheme::Dark;
+    settings.sandboxing = shared_types::SandboxingSettings {
+        network_policy: shared_types::AgentNetworkPolicy::Off,
+        cpu_count: shared_types::durable::MIN_AGENT_VCPUS,
+        memory_bytes: shared_types::durable::MIN_AGENT_MEMORY_BYTES,
+        runtime_seconds: shared_types::durable::MIN_AGENT_RUNTIME_SECONDS,
+        output_bytes: shared_types::durable::MIN_AGENT_OUTPUT_BYTES,
+        microvm_scratch_root: Some(root.path().to_str().expect("utf-8 root").to_owned()),
+    };
+    let mut old = serde_json::to_value(&settings).expect("encode old settings");
+    old["sandboxing"]["isolationBackend"] = serde_json::json!("microVm");
     let store = open_app_sql_store(root.path()).expect("open");
-    seed_legacy_app_settings(&store, &settings);
+    seed_legacy_app_settings(&store, &old);
     assert!(legacy_record_present(&store));
     close(&store);
 
@@ -89,7 +100,20 @@ fn app_settings_record_migrates_into_the_file_once() {
 
     let reopened = open_app_sql_store(root.path()).expect("second open");
     assert!(!reopened.settings_migration_report().app_settings_migrated);
-    assert_eq!(get_app_settings(&reopened).expect("read again"), Some(settings));
+    assert_eq!(get_app_settings(&reopened).expect("read again"), Some(settings.clone()));
+    let path = root.path().join(SETTINGS_FILE_NAME);
+    let exported = std::fs::read_to_string(&path).expect("exported settings");
+    assert!(!exported.contains("isolationBackend"));
+    assert!(exported.contains("[sandboxing]"));
+    let imported =
+        exported.replacen("[sandboxing]", "[sandboxing]\nisolationBackend = \"microVm\"", 1);
+    std::fs::write(&path, imported).expect("import old settings file");
+    assert_eq!(get_app_settings(&reopened).expect("read old file"), Some(settings.clone()));
+    put_app_settings(&reopened, &settings).expect("rewrite old file");
+    assert_eq!(get_app_settings(&reopened).expect("read rewritten file"), Some(settings));
+    assert!(
+        !std::fs::read_to_string(&path).expect("rewritten settings").contains("isolationBackend")
+    );
 }
 
 #[test]

@@ -302,7 +302,7 @@ fn explicit_instances_accounts_and_stable_repository_ids_are_isolated() {
         assert_eq!(repository.scope(), renamed.scope());
         assert_eq!(repository.remote_id(), renamed.remote_id());
         for (other, right) in scopes.iter().enumerate() {
-            assert_eq!(left.isolates(right), index != other);
+            assert_eq!(left != right, index != other);
             let other_repository = identity(right);
             assert_eq!(
                 (repository.scope(), repository.remote_id())
@@ -1548,7 +1548,6 @@ async fn gitlab_job_log_success_reads_trace_and_keeps_sgr_colour() {
     transport.assert_exhausted(1);
 }
 
-// GitLab repeats path identity and the unidiff default in Link headers.
 #[tokio::test]
 async fn gitlab_renamed_project_is_found_by_id_after_a_permanent_redirect_that_is_not_followed() {
     let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");

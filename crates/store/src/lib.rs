@@ -299,9 +299,8 @@ pub use schema::{
     WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key, worktree_view_state_key,
 };
 pub use view_state::{
-    WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateLoad,
-    WorktreeViewStateRead, get_worktree_view_state, load_worktree_view_states,
-    patch_worktree_view_state,
+    WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateRead,
+    get_worktree_view_state, patch_worktree_view_state,
 };
 
 pub use provider_profiles::{
@@ -326,7 +325,7 @@ pub use sql::AccountRegistryMutation;
 pub use agent_records::{
     StoredAgentRunDelivery, StoredDeliveredCommits, StoredDeliveredPullRequest, StoredDeliveryMerge,
 };
-pub use job_sequence_ledger::{JobSequenceLedger, LedgerHighWater, MAX_ADMITTED_QUERY_KEYS};
+pub use job_sequence_ledger::{JobSequenceLedger, MAX_ADMITTED_QUERY_KEYS};
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::AgentRunTool;
 pub use sql::agent_run_spending::{RunSpending, SpendingAdmission};
@@ -345,17 +344,16 @@ pub use sql::multiplan::{
 };
 pub use sql::network_mount::{is_local_linux_filesystem, is_local_macos_filesystem};
 pub use sql::{
-    APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION,
-    CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
+    AnchorState, CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
     CREDENTIAL_REFERENCE_SCHEME, CURRENT_ACCOUNT_IDENTITY, CommitOid, ConflictRetrySchedule,
     CredentialReference, DEFAULT_PRESET_COUNT, DRAFT_COMMENT_LIST_LIMIT, DURABLE_RECORD_LIST_LIMIT,
-    DefaultPresetSeed, DiffSide, DraftCommentRecord, FINISH_INBOX_SWEEP_OPERATION,
-    FIRST_INBOX_SWEEP_GENERATION, FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore,
-    HeadReconciliation, LIST_INBOX_OPERATION, LONG_OID_LENGTH, LocalDirectoryPath,
-    LocalPullRequestProjectionRecord, MAX_BODY_BYTES, MAX_CONFIGURED_REVIEW_TEAMMATES,
-    MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES,
-    MAX_LOCAL_CHECK_RUNS_PER_HEAD, MAX_PATH_BYTES, MAX_PR_INBOX_ACCOUNTS, MAX_PROVIDER_HOST_BYTES,
-    MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
+    DefaultPresetSeed, DiffSide, DraftCommentRecord, FIRST_INBOX_SWEEP_GENERATION,
+    FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore, HeadReconciliation,
+    LONG_OID_LENGTH, LocalDirectoryPath, LocalPullRequestProjectionRecord, MAX_BODY_BYTES,
+    MAX_CONFIGURED_REVIEW_TEAMMATES, MAX_DRAFT_COMMENTS_PER_DRAFT,
+    MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES, MAX_LOCAL_CHECK_RUNS_PER_HEAD,
+    MAX_PATH_BYTES, MAX_PR_INBOX_ACCOUNTS, MAX_PROVIDER_HOST_BYTES, MAX_PULL_REQUEST_LABELS,
+    MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
     MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
     MAX_SERIALIZED_LABELS_JSON_BYTES, MAX_TEXT_FIELD_BYTES, MIN_LINE_NUMBER, OutboxConflictReason,
     OutboxState, PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,
@@ -363,9 +361,9 @@ pub use sql::{
     PRESET_REVIEW_REQUESTED_NAME, PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
     PRESET_STACKED_ON_MY_BRANCHES_SLOT, PROVIDER_ACCOUNT_LIST_LIMIT,
     PROVIDER_ACCOUNT_PER_HOST_LIMIT, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_LIST_LIMIT,
-    PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_LIST_LIMIT, PULL_REQUEST_REVIEWER_LIST_LIMIT,
-    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, PresetSeedOutcome, ProfileChanges,
-    ProviderAccountRecord, ProviderAccountRegistration, ProviderAccountTeamRefresh, ProviderHost,
+    PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_LIST_LIMIT, PULL_REQUEST_SYNC_STATE_TABLE,
+    PULL_REQUEST_TABLE, PresetSeedOutcome, ProfileChanges, ProviderAccountRecord,
+    ProviderAccountRegistration, ProviderAccountTeamRefresh, ProviderHost,
     ProviderRepositoryHistoryRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
     PullRequestCacheCursor, PullRequestCacheRegistration, PullRequestCacheSnapshot,
     PullRequestCacheTarget, PullRequestCacheTargetCursor, PullRequestCacheTargets,

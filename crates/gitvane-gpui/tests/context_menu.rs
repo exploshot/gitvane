@@ -1,3 +1,4 @@
+use crate::support::branch;
 use std::sync::Arc;
 
 use gitvane_gpui::model::{
@@ -8,8 +9,7 @@ use gitvane_gpui::model::{
 use gitvane_gpui::runtime::RepositoryRuntime;
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_types::{
-    BranchRef, ContextTargetState, RebaseAvailability, RefKind, ResetMode, StashEntry,
-    SubmoduleListing, SubtreeListing, Worktree,
+    BranchRef, ContextTargetState, RebaseAvailability, RefKind, ResetMode, StashEntry, Worktree,
 };
 use tokio::runtime::Runtime;
 use workspace_runtime::mutations::MutationOperation;
@@ -20,20 +20,6 @@ const EXPECTED_REMOTE_ITEMS: usize = 24;
 const MERGE_PARENTS: usize = 2;
 const SINGLE_PARENT: usize = 1;
 const NO_PARENTS: usize = 0;
-
-fn branch(name: &str, is_head: bool, oid: &str) -> BranchRef {
-    BranchRef {
-        name: name.to_owned(),
-        full_name: format!("refs/heads/{name}"),
-        kind: RefKind::LocalBranch,
-        remote_name: None,
-        target_sha: oid.to_owned(),
-        is_head,
-        upstream: None,
-        ahead: 0,
-        behind: 0,
-    }
-}
 
 fn remote_branch() -> BranchRef {
     BranchRef {
@@ -63,34 +49,14 @@ fn stash() -> StashEntry {
 
 fn data() -> RepositoryData {
     RepositoryData {
-        trunk: Listing::Listed("main".to_owned()),
-        common_directory: Some(std::path::PathBuf::from("/repo/.git")),
         branches: vec![
             branch("main", true, HEAD_OID),
             branch("feature", false, FEATURE_OID),
             remote_branch(),
         ],
         tags: Listing::Listed(vec!["v1".to_owned()]),
-        remotes: Vec::new(),
-        fetch_status: Listing::Listed(Default::default()),
         stashes: vec![stash()],
-        worktrees: Listing::Listed(Vec::new()),
-        submodules: Listing::Listed(SubmoduleListing {
-            entries: Vec::new(),
-            truncation: None,
-            issues: Vec::new(),
-        }),
-        subtrees: Listing::Listed(SubtreeListing {
-            entries: Vec::new(),
-            complete: true,
-            malformed_count: 0,
-        }),
-        uncounted: Default::default(),
-        merging: false,
-        rebasing: false,
-        cherry_picking: false,
-        reverting: false,
-        open_sequence: None,
+        ..crate::support::repository_data(Vec::new())
     }
 }
 

@@ -39,7 +39,58 @@ async fn get_review_analysis(
             },
         )?);
     }
-    ReviewAnalysis::from_pages(manifest, pages).map(Some)
+    let mut validator = shared_types::ReviewAnalysisPageValidator::new(&manifest)?;
+    let mut stacks = Vec::with_capacity(pages.len());
+    let mut files_by_id = std::collections::BTreeMap::new();
+    let mut trees_by_stack = std::collections::BTreeMap::new();
+    let mut relations = Vec::new();
+    for page in pages {
+        validator.accept(&page)?;
+        stacks.push(page.stack);
+        for file in page.files {
+            files_by_id.insert(file.id.clone(), file);
+        }
+        trees_by_stack.insert(page.file_tree.stack_id.clone(), page.file_tree);
+        relations.extend(page.relations);
+    }
+    validator.finish()?;
+    let mut files = Vec::with_capacity(manifest.file_ids.len());
+    for file_id in &manifest.file_ids {
+        files.push(files_by_id.remove(file_id).ok_or_else(|| {
+            shared_errors::Error::Validation {
+                reason: "review analysis manifest file order is invalid".to_owned(),
+            }
+        })?);
+    }
+    let mut file_tree = Vec::with_capacity(manifest.file_tree_stack_ids.len());
+    for stack_id in &manifest.file_tree_stack_ids {
+        file_tree.push(trees_by_stack.remove(stack_id).ok_or_else(|| {
+            shared_errors::Error::Validation {
+                reason: "review analysis manifest tree order is invalid".to_owned(),
+            }
+        })?);
+    }
+    relations.sort_by(|left, right| {
+        (&left.from_node_id, &left.to_node_id, left.kind).cmp(&(
+            &right.from_node_id,
+            &right.to_node_id,
+            right.kind,
+        ))
+    });
+    Ok(Some(ReviewAnalysis {
+        schema_version: manifest.schema_version,
+        scope: manifest.scope,
+        intent: manifest.intent,
+        summary: manifest.summary,
+        confidence: manifest.confidence,
+        stacks,
+        files,
+        file_tree,
+        order_rule_version: manifest.order_rule_version,
+        order_rule_digest: manifest.order_rule_digest,
+        relations,
+        relations_truncated: manifest.relations_truncated,
+    }))
 }
 
 async fn save_review_analysis(
@@ -254,7 +305,22 @@ pub(super) fn inventory() -> ReviewAnalysisInventory {
 }
 
 fn ranking(order_rank: u32) -> ReviewNodeRanking {
-    ReviewNodeRanking::unmeasured(order_rank, &ReviewOrderRuleTable::default())
+    shared_types::review_order::ReviewNodeRanking {
+        role: shared_types::review_order::ReviewRole::Isolated,
+        order_rank,
+        order_reason: shared_types::review_order::ReviewOrderReason::NoRelationEvidence,
+        score: 0,
+        score_breakdown: shared_types::review_order::ReviewOrderRuleTable::default()
+            .signal_weights
+            .iter()
+            .map(|entry| shared_types::review_order::ReviewScoreComponent {
+                signal: entry.signal,
+                value: shared_types::review_order::ReviewSignalValue::Unavailable,
+                weight: entry.weight,
+                contribution: 0,
+            })
+            .collect(),
+    }
 }
 
 pub(super) fn analysis() -> ReviewAnalysis {

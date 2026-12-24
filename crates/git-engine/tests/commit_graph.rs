@@ -1,10 +1,9 @@
-use crate::common::ScratchRepo as Fixture;
+use test_support::ScratchRepo as Fixture;
 
 use std::path::PathBuf;
-use std::process;
 
 use git2::{Oid, Repository};
-use test_support::{commit_staged_to, test_signature, write_and_stage};
+use test_support::{commit_staged_to, scratch_repo_path, test_signature, write_and_stage};
 
 #[cfg(unix)]
 const UNREADABLE_DIRECTORY_MODE: u32 = 0o000;
@@ -57,12 +56,6 @@ const ANNOTATED_COMMIT_TAG: &str = "annotated-commit";
 const MINIMUM_FIXTURE_COMMIT_COUNT: usize = 1;
 const EXPECTED_EMPTY_REFERENCE_COUNT: usize = 0;
 
-fn scratch_repo_path(name: &str) -> PathBuf {
-    let mut path = std::env::temp_dir();
-    path.push(format!("ngg-git-engine-test-commit-graph-{name}-{}", process::id()));
-    path
-}
-
 fn commit(
     repo: &Repository,
     update_ref: Option<&str>,
@@ -76,12 +69,7 @@ fn commit(
 }
 
 fn build_fixture(name: &str) -> Fixture {
-    let path = scratch_repo_path(name);
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
-    let repo = Repository::init(&path).expect("repository must be initializable");
-
-    Fixture { path, repo }
+    test_support::init_repo(name)
 }
 
 fn repo_path(fixture: &Fixture) -> &str {

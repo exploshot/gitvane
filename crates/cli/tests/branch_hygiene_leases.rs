@@ -731,7 +731,7 @@ fn hygiene_preflight_separates_refusals_and_faults_and_continues() {
     for inject_fault in [false, true] {
         for json in [false, true] {
             let fixture = common::repository();
-            let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+            let signature = crate::common::signature();
             let parent = fixture.repo.find_commit(fixture.head).unwrap();
             let mut builder = fixture.repo.treebuilder(Some(&parent.tree().unwrap())).unwrap();
             builder.insert("submodule", fixture.head, 0o160000).unwrap();

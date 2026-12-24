@@ -5,7 +5,6 @@ use gitvane_cli::commands::issue::{IssueCommand, ProviderIssueCommand};
 use gitvane_cli::reply::Reply;
 use gitvane_cli::{Cli, Command};
 use gitvane_core::provider_commands::map_account_repository;
-use providers::contract::dto::{RepositoryPermissions, RepositorySummary};
 use providers::contract::identity::{ProviderKind, RemoteRepositoryId, RepositoryLocator};
 use serde_json::Value;
 use shared_errors::Error;
@@ -48,16 +47,11 @@ async fn repo_less_gitlab_mapping_uses_the_numeric_id_after_a_moved_path() {
         },
         |id| async move {
             assert_eq!(id.as_str(), REMOTE_ID);
-            Ok(RepositorySummary {
-                remote_id: RemoteRepositoryId::new(REMOTE_ID).unwrap(),
-                full_path: NEW_PATH.to_owned(),
-                default_branch: None,
-                is_fork: false,
-                upstream: None,
-                upstream_full_path: None,
-                permissions: RepositoryPermissions::default(),
-                web_url: WEB_URL.to_owned(),
-            })
+            Ok(crate::common::repository_summary(
+                RemoteRepositoryId::new(REMOTE_ID).unwrap(),
+                NEW_PATH,
+                WEB_URL,
+            ))
         },
     )
     .await
@@ -87,16 +81,11 @@ async fn repo_less_gitlab_mapping_refuses_a_different_project_at_the_cached_id()
             })
         },
         |_| async {
-            Ok(RepositorySummary {
-                remote_id: RemoteRepositoryId::new(OTHER_REMOTE_ID).unwrap(),
-                full_path: NEW_PATH.to_owned(),
-                default_branch: None,
-                is_fork: false,
-                upstream: None,
-                upstream_full_path: None,
-                permissions: RepositoryPermissions::default(),
-                web_url: WEB_URL.to_owned(),
-            })
+            Ok(crate::common::repository_summary(
+                RemoteRepositoryId::new(OTHER_REMOTE_ID).unwrap(),
+                NEW_PATH,
+                WEB_URL,
+            ))
         },
     )
     .await;
@@ -112,16 +101,11 @@ async fn repo_less_github_mapping_rejects_a_reassigned_cached_path() {
         &locator,
         Some(REMOTE_ID),
         || async {
-            Ok(RepositorySummary {
-                remote_id: RemoteRepositoryId::new(OTHER_REMOTE_ID).unwrap(),
-                full_path: OLD_PATH.to_owned(),
-                default_branch: None,
-                is_fork: false,
-                upstream: None,
-                upstream_full_path: None,
-                permissions: RepositoryPermissions::default(),
-                web_url: GITHUB_WEB_URL.to_owned(),
-            })
+            Ok(crate::common::repository_summary(
+                RemoteRepositoryId::new(OTHER_REMOTE_ID).unwrap(),
+                OLD_PATH,
+                GITHUB_WEB_URL,
+            ))
         },
         |_| async { Err(Error::Validation { reason: "id lookup must not run".to_owned() }) },
     )
@@ -149,16 +133,11 @@ async fn repo_less_github_mapping_follows_a_confirmed_rename_to_the_same_reposit
             })
         },
         |_| async {
-            Ok(RepositorySummary {
-                remote_id: RemoteRepositoryId::new(REMOTE_ID).unwrap(),
-                full_path: NEW_PATH.to_owned(),
-                default_branch: None,
-                is_fork: false,
-                upstream: None,
-                upstream_full_path: None,
-                permissions: RepositoryPermissions::default(),
-                web_url: GITHUB_WEB_URL.to_owned(),
-            })
+            Ok(crate::common::repository_summary(
+                RemoteRepositoryId::new(REMOTE_ID).unwrap(),
+                NEW_PATH,
+                GITHUB_WEB_URL,
+            ))
         },
     )
     .await

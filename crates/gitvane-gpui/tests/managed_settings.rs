@@ -498,6 +498,29 @@ fn the_account_form_is_a_dialog_that_escape_and_cancel_close(cx: &mut TestAppCon
 
 const REMEMBERED_EMAIL: &str = "reporter@example.com";
 
+#[test]
+fn feedback_and_outbox_guards_use_error_variants_with_unrelated_wording() {
+    use gitvane_core::outbox_replay::SendOutcome;
+    use shared_errors::Error;
+
+    let mut form = FeedbackForm::default();
+    assert!(!form.uncertain());
+    assert!(form.mark_uncertain(&Error::FeedbackDeliveryUncertain {
+        detail: "receipt lost after sending".to_owned(),
+    }));
+    assert!(form.uncertain());
+    assert!(
+        !form.mark_uncertain(&Error::Validation { reason: "could not be confirmed".to_owned() })
+    );
+    assert!(form.uncertain());
+    assert!(matches!(
+        SendOutcome::from_provider_result(Err(Error::ReviewHeadChanged {
+            reason: "a newer revision arrived".to_owned(),
+        })),
+        Ok(SendOutcome::HeadChanged)
+    ));
+}
+
 fn identified_text(form: &mut FeedbackForm) -> String {
     if form.anonymous() {
         form.toggle_anonymous();

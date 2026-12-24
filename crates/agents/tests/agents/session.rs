@@ -110,6 +110,7 @@ impl RunStartFence for RejectRunStartFence {
     }
 }
 
+const CONFLICT_AGENT_STAGES_PER_PATH: usize = 3;
 const MCP_TEST_HELLO: &[u8] = b"{\"runId\":\"ready\"}\n";
 const MCP_CANCELLED_RELEASE_DEADLINE: Duration = Duration::from_secs(1);
 const TEST_EGRESS_OK_STATUS: u16 = 200;
@@ -2023,14 +2024,8 @@ impl Fixture {
         let path = root.path().canonicalize().expect("canonical temp root");
         let checkout = path.join("checkout");
         let repo = Repository::init(&checkout).expect("repository");
-        fs::write(checkout.join("README.md"), b"initial").expect("file");
-        let mut index = repo.index().expect("index");
-        index.add_path(Path::new("README.md")).expect("stage");
-        index.write().expect("index write");
-        let tree_id = index.write_tree().expect("tree id");
-        let tree = repo.find_tree(tree_id).expect("tree");
-        let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("author");
-        repo.commit(Some("HEAD"), &author, &author, INITIAL_COMMIT, &tree, &[]).expect("commit");
+        let author = git_fixtures::signature(AUTHOR_NAME, AUTHOR_EMAIL);
+        git_fixtures::commit_path(&repo, "README.md", b"initial", INITIAL_COMMIT, &author);
         let worktree = git_engine::create_agent_worktree(
             checkout.to_str().expect("checkout"),
             AgentRunId::from_bytes(RUN_BYTES),
@@ -2167,7 +2162,9 @@ fn resource_limits_refuse_zero_and_out_of_envelope_values() {
     );
     assert_eq!(cli_ack_timeout(Some(&reference), base_ack).expect("runtime cap"), base_ack);
     let maximum = ConflictBundleFile {
-        bytes: shared_types::conflict_agent::MAX_CONFLICT_AGENT_CONTENT_BYTES,
+        bytes: shared_types::conflict_agent::MAX_CONFLICT_AGENT_PATHS
+            * CONFLICT_AGENT_STAGES_PER_PATH
+            * shared_types::conflict_agent::MAX_CONFLICT_AGENT_BLOB_BYTES,
         ..reference
     };
     assert!(cli_ack_timeout(Some(&maximum), runtime).expect("maximum deadline") > snapshot_ack);

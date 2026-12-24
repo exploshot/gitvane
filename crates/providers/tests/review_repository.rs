@@ -76,6 +76,74 @@ fn allowed() -> AllowedCredentialKinds {
     }
 }
 
+#[test]
+fn review_keys_preserve_default_origins_and_isolate_nondefault_ports() {
+    let mut keys = std::collections::BTreeSet::new();
+    for (origin, expected_host) in [
+        ("https://gitlab.com", "gitlab.com"),
+        ("https://gitlab.com:443", "gitlab.com"),
+        ("https://gitlab.com:8443", "gitlab.com_8443"),
+        ("https://gitlab.com:9443", "gitlab.com_9443"),
+    ] {
+        let (mut cached, _, _) = fixture(ProviderKind::GitLab, "group/repo");
+        cached.scope = AccountScope::new(
+            ProviderInstance::new(
+                ProviderKind::GitLab,
+                Deployment::SelfHosted,
+                InstanceOrigin::parse("https://api.gitlab.com:10443/api/v4").unwrap(),
+                InstanceOrigin::parse(origin).unwrap(),
+            ),
+            AccountId::new("42").unwrap(),
+        );
+        let ui = RepositoryIdentity::new(
+            cached.scope.clone(),
+            RemoteRepositoryId::new(&cached.remote_id).unwrap(),
+            RepositoryLocator::parse(&cached.full_path).unwrap(),
+        );
+        let web = cached.scope.instance().web_origin().resolve(&["group", "repo"], &[]).unwrap();
+        let identity =
+            ReviewRepositoryIdentity::derive(&cached, &cached.scope, &ui, web.as_str()).unwrap();
+        assert_eq!(identity.key().host(), expected_host);
+        assert_eq!(identity.key().remote_id(), "123");
+        assert_eq!(identity.remote().host(), expected_host);
+        assert_eq!(identity.remote().url(), format!("{web}.git"));
+        assert_eq!(std::path::Path::new(identity.key().host()).components().count(), 1);
+        assert_eq!(
+            git_engine::ManagedReviewKey::parse(expected_host, "123").unwrap(),
+            *identity.key()
+        );
+        keys.insert(identity.key().clone());
+    }
+    assert_eq!(keys.len(), 3);
+    assert_eq!(
+        git_engine::ManagedReviewKey::parse("gitlab.com", "123").unwrap(),
+        git_engine::ManagedReviewKey::parse_with_port("gitlab.com", 443, "123").unwrap()
+    );
+    assert!(
+        git_engine::ManagedReviewRemote::parse(
+            "https://gitlab.com:8443/group/repo.git",
+            "gitlab.com_9443"
+        )
+        .is_err()
+    );
+    assert!(
+        git_engine::ManagedReviewRemote::parse(
+            "https://gitlab.com_8443/group/repo.git",
+            "gitlab.com_8443"
+        )
+        .is_err()
+    );
+    for host in [
+        "gitlab.com_0",
+        "gitlab.com_443",
+        "gitlab.com_08443",
+        "gitlab.com_65536",
+        "gitlab.com_8443/escape",
+    ] {
+        assert!(git_engine::ManagedReviewKey::parse(host, "123").is_err());
+    }
+}
+
 fn reason<T>(result: shared_errors::Result<T>) -> ReviewRepositoryRejection {
     match result {
         Err(Error::ReviewRepository { reason }) => reason,

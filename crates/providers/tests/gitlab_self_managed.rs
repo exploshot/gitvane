@@ -465,7 +465,7 @@ async fn cloud_and_private_credentials_and_repository_scopes_do_not_cross() {
     .unwrap();
     let private_url = private_scope.instance().origin().resolve(&["user"], &[]).unwrap();
     let cloud_url = cloud_scope.instance().origin().resolve(&["user"], &[]).unwrap();
-    assert!(private_scope.isolates(&cloud_scope));
+    assert_ne!(private_scope, cloud_scope);
     assert!(private_credential.authorize(&cloud_url).is_err());
     assert!(cloud_credential.authorize(&private_url).is_err());
     let adapter = server.adapter(private_scope);

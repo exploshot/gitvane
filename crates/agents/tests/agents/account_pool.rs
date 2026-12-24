@@ -92,15 +92,6 @@ fn stale_registry_reconciliation_skips_newer_leased_account() {
     )
     .expect("latest reconciliation")
     .expect("latest registry");
-    let latest_state = store.load_model_account_pool_state().expect("latest pool state");
-    let stale_unguarded = AccountPool::new_durable(
-        &stale_registry,
-        vec![accounts[0].clone()],
-        clock.clone(),
-        Arc::clone(&store),
-    );
-    assert!(matches!(stale_unguarded, Err(Error::AgentRun { reason: AgentRunError::Persistence })));
-    assert_eq!(store.load_model_account_pool_state().expect("preserved pool"), latest_state);
 
     let _lease = lease(
         pool.acquire(&package(SECOND_RUN_ID, Some(SECOND_ACCOUNT), true))
@@ -399,8 +390,8 @@ fn crash_reconciliation_releases_only_stale_leases() {
 #[test]
 fn durable_restart_reconciles_held_leases_against_live_agents() {
     let (_scratch, store, clock, registry, accounts) = durable_fixture();
-    let pool = AccountPool::new_durable(&registry, accounts, clock.clone(), store.clone())
-        .expect("durable pool");
+    let pool =
+        durable_pool(&registry, accounts, clock.clone(), store.clone()).expect("durable pool");
     let lost = lease(pool.acquire(&package(1, Some(FIRST_ACCOUNT), true)).expect("lost"));
     let live = lease(pool.acquire(&package(2, Some(FIRST_ACCOUNT), true)).expect("live"));
     assert_ne!(lost.run_id, live.run_id);
@@ -421,9 +412,8 @@ fn lowering_cap_below_live_leases_queues_next_admission() {
     let (_scratch, store, clock, registry, mut accounts) = durable_fixture();
     assert_eq!(accounts.len(), ACCOUNT_COUNT);
     accounts[1].enabled = false;
-    let pool =
-        AccountPool::new_durable(&registry, accounts.clone(), clock.clone(), Arc::clone(&store))
-            .expect("initial pool");
+    let pool = durable_pool(&registry, accounts.clone(), clock.clone(), Arc::clone(&store))
+        .expect("initial pool");
     let first = lease(
         pool.acquire(&package(FIRST_RUN_ID, Some(FIRST_ACCOUNT), true)).expect("first lease"),
     );
@@ -431,7 +421,7 @@ fn lowering_cap_below_live_leases_queues_next_admission() {
         pool.acquire(&package(SECOND_RUN_ID, Some(FIRST_ACCOUNT), true)).expect("second lease"),
     );
     accounts[0].concurrency_cap = 1;
-    let updated = AccountPool::new_durable(&registry, accounts, clock, store).expect("lowered cap");
+    let updated = durable_pool(&registry, accounts, clock, store).expect("lowered cap");
     assert_eq!(updated.snapshot().expect("snapshot")[0].running, CAP);
     assert_eq!(
         updated.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("queued"),
@@ -498,10 +488,9 @@ fn durable_instances_admit_one_last_slot_once() {
     assert_eq!(accounts.len(), ACCOUNT_COUNT);
     accounts[0].concurrency_cap = 1;
     accounts[1].enabled = false;
-    let first = AccountPool::new_durable(&registry, accounts.clone(), clock.clone(), store.clone())
+    let first = durable_pool(&registry, accounts.clone(), clock.clone(), store.clone())
         .expect("first instance");
-    let second =
-        AccountPool::new_durable(&registry, accounts, clock, store).expect("second instance");
+    let second = durable_pool(&registry, accounts, clock, store).expect("second instance");
     let held = lease(first.acquire(&package(FIRST_RUN_ID, None, true)).expect("first lease"));
     assert_eq!(
         second.acquire(&package(SECOND_RUN_ID, None, true)).expect("second admission"),
@@ -519,8 +508,7 @@ fn unconfirmed_stop_keeps_durable_lease_until_reconciliation() {
     accounts[0].concurrency_cap = 1;
     accounts[1].enabled = false;
     let pool = Arc::new(
-        AccountPool::new_durable(&registry, accounts, clock.clone(), store.clone())
-            .expect("durable pool"),
+        durable_pool(&registry, accounts, clock.clone(), store.clone()).expect("durable pool"),
     );
     let held = lease(pool.acquire(&package(FIRST_RUN_ID, None, true)).expect("lease"));
     let mut guard = AccountLeaseGuard::new(Arc::clone(&pool), held.clone());
@@ -566,7 +554,7 @@ fn all_cooling_after_a_limit_releases_the_guard_and_reports_the_limit() {
 #[test]
 fn run_at_the_binding_cap_is_refused_without_a_lease_and_other_runs_still_admit() {
     let (scratch, store, clock, registry, accounts) = durable_fixture();
-    let pool = AccountPool::new_durable(&registry, accounts, clock, store).expect("durable pool");
+    let pool = durable_pool(&registry, accounts, clock, store).expect("durable pool");
     let capped = package(FIRST_RUN_ID, None, true);
     let bindings: Vec<_> = (0..i64::from(MAX_POOL_BINDINGS_PER_RUN) - 1)
         .map(|offset| StoredModelPoolBinding {
@@ -596,4 +584,15 @@ fn run_at_the_binding_cap_is_refused_without_a_lease_and_other_runs_still_admit(
     ));
     assert!(pool.snapshot().expect("snapshot").iter().all(|account| account.running == 0));
     lease(pool.acquire_for_dispatch(&package(SECOND_RUN_ID, None, true)).expect("other run"));
+}
+
+fn durable_pool(
+    registry: &AccountRegistry,
+    accounts: Vec<ModelAccount>,
+    clock: Arc<dyn AccountPoolClock>,
+    store: Arc<SqlStore>,
+) -> Result<AccountPool> {
+    let (_, revision) = store.load_configured_account_registry_revision()?;
+    AccountPool::new_durable_at_revision(registry, accounts, clock, store, revision)
+        .map(|pool| pool.expect("current registry"))
 }

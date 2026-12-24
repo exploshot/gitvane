@@ -23,7 +23,7 @@ use tempfile::TempDir;
 use workspace_runtime::local_agent_review::{
     LocalReviewer, accept_local_agent_suggestion, list_admitted_local_agent_reviews,
     parse_review_output, settle_admitted_local_agent_suggestion,
-    settle_serialized_local_agent_suggestion, start_local_agent_review,
+    settle_serialized_local_agent_suggestion,
 };
 use workspace_runtime::local_review_threads::ReviewThreads;
 
@@ -123,7 +123,7 @@ async fn unavailable_settlement_lock_preserves_pending_suggestion_and_git_thread
     let data_directory = tempfile::tempdir().expect("data directory");
     let store = store::open_app_sql_store(data_directory.path()).expect("store");
     let fake = FakeReviewer { requests: Mutex::new(Vec::new()), output: GOOD_OUTPUT.to_owned() };
-    let outcome = start_local_agent_review(
+    let outcome = review_fixture(
         &fake,
         &store,
         StartLocalAgentReviewRequest {
@@ -173,7 +173,7 @@ async fn accepting_one_suggestion_carries_another_to_the_new_revision() {
     let store = store::open_app_sql_store(data_directory.path()).expect("store");
     let fake =
         FakeReviewer { requests: Mutex::new(Vec::new()), output: TWO_SUGGESTIONS.to_owned() };
-    let outcome = start_local_agent_review(
+    let outcome = review_fixture(
         &fake,
         &store,
         StartLocalAgentReviewRequest {
@@ -221,7 +221,7 @@ async fn retry_reconciles_a_thread_created_before_sql_settlement() {
     let data_directory = tempfile::tempdir().expect("data directory");
     let store = store::open_app_sql_store(data_directory.path()).expect("store");
     let fake = FakeReviewer { requests: Mutex::new(Vec::new()), output: GOOD_OUTPUT.to_owned() };
-    let outcome = start_local_agent_review(
+    let outcome = review_fixture(
         &fake,
         &store,
         StartLocalAgentReviewRequest {
@@ -268,7 +268,7 @@ async fn retry_marks_only_changed_pending_anchor_stale() {
     let data_directory = tempfile::tempdir().expect("data directory");
     let store = store::open_app_sql_store(data_directory.path()).expect("store");
     let fake = FakeReviewer { requests: Mutex::new(Vec::new()), output: MIXED_ANCHORS.to_owned() };
-    let outcome = start_local_agent_review(
+    let outcome = review_fixture(
         &fake,
         &store,
         StartLocalAgentReviewRequest {
@@ -335,7 +335,7 @@ async fn rejection_requires_the_pinned_pr_to_exist_at_the_expected_revision() {
     let data_directory = tempfile::tempdir().expect("data directory");
     let store = store::open_app_sql_store(data_directory.path()).expect("store");
     let fake = FakeReviewer { requests: Mutex::new(Vec::new()), output: GOOD_OUTPUT.to_owned() };
-    let outcome = start_local_agent_review(
+    let outcome = review_fixture(
         &fake,
         &store,
         StartLocalAgentReviewRequest {
@@ -412,7 +412,7 @@ async fn fake_reviewer_pins_revision_and_accepts_only_validated_suggestion() {
         local_pull_request_id: SharedLocalPullRequestId::new(ID),
         expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid.clone()),
     };
-    let outcome = start_local_agent_review(&fake, &store, request.clone()).await.expect("review");
+    let outcome = review_fixture(&fake, &store, request.clone()).await.expect("review");
     let LocalAgentReviewOutcome::Available(report) = outcome else { panic!("review unavailable") };
     {
         let requests = fake.requests.lock().expect("requests");
@@ -452,10 +452,29 @@ async fn fake_reviewer_pins_revision_and_accepts_only_validated_suggestion() {
         shared_types::LocalReviewAuthor::Agent { .. }
     ));
     advance_head(&path, &record);
-    let stale = start_local_agent_review(&fake, &store, request).await.expect("stale review");
+    let stale = review_fixture(&fake, &store, request).await.expect("stale review");
     assert!(matches!(
         stale,
         LocalAgentReviewOutcome::Unavailable(LocalAgentReviewAvailability::RevisionChanged)
     ));
     assert_eq!(fake.requests.lock().expect("requests").len(), 1);
+}
+
+async fn review_fixture(
+    reviewer: &dyn LocalReviewer,
+    store: &store::SqlStore,
+    request: shared_types::local_agent_review::StartLocalAgentReviewRequest,
+) -> shared_errors::Result<shared_types::local_agent_review::LocalAgentReviewOutcome> {
+    let prepared = match workspace_runtime::local_agent_review::prepare_local_agent_review(request)?
+    {
+        Ok(prepared) => prepared,
+        Err(reason) => {
+            return Ok(shared_types::local_agent_review::LocalAgentReviewOutcome::Unavailable(
+                reason,
+            ));
+        }
+    };
+    let reviewed = reviewer.review(prepared.run_request()).await;
+    workspace_runtime::local_agent_review::complete_local_agent_review(store, prepared, reviewed)
+        .await
 }

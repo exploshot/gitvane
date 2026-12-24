@@ -1860,57 +1860,7 @@ fn preview_unavailable(connection_id: String, issue_id: String) -> TrackerIssueO
     }
 }
 
-pub async fn preview_request_admitted<F, Fut, E>(
-    service: &TrackerService,
-    repo_path: String,
-    connection_id: String,
-    issue_id: String,
-    request_id: String,
-    admitted: F,
-) -> Result<TrackerIssueOutcome, E>
-where
-    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
-    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
-    E: From<Error> + for<'a> From<&'a Error>,
-{
-    preview_request_mode_admitted(
-        service,
-        repo_path,
-        connection_id,
-        issue_id,
-        request_id,
-        false,
-        admitted,
-    )
-    .await
-}
-
-pub async fn preview_refresh_admitted<F, Fut, E>(
-    service: &TrackerService,
-    repo_path: String,
-    connection_id: String,
-    issue_id: String,
-    request_id: String,
-    admitted: F,
-) -> Result<TrackerIssueOutcome, E>
-where
-    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
-    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
-    E: From<Error> + for<'a> From<&'a Error>,
-{
-    preview_request_mode_admitted(
-        service,
-        repo_path,
-        connection_id,
-        issue_id,
-        request_id,
-        true,
-        admitted,
-    )
-    .await
-}
-
-async fn preview_request_mode_admitted<F, Fut, E>(
+pub async fn preview_request_mode_admitted<F, Fut, E>(
     service: &TrackerService,
     repo_path: String,
     connection_id: String,

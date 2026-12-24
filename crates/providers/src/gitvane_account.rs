@@ -20,7 +20,7 @@ use crate::oauth::device::{
 use crate::oauth::form::{JSON_CONTENT_TYPE, MAX_OAUTH_RESPONSE_BYTES, insert_json_client_headers};
 use crate::oauth::grant::sanitized;
 use crate::oauth::secret::OAuthSecret;
-use crate::relay_session::{MessagePace, MessagePacer, RelaySession, SPACE_MESSAGE_PACE};
+use crate::relay_session::{MessagePacer, RelaySession, SPACE_MESSAGE_PACE};
 use crate::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 
 pub const ACCOUNT_RELAY_URL_ENV: &str = "GITVANE_ACCOUNT_RELAY_URL";
@@ -246,11 +246,6 @@ pub struct RelayClient {
 impl RelayClient {
     pub fn new(transport: Arc<dyn HttpTransport>, origin: RelayOrigin) -> Self {
         Self { transport, origin, pacer: MessagePacer::new(SPACE_MESSAGE_PACE) }
-    }
-
-    pub fn paced(mut self, pace: MessagePace) -> Self {
-        self.pacer = MessagePacer::new(pace);
-        self
     }
 
     pub fn origin(&self) -> &RelayOrigin {

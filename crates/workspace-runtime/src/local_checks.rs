@@ -14,12 +14,8 @@ use agents::{
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
     WorktreeAuthority, start_owned_contained_worker,
 };
-use base64::Engine;
 use dependency_insights::revision;
 use serde::Deserialize;
-use sha1::Sha1;
-use sha2::digest::DynDigest;
-use sha2::{Digest, Sha256, Sha512};
 use shared_errors::{Error, MicroVmStage, WorkerError};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate};
@@ -62,7 +58,6 @@ const CARGO_LINT_CHECK: &str = "cargo-lint";
 const NPM_LINT_CHECK: &str = "npm-lint";
 const CARGO_LINT_SCRIPT: &str = "cd \"$3\" || exit \"$2\"; CARGO_HOME=\"$1\" cargo metadata --locked --offline --format-version 1 >/dev/null 2>&1 || exit \"$2\"; exec 2>&1; printf '%s\\n' \"$4\"; CARGO_HOME=\"$1\" cargo clippy --locked --offline -- -D warnings";
 const NPM_LINT_SCRIPT: &str = "cd \"$2\" || exit \"$1\"; npm ls --offline --all >/dev/null 2>&1 || exit \"$1\"; exec 2>&1; printf '%s\\n' \"$3\"; npm run lint";
-const NPM_REGISTRY_LINT_SCRIPT: &str = "cd \"$3\" || exit \"$2\"; npm ci --offline --ignore-scripts --cache \"$1\" >/dev/null 2>&1 || exit \"$2\"; exec 2>&1; printf '%s\\n' \"$4\"; npm run lint";
 const DEPENDENCY_COPY_DIRECTORY: &str = ".gitvane-check-deps";
 const CARGO_HOME_DIRECTORY: &str = "cargo";
 const CARGO_REGISTRY_DIRECTORY: &str = "registry";
@@ -89,19 +84,6 @@ const NPM_LOCK_FILE: &str = "package-lock.json";
 const NPM_SHRINKWRAP_FILE: &str = "npm-shrinkwrap.json";
 const NPM_LOCAL_SOURCE_PREFIX: &str = "file:";
 const NPM_REGISTRY_SOURCE_PREFIX: &str = "https://registry.npmjs.org/";
-const NPM_CACHE_DIRECTORY: &str = "npm-cache";
-const NPM_CONTENT_DIRECTORY: &str = "_cacache/content-v2";
-const NPM_INDEX_DIRECTORY: &str = "_cacache/index-v5";
-const NPM_CACHE_KEY_PREFIX: &str = "make-fetch-happen:request-cache:";
-const NPM_SHA512_PREFIX: &str = "sha512-";
-const NPM_SHA1_PREFIX: &str = "sha1-";
-const NPM_SHA512_ALGORITHM: &str = "sha512";
-const NPM_SHA1_ALGORITHM: &str = "sha1";
-const NPM_INTEGRITY_BYTES: usize = 64;
-const NPM_SHA1_INTEGRITY_BYTES: usize = 20;
-const NPM_CACHE_INDEX_PREFIX_BYTES: usize = 2;
-const NPM_CACHE_INDEX_SECOND_BYTES: usize = 4;
-const NPM_CACHE_COPY_CHUNK_BYTES: usize = 8192;
 const NPM_LOCK_VERSION_MIN: u64 = 2;
 const NPM_LOCK_VERSION_MAX: u64 = 3;
 const GUEST_WORKTREE_DIRECTORY: &str = "/worktree";
@@ -167,17 +149,11 @@ pub async fn remove_local_check_definition(
 
 pub struct ReviewDependencySources {
     cargo_home: Option<PathBuf>,
-    npm_cache: Option<PathBuf>,
 }
 
 impl ReviewDependencySources {
     pub fn new(cargo_home: Option<PathBuf>) -> Self {
-        Self { cargo_home, npm_cache: None }
-    }
-
-    pub fn with_npm_cache(mut self, npm_cache: PathBuf) -> Self {
-        self.npm_cache = Some(npm_cache);
-        self
+        Self { cargo_home }
     }
 }
 
@@ -483,26 +459,6 @@ async fn run_local_check_suite_contained_inner(
         );
     }
     Ok(RunLocalChecksOutcome::Started { run: local_check_run(head_oid, started_at, results)? })
-}
-
-pub async fn run_review_check_suite_with_sources(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
-    definitions: Vec<LocalCheckDefinition>,
-    guest: Option<&dyn LocalCheckGuest>,
-    sources: &ReviewDependencySources,
-) -> Result<RunLocalChecksOutcome, Error> {
-    run_review_check_suite_with_sources_and_checkpoint(
-        repo_path,
-        pr_id,
-        head_oid,
-        definitions,
-        guest,
-        sources,
-        &|| Ok(()),
-    )
-    .await
 }
 
 pub async fn run_review_check_suite_with_sources_and_checkpoint(
@@ -904,20 +860,11 @@ async fn run_review_linter(
     if !valid_guest_program(&program) {
         return Ok(unavailable(name, LINTER_UNAVAILABLE));
     }
-    let script = if matches!(dependencies, ReviewDependencies::Npm { registry: true }) {
-        NPM_REGISTRY_LINT_SCRIPT
-    } else {
-        script
-    };
     let mut args =
         vec![GUEST_SCRIPT_OPTION.to_owned(), script.to_owned(), GUEST_SHELL_NAME.to_owned()];
     if matches!(dependencies, ReviewDependencies::Cargo { .. }) {
         args.push(format!(
             "{GUEST_WORKTREE_DIRECTORY}/{DEPENDENCY_COPY_DIRECTORY}/{CARGO_HOME_DIRECTORY}"
-        ));
-    } else if matches!(dependencies, ReviewDependencies::Npm { registry: true }) {
-        args.push(format!(
-            "{GUEST_WORKTREE_DIRECTORY}/{DEPENDENCY_COPY_DIRECTORY}/{NPM_CACHE_DIRECTORY}"
         ));
     }
     args.push(GUEST_DEPENDENCY_UNAVAILABLE_EXIT_CODE.to_string());
@@ -1112,15 +1059,8 @@ fn prepare_review_dependencies(
         }
         ReviewDependencies::Npm { registry } => {
             let mut reason = NODE_MODULES_UNAVAILABLE.to_owned();
-            stage_review_npm_dependencies(
-                worktree,
-                directory,
-                sources,
-                registry,
-                &mut budget,
-                &mut reason,
-            )
-            .map_err(|_| reason)?;
+            stage_review_npm_dependencies(worktree, directory, registry, &mut budget, &mut reason)
+                .map_err(|_| reason)?;
         }
         ReviewDependencies::None => {}
         ReviewDependencies::Unknown => return Err(DEPENDENCY_UNAVAILABLE.to_owned()),
@@ -1178,16 +1118,10 @@ fn stage_review_cargo_dependencies(
 fn stage_review_npm_dependencies(
     worktree: &Path,
     directory: &str,
-    sources: &ReviewDependencySources,
     registry: bool,
     budget: &mut CopyBudget,
     reason: &mut String,
 ) -> Result<(), ()> {
-    if registry {
-        let destination = worktree.join(DEPENDENCY_COPY_DIRECTORY);
-        fs::create_dir(&destination).map_err(|_| ())?;
-        fs::create_dir(destination.join(NPM_CACHE_DIRECTORY)).map_err(|_| ())?;
-    }
     let relative = Path::new(directory);
     if relative.is_absolute()
         || !relative
@@ -1248,20 +1182,12 @@ fn stage_review_npm_dependencies(
         };
         let linked = package.link == Some(true);
         if resolved.starts_with(NPM_REGISTRY_SOURCE_PREFIX) && !linked {
-            let Some(integrity) = package.integrity else {
+            if package.integrity.is_none() {
                 *reason = format!("npm package {name} has no lockfile integrity");
                 return Err(());
-            };
-            let Some(cache) = sources.npm_cache.as_deref() else {
-                *reason = format!("npm package {name} is missing from the local cache");
-                return Err(());
-            };
-            if stage_npm_registry_package(cache, worktree, &resolved, &integrity, budget).is_err() {
-                *reason = format!("npm package {name} has no verified local cache tarball");
-                return Err(());
             }
-            staged = staged.checked_add(1).ok_or(())?;
-            continue;
+            *reason = format!("npm package {name} is missing from the local cache");
+            return Err(());
         }
         let source = match package.link {
             Some(true) => resolved.as_str(),
@@ -1286,10 +1212,6 @@ fn stage_review_npm_dependencies(
         {
             return Err(());
         }
-        if registry {
-            staged = staged.checked_add(1).ok_or(())?;
-            continue;
-        }
         let destination = prepare_npm_destination(&lock_root, target)?;
         if linked {
             validate_dependency_directory(&source, budget)?;
@@ -1300,95 +1222,7 @@ fn stage_review_npm_dependencies(
         }
         staged = staged.checked_add(1).ok_or(())?;
     }
-    if staged == 0 { Err(()) } else { Ok(()) }
-}
-
-fn stage_npm_registry_package(
-    cache: &Path,
-    worktree: &Path,
-    resolved: &str,
-    integrity: &str,
-    budget: &mut CopyBudget,
-) -> Result<(), ()> {
-    let integrity = integrity
-        .split_ascii_whitespace()
-        .find(|entry| entry.starts_with(NPM_SHA512_PREFIX))
-        .or_else(|| {
-            integrity.split_ascii_whitespace().find(|entry| entry.starts_with(NPM_SHA1_PREFIX))
-        })
-        .ok_or(())?;
-    let (algorithm, encoded, expected_bytes) =
-        if let Some(encoded) = integrity.strip_prefix(NPM_SHA512_PREFIX) {
-            (NPM_SHA512_ALGORITHM, encoded, NPM_INTEGRITY_BYTES)
-        } else if let Some(encoded) = integrity.strip_prefix(NPM_SHA1_PREFIX) {
-            (NPM_SHA1_ALGORITHM, encoded, NPM_SHA1_INTEGRITY_BYTES)
-        } else {
-            return Err(());
-        };
-    let digest = base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|_| ())?;
-    if digest.len() != expected_bytes {
-        return Err(());
-    }
-    let digest_hex = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    let relative = Path::new(NPM_CONTENT_DIRECTORY)
-        .join(algorithm)
-        .join(&digest_hex[..NPM_CACHE_INDEX_PREFIX_BYTES])
-        .join(&digest_hex[NPM_CACHE_INDEX_PREFIX_BYTES..NPM_CACHE_INDEX_SECOND_BYTES])
-        .join(&digest_hex[NPM_CACHE_INDEX_SECOND_BYTES..]);
-    let staged_cache = worktree.join(DEPENDENCY_COPY_DIRECTORY).join(NPM_CACHE_DIRECTORY);
-    let destination = staged_cache.join(&relative);
-    if !destination.exists() {
-        fs::create_dir_all(destination.parent().ok_or(())?).map_err(|_| ())?;
-        copy_dependency_file(&cache.join(&relative), &destination, budget)?;
-    }
-    let mut file = File::open(&destination).map_err(|_| ())?;
-    let mut hasher: Box<dyn DynDigest> = if algorithm == NPM_SHA512_ALGORITHM {
-        Box::new(Sha512::new())
-    } else {
-        Box::new(Sha1::new())
-    };
-    let mut buffer = [0_u8; NPM_CACHE_COPY_CHUNK_BYTES];
-    loop {
-        let read = file.read(&mut buffer).map_err(|_| ())?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    let observed = hasher.finalize();
-    if observed.as_ref() != digest.as_slice() {
-        return Err(());
-    }
-    let key = format!("{NPM_CACHE_KEY_PREFIX}{resolved}");
-    let key_hash =
-        Sha256::digest(key.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    let index_path = staged_cache
-        .join(NPM_INDEX_DIRECTORY)
-        .join(&key_hash[..NPM_CACHE_INDEX_PREFIX_BYTES])
-        .join(&key_hash[NPM_CACHE_INDEX_PREFIX_BYTES..NPM_CACHE_INDEX_SECOND_BYTES])
-        .join(&key_hash[NPM_CACHE_INDEX_SECOND_BYTES..]);
-    fs::create_dir_all(index_path.parent().ok_or(())?).map_err(|_| ())?;
-    let size = fs::metadata(&destination).map_err(|_| ())?.len();
-    let time =
-        u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_millis())
-            .map_err(|_| ())?;
-    let entry = serde_json::json!({
-        "key": key,
-        "integrity": integrity,
-        "time": time,
-        "size": size,
-        "metadata": {
-            "time": time,
-            "url": resolved,
-            "reqHeaders": {},
-            "options": {"compress": true},
-            "resHeaders": {"content-type": "application/octet-stream"}
-        }
-    });
-    let entry = serde_json::to_string(&entry).map_err(|_| ())?;
-    let checksum =
-        Sha1::digest(entry.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    fs::write(index_path, format!("{checksum}\t{entry}\n")).map_err(|_| ())
+    if registry || staged == 0 { Err(()) } else { Ok(()) }
 }
 
 fn relative_dependency_link(root: &Path, source: &Path, destination: &Path) -> Result<PathBuf, ()> {

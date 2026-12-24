@@ -16,7 +16,7 @@ fn backup_ref_count(fixture: &common::Fixture) -> usize {
 
 fn second_commit(fixture: &common::Fixture) -> git2::Oid {
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     fixture
         .repo
         .commit(None, &signature, &signature, "second", &parent.tree().unwrap(), &[&parent])

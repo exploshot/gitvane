@@ -6,12 +6,11 @@ use crate::host_bundle_reader::HOST_BUNDLE_READER_ARGUMENT;
 use crate::host_relay::HOST_RELAY_ARGUMENT;
 use crate::microvm::protocol::SHARE_MOUNT_POINT;
 use crate::microvm::task_protocol::checked_guest_task_input;
-use crate::{AccountLeaseGuard, PoolAdmission, PoolPackage};
 use git_engine::MICROVM_WORKTREE_GIT_DIRECTORY;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shared_errors::{
-    AgentRunError, AgentStreamEnding, AgentStreamField, AgentStreamRecord, AgentStreamRejection,
+    AgentStreamEnding, AgentStreamField, AgentStreamRecord, AgentStreamRejection,
     AgentStreamTransition, AgentToolingRejection, CliEventDigest, Error, ModelKeyRefusal, Result,
 };
 use shared_types::account_registry::{AccountId, AccountToolKind};
@@ -1104,16 +1103,6 @@ impl GuestCommandSpec {
     }
 }
 
-pub enum PoolSwitchOutcome {
-    Continue(Vec<AgentStreamEvent>),
-    Resume { events: Vec<AgentStreamEvent>, account_id: AccountId, command: Box<GuestCommandSpec> },
-    Waiting(Vec<AgentStreamEvent>),
-}
-
-fn credential_unavailable() -> Error {
-    Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable }
-}
-
 pub trait AgentCliDriver: Send + Sync {
     fn guest_launch(&self, request: &AgentLaunchRequest) -> Result<GuestCommandSpec>;
     fn parse_event(&self, bytes: &[u8]) -> Result<AgentStreamEvent>;
@@ -1536,7 +1525,6 @@ pub struct AgentCliStream<'a> {
     successful: bool,
     cancelled: bool,
     failed: bool,
-    waiting_for_account: bool,
     record_count: usize,
     byte_count: usize,
 }
@@ -1551,7 +1539,6 @@ impl<'a> AgentCliStream<'a> {
             successful: false,
             cancelled: false,
             failed: false,
-            waiting_for_account: false,
             record_count: 0,
             byte_count: 0,
         }
@@ -1565,8 +1552,6 @@ impl<'a> AgentCliStream<'a> {
             Some(AgentStreamTransition::AfterRejection)
         } else if self.terminal {
             Some(AgentStreamTransition::AfterTerminal)
-        } else if self.waiting_for_account {
-            Some(AgentStreamTransition::WhileWaitingForAccount)
         } else {
             None
         };
@@ -1656,73 +1641,6 @@ impl<'a> AgentCliStream<'a> {
             self.failed = true;
         }
         result
-    }
-
-    pub async fn push_line_with_pool(
-        &mut self,
-        bytes: &[u8],
-        lease: &mut AccountLeaseGuard,
-        package: &PoolPackage,
-        request_for_account: impl FnOnce(&AccountId) -> Result<AgentResumeRequest>,
-    ) -> Result<PoolSwitchOutcome> {
-        let events = self.push_line(bytes)?;
-        let Some(signal) = events.iter().find_map(|event| match event {
-            AgentStreamEvent::Limit(signal) => Some(signal),
-            _ => None,
-        }) else {
-            return Ok(PoolSwitchOutcome::Continue(events));
-        };
-        let session_id = self.expected_session.as_ref().ok_or_else(session_missing)?.clone();
-        let admission = lease.limited(package, signal)?;
-        let PoolAdmission::Leased(next) = admission else {
-            self.waiting_for_account = true;
-            return Ok(PoolSwitchOutcome::Waiting(events));
-        };
-        self.resume_leased(lease, next, session_id, events, request_for_account).await
-    }
-
-    pub async fn resume_after_cooldown(
-        &mut self,
-        lease: &mut AccountLeaseGuard,
-        package: &PoolPackage,
-        request_for_account: impl FnOnce(&AccountId) -> Result<AgentResumeRequest>,
-    ) -> Result<PoolSwitchOutcome> {
-        if !self.waiting_for_account {
-            return Err(stream_rejected(AgentStreamRejection::ResumeWithoutLimit));
-        }
-        let PoolAdmission::Leased(next) = lease.resume(package)? else {
-            return Ok(PoolSwitchOutcome::Waiting(Vec::new()));
-        };
-        let session_id = self.expected_session.as_ref().ok_or_else(session_missing)?.clone();
-        self.resume_leased(lease, next, session_id, Vec::new(), request_for_account).await
-    }
-
-    async fn resume_leased(
-        &mut self,
-        lease: &mut AccountLeaseGuard,
-        next: crate::AccountLease,
-        session_id: CliSessionId,
-        events: Vec<AgentStreamEvent>,
-        request_for_account: impl FnOnce(&AccountId) -> Result<AgentResumeRequest>,
-    ) -> Result<PoolSwitchOutcome> {
-        let resumed = match request_for_account(&next.account_id) {
-            Ok(request) => self.driver.resume_session(&session_id, &request).await,
-            Err(_) => Err(credential_unavailable()),
-        };
-        let command = match resumed {
-            Ok(command) => command,
-            Err(error) => {
-                lease.release()?;
-                self.waiting_for_account = true;
-                return Err(error);
-            }
-        };
-        *self = Self::new(self.driver, Some(session_id));
-        Ok(PoolSwitchOutcome::Resume {
-            events,
-            account_id: next.account_id,
-            command: Box::new(command),
-        })
     }
 
     pub fn cancel(&mut self) {

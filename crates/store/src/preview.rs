@@ -854,28 +854,6 @@ impl SqlStore {
         )
     }
 
-    pub fn record_preview_workspace(
-        &self,
-        identity: PreviewIdentity,
-        generation: u64,
-        common_path: String,
-        name: String,
-        path: String,
-    ) -> Result<()> {
-        self.mutate_matching_session(
-            &identity,
-            generation,
-            Some(&[PreviewPhase::Preparing, PreviewPhase::Stopping]),
-            |session| {
-                session.workspace = Some(StoredPreviewWorkspace {
-                    common_path: common_path.clone(),
-                    name: name.clone(),
-                    path: path.clone(),
-                });
-            },
-        )
-    }
-
     pub fn record_preview_snapshot(
         &self,
         identity: PreviewIdentity,

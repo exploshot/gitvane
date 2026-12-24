@@ -654,8 +654,6 @@ settings_keys! {
             app.agents.claude_code_model, default_model(value)?;
         AgentsAntigravityModel => "app.agents.antigravityModel",
             app.agents.antigravity_model, default_model(value)?;
-        SandboxingIsolationBackend => "app.sandboxing.isolationBackend",
-            app.sandboxing.isolation_backend, string_setting(value)?;
         SandboxingNetworkPolicy => "app.sandboxing.networkPolicy",
             app.sandboxing.network_policy, string_setting(value)?;
         SandboxingCpuCount => "app.sandboxing.cpuCount",

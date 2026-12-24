@@ -1,7 +1,7 @@
 use crate::common;
+use test_support::commit_blob_tree;
 
 use std::path::PathBuf;
-use std::process::Command;
 
 use common::{scratch_repo_path, test_signature};
 use git_engine::list_branches_with_checkpoint;
@@ -29,14 +29,7 @@ impl Fixture {
 
     fn commit(&self, message: &str, parents: &[&Commit<'_>]) -> Commit<'_> {
         let parents: Vec<_> = parents.iter().map(|parent| parent.id()).collect();
-        let oid = test_support::commit_blob_tree(
-            &self.repo,
-            None,
-            &parents,
-            &[],
-            message,
-            &test_signature(),
-        );
+        let oid = commit_blob_tree(&self.repo, None, &parents, &[], message, &test_signature());
         self.repo.find_commit(oid).expect("commit must exist")
     }
 
@@ -89,8 +82,8 @@ fn listing_matches_git_for_shared_and_divergent_upstreams() {
     assert_eq!(tracked.len(), EXPECTED_TRACKED_BRANCHES);
 
     for branch in tracked {
-        let output = Command::new("git")
-            .args(["-C", path, "rev-list", "--left-right", "--count"])
+        let output = test_support::git_command(path)
+            .args(["rev-list", "--left-right", "--count"])
             .arg(format!("{}...refs/remotes/origin/main", branch.full_name))
             .output()
             .expect("stock git must run");

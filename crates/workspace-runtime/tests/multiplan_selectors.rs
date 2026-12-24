@@ -1,48 +1,22 @@
+use crate::multiplan_fixture::release_snapshot;
 use crate::record_seed::SeedStore;
 
 use crate::multiplan_imports::cached_provider_fixture;
 use shared_types::multiplan::MultiplanAnswerRequest;
 use shared_types::multiplan::{
-    MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
-    MultiplanQuestionState, MultiplanRepository, MultiplanRepositoryState, MultiplanSelector,
-    MultiplanSelectorMatch, MultiplanSize, MultiplanSnapshot, MultiplanStep,
+    MultiplanPrSource, MultiplanQuestionState, MultiplanSelector, MultiplanSelectorMatch,
+    MultiplanSnapshot, MultiplanStep,
 };
-use store::{
-    SqlStore, load_multiplan, refresh_multiplan_content_hashes, save_multiplan_at_revision,
-};
-use workspace_runtime::multiplan_actions::create;
+use store::{SqlStore, load_multiplan};
 use workspace_runtime::multiplan_questions::{LOCAL_DECISION_ACTOR, answer_question};
 use workspace_runtime::multiplan_selectors::refresh;
 
 const TITLE_TOKEN: &str = "parent";
 
 fn selector_snapshot(store: &SqlStore) -> MultiplanSnapshot {
-    let mut snapshot = create(store, "Release".to_owned(), 1).expect("create").snapshot;
-    let multiplan_id = snapshot.multiplan.id.clone();
-    snapshot.multiplan.repository_ids.push("repository".to_owned());
-    snapshot.groups.push(MultiplanGroup {
-        id: "group".to_owned(),
-        multiplan_id: multiplan_id.clone(),
-        label: "Group".to_owned(),
-        order: 0,
-    });
-    snapshot.prs.push(MultiplanPr {
-        id: "pr".to_owned(),
-        multiplan_id,
-        key: "GV-1".to_owned(),
-        source: MultiplanPrSource::Local { branch_ref: "refs/heads/feature".to_owned() },
-        repository_id: "repository".to_owned(),
-        repository: MultiplanRepository::unresolved("repository"),
-        repository_state: MultiplanRepositoryState::Available,
-        group_id: "group".to_owned(),
-        title: "Feature".to_owned(),
-        stack_id: None,
-        stack_position: None,
-        status: MultiplanPrStatus::NotStarted,
-        ci: MultiplanCiStatus::Green,
-        live_state: None,
-        content_hash: String::new(),
-        steps: vec![MultiplanStep {
+    release_snapshot(
+        store,
+        vec![MultiplanStep {
             id: "step".to_owned(),
             label: "Land".to_owned(),
             done: false,
@@ -52,16 +26,7 @@ fn selector_snapshot(store: &SqlStore) -> MultiplanSnapshot {
                 matcher: MultiplanSelectorMatch::TitleToken { token: TITLE_TOKEN.to_owned() },
             }),
         }],
-        verify_checks: Vec::new(),
-        size: MultiplanSize::S,
-        estimated_minutes: Some(5),
-        updated_at_ms: 1,
-    });
-    snapshot.multiplan.revision += 1;
-    refresh_multiplan_content_hashes(&mut snapshot).expect("hashes");
-    save_multiplan_at_revision(store, snapshot.clone(), snapshot.multiplan.revision - 1)
-        .expect("save");
-    snapshot
+    )
 }
 
 async fn ingest_second_match(store: &SqlStore, provider: &store::ProviderRepositoryRecord) {

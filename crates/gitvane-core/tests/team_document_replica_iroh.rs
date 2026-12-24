@@ -1,3 +1,4 @@
+use test_support::commit_blob_tree;
 #[path = "../../store/tests/support/record_seed.rs"]
 mod record_seed;
 use record_seed::SeedStore;
@@ -324,9 +325,7 @@ fn commit_branch(path: &Path, message: &str) -> String {
     let repository = git2::Repository::open(path).unwrap();
     let time = git2::Time::new(0, 0);
     let author = git2::Signature::new("ann", "ann@example.com", &time).unwrap();
-    let tree = repository.treebuilder(None).unwrap().write().unwrap();
-    let tree = repository.find_tree(tree).unwrap();
-    let commit = repository.commit(None, &author, &author, message, &tree, &[]).unwrap();
+    let commit = commit_blob_tree(&repository, None, &[], &[], message, &author);
     repository.branch(BRANCH, &repository.find_commit(commit).unwrap(), false).unwrap();
     commit.to_string()
 }

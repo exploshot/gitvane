@@ -19,8 +19,7 @@ use serde_json::json;
 use shared_errors::Error;
 use shared_types::{
     CiInsights, ReviewAnalysisScope, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
-    ReviewLineUnavailableReason, ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority,
-    WorkspaceReview,
+    ReviewLineUnavailableReason, ReviewPriority, WorkspaceReview,
     provider::{
         ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderRepository,
         ProviderTokenKind,
@@ -296,7 +295,22 @@ fn unavailable_review_file_projection_does_not_open_missing_checkout() {
             reason: ReviewLineUnavailableReason::ProviderOmitted,
         },
         section_tree: None,
-        ranking: ReviewNodeRanking::unmeasured(0, &ReviewOrderRuleTable::default()),
+        ranking: shared_types::review_order::ReviewNodeRanking {
+            role: shared_types::review_order::ReviewRole::Isolated,
+            order_rank: 0,
+            order_reason: shared_types::review_order::ReviewOrderReason::NoRelationEvidence,
+            score: 0,
+            score_breakdown: shared_types::review_order::ReviewOrderRuleTable::default()
+                .signal_weights
+                .iter()
+                .map(|entry| shared_types::review_order::ReviewScoreComponent {
+                    signal: entry.signal,
+                    value: shared_types::review_order::ReviewSignalValue::Unavailable,
+                    weight: entry.weight,
+                    contribution: 0,
+                })
+                .collect(),
+        },
     };
     let diff = project_review_file(MISSING_CHECKOUT, &scope, &file, &|| Ok(()))
         .expect("unavailable diff projection");

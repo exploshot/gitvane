@@ -3,8 +3,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, SurfaceVariant, action_click, button, edit_action, muted_text,
-    press, press_if, secondary_button, section_title, surface, text_action, text_input,
+    ActionHandler, ButtonKind, SurfaceVariant, action_click, action_press, action_press_if, button,
+    edit_action, muted_text, press, secondary_button, section_title, surface, text_action,
+    text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -17,61 +18,47 @@ use crate::molecules::labeled_input;
 use crate::organisms::scrim_modal;
 use crate::theme;
 
-struct RunFieldSpec {
-    id: &'static str,
-    label: &'static str,
-    placeholder: &'static str,
-    min_height_px: f32,
-    field: RunField,
-}
-
-const TITLE_FIELD: RunFieldSpec = RunFieldSpec {
-    id: FLOW_RUN_TITLE_ID,
-    label: copy::FLOW_RUN_TITLE_LABEL,
-    placeholder: copy::FLOW_RUN_TITLE_PLACEHOLDER,
-    min_height_px: theme::CONTROL_H_PX,
-    field: RunField::Title,
-};
-
-const BRIEF_FIELD: RunFieldSpec = RunFieldSpec {
-    id: FLOW_RUN_BRIEF_ID,
-    label: copy::FLOW_RUN_BRIEF_LABEL,
-    placeholder: copy::FLOW_RUN_BRIEF_PLACEHOLDER,
-    min_height_px: theme::FLOW_RUN_BRIEF_MIN_HEIGHT_PX,
-    field: RunField::Brief,
-};
-
-const BRANCH_FIELD: RunFieldSpec = RunFieldSpec {
-    id: FLOW_RUN_BRANCH_ID,
-    label: copy::FLOW_RUN_BRANCH_LABEL,
-    placeholder: copy::FLOW_RUN_BRANCH_LABEL,
-    min_height_px: theme::CONTROL_H_PX,
-    field: RunField::TargetBranch,
-};
-
-const PLAN_FIELD: RunFieldSpec = RunFieldSpec {
-    id: FLOW_RUN_PLAN_ID,
-    label: copy::FLOW_RUN_PLAN_LABEL,
-    placeholder: copy::FLOW_RUN_PLAN_PLACEHOLDER,
-    min_height_px: theme::FLOW_RUN_PLAN_MIN_HEIGHT_PX,
-    field: RunField::Plan,
-};
-
 fn run_field(
-    spec: &RunFieldSpec,
+    field: RunField,
     model: &FlowLibraryModel,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
-    let field = FlowField::Run(spec.field);
+    let (id, label, placeholder, min_height_px) = match field {
+        RunField::Title => (
+            FLOW_RUN_TITLE_ID,
+            copy::FLOW_RUN_TITLE_LABEL,
+            copy::FLOW_RUN_TITLE_PLACEHOLDER,
+            theme::CONTROL_H_PX,
+        ),
+        RunField::Brief => (
+            FLOW_RUN_BRIEF_ID,
+            copy::FLOW_RUN_BRIEF_LABEL,
+            copy::FLOW_RUN_BRIEF_PLACEHOLDER,
+            theme::FLOW_RUN_BRIEF_MIN_HEIGHT_PX,
+        ),
+        RunField::TargetBranch => (
+            FLOW_RUN_BRANCH_ID,
+            copy::FLOW_RUN_BRANCH_LABEL,
+            copy::FLOW_RUN_BRANCH_LABEL,
+            theme::CONTROL_H_PX,
+        ),
+        RunField::Plan => (
+            FLOW_RUN_PLAN_ID,
+            copy::FLOW_RUN_PLAN_LABEL,
+            copy::FLOW_RUN_PLAN_PLACEHOLDER,
+            theme::FLOW_RUN_PLAN_MIN_HEIGHT_PX,
+        ),
+    };
+    let field = FlowField::Run(field);
     labeled_input(
-        spec.label,
+        label,
         text_input(
-            spec.id,
+            id,
             model.text(field),
-            spec.placeholder,
+            placeholder,
             edit_action(on_action, move |text| FlowAction::Edit(field, text)),
         )
-        .multiline_when(field.multiline(), spec.min_height_px)
+        .multiline_when(field.multiline(), min_height_px)
         .on_focus_action(on_action, FlowAction::Focus(field)),
     )
 }
@@ -100,15 +87,16 @@ fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
         .gap_2()
         .child(section_title(copy::FLOW_RUN))
         .child(repository_choices(model, on_action))
-        .child(run_field(&TITLE_FIELD, model, on_action))
-        .child(run_field(&BRIEF_FIELD, model, on_action))
-        .child(run_field(&BRANCH_FIELD, model, on_action))
+        .children(
+            [RunField::Title, RunField::Brief, RunField::TargetBranch]
+                .map(|field| run_field(field, model, on_action)),
+        )
         .child(text_action(
             FLOW_RUN_PLAN_TOGGLE_ID,
             copy::FLOW_RUN_ADD_PLAN,
-            press(action_click(on_action, FlowAction::TogglePlan)),
+            action_press(on_action, FlowAction::TogglePlan),
         ))
-        .children(plan_open.then(|| run_field(&PLAN_FIELD, model, on_action)))
+        .children(plan_open.then(|| run_field(RunField::Plan, model, on_action)))
         .children(model.spending_notice().map(muted_text))
         .children(model.start_blocker().map(muted_text))
         .children(model.needs_guest().then(|| {
@@ -132,7 +120,7 @@ fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
                     ButtonKind::Primary,
                     FLOW_RUN_START_ID,
                     copy::FLOW_RUN_START,
-                    press_if(model.can_start(), action_click(on_action, FlowAction::StartRun)),
+                    action_press_if(model.can_start(), on_action, FlowAction::StartRun),
                 )),
         )
 }

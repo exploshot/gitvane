@@ -3,6 +3,7 @@ use agents::{
     LeaseService, RepositoryLeaseFence, RepositoryLeasePermit, RunTransition, SystemLeaseClock,
     apply_run_transition,
 };
+use git_fixtures::commit_blob_tree;
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
@@ -23,7 +24,6 @@ use workspace_runtime::agent_tooling::{
     ToolingContext, ToolingSource, WorkspaceToolingSource,
 };
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
-use workspace_runtime::repository_lease_admin::break_run_repository_lease;
 use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
@@ -104,10 +104,8 @@ async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
     let main = root.join(MAIN_DIRECTORY);
     let linked = root.join(LINKED_DIRECTORY);
     let repository = git2::Repository::init(&main).expect("main repository");
-    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
-    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree ID");
-    let tree = repository.find_tree(tree_id).expect("tree");
-    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).expect("commit");
+    let signature = git_fixtures::signature("Fixture", "fixture@example.invalid");
+    commit_blob_tree(&repository, Some("HEAD"), &[], &[], "fixture", &signature);
     repository.worktree(WORKTREE_NAME, &linked, None).expect("linked worktree");
     let scope = Arc::new(RepositoryScope::default());
     scope
@@ -723,54 +721,6 @@ async fn launch_grant_registered_with_server_authority_allows_approved_call() {
 }
 
 #[tokio::test]
-async fn broken_live_lease_refuses_running_record_grants_and_calls() {
-    let fixture = workspace_fixture().await;
-    let source = workspace_source(&fixture);
-    let tooling = RunTooling::new(source);
-    let grant = tooling
-        .approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus])
-        .await
-        .expect("grant before break");
-    assert_eq!(
-        fixture.store.get_agent_run(run_id()).await.expect("record").run.state,
-        RunState::Running
-    );
-    let admission = Arc::new(fixture.scope.admit(&fixture.main).expect("admission"));
-    let lease_id = fixture
-        .run_lease
-        .as_ref()
-        .expect("run lease")
-        .grant()
-        .record()
-        .holder()
-        .lease_id()
-        .to_hex();
-    break_run_repository_lease(Arc::clone(&fixture.scope), admission, run_id(), &lease_id)
-        .expect("break lease");
-    assert!(matches!(
-        tooling.preview_run_tool_grant(run_id()).await,
-        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
-    ));
-    assert!(matches!(
-        tooling.approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus]).await,
-        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
-    ));
-    let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
-    assert!(matches!(
-        tooling
-            .authorize_tool_name(
-                &grant,
-                fence,
-                &effective(&[STATUS_NAME]),
-                GitVaneTool::RepositoryStatus,
-                grant.expires_at_ms() - 1,
-            )
-            .await,
-        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
-    ));
-}
-
-#[tokio::test]
 async fn run_grant_uses_source_worktree_policy() {
     let fixture = workspace_fixture().await;
     let tooling = RunTooling::new(workspace_source(&fixture));
@@ -974,4 +924,40 @@ async fn role_change_invalidates_grant_for_a_shared_tool() {
         .await
         .expect("decision");
     assert_eq!(decision, ToolDecision::Denied { source: ToolDecisionSource::RunFence });
+}
+
+#[tokio::test]
+async fn ended_live_lease_refuses_running_record_grants_and_calls() {
+    let mut fixture = workspace_fixture().await;
+    let tooling = RunTooling::new(workspace_source(&fixture));
+    let grant = tooling
+        .approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus])
+        .await
+        .expect("grant before release");
+    fixture.run_lease.take().expect("run lease").release().expect("release lease");
+    assert_eq!(
+        fixture.store.get_agent_run(run_id()).await.expect("record").run.state,
+        RunState::Running
+    );
+    assert!(matches!(
+        tooling.preview_run_tool_grant(run_id()).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+    assert!(matches!(
+        tooling.approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus]).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+    let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
+    assert!(matches!(
+        tooling
+            .authorize_tool_name(
+                &grant,
+                fence,
+                &effective(&[STATUS_NAME]),
+                GitVaneTool::RepositoryStatus,
+                grant.expires_at_ms() - 1,
+            )
+            .await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
 }

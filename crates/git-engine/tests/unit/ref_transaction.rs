@@ -204,6 +204,7 @@ fn bare_relative_hook_lookup_shares_execution_access_check() {
         "reference-transaction",
         &["prepared"],
         "",
+        false,
         |stderr| shared_errors::Error::ReferenceTransactionHookRejected { stderr },
     )
     .unwrap_err();

@@ -1,6 +1,6 @@
 use gitvane_gpui::copy::WORKING_DIFF_SUBJECT;
 use gitvane_gpui::model::{DiffEffect, DiffModel, DiffStatus};
-use shared_types::{DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin};
+use shared_types::{DiffFile, DiffHunk, DiffLine, DiffLineOrigin};
 
 const COMPARE_SUBJECT: &str = "abc1234..def5678";
 const LINE_COUNT: u32 = 3;
@@ -8,15 +8,6 @@ const VIEWPORT_PX: f32 = 900.0;
 
 fn file(lines: u32) -> DiffFile {
     DiffFile {
-        context: None,
-        context_unavailable_reason: None,
-        old_path: Some("a.rs".to_owned()),
-        new_path: Some("a.rs".to_owned()),
-        status: DiffFileStatus::Modified,
-        binary: false,
-        old_blob: None,
-        new_blob: None,
-        encoding: None,
         hunks: vec![DiffHunk {
             selection: None,
             header: "@@ -1 +1 @@".to_owned(),
@@ -34,7 +25,7 @@ fn file(lines: u32) -> DiffFile {
                 })
                 .collect(),
         }],
-        content_unchanged: false,
+        ..crate::diff_support::file("a.rs", Vec::new())
     }
 }
 

@@ -42,9 +42,8 @@ local SSH shim, an authenticated exact-SHA read, client join and owned runtime c
 the installed artifact and unrelated files. This is local process evidence, not live SSH or desktop
 connection acceptance.
 
-`discover_ssh_host` selects a supported Linux or macOS utility and architecture profile after
-deployment consent, using strict SSH host-key policy. `discover_ssh_host_for_consent` performs
-read-only discovery before consent so the approval request can name the exact runtime path.
+`discover_ssh_host_for_consent` selects a supported Linux or macOS utility and architecture profile
+using strict SSH host-key policy before consent so approval can name the exact runtime path.
 Discovery also checks `~/.gitvane/bin/<sha256>` for each artifact of the host target and reports
 an installed copy whose owner, mode, length and checksum match. `stage_daemon` reuses that copy
 without upload or probe; otherwise it uploads an immutable verified artifact snapshot into an

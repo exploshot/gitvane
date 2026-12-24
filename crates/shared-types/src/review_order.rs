@@ -312,27 +312,6 @@ pub struct ReviewNodeRanking {
     pub score_breakdown: Vec<ReviewScoreComponent>,
 }
 
-impl ReviewNodeRanking {
-    pub fn unmeasured(order_rank: u32, table: &ReviewOrderRuleTable) -> Self {
-        Self {
-            role: ReviewRole::Isolated,
-            order_rank,
-            order_reason: ReviewOrderReason::NoRelationEvidence,
-            score: 0,
-            score_breakdown: table
-                .signal_weights
-                .iter()
-                .map(|entry| ReviewScoreComponent {
-                    signal: entry.signal,
-                    value: ReviewSignalValue::Unavailable,
-                    weight: entry.weight,
-                    contribution: 0,
-                })
-                .collect(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(
     rename_all = "camelCase",

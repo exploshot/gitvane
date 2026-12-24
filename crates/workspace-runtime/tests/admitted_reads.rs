@@ -1,3 +1,4 @@
+use git_fixtures::commit_blob_tree;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -129,10 +130,8 @@ async fn linked_worktree_git_file_replaced_after_validation_is_refused() {
     let main = root.path().join("main");
     let linked = root.path().join("linked");
     let repository = git2::Repository::init(&main).unwrap();
-    let tree_id = repository.treebuilder(None).unwrap().write().unwrap();
-    let tree = repository.find_tree(tree_id).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    repository.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).unwrap();
+    let signature = git_fixtures::signature("Fixture", "fixture@example.test");
+    commit_blob_tree(&repository, Some("HEAD"), &[], &[], "initial", &signature);
     repository.worktree("linked", &linked, None).unwrap();
     replaced_git_file_is_refused(&linked).await;
 }
@@ -144,10 +143,8 @@ async fn linked_worktree_git_file_replaced_with_same_common_directory_is_refused
     let first = root.path().join("first");
     let second = root.path().join("second");
     let repository = git2::Repository::init(&main).unwrap();
-    let tree_id = repository.treebuilder(None).unwrap().write().unwrap();
-    let tree = repository.find_tree(tree_id).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    repository.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).unwrap();
+    let signature = git_fixtures::signature("Fixture", "fixture@example.test");
+    commit_blob_tree(&repository, Some("HEAD"), &[], &[], "initial", &signature);
     repository.worktree("first", &first, None).unwrap();
     repository.worktree("second", &second, None).unwrap();
     let scope = Arc::new(RepositoryScope::default());

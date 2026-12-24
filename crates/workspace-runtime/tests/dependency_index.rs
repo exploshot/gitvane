@@ -22,12 +22,9 @@ fn repository_locked(source: &str, directory: &str, lock: &str) -> (tempfile::Te
     std::fs::write(package.join(MANIFEST_PATH), MANIFEST).expect("manifest");
     std::fs::write(package.join("Cargo.lock"), lock).expect("lock");
     std::fs::write(package.join("src/main.rs"), source).expect("source");
-    let mut index = repo.index().expect("index");
-    index.add_all(["*"], git2::IndexAddOption::DEFAULT, None).expect("add");
-    index.write().expect("write index");
-    let tree = repo.find_tree(index.write_tree().expect("tree")).expect("find tree");
-    let signature = git2::Signature::now("test", "test@example.com").expect("signature");
-    repo.commit(Some("HEAD"), &signature, &signature, "init", &tree, &[]).expect("commit");
+    git_fixtures::stage_all(&repo);
+    let signature = git_fixtures::signature("test", "test@example.com");
+    git_fixtures::commit_staged_to(&repo, Some("HEAD"), &[], "init", &signature);
     let path = root.path().to_string_lossy().into_owned();
     (root, path)
 }

@@ -150,8 +150,8 @@ fn author_and_committer_environment_match_git_independently() {
             let staged = git(&fixture.path, &["add", SECOND_FILE]);
             assert!(staged.status.success(), "{staged:?}");
         }
-        let mut stock_command = Command::new("git");
-        stock_command.arg("-C").arg(&stock.path).args(["commit", "-m", ENV_MESSAGE]);
+        let mut stock_command = test_support::git_command(&stock.path);
+        stock_command.args(["commit", "-m", ENV_MESSAGE]);
         let mut gv_command = Command::new(env!("CARGO_BIN_EXE_gv"));
         gv_command.arg("--repo").arg(&gv.path).args(["commit", "-m", ENV_MESSAGE]);
         for command in [&mut stock_command, &mut gv_command] {

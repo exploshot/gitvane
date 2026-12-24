@@ -3,16 +3,12 @@ use super::support::{ScriptedTransport, response};
 use std::sync::Arc;
 
 use providers::contract::{auth::AuthScheme, dto::*, identity::*};
-use providers::stack_markers::{
-    STACK_NAV_BEGIN_MARKER, STACK_NAV_END_MARKER, remove_stack_navigation_block,
-    upsert_stack_navigation_block,
-};
+use providers::stack_markers::{STACK_NAV_BEGIN_MARKER, STACK_NAV_END_MARKER};
 use providers::transport::ApiClient;
 use providers::{github::GithubAdapter, gitlab::GitlabAdapter};
 use reqwest::Method;
 use serde_json::{Value, json};
 use shared_errors::{Error, StackRejection};
-use shared_types::{StackId, StackNavigationJoin, StackNavigationLink, StackNavigationView};
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET: &str = "fixture-token-never-live";
@@ -60,120 +56,39 @@ fn gitlab_merge_with_description(instance: &ProviderInstance, description: &str)
         "created_at":CREATED,"updated_at":CREATED})
 }
 
-fn view(branch_name: &str, join: Option<StackNavigationJoin>) -> StackNavigationView {
-    StackNavigationView {
-        stack_id: StackId::new("stack-1".to_string()),
-        branch_name: branch_name.to_string(),
-        position: shared_types::StackNavigationPosition { index: 2, count: 3 },
-        parents: vec![StackNavigationLink {
-            branch_name: "feature/base".to_string(),
-            change_request_number: Some(10),
-        }],
-        children: vec![StackNavigationLink {
-            branch_name: "feature/top".to_string(),
-            change_request_number: Some(12),
-        }],
-        join,
-    }
-}
-
-#[test]
-fn insert_appends_block_and_preserves_prefix() {
-    let body = "Human notes here.";
-    let updated = upsert_stack_navigation_block(body, &view("feature/mid", None)).unwrap();
-    assert!(updated.starts_with("Human notes here."));
-    assert!(updated.contains(STACK_NAV_BEGIN_MARKER));
-    assert!(updated.contains(STACK_NAV_END_MARKER));
-    assert!(updated.contains("Position: 2 of 3"));
-    assert!(updated.contains("Parent: `feature/base` (#10)"));
-    assert!(updated.contains("Children: `feature/top` (#12)"));
-    assert!(!updated.contains("Join:"));
-}
-
-#[test]
-fn replace_updates_only_the_content_between_markers() {
-    let body = "Prefix kept.";
-    let inserted = upsert_stack_navigation_block(body, &view("feature/mid", None)).unwrap();
-    let join = StackNavigationJoin {
-        secondary_parents: vec![StackNavigationLink {
-            branch_name: "feature/other".to_string(),
-            change_request_number: Some(9),
-        }],
-        gate_open: false,
-    };
-    let replaced =
-        upsert_stack_navigation_block(&inserted, &view("feature/mid", Some(join))).unwrap();
-    assert!(replaced.starts_with("Prefix kept."));
-    assert!(replaced.contains("Join: merge after `feature/other` (#9) (gate closed)"));
-}
-
-#[test]
-fn duplicated_begin_marker_is_rejected_not_rewritten() {
+#[tokio::test]
+async fn duplicated_begin_marker_is_rejected_not_rewritten() {
     let body = format!(
         "{STACK_NAV_BEGIN_MARKER}\nold\n{STACK_NAV_BEGIN_MARKER}\nold\n{STACK_NAV_END_MARKER}"
     );
-    let error = upsert_stack_navigation_block(&body, &view("feature/mid", None)).unwrap_err();
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error = adapter
+        .update_description(&identity(&scope), 7, HEAD, "old body", &body)
+        .await
+        .unwrap_err();
+    transport.assert_zero_requests();
     match error {
         Error::Stack {
             reason: StackRejection::StackNavigationMarkersCorrupted { branch_name },
         } => {
-            assert_eq!(branch_name, "feature/mid");
+            assert_eq!(branch_name, "");
         }
         other => panic!("expected StackNavigationMarkersCorrupted, got {other:?}"),
     }
 }
 
-#[test]
-fn reversed_markers_are_rejected_not_rewritten() {
+#[tokio::test]
+async fn reversed_markers_are_rejected_not_rewritten() {
     let body = format!("{STACK_NAV_END_MARKER}\nold\n{STACK_NAV_BEGIN_MARKER}");
-    assert!(upsert_stack_navigation_block(&body, &view("feature/mid", None)).is_err());
-    assert!(remove_stack_navigation_block(&body, "feature/mid").is_err());
-}
-
-#[test]
-fn crlf_body_survives_replace_round_trip() {
-    let body = "text\r\n";
-    let once = upsert_stack_navigation_block(body, &view("feature/mid", None)).unwrap();
-    let twice = upsert_stack_navigation_block(&once, &view("feature/mid", None)).unwrap();
-    assert_eq!(once, twice);
-    let removed = remove_stack_navigation_block(&twice, "feature/mid").unwrap();
-    assert_eq!(removed, body);
-}
-
-#[test]
-fn branch_name_with_backtick_is_rejected_not_rendered() {
-    let mut malicious = view("feature/mid", None);
-    malicious.parents = vec![StackNavigationLink {
-        branch_name: "feature/`x".to_string(),
-        change_request_number: None,
-    }];
-    let error = upsert_stack_navigation_block("", &malicious).unwrap_err();
-    assert!(matches!(
-        error,
-        Error::Stack { reason: StackRejection::StackNavigationBranchNameUnrenderable { .. } }
-    ));
-}
-
-#[test]
-fn branch_name_with_mention_is_rejected_not_rendered() {
-    let mut malicious = view("feature/mid", None);
-    malicious.parents = vec![StackNavigationLink {
-        branch_name: "@everyone".to_string(),
-        change_request_number: None,
-    }];
-    let error = upsert_stack_navigation_block("", &malicious).unwrap_err();
-    assert!(matches!(
-        error,
-        Error::Stack { reason: StackRejection::StackNavigationBranchNameUnrenderable { .. } }
-    ));
-}
-
-#[test]
-fn removal_on_unstack_preserves_user_text_outside_markers() {
-    let body = "Before text.";
-    let inserted = upsert_stack_navigation_block(body, &view("feature/mid", None)).unwrap();
-    let removed = remove_stack_navigation_block(&inserted, "feature/mid").unwrap();
-    assert_eq!(removed, "Before text.");
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(
+        adapter.update_description(&identity(&scope), 7, HEAD, "old body", &body).await.is_err()
+    );
+    transport.assert_zero_requests();
 }
 
 #[tokio::test]

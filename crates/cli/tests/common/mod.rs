@@ -489,3 +489,20 @@ pub fn github_profile(
         oauth: None,
     }
 }
+
+pub fn repository_summary(
+    remote_id: providers::contract::identity::RemoteRepositoryId,
+    full_path: &str,
+    web_url: &str,
+) -> providers::contract::dto::RepositorySummary {
+    providers::contract::dto::RepositorySummary {
+        remote_id,
+        full_path: full_path.to_owned(),
+        default_branch: None,
+        is_fork: false,
+        upstream: None,
+        upstream_full_path: None,
+        permissions: providers::contract::dto::RepositoryPermissions::default(),
+        web_url: web_url.to_owned(),
+    }
+}

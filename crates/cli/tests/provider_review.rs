@@ -20,9 +20,7 @@ use gitvane_core::repository_provider_links::{
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use providers::contract::capability::CapabilityOutcome;
-use providers::contract::dto::{
-    ChangeRequest, JobLog, RepositoryPermissions, RepositorySummary, ReviewVerdict,
-};
+use providers::contract::dto::{ChangeRequest, JobLog, RepositorySummary, ReviewVerdict};
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind as DomainProviderKind,
     RemoteRepositoryId, RepositoryIdentity, RepositoryLocator,
@@ -157,16 +155,11 @@ impl ProviderCommandConnection for FakeSubmissionConnection {
         locator: &'a RepositoryLocator,
     ) -> ProviderFuture<'a, RepositorySummary> {
         Box::pin(async move {
-            Ok(RepositorySummary {
-                remote_id: RemoteRepositoryId::new(SUBMISSION_REMOTE_ID)?,
-                full_path: locator.full_path(),
-                default_branch: None,
-                is_fork: false,
-                upstream: None,
-                upstream_full_path: None,
-                permissions: RepositoryPermissions::default(),
-                web_url: format!("https://github.com/{}", locator.full_path()),
-            })
+            Ok(crate::common::repository_summary(
+                RemoteRepositoryId::new(SUBMISSION_REMOTE_ID)?,
+                &locator.full_path(),
+                &format!("https://github.com/{}", locator.full_path()),
+            ))
         })
     }
 

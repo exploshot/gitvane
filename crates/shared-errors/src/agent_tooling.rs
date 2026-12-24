@@ -76,8 +76,6 @@ pub enum AgentStreamRejection {
     Ending { ending: AgentStreamEnding },
     #[error("stream has no session")]
     SessionMissing,
-    #[error("resume was requested while no account limit is pending")]
-    ResumeWithoutLimit,
     #[error("Antigravity used one of its own tools, which GitVane does not allow")]
     BuiltInTool,
     #[error("unknown event sha256:{sha256}")]
@@ -273,8 +271,6 @@ pub enum AgentStreamTransition {
     AfterTerminal,
     #[error("after a rejected record")]
     AfterRejection,
-    #[error("while waiting for an account")]
-    WhileWaitingForAccount,
 }
 
 #[derive(

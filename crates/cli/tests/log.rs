@@ -212,7 +212,7 @@ fn git_log_s_one_and_g_one_match_gv_edited_rename_path_filters() {
     index.add_path(Path::new(TRACKED)).unwrap();
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let root = fixture.repo.find_commit(fixture.head).unwrap();
     let baseline = fixture
         .repo
@@ -251,7 +251,7 @@ fn git_log_s_one_and_g_one_match_gv_edited_rename_path_filters() {
 #[test]
 fn default_log_includes_history_beyond_the_first_page() {
     let fixture = common::repository();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let mut parent = fixture.head;
     for index in 1..DEFAULT_LOG_HISTORY_COMMITS {
         let commit = fixture.repo.find_commit(parent).unwrap();
@@ -492,8 +492,7 @@ fn filtered_log_matches_git_in_a_bare_repository() {
 #[test]
 fn log_graph_matches_git_for_a_branch_and_merge() {
     let fixture = common::repository();
-    fixture.repo.config().unwrap().set_str("user.name", AUTHOR).unwrap();
-    fixture.repo.config().unwrap().set_str("user.email", EMAIL).unwrap();
+    test_support::configure_identity(&fixture.repo, AUTHOR, EMAIL);
     fixture.repo.config().unwrap().set_i32("core.abbrev", CONFIGURED_ABBREV).unwrap();
     let base = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     git_in(&fixture.path, &["switch", "-c", "feature"]);
@@ -566,8 +565,7 @@ fn implicit_head_log_excludes_other_branch_from_json_and_stock_text() {
 #[test]
 fn branchy_log_pages_follow_git_skip_order_and_text() {
     let fixture = common::repository();
-    fixture.repo.config().unwrap().set_str("user.name", AUTHOR).unwrap();
-    fixture.repo.config().unwrap().set_str("user.email", EMAIL).unwrap();
+    test_support::configure_identity(&fixture.repo, AUTHOR, EMAIL);
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     git_in(&fixture.path, &["switch", "-c", "side"]);
     commit_file_at(&fixture.path, "side.txt", "side\n", "side", SIDE_DATE);

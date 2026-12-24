@@ -103,7 +103,6 @@ mod validated_string;
 pub mod endpoint;
 pub mod history_purge;
 pub mod history_reorder;
-pub mod host_platform;
 pub mod local_agent_review;
 pub mod local_checks;
 pub mod local_merge;
@@ -128,13 +127,12 @@ pub use local_merge::{
     MergeLocalPullRequestRequest,
 };
 pub use local_review::{
-    AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest,
-    ListLocalPullRequestsRequest, LocalCommitOid, LocalPullRequestAdvanceOutcome,
-    LocalPullRequestAdvanceRefusal, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
-    LocalPullRequestDiff, LocalPullRequestDiffRefusal, LocalPullRequestId,
-    LocalPullRequestProjection, LocalPullRequestRecord, LocalPullRequestRevisionOid,
-    LocalPullRequestSource, LocalPullRequestState, LocalRepositoryIdentity,
-    LocalReviewUnreadableCause, OpenLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome,
+    AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest, LocalCommitOid,
+    LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal, LocalPullRequestCreateOutcome,
+    LocalPullRequestCreateRefusal, LocalPullRequestDiff, LocalPullRequestDiffRefusal,
+    LocalPullRequestId, LocalPullRequestProjection, LocalPullRequestRecord,
+    LocalPullRequestRevisionOid, LocalPullRequestSource, LocalPullRequestState,
+    LocalRepositoryIdentity, LocalReviewUnreadableCause, ReadLocalPullRequestDiffOutcome,
     ReadLocalPullRequestDiffRequest,
 };
 pub use local_review_threads::{
@@ -266,17 +264,16 @@ pub use dependency_insights::{
     DependencyInventory, DependencyInventoryDiff, DependencyInventoryOutcome,
     DependencyInventoryRead, DependencyNetworkMode, DependencyNode, DependencyNotice,
     DependencyOrigin, DependencyOriginOutcome, DependencyReadLimit, DependencyRelation,
-    DependencyRepositoryTarget, DependencyRevision, DependencyUnavailable,
-    DependencyUnsupportedReason, Ecosystem, EcosystemAdvisoryCount, EcosystemCorpusStatus,
-    MAX_ADVISORY_AFFECTED_VERSIONS, MAX_ADVISORY_ALIASES, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES,
-    MAX_ADVISORY_BUNDLE_BYTES, MAX_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_FINDINGS,
-    MAX_ADVISORY_LINKS, MAX_ADVISORY_REJECTED_PACKAGES, MAX_ADVISORY_SUMMARY_BYTES,
-    MAX_ADVISORY_SYNC_CADENCE_HOURS, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES,
-    MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_SELECTION_ID_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
-    MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS, OSV_BULK_EXPORT_SOURCE_NAME,
-    PACKAGE_SOURCE_COUNT, PACKAGE_SOURCES, PackageSource, RejectedAdvisoryPackage,
-    ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion, SourceSpan,
-    SyncAdvisoryCorpusRequest, TransmittablePackageName, default_enabled_ecosystems,
+    DependencyRevision, DependencyUnavailable, DependencyUnsupportedReason, Ecosystem,
+    EcosystemAdvisoryCount, EcosystemCorpusStatus, MAX_ADVISORY_AFFECTED_VERSIONS,
+    MAX_ADVISORY_ALIASES, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES, MAX_ADVISORY_BUNDLE_BYTES,
+    MAX_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_FINDINGS, MAX_ADVISORY_LINKS,
+    MAX_ADVISORY_REJECTED_PACKAGES, MAX_ADVISORY_SUMMARY_BYTES, MAX_ADVISORY_SYNC_CADENCE_HOURS,
+    MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_PATH_BYTES,
+    MAX_DEPENDENCY_SELECTION_ID_BYTES, MAX_DEPENDENCY_VERSION_BYTES, MIN_ADVISORY_CORPUS_BYTES,
+    MIN_ADVISORY_SYNC_CADENCE_HOURS, OSV_BULK_EXPORT_SOURCE_NAME, PackageSource,
+    RejectedAdvisoryPackage, ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
+    SourceSpan, SyncAdvisoryCorpusRequest, TransmittablePackageName, default_enabled_ecosystems,
 };
 
 pub use review_analysis::{
@@ -288,11 +285,10 @@ pub use review_analysis::{
     ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisPageValidator, ReviewAnalysisScope,
     ReviewBranch, ReviewChangeKind, ReviewDensity, ReviewFile, ReviewFileLineCoverage,
     ReviewInventoryCompleteness, ReviewInventoryFile, ReviewInventoryTruncationReason,
-    ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeExpansion, ReviewNodeId,
-    ReviewPriority, ReviewSection, ReviewSectionTree, ReviewStack, ReviewStackSummary,
-    ReviewStackTree, ReviewTree, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
-    SetReviewNodesExpandedRequest, compare_ranked_inbox_rows, validate_id, validate_oid,
-    validate_repository_path, validate_text,
+    ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeId, ReviewPriority,
+    ReviewSection, ReviewSectionTree, ReviewStack, ReviewStackSummary, ReviewStackTree, ReviewTree,
+    SetReviewDensityRequest, SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest,
+    compare_ranked_inbox_rows, validate_id, validate_oid, validate_repository_path, validate_text,
 };
 pub use review_anchor::{
     ANCHOR_CONTEXT_LINES, AnchorConfidence, AnchorOrphanReason, AnchorPathMapping,
@@ -404,12 +400,12 @@ pub use branch_integration::{
 
 pub use durable::{
     AfterReviewSubmit, AgentCli, AgentNetworkPolicy, AgentSettingsStatus, AgentsSettings,
-    AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
-    BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout, DiffScope,
-    FeedbackSettings, GeneralSettings, GraphHoverLineage, IsolationBackendPreference,
-    KeyboardSettings, PerformanceSettings, PointerSharing, PresenceSettings, SandboxingSettings,
-    StoreIdentity, SurfaceDensity, SyntaxScheme, TeamRelay, WorkspaceReview, WorkspaceSession,
-    WorkspaceTab, WorktreeSettings, ascii_relay_url, team_relay_url_valid,
+    AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, BranchIntegrationDefault,
+    BranchIntegrationSettings, ContentWidth, DiffLayout, DiffScope, FeedbackSettings,
+    GeneralSettings, GraphHoverLineage, KeyboardSettings, PerformanceSettings, PointerSharing,
+    PresenceSettings, SandboxingSettings, StoreIdentity, SurfaceDensity, SyntaxScheme, TeamRelay,
+    WorkspaceReview, WorkspaceSession, WorkspaceTab, WorktreeSettings, ascii_relay_url,
+    team_relay_url_valid,
 };
 
 pub use signing::{
@@ -1703,6 +1699,8 @@ pub fn branch_push_ref(branch_name: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PushRefspecRequest {
+    #[serde(default)]
+    pub skip_lfs_push: bool,
     #[serde(default)]
     pub expected_local_oid: Option<String>,
     pub remote_name: String,

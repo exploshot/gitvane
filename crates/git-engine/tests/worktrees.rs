@@ -1,4 +1,4 @@
-use crate::common::ScratchRepo as Fixture;
+use test_support::ScratchRepo as Fixture;
 
 use std::{
     path::{Path, PathBuf},
@@ -145,19 +145,7 @@ fn build_fixture_at(path: PathBuf) -> Fixture {
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
     let repo = Repository::init(&path).expect("repository must be initializable");
-    std::fs::write(path.join("README.md"), "fixture\n").expect("fixture file must be writable");
-
-    let mut index = repo.index().expect("index must be readable");
-    index.add_path(Path::new("README.md")).expect("fixture file must be stageable");
-    index.write().expect("index must be writable");
-
-    let tree_oid = index.write_tree().expect("tree must be writable from index");
-    let tree = repo.find_tree(tree_oid).expect("written tree must be findable");
-    let signature = test_signature();
-    repo.commit(Some("HEAD"), &signature, &signature, "initial commit", &tree, &[])
-        .expect("initial commit must succeed");
-    drop(tree);
-    drop(index);
+    test_support::commit_path(&repo, "README.md", "fixture\n", "initial commit", &test_signature());
 
     let path = path.canonicalize().expect("fixture path must be canonicalizable");
 
@@ -2282,4 +2270,77 @@ fn prune_recovers_after_crash_with_quarantine_in_recorded_holder() {
     assert!(!holder.exists());
     assert!(!quarantine.exists());
     assert!(!stage.exists());
+}
+
+#[cfg(unix)]
+fn prune_orphaned_admin_snapshot(reachable: bool) {
+    let fixture = build_fixture(&format!("orphaned-admin-{reachable}"));
+    let repo = &fixture.repo;
+    let parent = repo.head().unwrap().peel_to_commit().unwrap();
+    let oid = if reachable {
+        parent.id()
+    } else {
+        let signature = test_signature();
+        repo.commit(
+            None,
+            &signature,
+            &signature,
+            "unreachable",
+            &parent.tree().unwrap(),
+            &[&parent],
+        )
+        .unwrap()
+    };
+    let commit = repo.find_commit(oid).unwrap();
+    let branch = repo.branch(FEATURE_BRANCH, &commit, false).unwrap();
+    let checkout = fixture.path.join(FEATURE_WORKTREE_PATH);
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    repo.worktree(FEATURE_WORKTREE_NAME, &checkout, Some(&options)).unwrap();
+    let linked = Repository::open(&checkout).unwrap();
+    linked.set_head_detached(oid).unwrap();
+    let snapshot = repo.commondir().join("gitvane-merge-cleanup-Ab1234");
+    std::fs::create_dir(&snapshot).unwrap();
+    std::fs::rename(linked.path(), snapshot.join("admin")).unwrap();
+    drop(linked);
+    std::fs::remove_dir_all(&checkout).unwrap();
+    repo.find_branch(FEATURE_BRANCH, git2::BranchType::Local).unwrap().delete().unwrap();
+    assert!(snapshot.join("admin/index").is_file());
+    repo.reference_symbolic(
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/renamed",
+        true,
+        "missing remote default",
+    )
+    .unwrap();
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    let outcome = &result.cleanup_recovery[0];
+    assert_eq!(outcome.path, snapshot.to_str().unwrap());
+    if reachable {
+        assert_eq!(outcome.status, shared_types::StagedPathStatus::Completed);
+        assert!(!snapshot.exists());
+    } else {
+        assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+        assert!(outcome.detail.as_ref().unwrap().contains("unreachable"));
+        assert!(snapshot.join("admin/index").is_file());
+        assert_eq!(
+            std::fs::read_to_string(snapshot.join("admin/HEAD")).unwrap().trim(),
+            oid.to_string()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_drops_orphaned_admin_snapshot_with_reachable_head() {
+    prune_orphaned_admin_snapshot(true);
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_keeps_orphaned_admin_snapshot_with_unreachable_head() {
+    prune_orphaned_admin_snapshot(false);
 }

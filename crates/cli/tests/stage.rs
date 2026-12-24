@@ -147,7 +147,7 @@ fn stage_deleted_tracked_directory_removes_its_index_entries() {
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     fixture
         .repo
         .commit(Some("HEAD"), &signature, &signature, "add directory", &tree, &[&parent])

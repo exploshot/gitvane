@@ -263,15 +263,14 @@ async fn filtered_worktree_refuses_microvm_before_launch() {
         let scratch = tempfile::tempdir().expect("scratch");
         let repository_path = scratch.path().join("repository");
         let repository = git2::Repository::init(&repository_path).expect("repository");
-        std::fs::write(repository_path.join(INITIAL_FILE), INITIAL_CONTENT).expect("initial file");
-        let mut index = repository.index().expect("index");
-        index.add_path(Path::new(INITIAL_FILE)).expect("initial stage");
-        index.write().expect("index write");
-        let tree = repository.find_tree(index.write_tree().expect("tree id")).expect("tree");
-        let author = git2::Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("author");
-        repository
-            .commit(Some("HEAD"), &author, &author, INITIAL_COMMIT_MESSAGE, &tree, &[])
-            .expect("initial commit");
+        let author = git_fixtures::signature(AUTHOR_NAME, AUTHOR_EMAIL);
+        git_fixtures::commit_path(
+            &repository,
+            INITIAL_FILE,
+            INITIAL_CONTENT,
+            INITIAL_COMMIT_MESSAGE,
+            &author,
+        );
         let common = repository.commondir().canonicalize().expect("common directory");
         let repository_text = repository_path.to_str().expect("repository path");
         let mut initial = record(RunState::Queued, common.to_str().expect("common path"), None);

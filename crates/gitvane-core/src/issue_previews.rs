@@ -21,12 +21,13 @@ where
         TrackerPreviewOperation::Lookup { repo_path, connection_id, issue_id, request_id } => {
             let outcome = match request_id {
                 Some(request_id) => {
-                    issue_trackers::preview_request_admitted(
+                    issue_trackers::preview_request_mode_admitted(
                         service,
                         repo_path,
                         connection_id,
                         issue_id,
                         request_id,
+                        false,
                         admitted,
                     )
                     .await?
@@ -57,12 +58,13 @@ where
             Ok(TrackerPreviewResult::Warmed(outcomes))
         }
         TrackerPreviewOperation::Refresh { repo_path, connection_id, issue_id, request_id } => {
-            let outcome = issue_trackers::preview_refresh_admitted(
+            let outcome = issue_trackers::preview_request_mode_admitted(
                 service,
                 repo_path,
                 connection_id,
                 issue_id,
                 request_id,
+                true,
                 admitted,
             )
             .await?;

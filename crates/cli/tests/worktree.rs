@@ -72,7 +72,7 @@ fn worktree_add_detached_uses_the_commit_oid_and_repository_root() {
     let fixture = common::repository();
     let original = fixture.repo.find_commit(fixture.head).unwrap();
     let tree = original.tree().unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let later =
         fixture.repo.commit(None, &signature, &signature, "later", &tree, &[&original]).unwrap();
     let oid = fixture.head.to_string();
@@ -520,7 +520,7 @@ fn worktree_add_new_branch_from_revision_uses_that_commit() {
     let fixture = common::repository();
     let tree = fixture.repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let advanced = fixture
         .repo
         .commit(Some("HEAD"), &signature, &signature, "advance", &tree, &[&parent])

@@ -246,7 +246,6 @@ pub const TRIAGE_UPDATED: &str = "Last updated";
 pub const TRIAGE_DESCRIPTION: &str = "Description";
 pub const TRIAGE_FILES: &str = "Attachments";
 pub const TRIAGE_COMMENTS: &str = "Comments";
-pub const TRIAGE_LINKS: &str = "Linked issues";
 pub const TRIAGE_MARK: &str = "Triage · Space";
 pub const TRIAGE_UNMARK: &str = "Unmark · U";
 pub const TRIAGE_CHANGED: &str = "Updated since triage";

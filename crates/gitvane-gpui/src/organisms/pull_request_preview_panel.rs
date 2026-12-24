@@ -39,6 +39,29 @@ pub(super) fn preview_controls(
         let action = RepositoryPullRequestsAction::Preview(side, action);
         secondary_button(id, label, action_click(on_action, action))
     };
+    let approval = || {
+        view.approval.map(|approval| {
+            let (id, label) = match approval {
+                PreviewApproval::Configuration => (PR_PREVIEW_APPROVE_ID, copy::PREVIEW_APPROVE),
+                PreviewApproval::Hosts => (PR_PREVIEW_ALLOW_HOSTS_ID, copy::PREVIEW_ALLOW_HOSTS),
+            };
+            control(id, label, PreviewAction::Approve(approval))
+        })
+    };
+    let controls = [
+        (
+            view.can_configure,
+            PR_PREVIEW_CONFIGURE_ID,
+            copy::PREVIEW_CONFIGURE,
+            PreviewAction::Configure,
+        ),
+        (view.can_export, PR_PREVIEW_EXPORT_ID, copy::PREVIEW_EXPORT, PreviewAction::Export),
+        (view.can_start, PR_PREVIEW_START_ID, start_label, PreviewAction::Start),
+        (view.can_stop, PR_PREVIEW_STOP_ID, copy::PREVIEW_STOP, PreviewAction::Stop),
+        (view.can_clean, PR_PREVIEW_STOP_ID, copy::PREVIEW_CLEAN, PreviewAction::Stop),
+        (view.can_refresh, PR_PREVIEW_REFRESH_ID, copy::PREVIEW_REFRESH, PreviewAction::Refresh),
+        (view.can_close, PR_PREVIEW_CLOSE_ID, copy::PREVIEW_CLOSE, PreviewAction::Close),
+    ];
     ruled_section(selector)
         .child(section_title(title))
         .child(
@@ -50,47 +73,13 @@ pub(super) fn preview_controls(
                         PreviewAction::Open(view.number),
                     )
                 }))
-                .children(view.approval.map(|approval| {
-                    let (id, label) = match approval {
-                        PreviewApproval::Configuration => {
-                            (PR_PREVIEW_APPROVE_ID, copy::PREVIEW_APPROVE)
-                        }
-                        PreviewApproval::Hosts => {
-                            (PR_PREVIEW_ALLOW_HOSTS_ID, copy::PREVIEW_ALLOW_HOSTS)
-                        }
-                    };
-                    control(id, label, PreviewAction::Approve(approval))
-                }))
-                .children(view.can_configure.then(|| {
-                    control(
-                        PR_PREVIEW_CONFIGURE_ID,
-                        copy::PREVIEW_CONFIGURE,
-                        PreviewAction::Configure,
-                    )
-                }))
-                .children(view.can_export.then(|| {
-                    control(PR_PREVIEW_EXPORT_ID, copy::PREVIEW_EXPORT, PreviewAction::Export)
-                }))
+                .children(approval())
                 .children(
-                    view.can_start
-                        .then(|| control(PR_PREVIEW_START_ID, start_label, PreviewAction::Start)),
-                )
-                .children(
-                    view.can_stop.then(|| {
-                        control(PR_PREVIEW_STOP_ID, copy::PREVIEW_STOP, PreviewAction::Stop)
-                    }),
-                )
-                .children(
-                    view.can_clean.then(|| {
-                        control(PR_PREVIEW_STOP_ID, copy::PREVIEW_CLEAN, PreviewAction::Stop)
-                    }),
-                )
-                .children(view.can_refresh.then(|| {
-                    control(PR_PREVIEW_REFRESH_ID, copy::PREVIEW_REFRESH, PreviewAction::Refresh)
-                }))
-                .children(view.can_close.then(|| {
-                    control(PR_PREVIEW_CLOSE_ID, copy::PREVIEW_CLOSE, PreviewAction::Close)
-                })),
+                    controls
+                        .into_iter()
+                        .filter(|(visible, ..)| *visible)
+                        .map(|(_, id, label, action)| control(id, label, action)),
+                ),
         )
         .children(view.notice.map(muted_text))
         .children(view.phase.map(muted_text))

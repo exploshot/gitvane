@@ -56,9 +56,7 @@ impl Fixture {
     }
 
     fn stage(&self, path: &str) {
-        let mut index = self.repo.index().unwrap();
-        index.add_path(Path::new(path)).unwrap();
-        index.write().unwrap();
+        test_support::stage(&self.repo, path);
     }
 
     fn selection(&self, staged: bool) -> HunkSelection {

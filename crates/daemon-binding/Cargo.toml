@@ -20,7 +20,6 @@ store = { workspace = true }
 shared-errors = { workspace = true }
 serde = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "time"] }
-getrandom = { workspace = true }
 
 [dev-dependencies]
 test-support = { workspace = true }

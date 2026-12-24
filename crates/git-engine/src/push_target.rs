@@ -78,6 +78,7 @@ pub fn publish_push_target(
         source_branch: branch_ref,
         destination_branch: branch_push_ref(&destination_branch),
         expected_remote_oid: None,
+        skip_lfs_push: false,
         no_verify: false,
     })
 }
@@ -180,6 +181,7 @@ pub fn configured_push_target(
         source_branch: branch_ref.to_owned(),
         destination_branch: branch_push_ref(&destination_branch),
         expected_remote_oid: None,
+        skip_lfs_push: false,
         no_verify: false,
     })
 }

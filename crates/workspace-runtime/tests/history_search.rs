@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::Arc;
 
 use shared_types::{HistorySearchMode, HistorySearchRequest, JobId, JobPhase};
@@ -13,13 +12,8 @@ async fn history_search_uses_the_repository_scheduler_and_reports_examined_commi
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
     let repo = git2::Repository::init(path).unwrap();
-    std::fs::write(path.join("code.txt"), "needle\n").unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new("code.txt")).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("Search", "search@example.test").unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, "add", &tree, &[]).unwrap();
+    let signature = git_fixtures::signature("Search", "search@example.test");
+    git_fixtures::commit_path(&repo, "code.txt", "needle\n", "add", &signature);
     let scope = Arc::new(RepositoryScope::default());
     scope
         .grant_repository_identity(

@@ -485,13 +485,6 @@ pub struct CloneCancelOutcome {
     pub accepted: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LocalCloneProgressEvent {
-    pub job_id: RemoteCloneJobId,
-    pub update: CloneJobUpdate,
-}
-
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

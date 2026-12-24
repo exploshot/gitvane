@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{AUTHOR, EMAIL, TRACKED, assert_success, gv_in, json_in};
+use common::{TRACKED, assert_success, gv_in, json_in};
 use std::path::Path;
 use std::process::Output;
 
@@ -28,7 +28,7 @@ fn patch_with_multiple_paths_matches_stock_git() {
     }
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[&parent]).unwrap();
     for path in [FIRST, SECOND, OTHER] {
@@ -89,7 +89,7 @@ fn directory_patch_includes_all_descendants_and_excludes_siblings() {
     }
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[&parent]).unwrap();
     for path in [FIRST, SECOND, SIBLING] {
@@ -141,7 +141,7 @@ fn directory_patch_keeps_a_rename_across_its_boundary() {
     index.add_path(Path::new(SOURCE)).unwrap();
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     let old = fixture
         .repo
@@ -195,7 +195,7 @@ fn trailing_slash_excludes_a_deleted_file_replaced_by_an_untracked_directory() {
     index.add_path(Path::new(COLLISION)).unwrap();
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     fixture
         .repo
@@ -231,7 +231,7 @@ fn positional_hunk_range_matches_two_revisions_and_explicit_range() {
     index.add_path(Path::new(TRACKED)).unwrap();
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     let new = fixture
         .repo
@@ -263,7 +263,7 @@ fn range_rename_matches_git_status_and_keeps_only_the_edit() {
     index.add_path(Path::new(TRACKED)).unwrap();
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     let old = fixture
         .repo
@@ -412,7 +412,7 @@ fn working_tree_cached_and_range_diff_modes_match_stock_git() {
     index.add_path(Path::new(OTHER)).unwrap();
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let first = fixture.repo.find_commit(fixture.head).unwrap();
     let second = fixture
         .repo

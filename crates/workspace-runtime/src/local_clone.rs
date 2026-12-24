@@ -14,10 +14,6 @@ use crate::repository_scope::{RepositoryScope, repository_identity_from_director
 
 const LOCAL_CLONE_JOB_ID_PREFIX: &str = "local-clone-";
 const LOCAL_CLONE_JOB_ID_RANDOM_BYTES: usize = 16;
-const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
-const HEX_CHARS_PER_BYTE: usize = 2;
-const HEX_HIGH_NIBBLE_BITS: u32 = 4;
-const HEX_NIBBLE_MASK: u8 = 0x0f;
 const LOCAL_CLONE_JOB_ID_RANDOM_FAILED: &str = "local clone job id generation failed";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,14 +102,8 @@ impl LocalCloneRegistry {
 }
 
 fn next_local_clone_job_id() -> Result<RemoteCloneJobId> {
-    let mut bytes = [0u8; LOCAL_CLONE_JOB_ID_RANDOM_BYTES];
-    getrandom::fill(&mut bytes)
+    let suffix = crate::random_hex::random_hex::<LOCAL_CLONE_JOB_ID_RANDOM_BYTES>()
         .map_err(|_| Error::Validation { reason: LOCAL_CLONE_JOB_ID_RANDOM_FAILED.to_owned() })?;
-    let mut suffix = String::with_capacity(bytes.len() * HEX_CHARS_PER_BYTE);
-    for byte in bytes {
-        suffix.push(HEX_DIGITS[(byte >> HEX_HIGH_NIBBLE_BITS) as usize] as char);
-        suffix.push(HEX_DIGITS[(byte & HEX_NIBBLE_MASK) as usize] as char);
-    }
     RemoteCloneJobId::try_from(format!("{LOCAL_CLONE_JOB_ID_PREFIX}{suffix}"))
 }
 

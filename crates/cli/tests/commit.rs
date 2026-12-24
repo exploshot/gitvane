@@ -12,11 +12,6 @@ const NEW_FILE: &str = "extra.txt";
 const MESSAGE: &str = "add extra file";
 const AMENDED_MESSAGE: &str = "add extra file, amended";
 
-fn stage_new_file(path: &Path, repo: &git2::Repository, name: &str, content: &str) {
-    fs::write(path.join(name), content).unwrap();
-    test_support::stage(repo, name);
-}
-
 fn json_without_identity<I, S>(repository: &Path, arguments: I) -> (i32, serde_json::Value)
 where
     I: IntoIterator<Item = S>,
@@ -54,7 +49,7 @@ fn commit_lint_is_advisory_and_preserves_commit_outcome() {
         ("second.txt", "fix(editor): keep draft"),
         ("third.txt", "feat(editor): show hints"),
     ] {
-        stage_new_file(&fixture.path, &fixture.repo, path, "content\n");
+        test_support::write_and_stage(&fixture.repo, path, "content\n");
         let mut index = fixture.repo.index().unwrap();
         let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
         let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
@@ -63,7 +58,7 @@ fn commit_lint_is_advisory_and_preserves_commit_outcome() {
             .commit(Some("HEAD"), &signature, &signature, subject, &tree, &[&parent])
             .unwrap();
     }
-    stage_new_file(&fixture.path, &fixture.repo, NEW_FILE, "content\n");
+    test_support::write_and_stage(&fixture.repo, NEW_FILE, "content\n");
     let (exit, reply) = json_in(&fixture.path, ["commit", "--lint", "-m", MESSAGE]);
     assert_eq!(exit, 0);
     common::assert_success(&reply, "commit", "createCommit");
@@ -91,7 +86,7 @@ fn repo_identity_reports_null_without_configured_identity() {
 fn commit_creates_commit_from_staged_tree() {
     let fixture = repository();
     configure_identity(&fixture.repo);
-    stage_new_file(&fixture.path, &fixture.repo, NEW_FILE, "content\n");
+    test_support::write_and_stage(&fixture.repo, NEW_FILE, "content\n");
     let (exit, reply) = json_in(&fixture.path, ["commit", "-m", MESSAGE]);
     assert_eq!(exit, 0);
     common::assert_success(&reply, "commit", "createCommit");
@@ -127,7 +122,7 @@ fn commit_refuses_when_nothing_is_staged() {
 fn commit_amend_replaces_head_message_and_tree() {
     let fixture = repository();
     configure_identity(&fixture.repo);
-    stage_new_file(&fixture.path, &fixture.repo, NEW_FILE, "content\n");
+    test_support::write_and_stage(&fixture.repo, NEW_FILE, "content\n");
     let (exit, reply) = json_in(&fixture.path, ["commit", "-m", AMENDED_MESSAGE, "--amend"]);
     assert_eq!(exit, 0);
     common::assert_success(&reply, "commit", "amendCommit");

@@ -3,6 +3,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+use test_support::commit_blob_tree;
 
 use git_engine::{
     AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest,
@@ -90,14 +91,7 @@ fn commit(
     content: &str,
     message: &str,
 ) -> Oid {
-    test_support::commit_blob_tree(
-        repository,
-        reference,
-        parents,
-        &[(FILE_NAME, content)],
-        message,
-        &signature(),
-    )
+    commit_blob_tree(repository, reference, parents, &[(FILE_NAME, content)], message, &signature())
 }
 
 fn create_request(id: &str, base: Oid, head: Oid) -> CreateLocalPullRequestRequest {

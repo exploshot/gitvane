@@ -6,16 +6,14 @@ use git2::Repository;
 use review_analysis::{
     ReviewAnalysisCallbacks, ReviewHotspotInput, ReviewOrderRuleInput,
     analyze_pull_request_with_rules_and_hotspots, validate_review_analysis,
-    validate_review_analysis_with_rules,
 };
 use shared_errors::{Error, ReviewOrderRuleSource};
 use shared_types::{
     REVIEW_ORDER_RULE_TABLE_VERSION, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope,
-    ReviewDerivationRule, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
-    ReviewInventoryFile, ReviewNodeId, ReviewOrderReason, ReviewOrderRuleOverride,
-    ReviewOrderRuleTable, ReviewOrderRules, ReviewRelationEvidence, ReviewRelationKind,
-    ReviewStack, ReviewStackCohesion, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
-    provider::ProviderKind,
+    ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
+    ReviewNodeId, ReviewOrderReason, ReviewOrderRuleOverride, ReviewOrderRuleTable,
+    ReviewOrderRules, ReviewRelationEvidence, ReviewRelationKind, ReviewStack, ReviewStackCohesion,
+    UNRELATED_STACK_ID, UNRELATED_STACK_TITLE, provider::ProviderKind,
 };
 use tempfile::TempDir;
 use test_support::{commit_worktree as commit, write_files};
@@ -47,9 +45,6 @@ const REPOSITORY_ID: &str = "repository-1";
 const OTHER_REPOSITORY_ID: &str = "repository-2";
 const SPLIT_STACK_MAXIMUM: u32 = 2;
 const SPLIT_STACK_COUNT: usize = 3;
-const UNMATCHED_SOURCE_GLOB: &str = "nothing/*.in";
-const UNMATCHED_DERIVED_GLOB: &str = "nothing/*.out";
-const DIGEST_MISMATCH: &str = "review analysis rule digest does not match the effective rules";
 const REMOVED_DEFINITION_PATH: &str = "src/removed.rs";
 const NEW_CALLER_PATH: &str = "src/new_caller.rs";
 const NEW_DEFINITION_PATH: &str = "src/active.rs";
@@ -1206,56 +1201,6 @@ fn a_repository_override_replaces_the_global_table() {
         split_stack_table().digest(),
         "an override for another repository displaced the global table"
     );
-}
-
-#[test]
-fn cache_validation_keys_on_the_rule_digest_not_the_rule_version() {
-    let fixture = fixture();
-    let path = repository_path(&fixture);
-    let defaults = ReviewOrderRules::default();
-    let analysis = analyze_with(&fixture, &defaults);
-    let (defaults_table, defaults_source) = defaults.resolve(REPOSITORY_ID);
-    validate_review_analysis_with_rules(
-        &path,
-        &analysis,
-        &fixture.inventory,
-        defaults_table,
-        &defaults_source,
-    )
-    .expect("the analysis validates against the rules that produced it");
-
-    let inert_rule = rules_with(
-        ReviewOrderRuleTable {
-            derivations: vec![ReviewDerivationRule {
-                kind: ReviewRelationKind::GeneratedFrom,
-                source_glob: UNMATCHED_SOURCE_GLOB.to_string(),
-                derived_glob: UNMATCHED_DERIVED_GLOB.to_string(),
-            }],
-            ..Default::default()
-        },
-        Vec::new(),
-    );
-    let rebuilt = analyze_with(&fixture, &inert_rule);
-    assert_eq!(rebuilt.order_rule_version, analysis.order_rule_version);
-    assert_ne!(
-        rebuilt.order_rule_digest, analysis.order_rule_digest,
-        "an inert rule change left the digest unchanged"
-    );
-    assert_eq!(rebuilt.relations.len(), EXPECTED_RELATION_COUNT);
-    assert_eq!(rebuilt.stacks, analysis.stacks);
-    assert_eq!(rebuilt.relations, analysis.relations);
-
-    let (inert_table, inert_source) = inert_rule.resolve(REPOSITORY_ID);
-    match validate_review_analysis_with_rules(
-        &path,
-        &analysis,
-        &fixture.inventory,
-        inert_table,
-        &inert_source,
-    ) {
-        Err(Error::Validation { reason }) => assert_eq!(reason, DIGEST_MISMATCH),
-        other => panic!("a stale rule digest was accepted: {other:?}"),
-    }
 }
 
 #[test]

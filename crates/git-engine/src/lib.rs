@@ -137,8 +137,7 @@ mod working_file;
 mod worktrees;
 
 pub use agent_snapshot::{
-    AgentSnapshotSession, HarvestedRef, MICROVM_WORKTREE_GIT_DIRECTORY, ObjectSnapshot,
-    create_agent_object_snapshot, discard_unstarted_microvm_worktree_gitdir, harvest_microvm_ref,
+    MICROVM_WORKTREE_GIT_DIRECTORY, discard_unstarted_microvm_worktree_gitdir,
     reconcile_microvm_worktree_gitdir, stage_microvm_worktree_gitdir,
 };
 pub use agent_worktrees::{
@@ -537,8 +536,7 @@ pub use branch_hygiene::{
 mod branch_removal;
 pub use branch_removal::{
     BRANCH_REMOVAL_BACKUP_REF_PREFIX, BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
-    delete_branch_if_tip, remove_branch_and_worktree, stage_branch_and_worktree_removal,
-    undo_branch_removal,
+    remove_branch_and_worktree, stage_branch_and_worktree_removal, undo_branch_removal,
 };
 mod stack_merge_detection;
 pub use stack_merge_detection::{

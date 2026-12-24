@@ -1,7 +1,7 @@
 use crate::common;
 
 use clap::Parser;
-use common::{AUTHOR, EMAIL, assert_failure, commit_on, gv_in, json_in};
+use common::{assert_failure, commit_on, gv_in, json_in};
 use gitvane_cli::{Cli, Command};
 const PAGED_GRAPH_LIMIT: usize = 2;
 const SILENT_GRAPH_BOUNDARY: usize = 256;
@@ -243,7 +243,7 @@ fn graph_page_excludes_a_hidden_seed_reference() {
 fn graph_includes_a_detached_head_commit_and_its_parent() {
     let fixture = common::repository();
     let tree = fixture.repo.find_commit(fixture.head).unwrap().tree().unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     let detached =
         fixture.repo.commit(None, &signature, &signature, "detached", &tree, &[&parent]).unwrap();
@@ -280,7 +280,7 @@ fn graph_single_row_page_renders_parent_lanes_beyond_the_page() {
 #[test]
 fn graph_exposes_continuation_past_the_old_silent_boundary() {
     let fixture = common::repository();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = crate::common::signature();
     let mut parent = fixture.head;
     let expected_count = SILENT_GRAPH_BOUNDARY + 1;
     for index in 1..expected_count {

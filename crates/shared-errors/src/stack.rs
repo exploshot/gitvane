@@ -102,10 +102,6 @@ pub enum StackRejection {
     ForeignMembershipChoiceDuplicated { tool: String, branch_name: String },
     #[error("{tool} import needs a membership choice for branch '{branch_name}'")]
     ForeignMembershipChoiceUnanswered { tool: String, branch_name: String },
-    #[error(
-        "join branch '{branch_name}' waits on unmerged parents: {unmerged_secondary_parents:?}"
-    )]
-    JoinMergeGateClosed { branch_name: String, unmerged_secondary_parents: Vec<String> },
     #[error("ancestry walk from '{descendant_oid}' exceeded {max_commits} commits")]
     AncestryWalkBoundExceeded { descendant_oid: String, max_commits: usize },
     #[error("repository holds more than {max} local branches to scan for stacks")]
@@ -186,17 +182,6 @@ pub enum StackRejection {
     NativeChainOverrideIneligible { fork_branch: String, native_child_branch: String },
     #[error("stack navigation markers in '{branch_name}' description are duplicated or malformed")]
     StackNavigationMarkersCorrupted { branch_name: String },
-    #[error(
-        "stack navigation block for '{branch_name}' would grow the description to {size} \
-         bytes, more than the {max} bound"
-    )]
-    StackNavigationBodyTooLarge { branch_name: String, size: usize, max: usize },
-    #[error("branch name '{branch_name}' cannot be rendered into a stack navigation block")]
-    StackNavigationBranchNameUnrenderable { branch_name: String },
-    #[error("stack navigation position {index} of {count} for '{branch_name}' is out of range")]
-    StackNavigationPositionOutOfRange { branch_name: String, index: u32, count: u32 },
-    #[error("stack navigation join for '{branch_name}' has no secondary parents")]
-    StackNavigationJoinWithoutSecondaryParents { branch_name: String },
     #[error("{command}: stack repository_identity '{actual}' does not match target '{expected}'")]
     RepositoryIdentityMismatch { command: String, expected: String, actual: String },
     #[error("{command}: stack '{stack_id}' already exists in the local store")]

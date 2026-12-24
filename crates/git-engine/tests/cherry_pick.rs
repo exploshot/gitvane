@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::process::Command;
 
 use test_support::write_and_stage as stage;
 
@@ -213,7 +212,7 @@ fn a_sequence_given_up_with_a_reset_is_forgotten_without_losing_picks_or_staged_
     assert_conflicted(cherry_pick_commits(path(&fixture), &picks, ENVIRONMENT));
     let applied = head(&fixture.local);
     let reset =
-        Command::new("git").args(["-C", path(&fixture), "reset", "--hard"]).output().unwrap();
+        test_support::git_command(path(&fixture)).args(["reset", "--hard"]).output().unwrap();
     assert!(reset.status.success(), "{reset:?}");
     assert_eq!(open_sequence(&fixture), Some(OpenSequence::AbortDiscards));
     let repo = Repository::open(path(&fixture)).unwrap();

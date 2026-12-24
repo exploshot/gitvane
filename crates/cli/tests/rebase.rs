@@ -44,14 +44,12 @@ struct RebaseFixture {
 
 fn commit_on_head(
     repo: &git2::Repository,
-    path: &Path,
     file: &str,
     content: &str,
     message: &str,
     parent: git2::Oid,
 ) -> git2::Oid {
-    fs::write(path.join(file), content).unwrap();
-    test_support::stage(repo, file);
+    test_support::write_and_stage(repo, file, content);
     test_support::commit_staged_to(repo, Some("HEAD"), &[parent], message, &signature())
 }
 
@@ -81,11 +79,11 @@ fn build(conflicting: bool) -> RebaseFixture {
     repo.checkout_head(Some(&mut checkout)).unwrap();
 
     let topic1 = if conflicting {
-        commit_on_head(&repo, &path, SHARED_FILE, "topic-change\n", TOPIC1_MESSAGE, base)
+        commit_on_head(&repo, SHARED_FILE, "topic-change\n", TOPIC1_MESSAGE, base)
     } else {
-        commit_on_head(&repo, &path, TOPIC_FILE_1, "t1\n", TOPIC1_MESSAGE, base)
+        commit_on_head(&repo, TOPIC_FILE_1, "t1\n", TOPIC1_MESSAGE, base)
     };
-    let topic2 = commit_on_head(&repo, &path, TOPIC_FILE_2, "t2\n", TOPIC2_MESSAGE, topic1);
+    let topic2 = commit_on_head(&repo, TOPIC_FILE_2, "t2\n", TOPIC2_MESSAGE, topic1);
 
     let base_tree = base_commit.tree().unwrap();
     let mut builder = repo.treebuilder(Some(&base_tree)).unwrap();

@@ -1,17 +1,13 @@
 #![cfg(unix)]
 
+use crate::clone_fixture::{NoStoredCredentials, request, request_from};
+
 use std::fs;
-use std::path::Path;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use git_engine::{CredentialSource, MissingCredentialSource, RepositoryCredentials};
 use shared_errors::{Error, RemoteCloneRefusal, Result};
-use shared_types::remote_clone::{
-    CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneJobUpdate,
-    CloneUrl, RemoteCloneRequest,
-};
+use shared_types::remote_clone::{CloneCompletion, CloneJobUpdate};
 use shared_types::remote_protocol::RemoteCloneJobId;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
@@ -19,30 +15,7 @@ use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
-const FIXTURE_URL: &str = "https://fixture.example.test/srv/repo.git";
 const WAIT_DEADLINE: Duration = Duration::from_secs(10);
-
-struct NoStoredCredentials;
-
-impl RepositoryCredentials for NoStoredCredentials {
-    fn for_repository(&self, _: &Path, _: Arc<AtomicBool>) -> Arc<dyn CredentialSource> {
-        Arc::new(MissingCredentialSource)
-    }
-}
-
-fn request(destination: &Path) -> RemoteCloneRequest {
-    request_from(FIXTURE_URL, destination)
-}
-
-fn request_from(url: &str, destination: &Path) -> RemoteCloneRequest {
-    RemoteCloneRequest::new(
-        CloneUrl::try_from(url.to_owned()).unwrap(),
-        CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
-        CloneCredentialMode::HostCredentials,
-        CloneDepthMode::Full,
-    )
-    .unwrap()
-}
 
 #[derive(Default)]
 struct RecordingPublisher {

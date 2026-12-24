@@ -33,14 +33,6 @@ pub fn parse_agent_run_choice(value: &str) -> Option<RepositoryAgentChoice> {
     }
 }
 
-pub fn agent_run_choice_text(choice: RepositoryAgentChoice) -> &'static str {
-    match choice {
-        RepositoryAgentChoice::NotAllowed => AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
-        RepositoryAgentChoice::OnThisComputer => AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
-        RepositoryAgentChoice::InMicroVm => AGENT_RUN_CHOICE_MICROVM_TEXT,
-    }
-}
-
 pub fn agent_run_fork_confirmation_prompt(short_commit: &str) -> String {
     format!("{AGENT_RUN_FORK_CONFIRMATION_PREFIX}{short_commit}?")
 }

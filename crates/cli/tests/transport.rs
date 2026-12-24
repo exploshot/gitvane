@@ -1,4 +1,5 @@
 use crate::common;
+use test_support::commit_child_tree;
 
 use common::{assert_failure, assert_success, json_in};
 use gitvane_cli::reply::{EXIT_CONFLICT, EXIT_CREDENTIAL, EXIT_REFUSED};
@@ -141,7 +142,7 @@ fn add_remote(repo: &git2::Repository, name: &str, bare_path: &Path) {
 
 fn commit_in_bare(bare: &git2::Repository, branch: &str, parent: git2::Oid) -> git2::Oid {
     let signature = test_support::signature("Remote fixture", "remote@example.invalid");
-    test_support::commit_child_tree(
+    commit_child_tree(
         bare,
         Some(&format!("refs/heads/{branch}")),
         parent,
@@ -178,7 +179,7 @@ fn push_publishes_lightweight_and_annotated_tags() {
     const ANNOTATED_TAG: &str = "ann1";
 
     let fixture = common::repository();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     fixture
         .repo
         .tag_lightweight(
@@ -259,11 +260,23 @@ fn push_set_upstream_publishes_a_new_branch_from_mismatched_or_missing_upstream(
     fixture.repo.branch(name, &commit, false).unwrap();
     fixture.repo.set_head(&format!("refs/heads/{name}")).unwrap();
     let (exit, reply) = json_in(&fixture.path, ["push", "--set-upstream"]);
-    assert_eq!(reply["code"], "branch_upstream_refused", "{exit}: {reply}");
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "push", "pushRefspec");
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
     let published = bare.find_reference(&format!("refs/heads/{name}")).unwrap();
     assert_eq!(published.target(), Some(fixture.head));
     assert!(bare.find_reference(name).is_err());
+    let local = fixture.repo.find_branch(name, git2::BranchType::Local).unwrap();
+    assert_eq!(
+        local.upstream().unwrap().get().name().unwrap(),
+        format!("refs/remotes/origin/{name}")
+    );
+    let config = fixture.repo.config().unwrap();
+    assert_eq!(config.get_string(&format!("branch.{name}.remote")).unwrap(), "origin");
+    assert_eq!(
+        config.get_string(&format!("branch.{name}.merge")).unwrap(),
+        format!("refs/heads/{name}")
+    );
 
     let name = "ci/3943";
     let mut branch = fixture.repo.branch(name, &commit, false).unwrap();
@@ -347,8 +360,8 @@ fn fetch_pruning_configuration_matches_git() {
                 config.set_bool(REMOTE_PRUNE, value).unwrap();
             }
         }
-        let mut stock_command = ProcessCommand::new("git");
-        stock_command.arg("-C").arg(&stock_path).args(["fetch", "origin"]);
+        let mut stock_command = test_support::git_command(&stock_path);
+        stock_command.args(["fetch", "origin"]);
         let mut gv_arguments = vec!["fetch", "origin"];
         if flag {
             stock_command.arg("--prune");
@@ -413,7 +426,7 @@ fn pull_without_policy_fetches_divergence_then_requests_a_policy() {
     assert_eq!(seeded.0, 0, "{}", seeded.1);
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     let tree = parent.tree().unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let local_tip = fixture
         .repo
         .commit(Some("HEAD"), &signature, &signature, "local", &tree, &[&parent])
@@ -448,7 +461,7 @@ fn pull_fast_forward_refusal_matches_git_exit_and_preserves_head() {
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let local_tip = fixture
         .repo
         .commit(Some("HEAD"), &signature, &signature, "local change", &tree, &[&parent])
@@ -499,7 +512,7 @@ fn pull_rebase_conflict_uses_native_pause_and_cli_continuation() {
     index.write().unwrap();
     let local_tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let local_tip = fixture
         .repo
         .commit(Some("HEAD"), &signature, &signature, "local change", &local_tree, &[&parent])
@@ -702,7 +715,7 @@ fn push_refspec_refuses_stale_expected_oid_and_non_fast_forward() {
 fn a_full_branch_destination_stays_a_branch_for_a_tag_source() {
     let fixture = common::repository();
     let head = fixture.repo.find_object(fixture.head, None).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     fixture.repo.tag("v1", &head, &signature, "release", false).unwrap();
     let bare_path = init_bare_remote(fixture.temp.path(), "tag-source-remote.git");
     add_remote(&fixture.repo, "origin", &bare_path);
@@ -730,7 +743,7 @@ fn push_with_matching_expected_oid_replaces_diverged_remote_branch() {
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let signature = crate::common::signature();
     let local = fixture
         .repo
         .commit(Some("HEAD"), &signature, &signature, "local", &tree, &[&parent])

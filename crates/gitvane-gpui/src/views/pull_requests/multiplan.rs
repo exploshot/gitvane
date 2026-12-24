@@ -974,6 +974,7 @@ impl PullRequestPanel {
             )
             | None => {}
         }
+        self.share_presence(cx);
         cx.notify();
     }
 
@@ -1371,7 +1372,8 @@ impl PullRequestPanel {
     }
 
     fn share_presence(&mut self, cx: &mut Context<Self>) {
-        let shown = self.runtime.team_documents().show(self.multiplan.own_presence());
+        let own = self.multiplan.own_presence(&self.graph_bounds.get());
+        let shown = self.runtime.team_documents().show(own);
         self.report_unshared(shown, cx);
     }
 

@@ -18,7 +18,9 @@ pub use entry::{
     DocumentIdentity, EntryHeader, SpaceEntry, UpdateForm, UpdateOrigin, VerifiedUpdate,
 };
 pub use keys::{Acceptance, RecordChange, Seat, SpaceChange, SpaceKeys};
-pub use presence::{Anchor, AnchoredPoint, LivePresence, PRESENCE_FRAME_BYTES, PresenceFrame};
+pub use presence::{
+    Anchor, AnchoredPoint, LivePresence, PRESENCE_FRAME_BYTES, PresenceFrame, RelayedPresence,
+};
 pub use record::{MAX_SPACE_DEVICES, MemberId, RecordId};
 pub use secret::{RecoveryKey, SpaceIdentity};
 pub use wire::refuse;

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::mem::take;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -6,8 +7,8 @@ use shared_errors::{Error, RelaySpaceError, Result};
 use shared_types::PointerSharing;
 use store::SqlStore;
 use team_docs::{
-    Anchor, AnchoredPoint, DeviceId, KeyVault, LivePresence, PresenceFrame, SpaceIdentity,
-    SpaceKeys, refuse,
+    Anchor, AnchoredPoint, DeviceId, KeyVault, LivePresence, PresenceFrame, RelayedPresence,
+    SpaceId, SpaceIdentity, SpaceKeys, refuse,
 };
 use tokio::sync::{Notify, OnceCell};
 use tokio::time::{Instant, sleep_until};
@@ -16,6 +17,7 @@ use crate::live_spaces::space_identity;
 use crate::multiplan::now_ms;
 use crate::operational_settings::app_settings;
 use crate::presence::PRESENCE_LOCK_POISONED;
+use crate::relay_presence::RelayLink;
 use crate::space_programmes::{
     ProgrammeAuthor, ProgrammeChannel, is_in_a_space, programme_channels,
 };
@@ -26,6 +28,9 @@ const SILENT_AFTER: Duration = Duration::from_secs(10);
 const POINTER_IDLE: Duration = Duration::from_secs(30);
 const MOVED_AFTER: Duration = Duration::from_secs(5);
 const TYPING_HOLD: Duration = Duration::from_secs(3);
+const COUNTER_KEPT: Duration = Duration::from_secs(120);
+const RELAY_CLOCK_WINDOW_MS: u64 = 60_000;
+const CLOCK_APART: &str = "a member stays unseen over the relay: the clocks differ too much";
 const PLAN_REACH: i32 = 20 * PLAN_POINT_UNIT;
 pub const PLAN_POINT_UNIT: i32 = 1000;
 
@@ -57,6 +62,7 @@ pub enum Followed {
 }
 
 pub struct PresenceDelivery {
+    pub space: SpaceId,
     pub devices: Vec<DeviceId>,
     pub frame: Vec<u8>,
 }
@@ -121,9 +127,37 @@ struct Typed {
 }
 
 struct Heard {
-    counter: u64,
     at: Instant,
     state: LivePresence,
+}
+
+#[derive(Default)]
+struct Trust {
+    counters: HashMap<(Anchor, DeviceId), (u64, Instant)>,
+    devices: HashMap<String, (DeviceId, Instant)>,
+    clock_apart: HashSet<DeviceId>,
+}
+
+impl Trust {
+    fn newer(&mut self, frame: &PresenceFrame, now: Instant) -> bool {
+        self.counters.retain(|_, (_, at)| now.duration_since(*at) < COUNTER_KEPT);
+        let key = (frame.document, frame.author);
+        let newer = self.counters.get(&key).is_none_or(|(held, _)| *held < frame.counter);
+        if newer {
+            self.counters.insert(key, (frame.counter, now));
+        }
+        newer
+    }
+
+    fn seat(&mut self, device: String, author: DeviceId, now: Instant) {
+        let live_elsewhere = self.devices.iter().any(|(other, (held, at))| {
+            *held == author && *other != device && now.duration_since(*at) < SILENT_AFTER
+        });
+        if !live_elsewhere {
+            self.devices.retain(|_, (held, _)| *held != author);
+            self.devices.insert(device, (author, now));
+        }
+    }
 }
 
 #[derive(Default)]
@@ -138,6 +172,7 @@ struct Room {
     sent_at: Option<Instant>,
     counter: u64,
     heard: HashMap<(Anchor, DeviceId), Heard>,
+    trust: Trust,
 }
 
 fn within(at: Option<Instant>, hold: Duration, now: Instant) -> bool {
@@ -153,7 +188,8 @@ impl Room {
         if self.channels.is_empty() {
             return None;
         }
-        let wait = if self.changed { SEND_INTERVAL } else { HEARTBEAT };
+        let paced = self.channels.iter().map(|_| SEND_INTERVAL).sum();
+        let wait = if self.changed { paced } else { HEARTBEAT };
         Some(self.sent_at.map_or_else(Instant::now, |sent| sent + wait))
     }
 }
@@ -166,6 +202,7 @@ pub struct SpacePresence {
     aimed: Notify,
     due: Notify,
     heard: Notify,
+    relay: RelayLink,
 }
 
 impl SpacePresence {
@@ -178,6 +215,7 @@ impl SpacePresence {
             aimed: Notify::new(),
             due: Notify::new(),
             heard: Notify::new(),
+            relay: RelayLink::default(),
         }
     }
 
@@ -207,9 +245,13 @@ impl SpacePresence {
         if room.programme.as_deref() == programme {
             return Ok(());
         }
+        for channel in &room.channels {
+            self.relay.post(channel.keys.space(), None)?;
+        }
         *room = Room {
             programme: programme.map(str::to_owned),
             counter: room.counter,
+            trust: take(&mut room.trust),
             ..Room::default()
         };
         drop(room);
@@ -339,7 +381,7 @@ impl SpacePresence {
                 let frame =
                     PresenceFrame::seal(keys, &channel.identity, room.counter, document, &state)?;
                 let devices = channel.others().map(|(device, _)| device).collect();
-                Ok(PresenceDelivery { devices, frame })
+                Ok(PresenceDelivery { space: keys.space(), devices, frame })
             })
             .collect()
     }
@@ -350,13 +392,48 @@ impl SpacePresence {
     }
 
     pub fn hear(&self, from: &DeviceId, bytes: &[u8]) -> Result<()> {
-        if self.accept(from, bytes)? {
-            self.heard.notify_one();
+        let (space, frame) = self.opened(bytes)?;
+        if frame.author != *from {
+            return Err(refuse(RelaySpaceError::UnknownAuthor));
+        }
+        let mut room = self.room()?;
+        let now = Instant::now();
+        if room.trust.newer(&frame, now) {
+            self.take_in(&mut room, space, &frame, now);
         }
         Ok(())
     }
 
-    fn accept(&self, from: &DeviceId, bytes: &[u8]) -> Result<bool> {
+    pub fn hear_relayed(&self, relayed: RelayedPresence, direct: &HashSet<DeviceId>) -> Result<()> {
+        let RelayedPresence { space, device, data } = relayed;
+        let Some(data) = data else {
+            let left = self.room()?.trust.devices.remove(&device);
+            return match left {
+                Some((author, _)) if !direct.contains(&author) => self.forget(&author),
+                Some(_) | None => Ok(()),
+            };
+        };
+        let (sealed_for, frame) = self.opened(&data)?;
+        if sealed_for != space {
+            return Err(refuse(RelaySpaceError::WrongSpace));
+        }
+        let clock = u64::try_from(now_ms()?).map_err(|_| refuse(RelaySpaceError::Malformed))?;
+        let mut room = self.room()?;
+        if clock.abs_diff(frame.counter) > RELAY_CLOCK_WINDOW_MS {
+            if room.trust.clock_apart.insert(frame.author) {
+                tracing::warn!(author = %frame.author.fingerprint(), "{CLOCK_APART}");
+            }
+            return Ok(());
+        }
+        let now = Instant::now();
+        if room.trust.newer(&frame, now) {
+            room.trust.seat(device, frame.author, now);
+            self.take_in(&mut room, space, &frame, now);
+        }
+        Ok(())
+    }
+
+    fn opened(&self, bytes: &[u8]) -> Result<(SpaceId, PresenceFrame)> {
         let space = PresenceFrame::space(bytes)?;
         let keys = {
             let room = self.room()?;
@@ -364,32 +441,44 @@ impl SpacePresence {
             known.map(|channel| Arc::clone(&channel.keys))
         };
         let keys = keys.ok_or_else(|| refuse(RelaySpaceError::WrongSpace))?;
-        let frame = PresenceFrame::open(bytes, &keys)?;
-        if frame.author != *from {
-            return Err(refuse(RelaySpaceError::UnknownAuthor));
-        }
-        let now = Instant::now();
-        let mut room = self.room()?;
+        Ok((space, PresenceFrame::open(bytes, &keys)?))
+    }
+
+    fn take_in(&self, room: &mut Room, space: SpaceId, frame: &PresenceFrame, now: Instant) {
         let shown = room.channels.iter().any(|channel| {
             channel.document == frame.document
                 && channel.keys.space() == space
                 && channel.keys.role_of(frame.author).is_some()
         });
-        if !shown {
+        let changed = if shown {
+            let key = (frame.document, frame.author);
+            let changed = room.heard.get(&key).is_none_or(|held| held.state != frame.state);
+            room.heard.insert(key, Heard { at: now, state: frame.state });
+            changed
+        } else {
             let known = room.heard.len();
             room.heard.retain(|(_, author), heard| {
                 *author != frame.author || now.duration_since(heard.at) < MOVED_AFTER
             });
-            return Ok(known != room.heard.len());
+            known != room.heard.len()
+        };
+        if changed {
+            self.heard.notify_one();
         }
-        let key = (frame.document, frame.author);
-        let held = room.heard.get(&key);
-        if held.is_some_and(|held| held.counter >= frame.counter) {
-            return Ok(false);
-        }
-        let changed = held.is_none_or(|held| held.state != frame.state);
-        room.heard.insert(key, Heard { counter: frame.counter, at: now, state: frame.state });
-        Ok(changed)
+    }
+
+    pub fn relay(&self) -> &RelayLink {
+        &self.relay
+    }
+
+    pub fn relay_opened(&self) -> Result<()> {
+        self.wake(self.room()?);
+        Ok(())
+    }
+
+    pub fn relay_closed(&self) -> Result<()> {
+        self.room()?.trust.devices.clear();
+        self.relay.clear()
     }
 
     pub fn forget(&self, device: &DeviceId) -> Result<()> {

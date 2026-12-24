@@ -196,6 +196,9 @@ fn main() {
         Ok(companion) => managed_backend.with_companion(companion),
         Err(error) => fail(STAGE_PROVIDERS, error),
     };
+    if let Err(error) = managed_backend.carry_presence(pull_requests.team_documents().room()) {
+        tracing::warn!(%error, "live presence stays on direct links");
+    }
     let scheduler = session.scheduler();
     let runtime = DashboardRuntime::from_session(handle.clone(), session);
     runtime.activate();

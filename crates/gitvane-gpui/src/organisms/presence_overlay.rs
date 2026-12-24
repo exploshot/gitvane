@@ -3,7 +3,6 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{Bounds, ContentMask, Div, MouseMoveEvent, Pixels, canvas, div, point, px, rgb, size};
 
-use super::node_canvas::local;
 use crate::atoms::ActionHandler;
 use crate::element_ids::{MULTIPLAN_CURSOR_PREFIX, MULTIPLAN_OVERLAY_ID, prefixed_id};
 use crate::model::{CanvasBounds, Point2, PresenceMark, Rect, Viewport};
@@ -57,7 +56,6 @@ pub fn presence_overlay(
     let palette = theme::palette();
     let tones = [palette.teal, palette.pink, palette.blue, palette.warning, palette.success];
     let toned = |mark: &PresenceMark| tones.get(mark.tone % tones.len()).copied();
-    let bounds = canvas_bounds.clone();
     let (moved, left) = (Rc::clone(on_point), Rc::clone(on_point));
     let Rect { x, y, width, height } = canvas_bounds.get();
     let area = Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
@@ -74,7 +72,7 @@ pub fn presence_overlay(
                 Some(cursor(mark, viewport.to_screen(mark.cursor?), toned(mark)?))
             }))
             .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
-                moved(Some(local(&bounds, event.position)), cx)
+                moved(Some((f32::from(event.position.x), f32::from(event.position.y))), cx)
             })
             .on_hover(move |hovered, _, cx| {
                 if !*hovered {

@@ -70,7 +70,7 @@ struct Invite {
     token: String,
 }
 
-fn canonical_id(text: &str) -> Result<Uuid> {
+pub(crate) fn canonical_id(text: &str) -> Result<Uuid> {
     let id = Uuid::parse_str(text).map_err(|_| malformed())?;
     if text != id.hyphenated().to_string() {
         return Err(malformed());

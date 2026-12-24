@@ -343,6 +343,10 @@ impl TeamDocumentRuntime {
         )
     }
 
+    pub fn room(&self) -> Arc<SpacePresence> {
+        Arc::clone(&self.room)
+    }
+
     pub fn show(&self, shown: PlanPresence) -> Result<()> {
         self.room.show(shown)
     }

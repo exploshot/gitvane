@@ -89,6 +89,12 @@ struct ChangesView: View {
                 Button { asksStash = true } label: { Text(.stashChangesTitle) }
                     .disabled(!isIdle)
             }
+            if workspace.mayRewrite && workspace.files.contains(where: discards) {
+                Button(role: .destructive) { host.ask(.discard(file: nil), in: repository.id) } label: {
+                    Text(.discardAll)
+                }
+                .disabled(!isIdle)
+            }
         } footer: {
             if UInt64(workspace.files.count) < workspace.count {
                 Text(.listShortened(workspace.files.count, Int(clamping: workspace.count)))
@@ -120,7 +126,11 @@ struct ChangesView: View {
         }
         .disabled(!mayAct || !isIdle)
         .accessibilityHint(Text(file.unstaged ? .stage : .unstage))
+        .contextMenu {
+            if workspace.mayRewrite && discards(file) { discardButton(file.key) }
+        }
         .swipeActions {
+            if workspace.mayRewrite && discards(file) { discardButton(file.key) }
             if mayAct && file.unstaged {
                 Button { act(stage) } label: { Text(.stage) }.tint(Palette.success).disabled(!isIdle)
             }
@@ -128,6 +138,16 @@ struct ChangesView: View {
                 Button { act(unstage) } label: { Text(.unstage) }.disabled(!isIdle)
             }
         }
+    }
+
+    private func discards(_ file: CompanionWorkFile) -> Bool {
+        file.unstaged && !file.untracked && !file.conflicted
+    }
+
+    private func discardButton(_ file: String) -> some View {
+        Button { host.ask(.discard(file: file), in: repository.id) } label: { Text(.discard) }
+            .tint(Palette.danger)
+            .disabled(!isIdle)
     }
 
     @ViewBuilder
@@ -171,6 +191,12 @@ struct SyncBar: View {
     var body: some View {
         if let workspace = host.workspaces[repository], workspace.maySync {
             ActionBar {
+                if workspace.mayRewrite && host.rejectedPush == repository {
+                    WideButton(title: .leasePush, role: .dangerous) {
+                        host.ask(.leasePush, in: repository)
+                    }
+                    .disabled(!host.isConnected || host.isActing || workspace.blocker != nil)
+                }
                 button(.syncFetch, .fetch, in: workspace)
                 button(pullTitle(workspace), .pull, in: workspace)
                 button(
@@ -210,13 +236,27 @@ struct SwitchAction: ViewModifier {
     let branch: CompanionBranch
 
     func body(content: Content) -> some View {
-        if host.workspaces[repository]?.mayChange == true && !branch.remote && !branch.current {
+        if let workspace = host.workspaces[repository], workspace.mayChange || workspace.mayRewrite,
+            !branch.remote && !branch.current
+        {
             content
-                .swipeActions { button }
-                .contextMenu { button }
+                .swipeActions {
+                    if workspace.mayRewrite && branch.worktree == nil { deleteButton }
+                    if workspace.mayChange { button }
+                }
+                .contextMenu {
+                    if workspace.mayChange { button }
+                    if workspace.mayRewrite && branch.worktree == nil { deleteButton }
+                }
         } else {
             content
         }
+    }
+
+    private var deleteButton: some View {
+        DeleteButton(
+            host: host, repository: repository,
+            rewrite: .deleteBranch(reference: branch.reference))
     }
 
     private var button: some View {
@@ -271,13 +311,23 @@ struct StashActions: ViewModifier {
     let done: @MainActor () async -> Void
 
     func body(content: Content) -> some View {
-        if host.workspaces[repository]?.mayChange == true {
+        if let workspace = host.workspaces[repository], workspace.mayChange || workspace.mayRewrite {
             content
-                .swipeActions { buttons }
-                .contextMenu { buttons }
+                .swipeActions {
+                    if workspace.mayRewrite { deleteButton }
+                    if workspace.mayChange { buttons }
+                }
+                .contextMenu {
+                    if workspace.mayChange { buttons }
+                    if workspace.mayRewrite { deleteButton }
+                }
         } else {
             content
         }
+    }
+
+    private var deleteButton: some View {
+        DeleteButton(host: host, repository: repository, rewrite: .deleteStash(stash: stash))
     }
 
     @ViewBuilder

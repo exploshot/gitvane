@@ -253,6 +253,7 @@ extension CompanionCapability {
         case .writeIssues: .rightWriteIssues
         case .changeRepository: .rightChangeRepository
         case .syncRepository: .rightSyncRepository
+        case .rewriteRepository: .rightRewriteRepository
         }
     }
 }
@@ -275,6 +276,7 @@ extension CompanionActionRecord {
         case (.writeIssues, _): .didChangeIssue
         case (.changeRepository, _): .didChangeRepository
         case (.syncRepository, _): .didSyncRepository
+        case (.rewriteRepository, _): .didRewriteRepository
         }
     }
 }

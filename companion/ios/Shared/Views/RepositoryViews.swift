@@ -97,6 +97,9 @@ struct RepositoryView: View {
         .page()
         .navigationTitle(Text(verbatim: HostText.line(repository.name)))
         .safeAreaInset(edge: .bottom) { SyncBar(host: host, repository: repository.id) }
+        .toolbar {
+            if host.workspaces[repository.id]?.mayRewrite == true { rewriteMenu }
+        }
         .refreshable { await load() }
         .task(id: host.isConnected) { await load() }
     }
@@ -104,6 +107,16 @@ struct RepositoryView: View {
     private func load() async {
         await host.refreshRepository(repository.id)
         await host.refreshWorkspace(repository.id)
+    }
+
+    private var rewriteMenu: some View {
+        Menu {
+            Button { host.ask(nil, in: repository.id) } label: { Text(.rebaseOnto) }
+            Button { host.ask(.restack, in: repository.id) } label: { Text(.restack) }
+        } label: {
+            Label { Text(.repositoryMenu) } icon: { Image(systemName: "ellipsis.circle") }
+        }
+        .disabled(!host.isConnected || host.isActing)
     }
 
     private var changesSection: some View {
@@ -192,6 +205,11 @@ struct RepositoryView: View {
                     if worktree.current { Pill(text: .worktreeCurrent, tone: Palette.accent) }
                 }
                 .accessibilityElement(children: .combine)
+                .modifier(
+                    DeleteAction(
+                        host: host, repository: repository.id,
+                        rewrite: .deleteWorktree(worktree: worktree.key),
+                        offered: !worktree.current && !worktree.locked))
             }
         } header: {
             Text(.worktreesTitle)

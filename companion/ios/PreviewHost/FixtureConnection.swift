@@ -183,6 +183,12 @@ actor FixtureConnection: CompanionConnection {
         CompanionStashes(stashes: FixtureWorld.stashed, count: UInt64(FixtureWorld.stashed.count))
     }
 
+    func rewritePreview(repository: String, rewrite: CompanionRewrite) async throws
+        -> CompanionRewritePreview
+    {
+        FixtureWorld.preview(of: rewrite)
+    }
+
     func pullRequest(repository: String, number: UInt64) async throws -> CompanionPullRequest {
         var pull = world.pull
         if let pushedHead { pull.head = pushedHead }
@@ -255,7 +261,7 @@ actor FixtureConnection: CompanionConnection {
             capability = .writeIssues
         case .repository(_, _, _, let work):
             number = 0
-            capability = work.isSync ? .syncRepository : .changeRepository
+            capability = work.capability
         default: return
         }
         world.actions.insert(
@@ -291,10 +297,11 @@ actor FixtureConnection: CompanionConnection {
 }
 
 private extension CompanionRepositoryWork {
-    var isSync: Bool {
+    var capability: CompanionCapability {
         switch self {
-        case .fetch, .pull, .push: true
-        case .stage, .unstage, .commit, .stash, .applyStash, .popStash, .switchBranch: false
+        case .fetch, .pull, .push: .syncRepository
+        case .stage, .unstage, .commit, .stash, .applyStash, .popStash, .switchBranch: .changeRepository
+        case .rewrite: .rewriteRepository
         }
     }
 }

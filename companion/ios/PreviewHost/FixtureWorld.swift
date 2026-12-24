@@ -79,7 +79,39 @@ struct FixtureWorld: Sendable {
                 untracked: true, conflicted: false),
         ],
         count: 3, filesSeen: "files", stagedSeen: "staged", blocker: nil, mayChange: true,
-        maySync: true)
+        maySync: true, mayRewrite: true)
+
+    static func preview(of rewrite: CompanionRewrite) -> CompanionRewritePreview {
+        var preview = CompanionRewritePreview(
+            stamp: "shown", head: workspace.head, branch: workspace.branch, name: "feat/graph-lanes",
+            target: nil, merged: nil, defaultBranch: false, count: 0, more: false, files: [], commits: [])
+        let subjects = ["Count lanes once per page", "Keep the cursor valid after a refresh"]
+        let commits = { (author: String?) in
+            subjects.map { CompanionRewriteCommit(subject: $0, author: author) }
+        }
+        switch rewrite {
+        case .deleteBranch:
+            preview.merged = false
+            preview.count = 2
+            preview.commits = commits(nil)
+        case .discard:
+            preview.name = ""
+            preview.count = 1
+            preview.files = ["crates/git-engine/src/lib.rs"]
+        case .rebase:
+            preview.name = "main"
+            preview.target = workspace.branch
+            preview.count = 2
+            preview.commits = commits(nil)
+        case .leasePush:
+            preview.name = "origin/feat/graph-pages"
+            preview.count = 2
+            preview.commits = commits("lin")
+        case .deleteTag, .deleteStash, .deleteWorktree, .restack:
+            break
+        }
+        return preview
+    }
 
     static let stashed = [
         commit("4", "On feat/graph-pages: half a benchmark", "", minutes: 300, names: ["feat/graph-pages"]),
@@ -229,8 +261,8 @@ struct FixtureWorld: Sendable {
 
     func worktrees(_ repository: String) -> [CompanionWorktree] {
         [
-            CompanionWorktree(name: "gitvane", branch: "feat/graph-lanes", locked: false, current: true),
-            CompanionWorktree(name: "review-412", branch: "review/412", locked: true, current: false),
+            CompanionWorktree(key: "w1", name: "gitvane", branch: "feat/graph-lanes", locked: false, current: true),
+            CompanionWorktree(key: "w2", name: "review-412", branch: "review/412", locked: true, current: false),
         ]
     }
 

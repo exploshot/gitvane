@@ -18,6 +18,11 @@ struct RootView: View {
         .sheet(item: $app.pairing) { pairing in
             PairingView(pairing: pairing)
         }
+        .sheet(
+            item: Binding(get: { app.host?.rewriting }, set: { app.host?.rewriting = $0 })
+        ) { request in
+            if let host = app.host { RewriteSheet(host: host, request: request) }
+        }
         .alert(
             Text(.problemTitle),
             isPresented: Binding(get: { app.problem != nil }, set: { if !$0 { app.clearProblem() } })

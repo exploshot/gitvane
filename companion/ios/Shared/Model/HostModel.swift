@@ -25,6 +25,12 @@ enum Reachability: Equatable {
     }
 }
 
+struct RewriteRequest: Identifiable, Equatable {
+    let id = UUID()
+    let repository: String
+    let rewrite: CompanionRewrite?
+}
+
 struct BlockedSwitch: Equatable {
     let repository: String
     let target: String
@@ -59,6 +65,9 @@ final class HostModel {
     private(set) var issues: [IssueReference: CompanionIssue] = [:]
     private(set) var workspaces: [String: CompanionWorkspace] = [:]
     var blockedSwitch: BlockedSwitch?
+    var rewriting: RewriteRequest?
+    private(set) var rewrites = 0
+    private(set) var rejectedPush: String?
     private(set) var actions: [CompanionActionRecord] = []
     private(set) var toolCalls: [CompanionToolCall] = []
     private var toolCallRight: Right?
@@ -376,6 +385,33 @@ final class HostModel {
         return await send(action, keeping: UnsentKey(repository: repository, work), reason: nil)
     }
 
+    func ask(_ rewrite: CompanionRewrite?, in repository: String) {
+        rewriting = RewriteRequest(repository: repository, rewrite: rewrite)
+    }
+
+    func preview(_ rewrite: CompanionRewrite, in repository: String) async throws
+        -> CompanionRewritePreview
+    {
+        guard isConnected else { throw CompanionError.NotConnected }
+        await refreshWorkspace(repository)
+        return try await connection.rewritePreview(repository: repository, rewrite: rewrite)
+    }
+
+    func rewrite(
+        _ rewrite: CompanionRewrite, shown: CompanionRewritePreview, in repository: String
+    ) async -> Bool {
+        let work = CompanionRepositoryWork.rewrite(rewrite: rewrite, stamp: shown.stamp)
+        let action = CompanionAction.repository(
+            repository: repository, head: shown.head, branch: shown.branch, work: work)
+        let done = await send(
+            action, keeping: UnsentKey(repository: repository, work), reason: .ownerRewrite)
+        if done {
+            rewrites += 1
+            rejectedPush = nil
+        }
+        return done
+    }
+
     func refreshSummary(_ review: ReviewReference, reports: Bool = true) async {
         guard isConnected else { return }
         await reading(reports: reports) {
@@ -394,6 +430,11 @@ final class HostModel {
         }
         if let read { pulls[review] = read }
         return read
+    }
+
+    private func needsFace(_ action: CompanionAction) -> Bool {
+        if case .repository(_, _, _, .rewrite) = action { return true }
+        return merges(action)
     }
 
     private func merges(_ action: CompanionAction) -> Bool {
@@ -655,7 +696,7 @@ final class HostModel {
             }
             try require(action)
             if let reason {
-                guard await confirmed(reason, byBiometry: merges(action)) else { return false }
+                guard await confirmed(reason, byBiometry: needsFace(action)) else { return false }
                 try require(action)
             }
             let sequence = try earlierSequence ?? sequences.take()
@@ -696,6 +737,11 @@ final class HostModel {
             await readAgain(action)
             return true
         } catch {
+            if case .repository(let repository, _, _, .push) = action,
+                case CompanionError.Refused(code: Refusal.pushRefused) = error
+            {
+                rejectedPush = repository
+            }
             if let blocked = BlockedSwitch(action, refusedBy: error) {
                 blockedSwitch = blocked
             } else {

@@ -48,6 +48,7 @@ enum PreviewHost {
                 capabilities: [
                     .decideApprovals, .steerRuns, .decideToolCalls, .writeIssues, .changeRepository,
                     .syncRepository,
+                    .rewriteRepository,
                 ]))
     }()
 
@@ -85,6 +86,7 @@ enum PreviewHost {
         show(screen, in: app)
         if settings.bool(forKey: "decide") { decide(in: app) }
         if let work = attempted[screen] { attempt(work, in: app) }
+        if let rewrite = previewed[screen] { open(rewrite, in: app) }
         if screen == "commitMessage" {
             app.host?.keep(
                 "Page the commit graph in fixed blocks", for: UnsentKey(commitIn: FixtureWorld.busy.repositories[0].id))
@@ -100,6 +102,20 @@ enum PreviewHost {
         "switchBlocked": .switchBranch(target: "refs/heads/main", choice: nil),
         "pushRejected": .push(publish: false, seen: "target"),
     ]
+
+    private static let previewed: [String: CompanionRewrite] = [
+        "deletePreview": .deleteBranch(reference: "refs/heads/feat/graph-lanes"),
+        "discardPreview": .discard(file: nil),
+        "rebasePreview": .rebase(onto: "refs/heads/main"),
+        "leasePushPreview": .leasePush,
+    ]
+
+    private static func open(_ rewrite: CompanionRewrite, in app: AppModel) {
+        Task {
+            try await Task.sleep(for: .seconds(1))
+            app.host?.ask(rewrite, in: FixtureWorld.busy.repositories[0].id)
+        }
+    }
 
     private static func attempt(_ work: CompanionRepositoryWork, in app: AppModel) {
         Task {

@@ -49,8 +49,8 @@ use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, LayerForm, ManagedCommand, ManagedPage, ManagedRow,
     ManagedState, ManagementConfirmation, ModelBusy, RepositoryTarget, SavedSession,
     SettingsDestination, SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage,
-    agent_status_rows, appearance_draft, category_group, live_effect, page_group,
-    snapshot_usage_rows,
+    agent_status_loading_rows, agent_status_rows, appearance_draft, category_group, live_effect,
+    page_group, snapshot_usage_rows,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers,
@@ -310,6 +310,11 @@ impl SettingsView {
         }
     }
 
+    fn agent_status_missing(&self) -> bool {
+        self.agent_status().is_none()
+            && (self.agent_status.is_none() || self.model.common().is_some())
+    }
+
     pub fn managed_page(&self) -> Option<ManagedPage> {
         self.managed.as_ref().map(|(page, _)| *page)
     }
@@ -442,6 +447,9 @@ impl SettingsView {
                 Ok(value) => {
                     view.messages.update(cx, |messages, cx| messages.dismiss_group(group, cx));
                     *state(view).1 = Some(value);
+                    if view.agent_status_missing() {
+                        view.load_agent_status(cx);
+                    }
                 }
                 Err(error) => report_to(
                     &view.messages,
@@ -1386,7 +1394,7 @@ impl SettingsView {
         let before = self.model.page().selected;
         change(&mut self.model);
         let category_changed = self.model.page().selected != before;
-        if category_changed || self.agent_status().is_none() {
+        if category_changed || self.agent_status_missing() {
             self.load_agent_status(cx);
         }
         if category_changed {
@@ -1640,7 +1648,11 @@ impl SettingsView {
         if self.model.page().selected != Some(SettingCategory::Agents) {
             return None;
         }
-        self.agent_status().map(|status| {
+        let rows = match self.agent_status() {
+            Some(status) => Some(agent_status_rows(status)),
+            None => self.agent_status_loading.then(agent_status_loading_rows),
+        };
+        rows.map(|rows| {
             let reopen = secondary_button(
                 SETTINGS_AGENT_SETUP_ID,
                 copy::AGENT_SETUP_REOPEN,
@@ -1650,13 +1662,7 @@ impl SettingsView {
                 copy::SETTINGS_GROUP_AGENT_STATUS,
                 None,
                 Some(reopen.into_any_element()),
-                Self::managed_rows(
-                    &agent_status_rows(status),
-                    &[],
-                    &ModelBusy::default(),
-                    None,
-                    cx,
-                ),
+                Self::managed_rows(&rows, &[], &ModelBusy::default(), None, cx),
             )
         })
     }

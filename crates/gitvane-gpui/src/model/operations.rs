@@ -830,6 +830,9 @@ impl OperationsModel {
             return false;
         }
         if conflicts.is_empty() && matches!(scope, ConflictScope::Stash(_)) {
+            if self.conflicts.as_ref().is_some_and(|shown| *shown.scope() == scope) {
+                self.close_conflicts();
+            }
             return false;
         }
         let mut loaded = ConflictsModel::new(scope, conflicts);

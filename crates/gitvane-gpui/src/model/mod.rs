@@ -456,9 +456,9 @@ pub use local_review::{
 };
 pub use managed::{
     CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
-    ManagedState, ModelBusy, ModelLogin, about_rows, agent_status_rows, cli_gate, git_account_rows,
-    guest_layer_rows, has_trackers, layer_rows, model_provider_rows, snapshot_usage_rows,
-    tracker_rows,
+    ManagedState, ModelBusy, ModelLogin, about_rows, agent_status_loading_rows, agent_status_rows,
+    cli_gate, git_account_rows, guest_layer_rows, has_trackers, layer_rows, model_provider_rows,
+    snapshot_usage_rows, tracker_rows,
 };
 pub use management::{
     BRANCH_INPUT, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, DraftEdit, HealthTableRow,

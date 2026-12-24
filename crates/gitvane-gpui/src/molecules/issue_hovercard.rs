@@ -323,8 +323,8 @@ fn linked_issues_section(
 fn comments_section(
     issue: &TrackerIssuePreview,
     now: i64,
-    order: CommentOrder,
-    expanded: &BTreeSet<usize>,
+    (order, expanded): (CommentOrder, &BTreeSet<usize>),
+    composer: Option<Div>,
     markdown: &mut impl FnMut(SharedString, SharedString) -> AnyElement,
     on_action: &ActionHandler<IssuesAction>,
 ) -> Option<Div> {
@@ -332,13 +332,14 @@ fn comments_section(
         .details
         .as_ref()
         .and_then(|details| details.comments.as_ref())
-        .filter(|comments| !comments.is_empty())?;
+        .filter(|comments| !comments.is_empty());
+    let Some(comments) = comments else { return composer };
     let mut ordered: Vec<(usize, &shared_types::IssueComment)> =
         comments.iter().enumerate().collect();
     if order == CommentOrder::Newest {
         ordered.reverse();
     }
-    let mut block = layout::column(layout::LOOSE).child(text_action(
+    let mut block = layout::column(layout::LOOSE).children(composer).child(text_action(
         "comment-order",
         order.label(),
         press(action_click(on_action, IssuesAction::ToggleCommentOrder)),
@@ -453,14 +454,27 @@ pub fn issue_detail_content(
         )),
         None => None,
     };
+    let composer = composer.map(|composer| {
+        if description_loading {
+            skeleton_block(&[theme::ISSUE_CARD_SKELETON_LONG, theme::ISSUE_CARD_SKELETON_SHORT])
+        } else {
+            composer
+        }
+    });
     let read = layout::column(layout::NORMAL)
         .debug_selector(|| ISSUE_RICH_CONTENT_SELECTOR.to_owned())
         .children(description_section)
         .children(attachments.map(|body| section(copy::TRIAGE_FILES, body)))
-        .children(composer)
         .children(
-            comments_section(issue, now, comment_order, comment_expanded, &mut markdown, on_action)
-                .map(|body| section(copy::TRIAGE_COMMENTS, body)),
+            comments_section(
+                issue,
+                now,
+                (comment_order, comment_expanded),
+                composer,
+                &mut markdown,
+                on_action,
+            )
+            .map(|body| section(copy::TRIAGE_COMMENTS, body)),
         )
         .children(details.filter(|details| details.partial).map(|_| {
             muted_text(copy::TRIAGE_PARTIAL).debug_selector(|| ISSUE_PARTIAL_SELECTOR.to_owned())

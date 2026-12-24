@@ -523,7 +523,15 @@ pub struct IssuesModel {
     trail: Vec<(IssueTarget, Point<Pixels>)>,
     saved_query_suspended: bool,
     pending_scroll_restore: Option<Point<Pixels>>,
-    linkify_cache: RefCell<BTreeMap<String, (String, Vec<String>, Option<String>, SharedString)>>,
+    linkify_cache: RefCell<BTreeMap<String, LinkifiedText>>,
+}
+
+#[derive(Debug)]
+struct LinkifiedText {
+    source: String,
+    prefixes: Vec<String>,
+    provider_path: Option<String>,
+    result: SharedString,
 }
 
 #[derive(Debug)]
@@ -1651,23 +1659,22 @@ impl IssuesModel {
         text: &str,
         binding: gitvane_core::issue_references::ReferenceBinding,
     ) -> SharedString {
-        if let Some((cached_text, cached_prefixes, cached_provider_path, cached_result)) =
-            self.linkify_cache.borrow().get(id)
-            && cached_text == text
-            && cached_prefixes.as_slice() == binding.prefixes
-            && cached_provider_path.as_deref() == binding.provider_path
+        if let Some(cached) = self.linkify_cache.borrow().get(id)
+            && cached.source == text
+            && cached.prefixes == binding.prefixes
+            && cached.provider_path.as_deref() == binding.provider_path
         {
-            return cached_result.clone();
+            return cached.result.clone();
         }
         let result = SharedString::from(super::linkify_issue_references(text, binding));
         self.linkify_cache.borrow_mut().insert(
             id.to_owned(),
-            (
-                text.to_owned(),
-                binding.prefixes.to_vec(),
-                binding.provider_path.map(str::to_owned),
-                result.clone(),
-            ),
+            LinkifiedText {
+                source: text.to_owned(),
+                prefixes: binding.prefixes.to_vec(),
+                provider_path: binding.provider_path.map(str::to_owned),
+                result: result.clone(),
+            },
         );
         result
     }
@@ -1843,8 +1850,14 @@ impl IssuesModel {
     }
 
     pub fn settle_comment(&mut self, target: &IssueTarget, posted: &str) {
-        if self.comments.get(target).is_some_and(|draft| draft.trim() == posted) {
-            self.comments.remove(target);
+        let Some(added) =
+            self.comments.get(target).and_then(|draft| draft.trim_start().strip_prefix(posted))
+        else {
+            return;
+        };
+        if added.is_empty() || added.starts_with(char::is_whitespace) {
+            let added = added.trim_start().to_owned();
+            self.comments.insert(target.clone(), added);
         }
     }
 

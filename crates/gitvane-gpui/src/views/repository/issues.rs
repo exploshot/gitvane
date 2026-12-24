@@ -950,9 +950,7 @@ impl RepositoryView {
             working,
             move |view, _, cx| {
                 view.announce(copy::ISSUE_TRANSITIONED, cx);
-                if view.issues.selected() == Some(&target) {
-                    view.issues.clear_transitions();
-                }
+                view.issues.settle_transitions(&target);
                 view.refresh_issues(cx);
             },
             cx,

@@ -325,7 +325,10 @@ fn following_the_cursor_preserves_unsent_drafts() {
     assert_eq!(model.comment(), "");
     let _ = model.select(0);
     assert_eq!(model.comment(), "keep");
+    model.set_comment("keep and this too".to_owned());
     model.settle_comment(&target, "keep");
+    assert_eq!(model.comment(), "and this too");
+    model.settle_comment(&target, "and this too");
     model.clear_pull_request();
     assert!(model.can_follow_cursor());
 }

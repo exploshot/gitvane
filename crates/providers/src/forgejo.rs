@@ -14,6 +14,7 @@ use shared_types::provider::{
 
 use crate::contract::{
     capability::{Capability, CapabilitySet, ServerVersion},
+    description::{confirm_title, validate_outgoing_description},
     dto::*,
     identity::*,
 };
@@ -41,6 +42,7 @@ const SCHEDULED_MERGE_EVENT: &str = "pull_scheduled_merge";
 const CANCELLED_MERGE_EVENT: &str = "pull_cancel_scheduled_merge";
 const DIFF_CACHE_POISONED: &str = "pull request diff cache lock failed";
 const DRAFT_TITLE_PREFIX: &str = "WIP: ";
+const TITLE_MARKS_DRAFT: &str = "the title would turn the pull request into a draft";
 const DRAFT_TITLE_MARKERS: [&str; 2] = ["WIP:", "[WIP]"];
 const REFERENCE_EVENTS: [&str; 3] = ["issue_ref", "pull_ref", "comment_ref"];
 const MAX_LOGIN_BYTES: usize = 40;
@@ -345,6 +347,13 @@ impl ForgejoAdapter {
                 let outcome = client.put(&borrow_path(&path), json!({ "labels": labels })).await?;
                 map_write(outcome, |value| labels_set(value, &labels))
             }
+            ActionRequest::Text { title, body } => {
+                let title = pre_send(retitled(title, current.draft))?;
+                let payload = json!({ "title": title, "body": body });
+                map_write(client.patch(&borrow_path(&pull), payload).await?, |value| {
+                    confirm_title(value, &title)
+                })
+            }
             ActionRequest::Draft(wanted) => {
                 if current.draft == wanted {
                     return Ok(WriteOutcome::Confirmed(()));
@@ -403,6 +412,7 @@ enum ActionRequest {
     RemoveReviewers(Value),
     SetLabels(Vec<String>),
     Draft(bool),
+    Text { title: String, body: String },
 }
 
 impl ActionRequest {
@@ -427,6 +437,10 @@ impl ActionRequest {
             ProviderPullRequestAction::RemoveReviewers { reviewers } => {
                 Self::RemoveReviewers(reviewers_payload(reviewers)?)
             }
+            ProviderPullRequestAction::SetText { title, body } => Self::Text {
+                title: wire::bounded_text(title, "title")?,
+                body: validate_outgoing_description(body)?,
+            },
             ProviderPullRequestAction::MarkReady => Self::Draft(false),
             ProviderPullRequestAction::ConvertToDraft => Self::Draft(true),
             ProviderPullRequestAction::RerunFailedChecks
@@ -488,6 +502,14 @@ fn ready_title(title: &str) -> Result<Option<&str>> {
         Err(wire::invalid(DRAFT_TITLE_ONLY))
     } else {
         Ok(Some(ready))
+    }
+}
+
+fn retitled(title: String, draft: bool) -> Result<String> {
+    match (ready_title(&title)?.is_some(), draft) {
+        (false, true) => Ok(format!("{DRAFT_TITLE_PREFIX}{title}")),
+        (true, false) => Err(wire::invalid(TITLE_MARKS_DRAFT)),
+        (true, true) | (false, false) => Ok(title),
     }
 }
 

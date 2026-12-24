@@ -16,7 +16,8 @@ use crate::contract::{
     account::verify_account as verify_account_value,
     capability::{Capability, CapabilityOutcome, CapabilitySet, ServerVersion},
     description::{
-        DescriptionUpdate, prepare_description, update_description as update_description_workflow,
+        DescriptionUpdate, confirm_title, prepare_description,
+        update_description as update_description_workflow, validate_outgoing_description,
     },
     dto::*,
     identity::*,
@@ -128,6 +129,7 @@ static REVIEW_LOCKS: OnceLock<ReviewLockRegistry> = OnceLock::new();
 const GITHUB_MERGE_ONLY: &str = "GitHub merge controls require a GitHub account";
 const GITLAB_REBASE_MERGE_UNSUPPORTED: &str =
     "GitLab applies the merge method from the project settings; a rebase merge cannot be requested";
+const GITLAB_TITLE_MARKS_DRAFT: &str = "the title would turn the merge request into a draft";
 const GITLAB_NOT_A_DRAFT: &str = "the merge request is not a draft";
 const GITLAB_ALREADY_A_DRAFT: &str = "the merge request is already a draft";
 const GITLAB_DRAFT_MARKER_UNSUPPORTED: &str =
@@ -1672,6 +1674,9 @@ impl GitlabAdapter {
                 self.remove_reviewers_action(path, &current, reviewers).await
             }
             ProviderPullRequestAction::SetLabels { labels } => set_labels_action(path, labels),
+            ProviderPullRequestAction::SetText { title, body } => {
+                set_text_action(path, &current, title, body)
+            }
             ProviderPullRequestAction::EnableAutoMerge { .. }
             | ProviderPullRequestAction::DisableAutoMerge
             | ProviderPullRequestAction::Enqueue
@@ -1943,6 +1948,24 @@ fn convert_to_draft_action(path: Vec<String>, current: &Value) -> Result<Prepare
     Ok(put_action(path, json!({ "title": format!("{GITLAB_DRAFT_PREFIX}{title}") }), |value| {
         if wire::flag(value, "draft")? { Ok(()) } else { Err(wire::rejected("draft")) }
     }))
+}
+
+fn set_text_action(
+    path: Vec<String>,
+    current: &Value,
+    title: &str,
+    body: &str,
+) -> Result<PreparedAction> {
+    let title = wire::bounded_text(title, "title")?;
+    let title = match (strip_draft_marker(&title).is_some(), wire::flag(current, "draft")?) {
+        (false, true) => format!("{GITLAB_DRAFT_PREFIX}{title}"),
+        (true, false) => {
+            return Err(Error::Validation { reason: GITLAB_TITLE_MARKS_DRAFT.to_owned() });
+        }
+        (true, true) | (false, false) => title,
+    };
+    let payload = json!({ "title": title, "description": validate_outgoing_description(body)? });
+    Ok(put_action(path, payload, move |value| confirm_title(value, &title)))
 }
 
 fn label_names(value: &Value) -> Result<Vec<String>> {

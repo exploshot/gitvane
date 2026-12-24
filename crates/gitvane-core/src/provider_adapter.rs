@@ -123,6 +123,7 @@ const CONFIRMED_REVIEWERS_DETAIL: &str = "The provider confirmed the requested r
 const CONFIRMED_REVIEWERS_REMOVED_DETAIL: &str =
     "The provider confirmed the reviewers were removed";
 const CONFIRMED_LABELS_DETAIL: &str = "The provider confirmed the labels";
+const CONFIRMED_TEXT_DETAIL: &str = "The provider confirmed the title and text";
 const GITLAB_REVIEW_PATH_MISSING: &str = "Review comment path is absent from the GitLab diff";
 const GITLAB_REVIEW_PATH_DUPLICATE: &str = "GitLab diff repeats a review comment path";
 const GITLAB_REVIEW_PAGE_REPEATED: &str = "GitLab diff pagination repeated a page";
@@ -1400,6 +1401,36 @@ pub async fn submit_review(
     }
 }
 
+pub struct NewPullRequest {
+    pub source: String,
+    pub target: String,
+    pub title: String,
+    pub body: String,
+    pub draft: bool,
+}
+
+pub async fn open_pull_request(
+    adapter: &Adapter,
+    can_write: bool,
+    repository: &ProviderRepository,
+    new: &NewPullRequest,
+) -> Result<bool, Error> {
+    if !can_write {
+        return Err(invalid(READ_ONLY_OAUTH));
+    }
+    let repository = repository_identity(adapter.scope(), repository)?;
+    let NewPullRequest { source, target, title, body, draft } = new;
+    let outcome =
+        adapter.create_change_request(&repository, source, target, title, body, *draft).await?;
+    Ok(match outcome {
+        domain::WriteOutcome::Confirmed(created)
+        | domain::WriteOutcome::ConfirmedWithFault { value: created, .. } => {
+            created.source.ref_name == *source && created.target.ref_name == *target
+        }
+        domain::WriteOutcome::Uncertain { .. } => false,
+    })
+}
+
 pub async fn pull_request_action(
     adapter: &Adapter,
     can_write: bool,
@@ -1838,6 +1869,7 @@ fn action_confirmed_detail(action: &ProviderPullRequestAction) -> &'static str {
         ProviderPullRequestAction::RequestReviewers { .. } => CONFIRMED_REVIEWERS_DETAIL,
         ProviderPullRequestAction::RemoveReviewers { .. } => CONFIRMED_REVIEWERS_REMOVED_DETAIL,
         ProviderPullRequestAction::SetLabels { .. } => CONFIRMED_LABELS_DETAIL,
+        ProviderPullRequestAction::SetText { .. } => CONFIRMED_TEXT_DETAIL,
     }
 }
 

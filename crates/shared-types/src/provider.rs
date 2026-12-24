@@ -1042,6 +1042,10 @@ pub enum ProviderPullRequestAction {
     SetLabels {
         labels: Vec<String>,
     },
+    SetText {
+        title: String,
+        body: String,
+    },
 }
 
 impl ProviderPullRequestAction {

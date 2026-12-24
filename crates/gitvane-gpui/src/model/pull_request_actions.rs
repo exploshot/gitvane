@@ -170,6 +170,7 @@ impl PullRequestCommand {
                 ProviderPullRequestAction::RequestReviewers { .. } => copy::JOB_PR_REVIEWERS,
                 ProviderPullRequestAction::RemoveReviewers { .. } => copy::JOB_PR_REVIEWERS_REMOVE,
                 ProviderPullRequestAction::SetLabels { .. } => copy::JOB_PR_LABELS,
+                ProviderPullRequestAction::SetText { .. } => copy::JOB_PR_TEXT,
             },
             Self::Checkout(_) => copy::JOB_PR_CHECKOUT,
             Self::Review(_) => copy::JOB_SUBMITTING_REVIEW,
@@ -196,6 +197,7 @@ impl PullRequestCommand {
                     copy::PR_REVIEWERS_REMOVE_FAILED
                 }
                 ProviderPullRequestAction::SetLabels { .. } => copy::PR_LABELS_FAILED,
+                ProviderPullRequestAction::SetText { .. } => copy::PR_TEXT_FAILED,
             },
             Self::Checkout(_) => copy::PR_CHECKOUT_FAILED,
             Self::Review(_) => copy::REVIEW_SUBMIT_FAILED,

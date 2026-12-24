@@ -300,6 +300,9 @@ pub enum CompanionRequest {
         repository: String,
         query: String,
     },
+    PullRequestBranches {
+        repository: String,
+    },
     Inbox {
         from: u32,
         refresh: bool,
@@ -375,6 +378,7 @@ pub enum CompanionAction {
     Issue(CompanionIssueWrite),
     Repository(CompanionRepositoryWrite),
     Agent(CompanionAgentWrite),
+    NewPullRequest(CompanionNewPullRequest),
 }
 
 impl CompanionAction {
@@ -393,7 +397,9 @@ impl CompanionAction {
                 change: CompanionChange::Merge { .. },
                 ..
             }) => CompanionCapability::MergePullRequests,
-            Self::PullRequest(_) => CompanionCapability::ManagePullRequests,
+            Self::PullRequest(_) | Self::NewPullRequest(_) => {
+                CompanionCapability::ManagePullRequests
+            }
             Self::Issue(_) => CompanionCapability::WriteIssues,
             Self::Repository(CompanionRepositoryWrite {
                 work:
@@ -424,7 +430,8 @@ impl CompanionAction {
             | Self::PullRequest(_)
             | Self::Issue(_)
             | Self::Repository(_)
-            | Self::Agent(_) => None,
+            | Self::Agent(_)
+            | Self::NewPullRequest(_) => None,
         }
     }
 }
@@ -667,6 +674,33 @@ pub enum CompanionChange {
     AddLabel { label: String },
     RemoveLabel { label: String },
     Merge { method: ProviderMergeMethod, target_branch: String },
+    SetText { title: String, body: String, stamp: String },
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionNewPullRequest {
+    pub repository: String,
+    pub source: String,
+    pub target: String,
+    pub title: String,
+    pub body: String,
+    pub draft: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum CompanionPullText {
+    Whole { title: String, body: String, stamp: String },
+    OnComputer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionPullBranches {
+    pub names: Vec<String>,
+    pub default_target: Option<String>,
+    pub may_create: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -688,6 +722,8 @@ pub struct CompanionPullRequest {
     pub labels: Vec<String>,
     pub merge_methods: Vec<ProviderMergeMethod>,
     pub merge_blocker: Option<CompanionMergeBlocker>,
+    #[serde(default)]
+    pub text: Option<CompanionPullText>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -890,6 +926,9 @@ pub enum CompanionReply {
     },
     ReviewerCandidates {
         candidates: Vec<ProviderReviewerCandidate>,
+    },
+    PullRequestBranches {
+        branches: CompanionPullBranches,
     },
     Inbox {
         inbox: CompanionInbox,

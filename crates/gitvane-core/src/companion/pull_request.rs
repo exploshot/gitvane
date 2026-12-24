@@ -1,14 +1,15 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use providers::contract::dto::{ChangeRequestState, ChangeStanding};
+use providers::contract::dto::{ChangeRequest, ChangeRequestState, ChangeStanding};
 use providers::contract::time::Timestamp;
 use providers::feedback::redact_for_remote;
-use shared_errors::{CompanionRejection, Result};
-use shared_types::PrQueryState;
+use shared_errors::{CompanionRejection, DispatchPhase, Error, Result};
 use shared_types::check_outcome::CheckOutcome;
 use shared_types::companion::{
     CompanionCapability, CompanionChange, CompanionCheck, CompanionJobLog, CompanionMergeBlocker,
-    CompanionPullRequest, CompanionPullRequestWrite, CompanionReply,
+    CompanionNewPullRequest, CompanionPullBranches, CompanionPullRequest,
+    CompanionPullRequestWrite, CompanionPullText, CompanionReply,
 };
 use shared_types::provider::{
     ProviderCheck, ProviderJobLog, ProviderJobLogRequest, ProviderMergeMethod, ProviderMergeMode,
@@ -16,11 +17,19 @@ use shared_types::provider::{
     ProviderReviewDiagnosticKind, ProviderReviewStatus, ProviderReviewerCandidate,
 };
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
-use shared_types::text_safety::bounded_indented_line;
+use shared_types::text_safety::{bounded_indented_line, bounded_passage};
+use shared_types::{PrQueryState, RefKind};
+use team_docs::{DeviceId, encode_hex};
+use url::Url;
 use workspace_runtime::pull_request_snapshot::complete_files_at_head;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
-use super::writing::provider_repository;
-use super::{CompanionHost, MAX_DIFF_LINE_CHARACTERS, Right, Work, rejected, text, within_budget};
+use super::writing::{provider_repository, written};
+use super::{
+    CompanionHost, MAX_COMMENT_CHARACTERS, MAX_DIFF_LINE_CHARACTERS, Right, Work, digest, rejected,
+    text, within_budget,
+};
+use crate::provider_adapter::NewPullRequest;
 use crate::provider_commands::{
     get_provider_job_log_impl, get_provider_review_status_impl,
     run_provider_pull_request_action_impl,
@@ -28,8 +37,11 @@ use crate::provider_commands::{
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::{
     ProviderService, change_standing_on_provider, merge_options_on_provider,
-    pipeline_checks_on_provider, reviewer_candidates_on_provider, unpassed_head_runs_on_provider,
+    open_pull_request_on_provider, pipeline_checks_on_provider, reviewer_candidates_on_provider,
+    unpassed_head_runs_on_provider,
 };
+use crate::repository_provider_links::require_remote_url_linked;
+use crate::repository_pull_requests::cached_repository;
 
 const UNREAD_WORKFLOW_RUNS: &str = "workflow runs could not be read";
 const UNKNOWN_CHECK_STATUS: &str = "unknown";
@@ -37,6 +49,12 @@ const MAX_CHECKS: usize = 100;
 const MAX_NAMES: usize = 100;
 const MAX_LOG_LINES: usize = 2_000;
 const MAX_LOG_BYTES: usize = 96 * 1024;
+const MAX_PULL_TEXT_BYTES: usize = 8 * 1024;
+const MAX_BRANCH_NAMES: usize = 200;
+const MAX_BRANCH_NAME_BYTES: usize = 32 * 1024;
+const DEFAULT_TARGETS: [&str; 2] = ["main", "master"];
+const REMOTE_REFERENCE_PREFIX: &str = "refs/remotes/";
+const REMOTE_HEAD: &str = "HEAD";
 
 struct Checks {
     runs: Vec<ProviderCheck>,
@@ -187,6 +205,47 @@ async fn look(
         None => None,
     };
     Ok(Seen { standing, checks, methods, blocker })
+}
+
+fn text_stamp(change: &ChangeRequest) -> String {
+    encode_hex(&digest(format!("{}\0{}", change.title, change.body).as_bytes()))
+}
+
+fn pull_text(change: &ChangeRequest) -> CompanionPullText {
+    let body = change.body.replace("\r\n", "\n");
+    let body = body.trim();
+    let whole = text(&change.title) == change.title
+        && body.len() <= MAX_PULL_TEXT_BYTES
+        && bounded_passage(body, MAX_COMMENT_CHARACTERS) == body;
+    if !whole {
+        return CompanionPullText::OnComputer;
+    }
+    CompanionPullText::Whole {
+        title: change.title.clone(),
+        body: body.to_owned(),
+        stamp: text_stamp(change),
+    }
+}
+
+fn creation_failure(error: Error) -> Error {
+    let cause = match &error {
+        Error::Dispatch { phase: DispatchPhase::PreSend, .. }
+        | Error::MissingCredential { .. }
+        | Error::Companion { .. } => return error,
+        Error::Dispatch { source, .. } => source.as_ref(),
+        other => other,
+    };
+    let reason = match cause {
+        Error::Authentication { .. }
+        | Error::ProviderRefused { .. }
+        | Error::ProviderPermissionDenied { .. }
+        | Error::ProviderResponse { status_code: 400..=499, .. } => {
+            CompanionRejection::ReviewActionUnavailable
+        }
+        _ => CompanionRejection::OutcomeUnknown,
+    };
+    tracing::warn!(code = error.code(), "a pull request was not confirmed");
+    rejected(reason)
 }
 
 fn require_mergeable(
@@ -352,8 +411,107 @@ impl CompanionHost {
                 labels: shown_names(&seen.standing.labels),
                 merge_methods: seen.methods,
                 merge_blocker: seen.blocker,
+                text: (change.state == ChangeRequestState::Open
+                    && capabilities.contains(&CompanionCapability::ManagePullRequests))
+                .then(|| pull_text(change)),
             },
         })
+    }
+
+    async fn server_branches(&self, repository: &str) -> Result<(ProviderRepository, Vec<String>)> {
+        let path = self.repository(repository)?.path;
+        let (source, _) = self.stored_repository(repository).await?;
+        self.providers.provider().restore_once().await?;
+        let linked = cached_repository(&self.providers, &source)
+            .await?
+            .ok_or_else(|| rejected(CompanionRejection::ReviewUnknown))?;
+        let unavailable = || rejected(CompanionRejection::HostUnavailable);
+        let origin = self
+            .providers
+            .provider()
+            .accounts()
+            .await?
+            .accounts
+            .into_iter()
+            .find(|view| view.provider_account_id == linked.account)
+            .ok_or_else(unavailable)?
+            .web_origin;
+        let url = Url::parse(&origin).map_err(|_| unavailable())?;
+        let host = url.host_str().ok_or_else(unavailable)?;
+        let remotes = self
+            .session
+            .read(path.clone(), ReadOperation::Remotes {})
+            .await
+            .and_then(ReadResult::into_list_remotes)?;
+        let prefixes: Vec<String> = remotes
+            .iter()
+            .filter(|remote| {
+                let full_path = &linked.repository.full_path;
+                require_remote_url_linked(&remote.sanitized_url, host, &origin, full_path).is_ok()
+            })
+            .map(|remote| format!("{REMOTE_REFERENCE_PREFIX}{}/", remote.name))
+            .collect();
+        let branches = self
+            .session
+            .read(path, ReadOperation::BranchRefs {})
+            .await
+            .and_then(ReadResult::into_branches)?;
+        let names: BTreeSet<String> = branches
+            .iter()
+            .filter(|branch| matches!(branch.kind, RefKind::RemoteBranch))
+            .filter_map(|branch| {
+                prefixes.iter().find_map(|prefix| branch.full_name.strip_prefix(prefix.as_str()))
+            })
+            .filter(|name| *name != REMOTE_HEAD && text(name) == *name)
+            .map(str::to_owned)
+            .collect();
+        Ok((linked.repository, names.into_iter().collect()))
+    }
+
+    pub(super) async fn pull_request_branches(
+        &self,
+        device: &DeviceId,
+        repository: &str,
+    ) -> Result<CompanionReply> {
+        let may_create =
+            self.require(device)?.capabilities.contains(&CompanionCapability::ManagePullRequests);
+        let (_, mut names) = self.server_branches(repository).await?;
+        let default_target = DEFAULT_TARGETS
+            .iter()
+            .find(|wanted| names.iter().any(|name| name == *wanted))
+            .map(|name| (*name).to_owned());
+        names.truncate(MAX_BRANCH_NAMES);
+        let names = within_budget(names.into_iter(), MAX_BRANCH_NAME_BYTES)?;
+        Ok(CompanionReply::PullRequestBranches {
+            branches: CompanionPullBranches { names, default_target, may_create },
+        })
+    }
+
+    pub(super) async fn new_pull_request(
+        &self,
+        new: CompanionNewPullRequest,
+        right: Right,
+    ) -> Result<Work> {
+        let CompanionNewPullRequest { repository, source, target, title, body, draft } = new;
+        let title = named(&title)?;
+        let body = written(&body)?;
+        let (repository, names) = self.server_branches(&repository).await?;
+        if source == target || !names.contains(&source) || !names.contains(&target) {
+            return Err(rejected(CompanionRejection::StateChanged));
+        }
+        let new = NewPullRequest { source, target, title, body, draft };
+        let environment = Arc::clone(&self.providers);
+        Ok(Box::pin(async move {
+            right.require()?;
+            let provider = environment.provider().as_ref();
+            let confirmed = open_pull_request_on_provider(provider, repository, &new)
+                .await
+                .map_err(creation_failure)?;
+            if !confirmed {
+                return Err(rejected(CompanionRejection::OutcomeUnknown));
+            }
+            Ok(())
+        }))
     }
 
     pub(super) async fn reviewer_candidates(
@@ -424,6 +582,15 @@ impl CompanionHost {
                     let label = named(&label)?;
                     let standing = unscheduled(&environment, &repository, number, &head).await?;
                     relabelled(standing, &label, false)?
+                }
+                CompanionChange::SetText { title, body, stamp } => {
+                    let title = named(&title)?;
+                    let body = written(&body)?;
+                    let standing = unscheduled(&environment, &repository, number, &head).await?;
+                    if text_stamp(&standing.change) != stamp {
+                        return Err(rejected(CompanionRejection::StateChanged));
+                    }
+                    ProviderPullRequestAction::SetText { title, body }
                 }
                 CompanionChange::Merge { method, target_branch } => {
                     let seen = look(&environment, &repository, key, &held).await?;

@@ -96,7 +96,7 @@ fn shown_whole(body: &str) -> bool {
     bounded_passage(body, MAX_COMMENT_CHARACTERS) == body
 }
 
-fn written(body: &str) -> Result<String> {
+pub(super) fn written(body: &str) -> Result<String> {
     let body = bounded_passage(body, MAX_COMMENT_CHARACTERS + 1);
     if body.chars().count() > MAX_COMMENT_CHARACTERS {
         return Err(rejected(CompanionRejection::MalformedRequest));

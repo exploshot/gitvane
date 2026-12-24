@@ -21,12 +21,12 @@ use shared_types::companion::{
     CompanionActionRecord, CompanionAgentWork, CompanionAnchor, CompanionApproval,
     CompanionCapability, CompanionChange, CompanionDevice, CompanionDeviceInfo,
     CompanionDiffContent, CompanionDiffLine, CompanionDiffLineKind, CompanionFile,
-    CompanionFileComment, CompanionFileDiff, CompanionIssueChange, CompanionOutcome,
-    CompanionReply, CompanionRepository, CompanionRepositoryWork, CompanionRequest,
-    CompanionReview, CompanionReviewComment, CompanionReviewFile, CompanionReviewSummary,
-    CompanionRewrite, CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall,
-    CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS, PairingLink,
-    bounded_host_addresses, pairing_addresses, valid_relay_scheme,
+    CompanionFileComment, CompanionFileDiff, CompanionIssueChange, CompanionNewPullRequest,
+    CompanionOutcome, CompanionReply, CompanionRepository, CompanionRepositoryWork,
+    CompanionRequest, CompanionReview, CompanionReviewComment, CompanionReviewFile,
+    CompanionReviewSummary, CompanionRewrite, CompanionRun, CompanionRunStep, CompanionStatus,
+    CompanionToolCall, CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS,
+    PairingLink, bounded_host_addresses, pairing_addresses, valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{ProviderChangedFile, ProviderReviewComment};
@@ -1123,9 +1123,15 @@ impl CompanionHost {
                     CompanionChange::Merge { method, target_branch } => {
                         format!("merge {method:?} into {target_branch:?}")
                     }
+                    CompanionChange::SetText { .. } => "edit title and text".to_owned(),
                 };
                 let repository = self.repository_name(&write.repository)?;
                 text(&format!("{repository} #{} {} {changed}", write.number, write.head))
+            }
+            CompanionAction::NewPullRequest(new) => {
+                let repository = self.repository_name(&new.repository)?;
+                let CompanionNewPullRequest { source, target, .. } = new;
+                text(&format!("{repository} new pull request {source:?} into {target:?}"))
             }
             CompanionAction::Issue(write) => {
                 let changed = match &write.change {
@@ -1273,6 +1279,7 @@ impl CompanionHost {
             }
             CompanionAction::Review(review) => self.write_review(review, right).await,
             CompanionAction::PullRequest(write) => self.change_pull_request(write, right).await,
+            CompanionAction::NewPullRequest(new) => self.new_pull_request(new, right).await,
             CompanionAction::Issue(write) => self.write_issue(write, right).await,
             CompanionAction::Repository(write) => self.change_repository(write, right, noted).await,
             CompanionAction::Agent(write) => self.change_agents(write, right, noted, target).await,
@@ -1427,6 +1434,9 @@ impl CompanionHost {
             }
             CompanionRequest::ReviewerCandidates { repository, query } => {
                 self.reviewer_candidates(&repository, &query).await?
+            }
+            CompanionRequest::PullRequestBranches { repository } => {
+                self.pull_request_branches(&device, &repository).await?
             }
             CompanionRequest::Inbox { from, refresh } => self.inbox(from, refresh).await?,
             CompanionRequest::Dashboard { refresh } => self.dashboard(refresh).await?,

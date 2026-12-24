@@ -12,11 +12,11 @@ use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionAgentOptions, CompanionApproval,
     CompanionCapability, CompanionChanges, CompanionDashboard, CompanionDeviceInfo,
     CompanionFileDiff, CompanionHistory, CompanionHistoryCursor, CompanionInbox, CompanionIssue,
-    CompanionIssueList, CompanionIssueQuery, CompanionJobLog, CompanionPullRequest, CompanionRefs,
-    CompanionReply, CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewSummary,
-    CompanionRewrite, CompanionRewritePreview, CompanionRun, CompanionStashes, CompanionStatus,
-    CompanionToolCall, CompanionWorkspace, CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS,
-    bounded_host_addresses, valid_relay_scheme,
+    CompanionIssueList, CompanionIssueQuery, CompanionJobLog, CompanionPullBranches,
+    CompanionPullRequest, CompanionRefs, CompanionReply, CompanionRepository, CompanionRequest,
+    CompanionReview, CompanionReviewSummary, CompanionRewrite, CompanionRewritePreview,
+    CompanionRun, CompanionStashes, CompanionStatus, CompanionToolCall, CompanionWorkspace,
+    CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS, bounded_host_addresses, valid_relay_scheme,
 };
 use shared_types::provider::ProviderReviewerCandidate;
 use tokio::runtime::Handle;
@@ -775,6 +775,13 @@ impl CompanionClient {
     ) -> Result<Vec<ProviderReviewerCandidate>> {
         match self.request(CompanionRequest::ReviewerCandidates { repository, query }).await? {
             CompanionReply::ReviewerCandidates { candidates } => Ok(candidates),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn pull_request_branches(&self, repository: String) -> Result<CompanionPullBranches> {
+        match self.request(CompanionRequest::PullRequestBranches { repository }).await? {
+            CompanionReply::PullRequestBranches { branches } => Ok(branches),
             _ => self.unexpected(),
         }
     }

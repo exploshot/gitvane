@@ -27,9 +27,10 @@ use crate::pr_fact_refresh::{
 };
 use crate::provider_accounts::persist_pat_profile_with_credential;
 use crate::provider_adapter::{
-    Adapter, AdapterCredential, ProviderCommentWrite, ProviderTransportFactory, RestoredAdapter,
-    ReviewPresence, ReviewSubmission, SessionDependencies, SystemProviderTransportFactory,
-    account_registration, post_provider_issue_comment, pull_request_action, reconcile_review,
+    Adapter, AdapterCredential, NewPullRequest, ProviderCommentWrite, ProviderTransportFactory,
+    RestoredAdapter, ReviewPresence, ReviewSubmission, SessionDependencies,
+    SystemProviderTransportFactory, account_registration, open_pull_request,
+    post_provider_issue_comment, pull_request_action, reconcile_review,
     restore_adapter_with_transport, review_permitted, scope_identity, server_clock_seconds,
     submit_review, write_review_comment,
 };
@@ -1385,6 +1386,15 @@ pub async fn reviewer_candidates_on_provider(
         Adapter::GitLab(adapter) => adapter.assignable_reviewers(&identity, query).await,
         Adapter::Forgejo(adapter) => adapter.assignable_reviewers(&identity, query).await,
     }
+}
+
+pub async fn open_pull_request_on_provider(
+    state: &ProviderService,
+    repository: ProviderRepository,
+    new: &NewPullRequest,
+) -> Result<bool, Error> {
+    let connection = state.connection(&repository.connection_id).await?;
+    open_pull_request(&connection.adapter, connection.can_review(), &repository, new).await
 }
 
 pub async fn pull_request_action_on_provider(

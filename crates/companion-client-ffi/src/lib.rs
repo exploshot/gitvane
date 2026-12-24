@@ -25,15 +25,16 @@ use shared_types::companion::{
     CompanionIssueChange as CoreIssueChange, CompanionIssueList as CoreIssueList,
     CompanionIssueQuery as CoreIssueQuery, CompanionIssueRow as CoreIssueRow,
     CompanionIssueWrite as CoreIssueWrite, CompanionMergeBlocker as CoreMergeBlocker,
-    CompanionOutcome as CoreOutcome, CompanionPullRequest as CorePullRequest,
-    CompanionPullRequestWrite as CorePullRequestWrite, CompanionRefs as CoreRefs,
-    CompanionRepository as CoreRepository, CompanionRepositoryState as CoreRepositoryState,
-    CompanionRepositoryWork as CoreRepositoryWork, CompanionRepositoryWrite as CoreRepositoryWrite,
-    CompanionReview as CoreReview, CompanionReviewComment as CoreReviewComment,
-    CompanionReviewFile as CoreReviewFile, CompanionReviewSummary as CoreReviewSummary,
-    CompanionReviewWrite as CoreReviewWrite, CompanionRewrite as CoreRewrite,
-    CompanionRewritePreview as CoreRewritePreview, CompanionRun as CoreRun,
-    CompanionRunStep as CoreRunStep, CompanionStashes as CoreStashes,
+    CompanionNewPullRequest as CoreNewPullRequest, CompanionOutcome as CoreOutcome,
+    CompanionPullBranches as CorePullBranches, CompanionPullRequest as CorePullRequest,
+    CompanionPullRequestWrite as CorePullRequestWrite, CompanionPullText as CorePullText,
+    CompanionRefs as CoreRefs, CompanionRepository as CoreRepository,
+    CompanionRepositoryState as CoreRepositoryState, CompanionRepositoryWork as CoreRepositoryWork,
+    CompanionRepositoryWrite as CoreRepositoryWrite, CompanionReview as CoreReview,
+    CompanionReviewComment as CoreReviewComment, CompanionReviewFile as CoreReviewFile,
+    CompanionReviewSummary as CoreReviewSummary, CompanionReviewWrite as CoreReviewWrite,
+    CompanionRewrite as CoreRewrite, CompanionRewritePreview as CoreRewritePreview,
+    CompanionRun as CoreRun, CompanionRunStep as CoreRunStep, CompanionStashes as CoreStashes,
     CompanionStatus as CoreStatus, CompanionSwitchChoice as CoreSwitchChoice,
     CompanionToolCall as CoreToolCall, CompanionVerdict as CoreVerdict,
     CompanionWorkBlocker as CoreWorkBlocker, CompanionWorkFile as CoreWorkFile,
@@ -1137,6 +1138,7 @@ pub enum CompanionChange {
     AddLabel { label: String },
     RemoveLabel { label: String },
     Merge { method: MergeMethod, target_branch: String },
+    SetText { title: String, body: String, stamp: String },
 }
 
 fn to_core_change(change: CompanionChange) -> CoreChange {
@@ -1147,6 +1149,9 @@ fn to_core_change(change: CompanionChange) -> CoreChange {
         CompanionChange::RemoveReviewer { login } => CoreChange::RemoveReviewer { login },
         CompanionChange::AddLabel { label } => CoreChange::AddLabel { label },
         CompanionChange::RemoveLabel { label } => CoreChange::RemoveLabel { label },
+        CompanionChange::SetText { title, body, stamp } => {
+            CoreChange::SetText { title, body, stamp }
+        }
         CompanionChange::Merge { method, target_branch } => {
             let method = match method {
                 MergeMethod::Merge => CoreMergeMethod::Merge,
@@ -1232,6 +1237,36 @@ pub struct CompanionPullRequest {
     pub labels: Vec<String>,
     pub merge_methods: Vec<MergeMethod>,
     pub merge_blocker: Option<MergeBlocker>,
+    pub text: Option<CompanionPullText>,
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionPullText {
+    Whole { title: String, body: String, stamp: String },
+    OnComputer,
+}
+
+impl From<CorePullText> for CompanionPullText {
+    fn from(text: CorePullText) -> Self {
+        match text {
+            CorePullText::Whole { title, body, stamp } => Self::Whole { title, body, stamp },
+            CorePullText::OnComputer => Self::OnComputer,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionPullBranches {
+    pub names: Vec<String>,
+    pub default_target: Option<String>,
+    pub may_create: bool,
+}
+
+impl From<CorePullBranches> for CompanionPullBranches {
+    fn from(branches: CorePullBranches) -> Self {
+        let CorePullBranches { names, default_target, may_create } = branches;
+        Self { names, default_target, may_create }
+    }
 }
 
 impl From<CorePullRequest> for CompanionPullRequest {
@@ -1262,6 +1297,7 @@ impl From<CorePullRequest> for CompanionPullRequest {
             labels: pull_request.labels,
             merge_methods: pull_request.merge_methods.into_iter().map(MergeMethod::from).collect(),
             merge_blocker: pull_request.merge_blocker.map(MergeBlocker::from),
+            text: pull_request.text.map(CompanionPullText::from),
         }
     }
 }
@@ -1552,6 +1588,14 @@ pub enum CompanionAction {
         number: u64,
         head: String,
         write: CompanionWrite,
+    },
+    NewPullRequest {
+        repository: String,
+        source: String,
+        target: String,
+        title: String,
+        body: String,
+        draft: bool,
     },
     PullRequest {
         repository: String,
@@ -1966,6 +2010,16 @@ fn to_core_action(action: CompanionAction) -> Result<CoreAction, CompanionError>
             let write = to_core_write(write);
             CoreAction::Review(CoreReviewWrite { repository, number, head, write })
         }
+        CompanionAction::NewPullRequest { repository, source, target, title, body, draft } => {
+            CoreAction::NewPullRequest(CoreNewPullRequest {
+                repository,
+                source,
+                target,
+                title,
+                body,
+                draft,
+            })
+        }
         CompanionAction::PullRequest { repository, number, head, change } => {
             let change = to_core_change(change);
             CoreAction::PullRequest(CorePullRequestWrite { repository, number, head, change })
@@ -2211,6 +2265,17 @@ impl CompanionClient {
             .pull_request(repository, number)
             .await
             .map(CompanionPullRequest::from)
+            .map_err(map_error)
+    }
+
+    pub async fn pull_request_branches(
+        &self,
+        repository: String,
+    ) -> Result<CompanionPullBranches, CompanionError> {
+        self.core
+            .pull_request_branches(repository)
+            .await
+            .map(CompanionPullBranches::from)
             .map_err(map_error)
     }
 

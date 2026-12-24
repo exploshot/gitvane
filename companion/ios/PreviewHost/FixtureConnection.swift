@@ -173,6 +173,12 @@ actor FixtureConnection: CompanionConnection {
         return diff
     }
 
+    func fileHistory(repository: String, revision: String?, file: String) async throws
+        -> CompanionHistory
+    {
+        CompanionHistory(branch: nil, commits: FixtureWorld.commits, next: nil, cut: false)
+    }
+
     func refs(repository: String) async throws -> CompanionRefs {
         CompanionRefs(
             branches: FixtureWorld.branches, branchCount: UInt64(FixtureWorld.branches.count),
@@ -201,6 +207,12 @@ actor FixtureConnection: CompanionConnection {
 
     func jobLog(repository: String, check: String) async throws -> CompanionJobLog {
         FixtureWorld.log
+    }
+
+    func pullRequestBranches(repository: String) async throws -> CompanionPullBranches {
+        CompanionPullBranches(
+            names: ["feature/offline-sync", "fix/pairing", "main"], defaultTarget: "main",
+            mayCreate: true, cut: false)
     }
 
     func reviewerCandidates(repository: String, query: String) async throws -> [ReviewerCandidate] {
@@ -263,6 +275,9 @@ actor FixtureConnection: CompanionConnection {
         case .issue:
             number = 0
             capability = .writeIssues
+        case .newPullRequest:
+            number = 0
+            capability = .managePullRequests
         case .agent:
             number = 0
             capability = .startAgents

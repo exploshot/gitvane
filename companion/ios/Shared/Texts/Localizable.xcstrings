@@ -496,6 +496,17 @@
         }
       }
     },
+    "branchesSearch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search branches and tags"
+          }
+        }
+      }
+    },
     "cameraDenied" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1752,6 +1763,50 @@
         }
       }
     },
+    "fileHistoryCut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only the newest commits are shown."
+          }
+        }
+      }
+    },
+    "fileHistoryEmptyDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No commit of this history touches the file."
+          }
+        }
+      }
+    },
+    "fileHistoryTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "File history"
+          }
+        }
+      }
+    },
+    "fileHistoryUpdate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update GitVane on the computer to read the history of a file."
+          }
+        }
+      }
+    },
     "fileModified" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1825,6 +1880,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Unstaged"
+          }
+        }
+      }
+    },
+    "filterAll" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All"
           }
         }
       }
@@ -2844,6 +2910,17 @@
         }
       }
     },
+    "ownerEditPull" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change the title and text of this pull request"
+          }
+        }
+      }
+    },
     "ownerImpossible" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2884,6 +2961,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Merging needs Face ID, and Face ID is not set up or is locked. Nothing was merged."
+          }
+        }
+      }
+    },
+    "ownerNewPull" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create this pull request"
           }
         }
       }
@@ -3240,6 +3328,17 @@
         }
       }
     },
+    "pullBodyField" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text"
+          }
+        }
+      }
+    },
     "pullChecks" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3280,6 +3379,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Draft"
+          }
+        }
+      }
+    },
+    "pullEditText" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit title and text"
           }
         }
       }
@@ -3405,6 +3515,105 @@
         }
       }
     },
+    "pullNew" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New pull request"
+          }
+        }
+      }
+    },
+    "pullNewChoose" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose"
+          }
+        }
+      }
+    },
+    "pullNewCreate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create pull request"
+          }
+        }
+      }
+    },
+    "pullNewCut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only part of the branches on the server are listed."
+          }
+        }
+      }
+    },
+    "pullNewHint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only branches that are on the server are listed."
+          }
+        }
+      }
+    },
+    "pullNewNoRight" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This phone is not allowed to manage pull requests. Allow it on the computer."
+          }
+        }
+      }
+    },
+    "pullNewSource" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Branch"
+          }
+        }
+      }
+    },
+    "pullNewTarget" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Into"
+          }
+        }
+      }
+    },
+    "pullNewUpdate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update GitVane on the computer to create pull requests here."
+          }
+        }
+      }
+    },
     "pullNobodyFound" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3522,6 +3731,116 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reviewers"
+          }
+        }
+      }
+    },
+    "pullTextKeepMine" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep mine"
+          }
+        }
+      }
+    },
+    "pullTextMoved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The save did not go through. Reload to take the newest state of the pull request. What you typed stays."
+          }
+        }
+      }
+    },
+    "pullTextOnComputer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This title or text is too long or holds hidden characters. Change it on the computer."
+          }
+        }
+      }
+    },
+    "pullTextReload" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reload"
+          }
+        }
+      }
+    },
+    "pullTextTheirs" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The title or text changed since you opened it. This is what it says now."
+          }
+        }
+      }
+    },
+    "pullTextUnread" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The title and text could not be read."
+          }
+        }
+      }
+    },
+    "pullTextUnsettled" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It is not known whether your change was saved. Reload to see what the pull request says now. What you typed stays."
+          }
+        }
+      }
+    },
+    "pullTextUpdate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update GitVane on the computer to change the title and text here."
+          }
+        }
+      }
+    },
+    "pullTextUseTheirs" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use the server's"
+          }
+        }
+      }
+    },
+    "pullTitleField" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Title"
           }
         }
       }
@@ -3757,6 +4076,17 @@
         }
       }
     },
+    "refusedFileHistory" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The history of this file can only be read on the computer."
+          }
+        }
+      }
+    },
     "refusedHookRefused" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3933,6 +4263,17 @@
         }
       }
     },
+    "refusedProviderBusy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The provider takes no more requests for the moment. Nothing was sent. Try again later."
+          }
+        }
+      }
+    },
     "refusedPullConflicts" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3962,6 +4303,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The push was rejected. If you rewrote this branch, use Force push with lease."
+          }
+        }
+      }
+    },
+    "refusedQuickAction" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitLab would run a line that starts with a slash as a command. Change the text."
           }
         }
       }
@@ -4263,6 +4615,72 @@
         }
       }
     },
+    "relayFooter" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leave it empty to use the relay of the computer. Only https addresses. The computer must be connected to the same relay."
+          }
+        }
+      }
+    },
+    "relayInvalid" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter an address like https://relay.example.org."
+          }
+        }
+      }
+    },
+    "relayNotSecure" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The relay address must start with https. A plain http relay is refused."
+          }
+        }
+      }
+    },
+    "relayPlaceholder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "https://relay.example.org"
+          }
+        }
+      }
+    },
+    "relaySave" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use this relay"
+          }
+        }
+      }
+    },
+    "relayTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Own relay"
+          }
+        }
+      }
+    },
     "repositoriesEmpty" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4547,6 +4965,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "A pull request appears here after you opened it in GitVane on the computer."
+          }
+        }
+      }
+    },
+    "reviewsSearch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search pull requests"
           }
         }
       }
@@ -4987,6 +5416,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Camera, looks for the pairing code"
+          }
+        }
+      }
+    },
+    "searchEmpty" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing matches."
+          }
+        }
+      }
+    },
+    "searchEmptyDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try another word or another filter."
           }
         }
       }

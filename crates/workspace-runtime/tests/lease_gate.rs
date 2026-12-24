@@ -298,8 +298,19 @@ fn repository_reservation_modes_scope_refusal_by_operation() {
                 reason: None,
             },
         },
+        MutationOperation::StepBisect {
+            worktree_path: run_path.display().to_string(),
+            expected_commit_oid: "0".repeat(40),
+            verdict: shared_types::bisect::BisectVerdict::Good,
+        },
+        MutationOperation::StopBisect {
+            worktree_path: run_path.display().to_string(),
+            force: true,
+            confirm_without_backup: true,
+            confirmed_unsaved_paths: Vec::new(),
+        },
     ];
-    assert_eq!(removals.len(), 4);
+    assert_eq!(removals.len(), 6);
     for operation in &removals {
         assert!(
             matches!(

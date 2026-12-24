@@ -12,11 +12,11 @@ use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionAgentOptions, CompanionApproval,
     CompanionCapability, CompanionChanges, CompanionDashboard, CompanionDeviceInfo,
     CompanionFileDiff, CompanionHistory, CompanionHistoryCursor, CompanionInbox, CompanionIssue,
-    CompanionIssueList, CompanionIssueQuery, CompanionJobLog, CompanionPullRequest, CompanionRefs,
-    CompanionReply, CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewSummary,
-    CompanionRewrite, CompanionRewritePreview, CompanionRun, CompanionStashes, CompanionStatus,
-    CompanionToolCall, CompanionWorkspace, CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS,
-    bounded_host_addresses, valid_relay_scheme,
+    CompanionIssueList, CompanionIssueQuery, CompanionJobLog, CompanionPullBranches,
+    CompanionPullRequest, CompanionRefs, CompanionReply, CompanionRepository, CompanionRequest,
+    CompanionReview, CompanionReviewSummary, CompanionRewrite, CompanionRewritePreview,
+    CompanionRun, CompanionStashes, CompanionStatus, CompanionToolCall, CompanionWorkspace,
+    CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS, bounded_host_addresses, valid_relay_scheme,
 };
 use shared_types::provider::ProviderReviewerCandidate;
 use tokio::runtime::Handle;
@@ -185,14 +185,7 @@ impl Link {
     async fn apply_device(&self, mut device: CompanionDeviceInfo) {
         device.relay = device.relay.filter(|relay| valid_relay_scheme(relay));
         device.addresses = bounded_host_addresses(device.addresses);
-        let mut host = self.host.lock().await;
-        if device.relay.is_some() {
-            host.relay.clone_from(&device.relay);
-        }
-        if !device.addresses.is_empty() {
-            host.addresses.clone_from(&device.addresses);
-        }
-        drop(host);
+        self.host.lock().await.learn(device.relay.as_deref(), &device.addresses);
         if self.address.borrow().as_ref() != Some(&device) {
             self.address.send_replace(Some(device));
         }
@@ -706,6 +699,18 @@ impl CompanionClient {
         }
     }
 
+    pub async fn file_history(
+        &self,
+        repository: String,
+        revision: Option<String>,
+        file: String,
+    ) -> Result<CompanionHistory> {
+        match self.request(CompanionRequest::FileHistory { repository, revision, file }).await? {
+            CompanionReply::History { history } => Ok(history),
+            _ => self.unexpected(),
+        }
+    }
+
     pub async fn refs(&self, repository: String) -> Result<CompanionRefs> {
         match self.request(CompanionRequest::Refs { repository }).await? {
             CompanionReply::Refs { refs } => Ok(refs),
@@ -775,6 +780,13 @@ impl CompanionClient {
     ) -> Result<Vec<ProviderReviewerCandidate>> {
         match self.request(CompanionRequest::ReviewerCandidates { repository, query }).await? {
             CompanionReply::ReviewerCandidates { candidates } => Ok(candidates),
+            _ => self.unexpected(),
+        }
+    }
+
+    pub async fn pull_request_branches(&self, repository: String) -> Result<CompanionPullBranches> {
+        match self.request(CompanionRequest::PullRequestBranches { repository }).await? {
+            CompanionReply::PullRequestBranches { branches } => Ok(branches),
             _ => self.unexpected(),
         }
     }

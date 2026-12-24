@@ -18,6 +18,9 @@ enum Destination: Hashable {
     case file(ReviewFileReference)
     case pullRequest(ReviewReference)
     case jobLog(repository: String, check: CompanionCheck)
+    case newPullRequest(CompanionRepository)
+    case pullText(ReviewReference)
+    case fileHistory(FileHistoryReference)
     case issues(CompanionRepository)
     case issue(IssueReference)
     case history(CompanionRepository, reference: String?)
@@ -90,7 +93,7 @@ final class AppModel {
     func use(_ computer: Computer) {
         if let host, host.computer.id == computer.id, host.reachability != .revoked { return }
         do {
-            attach(computer, try open(identity().key, computer.address))
+            attach(computer, try open(identity().key, computer.dialAddress))
         } catch {
             problem = Refusal.text(of: error)
         }
@@ -127,6 +130,17 @@ final class AppModel {
 
     func rename(_ id: Computer.ID, to name: String) {
         change(id) { $0.name = HostText.line(name, limit: PairingModel.nameLimit) }
+    }
+
+    func setRelay(_ id: Computer.ID, to relay: String) {
+        guard RelayAddress.problem(of: relay) == nil else { return }
+        change(id) { $0.ownRelay = relay.isEmpty ? nil : relay }
+        guard host?.computer.id == id, let computer = computer(id), !computer.revoked else { return }
+        do {
+            attach(computer, try open(identity().key, computer.dialAddress))
+        } catch {
+            problem = Refusal.text(of: error)
+        }
     }
 
     private func mark(_ id: Computer.ID, revoked: Bool) {

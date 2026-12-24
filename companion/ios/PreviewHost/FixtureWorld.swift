@@ -174,7 +174,7 @@ struct FixtureWorld: Sendable {
             comments: [
                 CompanionIssueComment(author: "ada", body: "I can see it too.", atSeconds: ago(60) / 1_000)
             ],
-            missingComments: false, canComment: row.tracker != nil, moves: moves)
+            missingComments: false, canComment: true, moves: moves)
     }
 
     static let quiet = FixtureWorld(repositories: [CompanionRepository(id: "a", name: "gitvane")])
@@ -464,7 +464,10 @@ extension FixtureWorld {
             CompanionCheck(name: "docs", state: .neutral, seconds: nil, log: nil),
         ],
         reviewers: ["mira"], labels: ["performance"], mergeMethods: [.merge, .squash],
-        mergeBlocker: nil)
+        mergeBlocker: nil,
+        text: .whole(
+            title: "Page the commit graph", body: "Loads the graph in pages of 500 commits.",
+            stamp: "stamp"))
 
     static let failingPull: CompanionPullRequest = {
         var pull = openPull
@@ -500,6 +503,8 @@ extension FixtureWorld {
     mutating func apply(_ change: CompanionChange) {
         switch change {
         case .rerunFailed: pull = Self.openPull
+        case .setText(let title, let body, let stamp):
+            pull.text = .whole(title: title, body: body, stamp: stamp)
         case .setDraft(let draft): pull.draft = draft
         case .addReviewer(let login): pull.reviewers.append(login)
         case .removeReviewer(let login): pull.reviewers.removeAll { $0 == login }

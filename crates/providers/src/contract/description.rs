@@ -14,12 +14,20 @@ const DESCRIPTION_BODY_STALE: &str =
     "the description changed since it was last read: refresh before writing";
 const DESCRIPTION_BODY_FIELD: &str = "body";
 const EXPECTED_HEAD_FIELD: &str = "expected_head";
+const TITLE_FIELD: &str = "title";
 
 // Shared by GitLab's PUT-based description update.
 pub(crate) fn validate_outgoing_description(body: &str) -> Result<String> {
     let checked = wire::prose_str(body, DESCRIPTION_BODY_FIELD)?;
     crate::stack_markers::assert_markers_well_formed(&checked)?;
     Ok(checked)
+}
+
+pub(crate) fn confirm_title(value: &Value, title: &str) -> Result<()> {
+    if wire::text(value, TITLE_FIELD)? != title {
+        return Err(wire::rejected(TITLE_FIELD));
+    }
+    Ok(())
 }
 
 pub(crate) fn description_body_stale(number: u64, provider: &str) -> Error {

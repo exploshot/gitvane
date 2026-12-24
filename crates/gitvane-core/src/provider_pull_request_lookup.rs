@@ -1,7 +1,7 @@
 use providers::contract::identity::RepositoryLocator;
 use shared_errors::Error;
 use shared_types::multiplan::ProviderPrIdentity;
-use shared_types::provider::ProviderKind;
+use shared_types::provider::{ProviderAccountView, ProviderKind};
 
 use crate::provider_commands::{account_instance, repository_browser_url};
 use crate::provider_environment::ProviderEnvironment;
@@ -23,22 +23,13 @@ pub async fn resolve_provider_pull_request(
     identity: ProviderPrIdentity,
 ) -> Result<ResolvedProviderPullRequest, Error> {
     let not_synced = || Error::Validation { reason: PULL_REQUEST_NOT_SYNCED.to_owned() };
-    let account = environment
-        .provider()
-        .accounts()
-        .await?
-        .accounts
-        .into_iter()
-        .find(|account| account.provider_account_id == identity.provider_account_id)
-        .ok_or_else(not_synced)?;
+    let (account, repository) = resolve_provider_repository(
+        environment,
+        &identity.provider_account_id,
+        identity.repository_remote_id,
+    )
+    .await?;
     let store = environment.store();
-    let repository = store
-        .find_provider_repository_by_remote_id(
-            store::RecordId::parse(&identity.provider_account_id)?,
-            identity.repository_remote_id,
-        )
-        .await?
-        .ok_or_else(not_synced)?;
     let record = store
         .find_pull_request_by_provider_repository_and_remote_id(
             repository.id,
@@ -60,4 +51,28 @@ pub async fn resolve_provider_pull_request(
         number,
         title: record.title,
     })
+}
+
+pub(crate) async fn resolve_provider_repository(
+    environment: &ProviderEnvironment,
+    provider_account_id: &str,
+    repository_remote_id: String,
+) -> Result<(ProviderAccountView, store::ProviderRepositoryRecord), Error> {
+    let account = environment
+        .provider()
+        .accounts()
+        .await?
+        .accounts
+        .into_iter()
+        .find(|account| account.provider_account_id == provider_account_id)
+        .ok_or(Error::ProviderAccountNotConnected)?;
+    let repository = environment
+        .store()
+        .find_provider_repository_by_remote_id(
+            store::RecordId::parse(provider_account_id)?,
+            repository_remote_id,
+        )
+        .await?
+        .ok_or(Error::RepositoryProviderNotLinked)?;
+    Ok((account, repository))
 }

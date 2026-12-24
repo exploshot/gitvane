@@ -59,6 +59,19 @@ pub(crate) fn remove_named_worktree(
     finish_staged_worktree_removal(Ok(state), staged)
 }
 
+const BISECT_DIRTY_CHECK_OPERATION: &str = "bisect_worktree_dirty_counts";
+
+pub(crate) fn worktree_dirty_counts(
+    repo_path: &str,
+    worktree_path: &str,
+) -> Result<(usize, usize), Error> {
+    let repo = open_repository(repo_path)?;
+    let target = resolve_worktree_path(&repo, worktree_path, BISECT_DIRTY_CHECK_OPERATION)?;
+    let linked = open_admitted_linked_worktree(&target, BISECT_DIRTY_CHECK_OPERATION)?;
+    let (_, modified, untracked) = worktree_removal_status(&linked, &target, None)?;
+    Ok((modified, untracked))
+}
+
 pub fn remove_worktree_registration(
     repo_path: &str,
     worktree_path: &str,

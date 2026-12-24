@@ -53,6 +53,25 @@ async fn generic_mutation_cannot_merge_a_local_pull_request() {
     ));
 }
 
+#[tokio::test]
+async fn bisect_step_refuses_a_worktree_path_outside_the_repository() {
+    let (_root, path, scope, scheduler) = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    let result = execute_mutation(
+        scope,
+        &scheduler,
+        path,
+        MutationOperation::StepBisect {
+            worktree_path: outside.path().to_str().unwrap().to_owned(),
+            expected_commit_oid: "0".repeat(40),
+            verdict: shared_types::bisect::BisectVerdict::Good,
+        },
+        None,
+    )
+    .await;
+    assert!(result.is_err());
+}
+
 fn subtree_commit(repo: &git2::Repository, file: &str, body: &str) {
     let signature = git_fixtures::signature(SUBTREE_AUTHOR, SUBTREE_EMAIL);
     git_fixtures::commit_path(repo, file, body, file, &signature);

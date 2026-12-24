@@ -4,6 +4,7 @@ pub mod agent_bus;
 pub mod agent_conflict;
 pub mod agent_tool;
 pub mod archive;
+pub mod bisect;
 pub mod branch;
 pub mod branch_review;
 mod branch_safety;
@@ -244,6 +245,11 @@ const INIT_ABOUT: &str = "Create a local repository";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = "Find the commit that introduced a regression")]
+    Bisect {
+        #[command(subcommand)]
+        command: bisect::BisectCommand,
+    },
     #[command(about = INIT_ABOUT)]
     Init {
         #[command(flatten)]
@@ -1099,6 +1105,7 @@ async fn dispatch(
         Command::Git { command } => Box::pin(git::run(command, target, mcp)).await,
         Command::Schema => schema::run(),
         Command::Status { short } => Box::pin(status::run(target, short)).await,
+        Command::Bisect { command } => Box::pin(bisect::run(command, target, mcp)).await,
         Command::Worktree { command } => Box::pin(worktree::run(command, target, placement)).await,
         Command::Submodule { command } => Box::pin(submodule::run(command, target, mcp)).await,
         Command::Subtree { command } => Box::pin(subtree::run(command, target, mcp)).await,

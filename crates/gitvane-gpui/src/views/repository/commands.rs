@@ -81,6 +81,7 @@ impl RepositoryView {
             download_tags: false,
         };
         let fetching = self.runtime.automatic_fetch(self.path.clone(), request);
+        let repository = copy::home_relative(&self.path);
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let id = jobs.update(cx, |jobs, cx| jobs.start_routine(copy::JOB_AUTOMATIC_FETCHING, cx));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -106,9 +107,9 @@ impl RepositoryView {
             {
                 let summary = match error {
                     Error::AutomaticFetchRefused { .. } => {
-                        copy::automatic_fetch_refused(&key.0, &key.1)
+                        copy::automatic_fetch_refused(&repository, &key.1)
                     }
-                    _ => copy::automatic_fetch_paused(&key.0, &key.1),
+                    _ => copy::automatic_fetch_paused(&repository, &key.1),
                 };
                 deliver_from_task(&messages, summary, Some(error.to_string()), cx);
             }

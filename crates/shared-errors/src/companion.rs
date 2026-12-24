@@ -160,4 +160,10 @@ pub enum CompanionRejection {
     AgentStartLimit,
     #[error("this commit comes from outside the repository; start it on the computer")]
     AgentConfirmationNeeded,
+    #[error("GitLab would run a line starting with a slash as a command; change the text")]
+    QuickAction,
+    #[error("the provider takes no more requests for the moment; nothing was sent")]
+    ProviderBusy,
+    #[error("the history of this file can only be read on the computer")]
+    FileHistoryUnavailable,
 }

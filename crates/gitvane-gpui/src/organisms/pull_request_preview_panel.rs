@@ -3,7 +3,10 @@ use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, div, rgb};
 use shared_types::preview::PreviewApproval;
 
-use crate::atoms::{action_click, muted_text, secondary_button, section_title};
+use crate::atoms::{
+    IconButtonKind, IconName, action_click, icon_button, muted_text, press, secondary_button,
+    section_title,
+};
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_ALLOW_HOSTS_ID, PR_PREVIEW_APPROVE_ID, PR_PREVIEW_BASE_PANEL_SELECTOR,
@@ -113,7 +116,9 @@ pub fn pull_request_preview_modal(
     on_action: &RepositoryPullRequestsHandler,
 ) -> gpui::AnyElement {
     use crate::atoms::ScrollRegion;
-    use crate::organisms::{ModalSections, ModalShell, modal_shell, preview_comparison_panel};
+    use crate::organisms::{
+        ModalSections, ModalShell, modal_bar, modal_shell, preview_comparison_panel,
+    };
     let close = RepositoryPullRequestsAction::Preview(PreviewSide::Head, PreviewAction::Dismiss);
     let escape = std::rc::Rc::clone(on_action);
     modal_shell(
@@ -124,9 +129,18 @@ pub fn pull_request_preview_modal(
             focus,
         },
         ModalSections {
-            header: section_title(copy::PREVIEW_OPEN),
+            header: modal_bar()
+                .child(section_title(copy::PREVIEW_MODAL_TITLE))
+                .child(div().flex_1())
+                .child(icon_button(
+                    crate::element_ids::PR_PREVIEW_MODAL_CLOSE_ID,
+                    IconName::X,
+                    copy::PREVIEW_DISMISS,
+                    IconButtonKind::Chrome,
+                    press(action_click(on_action, close.clone())),
+                )),
             toolbar: div(),
-            body: div().flex().flex_1().min_h_0().gap_3().children(
+            body: div().flex().flex_1().min_h_0().gap_4().p_3().children(
                 [
                     (
                         crate::element_ids::PR_PREVIEW_MODAL_SCROLL_ID,
@@ -150,11 +164,7 @@ pub fn pull_request_preview_modal(
                     )
                 }),
             ),
-            footer: div().child(secondary_button(
-                crate::element_ids::PR_PREVIEW_MODAL_CLOSE_ID,
-                copy::PREVIEW_DISMISS,
-                action_click(on_action, close.clone()),
-            )),
+            footer: div(),
         },
         move |_, _, cx| escape(close.clone(), cx),
     )

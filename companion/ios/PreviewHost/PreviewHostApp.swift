@@ -47,7 +47,7 @@ enum PreviewHost {
                 host: "Studio Mac",
                 capabilities: [
                     .decideApprovals, .steerRuns, .decideToolCalls, .writeIssues, .changeRepository,
-                    .syncRepository,
+                    .syncRepository, .managePullRequests,
                     .rewriteRepository, .startAgents,
                 ]))
     }()
@@ -63,7 +63,7 @@ enum PreviewHost {
             if link != "connected" { try files.write(lastKnown, of: computer) }
         } catch { fatalError("\(error)") }
         secrets.refuseReads(screen == "unread")
-        let state = states[link] ?? .connected
+        guard let state = states[link] else { fatalError("unknown link \(link)") }
         let isQuiet = settings.string(forKey: "world") == "quiet"
         let refused = settings.string(forKey: "refusal") ?? refusals[screen]
         let answers = refused.map { [FixtureConnection.Answer.refused($0)] }
@@ -215,6 +215,19 @@ enum PreviewHost {
             app.tab = .repositories
             app.paths[.repositories] =
                 [.repository(world.repositories[0])] + browsing(screen, in: world.repositories[0])
+        case "fileHistory":
+            app.tab = .repositories
+            app.paths[.repositories] = [
+                .repository(world.repositories[0]),
+                .fileHistory(
+                    FileHistoryReference(
+                        repository: "a", revision: nil, file: "k", path: "src/graph/pages.rs")),
+            ]
+        case "newPull":
+            app.tab = .repositories
+            app.paths[.repositories] = [
+                .repository(world.repositories[0]), .newPullRequest(world.repositories[0]),
+            ]
         case "inbox": app.tab = .inbox
         case "issues":
             app.tab = .repositories
@@ -234,6 +247,10 @@ enum PreviewHost {
             app.tab = .reviews
             let review = ReviewReference(repository: "a", number: 412)
             app.paths[.reviews] = [.review(review), .pullRequest(review)]
+        case "pullText":
+            app.tab = .reviews
+            let review = ReviewReference(repository: "a", number: 412)
+            app.paths[.reviews] = [.review(review), .pullRequest(review), .pullText(review)]
         case "log":
             app.tab = .reviews
             let review = ReviewReference(repository: "a", number: 412)

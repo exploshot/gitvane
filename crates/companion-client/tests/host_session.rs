@@ -152,6 +152,7 @@ impl Computer {
         PairedHost {
             node: self.desktop.node.to_hex(),
             relay: None,
+            relay_pinned: false,
             addresses: vec![self.desktop.address],
         }
     }
@@ -161,6 +162,7 @@ fn link_host(link: &PairingLink) -> PairedHost {
     PairedHost {
         node: link.node.clone(),
         relay: link.relay.clone(),
+        relay_pinned: false,
         addresses: link.addresses.clone(),
     }
 }
@@ -404,5 +406,20 @@ fn only_a_whole_version_one_link_is_taken() {
     ];
     for text in broken {
         refused(PairingLink::parse(&text), CompanionRejection::LinkInvalid);
+    }
+}
+
+#[test]
+fn a_pinned_relay_stays_when_the_computer_names_another() {
+    for (relay_pinned, kept) in [(true, "https://own.example"), (false, "https://other.example")] {
+        let mut host = PairedHost {
+            node: "node".to_owned(),
+            relay: Some("https://own.example".to_owned()),
+            relay_pinned,
+            addresses: Vec::new(),
+        };
+        host.learn(Some("https://other.example"), &[SocketAddr::from(LAN_ADDRESS)]);
+        assert_eq!(host.relay.as_deref(), Some(kept));
+        assert_eq!(host.addresses, [SocketAddr::from(LAN_ADDRESS)]);
     }
 }

@@ -310,6 +310,9 @@ async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
         history::require_terminal(PAIR_NEEDS_TERMINAL)?;
     }
     let store = Arc::new(local_store()?);
+    let instance = store::CacheInstance::cli()?;
+    let (cache, _) = store::open_cache_store(&data_dir::app_data_dir()?, &instance)?;
+    store.attach_issue_cache(Arc::new(cache))?;
     let services = review_local::services(local, Arc::clone(&store), None);
     let providers =
         Arc::new(ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::Cli)?);

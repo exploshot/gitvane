@@ -21,12 +21,12 @@ use shared_types::companion::{
     CompanionActionRecord, CompanionAgentWork, CompanionAnchor, CompanionApproval,
     CompanionCapability, CompanionChange, CompanionDevice, CompanionDeviceInfo,
     CompanionDiffContent, CompanionDiffLine, CompanionDiffLineKind, CompanionFile,
-    CompanionFileComment, CompanionFileDiff, CompanionIssueChange, CompanionOutcome,
-    CompanionReply, CompanionRepository, CompanionRepositoryWork, CompanionRequest,
-    CompanionReview, CompanionReviewComment, CompanionReviewFile, CompanionReviewSummary,
-    CompanionRewrite, CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall,
-    CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS, PairingLink,
-    bounded_host_addresses, pairing_addresses, valid_relay_scheme,
+    CompanionFileComment, CompanionFileDiff, CompanionIssueChange, CompanionNewPullRequest,
+    CompanionOutcome, CompanionReply, CompanionRepository, CompanionRepositoryWork,
+    CompanionRequest, CompanionReview, CompanionReviewComment, CompanionReviewFile,
+    CompanionReviewSummary, CompanionRewrite, CompanionRun, CompanionRunStep, CompanionStatus,
+    CompanionToolCall, CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS,
+    PairingLink, bounded_host_addresses, pairing_addresses, valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{ProviderChangedFile, ProviderReviewComment};
@@ -60,6 +60,7 @@ use workspace_runtime::repository_scope::GrantSource;
 
 use crate::flow_start::{installed_check_guest, live_flow_runner};
 use crate::gitvane_account::GitVaneAccountRelay;
+use crate::provider_adapter::{Adapter, holds_quick_action};
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_patch::parse_provider_patch;
 use crate::pull_requests::map_store_pr_state_to_filter;
@@ -411,6 +412,7 @@ impl CompanionHost {
         relay: Option<String>,
         addresses: Vec<SocketAddr>,
     ) -> Result<PairingLink> {
+        let relay = relay.filter(|relay| valid_relay_scheme(relay));
         let addresses = pairing_addresses(addresses);
         if relay.is_none() && addresses.is_empty() {
             return Err(rejected(CompanionRejection::NoAddress));
@@ -1123,9 +1125,15 @@ impl CompanionHost {
                     CompanionChange::Merge { method, target_branch } => {
                         format!("merge {method:?} into {target_branch:?}")
                     }
+                    CompanionChange::SetText { .. } => "edit title and text".to_owned(),
                 };
                 let repository = self.repository_name(&write.repository)?;
                 text(&format!("{repository} #{} {} {changed}", write.number, write.head))
+            }
+            CompanionAction::NewPullRequest(new) => {
+                let repository = self.repository_name(&new.repository)?;
+                let CompanionNewPullRequest { source, target, .. } = new;
+                text(&format!("{repository} new pull request {source:?} into {target:?}"))
             }
             CompanionAction::Issue(write) => {
                 let changed = match &write.change {
@@ -1273,6 +1281,7 @@ impl CompanionHost {
             }
             CompanionAction::Review(review) => self.write_review(review, right).await,
             CompanionAction::PullRequest(write) => self.change_pull_request(write, right).await,
+            CompanionAction::NewPullRequest(new) => self.new_pull_request(new, right).await,
             CompanionAction::Issue(write) => self.write_issue(write, right).await,
             CompanionAction::Repository(write) => self.change_repository(write, right, noted).await,
             CompanionAction::Agent(write) => self.change_agents(write, right, noted, target).await,
@@ -1428,6 +1437,9 @@ impl CompanionHost {
             CompanionRequest::ReviewerCandidates { repository, query } => {
                 self.reviewer_candidates(&repository, &query).await?
             }
+            CompanionRequest::PullRequestBranches { repository } => {
+                self.pull_request_branches(&device, &repository).await?
+            }
             CompanionRequest::Inbox { from, refresh } => self.inbox(from, refresh).await?,
             CompanionRequest::Dashboard { refresh } => self.dashboard(refresh).await?,
             CompanionRequest::Issues(query) => self.issues(query).await?,
@@ -1444,6 +1456,10 @@ impl CompanionHost {
             }
             CompanionRequest::ChangeFile { repository, commit, stash, file, from } => {
                 let read = RepositoryRead::ChangeFile { commit, stash, key: file, from };
+                self.repository_read(&device, &repository, read).await?
+            }
+            CompanionRequest::FileHistory { repository, revision, file } => {
+                let read = RepositoryRead::FileHistory { revision, file };
                 self.repository_read(&device, &repository, read).await?
             }
             CompanionRequest::Refs { repository } => {
@@ -1723,6 +1739,23 @@ fn description_passage(description: &str) -> String {
         return shown;
     }
     shown.chars().take(MAX_DESCRIPTION_CHARACTERS - 1).chain([CUT_MARK]).collect()
+}
+
+async fn sendable(
+    environment: &ProviderEnvironment,
+    connection_id: &str,
+    texts: &[&str],
+    read_only: CompanionRejection,
+) -> Result<()> {
+    let connection = environment.provider().connection(connection_id).await?;
+    if !connection.can_review() {
+        return Err(rejected(read_only));
+    }
+    let gitlab = matches!(connection.adapter, Adapter::GitLab(_));
+    if gitlab && texts.iter().any(|text| holds_quick_action(text)) {
+        return Err(rejected(CompanionRejection::QuickAction));
+    }
+    Ok(())
 }
 
 fn shown_path(path: &str) -> String {

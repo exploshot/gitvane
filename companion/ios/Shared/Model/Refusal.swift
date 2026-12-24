@@ -27,6 +27,9 @@ enum Refusal {
         "companion_issue_action_unavailable": .refusedIssueActionUnavailable,
         "companion_issue_comment_too_long": .refusedIssueCommentTooLong,
         "companion_issue_tracker_busy": .refusedIssueTrackerBusy,
+        "companion_quick_action": .refusedQuickAction,
+        "companion_provider_busy": .refusedProviderBusy,
+        "companion_file_history_unavailable": .refusedFileHistory,
         "companion_issue_change_refused": .refusedIssueChangeRefused,
         "companion_approval_settled": .refusedApprovalSettled,
         stateChanged: .refusedStateChanged,
@@ -127,6 +130,7 @@ enum Refusal {
         case PairingRejection.notAPairingCode: String(localized: .pairingNotACode)
         case PairingRejection.otherVersion: String(localized: .pairingOtherVersion)
         case PairingRejection.damaged: String(localized: .pairingDamaged)
+        case PairingRejection.relayNotSecure: String(localized: .relayNotSecure)
         default: String(localized: .failureUnknown)
         }
     }

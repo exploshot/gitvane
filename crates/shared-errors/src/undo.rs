@@ -26,4 +26,10 @@ pub enum UndoRejection {
     NeedsConfirmation { remotes: Vec<String> },
     #[error("this step cannot be reversed exactly: {effect}")]
     UnsupportedEffect { effect: String },
+    #[error("the branch was kept because undo could not record its deletion: {detail}")]
+    DeletionNotRecordable { detail: String },
+    #[error(
+        "branch {branch} was deleted, but its undo step is incomplete; restore it with: git branch {branch} {tip}"
+    )]
+    DeletedWithoutUndo { branch: String, tip: String },
 }

@@ -1,5 +1,5 @@
 use git_engine::{GitEnvironmentPolicy, PendingUndo, UndoScope};
-use shared_errors::Error;
+use shared_errors::{Error, UndoRejection};
 use shared_types::{ResetMode, UndoKind};
 
 use crate::mutations::MutationOperation;
@@ -7,7 +7,6 @@ use crate::transport::TransportOperation;
 
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
-// NGG-4364: only a branch deletion is refused when the journal cannot be written.
 pub(crate) fn begin(
     path: &str,
     scope: UndoScope,
@@ -28,6 +27,7 @@ pub(crate) fn finish(path: &str, pending: PendingUndo, environment: GitEnvironme
     }
 }
 
+// NGG-4364: a branch deletion needs a recorded undo step.
 pub(crate) fn journalled<T>(
     path: &str,
     scope: Option<UndoScope>,
@@ -37,16 +37,41 @@ pub(crate) fn journalled<T>(
     let Some(scope) = scope else {
         return run();
     };
-    let pending = if scope.kind == UndoKind::DeleteBranch {
-        git_engine::begin_undo(path, scope, environment)?
-    } else {
-        begin(path, scope, environment)
-    };
+    if scope.kind == UndoKind::DeleteBranch {
+        return journalled_deletion(path, scope, environment, run);
+    }
+    let pending = begin(path, scope, environment);
     let outcome = run();
     if let Some(pending) = pending {
         finish(path, pending, environment);
     }
     outcome
+}
+
+fn journalled_deletion<T>(
+    path: &str,
+    scope: UndoScope,
+    environment: GitEnvironmentPolicy,
+    run: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let pending = git_engine::begin_undo(path, scope, environment).map_err(|error| {
+        Error::Undo { reason: UndoRejection::DeletionNotRecordable { detail: error.to_string() } }
+    })?;
+    let Some(pending) = pending else {
+        return run();
+    };
+    let deleted = pending.first_branch_tip();
+    let outcome = run();
+    let Err(error) = git_engine::finish_undo(path, pending, environment) else {
+        return outcome;
+    };
+    tracing::warn!(%error, "undo journal finish failed");
+    match (outcome, deleted) {
+        (Ok(_), Some((branch, tip))) => {
+            Err(Error::Undo { reason: UndoRejection::DeletedWithoutUndo { branch, tip } })
+        }
+        (outcome, _) => outcome,
+    }
 }
 
 pub(crate) fn local_merge_scope(target_branch: &str) -> UndoScope {

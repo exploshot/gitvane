@@ -130,6 +130,18 @@ pub struct PendingUndo {
     branch_config_before: Option<Vec<BranchConfig>>,
 }
 
+impl PendingUndo {
+    pub fn first_branch_tip(&self) -> Option<(String, String)> {
+        self.refs.iter().find_map(|reference| match &reference.value {
+            Some(RefValueRecord::Object { oid }) => reference
+                .name
+                .strip_prefix(crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX)
+                .map(|branch| (branch.to_owned(), oid.clone())),
+            _ => None,
+        })
+    }
+}
+
 fn git_error(error: git2::Error) -> Error {
     git_err(OPERATION, error)
 }

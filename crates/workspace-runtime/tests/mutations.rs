@@ -593,11 +593,68 @@ async fn a_branch_deletion_is_refused_when_the_undo_journal_cannot_be_written() 
         force: true,
         expected_tip_oid: None,
     };
-    execute_mutation(scope, &scheduler, path, MutationOperation::DeleteBranch { request }, None)
-        .await
-        .unwrap_err();
+    let error = execute_mutation(
+        scope,
+        &scheduler,
+        path,
+        MutationOperation::DeleteBranch { request },
+        None,
+    )
+    .await
+    .map(|_| ())
+    .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            shared_errors::Error::Undo {
+                reason: shared_errors::UndoRejection::DeletionNotRecordable { .. }
+            }
+        ),
+        "{error:?}"
+    );
     let kept = repository.find_branch("unrecorded", git2::BranchType::Local).unwrap();
     assert_eq!(kept.get().target(), Some(head.id()));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_deletion_whose_undo_step_stays_incomplete_names_the_last_commit() {
+    let (_root, path, scope, scheduler) = fixture();
+    let repository = git2::Repository::open(&path).unwrap();
+    let head = repository.head().unwrap().peel_to_commit().unwrap();
+    repository.branch("unfinished", &head, false).unwrap();
+    let hook = path.join(".git/hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let journal = path.join(".git/gitvane/undo");
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q refs/heads/unfinished || exit 0\nrm -rf '{0}' && : > '{0}'\n",
+        journal.display()
+    );
+    std::fs::write(&hook, script).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let request = shared_types::BranchDeleteRequest {
+        branch_name: "unfinished".into(),
+        force: true,
+        expected_tip_oid: None,
+    };
+    let error = execute_mutation(
+        scope,
+        &scheduler,
+        path,
+        MutationOperation::DeleteBranch { request },
+        None,
+    )
+    .await
+    .map(|_| ())
+    .unwrap_err();
+    let shared_errors::Error::Undo {
+        reason: shared_errors::UndoRejection::DeletedWithoutUndo { branch, tip },
+    } = error
+    else {
+        panic!("{error:?}");
+    };
+    assert_eq!((branch.as_str(), tip), ("unfinished", head.id().to_string()));
+    assert!(repository.find_branch("unfinished", git2::BranchType::Local).is_err());
 }
 
 #[tokio::test]

@@ -3,12 +3,10 @@ use crate::common;
 use std::path::Path;
 
 use common::{
-    ScratchRepo, commit_with_files, enum_variant_count, init_repo, set_branch, test_signature,
+    ScratchRepo, commit_with_files, enum_variant_count, init_repo, remove_branch_and_worktree,
+    set_branch, test_signature,
 };
-use git_engine::{
-    UndoScope, apply_redo, apply_undo, begin_undo, finish_undo, list_undo_steps,
-    remove_branch_and_worktree,
-};
+use git_engine::{UndoScope, apply_redo, apply_undo, begin_undo, finish_undo, list_undo_steps};
 use git2::{Oid, Repository};
 use shared_errors::{BranchRemovalRejection, Error};
 use shared_types::{

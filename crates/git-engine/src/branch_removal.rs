@@ -13,36 +13,14 @@ use crate::{
     repository::{git_err, open_repository},
     validation::local_branch_name_is_valid,
     worktrees::{
-        StagedWorktreeRemoval, finish_staged_worktree_removal, get_worktree_state, list_worktrees,
-        stage_worktree_removal,
+        StagedWorktreeRemoval, get_worktree_state, list_worktrees, stage_worktree_removal,
     },
 };
 
 const REMOVE_OPERATION: &str = "remove_branch_and_worktree";
 const REF_NAME_NOT_UTF8: &str = "branch removal ref name is not valid UTF-8";
 
-pub fn remove_branch_and_worktree(
-    repo_path: &str,
-    base_ref: &str,
-    request: &BranchRemovalRequest,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<BranchRemovalOutcome, Error> {
-    let mut staged = None;
-    let removed = stage_removal(repo_path, base_ref, request, environment, &mut staged);
-    finish_staged_worktree_removal(removed, staged)
-}
-
 pub fn stage_branch_and_worktree_removal(
-    repo_path: &str,
-    base_ref: &str,
-    request: &BranchRemovalRequest,
-    environment: crate::GitEnvironmentPolicy,
-    staged: &mut Option<StagedWorktreeRemoval>,
-) -> Result<BranchRemovalOutcome, Error> {
-    stage_removal(repo_path, base_ref, request, environment, staged)
-}
-
-fn stage_removal(
     repo_path: &str,
     base_ref: &str,
     request: &BranchRemovalRequest,
@@ -203,7 +181,9 @@ fn stage_removal(
             None => err,
         }
     })?;
-    crate::checkout::remove_branch_config(&repository, branch_name)?;
+    if let Err(error) = crate::checkout::remove_branch_config(&repository, branch_name) {
+        tracing::warn!(%error, "deleted branch config was not removed");
+    }
 
     Ok(BranchRemovalOutcome {
         branch_name: branch_name.to_string(),

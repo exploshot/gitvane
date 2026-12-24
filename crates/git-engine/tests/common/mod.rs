@@ -116,3 +116,23 @@ pub fn init_checked_out_repo(
     checkout_branch(&scratch, branch);
     (scratch, root)
 }
+
+pub fn remove_branch_and_worktree(
+    repo_path: &str,
+    base_ref: &str,
+    request: &shared_types::BranchRemovalRequest,
+    environment: git_engine::GitEnvironmentPolicy,
+) -> Result<shared_types::BranchRemovalOutcome, shared_errors::Error> {
+    let mut staged = None;
+    let removed = git_engine::stage_branch_and_worktree_removal(
+        repo_path,
+        base_ref,
+        request,
+        environment,
+        &mut staged,
+    );
+    if let Some(staged) = staged {
+        staged.delete().unwrap();
+    }
+    removed
+}

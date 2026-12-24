@@ -89,5 +89,11 @@ pub fn undo_rejection(reason: &UndoRejection) -> String {
         UndoRejection::UnsupportedEffect { effect } => {
             format!("This step cannot be reversed exactly: {effect}.")
         }
+        UndoRejection::DeletionNotRecordable { .. } => {
+            "The branch was kept because undo could not record its deletion.".to_owned()
+        }
+        UndoRejection::DeletedWithoutUndo { branch, tip } => {
+            format!("{branch} was deleted without an undo step. Its last commit is {tip}.")
+        }
     }
 }

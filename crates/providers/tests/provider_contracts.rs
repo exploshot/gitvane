@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
-    capability::{CapabilityOutcome, ServerVersion},
+    capability::{Capability, CapabilityOutcome, ServerVersion},
     dto::*,
     identity::*,
     sync::PullRequestReviewDecision,
@@ -98,6 +98,195 @@ fn identity(scope: &AccountScope) -> RepositoryIdentity {
 fn github_repository(instance: &ProviderInstance) -> Value {
     json!({"id":42,"full_name":"group/project","fork":false,"default_branch":"main",
         "permissions":{"pull":true,"push":false,"admin":false},"html_url":format!("{}/group/project",instance.web_origin().canonical())})
+}
+
+fn commit_pull_request_pair(kind: ProviderKind) -> Value {
+    let web = instance(kind, Deployment::Cloud).web_origin().canonical().to_owned();
+    match kind {
+        ProviderKind::GitHub => json!([
+            {"number":7,"title":" First\nrequest ","state":"open","merged_at":null,
+             "html_url":format!("{web}/group/project/pull/7"),"base":{"ref":"main"}},
+            {"number":8,"title":"Second request","state":"closed","merged_at":CREATED,
+             "html_url":format!("{web}/group/project/pull/8"),"base":{"ref":"release"}}
+        ]),
+        ProviderKind::GitLab => json!([
+            {"iid":7,"title":" First\nrequest ","state":"opened","target_branch":"main",
+             "web_url":format!("{web}/group/project/-/merge_requests/7")},
+            {"iid":8,"title":"Second request","state":"merged","target_branch":"release",
+             "web_url":format!("{web}/group/project/-/merge_requests/8")}
+        ]),
+        ProviderKind::Forgejo => panic!("Forgejo has no commit containment list"),
+    }
+}
+
+fn assert_commit_pull_request_pair(
+    outcome: CapabilityOutcome<providers::contract::commit_pull_requests::CommitPullRequests>,
+) {
+    let answer = outcome.into_available().unwrap();
+    assert!(!answer.incomplete);
+    let requests = answer.requests;
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].number, 7);
+    assert_eq!(requests[0].title, "First request");
+    assert_eq!(requests[0].state, ChangeRequestState::Open);
+    assert!(!requests[0].merged);
+    assert_eq!(requests[0].base_branch, "main");
+    assert_eq!(requests[1].number, 8);
+    assert_eq!(requests[1].state, ChangeRequestState::Merged);
+    assert!(requests[1].merged);
+    assert_eq!(requests[1].base_branch, "release");
+}
+
+#[tokio::test]
+async fn github_commit_pull_requests_bounds_and_validates_the_small_read() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let pair = commit_pull_request_pair(ProviderKind::GitHub);
+    let mut bad_url = pair.clone();
+    bad_url[0]["html_url"] = json!("https://elsewhere.test/group/project/pull/7");
+    let mut bad_title = pair.clone();
+    bad_title[0]["title"] = json!("x".repeat(providers::contract::sync::MAX_TITLE_BYTES + 1));
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(pair.clone()),
+        response(json!(vec![pair[0].clone(); 11])),
+        response(bad_url),
+        response(bad_title),
+        Ok(HttpResponse {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            headers: HeaderMap::new(),
+            body: serde_json::to_vec(
+                &json!({"message":format!("No commit found for SHA: {BASE}")}),
+            )
+            .unwrap(),
+        }),
+        response(github_repository(scope.instance())),
+        response_with(StatusCode::FORBIDDEN, &[]),
+        response_with(StatusCode::NOT_FOUND, &[]),
+        response_with(StatusCode::NOT_FOUND, &[]),
+        response_with(StatusCode::METHOD_NOT_ALLOWED, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let repository = identity(&scope);
+    assert!(adapter.commit_pull_requests(&repository, "abc1234").await.is_err());
+    transport.assert_zero_requests();
+    assert_commit_pull_request_pair(adapter.commit_pull_requests(&repository, HEAD).await.unwrap());
+    for expected in [[7], [8], [8]] {
+        let answer = adapter
+            .commit_pull_requests(&repository, HEAD)
+            .await
+            .unwrap()
+            .into_available()
+            .unwrap();
+        assert!(answer.incomplete);
+        let numbers: Vec<u64> = answer.requests.iter().map(|request| request.number).collect();
+        assert_eq!(numbers, expected);
+    }
+    let absent =
+        adapter.commit_pull_requests(&repository, BASE).await.unwrap().into_available().unwrap();
+    assert!(transport.request_count() >= 7);
+    assert!(absent.requests.is_empty() && !absent.incomplete);
+    assert!(matches!(
+        adapter.commit_pull_requests(&repository, HEAD).await,
+        Err(Error::ProviderResponse { status_code: 403, .. })
+    ));
+    assert!(matches!(
+        adapter.commit_pull_requests(&repository, BASE).await,
+        Err(Error::ProviderResponse { status_code: 404, .. })
+    ));
+    assert!(matches!(
+        adapter.commit_pull_requests(&repository, HEAD).await.unwrap(),
+        CapabilityOutcome::Unavailable { capability: Capability::CommitPullRequests, .. }
+    ));
+    transport.assert_exhausted(11);
+    assert_eq!(
+        transport.path_and_query(1),
+        format!("/repositories/42/commits/{HEAD}/pulls?per_page=10")
+    );
+}
+
+#[tokio::test]
+async fn gitlab_commit_pull_requests_bounds_and_validates_the_small_read() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let pair = commit_pull_request_pair(ProviderKind::GitLab);
+    let mut bad_url = pair.clone();
+    bad_url[0]["web_url"] = json!("https://gitlab.com/group/other/-/merge_requests/7");
+    let transport = ScriptedTransport::new(vec![
+        response(pair.clone()),
+        response(json!(vec![pair[0].clone(); 11])),
+        response(bad_url),
+        response(json!({"merge_requests":pair})),
+        response_with(StatusCode::NOT_FOUND, &[]),
+        response(json!({"id":42,"path_with_namespace":"group/project","name":"project",
+            "web_url":"https://gitlab.com/group/project","default_branch":"main",
+            "forked_from_project":null})),
+        response_with(StatusCode::UNAUTHORIZED, &[]),
+        response_with(StatusCode::NOT_FOUND, &[]),
+        response_with(StatusCode::NOT_FOUND, &[]),
+        response_with(StatusCode::METHOD_NOT_ALLOWED, &[]),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let repository = identity(&scope);
+    assert!(adapter.commit_pull_requests(&repository, "main").await.is_err());
+    transport.assert_zero_requests();
+    assert_commit_pull_request_pair(adapter.commit_pull_requests(&repository, HEAD).await.unwrap());
+    for expected in [[7], [8]] {
+        let answer = adapter
+            .commit_pull_requests(&repository, HEAD)
+            .await
+            .unwrap()
+            .into_available()
+            .unwrap();
+        assert!(answer.incomplete);
+        let numbers: Vec<u64> = answer.requests.iter().map(|request| request.number).collect();
+        assert_eq!(numbers, expected);
+    }
+    assert!(matches!(
+        adapter.commit_pull_requests(&repository, HEAD).await,
+        Err(Error::Validation { .. })
+    ));
+    let absent =
+        adapter.commit_pull_requests(&repository, BASE).await.unwrap().into_available().unwrap();
+    assert!(transport.request_count() >= 6);
+    assert!(absent.requests.is_empty() && !absent.incomplete);
+    assert!(matches!(
+        adapter.commit_pull_requests(&repository, HEAD).await,
+        Err(Error::ProviderResponse { status_code: 401, .. })
+    ));
+    assert!(matches!(
+        adapter.commit_pull_requests(&repository, BASE).await,
+        Err(Error::ProviderResponse { status_code: 404, .. })
+    ));
+    assert!(matches!(
+        adapter.commit_pull_requests(&repository, HEAD).await.unwrap(),
+        CapabilityOutcome::Unavailable { capability: Capability::CommitPullRequests, .. }
+    ));
+    transport.assert_exhausted(10);
+    assert_eq!(
+        transport.path_and_query(0),
+        format!("/api/v4/projects/42/repository/commits/{HEAD}/merge_requests?per_page=10")
+    );
+}
+
+#[tokio::test]
+async fn forgejo_commit_pull_requests_reports_unsupported_and_validates_input() {
+    let scope = account_scope(ProviderKind::Forgejo, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter = ForgejoAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(matches!(
+        adapter.commit_pull_requests(&identity(&scope), HEAD).await.unwrap(),
+        CapabilityOutcome::Unavailable { capability: Capability::CommitPullRequests, .. }
+    ));
+    assert!(matches!(
+        adapter.commit_pull_requests(&identity(&scope), "HEAD").await,
+        Err(Error::Validation { .. })
+    ));
+    let foreign = account_scope(ProviderKind::Forgejo, Deployment::Cloud, "2");
+    assert!(matches!(
+        adapter.commit_pull_requests(&identity(&foreign), HEAD).await,
+        Err(Error::Validation { .. })
+    ));
+    transport.assert_zero_requests();
+    transport.assert_consumed();
 }
 
 #[tokio::test]

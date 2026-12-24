@@ -336,6 +336,7 @@ impl GithubAdapter {
             Capability::InlineComment,
             Capability::CheckRuns,
             Capability::CommitStatuses,
+            Capability::CommitPullRequests,
             Capability::ServerVersionReport,
             Capability::JobLogs,
             Capability::TeamMembership,

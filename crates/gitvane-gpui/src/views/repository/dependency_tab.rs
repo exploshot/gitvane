@@ -97,14 +97,17 @@ impl RepositoryView {
                 },
             );
         }
-        for (manifest, generation, project) in self.history_deps_mut().begin_forest_projection() {
-            let projecting = self.runtime.dependency_tree_projection(project);
+        for (manifest, generation, typing, project) in
+            self.history_deps_mut().begin_forest_projection()
+        {
+            let projecting = self.runtime.dependency_tree_projection(typing, project);
             self.spawn_tracked(
                 copy::JOB_READING_DEPENDENCY_TREE,
                 projecting,
                 cx,
                 move |view, outcome, cx| {
                     view.history_deps_mut().apply_forest_projection(manifest, generation, outcome);
+                    view.load_dependency_forest(cx);
                     if let Some(position) = view.history_deps_mut().take_forest_reveal() {
                         view.scroll_dependency_line_into_view(position);
                     }

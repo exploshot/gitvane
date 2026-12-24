@@ -1,15 +1,18 @@
 use super::*;
 use crate::model::dependency_explore::{BranchMembers, TreeInvalid, TreeRowView};
 use shared_types::DependencyTreeView;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+type IdentityPath = Vec<DependencyIdentity>;
 
 #[derive(Debug, Default)]
 pub(super) struct ForestState {
     pub enabled: bool,
     pub(super) trees: BTreeMap<String, ManifestTree>,
     filter: Option<(Vec<FacetValue>, String)>,
-    pub(super) cursor: Option<(String, Vec<usize>)>,
-    menu: Option<usize>,
+    pub(super) cursor: Option<(String, IdentityPath)>,
+    menu: Option<(String, IdentityPath)>,
     reveal: bool,
     projections: LoadGate,
 }
@@ -17,8 +20,10 @@ pub(super) struct ForestState {
 #[derive(Debug, Default)]
 pub(super) struct ManifestTree {
     tree: Option<Arc<PreparedTree>>,
-    expanded: Arc<BTreeSet<Vec<usize>>>,
-    collapsed: Arc<BTreeSet<Vec<usize>>>,
+    revision: String,
+    requested: bool,
+    expanded: Arc<HashSet<IdentityPath>>,
+    collapsed: Arc<HashSet<IdentityPath>>,
     projection: ForestProjection,
     dirty: bool,
     cancelled: Arc<AtomicBool>,
@@ -26,6 +31,20 @@ pub(super) struct ManifestTree {
 }
 
 impl ManifestTree {
+    fn open(&self, path: &IdentityPath, filtered: bool) -> bool {
+        if filtered { !self.collapsed.contains(path) } else { self.expanded.contains(path) }
+    }
+
+    fn set_open(&mut self, path: IdentityPath, filtered: bool, open: bool) {
+        let toggles =
+            Arc::make_mut(if filtered { &mut self.collapsed } else { &mut self.expanded });
+        if open == filtered {
+            toggles.remove(&path);
+        } else {
+            toggles.insert(path);
+        }
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.cancelled.store(true, Ordering::Relaxed);
         self.dirty = true;
@@ -40,8 +59,10 @@ pub type ForestProjector = Box<dyn FnOnce() -> Result<Option<ForestProjection>> 
 pub struct ForestProjection {
     filtered: bool,
     lines: Vec<ForestLine>,
-    keys: BTreeMap<usize, usize>,
-    paths: BTreeMap<Vec<usize>, usize>,
+    keys: HashMap<DependencyIdentity, usize>,
+    paths: HashMap<IdentityPath, usize>,
+    prepared: Option<Arc<PreparedTree>>,
+    retained: Arc<Vec<bool>>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,12 +78,25 @@ impl ForestProjection {
 }
 
 impl ForestState {
-    pub fn reset(&mut self) {
+    pub(super) fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    pub(super) fn reload(&mut self) {
         for tree in self.trees.values_mut() {
             tree.invalidate();
+            tree.requested = false;
         }
-        let projections = std::mem::take(&mut self.projections);
-        *self = Self { enabled: self.enabled, projections, ..Self::default() };
+    }
+
+    pub(super) fn reconcile(&mut self, data: &InventoryData) {
+        self.trees.retain(|manifest, _| data.manifests.contains(manifest));
+        for entry in self.trees.values_mut() {
+            entry.invalidate();
+            if entry.revision != data.loaded.revision {
+                entry.tree = None;
+            }
+        }
     }
 
     fn line(&self, mut position: usize) -> Option<(&String, &ForestLine)> {
@@ -75,18 +109,18 @@ impl ForestState {
         None
     }
 
-    fn current(&self, selected: usize) -> Option<usize> {
+    fn current(&self, selected: &DependencyIdentity) -> Option<usize> {
         let (mut offset, mut first, mut ancestor) = (0, None, None);
         for (manifest, entry) in &self.trees {
             let projection = &entry.projection;
-            if let Some(position) = projection.keys.get(&selected) {
+            if let Some(position) = projection.keys.get(selected) {
                 first = first.or(Some(offset + position));
             }
             if let Some((current_manifest, path)) = &self.cursor
                 && manifest == current_manifest
             {
                 if let Some(position) = projection.paths.get(path)
-                    && matches!(&projection.lines[*position], ForestLine::Package { key, .. } if *key == selected)
+                    && path.last() == Some(selected)
                 {
                     return Some(offset + position);
                 }
@@ -119,25 +153,34 @@ impl DependencyInsightsModel {
         let (facts, by_identity) = (Arc::clone(&data.facts), Arc::clone(&data.by_identity));
         let manifests = data.manifests.clone();
         let head = data.loaded.revision.clone();
+        let nodes = Arc::clone(&data.nodes);
         let state = &mut self.inventory;
         let mut loads = Vec::new();
         for manifest in manifests {
-            if let std::collections::btree_map::Entry::Vacant(slot) =
-                state.forest.trees.entry(manifest.clone())
-            {
-                slot.insert(ManifestTree {
-                    projection: ForestProjection::message(format!(
-                        "{manifest}: {}",
-                        copy::DEPENDENCY_TREE_LOADING
-                    )),
-                    ..ManifestTree::default()
-                });
-                let (facts, by_identity) = (Arc::clone(&facts), Arc::clone(&by_identity));
-                let prepare: ForestPreparer = Box::new(move |tree| {
-                    PreparedTree::new(tree, &facts, &by_identity).map(Arc::new)
-                });
-                loads.push((state.loads.current(), head.clone(), manifest, prepare));
+            let entry = state.forest.trees.entry(manifest.clone()).or_insert_with(|| {
+                let mut projection = ForestProjection::message(manifest.clone());
+                projection.lines.extend(
+                    nodes
+                        .iter()
+                        .filter(|node| {
+                            node.manifest == manifest
+                                && matches!(node.relation, DependencyRelation::Direct)
+                        })
+                        .map(|_| ForestLine::Message(copy::DEPENDENCY_TREE_LOADING.to_owned())),
+                );
+                ManifestTree { projection, ..ManifestTree::default() }
+            });
+            if entry.tree.is_some() || entry.requested {
+                continue;
             }
+            entry.requested = true;
+            entry.revision = head.clone();
+            let (nodes, facts, by_identity) =
+                (Arc::clone(&nodes), Arc::clone(&facts), Arc::clone(&by_identity));
+            let prepare: ForestPreparer = Box::new(move |tree| {
+                PreparedTree::new(Arc::new(tree), &nodes, &facts, &by_identity).map(Arc::new)
+            });
+            loads.push((state.loads.current(), head.clone(), manifest, prepare));
         }
         loads
     }
@@ -163,17 +206,22 @@ impl DependencyInsightsModel {
         }
     }
 
-    pub fn begin_forest_projection(&mut self) -> Vec<(String, u64, ForestProjector)> {
+    pub fn begin_forest_projection(&mut self) -> Vec<(String, u64, bool, ForestProjector)> {
         if !self.tree_mode() || self.inventory.matching {
             return Vec::new();
         }
         let Some(data) = self.inventory.data() else { return Vec::new() };
-        let (nodes, facts, manifests) =
-            (Arc::clone(&data.nodes), Arc::clone(&data.facts), data.manifests.clone());
+        let (nodes, facts, manifests, by_identity) = (
+            Arc::clone(&data.nodes),
+            Arc::clone(&data.facts),
+            data.manifests.clone(),
+            Arc::clone(&data.by_identity),
+        );
         let query = self.inventory.normalised_query();
         let facets = self.inventory.facets.clone();
         let filtered = self.inventory.filtered();
         let forest = &mut self.inventory.forest;
+        let typing = forest.filter.as_ref().is_some_and(|(_, old_query)| *old_query != query);
         if forest
             .filter
             .as_ref()
@@ -188,6 +236,8 @@ impl DependencyInsightsModel {
         for (manifest, entry) in &mut forest.trees {
             let Some(tree) = entry.tree.as_ref().filter(|_| entry.dirty) else { continue };
             let prepared = Arc::clone(tree);
+            let refresh = !Arc::ptr_eq(&facts, &prepared.facts);
+            let by_identity = Arc::clone(&by_identity);
             let (nodes, facts, manifests, facets, query) = (
                 Arc::clone(&nodes),
                 Arc::clone(&facts),
@@ -205,17 +255,27 @@ impl DependencyInsightsModel {
                 }
                 let filter =
                     FacetFilter { selected: &facets, query: &query, manifests: &manifests };
+                let prepared = if refresh {
+                    Arc::new(PreparedTree::new(
+                        Arc::clone(&prepared.tree),
+                        &nodes,
+                        &facts,
+                        &by_identity,
+                    )?)
+                } else {
+                    prepared
+                };
                 project_manifest(
                     &prepared,
-                    (&nodes, &facts),
                     filtered.then_some(filter),
                     &expanded,
                     &collapsed,
                     &cancelled,
+                    None,
                 )
             });
             entry.generation = forest.projections.begin();
-            jobs.push((manifest.clone(), entry.generation, project));
+            jobs.push((manifest.clone(), entry.generation, typing, project));
         }
         jobs
     }
@@ -230,15 +290,35 @@ impl DependencyInsightsModel {
         if entry.generation == generation && !entry.cancelled.load(Ordering::Relaxed) {
             match result {
                 Ok(Some(projection)) => {
+                    entry.tree = projection.prepared.clone();
                     entry.projection = projection;
-                    self.inventory.menu = None;
-                    self.inventory.forest.menu = None;
                 }
                 Ok(None) => {}
                 Err(error) => {
                     entry.projection = ForestProjection::message(format!("{manifest}: {error}"));
                 }
             }
+        }
+        if self.inventory.forest.reveal
+            && self.inventory.forest.cursor.is_none()
+            && let Some(key) = self.inventory.selected.as_ref().map(|selected| selected.key)
+        {
+            self.reveal_forest_package(key);
+        }
+        self.retain_forest_menu();
+    }
+
+    fn retain_forest_menu(&mut self) {
+        if self.tree_mode()
+            && self.inventory.forest.menu.as_ref().is_some_and(|(manifest, path)| {
+                self.inventory
+                    .forest
+                    .trees
+                    .get(manifest)
+                    .is_none_or(|entry| !entry.projection.paths.contains_key(path))
+            })
+        {
+            self.close_menu();
         }
     }
 
@@ -249,7 +329,7 @@ impl DependencyInsightsModel {
         }
         let (manifest, path) = forest.cursor.as_ref()?;
         forest.trees.get(manifest)?.projection.paths.get(path)?;
-        let position = forest.current(self.inventory.selected.as_ref()?.key)?;
+        let position = forest.current(&self.inventory.selected.as_ref()?.identity)?;
         self.inventory.forest.reveal = false;
         Some(position)
     }
@@ -266,25 +346,33 @@ impl DependencyInsightsModel {
 
     pub(super) fn forest_body(
         &self,
-        data: &InventoryData,
         window: impl FnOnce(usize) -> Range<usize>,
     ) -> DependencyInventoryBody {
         let forest = &self.inventory.forest;
         let total = forest.trees.values().map(|tree| tree.projection.lines.len()).sum();
         let range = window(total);
-        let current =
-            self.inventory.selected.as_ref().and_then(|selected| forest.current(selected.key));
+        let current = self
+            .inventory
+            .selected
+            .as_ref()
+            .and_then(|selected| forest.current(&selected.identity));
         let lines = range
             .clone()
             .map(|position| {
-                let Some((_, line)) = forest.line(position) else {
+                let Some((manifest, line)) = forest.line(position) else {
                     return DependencyLineView::Message(copy::DEPENDENCY_TREE_INVALID.to_owned());
                 };
                 match line {
                     ForestLine::Message(text) => DependencyLineView::Message(text.clone()),
                     ForestLine::Package { key, row: tree } => {
+                        let projection = &forest.trees[manifest].projection;
+                        let Some(prepared) = projection.prepared.as_ref() else {
+                            return DependencyLineView::Message(
+                                copy::DEPENDENCY_TREE_INVALID.to_owned(),
+                            );
+                        };
                         let (Some(node), Some(facts)) =
-                            (data.nodes.get(*key), data.facts.get(*key))
+                            (prepared.nodes.get(*key), prepared.facts.get(*key))
                         else {
                             return DependencyLineView::Message(
                                 copy::DEPENDENCY_TREE_INVALID.to_owned(),
@@ -302,7 +390,12 @@ impl DependencyInsightsModel {
                             row.severity = tree.branch_severity;
                             row.advisories_unchecked |= tree.branch_unchecked;
                         }
-                        row.menu_open = row.menu_open && forest.menu == Some(position);
+                        row.menu_open = self.tree_mode()
+                            && self.inventory.menu.is_some()
+                            && forest.menu.as_ref().is_some_and(|(owner, path)| {
+                                owner == manifest
+                                    && prepared.identity_path(&tree.path).as_ref() == Some(path)
+                            });
                         DependencyLineView::Tree {
                             position,
                             row: Box::new(row),
@@ -321,6 +414,7 @@ impl DependencyInsightsModel {
     }
 
     pub fn toggle_inventory_tree(&mut self, position: usize) {
+        let pending_filtered = self.inventory.filtered();
         let forest = &mut self.inventory.forest;
         let Some((manifest, ForestLine::Package { row, .. })) = forest.line(position) else {
             return;
@@ -328,24 +422,51 @@ impl DependencyInsightsModel {
         if !row.expandable {
             return;
         }
-        let (manifest, path, open) = (manifest.clone(), row.path.clone(), row.expanded);
+        let manifest = manifest.clone();
+        let path = row.path.clone();
         let Some(entry) = self.inventory.forest.trees.get_mut(&manifest) else { return };
+        let Some(prepared) = entry.projection.prepared.clone() else { return };
+        let Some(path) = prepared.identity_path(&path) else { return };
         let filtered = entry.projection.filtered;
-        let toggles =
-            Arc::make_mut(if filtered { &mut entry.collapsed } else { &mut entry.expanded });
-        if open == filtered {
-            toggles.insert(path);
-        } else {
-            toggles.remove(&path);
+        let open = entry.open(&path, filtered);
+        entry.set_open(path.clone(), filtered, !open);
+        if pending_filtered != filtered {
+            entry.set_open(path, pending_filtered, !open);
         }
         entry.invalidate();
+        let projection = &entry.projection;
+        match project_manifest(
+            &prepared,
+            None,
+            &entry.expanded,
+            &entry.collapsed,
+            &AtomicBool::new(false),
+            Some((filtered, Arc::clone(&projection.retained))),
+        ) {
+            Ok(Some(projection)) => entry.projection = projection,
+            Ok(None) => {}
+            Err(error) => {
+                entry.projection = ForestProjection::message(format!("{manifest}: {error}"))
+            }
+        }
+        self.retain_forest_menu();
     }
 
     pub fn open_inventory_tree_menu(&mut self, position: usize) {
-        if let Some((_, ForestLine::Package { key, .. })) = self.inventory.forest.line(position) {
-            self.inventory.menu = Some(*key);
-            self.inventory.forest.menu = Some(position);
-        }
+        let Some((manifest, ForestLine::Package { key, row })) =
+            self.inventory.forest.line(position)
+        else {
+            return;
+        };
+        let projection = &self.inventory.forest.trees[manifest].projection;
+        let Some(prepared) = projection.prepared.as_ref() else { return };
+        let Some(node) = prepared.nodes.get(*key) else { return };
+        let Some(path) = prepared.identity_path(&row.path) else { return };
+        let menu =
+            self.inventory.data().and_then(|data| data.by_identity.get(&node.identity).copied());
+        let manifest = manifest.clone();
+        self.inventory.menu = menu;
+        self.inventory.forest.menu = Some((manifest, path));
     }
 
     pub fn select_inventory_tree(&mut self, position: usize) -> Option<DependencySelection> {
@@ -353,42 +474,65 @@ impl DependencyInsightsModel {
         else {
             return None;
         };
-        let (manifest, key, mut path, reference) =
-            (manifest.clone(), *key, row.path.clone(), row.reference);
-        if reference {
-            let entry = self.inventory.forest.trees.get_mut(&manifest)?;
-            let prepared = entry.tree.as_ref()?;
-            path = prepared.rows.get(*path.last()?)?.path.clone();
+        let entry = self.inventory.forest.trees.get(manifest)?;
+        let prepared = entry.projection.prepared.as_ref()?;
+        let identity = &prepared.nodes.get(*key)?.identity;
+        let key = *self.inventory.data()?.by_identity.get(identity)?;
+        let (manifest, path, reference) = (manifest.clone(), row.path.clone(), row.reference);
+        let path = if reference { prepared.rows.get(*path.last()?)?.path.clone() } else { path };
+        let path = prepared.identity_path(&path)?;
+        let selection = self.select_package(key);
+        self.reveal_forest_path(manifest, path, reference);
+        selection
+    }
+
+    fn reveal_forest_path(&mut self, manifest: String, path: IdentityPath, reveal: bool) {
+        if reveal && let Some(entry) = self.inventory.forest.trees.get_mut(&manifest) {
             for length in 1..path.len() {
                 Arc::make_mut(&mut entry.expanded).insert(path[..length].to_vec());
                 Arc::make_mut(&mut entry.collapsed).remove(&path[..length]);
             }
             entry.invalidate();
         }
-        let selection = self.select_package(key);
         self.inventory.forest.cursor = Some((manifest, path));
-        self.inventory.forest.reveal = reference;
-        selection
+        self.inventory.forest.reveal = reveal;
+    }
+
+    pub(super) fn reveal_forest_package(&mut self, key: usize) {
+        self.inventory.forest.reveal = true;
+        let target = self.inventory.forest.trees.iter().find_map(|(manifest, entry)| {
+            let tree = entry.tree.as_ref().or(entry.projection.prepared.as_ref())?;
+            let identity = &self.inventory.data()?.nodes.get(key)?.identity;
+            let index = tree.tree.nodes.iter().position(|node| node.identity == *identity)?;
+            Some((manifest.clone(), tree.identity_path(&tree.rows.get(index)?.path)?))
+        });
+        if let Some((manifest, path)) = target {
+            self.reveal_forest_path(manifest, path, true);
+        }
     }
 
     pub(super) fn step_forest(
         &mut self,
         step: DependencyStep,
     ) -> Option<(usize, DependencySelection)> {
+        self.close_menu();
         let forest = &self.inventory.forest;
-        let current =
-            self.inventory.selected.as_ref().and_then(|selected| forest.current(selected.key));
+        let current = self
+            .inventory
+            .selected
+            .as_ref()
+            .and_then(|selected| forest.current(&selected.identity));
         let total = forest.trees.values().map(|entry| entry.projection.lines.len()).sum();
         let package =
             |position| matches!(forest.line(position), Some((_, ForestLine::Package { .. })));
         let position = match (current, step) {
             (None, _) => (0..total).find(|&position| package(position))?,
-            (Some(current), DependencyStep::Open) => current,
+            (Some(_), DependencyStep::Open) => return None,
             (Some(current), DependencyStep::Next) => {
-                (current + 1..total).find(|&position| package(position)).or(Some(current))?
+                (current + 1..total).find(|&position| package(position))?
             }
             (Some(current), DependencyStep::Previous) => {
-                (0..current).rev().find(|&position| package(position)).or(Some(current))?
+                (0..current).rev().find(|&position| package(position))?
             }
         };
         self.select_inventory_tree(position).map(|selection| (position, selection))
@@ -398,21 +542,24 @@ impl DependencyInsightsModel {
         if !self.tree_mode() {
             return None;
         }
+        self.close_menu();
         let forest = &self.inventory.forest;
-        let position = forest.current(self.inventory.selected.as_ref()?.key)?;
+        let position = forest.current(&self.inventory.selected.as_ref()?.identity)?;
         let (manifest, ForestLine::Package { row, .. }) = forest.line(position)? else {
             return None;
         };
-        if row.expandable && row.expanded != expand {
+        let entry = forest.trees.get(manifest)?;
+        let path = entry.projection.prepared.as_ref()?.identity_path(&row.path)?;
+        let open = entry.open(&path, entry.projection.filtered);
+        if row.expandable && open != expand {
             self.toggle_inventory_tree(position);
             return None;
         }
-        let target = if expand && row.expanded {
+        let target = if expand && row.expandable && open {
             position + 1
         } else if !expand && row.depth > 0 {
-            let entry = forest.trees.get(manifest)?;
-            let local = *entry.projection.paths.get(&row.path)?;
-            position - local + entry.projection.paths.get(&row.path[..row.path.len() - 1])?
+            let local = *entry.projection.paths.get(&path)?;
+            position - local + entry.projection.paths.get(&path[..path.len() - 1])?
         } else {
             return None;
         };
@@ -423,14 +570,21 @@ impl DependencyInsightsModel {
 #[derive(Debug)]
 pub struct PreparedTree {
     tree: Arc<DependencyTreeView>,
+    nodes: Arc<Vec<DependencyNode>>,
+    facts: Arc<Vec<NodeFacts>>,
     keys: Vec<usize>,
     rows: Vec<TreeRowView>,
 }
 
 impl PreparedTree {
+    fn identity_path(&self, path: &[usize]) -> Option<IdentityPath> {
+        path.iter().map(|&index| Some(self.tree.nodes.get(index)?.identity.clone())).collect()
+    }
+
     fn new(
-        tree: DependencyTreeView,
-        facts: &[NodeFacts],
+        tree: Arc<DependencyTreeView>,
+        nodes: &Arc<Vec<DependencyNode>>,
+        facts: &Arc<Vec<NodeFacts>>,
         by_identity: &HashMap<DependencyIdentity, usize>,
     ) -> Result<Self> {
         let invalid = || invalid(copy::DEPENDENCY_TREE_INVALID);
@@ -508,22 +662,29 @@ impl PreparedTree {
                     .map(|&child| path.iter().copied().chain([child as usize]).collect()),
             );
         }
-        Ok(Self { tree: Arc::new(tree), keys, rows })
+        Ok(Self { tree, nodes: Arc::clone(nodes), facts: Arc::clone(facts), keys, rows })
     }
 }
 
 fn project_manifest(
-    prepared: &PreparedTree,
-    (nodes, facts): (&[DependencyNode], &[NodeFacts]),
+    prepared: &Arc<PreparedTree>,
     filter: Option<FacetFilter<'_>>,
-    expanded: &BTreeSet<Vec<usize>>,
-    collapsed: &BTreeSet<Vec<usize>>,
+    expanded: &HashSet<IdentityPath>,
+    collapsed: &HashSet<IdentityPath>,
     cancelled: &AtomicBool,
+    retained_rows: Option<(bool, Arc<Vec<bool>>)>,
 ) -> Result<Option<ForestProjection>> {
     let tree = &prepared.tree;
+    let (nodes, facts) = (&prepared.nodes, &prepared.facts);
     let invalid = || invalid(copy::DEPENDENCY_TREE_INVALID);
-    let mut retained = vec![true; tree.nodes.len()];
+    let filtered =
+        filter.is_some() || retained_rows.as_ref().is_some_and(|(filtered, _)| *filtered);
+    let mut retained = match retained_rows {
+        Some((_, retained)) => retained,
+        None => Arc::new(vec![true; tree.nodes.len()]),
+    };
     if let Some(filter) = &filter {
+        let retained = Arc::make_mut(&mut retained);
         for index in (0..tree.nodes.len()).rev() {
             if cancelled.load(Ordering::Relaxed) {
                 return Ok(None);
@@ -535,7 +696,8 @@ fn project_manifest(
         }
     }
     let mut projection = ForestProjection {
-        filtered: filter.is_some(),
+        filtered,
+        prepared: Some(Arc::clone(prepared)),
         lines: vec![ForestLine::Message(tree.manifest.clone())],
         ..ForestProjection::default()
     };
@@ -552,8 +714,13 @@ fn project_manifest(
         let children = &tree.nodes[index].children;
         row.reference = row.path != path;
         row.expandable = !row.reference && children.iter().any(|&child| retained[child as usize]);
+        let identity_path = prepared.identity_path(&path).ok_or_else(invalid)?;
         row.expanded = row.expandable
-            && if filter.is_some() { !collapsed.contains(&path) } else { expanded.contains(&path) };
+            && if filtered {
+                !collapsed.contains(&identity_path)
+            } else {
+                expanded.contains(&identity_path)
+            };
         row.depth = path.len() - 1;
         if row.expanded {
             stack.extend(
@@ -566,8 +733,8 @@ fn project_manifest(
         row.path = path;
         row.status = facts.get(prepared.keys[index]).ok_or_else(invalid)?.status;
         let position = projection.lines.len();
-        projection.keys.entry(prepared.keys[index]).or_insert(position);
-        projection.paths.insert(row.path.clone(), position);
+        projection.keys.entry(tree.nodes[index].identity.clone()).or_insert(position);
+        projection.paths.insert(identity_path, position);
         projection
             .lines
             .push(ForestLine::Package { key: prepared.keys[index], row: Box::new(row) });
@@ -575,5 +742,6 @@ fn project_manifest(
     if tree.truncated {
         projection.lines.push(ForestLine::Message(copy::DEPENDENCY_TREE_TRUNCATED.to_owned()));
     }
+    projection.retained = retained;
     Ok(Some(projection))
 }

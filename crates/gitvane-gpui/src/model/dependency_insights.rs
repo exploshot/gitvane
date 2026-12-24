@@ -2028,6 +2028,7 @@ impl DependencyInsightsModel {
     }
 
     pub fn open_menu(&mut self, id: PackageId) {
+        self.inventory.forest.close_menu();
         self.inventory.menu = self.node_index(id);
     }
 
@@ -2037,6 +2038,7 @@ impl DependencyInsightsModel {
 
     pub fn close_menu(&mut self) {
         self.inventory.menu = None;
+        self.inventory.forest.close_menu();
     }
 
     pub fn package_url(&self, id: PackageId) -> Option<String> {
@@ -2194,7 +2196,11 @@ impl DependencyInsightsModel {
             self.clear_filters();
         }
         self.inventory.compare_selected = None;
-        self.select_package(key)
+        let selection = self.select_package(key);
+        if self.tree_mode() {
+            self.reveal_forest_package(key);
+        }
+        selection
     }
 
     pub fn advisory_npm_packages(&self) -> Option<BTreeSet<String>> {
@@ -2228,9 +2234,9 @@ impl DependencyInsightsModel {
     pub fn begin_inventory(&mut self) -> DependencyInventoryLoad {
         let head = self.head_ref().to_owned();
         let state = &mut self.inventory;
-        state.forest.reset();
+        state.forest.reload();
         state.facets.retain(|value| !matches!(value, FacetValue::Manifest(_)));
-        if state.loaded_head != head || !matches!(state.load, InventoryLoad::Ready(_)) {
+        if !matches!(state.load, InventoryLoad::Ready(_)) {
             state.load = InventoryLoad::Loading;
         }
         state.reopening =
@@ -2347,6 +2353,9 @@ impl DependencyInsightsModel {
                 (InventoryLoad::Unavailable(reason), None)
             }
         };
+        if let InventoryLoad::Ready(data) = &load {
+            self.inventory.forest.reconcile(data);
+        }
         self.inventory.load = load;
         let moved = self.inventory.selected.as_ref().is_some_and(|selected| {
             self.selected_node().is_none_or(|(node, _)| node.identity != selected.identity)
@@ -2835,7 +2844,7 @@ impl DependencyInsightsModel {
                 view.facets = shape.facets.clone();
                 data.describe(&mut view, state);
                 if self.tree_mode() {
-                    view.body = self.forest_body(data, window);
+                    view.body = self.forest_body(window);
                     if state.matching {
                         view.facets.retain(|group| group.group != FacetGroup::Status);
                     }

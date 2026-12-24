@@ -195,10 +195,13 @@ impl RepositoryRuntime {
 
     pub fn dependency_tree_projection<T: Send + 'static>(
         &self,
+        typing: bool,
         project: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
     ) -> RuntimeFuture<T> {
         run_on(&self.handle, async move {
-            tokio::time::sleep(DEPENDENCY_PROJECTION_DEBOUNCE).await;
+            if typing {
+                tokio::time::sleep(DEPENDENCY_PROJECTION_DEBOUNCE).await;
+            }
             run_blocking(DEPENDENCY_OPERATION, project).await
         })
     }

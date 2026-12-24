@@ -10,9 +10,9 @@ use std::rc::Rc;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, ScrollRegion, TextInput,
-    TooltipExt, action_click, badge, button, edit_action, icon_button, muted_text, press, press_if,
-    pressable, scrollbar_frame, scrolled_rows, secondary_button, section_title, text_action,
-    text_input, virtual_list,
+    action_click, badge, button, edit_action, hinted_icon_button, icon_button, muted_text, press,
+    press_if, pressable, scrollbar_frame, scrolled_rows, secondary_button, section_title,
+    text_action, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -924,10 +924,14 @@ pub fn undo_controls(
         ]
         .into_iter()
         .map(|(redo, id, icon, label, action)| {
-            icon_button(
+            hinted_icon_button(
                 id,
                 icon,
                 label,
+                match unavailable {
+                    Some(reason) => reason.to_owned(),
+                    None => model.tooltip(redo),
+                },
                 IconButtonKind::Compact,
                 press_if(
                     unavailable.is_none()
@@ -936,10 +940,6 @@ pub fn undo_controls(
                     action_click(on_action, action),
                 ),
             )
-            .hint(match unavailable {
-                Some(reason) => reason.to_owned(),
-                None => model.tooltip(redo),
-            })
         }),
     )
 }

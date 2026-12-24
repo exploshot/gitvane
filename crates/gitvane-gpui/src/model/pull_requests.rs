@@ -759,14 +759,16 @@ impl PullRequestRowView {
                 self.pills.remove(index);
             }
             (None, Some(ci)) => {
-                let size = self.detail.change.and_then(|change| {
-                    let size = change_pill(change.additions, change.deletions);
-                    self.pills.iter().position(|pill| *pill == size)
-                });
-                match size {
-                    Some(index) => self.pills.insert(index, ci.pill.clone()),
-                    None => self.pills.push(ci.pill.clone()),
-                }
+                let decision = self.detail.decision.as_ref();
+                let leading = [copy::PR_DRAFT, copy::PR_YOUR_REVIEW_REQUESTED];
+                let index = self
+                    .pills
+                    .iter()
+                    .take_while(|pill| {
+                        decision == Some(*pill) || leading.contains(&pill.label.as_str())
+                    })
+                    .count();
+                self.pills.insert(index, ci.pill.clone());
             }
             (None, None) => {}
         }

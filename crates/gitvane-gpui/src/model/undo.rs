@@ -16,7 +16,8 @@ pub struct UndoModel {
     pub listing: Option<Result<UndoStepsListing, Error>>,
     pub confirmation: Option<UndoConfirmation>,
     pub busy: bool,
-    pub epoch: u64,
+    pub loading: bool,
+    pub outdated: bool,
 }
 
 impl UndoModel {

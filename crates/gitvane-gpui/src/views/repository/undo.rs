@@ -11,15 +11,21 @@ use crate::model::{UndoConfirmation, undo_request};
 
 impl RepositoryView {
     pub(super) fn load_undo_steps(&mut self, cx: &mut Context<Self>) {
-        self.undo.epoch = self.undo.epoch.wrapping_add(1);
-        let epoch = self.undo.epoch;
+        if self.undo.loading {
+            self.undo.outdated = true;
+            return;
+        }
+        self.undo.loading = true;
         let reading = self.runtime.read_operation(
             self.path.clone(),
             ReadOperation::ListUndoSteps {},
             ReadResult::into_list_undo_steps,
         );
         self.spawn_restore(reading, cx, move |view, result, cx| {
-            if view.undo.epoch == epoch {
+            view.undo.loading = false;
+            if std::mem::take(&mut view.undo.outdated) {
+                view.load_undo_steps(cx);
+            } else if !view.undo.busy {
                 view.undo.listing = Some(result);
                 cx.notify();
             }
@@ -104,7 +110,6 @@ impl RepositoryView {
         };
         let converting = if redo { MutationResult::into_redo } else { MutationResult::into_undo };
         self.undo.busy = true;
-        self.undo.epoch = self.undo.epoch.wrapping_add(1);
         self.undo.listing = None;
         let working = self.runtime.mutation_operation(self.path.clone(), operation, converting);
         self.spawn_tracked(

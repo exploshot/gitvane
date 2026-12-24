@@ -304,6 +304,9 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         | MutationOperation::WorktreeLock { .. }
         | MutationOperation::RemoveWorktreeWithBranch { .. }
         | MutationOperation::PruneWorktrees { .. }
+        | MutationOperation::StartBisect { .. }
+        | MutationOperation::StepBisect { .. }
+        | MutationOperation::StopBisect { .. }
         | MutationOperation::BundleCreate { .. }
         | MutationOperation::BundleFetch { .. }
         | MutationOperation::SetRef { .. }

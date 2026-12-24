@@ -100,6 +100,7 @@ pub mod remote_workers;
 pub mod resource_trust;
 mod validated_string;
 
+pub mod bisect;
 pub mod endpoint;
 pub mod history_purge;
 pub mod history_reorder;

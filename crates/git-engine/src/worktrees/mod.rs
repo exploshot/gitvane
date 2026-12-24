@@ -37,7 +37,7 @@ pub use removal::{
 pub(crate) use removal::{
     finish_staged_worktree_removal, move_to_removal_staging, nested_repository_at,
     refuse_nested_worktree, registered_worktree_below, removal_file_type, remove_named_worktree,
-    remove_worktree, unignored_nested_repository,
+    remove_worktree, unignored_nested_repository, worktree_dirty_counts,
 };
 
 use removal::staged_removal_in_progress;
@@ -74,13 +74,13 @@ pub use state::{
 };
 
 use state::{
-    collect_worktree_records, find_worktree_at_path, head_details, main_repository,
-    registration_prunable, removal_state, unavailable_record_at, unavailable_state, worktree_name,
-    worktree_record, worktree_records,
+    collect_worktree_records, head_details, main_repository, registration_prunable, removal_state,
+    unavailable_record_at, unavailable_state, worktree_name, worktree_record, worktree_records,
 };
 
 pub(crate) use state::{
-    admin_worktree_access_denied, linked_worktree_access_denied, worktree_state,
+    admin_worktree_access_denied, find_worktree_at_path, linked_worktree_access_denied,
+    worktree_state,
 };
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -125,8 +125,8 @@ use crate::{
     },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{
-        git_err, open_admitted_linked_worktree, open_repository, repository_directory_error,
-        with_admitted_worktree,
+        git_err, open_admitted_linked_worktree, open_repository, open_repository_directory,
+        repository_directory_error, with_admitted_worktree,
     },
     staged_admin_removal::{
         MODULES_DIRECTORY, NESTED_REPOSITORY_BLOCKER, admin_modules_present,
@@ -844,6 +844,28 @@ fn not_a_working_tree_if_unmatched(err: Error, worktree_path: &str) -> Error {
         }
         other => other,
     }
+}
+
+pub(crate) fn is_no_matching_worktree(error: &Error) -> bool {
+    matches!(error, Error::Worktree { detail, .. } if detail == NO_MATCHING_WORKTREE)
+}
+
+pub(crate) fn resolve_main_repository(
+    repo: &Repository,
+    operation: &'static str,
+) -> Result<Repository, Error> {
+    if repo.is_worktree() {
+        main_repository(repo)
+    } else {
+        open_repository_directory(repo.path(), operation)
+    }
+}
+
+pub(crate) fn main_worktree_path(
+    repo: &Repository,
+    operation: &'static str,
+) -> Result<Option<PathBuf>, Error> {
+    Ok(resolve_main_repository(repo, operation)?.workdir().map(Path::to_path_buf))
 }
 
 fn prune_error(error: impl std::fmt::Display) -> Error {

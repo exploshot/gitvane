@@ -353,6 +353,8 @@ impl ReadOperation {
             | Self::Worktrees { .. }
             | Self::WorktreeState { .. }
             | Self::WorktreeStates { .. }
+            | Self::PreviewBisect { .. }
+            | Self::BisectStates {}
             | Self::Submodules { .. }
             | Self::SubmoduleInspection { .. }
             | Self::Subtrees { .. }
@@ -928,6 +930,8 @@ impl ReadResult {
                 | Self::Worktrees(_)
                 | Self::WorktreeState(_)
                 | Self::WorktreeStates(_)
+                | Self::PreviewBisect(_)
+                | Self::BisectStates(_)
                 | Self::Submodules(_)
                 | Self::SubmoduleInspection(_)
                 | Self::Subtrees(_)

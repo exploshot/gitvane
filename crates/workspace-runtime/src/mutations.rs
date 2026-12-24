@@ -249,6 +249,23 @@ pub enum MutationOperation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         abandon_cleanup: Option<std::path::PathBuf>,
     },
+    StartBisect {
+        request: shared_types::bisect::BisectRequest,
+    },
+    StepBisect {
+        worktree_path: String,
+        expected_commit_oid: String,
+        verdict: shared_types::bisect::BisectVerdict,
+    },
+    StopBisect {
+        worktree_path: String,
+        #[serde(default)]
+        force: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        confirm_without_backup: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        confirmed_unsaved_paths: Vec<String>,
+    },
 
     CreateTag {
         request: TagCreateRequest,
@@ -456,6 +473,9 @@ pub enum MutationResult {
     WorktreeLock(WorktreeState),
     RemoveWorktreeWithBranch(WorktreeState),
     PruneWorktrees(WorktreePruneResult),
+    StartBisect(shared_types::bisect::BisectState),
+    StepBisect(shared_types::bisect::BisectState),
+    StopBisect(Option<String>),
 
     CreateTag(TagCreateOutcome),
     DeleteTag(()),
@@ -604,6 +624,9 @@ impl MutationOperation {
             Self::WorktreeLock { .. } => "set_worktree_lock",
             Self::RemoveWorktreeWithBranch { .. } => "remove_worktree_with_branch",
             Self::PruneWorktrees { .. } => "prune_worktrees",
+            Self::StartBisect { .. } => "start_bisect",
+            Self::StepBisect { .. } => "step_bisect",
+            Self::StopBisect { .. } => "stop_bisect",
             Self::CreateTag { .. } => "create_tag",
             Self::DeleteTag { .. } => "delete_tag",
             Self::BundleCreate { .. } => "bundle_create",
@@ -721,6 +744,9 @@ impl MutationResult {
         into_set_worktree_lock => WorktreeLock: WorktreeState,
         into_remove_worktree_with_branch => RemoveWorktreeWithBranch: WorktreeState,
         into_prune_worktrees => PruneWorktrees: WorktreePruneResult,
+        into_start_bisect => StartBisect: shared_types::bisect::BisectState,
+        into_step_bisect => StepBisect: shared_types::bisect::BisectState,
+        into_stop_bisect => StopBisect: Option<String>,
         into_create_tag => CreateTag: TagCreateOutcome,
         into_delete_tag => DeleteTag: (),
         into_bundle_create => BundleCreate: BundleReport,
@@ -847,6 +873,9 @@ impl MutationResult {
                     MutationOperation::RemoveWorktreeWithBranch { .. }
                 )
                 | (Self::PruneWorktrees(_), MutationOperation::PruneWorktrees { .. })
+                | (Self::StartBisect(_), MutationOperation::StartBisect { .. })
+                | (Self::StepBisect(_), MutationOperation::StepBisect { .. })
+                | (Self::StopBisect(_), MutationOperation::StopBisect { .. })
                 | (Self::CreateTag(_), MutationOperation::CreateTag { .. })
                 | (Self::DeleteTag(_), MutationOperation::DeleteTag { .. })
                 | (Self::BundleCreate(_), MutationOperation::BundleCreate { .. })
@@ -1586,6 +1615,40 @@ fn dispatch_mutation(
                 }),
                 (Err(error), None) => Err(error),
             }
+        }
+        MutationOperation::StartBisect { request } => {
+            git_engine::start_bisect(path, &request, environment).map(MutationResult::StartBisect)
+        }
+        MutationOperation::StepBisect { worktree_path, expected_commit_oid, verdict } => {
+            git_engine::step_bisect(
+                path,
+                &worktree_path,
+                &expected_commit_oid,
+                verdict,
+                environment,
+            )
+            .map(MutationResult::StepBisect)
+        }
+        MutationOperation::StopBisect {
+            worktree_path,
+            force,
+            confirm_without_backup,
+            confirmed_unsaved_paths,
+        } => {
+            let confirmation = (confirm_without_backup || !confirmed_unsaved_paths.is_empty())
+                .then_some(confirmed_unsaved_paths.as_slice());
+            git_engine::stop_bisect(
+                path,
+                &worktree_path,
+                git_engine::BisectStopOptions {
+                    force,
+                    confirm_without_backup,
+                    confirmed_unsaved_paths: confirmation,
+                },
+                staged,
+                environment,
+            )
+            .map(MutationResult::StopBisect)
         }
 
         MutationOperation::CreateTag { request } => {

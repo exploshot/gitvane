@@ -121,6 +121,9 @@ pub enum IpcRefusal {
         host: Option<String>,
         reason: IpcLfsDownloadRefusal,
     },
+    Bisect {
+        reason: IpcBisectRefusal,
+    },
 }
 
 impl IpcRefusal {
@@ -151,6 +154,7 @@ impl IpcRefusal {
             Self::Worktree { reason: IpcWorktreeRefusal::OccupiedByAgent } => {
                 code == "worktree_occupied_by_agent"
             }
+            Self::Bisect { .. } => code == "bisect_refused",
             Self::SavedPrView { .. } => code == "saved_pr_view",
             Self::Stack { .. } => code == "stack",
             Self::StackCheckoutRefreshFailed { .. } => code == "stack_checkout_refresh_failed",
@@ -790,6 +794,9 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::BranchIntegration { reason } => {
             Some(IpcRefusal::BranchIntegration { reason: reason.into() })
         }
+        shared_errors::Error::Bisect { reason } => {
+            Some(IpcRefusal::Bisect { reason: reason.into() })
+        }
         shared_errors::Error::RepositoryLeaseBusy { .. } => {
             Some(IpcRefusal::Busy { reason: IpcBusyRefusal::RepositoryLease })
         }
@@ -893,6 +900,20 @@ impl From<&shared_errors::ReviewRepositoryRejection> for IpcReviewRepositoryRefu
         }
     }
 }
+
+ipc_refusal!(IpcBisectRefusal, BisectRejection {
+    SameCommit,
+    Swapped,
+    Unrelated,
+    NothingToTest,
+    AlreadyRunning,
+    NotRunning,
+    CommitMoved,
+    LocalChanges { .. },
+    WithoutCheckout,
+    InvalidTerms,
+    Git { .. },
+});
 
 ipc_refusal!(IpcUndoRefusal, UndoRejection {
     NothingToUndo,

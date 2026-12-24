@@ -1,0 +1,386 @@
+use git2::{Oid, Repository};
+use shared_errors::{BisectRejection, Error};
+use shared_types::bisect::{BisectOrigin, BisectPhase, BisectRequest, BisectState, BisectVerdict};
+use std::path::Path;
+use test_support::{commit_blob_tree, commit_child_tree, init_repo, test_signature};
+
+const ENV: git_engine::GitEnvironmentPolicy = git_engine::GitEnvironmentPolicy::ScrubInherited;
+const TRACKED_FILE: &str = "tracked.txt";
+const MAX_BISECT_STEPS: usize = 32;
+
+fn request(good: Oid, bad: Oid) -> BisectRequest {
+    BisectRequest {
+        good: good.to_string(),
+        bad: bad.to_string(),
+        first_parent: false,
+        paths: Vec::new(),
+    }
+}
+
+fn is_descendant_or_equal(repo: &Repository, candidate: Oid, target: Oid) -> bool {
+    candidate == target || repo.graph_descendant_of(candidate, target).unwrap()
+}
+
+fn step(repo_path: &str, state: &BisectState, verdict: BisectVerdict) -> BisectState {
+    let current = state.current.as_deref().unwrap();
+    git_engine::step_bisect(repo_path, &state.worktree_path, current, verdict, ENV).unwrap()
+}
+
+fn finish_removal(staged: Option<git_engine::StagedWorktreeRemoval>) {
+    staged.map_or(Ok(()), git_engine::StagedWorktreeRemoval::delete).unwrap();
+}
+
+fn stop_with_backup(repo_path: &str, worktree_path: &str) -> Option<String> {
+    let options = git_engine::BisectStopOptions {
+        force: true,
+        confirm_without_backup: true,
+        confirmed_unsaved_paths: None,
+    };
+    let mut staged = None;
+    let result =
+        git_engine::stop_bisect(repo_path, worktree_path, options, &mut staged, ENV).unwrap();
+    finish_removal(staged);
+    result
+}
+
+#[test]
+fn a_skip_in_the_middle_keeps_testing_and_finds_the_right_commit() {
+    let scratch = init_repo("bisect-skip-middle");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let mut tip = good;
+    let mut commits = Vec::new();
+    for index in 1..=8 {
+        tip = commit_child_tree(repo, None, tip, &[(TRACKED_FILE, &index.to_string())], "c", &sig);
+        commits.push(tip);
+    }
+    let bug = commits[4];
+    let bad = tip;
+    let repo_path = scratch.path();
+
+    let mut state = git_engine::start_bisect(repo_path, &request(good, bad), ENV).unwrap();
+    let first_current = state.current.clone().unwrap();
+    state = step(repo_path, &state, BisectVerdict::Skip);
+    assert!(matches!(state.phase, BisectPhase::Testing));
+    assert!(state.skipped.contains(&first_current));
+
+    for _ in 0..MAX_BISECT_STEPS {
+        if matches!(state.phase, BisectPhase::Found { .. }) {
+            break;
+        }
+        let current = Oid::from_str(state.current.as_deref().unwrap()).unwrap();
+        let verdict = if is_descendant_or_equal(repo, current, bug) {
+            BisectVerdict::Bad
+        } else {
+            BisectVerdict::Good
+        };
+        state = step(repo_path, &state, verdict);
+    }
+    match &state.phase {
+        BisectPhase::Found { commit } => assert_eq!(commit, &bug.to_string()),
+        other => panic!("expected Found, got {other:?}"),
+    }
+    stop_with_backup(repo_path, &state.worktree_path);
+}
+
+#[test]
+fn only_skipped_commits_left_gives_the_full_candidate_list() {
+    let scratch = init_repo("bisect-ambiguous");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let c1 = commit_child_tree(repo, None, good, &[(TRACKED_FILE, "1")], "c1", &sig);
+    let c2 = commit_child_tree(repo, None, c1, &[(TRACKED_FILE, "2")], "c2", &sig);
+    let bad = commit_child_tree(repo, None, c2, &[(TRACKED_FILE, "3")], "bad", &sig);
+    let repo_path = scratch.path();
+
+    let mut state = git_engine::start_bisect(repo_path, &request(good, bad), ENV).unwrap();
+    for _ in 0..MAX_BISECT_STEPS {
+        if matches!(state.phase, BisectPhase::Ambiguous) {
+            break;
+        }
+        state = step(repo_path, &state, BisectVerdict::Skip);
+    }
+    assert!(matches!(state.phase, BisectPhase::Ambiguous));
+    assert!(!state.more_candidates);
+    let mut candidates = state.candidates.clone();
+    candidates.sort();
+    let mut expected = vec![c1.to_string(), c2.to_string(), bad.to_string()];
+    expected.sort();
+    assert_eq!(candidates, expected);
+    stop_with_backup(repo_path, &state.worktree_path);
+}
+
+#[test]
+fn a_terminal_start_with_names_and_custom_terms_is_read_correctly() {
+    let scratch = init_repo("bisect-terminal-names");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    const BRANCH: &str = "refs/heads/main";
+    let good = commit_blob_tree(repo, Some(BRANCH), &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    repo.set_head(BRANCH).unwrap();
+    let mid1 = commit_child_tree(repo, Some(BRANCH), good, &[(TRACKED_FILE, "1")], "mid1", &sig);
+    let mid2 = commit_child_tree(repo, Some(BRANCH), mid1, &[(TRACKED_FILE, "2")], "mid2", &sig);
+    let bad = commit_child_tree(repo, Some(BRANCH), mid2, &[(TRACKED_FILE, "3")], "bad", &sig);
+    repo.tag_lightweight("goodtag", &repo.find_object(good, None).unwrap(), false).unwrap();
+    let repo_path = scratch.path();
+
+    test_support::git(
+        &scratch.path,
+        &["bisect", "start", "--term-bad", "broken", "--term-good", "ok", "HEAD", "goodtag"],
+    );
+
+    let states = git_engine::read_bisect_states(repo_path, ENV, &|| Ok(())).unwrap();
+    let state = states.into_iter().find(|entry| entry.origin == BisectOrigin::Other).unwrap();
+    assert_eq!(state.terms.bad, "broken");
+    assert_eq!(state.terms.good, "ok");
+    assert_eq!(state.bad, vec![bad.to_string()]);
+    assert_eq!(state.good, vec![good.to_string()]);
+    assert!(matches!(state.phase, BisectPhase::Testing));
+
+    let options = git_engine::BisectStopOptions {
+        force: false,
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: None,
+    };
+    let mut staged = None;
+    let result = git_engine::stop_bisect(repo_path, repo_path, options, &mut staged, ENV).unwrap();
+    assert_eq!(result, None);
+    assert!(staged.is_none());
+    let head = repo.head().unwrap();
+    assert!(head.is_branch());
+    assert_eq!(head.name().unwrap(), BRANCH);
+}
+
+#[test]
+fn a_blocked_checkout_reports_an_error_and_next_continues() {
+    let scratch = init_repo("bisect-blocked-checkout");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    const NEW_FILE: &str = "new.txt";
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "c1", &sig);
+    let c2 = commit_child_tree(repo, None, good, &[(TRACKED_FILE, "1")], "c2", &sig);
+    let c3 = commit_child_tree(repo, None, c2, &[(TRACKED_FILE, "2")], "c3", &sig);
+    let c4 = commit_child_tree(
+        repo,
+        None,
+        c3,
+        &[(TRACKED_FILE, "3"), (NEW_FILE, "tracked")],
+        "c4",
+        &sig,
+    );
+    let bad = commit_child_tree(repo, None, c4, &[(TRACKED_FILE, "4")], "c5", &sig);
+    let repo_path = scratch.path();
+
+    let state = git_engine::start_bisect(repo_path, &request(good, bad), ENV).unwrap();
+    assert_eq!(state.current.as_deref(), Some(c3.to_string().as_str()));
+    let worktree_path = state.worktree_path.clone();
+    std::fs::write(Path::new(&worktree_path).join(NEW_FILE), "untracked").unwrap();
+
+    let current = state.current.clone().unwrap();
+    let error =
+        git_engine::step_bisect(repo_path, &worktree_path, &current, BisectVerdict::Good, ENV)
+            .unwrap_err();
+    assert!(matches!(error, Error::Bisect { reason: BisectRejection::Git { .. } }));
+
+    let states = git_engine::read_bisect_states(repo_path, ENV, &|| Ok(())).unwrap();
+    let refreshed = states.into_iter().find(|entry| entry.worktree_path == worktree_path).unwrap();
+    assert!(matches!(refreshed.phase, BisectPhase::OffCommit));
+    assert!(refreshed.good.contains(&c3.to_string()));
+
+    std::fs::remove_file(Path::new(&worktree_path).join(NEW_FILE)).unwrap();
+    let retried =
+        git_engine::step_bisect(repo_path, &worktree_path, &current, BisectVerdict::Next, ENV)
+            .unwrap();
+    assert_eq!(retried.current.as_deref(), Some(c4.to_string().as_str()));
+    assert!(matches!(retried.phase, BisectPhase::Testing));
+
+    let found = step(repo_path, &retried, BisectVerdict::Bad);
+    match &found.phase {
+        BisectPhase::Found { commit } => assert_eq!(commit, &c4.to_string()),
+        other => panic!("expected Found, got {other:?}"),
+    }
+    stop_with_backup(repo_path, &found.worktree_path);
+}
+
+#[test]
+fn a_bad_merge_base_gives_fixed_since() {
+    let scratch = init_repo("bisect-fixed-since");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let root = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let merge_base_bug =
+        commit_child_tree(repo, None, root, &[("bug.txt", "bug")], "bug-at-root", &sig);
+    let main_b = commit_child_tree(repo, None, merge_base_bug, &[("b.txt", "b")], "main-b", &sig);
+    let bad = commit_child_tree(repo, None, main_b, &[("c.txt", "c")], "main-c", &sig);
+    let side_d = commit_child_tree(repo, None, merge_base_bug, &[("d.txt", "d")], "side-d", &sig);
+    let good = commit_child_tree(repo, None, side_d, &[("e.txt", "e")], "side-e", &sig);
+    let repo_path = scratch.path();
+
+    let mut state = git_engine::start_bisect(repo_path, &request(good, bad), ENV).unwrap();
+    for _ in 0..MAX_BISECT_STEPS {
+        if matches!(state.phase, BisectPhase::FixedSince { .. }) {
+            break;
+        }
+        let current = Oid::from_str(state.current.as_deref().unwrap()).unwrap();
+        let verdict = if is_descendant_or_equal(repo, current, merge_base_bug) {
+            BisectVerdict::Bad
+        } else {
+            BisectVerdict::Good
+        };
+        state = step(repo_path, &state, verdict);
+    }
+    match &state.phase {
+        BisectPhase::FixedSince { merge_base } => {
+            assert_eq!(merge_base, &merge_base_bug.to_string());
+        }
+        other => panic!("expected FixedSince, got {other:?}"),
+    }
+    stop_with_backup(repo_path, &state.worktree_path);
+}
+
+#[test]
+fn preview_matches_start_for_two_hundred_commits() {
+    let scratch = init_repo("bisect-two-hundred");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    const COMMIT_COUNT: usize = 200;
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let mut tip = good;
+    for index in 1..COMMIT_COUNT {
+        tip = commit_child_tree(repo, None, tip, &[(TRACKED_FILE, &index.to_string())], "c", &sig);
+    }
+    let bad = tip;
+    let repo_path = scratch.path();
+    let bisect_request = request(good, bad);
+
+    let preview = git_engine::preview_bisect(repo_path, &bisect_request, ENV).unwrap();
+    assert!(!preview.merge_base_first);
+    let state = git_engine::start_bisect(repo_path, &bisect_request, ENV).unwrap();
+    assert_eq!(Some(preview.first_commit.clone()), state.current);
+    assert_eq!(preview.steps, state.steps_left);
+    stop_with_backup(repo_path, &state.worktree_path);
+}
+
+#[test]
+fn stop_with_dirty_files_is_refused_then_both_files_are_backed_up() {
+    let scratch = init_repo("bisect-stop-dirty");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    const NEW_UNTRACKED: &str = "new_untracked.txt";
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let bad = commit_child_tree(repo, None, good, &[(TRACKED_FILE, "1")], "bad", &sig);
+    let repo_path = scratch.path();
+
+    let state = git_engine::start_bisect(repo_path, &request(good, bad), ENV).unwrap();
+    let worktree_path = state.worktree_path.clone();
+    std::fs::write(Path::new(&worktree_path).join(TRACKED_FILE), "edited").unwrap();
+    std::fs::write(Path::new(&worktree_path).join(NEW_UNTRACKED), "untracked").unwrap();
+
+    let refused_options = git_engine::BisectStopOptions {
+        force: false,
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: None,
+    };
+    let mut staged = None;
+    let refusal =
+        git_engine::stop_bisect(repo_path, &worktree_path, refused_options, &mut staged, ENV)
+            .unwrap_err();
+    match refusal {
+        Error::WorktreeRemoveDirtyCounts { worktree_path: reported, modified, untracked } => {
+            assert_eq!(reported, worktree_path);
+            assert_eq!(modified, 1);
+            assert_eq!(untracked, 1);
+        }
+        other => panic!("expected WorktreeRemoveDirtyCounts, got {other:?}"),
+    }
+    assert!(staged.is_none());
+    assert!(Path::new(&worktree_path).exists());
+
+    let backup_options = git_engine::BisectStopOptions {
+        force: true,
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: None,
+    };
+    let mut staged = None;
+    git_engine::stop_bisect(repo_path, &worktree_path, backup_options, &mut staged, ENV).unwrap();
+    finish_removal(staged);
+    assert!(!Path::new(&worktree_path).exists());
+
+    let listing = git_engine::list_discards(repo_path).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    let mut paths = listing.entries[0].paths.clone();
+    paths.sort();
+    let mut expected = vec![TRACKED_FILE.to_owned(), NEW_UNTRACKED.to_owned()];
+    expected.sort();
+    assert_eq!(paths, expected);
+}
+
+fn has_bisect_sibling(parent: &Path, repo_name: &str) -> bool {
+    let prefix = format!("{repo_name}-bisect-");
+    std::fs::read_dir(parent)
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+}
+
+#[test]
+fn refused_pairs_leave_no_worktree_or_admin_directory() {
+    let scratch = init_repo("bisect-refused-pairs");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let bad = commit_child_tree(repo, None, good, &[(TRACKED_FILE, "1")], "bad", &sig);
+    let unrelated_root =
+        commit_blob_tree(repo, None, &[], &[("other.txt", "0")], "unrelated-root", &sig);
+    let repo_path = scratch.path();
+    let repo_name = scratch.path.file_name().unwrap().to_string_lossy().into_owned();
+    let parent = scratch.path.parent().unwrap().to_path_buf();
+    let before = git_engine::list_worktrees(repo_path).unwrap().len();
+
+    for (left, right) in [(good, good), (bad, good), (unrelated_root, bad)] {
+        let error = git_engine::start_bisect(repo_path, &request(left, right), ENV).unwrap_err();
+        assert!(matches!(error, Error::Bisect { .. }));
+    }
+
+    assert_eq!(git_engine::list_worktrees(repo_path).unwrap().len(), before);
+    assert!(!has_bisect_sibling(&parent, &repo_name));
+}
+
+#[test]
+fn starting_from_a_linked_worktree_in_another_folder_reads_and_stops_correctly() {
+    let scratch = init_repo("bisect-linked-origin");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    const SIDE_BRANCH: &str = "side-worktree";
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let bad = commit_child_tree(repo, None, good, &[(TRACKED_FILE, "1")], "bad", &sig);
+    repo.branch(SIDE_BRANCH, &repo.find_commit(good).unwrap(), false).unwrap();
+    let repo_path = scratch.path();
+    let side_path = scratch
+        .path
+        .parent()
+        .unwrap()
+        .join(format!("{}-side", scratch.path.file_name().unwrap().to_string_lossy()));
+    let side_path = side_path.to_str().unwrap().to_owned();
+    git_engine::add_worktree_with_placement(
+        repo_path,
+        SIDE_BRANCH,
+        &side_path,
+        SIDE_BRANCH,
+        git_engine::WorktreePlacement::OutsideRepository,
+        ENV,
+    )
+    .unwrap();
+
+    let state = git_engine::start_bisect(&side_path, &request(good, bad), ENV).unwrap();
+    assert!(matches!(state.phase, BisectPhase::Testing));
+    let worktree_path = state.worktree_path.clone();
+
+    let states = git_engine::read_bisect_states(&side_path, ENV, &|| Ok(())).unwrap();
+    let own = states.into_iter().find(|entry| entry.worktree_path == worktree_path).unwrap();
+    assert_eq!(own.origin, BisectOrigin::Own);
+
+    stop_with_backup(&side_path, &worktree_path);
+}

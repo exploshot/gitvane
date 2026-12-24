@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::File;
 use std::future::Future;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
@@ -17,11 +17,10 @@ use shared_errors::{Error, MicroVmStage, WorkerError};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate};
 use shared_types::{
-    BUILTIN_LOCAL_CHECK_RESULTS, ListLocalCheckDefinitionsRequest, LocalCheckDefinition,
-    LocalCheckResult, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus, LocalCheckVerdict,
-    LocalCommitOid, LocalRepositoryIdentity, MAX_LOCAL_CHECK_DEFINITIONS,
-    MAX_LOCAL_CHECK_OUTPUT_BYTES, PutLocalCheckDefinitionRequest,
-    RemoveLocalCheckDefinitionRequest, RunLocalChecksOutcome,
+    ListLocalCheckDefinitionsRequest, LocalCheckDefinition, LocalCheckResult, LocalCheckRun,
+    LocalCheckRunRefusal, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid,
+    LocalRepositoryIdentity, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
+    PutLocalCheckDefinitionRequest, RemoveLocalCheckDefinitionRequest, RunLocalChecksOutcome,
 };
 
 use crate::agent_runs::{require_fork_confirmation, resolve_repository_choice};
@@ -43,10 +42,6 @@ const WORKER_FAILURE: &str = "local check worker failed";
 const GUEST_SHELL: &str = "/bin/sh";
 const GUEST_SHELL_NAME: &str = "sh";
 const MAX_PULL_REQUEST_ID_BYTES: usize = git_engine::MAX_LOCAL_PULL_REQUEST_ID_BYTES;
-const CARGO_DEPENDENCY_CHECK: &str = "cargo-dependencies";
-const NPM_DEPENDENCY_CHECK: &str = "npm-dependencies";
-const CARGO_LINT_CHECK: &str = "cargo-lint";
-const NPM_LINT_CHECK: &str = "npm-lint";
 const CHECK_WORKTREE_UNAVAILABLE: &str = "check worktree is unavailable";
 
 fn definition_repository_identity(repository_path: &str) -> Result<LocalRepositoryIdentity, Error> {
@@ -355,12 +350,6 @@ fn validate_definition_set(definitions: &[LocalCheckDefinition]) -> Result<(), E
         return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
     }
     let mut names = BTreeSet::new();
-    for name in [CARGO_DEPENDENCY_CHECK, NPM_DEPENDENCY_CHECK, CARGO_LINT_CHECK, NPM_LINT_CHECK] {
-        names.insert(name.to_owned());
-    }
-    if names.len() != BUILTIN_LOCAL_CHECK_RESULTS {
-        return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
-    }
     for definition in definitions {
         store::validate_local_check_definition(definition)?;
         if !names.insert(definition.name.clone()) {

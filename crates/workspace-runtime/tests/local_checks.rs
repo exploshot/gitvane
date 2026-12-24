@@ -11,8 +11,8 @@ use shared_errors::{
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::{
-    BUILTIN_LOCAL_CHECK_RESULTS, LocalCheckDefinition, LocalCheckRun, LocalCheckRunRefusal,
-    LocalCheckStatus, LocalCheckVerdict, MAX_LOCAL_CHECK_OUTPUT_BYTES, RunLocalChecksOutcome,
+    LocalCheckDefinition, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus, LocalCheckVerdict,
+    MAX_LOCAL_CHECK_OUTPUT_BYTES, RunLocalChecksOutcome,
 };
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -20,7 +20,6 @@ use std::future::Future;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -47,7 +46,6 @@ const POLL_MILLIS: u64 = 10;
 const EXIT_SEQUENCE: u64 = 1;
 const SUCCESS_EXIT_CODE: i32 = 0;
 const SCRIPT_OPTION: &str = "-c";
-const GUEST_WORKTREE_PREFIX: &str = "/worktree/";
 const FLOW_SINGLE_CHECK_FLOOR: usize = 1;
 const UNKNOWN_OUTCOME_CASE_FLOOR: usize = 3;
 
@@ -125,7 +123,6 @@ const FAILURE_EXIT_CODE: i32 = 17;
 const OUTPUT_BYTE: u8 = b'x';
 const OUTPUT_EXIT_SEQUENCE: u64 = 3;
 const OUTPUT_EVENTS: usize = 2;
-const LINT_EXIT_SEQUENCE: u64 = 2;
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -200,7 +197,6 @@ impl Fixture {
 #[derive(Clone, Copy)]
 enum Mode {
     Exit,
-    ExecuteLint,
     FailedOutput,
     Hang,
     UncertainStop,
@@ -282,7 +278,7 @@ impl ContainedWorkerBackend for FakeBackend {
     fn start(
         &self,
         _id: MicroVmSessionId,
-        launch: agents::ContainedVmLaunch,
+        _launch: agents::ContainedVmLaunch,
     ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
         let session = FakeSession {
             mode: self.mode,
@@ -293,9 +289,6 @@ impl ContainedWorkerBackend for FakeBackend {
             attempted: Arc::clone(&self.attempted),
             attempted_signal: Arc::clone(&self.attempted_signal),
             sequence: 0,
-            exit_code: SUCCESS_EXIT_CODE,
-            output: Vec::new(),
-            worktree: launch.worktree().to_path_buf(),
         };
         Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
     }
@@ -318,9 +311,6 @@ struct FakeSession {
     attempted: Arc<AtomicBool>,
     attempted_signal: Arc<Notify>,
     sequence: usize,
-    exit_code: i32,
-    output: Vec<u8>,
-    worktree: PathBuf,
 }
 
 impl ContainedWorkerSession for FakeSession {
@@ -330,49 +320,12 @@ impl ContainedWorkerSession for FakeSession {
 
     fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
         let written = write_request(&mut self.request, task);
-        if matches!(self.mode, Mode::ExecuteLint) {
-            let script = task.profile().arguments().get(1).expect("lint script").to_string_lossy();
-            let script =
-                script.replace(GUEST_WORKTREE_PREFIX, &format!("{}/", self.worktree.display()));
-            let arguments = task.profile().arguments();
-            let mut command_arguments = vec![OsString::from(SCRIPT_OPTION), OsString::from(script)];
-            command_arguments.extend(arguments.iter().skip(2).cloned());
-            for argument in &mut command_arguments {
-                let value = argument
-                    .to_string_lossy()
-                    .replace(GUEST_WORKTREE_PREFIX, &format!("{}/", self.worktree.display()));
-                *argument = OsString::from(value);
-            }
-            let mut path = OsString::from(self.worktree.join("bin").as_os_str());
-            path.push(":");
-            path.push(std::env::var_os("PATH").expect("test path"));
-            let output = Command::new(GUEST_PROGRAM)
-                .args(command_arguments)
-                .current_dir(&self.worktree)
-                .env("PATH", path)
-                .output()
-                .expect("run fixture linter");
-            self.exit_code = output.status.code().expect("fixture linter exit code");
-            self.output = output.stdout;
-            self.output.extend(output.stderr);
-            self.output.truncate(shared_types::microvm::MAX_SESSION_EVENT_BYTES);
-        }
         Box::pin(async move { written })
     }
 
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
         Box::pin(async move {
-            if matches!(self.mode, Mode::ExecuteLint)
-                && self.sequence == 0
-                && !self.output.is_empty()
-            {
-                self.sequence = 1;
-                let output = std::mem::take(&mut self.output);
-                Ok(Some(SessionEvent::Stdout {
-                    sequence: EXIT_SEQUENCE,
-                    bytes: EventBytes::try_from(output)?,
-                }))
-            } else if matches!(self.mode, Mode::FailedOutput) {
+            if matches!(self.mode, Mode::FailedOutput) {
                 self.sequence += 1;
                 let sequence = self.sequence;
                 if sequence <= OUTPUT_EVENTS {
@@ -391,18 +344,10 @@ impl ContainedWorkerSession for FakeSession {
                 }
             } else {
                 match self.mode {
-                    Mode::Exit | Mode::UncertainStop | Mode::ExecuteLint => {
-                        let code = self.exit_code;
-                        let sequence = if matches!(self.mode, Mode::ExecuteLint) {
-                            LINT_EXIT_SEQUENCE
-                        } else {
-                            EXIT_SEQUENCE
-                        };
-                        Ok(Some(SessionEvent::Exited {
-                            sequence,
-                            outcome: GuestExit::Code { code },
-                        }))
-                    }
+                    Mode::Exit | Mode::UncertainStop => Ok(Some(SessionEvent::Exited {
+                        sequence: EXIT_SEQUENCE,
+                        outcome: GuestExit::Code { code: SUCCESS_EXIT_CODE },
+                    })),
                     Mode::Hang => {
                         self.attempted.store(true, Ordering::Release);
                         self.attempted_signal.notify_one();

@@ -108,9 +108,9 @@ use crate::model::{
     worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{
-    BisectBarAction, BisectBarView, BisectMarks, BisectModel, BisectPreviewAction,
+    BisectBarAction, BisectBarView, BisectCommitRef, BisectMarks, BisectModel, BisectPreviewAction,
     BisectResultAction, BisectResultView, BisectStopStage, CommitPullRequestsOutcome, bisect_bar,
-    bisect_marks, bisect_result, own_bisect_worktree_paths, primary_bisect,
+    bisect_marks, bisect_result, bisect_verdict_label, own_bisect_worktree_paths, primary_bisect,
 };
 use crate::model::{
     ComposerAction, Revised, Unavailable, diff_read, discard_capture, discard_summary,
@@ -501,6 +501,7 @@ pub struct RepositoryView {
     bisect_marks_cache: BisectMarks,
     bisect_preview_modal: modal_focus::ModalFocus,
     bisect_result_modal: modal_focus::ModalFocus,
+    bisect_tested_scroll: ScrollHandle,
     bisect_stop_modal: modal_focus::ModalFocus,
     identity: Option<CommitIdentity>,
     remote_host: Option<String>,
@@ -773,6 +774,7 @@ impl RepositoryView {
             bisect_marks_cache: BisectMarks::default(),
             bisect_preview_modal: modal_focus::ModalFocus::new(cx),
             bisect_result_modal: modal_focus::ModalFocus::new(cx),
+            bisect_tested_scroll: ScrollHandle::new(),
             bisect_stop_modal: modal_focus::ModalFocus::new(cx),
             identity: None,
             remote_host: header.location,

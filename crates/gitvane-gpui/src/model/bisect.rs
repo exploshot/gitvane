@@ -52,7 +52,10 @@ pub fn bisect_marks(state: &BisectState) -> BisectMarks {
     marks
 }
 
-pub fn primary_bisect(states: &[BisectState], open_path: &str) -> Option<(&BisectState, usize)> {
+pub fn primary_bisect<'a>(
+    states: &'a [BisectState],
+    open_path: &str,
+) -> Option<(&'a BisectState, usize)> {
     let found = states
         .iter()
         .position(|state| state.worktree_path == open_path)
@@ -87,6 +90,7 @@ pub enum BisectBarAction {
     Good,
     Bad,
     Skip,
+    Next,
     OpenWorktree,
     ViewResult,
     Stop,
@@ -110,15 +114,25 @@ pub enum BisectResultAction {
     CancelRevert,
     Open(String),
     CopyReport,
+    RetryPullRequests,
     Stop,
     Close,
     ChooseCandidate(String),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct BisectCommitRef<'a> {
+    pub oid: &'a str,
+    pub subject: &'a str,
+    pub author: &'a str,
+    pub date: &'a str,
 }
 
 pub struct BisectBarView<'a> {
     pub worktree_path: &'a str,
     pub origin: BisectOrigin,
     pub line: String,
+    pub current: Option<BisectCommitRef<'a>>,
     pub steps_left: Option<String>,
     pub more: Option<String>,
     pub busy: bool,
@@ -132,12 +146,19 @@ const TESTING_ACTIONS: &[BisectBarAction] = &[
     BisectBarAction::OpenWorktree,
     BisectBarAction::Stop,
 ];
+const OFF_COMMIT_ACTIONS: &[BisectBarAction] =
+    &[BisectBarAction::Next, BisectBarAction::OpenWorktree, BisectBarAction::Stop];
 const OPEN_ONLY_ACTIONS: &[BisectBarAction] =
     &[BisectBarAction::OpenWorktree, BisectBarAction::Stop];
 const STOP_ONLY_ACTIONS: &[BisectBarAction] = &[BisectBarAction::Stop];
 const RESULT_ACTIONS: &[BisectBarAction] = &[BisectBarAction::ViewResult, BisectBarAction::Stop];
 
-pub fn bisect_bar(state: &BisectState, more: usize, busy: bool) -> BisectBarView<'_> {
+pub fn bisect_bar<'a>(
+    state: &'a BisectState,
+    current: Option<BisectCommitRef<'a>>,
+    more: usize,
+    busy: bool,
+) -> BisectBarView<'a> {
     let more = (more > 0).then(|| copy::bisect_bar_more_running(more));
     let (line, offers): (String, &'static [BisectBarAction]) = match &state.phase {
         BisectPhase::Found { .. } => (copy::BISECT_RESULT_TITLE.to_owned(), RESULT_ACTIONS),
@@ -147,7 +168,7 @@ pub fn bisect_bar(state: &BisectState, more: usize, busy: bool) -> BisectBarView
         }
         BisectPhase::NeedsGood => (copy::BISECT_BAR_NEEDS_GOOD.to_owned(), TESTING_ACTIONS),
         BisectPhase::NeedsBad => (copy::BISECT_BAR_NEEDS_BAD.to_owned(), TESTING_ACTIONS),
-        BisectPhase::OffCommit => (copy::BISECT_BAR_OFF_COMMIT.to_owned(), OPEN_ONLY_ACTIONS),
+        BisectPhase::OffCommit => (copy::BISECT_BAR_OFF_COMMIT.to_owned(), OFF_COMMIT_ACTIONS),
         BisectPhase::Leftover => (copy::BISECT_BAR_LEFTOVER.to_owned(), OPEN_ONLY_ACTIONS),
         BisectPhase::WithoutCheckout => {
             (copy::BISECT_BAR_WITHOUT_CHECKOUT.to_owned(), STOP_ONLY_ACTIONS)
@@ -157,11 +178,11 @@ pub fn bisect_bar(state: &BisectState, more: usize, busy: bool) -> BisectBarView
         }
         BisectPhase::Testing => (copy::BISECT_BAR_TESTING.to_owned(), TESTING_ACTIONS),
     };
-    let offers = if busy { &[] } else { offers };
     BisectBarView {
         worktree_path: &state.worktree_path,
         origin: state.origin,
         line,
+        current,
         steps_left: state.steps_left.map(copy::bisect_bar_steps_left),
         more,
         busy,
@@ -170,17 +191,17 @@ pub fn bisect_bar(state: &BisectState, more: usize, busy: bool) -> BisectBarView
 }
 
 #[derive(Debug, Clone)]
-pub enum BisectResultView {
+pub enum BisectResultView<'a> {
     Found { commit: String },
-    Ambiguous { candidates: Vec<String> },
+    Ambiguous { candidates: &'a [String] },
     FixedSince { merge_base: String },
 }
 
-pub fn bisect_result(state: &BisectState) -> Option<BisectResultView> {
+pub fn bisect_result(state: &BisectState) -> Option<BisectResultView<'_>> {
     match &state.phase {
         BisectPhase::Found { commit } => Some(BisectResultView::Found { commit: commit.clone() }),
         BisectPhase::Ambiguous => {
-            Some(BisectResultView::Ambiguous { candidates: state.candidates.clone() })
+            Some(BisectResultView::Ambiguous { candidates: &state.candidates })
         }
         BisectPhase::FixedSince { merge_base } => {
             Some(BisectResultView::FixedSince { merge_base: merge_base.clone() })
@@ -246,7 +267,6 @@ pub struct BisectPreviewForm {
     pub paths: String,
     pub preview: Option<Result<BisectPreview, String>>,
     pub starting: bool,
-    loads: LoadGate,
 }
 
 impl BisectPreviewForm {
@@ -280,34 +300,18 @@ impl BisectPreviewForm {
             paths: self.paths(),
         })
     }
-
-    pub fn begin_preview(&mut self) -> u64 {
-        self.preview = None;
-        self.loads.begin()
-    }
-
-    pub fn admits(&self, generation: u64) -> bool {
-        self.loads.admits(generation)
-    }
-
-    pub fn resolve_preview(&mut self, generation: u64, preview: Result<BisectPreview, String>) {
-        if self.loads.admits(generation) {
-            self.preview = Some(preview);
-        }
-    }
 }
 
 #[derive(Default)]
 pub struct BisectModel {
     pub preview: BisectPreviewForm,
+    preview_loads: LoadGate,
     pub result_open: bool,
     result_seen: Option<String>,
     pub selected_candidate: Option<String>,
-    pub stepping: bool,
     pub stop_target: Option<String>,
     pub stop_stage: Option<BisectStopStage>,
-    pub stopping: bool,
-    pub revert_confirm: Option<(String, usize)>,
+    pub revert_confirm: Option<String>,
     pub pull_requests: Option<CommitPullRequestsOutcome>,
     pull_requests_for: Option<String>,
     pull_request_loads: LoadGate,
@@ -338,11 +342,22 @@ impl BisectModel {
         self.selected_candidate = Some(sha);
     }
 
-    pub fn revert_target<'a>(&'a self, result: &'a BisectResultView) -> Option<&'a str> {
+    pub fn revert_target<'a>(&'a self, result: &'a BisectResultView<'a>) -> Option<&'a str> {
         match result {
             BisectResultView::Found { commit } => Some(commit.as_str()),
             BisectResultView::Ambiguous { .. } => self.selected_candidate.as_deref(),
             BisectResultView::FixedSince { .. } => None,
+        }
+    }
+
+    pub fn begin_preview(&mut self) -> u64 {
+        self.preview.preview = None;
+        self.preview_loads.begin()
+    }
+
+    pub fn resolve_preview(&mut self, generation: u64, preview: Result<BisectPreview, String>) {
+        if self.preview_loads.admits(generation) {
+            self.preview.preview = Some(preview);
         }
     }
 
@@ -363,6 +378,11 @@ impl BisectModel {
         self.pull_requests_for = Some(commit_oid.to_owned());
         self.pull_requests = None;
         Some(self.pull_request_loads.begin())
+    }
+
+    pub fn retry_pull_request_lookup(&mut self) -> u64 {
+        self.pull_requests = None;
+        self.pull_request_loads.begin()
     }
 
     pub fn resolve_pull_requests(

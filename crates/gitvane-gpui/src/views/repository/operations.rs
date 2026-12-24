@@ -1084,9 +1084,9 @@ impl RepositoryView {
         self.operations.job = Some((id, kind));
     }
 
-    pub(super) fn operation_toolbar_height(&self) -> f32 {
+    pub(super) fn operation_toolbar_height(&self, cx: &App) -> f32 {
         let active = matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some())
-            || self.bisect_bar_view().is_some();
+            || self.bisect_bar_view(cx).is_some();
         if active { theme::BUTTON_H_PX + theme::ISLAND_GAP_PX } else { 0.0 }
     }
 

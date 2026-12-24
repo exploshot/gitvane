@@ -81,7 +81,7 @@ pub fn worktree_entries(
     leases_confirmed: bool,
     readouts: &[WorktreeRowView],
     overlaps: &BTreeMap<String, String>,
-    bisecting: &std::collections::HashSet<&str>,
+    bisecting: &std::collections::HashSet<String>,
 ) -> Vec<WorktreeEntry> {
     let mut entries: Vec<WorktreeEntry> = worktrees
         .iter()

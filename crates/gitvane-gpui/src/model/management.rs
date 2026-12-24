@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use gpui::{Pixels, Point};
@@ -458,6 +458,7 @@ pub struct ManagementModel {
     worktrees: Option<Listing<Vec<Worktree>>>,
     leases: Option<Listing<Vec<AgentWorktreeLease>>>,
     leases_reading: bool,
+    bisecting: HashSet<String>,
     submodules: Option<Listing<SubmoduleListing>>,
     inspection: Option<SubmoduleInspection>,
     history: SubmoduleHistory,
@@ -496,6 +497,7 @@ impl ManagementModel {
             worktrees: self.worktrees.take(),
             leases: self.leases.take(),
             leases_reading: self.leases_reading,
+            bisecting: std::mem::take(&mut self.bisecting),
             submodules: self.submodules.take(),
             subtrees: self.subtrees.take(),
             hygiene: self.hygiene.take(),
@@ -611,6 +613,14 @@ impl ManagementModel {
         if self.leases.is_none() || !leases.superseded() {
             self.leases = Some(leases);
         }
+    }
+
+    pub fn set_bisecting(&mut self, bisecting: HashSet<String>) {
+        self.bisecting = bisecting;
+    }
+
+    pub fn bisecting_paths(&self) -> &HashSet<String> {
+        &self.bisecting
     }
 
     pub fn set_submodules(&mut self, listing: Listing<SubmoduleListing>) -> Option<usize> {
@@ -982,12 +992,18 @@ impl ManagementModel {
     }
 
     fn worktree_clear(&self, index: usize) -> bool {
-        self.leases_confirmed() && self.live_lease(index).is_none()
+        self.leases_confirmed()
+            && self.live_lease(index).is_none()
+            && !self.worktree_bisecting(index)
     }
 
     fn live_lease(&self, index: usize) -> Option<&AgentWorktreeLease> {
         let worktree = self.worktrees.as_ref()?.listed()?.get(index)?;
         live_lease_for(self.leases.as_ref(), worktree)
+    }
+
+    fn worktree_bisecting(&self, index: usize) -> bool {
+        self.worktree_path(index).is_some_and(|path| self.bisecting.contains(path))
     }
 
     fn prunable_paths(&self) -> Vec<String> {

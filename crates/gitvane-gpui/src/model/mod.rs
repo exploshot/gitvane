@@ -251,8 +251,8 @@ pub use agent_task_draft::{
     TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
 pub use bisect::{
-    BisectBarAction, BisectBarView, BisectMarkKind, BisectMarks, BisectModel, BisectPreviewAction,
-    BisectPreviewForm, BisectResultAction, BisectResultView, BisectStopStage,
+    BisectBarAction, BisectBarView, BisectCommitRef, BisectMarkKind, BisectMarks, BisectModel,
+    BisectPreviewAction, BisectPreviewForm, BisectResultAction, BisectResultView, BisectStopStage,
     CommitPullRequestsOutcome, bisect_bar, bisect_marks, bisect_result, bisect_verdict_label,
     own_bisect_worktree_paths, primary_bisect,
 };

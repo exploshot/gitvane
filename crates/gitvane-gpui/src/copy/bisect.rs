@@ -51,9 +51,18 @@ pub const BISECT_BAR_FIXED_SINCE: &str =
 pub const BISECT_GOOD: &str = "Good";
 pub const BISECT_BAD: &str = "Bad";
 pub const BISECT_SKIP: &str = "Skip";
+pub const BISECT_NEXT: &str = "Go to the commit to test";
 pub const BISECT_OPEN: &str = "Open";
 pub const BISECT_VIEW_RESULT: &str = "View result";
 pub const BISECT_STOP: &str = "Stop";
+
+pub fn bisect_bar_commit_line(short_oid: &str, subject: &str) -> String {
+    format!("{short_oid} {subject}")
+}
+
+pub fn bisect_commit_detail_line(author: &str, date: &str) -> String {
+    format!("{author} \u{2022} {date}")
+}
 
 pub const JOB_BISECT_START: &str = "Starting the bisect";
 pub const JOB_BISECT_STEP: &str = "Recording the answer";
@@ -112,11 +121,11 @@ pub fn bisect_report(
 }
 
 pub const BISECT_STOP_CONFIRM_TITLE: &str = "Stop this bisect?";
-pub const BISECT_STOP_CONFIRM_WARNING: &str = "Stopping ends the test and returns the worktree.";
+pub const BISECT_STOP_CONFIRM_WARNING: &str =
+    "Stopping deletes this worktree folder, including ignored files such as build output.";
 pub const BISECT_STOP_CONFIRM_WARNING_OTHER: &str =
     "This bisect was started elsewhere; stopping it only ends the test, its worktree is kept.";
 pub const BISECT_STOP_CONFIRM: &str = "Stop";
-pub const BISECT_STOP_CANCEL: &str = "Keep testing";
 pub const BISECT_STOP_DIRTY_TITLE: &str = "This worktree has unsaved changes";
 pub const BISECT_STOP_DIRTY_WARNING: &str =
     "Stopping removes the worktree together with these changes unless you keep them.";

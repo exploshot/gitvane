@@ -10,7 +10,7 @@ use gpui::{
 };
 use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
-use shared_types::{BranchRef, PrSyncSummary, RefKind};
+use shared_types::{PrSyncSummary, RefKind};
 
 use super::operations::{push_failure, push_note};
 use super::{RepositoryEvent, RepositoryView};
@@ -173,9 +173,16 @@ impl RepositoryView {
                     ),
                 }
             }
+            RepositoryPullRequestsAction::StartLocal => {
+                self.repository_pull_requests.local_form_mut().open();
+                self.local_pull_request_modal.open();
+            }
+            RepositoryPullRequestsAction::EscapeLocal => {
+                self.repository_pull_requests.local_form_mut().escape();
+            }
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
             RepositoryPullRequestsAction::CancelLocal => {
-                self.repository_pull_requests.local_form_mut().clear();
+                self.repository_pull_requests.local_form_mut().close();
             }
             RepositoryPullRequestsAction::SetLocalMenu(menu) => {
                 self.repository_pull_requests.local_form_mut().set_menu(menu);
@@ -921,6 +928,30 @@ impl RepositoryView {
         .detach();
     }
 
+    pub(super) fn local_pull_request_form_modal(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let form = self.repository_pull_requests.local_form();
+        if !form.is_open() {
+            return None;
+        }
+        let data = self.repository_data()?;
+        let branches: Vec<_> = data
+            .branches
+            .iter()
+            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+            .map(|branch| branch.name.as_str())
+            .collect();
+        Some(crate::organisms::local_pull_request_modal(
+            form,
+            &branches,
+            &self.local_pull_request_modal.focus,
+            &self.local_pull_request_modal.scroll,
+            &self.pull_requests_handler(cx),
+        ))
+    }
+
     fn create_local_pull_request(&mut self, cx: &mut Context<Self>) {
         let draft = match self.repository_pull_requests.local_form_mut().begin_create() {
             Ok(Some(draft)) => draft,
@@ -935,7 +966,7 @@ impl RepositoryView {
             view.repository_pull_requests.local_form_mut().finish_create();
             match outcome {
                 Ok(()) => {
-                    view.repository_pull_requests.local_form_mut().clear();
+                    view.repository_pull_requests.local_form_mut().close();
                     view.load_repository_pull_requests(false, cx);
                 }
                 Err(error) => {
@@ -1010,11 +1041,6 @@ impl RepositoryView {
             return;
         };
         match key {
-            PullRequestKey::Escape
-                if self.repository_pull_requests.local_form().menu().is_some() =>
-            {
-                self.repository_pull_requests.local_form_mut().set_menu(None);
-            }
             PullRequestKey::Escape => {
                 let has_query = !self.repository_pull_requests.filter().query.is_empty();
                 let has_selection = self.repository_pull_requests.selected_row().is_some();
@@ -1194,11 +1220,7 @@ impl RepositoryView {
         );
     }
 
-    pub(super) fn pull_requests_panel(
-        &self,
-        branches: &[BranchRef],
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn pull_requests_panel(&self, cx: &mut Context<Self>) -> Div {
         let model = &self.repository_pull_requests;
         let now_seconds = epoch_seconds(SystemTime::now());
         let handler = self.pull_requests_handler(cx);
@@ -1210,18 +1232,12 @@ impl RepositoryView {
                 selected: model.selected_row().map(|row| row.key.as_str()),
                 marked: model.marked(),
                 stacks: model.stacks(),
-                local_form: model.local_form(),
                 filter: model.filter(),
                 shown: model.shown_rows(),
                 density: PrDensity::current(),
                 scroll: &self.pull_requests_scroll,
                 now_seconds,
                 offline: model.offline(),
-                branches: branches
-                    .iter()
-                    .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
-                    .map(|branch| branch.name.as_str())
-                    .collect(),
             },
             repository_pull_request_header(
                 RepositoryHeaderInputs {

@@ -3,7 +3,6 @@ use std::iter::successors;
 use crate::model::mermaid_flowchart::{
     Axes, DiagramShape, Items, MermaidError, PlacedNode, below_limit,
 };
-use crate::model::mermaid_sequence::box_width;
 use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,7 +204,13 @@ impl<'a> GroupLayout<'a> {
             }
         }
         let cross = vec![(0.0, 0.0); spans.len()];
-        let titles = groups.list.iter().map(|group| box_width(&group.title)).collect();
+        let titles = groups
+            .list
+            .iter()
+            .map(|group| {
+                crate::model::label_size(&group.title).0 + theme::DIAGRAM_GROUP_PAD_PX * 2.0
+            })
+            .collect();
         Self { groups, horizontal, spans, titles, rooms, cross }
     }
 
@@ -324,5 +329,41 @@ pub(super) fn placed_group(title: &str, a: Axes, b: Axes) -> PlacedNode {
             ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0),
             ((a.0 - b.0).abs(), (a.1 - b.1).abs()),
         )
+    }
+}
+
+impl PlacedNode {
+    pub(crate) fn title_origin(&self) -> crate::model::Vertex {
+        let width = crate::model::label_size(&self.label).0;
+        let left = self.center.0 - self.size.0 / 2.0 + theme::DIAGRAM_GROUP_PAD_PX;
+        let right = self.center.0 + self.size.0 / 2.0 - theme::DIAGRAM_GROUP_PAD_PX - width;
+        (if self.title_right { right.max(left) } else { left }, self.center.1 - self.size.1 / 2.0)
+    }
+
+    pub(super) fn avoid_title_crossings(
+        &mut self,
+        segments: impl Iterator<Item = (crate::model::Vertex, crate::model::Vertex)> + Clone,
+    ) {
+        let size = crate::model::label_size(&self.label);
+        let mut collisions = |title_right| {
+            self.title_right = title_right;
+            let at = self.title_origin();
+            let title = crate::model::Rect::new(at.0, at.1, size.0, size.1);
+            segments
+                .clone()
+                .filter(|(a, b)| {
+                    crate::model::Rect::new(
+                        a.0.min(b.0),
+                        a.1.min(b.1),
+                        (a.0 - b.0).abs(),
+                        (a.1 - b.1).abs(),
+                    )
+                    .inflated(crate::model::CORNER_RADIUS_PX + theme::CANVAS_EDGE_WIDTH_PX)
+                    .intersects(&title)
+                })
+                .count()
+        };
+        let (left, right) = (collisions(false), collisions(true));
+        self.title_right = right < left;
     }
 }

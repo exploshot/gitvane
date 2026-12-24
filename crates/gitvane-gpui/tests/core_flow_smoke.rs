@@ -23,8 +23,8 @@ use gitvane_gpui::element_ids::{
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    LocalPullRequestForm, OfflineMarks, PrDensity, PullRequestCardState, PullRequestFilter,
-    RepositoryPullRequestsBody, RepositoryPullRequestsModel,
+    OfflineMarks, PrDensity, PullRequestCardState, PullRequestFilter, RepositoryPullRequestsBody,
+    RepositoryPullRequestsModel,
 };
 use gitvane_gpui::organisms::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
@@ -262,7 +262,6 @@ struct ListHost {
     model: RepositoryPullRequestsModel,
     scroll: ScrollHandle,
     marked: BTreeSet<u64>,
-    local_form: LocalPullRequestForm,
     offline: OfflineMarks,
 }
 
@@ -274,14 +273,12 @@ impl Render for ListHost {
             syncing: false,
             selected: None,
             marked: &self.marked,
-            local_form: &self.local_form,
             filter: &PullRequestFilter::default(),
             shown: self.model.shown_rows(),
             density: PrDensity::Comfortable,
             scroll: &self.scroll,
             now_seconds: NOW,
             offline: &self.offline,
-            branches: Vec::new(),
             stacks: self.model.stacks(),
         };
         let handler: RepositoryPullRequestsHandler = Rc::new(|_, _| {});
@@ -335,7 +332,6 @@ fn repository_pull_request_list_carries_a_scrollbar_and_scrolls_to_its_last_row(
         model,
         scroll: scroll.clone(),
         marked: BTreeSet::new(),
-        local_form: LocalPullRequestForm::default(),
         offline: OfflineMarks::default(),
     });
     window.simulate_resize(size(px(SHORT_WINDOW_WIDTH_PX), px(SHORT_WINDOW_HEIGHT_PX)));

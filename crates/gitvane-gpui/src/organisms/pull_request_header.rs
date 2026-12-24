@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Div, MouseDownEvent, SharedString, Window, div};
+use gpui::{AnyElement, App, ClickEvent, Div, MouseDownEvent, SharedString, Window, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, count_badge, press, section_title, text_action,
@@ -173,14 +173,18 @@ pub fn pull_request_header<A: Clone + 'static>(
     layout::column(layout::NORMAL)
         .child(
             layout::inline(layout::NORMAL)
+                .items_start()
                 .child(
                     layout::inline(layout::NORMAL)
+                        .h(px(theme::CONTROL_H_PX))
                         .child(section_title(title))
                         .children(count.map(|count| count_badge(count.to_string()))),
                 )
                 .child(layout::flexible().child(search))
-                .child(sync)
-                .children(overflow(more, on_action)),
+                .child(layout::inline(layout::NORMAL).h(px(theme::CONTROL_H_PX)).child(sync))
+                .children(overflow(more, on_action).map(|menu| {
+                    layout::inline(layout::NORMAL).h(px(theme::CONTROL_H_PX)).child(menu)
+                })),
         )
         .child(
             layout::inline(layout::NORMAL)

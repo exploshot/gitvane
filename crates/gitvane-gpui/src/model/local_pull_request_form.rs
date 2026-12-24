@@ -19,6 +19,7 @@ pub struct LocalPullRequestDraft {
 
 #[derive(Debug, Default)]
 pub struct LocalPullRequestForm {
+    open: bool,
     creating: bool,
     menu: Option<LocalPullRequestField>,
     base: String,
@@ -27,6 +28,29 @@ pub struct LocalPullRequestForm {
 }
 
 impl LocalPullRequestForm {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn open(&mut self) {
+        self.open = true;
+    }
+
+    pub fn close(&mut self) {
+        if !self.creating {
+            self.open = false;
+            self.clear();
+        }
+    }
+
+    pub fn escape(&mut self) {
+        if self.menu.is_some() {
+            self.menu = None;
+        } else {
+            self.close();
+        }
+    }
+
     pub fn menu(&self) -> Option<LocalPullRequestField> {
         self.menu
     }

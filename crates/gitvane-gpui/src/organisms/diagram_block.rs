@@ -78,9 +78,7 @@ fn node_element(node: &PlacedNode, scale: f32) -> Div {
             label(String::new()).children(table_rows(&node.label, header, scale)),
             theme::RADIUS_MD_PX,
         ),
-        DiagramShape::Group => {
-            framed(label(node.label.clone()).justify_start(), theme::RADIUS_MD_PX)
-        }
+        DiagramShape::Group => framed(label(String::new()), theme::RADIUS_MD_PX),
         DiagramShape::Bar => framed(label(String::new()), theme::RADIUS_SM_PX).bg(ink),
         DiagramShape::Rounded | DiagramShape::Circle => {
             framed(label(node.label.clone()), theme::RADIUS_FULL_PX)
@@ -129,6 +127,17 @@ fn canvas(diagram: &DiagramLayout, scale: f32) -> Div {
             tone(&diagram.arrows, scale),
             scale,
         ))
+        .children(diagram.groups.iter().map(|group| {
+            let at = group.title_origin();
+            positioned_text(
+                scaled(at, scale),
+                scaled(label_size(&group.label), scale),
+                group.label.clone(),
+                scale,
+            )
+            .items_start()
+            .text_color(group.style.ink().map_or(rgb(theme::palette().text), rgb))
+        }))
         .children(diagram.nodes.iter().map(node))
         .children(
             diagram

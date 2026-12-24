@@ -411,9 +411,12 @@ fn hunk_choice_buttons(
     hunk_choices(ours, theirs).into_iter().map(move |(slug, label, pick)| {
         text_action(
             conflict_hunk_id(index, slug),
-            label,
+            label.clone(),
             press(action_click(&on_action, OperationAction::ChooseHunk(index, pick))),
         )
+        .max_w(px(theme::CONFLICT_TAKE_LABEL_MAX_WIDTH_PX))
+        .truncate()
+        .hint(label)
     })
 }
 

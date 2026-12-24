@@ -1508,6 +1508,17 @@ pub fn push_branch_with_checkpoint(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
+    push_branch_with_progress(repo_path, request, source, checkpoint, &|_, _| Ok(()), environment)
+}
+
+pub fn push_branch_with_progress(
+    repo_path: &str,
+    request: &PushRequest,
+    source: &dyn CredentialSource,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    progress: &dyn Fn(u32, Option<u32>) -> Result<(), Error>,
+    environment: GitEnvironmentPolicy,
+) -> Result<PushOutcome, Error> {
     push_named_branch_with_checkpoint(
         repo_path,
         PushTarget {
@@ -1522,6 +1533,7 @@ pub fn push_branch_with_checkpoint(
         },
         source,
         checkpoint,
+        progress,
         environment,
     )
 }
@@ -1545,6 +1557,17 @@ pub fn push_refspec_with_checkpoint(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
+    push_refspec_with_progress(repo_path, request, source, checkpoint, &|_, _| Ok(()), environment)
+}
+
+pub fn push_refspec_with_progress(
+    repo_path: &str,
+    request: &PushRefspecRequest,
+    source: &dyn CredentialSource,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    progress: &dyn Fn(u32, Option<u32>) -> Result<(), Error>,
+    environment: GitEnvironmentPolicy,
+) -> Result<PushOutcome, Error> {
     let expected = expected_remote_oid(request.expected_remote_oid.as_deref())?;
     push_named_branch_with_checkpoint(
         repo_path,
@@ -1560,6 +1583,7 @@ pub fn push_refspec_with_checkpoint(
         },
         source,
         checkpoint,
+        progress,
         environment,
     )
 }
@@ -1569,6 +1593,7 @@ fn push_named_branch_with_checkpoint(
     target: PushTarget<'_>,
     source: &dyn CredentialSource,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    progress: &dyn Fn(u32, Option<u32>) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
@@ -1686,8 +1711,21 @@ fn push_named_branch_with_checkpoint(
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let non_fast_forward = Cell::new(false);
     let checkpoint_failure: RefCell<Option<Error>> = RefCell::new(None);
+    let reporting = Cell::new(true);
     let push_result = {
         let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Push)?;
+        callbacks.push_transfer_progress(|current, total, bytes| {
+            tracing::debug!(current, total, bytes, "push transfer progress");
+            if reporting.get()
+                && let Err(error) = progress(
+                    current.min(u32::MAX as usize) as u32,
+                    Some(total.min(u32::MAX as usize) as u32),
+                )
+            {
+                reporting.set(false);
+                tracing::warn!(%error, "push progress is no longer reported");
+            }
+        });
         callbacks.push_negotiation(|updates| {
             let observed = updates
                 .iter()

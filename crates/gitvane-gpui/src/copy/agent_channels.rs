@@ -83,8 +83,8 @@ pub const AGENT_TOOLING_CONFIRM_SCOPE_WARNING: &str = "Changing this deletes eve
      permission of every repository. Agents that run now lose those tools at once.";
 pub const AGENT_TOOLING_SAVED: &str = "Saved permissions";
 pub const AGENT_TOOLING_SAVED_EMPTY: &str = "No tool permission is saved.";
-pub const AGENT_TOOLING_SAVED_UNKNOWN: &str = "Unknown repository";
-pub const AGENT_TOOLING_SAVED_EVERYWHERE: &str = "All repositories";
+pub const AGENT_TOOLING_SAVED_SHARED: &str =
+    "Holds in every repository. Take back ends it everywhere.";
 pub const AGENT_TOOLING_SAVED_GROUP: &str = "agent-tooling-saved";
 pub const AGENT_TOOLING_SAVED_FAILED: &str = "Saved permissions could not be read";
 pub const AGENT_TOOLING_SAVED_FAILED_DETAIL: &str =

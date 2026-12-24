@@ -117,6 +117,15 @@ fn push_one_commit(
     content: &str,
     serve: impl FnOnce(Server) + Send + 'static,
 ) -> Result<PushOutcome> {
+    push_one_commit_with_progress(name, content, serve, &|_, _| Ok(()))
+}
+
+fn push_one_commit_with_progress(
+    name: &str,
+    content: &str,
+    serve: impl FnOnce(Server) + Send + 'static,
+    progress: &dyn Fn(u32, Option<u32>) -> Result<()>,
+) -> Result<PushOutcome> {
     let fixture = BareRemoteFixture::new(name);
     let worktree = fixture.local.workdir().expect("local clone has a worktree");
     common::write_file(worktree, TRACKED_FILE, content);
@@ -144,10 +153,12 @@ fn push_one_commit(
         .expect("the fixture certificate is trusted");
     let server = Server { listener, acceptor: tls_acceptor(&certificate, &key) };
     let server = std::thread::spawn(move || serve(server));
-    let result = git_engine::push_branch(
+    let result = git_engine::push_branch_with_progress(
         worktree.to_str().expect("utf8 path"),
         &PushRequest { remote_name: "origin".into(), branch_name: "main".into() },
         &Credentials::default(),
+        &|_| Ok(()),
+        progress,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
     assert!(server.join().is_ok(), "the fixture server failed, the push returned {result:?}");
@@ -166,6 +177,35 @@ fn a_push_sends_its_pack_after_the_server_closed_the_idle_connection() {
     .expect("the push succeeds on a new connection");
 
     assert_eq!(outcome.branch_name, "main");
+}
+
+#[test]
+fn a_push_reports_upload_progress() {
+    let updates = std::cell::RefCell::new(Vec::new());
+    push_one_commit_with_progress(
+        "push-progress",
+        SMALL_CONTENT,
+        |server| {
+            server.advertise_and_close();
+            let mut upload = server.accept();
+            assert!(read_request(&mut upload).starts_with(b"POST "));
+            upload.write_all(&receive_pack_success_response()).unwrap();
+        },
+        &|completed, total| {
+            updates.borrow_mut().push((completed, total));
+            Ok(())
+        },
+    )
+    .unwrap();
+
+    let updates = updates.into_inner();
+    assert!(!updates.is_empty());
+    let &(completed, total) = updates.last().unwrap();
+    assert!(completed > 0);
+    assert_eq!(total, Some(completed));
+    assert!(
+        updates.iter().all(|(completed, total)| total.is_some_and(|total| *completed <= total))
+    );
 }
 
 #[test]

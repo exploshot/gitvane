@@ -3,8 +3,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, div, px};
 use gpui_base::v_flex;
 use shared_types::agent_tooling::{
-    McpServerActivation, McpServerStatus, SavedToolApproval, ToolCallRecord, ToolDecision,
-    ToolGrantPreviewDecision,
+    McpServerActivation, McpServerStatus, SavedToolApproval, ToolApprovalScope, ToolCallRecord,
+    ToolDecision, ToolGrantPreviewDecision,
 };
 
 use super::{consequence_confirmation, scrim_modal};
@@ -116,13 +116,14 @@ fn digest_line((label, value): (&str, &str)) -> Div {
 
 fn saved_row(saved: &SavedToolApproval, on_action: &Handler) -> Div {
     let sep = copy::AGENT_CHANNELS_SEPARATOR;
-    let repository = match (&saved.repository_path, saved.approval.repository_identity()) {
-        (Some(path), _) => escape_control(path),
-        (None, Some(_)) => copy::AGENT_TOOLING_SAVED_UNKNOWN.to_owned(),
-        (None, None) => copy::AGENT_TOOLING_SAVED_EVERYWHERE.to_owned(),
+    let repository = match &saved.repository_path {
+        Some(path) => escape_control(path),
+        None => escape_control(&saved.origin_repository_identity),
     };
     let scope = copy::tooling_scope(saved.approval.scope());
     let run = saved.approval.run_id().map(|run| meta_text(run.to_hex()).truncate());
+    let shared = (saved.approval.scope() == ToolApprovalScope::Global)
+        .then(|| meta_text(copy::AGENT_TOOLING_SAVED_SHARED).truncate());
     let headline =
         format!("{}{sep}{scope}{sep}{repository}", copy::tooling_tool(saved.approval.tool()));
     let head = layout::inline(layout::NORMAL)
@@ -132,7 +133,7 @@ fn saved_row(saved: &SavedToolApproval, on_action: &Handler) -> Div {
             copy::AGENT_TOOLING_TAKE_BACK,
             action_click(on_action, ChannelAction::TakeBackOne(saved.id.clone())),
         ));
-    v_flex().child(head).children(run)
+    v_flex().child(head).children(run).children(shared)
 }
 
 fn saved_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {

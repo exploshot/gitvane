@@ -45,8 +45,8 @@ pub enum TakeBack {
     All,
 }
 
-fn saved_approval_id(approval: &ToolApproval) -> Result<String> {
-    let bytes = serde_json::to_vec(approval)
+fn saved_approval_id(origin: &str, approval: &ToolApproval) -> Result<String> {
+    let bytes = serde_json::to_vec(&(origin, approval))
         .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
@@ -836,19 +836,16 @@ impl<S: ToolingSource> AgentToolingService<S> {
 
     pub async fn list_saved_tool_approvals(&self) -> Result<Vec<SavedToolApproval>> {
         let stored = list_tool_approvals(&self.store).await?;
-        let mut approvals = stored.into_iter().map(|(_, approval)| approval).collect::<Vec<_>>();
-        approvals.dedup();
-        let wanted =
-            approvals.iter().filter_map(|row| row.repository_identity().map(str::to_owned));
-        let known = self.repository_paths(wanted.collect()).await?;
-        approvals
+        let known = self
+            .repository_paths(stored.iter().map(|(origin, _)| origin.clone()).collect())
+            .await?;
+        stored
             .into_iter()
-            .map(|approval| {
+            .map(|(origin_repository_identity, approval)| {
                 Ok(SavedToolApproval {
-                    id: saved_approval_id(&approval)?,
-                    repository_path: approval
-                        .repository_identity()
-                        .and_then(|identity| known.get(identity).cloned()),
+                    id: saved_approval_id(&origin_repository_identity, &approval)?,
+                    repository_path: known.get(&origin_repository_identity).cloned(),
+                    origin_repository_identity,
                     approval,
                 })
             })
@@ -859,8 +856,8 @@ impl<S: ToolingSource> AgentToolingService<S> {
         let chosen = match selection {
             TakeBack::One(id) => {
                 let mut chosen = None;
-                for (_, approval) in list_tool_approvals(&self.store).await? {
-                    if saved_approval_id(&approval)? == id {
+                for (origin, approval) in list_tool_approvals(&self.store).await? {
+                    if saved_approval_id(&origin, &approval)? == id {
                         chosen = Some(approval);
                         break;
                     }

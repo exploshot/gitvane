@@ -543,21 +543,20 @@ async fn file(
                 .read(ReadOperation::DiffFile { target: diff_target.clone(), path: path.clone() })
                 .await?;
             expect_read!(result, DiffFile(file), FILE_REVERT);
+            let (path, source_path) = file
+                .path_and_source()
+                .ok_or_else(|| Error::Validation { reason: FILE_REVERT_NO_PATH.to_owned() })?;
             let result = target
                 .mutate(MutationOperation::RevertFile {
                     target: diff_target,
-                    path: file.new_path.or(file.old_path.clone()).ok_or_else(|| {
-                        Error::Validation { reason: FILE_REVERT_NO_PATH.to_owned() }
-                    })?,
-                    old_path: file.old_path,
+                    path: path.to_owned(),
+                    source_path: source_path.to_owned(),
                 })
                 .await?;
-            expect_mutation!(result, ApplyPatch(outcome), FILE_REVERT);
-            Output::new(
-                FILE_REVERT,
-                &outcome,
-                format!("Reverted file {}\n", views::sanitize(&path)),
-            )
+            expect_mutation!(result, RevertFile(discard), FILE_REVERT);
+            let mut text = format!("Reverted file {}\n", views::sanitize(path));
+            text.push_str(&views::discard_note(&discard));
+            Output::new(FILE_REVERT, &discard, text)
         }
         FileCommand::Read { path } => {
             let path = target.path_argument(&path)?;

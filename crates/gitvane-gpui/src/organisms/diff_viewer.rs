@@ -25,7 +25,7 @@ use crate::element_ids::{
     DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID,
     FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
     REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id, diff_line_selector,
-    diff_ticket_id, hunk_revert_id, lfs_download_id,
+    diff_ticket_id, file_revert_id, hunk_revert_id, lfs_download_id,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, ContextIntent, DependencyInsightsModel, DiffLayout,
@@ -36,8 +36,9 @@ use crate::model::{
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, LfsDownloadState, Segment,
-    TicketLinks, blame_cell, context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header,
-    hunk_stepper, inspection_row, lfs_download_row, review_mark_toggle, segmented_control,
+    TicketLinks, blame_cell, blocked_hunk_action, context_gap, empty_state, file_stat_cells,
+    hunk_actions, hunk_header, hunk_stepper, inspection_row, lfs_download_row, review_mark_toggle,
+    segmented_control,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
@@ -63,7 +64,7 @@ pub fn revert_hunk_action<V: 'static>(
             hunk_actions(
                 match hunk {
                     Some(hunk) => hunk_revert_id(file, hunk),
-                    None => crate::element_ids::file_revert_id(file),
+                    None => file_revert_id(file),
                 },
                 if hunk.is_some() { copy::HUNK_REVERT } else { copy::FILE_REVERT },
                 move |_, _, cx| entity.update(cx, |view, cx| revert(view, file, hunk, cx)),
@@ -445,10 +446,16 @@ fn row(
 ) -> AnyElement {
     match view {
         DiffRow::File(file) => file_row(file)
-            .children(
-                file.revert_file
-                    .and_then(|file| props.hunk_action.and_then(|build| build(file, None, 0))),
-            )
+            .children(file.revert_file.and_then(|(file, blocked)| {
+                let action = props.hunk_action.and_then(|build| build(file, None, 0))?;
+                Some(match blocked {
+                    Some(reason) => {
+                        blocked_hunk_action(file_revert_id(file), copy::FILE_REVERT, reason)
+                            .into_any_element()
+                    }
+                    None => action,
+                })
+            }))
             .into_any_element(),
         DiffRow::Gap(gap) => context_gap(gap, props.on_context).into_any_element(),
         DiffRow::Hunk { file, hunk, header } => {

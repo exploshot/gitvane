@@ -1,4 +1,7 @@
 use super::*;
+use crate::model::discard_capture;
+use crate::views::repository::discard::{push_discard, push_restored, restore_discard_action};
+use workspace_runtime::mutations::MutationOperation;
 
 impl ReviewView {
     pub(super) fn range_gesture(&mut self, gesture: RangeGesture, cx: &mut Context<Self>) {
@@ -115,10 +118,31 @@ impl ReviewView {
         } else {
             (copy::JOB_REVERTING_FILE, copy::FILE_REVERT_FAILED)
         };
-        let reverting = self.runtime.mutate_all(path, vec![operation]);
-        self.spawn_tracked(job, reverting, cx, move |view, outcome, cx| {
-            if let Err(error) = outcome {
-                view.report(failure, &error, cx);
+        let reverting = self.runtime.mutate_all(path.clone(), vec![operation]);
+        self.spawn_tracked(job, reverting, cx, move |view, outcome, cx| match outcome {
+            Ok(results) => {
+                if let Some(capture) = discard_capture(&results) {
+                    let action = capture.discard_id.clone().map(|id| {
+                        let (messages, jobs) = (view.messages.clone(), view.jobs.clone());
+                        restore_discard_action(messages, jobs, id, path, Self::restore_discard, cx)
+                    });
+                    let summary = copy::FILE_REVERTED_MESSAGE.to_owned();
+                    push_discard(&view.messages, summary, &capture, action, cx);
+                }
+            }
+            Err(error) => view.report(failure, &error, cx),
+        });
+    }
+
+    fn restore_discard(&mut self, id: String, path: PathBuf, cx: &mut Context<Self>) {
+        let restoring =
+            self.runtime.mutate_all(path, vec![MutationOperation::RestoreDiscard { id }]);
+        self.spawn_tracked(copy::JOB_RESTORING_DISCARD, restoring, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(results) => {
+                    push_restored(&view.messages, results, cx);
+                }
+                Err(error) => view.report(copy::RESTORE_DISCARD_FAILED, &error, cx),
             }
         });
     }

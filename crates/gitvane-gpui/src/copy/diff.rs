@@ -25,6 +25,9 @@ pub const HUNK_STAGE: &str = "Stage hunk";
 pub const HUNK_UNSTAGE: &str = "Unstage hunk";
 pub const HUNK_DISCARD: &str = "Discard hunk";
 pub const FILE_REVERT: &str = "Revert file";
+pub const FILE_REVERT_NOT_DOWNLOADED: &str =
+    "Download the old version from Git LFS before reverting this file";
+pub const FILE_REVERT_TOO_LARGE: &str = "This file is too large to revert";
 pub const HUNK_REVERT: &str = "Revert hunk";
 pub const DIFF_FOCUS: &str = "Expand diff";
 pub const DIFF_CLOSE: &str = "Close diff";

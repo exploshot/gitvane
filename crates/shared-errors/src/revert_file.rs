@@ -14,6 +14,12 @@ pub enum RevertFileRefusal {
     UnsafePath,
     #[error("download the old Git LFS content first")]
     LfsDownloadRequired,
+    #[error("the stored old Git LFS content is damaged")]
+    LfsDamaged,
+    #[error("the file uses a filter or text encoding that GitVane cannot apply")]
+    UnsupportedFilter,
+    #[error("the path is inside a submodule or another repository")]
+    InsideRepository,
     #[error("the file exceeds the recoverable discard size")]
     TooLarge,
 }

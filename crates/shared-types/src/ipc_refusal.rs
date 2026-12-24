@@ -912,6 +912,9 @@ ipc_refusal!(
         Unchanged,
         UnsafePath,
         LfsDownloadRequired,
+        LfsDamaged,
+        UnsupportedFilter,
+        InsideRepository,
         TooLarge,
     }
 );

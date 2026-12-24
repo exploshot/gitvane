@@ -190,7 +190,7 @@ pub use graph_column_header::{
 };
 pub use head_chip::head_chip;
 pub use hovercard_frame::{hovercard_field, hovercard_frame, hovercard_header};
-pub use hunk_actions::hunk_actions;
+pub use hunk_actions::{blocked_hunk_action, hunk_actions};
 pub use hunk_header::{hunk_band, hunk_header};
 pub use hunk_stepper::{HunkStep, HunkStepper, hunk_stepper};
 pub use insight_charts::{

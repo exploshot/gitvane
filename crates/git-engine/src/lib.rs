@@ -73,7 +73,7 @@ mod overlap;
 mod own_commits;
 mod patch;
 mod revert_file;
-pub use revert_file::revert_file;
+pub use revert_file::{MAX_REVERT_FILE_BYTES, revert_file};
 mod path_identity;
 mod pre_push_hook;
 mod preview_configuration_export;

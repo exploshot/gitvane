@@ -11,6 +11,8 @@ pub const JOB_RESTORING_DISCARD: &str = "Restoring discarded changes";
 pub const JOB_DELETING_DISCARD: &str = "Deleting discard entry";
 pub const RESTORE_DISCARD_FAILED: &str = "Could not restore the discarded changes";
 
+pub const FILE_REVERTED_MESSAGE: &str = "File reverted";
+pub const DISCARD_CLEANUP_WARNING: &str = "Old discards were not fully cleaned up";
 pub const DISCARD_HUNK_MESSAGE: &str = "Hunk discarded";
 pub const DISCARD_RESET_HARD_MESSAGE: &str = "Changes discarded";
 pub const DISCARD_UNKNOWN_OPERATION_MESSAGE: &str = "Changes discarded (unrecognised operation)";

@@ -45,11 +45,17 @@ pub enum StashMutationRefusal {
     )]
     UnsavedFilesInUntrackedFolder { paths: Vec<String> },
     #[error(
-        "cannot stash: {} is not tracked, and the stash would replace or delete it without saving \
-         it; move it away first",
+        "cannot stash: the stash would replace or delete {} without saving it; commit it or move \
+         it away first",
         render_conflict_paths(paths)
     )]
     UntrackedFilesReplaced { paths: Vec<String> },
+    #[error(
+        "cannot stash: {} was renamed by upper and lower case only and then changed, and the \
+         stash would not save the change; commit the rename first",
+        render_conflict_paths(paths)
+    )]
+    RenamedFileChanged { paths: Vec<String> },
     #[error("commit identity is not configured")]
     MissingIdentity,
     // The stash at `index` was resolved by the caller against

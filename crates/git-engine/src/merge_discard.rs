@@ -6,7 +6,7 @@ use git2::{Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
 
-use crate::discard::sync_file;
+use crate::atomic_write::sync_file;
 use crate::git_environment::{GitEnvironmentPolicy, capture_capped_output};
 use crate::merge::{
     command, head_oid, output_error, process_error, remove_structural_merge_record,

@@ -30,6 +30,8 @@ mod bundle;
 mod caller_config;
 #[path = "../cancel_reads.rs"]
 mod cancel_reads;
+#[path = "../case_fold_data_loss.rs"]
+mod case_fold_data_loss;
 #[path = "../change_token.rs"]
 mod change_token;
 #[path = "../changelog.rs"]

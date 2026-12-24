@@ -35,6 +35,11 @@ impl ConsequenceView {
         Self { confirmable: false, reserves_space: true, ..Self::none() }
     }
 
+    pub fn with_branch_protection(mut self, protected: Option<bool>) -> Self {
+        self.prefer_revert |= protected == Some(true);
+        self
+    }
+
     pub fn of(read: &ConsequenceRead) -> Self {
         match read {
             ConsequenceRead::Pending { checks_remote: false }

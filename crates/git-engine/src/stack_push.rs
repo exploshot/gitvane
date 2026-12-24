@@ -33,7 +33,6 @@ const OP_LOCK_REMOTE_REF: &str = "lock_remote_ref";
 const OP_READ_REMOTE_REF: &str = "read_remote_ref";
 const OP_TRANSFER_OBJECTS: &str = "transfer_objects";
 const OP_LIST_REMOTE_HEADS: &str = "list_remote_heads";
-const OP_CHECK_REMOTE_COMMITS: &str = "check_remote_commits";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmissionLeasePushOutcome {
@@ -174,19 +173,12 @@ fn refuse_unseen_remote_commits(
     local_oid: Oid,
     remote_oid: Oid,
 ) -> Result<(), Error> {
-    let odb = repo.odb().map_err(|error| git_err(OP_CHECK_REMOTE_COMMITS, error))?;
-    let mut seen = branch_positions(repo, branch_name, local_oid)?;
-    seen.retain(|oid| odb.exists(*oid));
-    seen.sort_unstable();
-    seen.dedup();
-    if odb.exists(remote_oid) {
-        seen.insert(0, remote_oid);
-        match repo.merge_base_many(&seen) {
-            Ok(base) if base == remote_oid => return Ok(()),
-            Ok(_) => {}
-            Err(error) if error.code() == ErrorCode::NotFound => {}
-            Err(error) => return Err(git_err(OP_CHECK_REMOTE_COMMITS, error)),
-        }
+    let known = branch_positions(repo, branch_name, local_oid)?;
+    if matches!(
+        crate::push_loss::remote_commit_loss(repo, known, local_oid, remote_oid, 0)?,
+        shared_types::RemoteCommitLoss::Known { lost_total: 0, .. }
+    ) {
+        return Ok(());
     }
     Err(rejected(StackRejection::StackSubmissionRemoteAhead {
         branch_name: branch_name.to_owned(),

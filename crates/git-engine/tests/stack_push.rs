@@ -861,3 +861,49 @@ fn a_branch_that_took_the_newer_commits_can_be_restacked_and_pushed() {
     );
     assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), restacked);
 }
+
+#[test]
+fn stack_push_and_rejected_push_agree_on_remote_commit_loss() {
+    let fixture = BareRemoteFixture::new("shared-push-loss");
+    publish(&fixture, &[BRANCH_A]);
+    let newer = advance_from_other_clone(&fixture, BRANCH_A);
+    for adopted in [false, true] {
+        if adopted {
+            fixture.local.reference(&branch_ref(BRANCH_A), newer, true, REF_LOG_MESSAGE).unwrap();
+        }
+        let local = restack(&fixture, BRANCH_A);
+        let report = git_engine::rejected_push(
+            repo_path(&fixture),
+            &shared_types::PushRefspecRequest {
+                remote_name: ORIGIN.to_owned(),
+                source_branch: BRANCH_A.to_owned(),
+                destination_branch: BRANCH_A.to_owned(),
+                expected_local_oid: None,
+                expected_remote_oid: None,
+                skip_lfs_push: false,
+                no_verify: false,
+            },
+            git_engine::PUSH_LOSS_LIST_LIMIT,
+            &RefusingCredentialSource,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect("remote comparison");
+        let shared_types::RemoteCommitLoss::Known { commits, lost_total, .. } = report.comparison
+        else {
+            panic!("comparison must be known");
+        };
+        assert!(!commits.is_empty());
+        assert_eq!(lost_total == 0, adopted);
+        let actions = [StackSubmissionAction::LeasePush {
+            layer: layer(BRANCH_A, local),
+            lease_fence: at(newer),
+        }];
+        let guard = refuse_pushes_over_unseen_commits(repo_path(&fixture), &actions);
+        if adopted {
+            guard.expect("known history may be rewritten");
+        } else {
+            assert_remote_ahead(&guard.expect_err("foreign commits must survive"), newer);
+        }
+        assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), newer);
+    }
+}

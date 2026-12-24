@@ -1077,6 +1077,32 @@ async fn linked_connection(
     Ok(Some((repository, connection)))
 }
 
+async fn branch_protection(
+    providers: Option<RepositoryProviders>,
+    source: RepositorySource,
+    branch: &str,
+) -> Result<bool> {
+    let providers = providers.ok_or_else(|| Error::Validation {
+        reason: crate::copy::REJECTED_PUSH_NO_PROVIDER.to_owned(),
+    })?;
+    let linked = linked_connection(Some(providers), ready(Ok(source))).await?;
+    let (repository, connection) = linked.ok_or_else(|| Error::Validation {
+        reason: crate::copy::REJECTED_PUSH_NOT_LINKED.to_owned(),
+    })?;
+    let identity = repository_identity(connection.adapter.scope(), &repository)?;
+    let protected = connection.adapter.branch_protected(&identity, branch).await?;
+    if protected == Some(true) {
+        return Ok(true);
+    }
+    let summary = connection.adapter.repository(identity.locator()).await?;
+    if summary.default_branch.as_deref() == Some(branch) {
+        return Ok(true);
+    }
+    protected.ok_or_else(|| Error::Validation {
+        reason: crate::copy::REJECTED_PUSH_UNSUPPORTED.to_owned(),
+    })
+}
+
 fn live_runner(
     slot: &RunServicesSlot,
     session: &DashboardSession,
@@ -1793,30 +1819,24 @@ impl RepositoryRuntime {
                 .into_rejected_push()?;
             let policy = policy.await;
             let protection = async {
-                let providers = providers.ok_or_else(|| Error::Validation {
-                    reason: crate::copy::REJECTED_PUSH_NO_PROVIDER.to_owned(),
-                })?;
                 let source = RepositorySource::Remote {
                     remotes: vec![shared_types::RemoteEntry {
                         name: remote_name,
                         sanitized_url: report.remote_url.clone(),
                     }],
                 };
-                let linked = linked_connection(Some(providers), ready(Ok(source))).await?;
-                let (repository, connection) = linked.ok_or_else(|| Error::Validation {
-                    reason: crate::copy::REJECTED_PUSH_NOT_LINKED.to_owned(),
-                })?;
-                let identity = repository_identity(connection.adapter.scope(), &repository)?;
-                connection
-                    .adapter
-                    .branch_protected(&identity, &report.branch_name)
-                    .await?
-                    .ok_or_else(|| Error::Validation {
-                        reason: crate::copy::REJECTED_PUSH_UNSUPPORTED.to_owned(),
-                    })
+                branch_protection(providers, source, &report.branch_name).await
             }
             .await;
             Ok((report, protection, policy))
+        })
+    }
+
+    pub fn branch_protection(&self, path: PathBuf, branch: String) -> RuntimeFuture<bool> {
+        let providers = self.providers.clone();
+        self.on_session(move |session| async move {
+            let source = repository_source(&session, path).await?;
+            branch_protection(providers, source, &branch).await
         })
     }
 

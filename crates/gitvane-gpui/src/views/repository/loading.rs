@@ -17,6 +17,9 @@ impl RepositoryView {
         if !self.open_deferred && matches!(self.state, RepositoryState::Ready(_)) {
             self.refresh_working(cx);
         }
+        if self.branch_protection.as_ref().is_some_and(|(_, protected)| protected.is_none()) {
+            self.branch_protection = None;
+        }
         self.reload_everything = true;
         self.working_unread = false;
         self.start_reload(cx);
@@ -37,6 +40,36 @@ impl RepositoryView {
             cx,
             move |view, outcome, cx| view.apply_load(generation, outcome, cx),
         );
+    }
+
+    fn load_branch_protection(&mut self, cx: &mut Context<Self>) {
+        let branch = match &self.state {
+            RepositoryState::Ready(data) => data.head_branch().map(|branch| branch.name.clone()),
+            _ => None,
+        };
+        let Some(branch) = branch else {
+            self.branch_protection = None;
+            self.branch_protection_loads.begin();
+            return;
+        };
+        if self.branch_protection.as_ref().is_some_and(|(loaded, _)| loaded == &branch) {
+            return;
+        }
+        let generation = self.branch_protection_loads.begin();
+        self.branch_protection = Some((branch.clone(), None));
+        let reading = self.runtime.branch_protection(self.path.clone(), branch.clone());
+        self.spawn_restore(reading, cx, move |view, outcome, cx| {
+            if view.branch_protection_loads.admits(generation)
+                && let Some((loaded, protection)) = &mut view.branch_protection
+                && loaded == &branch
+            {
+                match outcome {
+                    Ok(value) => *protection = Some(value),
+                    Err(error) => tracing::debug!(%error, "branch protection unavailable"),
+                }
+                cx.notify();
+            }
+        });
     }
 
     fn load_divergence(&mut self, cx: &mut Context<Self>) {
@@ -228,6 +261,7 @@ impl RepositoryView {
             self.finish_first_page(cx);
         }
         if !self.open_deferred {
+            self.load_branch_protection(cx);
             self.load_divergence(cx);
         }
         cx.notify();
@@ -411,6 +445,7 @@ impl RepositoryView {
     }
 
     fn load_deferred_open(&mut self, cx: &mut Context<Self>) {
+        self.load_branch_protection(cx);
         self.load_identity(cx);
         self.load_commit_prefix(cx);
         self.load_command_options(cx);

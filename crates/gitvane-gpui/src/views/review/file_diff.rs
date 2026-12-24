@@ -247,23 +247,22 @@ impl ReviewView {
                                     });
                                 }
                             });
-                        view.lfs_consent =
-                            crate::organisms::LfsConsent::new(&error, &request, on_decide, cx);
-                        if view.lfs_consent.is_some() {
+                        let Some(detail) = crate::organisms::LfsConsent::show_or_explain(
+                            &mut view.lfs_consent,
+                            &error,
+                            &request,
+                            on_decide,
+                            cx,
+                        ) else {
                             cx.notify();
                             return;
-                        }
+                        };
                         let key = MessageKey::bare(
                             format!("lfs-download:{oid}"),
                             MessageKind::LfsDownloadFailed,
                         );
                         view.messages.update(cx, |messages, cx| {
-                            messages.push_keyed(
-                                key,
-                                copy::LFS_DOWNLOAD_FAILED,
-                                Some(error.to_string()),
-                                cx,
-                            )
+                            messages.push_keyed(key, copy::LFS_DOWNLOAD_FAILED, Some(detail), cx)
                         });
                     }
                 }

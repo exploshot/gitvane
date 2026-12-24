@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, FocusHandle, SharedString, Window, div, px};
+use gpui::{AnyElement, App, FocusHandle, SharedString, Window, div};
 use shared_errors::{Error, LfsDownloadRefusal};
 use shared_types::LfsDownloadRequest;
 
@@ -24,6 +24,23 @@ pub struct LfsConsent {
 }
 
 impl LfsConsent {
+    pub fn show_or_explain(
+        current: &mut Option<Self>,
+        error: &Error,
+        request: &LfsDownloadRequest,
+        on_decide: ActionHandler<Option<LfsDownloadRequest>>,
+        cx: &mut App,
+    ) -> Option<String> {
+        let Some(consent) = Self::new(error, request, on_decide, cx) else {
+            return Some(error.to_string());
+        };
+        if current.is_some() {
+            return Some(copy::LFS_CONSENT_BUSY.to_owned());
+        }
+        *current = Some(consent);
+        None
+    }
+
     pub fn new(
         error: &Error,
         request: &LfsDownloadRequest,
@@ -77,18 +94,28 @@ impl LfsConsent {
             ModalSections {
                 header: div().p_3().child(section_title(copy::LFS_CONSENT_TITLE)),
                 toolbar: div(),
-                body: div().flex_1().min_h_0().child(
+                body: div().flex().flex_col().flex_1().min_h_0().min_w_0().child(
                     div()
+                        .w_full()
+                        .min_w_0()
+                        .flex_1()
+                        .min_h_0()
                         .p_3()
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(muted_text(SharedString::from(copy::lfs_consent_body(
-                            &self.host,
-                            self.storage,
-                        ))))
-                        .child(muted_text(copy::LFS_CONSENT_ONCE))
-                        .scroll_y_fit(element_ids::LFS_CONSENT_BODY_ID),
+                        .child(
+                            muted_text(SharedString::from(copy::lfs_consent_body(
+                                &self.host,
+                                self.storage,
+                            )))
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .flex_shrink_0(),
+                        )
+                        .child(muted_text(copy::LFS_CONSENT_ONCE).flex_shrink_0())
+                        .scroll_y(element_ids::LFS_CONSENT_BODY_ID),
                 ),
                 footer: dialog_actions(
                     focus_ring(
@@ -109,7 +136,7 @@ impl LfsConsent {
                     tab_reachable(button(
                         ButtonKind::Primary,
                         element_ids::LFS_CONSENT_ACCEPT_ID,
-                        SharedString::from(copy::lfs_consent_accept(&self.host)),
+                        copy::LFS_CONSENT_ACCEPT,
                         press(move |_, window, cx| {
                             if let Some(focus) = &accept_focus {
                                 window.focus(focus, cx);
@@ -117,9 +144,7 @@ impl LfsConsent {
                             accept(Some(retry.clone()), cx);
                         }),
                     ))
-                    .min_w_0()
-                    .max_w(px(theme::LFS_CONSENT_ACCEPT_MAX_WIDTH_PX))
-                    .truncate(),
+                    .flex_shrink_0(),
                 )
                 .p_3()
                 .flex_shrink_0(),

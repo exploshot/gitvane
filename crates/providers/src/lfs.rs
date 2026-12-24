@@ -392,6 +392,9 @@ impl LfsEndpoint {
         if addresses.is_empty() {
             return Err(refusal(self.host(), LfsDownloadRefusal::Unreachable));
         }
+        if !self.foreign && href.origin() == self.url.origin() {
+            return Ok(());
+        }
         let same_host = host == self.host();
         if !same_host && href.domain().is_none() {
             return Err(refusal(host, LfsDownloadRefusal::StorageAddressRefused));

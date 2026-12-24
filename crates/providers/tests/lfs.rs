@@ -182,25 +182,48 @@ async fn a_storage_href_on_a_forbidden_address_is_refused_before_connecting() {
     ));
 }
 
-#[tokio::test]
-async fn a_storage_href_on_the_endpoints_own_loopback_host_is_refused() {
-    let (source, object) = fixture("https://127.0.0.1:1/owner/name.git");
+#[test]
+fn the_users_own_endpoint_and_same_origin_storage_allow_all_addresses() {
+    let (source, _) = fixture("https://forge.example.test/owner/name.git");
     let endpoint = LfsEndpoint::new(&source, None).unwrap();
-    let transport = ScriptedTransport::new(vec![batch_response(json!({
-        "objects": [{
-            "oid": OBJECT_OID,
-            "size": OBJECT_SIZE,
-            "actions": {"download": {"href": "https://127.0.0.1:1/obj"}},
-        }],
-    }))]);
-    let action = request_download(transport.as_ref(), &endpoint, None, &object).await.unwrap();
-    let error = fetch_object(&action, &endpoint, &LfsTrust::none(), &object, &NoopProgress)
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        Error::LfsDownload { reason: LfsDownloadRefusal::StorageAddressRefused, .. }
-    ));
+    let addresses = [
+        "100.101.1.2:443".parse().unwrap(),
+        "127.0.0.1:443".parse().unwrap(),
+        "169.254.1.1:443".parse().unwrap(),
+        "[::1]:443".parse().unwrap(),
+        "[fe80::1]:443".parse().unwrap(),
+    ];
+    endpoint
+        .validate_storage_addresses(&reqwest::Url::parse(source.url()).unwrap(), &addresses)
+        .unwrap();
+    endpoint
+        .validate_storage_addresses(
+            &reqwest::Url::parse("https://forge.example.test/storage/object").unwrap(),
+            &addresses,
+        )
+        .unwrap();
+}
+
+#[test]
+fn carrier_grade_nat_is_refused_for_other_storage_origins() {
+    let (source, _) = fixture("https://forge.example.test/owner/name.git");
+    let endpoint = LfsEndpoint::new(&source, Some("storage.example.test")).unwrap();
+    for href in [
+        "https://storage.example.test/object",
+        "https://forge.example.test:8443/object",
+        "http://forge.example.test/object",
+    ] {
+        let error = endpoint
+            .validate_storage_addresses(
+                &reqwest::Url::parse(href).unwrap(),
+                &["100.101.1.2:443".parse().unwrap()],
+            )
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::LfsDownload { reason: LfsDownloadRefusal::StorageAddressRefused, .. }
+        ));
+    }
 }
 
 fn foreign_fixture() -> (LfsEndpointSource, LfsObject) {
@@ -225,6 +248,22 @@ fn foreign_fixture() -> (LfsEndpointSource, LfsObject) {
     .unwrap();
     assert!(source.is_foreign());
     (source, object)
+}
+
+#[test]
+fn a_foreign_endpoint_on_carrier_grade_nat_is_refused() {
+    let (source, _) = foreign_fixture();
+    let endpoint = LfsEndpoint::new(&source, None).unwrap();
+    let error = endpoint
+        .validate_storage_addresses(
+            &reqwest::Url::parse(source.url()).unwrap(),
+            &["100.101.1.2:443".parse().unwrap()],
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::LfsDownload { reason: LfsDownloadRefusal::StorageAddressRefused, .. }
+    ));
 }
 
 fn download_reply(

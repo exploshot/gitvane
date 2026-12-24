@@ -135,7 +135,13 @@ async fn racing_cancel<T>(
 
 enum Prepared {
     AlreadyPresent { size: u64 },
-    Ready { object: LfsObject, endpoint: LfsEndpoint, credential: Option<GitCredential> },
+    Ready(Box<PreparedDownload>),
+}
+
+struct PreparedDownload {
+    object: LfsObject,
+    endpoint: LfsEndpoint,
+    credential: Option<GitCredential>,
 }
 
 fn resolved_remote_name(repo_path: &str, requested: Option<&str>) -> Result<String> {
@@ -170,7 +176,11 @@ fn prepare_download(
     )?;
     let endpoint = LfsEndpoint::new(&source, allow_storage)?;
     if source.is_foreign() {
-        return Ok(Prepared::Ready { object, endpoint, credential: None });
+        return Ok(Prepared::Ready(Box::new(PreparedDownload {
+            object,
+            endpoint,
+            credential: None,
+        })));
     }
     let credential_request = CredentialRequest::for_remote_url(
         source.url(),
@@ -188,7 +198,7 @@ fn prepare_download(
         Err(Error::MissingCredential { .. }) => None,
         Err(error) => return Err(error),
     };
-    Ok(Prepared::Ready { object, endpoint, credential })
+    Ok(Prepared::Ready(Box::new(PreparedDownload { object, endpoint, credential })))
 }
 
 pub async fn download_lfs_object(
@@ -232,7 +242,10 @@ pub async fn download_lfs_object(
         Prepared::AlreadyPresent { size } => {
             return Ok(LfsDownloadResult { host: None, size, already_present: true });
         }
-        Prepared::Ready { object, endpoint, credential } => (object, endpoint, credential),
+        Prepared::Ready(download) => {
+            let PreparedDownload { object, endpoint, credential } = *download;
+            (object, endpoint, credential)
+        }
     };
 
     let key = format!("{repo_path}:{}", object.oid());

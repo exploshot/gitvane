@@ -2151,6 +2151,17 @@
         }
       }
     },
+    "noteSwitchedStashEntryKept" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched. Your changes are back in the files, but their stash could not be removed."
+          }
+        }
+      }
+    },
     "noteHookReported" : {
       "extractionState" : "manual",
       "localizations" : {

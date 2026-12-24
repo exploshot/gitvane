@@ -309,6 +309,7 @@ extension CompanionWorkNote {
         switch self {
         case .pushedWithoutUpstream: .notePushedWithoutUpstream
         case .switchedStashKept: .noteSwitchedStashKept
+        case .switchedStashEntryKept: .noteSwitchedStashEntryKept
         case .hookReported: .noteHookReported
         case .pulledStashKept: .notePulledStashKept
         case .pulledUnstaged: .notePulledUnstaged

@@ -13,7 +13,7 @@ use crate::element_ids::{
     SWITCH_DIALOG_NOTICE_ID, SWITCH_DIALOG_SELECTOR, SWITCH_DIALOG_STASH_RETURN_ID,
     SWITCH_DIALOG_STASH_SWITCH_ID, SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID,
 };
-use crate::model::{SwitchDialogAction, SwitchDialogState};
+use crate::model::{SwitchDialogAction, SwitchDialogOperation, SwitchDialogState};
 use crate::molecules::option_row;
 use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_footer, modal_shell};
 use crate::theme::{self, ThemeStyle};
@@ -36,10 +36,7 @@ pub fn switch_dialog(
         },
         ModalSections {
             header: modal_bar().child(
-                div()
-                    .type_primary()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(copy::switch_dialog_title(&state.target)),
+                div().type_primary().font_weight(gpui::FontWeight::SEMIBOLD).child(state.title()),
             ),
             toolbar: div().px_3().h_6().flex_none().children(state.head_moved.then(|| {
                 div()
@@ -104,7 +101,9 @@ fn untracked_consent(state: &SwitchDialogState, on_action: &SwitchDialogHandler)
 fn body(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
     let head_hint = if state.head_oid.is_none() {
         Some(copy::SWITCH_DIALOG_UNBORN)
-    } else if state.head_branch.is_none() {
+    } else if state.head_branch.is_none()
+        && matches!(state.operation, SwitchDialogOperation::Checkout)
+    {
         Some(copy::SWITCH_DIALOG_DETACHED)
     } else {
         None
@@ -175,16 +174,18 @@ fn footer(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
                         on_action,
                     )
                 }))
-                .child(choice_button(
-                    SWITCH_DIALOG_STASH_RETURN_ID,
-                    copy::SWITCH_DIALOG_STASH_RETURN,
-                    SwitchChangesChoice::StashAndReturn,
-                    state,
-                    on_action,
-                ))
+                .children(matches!(state.operation, SwitchDialogOperation::Checkout).then(|| {
+                    choice_button(
+                        SWITCH_DIALOG_STASH_RETURN_ID,
+                        state.stash_label(true),
+                        SwitchChangesChoice::StashAndReturn,
+                        state,
+                        on_action,
+                    )
+                }))
                 .child(choice_button(
                     SWITCH_DIALOG_STASH_SWITCH_ID,
-                    copy::SWITCH_DIALOG_STASH_SWITCH,
+                    state.stash_label(false),
                     SwitchChangesChoice::StashAndSwitch,
                     state,
                     on_action,

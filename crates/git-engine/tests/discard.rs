@@ -103,6 +103,29 @@ fn assert_save_required_for(error: &Error, path: &str) {
 }
 
 #[test]
+fn opening_is_read_only_and_writing_cleans_expired_discards() {
+    let fixture = BareRemoteFixture::new("discard-open-cleanup");
+    let expired = craft_aged_discard_entry(&fixture.local, RETENTION_SECONDS + 1);
+    let fresh = craft_aged_discard_entry(&fixture.local, 0);
+    assert_eq!(
+        fixture.local.references_glob(&format!("{DISCARD_REF_PREFIX}*")).unwrap().count(),
+        2
+    );
+    git_engine::repository_metadata(fixture.local.workdir().unwrap().to_str().unwrap()).unwrap();
+    let expired_ref = format!("{DISCARD_REF_PREFIX}{expired}");
+    assert!(fixture.local.find_reference(&expired_ref).is_ok());
+    let workdir = fixture.local.workdir().unwrap();
+    write_file(workdir, TRACKED_FILE, DIRTY_CONTENT);
+    git_engine::restore_paths(workdir.to_str().unwrap(), &[TRACKED_FILE.to_owned()], false, &[])
+        .unwrap();
+    assert_eq!(
+        fixture.local.find_reference(&expired_ref).err().map(|error| error.code()),
+        Some(git2::ErrorCode::NotFound)
+    );
+    assert!(fixture.local.find_reference(&format!("{DISCARD_REF_PREFIX}{fresh}")).is_ok());
+}
+
+#[test]
 fn restore_paths_discard_can_be_restored_from_the_ledger() {
     let fixture = BareRemoteFixture::new("discard-restore-paths");
     let workdir = fixture.local.workdir().unwrap().to_path_buf();

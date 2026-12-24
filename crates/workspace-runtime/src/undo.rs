@@ -230,6 +230,9 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         MutationOperation::ApplyStash { .. } => Some(stash_scope(UndoKind::StashApply, NO_LABEL)),
         MutationOperation::PopStash { .. } => Some(stash_scope(UndoKind::StashPop, NO_LABEL)),
         MutationOperation::DropStash { .. } => Some(stash_scope(UndoKind::StashDrop, NO_LABEL)),
+        MutationOperation::MergeWithChanges { operation, .. } => {
+            try_undo_scope(path, operation)?.map(|scope| UndoScope { stash: true, ..scope })
+        }
         MutationOperation::SwitchWithChanges { request } => {
             Some(UndoScope { stash: true, ..head_scope(UndoKind::Checkout, &request.target) })
         }
@@ -351,7 +354,8 @@ fn try_transport_undo_scope(
 ) -> Result<Option<UndoScope>, Error> {
     Ok(match operation {
         TransportOperation::Pull { request }
-        | TransportOperation::PullAbortingConflicts { request } => {
+        | TransportOperation::PullAbortingConflicts { request }
+        | TransportOperation::PullWithChanges { request, .. } => {
             let policy = if request.target.is_some() {
                 match git_engine::configured_pull_policy(path, None, environment)? {
                     Some(policy) => policy,
@@ -366,6 +370,7 @@ fn try_transport_undo_scope(
                 .map(|target| format!("{}/{}", target.remote_name, target.branch_name))
                 .collect();
             let mut scope = head_scope(UndoKind::Merge, &label);
+            scope.stash |= matches!(operation, TransportOperation::PullWithChanges { .. });
             if policy == shared_types::PullPolicy::Rebase {
                 let upstream = request.target.as_ref().map(|target| {
                     format!("refs/remotes/{}/{}", target.remote_name, target.branch_name)

@@ -104,7 +104,10 @@ fn run_merge(
     if repository_operation_in_progress(&repo)? {
         return Err(Error::Validation { reason: MERGE_ALREADY_ACTIVE.to_owned() });
     }
-    crate::revision::resolve_revision(repo_path, revision)?;
+    let target = crate::revision::resolve_revision(repo_path, revision)?;
+    if flag == Some(FF_ONLY) {
+        refuse_diverged(repo_path, revision)?;
+    }
     let before = head_oid(&repo)?;
     let mut command = command(&repo, environment)?;
     command.arg(MERGE).arg(NO_EDIT).arg(NO_STAT);
@@ -126,6 +129,13 @@ fn run_merge(
         if flag == Some(FF_ONLY) && after.state() == RepositoryState::Clean {
             refuse_diverged(repo_path, revision)?;
         }
+        if after.state() == RepositoryState::Clean {
+            crate::switch::check_integration_changes(
+                &after,
+                crate::validation::validated_oid(&target)?,
+                crate::switch::IntegrationChangesMode::Merge { no_ff: flag == Some(NO_FF) },
+            )?;
+        }
         return paused_merge_or_error(&after, &output, policy);
     }
     let oid = head_oid(&after)?;
@@ -137,6 +147,7 @@ fn run_merge(
         MergeStatus::Merged
     };
     Ok(MergeOutcome {
+        local_changes: None,
         status,
         head_oid: oid,
         structurally_resolved_paths: Vec::new(),
@@ -264,6 +275,7 @@ pub fn continue_merge(
             return paused_merge_or_error(&after, &output, policy);
         }
         Ok(MergeOutcome {
+            local_changes: None,
             status: MergeStatus::Merged,
             head_oid: head_oid(&after)?,
             structurally_resolved_paths: Vec::new(),
@@ -349,6 +361,7 @@ pub fn abort_merge(
     }
     let after = open_repository(repo_path)?;
     Ok(MergeOutcome {
+        local_changes: None,
         status: MergeStatus::Aborted,
         head_oid: head_oid(&after)?,
         structurally_resolved_paths: Vec::new(),
@@ -392,6 +405,7 @@ fn paused_merge_or_error(
     write_structural_merge_record(repo, &head_oid, &structurally_resolved_paths)?;
     let status = if index.has_conflicts() { MergeStatus::Conflicted } else { MergeStatus::Paused };
     Ok(MergeOutcome {
+        local_changes: None,
         status,
         head_oid,
         structurally_resolved_paths,

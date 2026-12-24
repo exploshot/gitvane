@@ -401,11 +401,9 @@ pub fn remove_branches_subject(count: usize) -> String {
 pub const JOB_REMOVING_BRANCH: &str = "Removing branch";
 pub const BRANCH_REMOVE_FAILED: &str = "Could not remove the branch";
 pub const REMOVE_WORKTREE_TITLE: &str = "Remove this worktree?";
-pub const REMOVE_WORKTREE_WARNING: &str =
-    "The worktree directory is deleted. Uncommitted changes in it are lost.";
+pub const REMOVE_WORKTREE_WARNING: &str = super::discard::DISCARD_WORKTREE_WARNING;
 pub const REMOVE_WORKTREE_BRANCH_TITLE: &str = "Remove this worktree and its branch?";
-pub const REMOVE_WORKTREE_BRANCH_WARNING: &str =
-    "The worktree directory and its branch are deleted. Uncommitted changes in it are lost.";
+pub const REMOVE_WORKTREE_BRANCH_WARNING: &str = super::discard::DISCARD_WORKTREE_BRANCH_WARNING;
 pub const PRUNE_TITLE: &str = "Prune stale worktree registrations?";
 pub const PRUNE_WARNING: &str =
     "Pruning applies to all stale registrations in the repository. Eligible paths:";
@@ -415,7 +413,7 @@ pub const LEASE_BREAK_WARNING: &str =
 pub const DROP_STASH_TITLE: &str = "Drop this stash?";
 pub const DROP_STASH_WARNING: &str = "The stash entry is deleted and cannot be restored.";
 pub const REMOVE_BRANCH_TITLE: &str = "Remove this branch?";
-pub const REMOVE_BRANCH_WARNING: &str = "The branch and its worktree are removed. Undo restores the branch, not the worktree directory.";
+pub const REMOVE_BRANCH_WARNING: &str = super::discard::DISCARD_BRANCH_WARNING;
 
 pub fn remove_branch_subject(name: &str) -> String {
     format!("{HEALTH_REMOVE} {name}")

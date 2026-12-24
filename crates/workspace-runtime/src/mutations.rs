@@ -222,6 +222,10 @@ pub enum MutationOperation {
         placement: WorktreePlacement,
     },
     RemoveWorktree {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        confirm_without_backup: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        confirmed_unsaved_paths: Vec<String>,
         worktree_path: String,
         #[serde(default)]
         force: u8,
@@ -233,6 +237,10 @@ pub enum MutationOperation {
         request: WorktreeLockRequest,
     },
     RemoveWorktreeWithBranch {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        confirm_without_backup: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        confirmed_unsaved_paths: Vec<String>,
         request: WorktreeRemoveWithBranchRequest,
         #[serde(default)]
         force: u8,
@@ -398,6 +406,10 @@ pub enum MutationOperation {
     },
     SwitchWithChanges {
         request: SwitchWithChangesRequest,
+    },
+    MergeWithChanges {
+        request: SwitchWithChangesRequest,
+        operation: Box<MutationOperation>,
     },
 }
 
@@ -645,6 +657,7 @@ impl MutationOperation {
             Self::DropStash { .. } => "drop_stash",
             Self::MergeLocalPullRequest { .. } => "merge_local_pull_request",
             Self::SwitchWithChanges { .. } => "switch_with_changes",
+            Self::MergeWithChanges { .. } => "merge_with_changes",
         }
     }
 }
@@ -764,6 +777,10 @@ impl MutationResult {
     );
 
     pub fn matches(&self, operation: &MutationOperation) -> bool {
+        if let MutationOperation::MergeWithChanges { operation, .. } = operation {
+            return matches!(operation.as_ref(), MutationOperation::StartMerge { .. })
+                && self.matches(operation);
+        }
         matches!(
             (self, operation),
             (Self::SaveWorkingFile(_), MutationOperation::SaveWorkingFile { .. })
@@ -1517,10 +1534,19 @@ fn dispatch_mutation(
             )
             .map(MutationResult::AddDetachedWorktree)
         }
-        MutationOperation::RemoveWorktree { worktree_path, force } => {
-            git_engine::stage_worktree_removal(path, &worktree_path, force, staged)
-                .map(MutationResult::RemoveWorktree)
-        }
+        MutationOperation::RemoveWorktree {
+            worktree_path,
+            force,
+            confirm_without_backup,
+            confirmed_unsaved_paths,
+        } => git_engine::stage_worktree_removal(
+            path,
+            &worktree_path,
+            force,
+            confirm_without_backup.then_some(confirmed_unsaved_paths.as_slice()),
+            staged,
+        )
+        .map(MutationResult::RemoveWorktree),
         MutationOperation::RemoveWorktreeRegistration { worktree_path } => {
             git_engine::remove_worktree_registration(path, &worktree_path)
                 .map(MutationResult::RemoveWorktree)
@@ -1528,16 +1554,20 @@ fn dispatch_mutation(
         MutationOperation::WorktreeLock { request } => {
             git_engine::set_worktree_lock(path, &request).map(MutationResult::WorktreeLock)
         }
-        MutationOperation::RemoveWorktreeWithBranch { request, force } => {
-            git_engine::stage_worktree_removal_with_branch(
-                path,
-                &request,
-                force,
-                environment,
-                staged,
-            )
-            .map(MutationResult::RemoveWorktreeWithBranch)
-        }
+        MutationOperation::RemoveWorktreeWithBranch {
+            request,
+            force,
+            confirm_without_backup,
+            confirmed_unsaved_paths,
+        } => git_engine::stage_worktree_removal_with_branch(
+            path,
+            &request,
+            force,
+            environment,
+            confirm_without_backup.then_some(confirmed_unsaved_paths.as_slice()),
+            staged,
+        )
+        .map(MutationResult::RemoveWorktreeWithBranch),
         MutationOperation::PruneWorktrees { abandon_cleanup } => {
             let abandoned = abandon_cleanup
                 .map(|pointer| git_engine::abandon_merge_cleanup(path, &pointer))
@@ -1793,6 +1823,37 @@ fn dispatch_mutation(
         }
         MutationOperation::MergeLocalPullRequest { .. } => {
             Err(Error::Multiplan { reason: shared_errors::MultiplanRejection::ApprovalRequired })
+        }
+        MutationOperation::MergeWithChanges { request, operation } => {
+            let MutationOperation::StartMerge { revision, no_ff, .. } = operation.as_ref() else {
+                return Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() });
+            };
+            if git_engine::resolve_revision(path, revision)? != request.target {
+                return Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() });
+            }
+            git_engine::with_integration_changes(
+                path,
+                &request,
+                git_engine::IntegrationChangesMode::Merge { no_ff: *no_ff },
+                environment,
+                || {
+                    dispatch_mutation(
+                        path,
+                        *operation,
+                        MutationSettings { environment, submodule_source, data_dir },
+                        checkpoint,
+                        progress,
+                        begin_publication,
+                        staged,
+                    )
+                },
+                |result| matches!(result, MutationResult::StartMerge(outcome) if matches!(outcome.status, shared_types::MergeStatus::Merged | shared_types::MergeStatus::UpToDate)),
+            ).map(|(mut result, local_changes)| {
+                if let MutationResult::StartMerge(outcome) = &mut result {
+                    outcome.local_changes = local_changes;
+                }
+                result
+            })
         }
         MutationOperation::SwitchWithChanges { request } => {
             git_engine::switch_with_changes(path, &request, environment)

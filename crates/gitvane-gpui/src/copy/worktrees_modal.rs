@@ -32,8 +32,7 @@ pub const WORKTREE_GROUP_LOCKED: &str = "Locked";
 pub const WORKTREE_GROUP_STALE: &str = "Stale registrations";
 
 pub const FORCE_REMOVE_WORKTREE_TITLE: &str = "Force remove this worktree?";
-pub const FORCE_REMOVE_WORKTREE_WARNING: &str =
-    "The worktree has uncommitted changes. They are deleted with the directory.";
+pub const FORCE_REMOVE_WORKTREE_WARNING: &str = super::discard::DISCARD_WORKTREE_WARNING;
 pub const WORKTREE_FORCE_REMOVE: &str = "Force remove";
 
 pub fn worktrees_total(count: usize) -> String {

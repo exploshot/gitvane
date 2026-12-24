@@ -415,7 +415,7 @@ fn remove_worktree_uses_registration_name_when_checkout_directory_has_a_differen
     assert!(checkout.is_dir());
     assert!(admin.is_dir());
 
-    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+    let removed = crate::common::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
         .expect("worktree with a different directory name must be removed");
     assert_eq!(removed.worktree.path, added.worktree.path);
     assert!(!checkout.exists());
@@ -432,8 +432,9 @@ fn a_worktree_that_holds_another_worktree_is_not_removed_at_any_force() {
     fixture.repo.worktree("inner", &inner, None).unwrap();
 
     for force in [0, 1, 2] {
-        let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, force)
-            .expect_err("the outer worktree must be kept");
+        let error =
+            crate::common::remove_worktree(repo_path(&fixture), &added.worktree.path, force)
+                .expect_err("the outer worktree must be kept");
         assert!(
             matches!(&error, Error::WorktreeRemoveNested { nested_path, .. } if nested_path.ends_with("inner"))
         );
@@ -450,7 +451,7 @@ fn remove_worktree_with_missing_checkout_removes_only_registration() {
     std::fs::remove_dir_all(checkout).expect("checkout must be removable");
     assert!(admin.is_dir());
 
-    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+    let removed = crate::common::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
         .expect("missing checkout registration must be removable");
     assert_eq!(removed.worktree.path, added.worktree.path);
     assert!(removed.worktree.prunable);
@@ -476,7 +477,7 @@ fn remove_worktree_clears_checkout_registration_and_staging_directories() {
     assert!(admin.exists());
     assert_eq!(fixture.repo.worktrees().expect("worktree names must list").len(), 1);
 
-    git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+    crate::common::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
         .expect("worktree must be removed");
 
     assert!(!checkout.exists());
@@ -633,7 +634,7 @@ fn remove_worktree_waits_for_repository_lease() {
     let (result_tx, result_rx) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
         started_tx.send(()).unwrap();
-        result_tx.send(git_engine::remove_worktree(&repo_path, &worker_checkout, 0)).unwrap();
+        result_tx.send(crate::common::remove_worktree(&repo_path, &worker_checkout, 0)).unwrap();
     });
     started_rx.recv().unwrap();
 
@@ -890,8 +891,14 @@ fn prune_ignores_a_neighbour_repositorys_staging_folders() {
     .expect("neighbour worktree must be created");
     assert_eq!(Path::new(&added.worktree.path).parent(), Some(shared_parent.path()));
     let mut staged = None;
-    git_engine::stage_worktree_removal(repo_path(&repo_b), &added.worktree.path, 0, &mut staged)
-        .expect("neighbour removal must be staged");
+    git_engine::stage_worktree_removal(
+        repo_path(&repo_b),
+        &added.worktree.path,
+        0,
+        None,
+        &mut staged,
+    )
+    .expect("neighbour removal must be staged");
     let staged = staged.expect("neighbour files must still wait for deletion");
 
     let result = git_engine::prune_worktrees(repo_path(&repo_a)).expect("prune must report");
@@ -1032,6 +1039,7 @@ fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_in
                 repo_path(&fixture),
                 &added.worktree.path,
                 0,
+                None,
                 &mut staged,
             )
             .expect("removal must be staged");
@@ -1317,7 +1325,7 @@ fn remove_worktree_requires_repository_record_before_staging_checkout_or_admin()
             .expect("recovery symlink must be created");
 
         let result =
-            git_engine::remove_worktree(repo_path(&fixture), checkout.to_str().unwrap(), 0);
+            crate::common::remove_worktree(repo_path(&fixture), checkout.to_str().unwrap(), 0);
 
         assert!(result.is_err());
         assert_eq!(checkout.exists(), checkout_exists);
@@ -1406,7 +1414,7 @@ fn remove_worktree_refuses_a_mismatched_gitlink_without_changes() {
         format!("gitdir: {}\n", fixture.repo.commondir().display()),
     )
     .expect("gitlink must be writable");
-    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 1)
+    let error = crate::common::remove_worktree(repo_path(&fixture), &added.worktree.path, 1)
         .expect_err("mismatched gitlink must be refused");
     assert!(matches!(error, Error::Worktree { operation: "remove", .. }));
     assert!(checkout.join(README_FILE).exists());
@@ -1430,7 +1438,7 @@ fn remove_worktree_refuses_symlinked_registered_root_without_changes() {
     std::fs::rename(checkout, &actual).expect("checkout must be movable");
     create_directory_symlink(&actual, checkout);
 
-    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+    let error = crate::common::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
         .expect_err("symlinked root must be refused");
     assert!(
         matches!(error, Error::WorktreeRemoveSymlink { worktree_path } if worktree_path == added.worktree.path)
@@ -1478,7 +1486,7 @@ fn remove_worktree_rejects_dirty_files_and_preserves_them() {
         "dirty worktree status must include the untracked file"
     );
 
-    let err = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+    let err = crate::common::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
         .expect_err("dirty worktree removal must be rejected");
     let expected_worktree_path = added.worktree.path.clone();
     assert!(matches!(
@@ -1501,7 +1509,7 @@ fn remove_worktree_rejects_dirty_files_and_preserves_them() {
         "untracked\n"
     );
 
-    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 1)
+    let removed = crate::common::remove_worktree(repo_path(&fixture), &added.worktree.path, 1)
         .expect("forced removal of a dirty worktree must succeed");
     assert_eq!(removed.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
     assert!(!linked_path.exists());
@@ -1516,7 +1524,7 @@ fn remove_worktree_allows_ignored_tree_without_force() {
     std::fs::create_dir_all(ignored.parent().unwrap()).unwrap();
     std::fs::write(&ignored, "generated").unwrap();
     let removed =
-        git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0).unwrap();
+        crate::common::remove_worktree(repo_path(&fixture), &added.worktree.path, 0).unwrap();
     assert_eq!(removed.worktree.path, added.worktree.path);
     assert!(!Path::new(&added.worktree.path).exists());
 }
@@ -1546,7 +1554,7 @@ fn remove_worktree_refuses_admin_modules_directory_without_deleting_anything() {
             .any(|blocker| matches!(blocker, ConsequenceBlocker::NestedRepository { .. }))
     );
 
-    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+    let error = crate::common::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
         .expect_err("admin submodule data must prevent unforced removal");
     assert!(matches!(error, Error::Worktree { operation: "remove", detail }
         if detail.contains("nested repository")));
@@ -1561,7 +1569,7 @@ fn remove_worktree_refuses_untracked_nested_repository() {
     let added = add_feature_worktree(&fixture);
     let nested = Path::new(&added.worktree.path).join("nested");
     Repository::init(&nested).unwrap();
-    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+    let error = crate::common::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
         .expect_err("an untracked nested repository must prevent removal");
     assert!(matches!(error, Error::Worktree { operation: "remove", detail }
         if detail.contains("nested repository")));
@@ -1587,8 +1595,9 @@ fn remove_worktree_force_level_versus_a_locked_worktree() {
         match force {
             1 => {
                 let expected_worktree_path = added.worktree.path.clone();
-                let err = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 1)
-                    .expect_err("a single force must not override a locked worktree");
+                let err =
+                    crate::common::remove_worktree(repo_path(&fixture), &added.worktree.path, 1)
+                        .expect_err("a single force must not override a locked worktree");
                 assert!(matches!(
                     &err,
                     Error::WorktreeRemoveLocked { worktree_path }
@@ -1598,7 +1607,7 @@ fn remove_worktree_force_level_versus_a_locked_worktree() {
             }
             _ => {
                 let removed =
-                    git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 2)
+                    crate::common::remove_worktree(repo_path(&fixture), &added.worktree.path, 2)
                         .expect(
                             "a doubled force must override a locked worktree, matching git's -f -f",
                         );
@@ -1613,7 +1622,7 @@ fn remove_worktree_force_level_versus_a_locked_worktree() {
 fn remove_worktree_refuses_the_main_worktree_with_the_main_worktree_error() {
     let fixture = build_fixture("remove-main");
 
-    let err = git_engine::remove_worktree(repo_path(&fixture), repo_path(&fixture), 0)
+    let err = crate::common::remove_worktree(repo_path(&fixture), repo_path(&fixture), 0)
         .expect_err("the main worktree must never be removable");
     assert!(matches!(err, Error::Worktree { operation: "remove", .. }), "unexpected error: {err}");
     assert_eq!(
@@ -1856,7 +1865,7 @@ fn user_chosen_worktree_paths_support_siblings_and_lifecycle() {
         &WorktreeLockRequest { worktree_path: relative.clone(), locked: false, reason: None },
     )
     .expect("relative sibling unlock must resolve");
-    let removed = git_engine::remove_worktree(repo_path(&fixture), &relative, 0)
+    let removed = crate::common::remove_worktree(repo_path(&fixture), &relative, 0)
         .expect("relative sibling removal must resolve");
     assert_eq!(removed.worktree.path, added.worktree.path);
     assert!(!sibling.exists());
@@ -2114,7 +2123,7 @@ fn remove_read_only_scenario() {
     let locked = create_read_only_tree(checkout);
     assert!(locked.is_dir());
 
-    git_engine::remove_worktree(
+    crate::common::remove_worktree(
         repo_path(&fixture),
         &added.worktree.path,
         FORCE_REMOVE_IGNORED_TREE,

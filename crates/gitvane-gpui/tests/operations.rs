@@ -439,6 +439,7 @@ fn vanished_or_denied_repositories_still_mark_mutations_unavailable() {
 
 fn merge_result(status: MergeStatus) -> MutationResult {
     MutationResult::StartMerge(MergeOutcome {
+        local_changes: None,
         status,
         head_oid: HEAD_OID.to_owned(),
         structurally_resolved_paths: Vec::new(),

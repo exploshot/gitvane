@@ -64,6 +64,7 @@ pub(crate) fn discard_merge(
         return Err(process_error(MERGE_STATE_REMAINS.to_owned()));
     }
     Ok(MergeOutcome {
+        local_changes: None,
         status: MergeStatus::Aborted,
         head_oid: head_oid(&after)?,
         structurally_resolved_paths: Vec::new(),

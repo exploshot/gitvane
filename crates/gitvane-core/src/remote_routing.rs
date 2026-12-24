@@ -84,7 +84,9 @@ pub fn transport_request(
 ) -> Result<RepositoryOperation> {
     let pull = matches!(
         operation,
-        TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. }
+        TransportOperation::Pull { .. }
+            | TransportOperation::PullAbortingConflicts { .. }
+            | TransportOperation::PullWithChanges { .. }
     );
     if pull && job.is_none() {
         return Err(Error::Validation { reason: PULL_JOB_REQUIRED.to_owned() });

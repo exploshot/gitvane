@@ -1172,6 +1172,8 @@ impl ManagementModel {
                 let worktree = self.worktrees.as_ref()?.listed()?.get(index)?;
                 Some(ManagementPlan {
                     operation: MutationOperation::RemoveWorktreeWithBranch {
+                        confirm_without_backup: false,
+                        confirmed_unsaved_paths: Vec::new(),
                         request: WorktreeRemoveWithBranchRequest {
                             worktree_path: worktree.path.clone(),
                             branch_name: worktree.branch_name.clone()?,
@@ -1685,7 +1687,12 @@ fn remove_worktree_plan_forced(worktree: &Worktree, force: u8) -> ManagementPlan
     let operation = if worktree.prunable || worktree.unavailable_reason.is_some() {
         MutationOperation::RemoveWorktreeRegistration { worktree_path: worktree.path.clone() }
     } else {
-        MutationOperation::RemoveWorktree { worktree_path: worktree.path.clone(), force }
+        MutationOperation::RemoveWorktree {
+            confirm_without_backup: false,
+            confirmed_unsaved_paths: Vec::new(),
+            worktree_path: worktree.path.clone(),
+            force,
+        }
     };
     ManagementPlan {
         operation,

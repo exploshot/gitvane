@@ -17,6 +17,7 @@ enum WireOperation {
     Fetch { request: FetchRequest },
     UpdateSubmodule { submodule_path: String },
     Pull { request: PullRequest },
+    PullWithChanges { request: PullRequest, changes: shared_types::SwitchWithChangesRequest },
     PullAbortingConflicts { request: PullRequest },
     Push { request: PushRequest },
     PushRefspec { request: shared_types::PushRefspecRequest },
@@ -42,7 +43,8 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
             text_valid(submodule_path, MAX_REFSPEC_BYTES)
         }
         TransportOperation::Pull { request }
-        | TransportOperation::PullAbortingConflicts { request } => {
+        | TransportOperation::PullAbortingConflicts { request }
+        | TransportOperation::PullWithChanges { request, .. } => {
             request
                 .expected_branch
                 .as_deref()
@@ -105,6 +107,9 @@ impl From<&TransportOperation> for WireOperation {
                 Self::UpdateSubmodule { submodule_path: submodule_path.clone() }
             }
             TransportOperation::Pull { request } => Self::Pull { request: request.clone() },
+            TransportOperation::PullWithChanges { request, changes } => {
+                Self::PullWithChanges { request: request.clone(), changes: changes.clone() }
+            }
             TransportOperation::PullAbortingConflicts { request } => {
                 Self::PullAbortingConflicts { request: request.clone() }
             }
@@ -144,6 +149,9 @@ impl<'de> Deserialize<'de> for TransportOperation {
                 Self::UpdateSubmodule { submodule_path }
             }
             WireOperation::Pull { request } => Self::Pull { request },
+            WireOperation::PullWithChanges { request, changes } => {
+                Self::PullWithChanges { request, changes }
+            }
             WireOperation::PullAbortingConflicts { request } => {
                 Self::PullAbortingConflicts { request }
             }

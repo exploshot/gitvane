@@ -6,6 +6,8 @@ pub struct SwitchMutationContext {
     pub target: String,
     pub head_oid: Option<String>,
     pub head_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_rebase: Option<bool>,
 }
 
 // see NGG-4366
@@ -19,7 +21,7 @@ pub enum SwitchMutationRefusal {
         render_conflict_paths(tracked),
         render_conflict_paths(untracked),
         render_conflict_paths(ignored),
-        switch_choices(*carry_available, untracked, ignored)
+        switch_choices(untracked, ignored)
     )]
     FilesInTheWay {
         tracked: Vec<String>,
@@ -28,7 +30,7 @@ pub enum SwitchMutationRefusal {
         carry_available: bool,
     },
     #[error(
-        "untracked files would be overwritten: {}; pass --include-untracked to agree to stash all untracked files",
+        "untracked files would be overwritten: {}; agree to stash all untracked files, or cancel",
         render_conflict_paths(paths)
     )]
     UntrackedConsentRequired { paths: Vec<String> },
@@ -44,14 +46,12 @@ pub enum SwitchMutationRefusal {
     StashOperationFailed { stash_oid: String, detail: String },
 }
 
-fn switch_choices(carry_available: bool, untracked: &[String], ignored: &[String]) -> &'static str {
+fn switch_choices(untracked: &[String], ignored: &[String]) -> &'static str {
     if !ignored.is_empty() {
-        "Move the ignored files before switching."
+        "Move the ignored files before retrying."
     } else if !untracked.is_empty() {
-        "Pass --stash or --return with --include-untracked, or cancel."
-    } else if carry_available {
-        "Pass --carry, --stash or --return, or cancel."
+        "Stash the changes together with the untracked files, then retry, or cancel."
     } else {
-        "Pass --stash or --return, or cancel."
+        "Commit or stash the changes, then retry, or cancel."
     }
 }

@@ -641,6 +641,13 @@ impl RepositoryView {
                                 )
                             )
                         });
+                        for result in &results {
+                            if let MutationResult::StartMerge(merge) = result
+                                && let Some(changes) = &merge.local_changes
+                            {
+                                view.announce(copy::local_changes_detail(changes), cx);
+                            }
+                        }
                         let outcome = classify_results(&results, request.as_ref());
                         for leftover in results.iter().filter_map(integration_leftover) {
                             view.warn_leftover(Some(leftover), cx);
@@ -656,6 +663,29 @@ impl RepositoryView {
                         view.finish_plan_outcome(outcome, job, discard, ends, integrated, cx);
                     }
                     Err(error) => {
+                        if retry_path == view.path {
+                            let operations = retry_operations
+                                .iter()
+                                .map(|operation| match operation {
+                                    MutationOperation::MergeWithChanges { operation, .. } => {
+                                        operation.as_ref().clone()
+                                    }
+                                    operation => operation.clone(),
+                                })
+                                .collect::<Vec<_>>();
+                            if matches!(
+                                operations.as_slice(),
+                                [MutationOperation::StartMerge { .. }]
+                            ) && view.integration_blocked(
+                                crate::model::SwitchDialogOperation::Merge(Box::new(
+                                    OperationPlan { operations, job, failure },
+                                )),
+                                &error,
+                                cx,
+                            ) {
+                                return;
+                            }
+                        }
                         let prompt =
                             save_required_plan(&error, job, failure, &retry_operations, retry_path);
                         match prompt {

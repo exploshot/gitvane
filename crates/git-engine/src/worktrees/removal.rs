@@ -1,25 +1,42 @@
 use super::*;
 
-pub fn remove_worktree(
+enum LocalChanges<'a> {
+    Backup(Option<&'a [String]>),
+    Drop,
+}
+
+pub(crate) fn remove_worktree(
     repo_path: &str,
     worktree_path: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    let mut staged = None;
-    let removed = stage_worktree_removal(repo_path, worktree_path, force, &mut staged);
-    finish_staged_worktree_removal(removed, staged)
+    let RemovedWorktree { state, lease, staged, .. } = remove_worktree_internal(
+        repo_path,
+        worktree_path,
+        force,
+        false,
+        None,
+        None,
+        LocalChanges::Drop,
+    )?;
+    drop(lease);
+    finish_staged_worktree_removal(Ok(state), staged)
 }
 
 pub fn stage_worktree_removal(
     repo_path: &str,
     worktree_path: &str,
     force: u8,
+    confirmation: Option<&[String]>,
     staged: &mut Option<StagedWorktreeRemoval>,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, None, None).map(|removed| {
-        *staged = removed.staged;
-        removed.state
-    })
+    let changes = LocalChanges::Backup(confirmation);
+    remove_worktree_internal(repo_path, worktree_path, force, false, None, None, changes).map(
+        |removed| {
+            *staged = removed.staged;
+            removed.state
+        },
+    )
 }
 
 pub(crate) fn remove_named_worktree(
@@ -28,8 +45,16 @@ pub(crate) fn remove_named_worktree(
     name: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    let RemovedWorktree { state, lease, staged, .. } =
-        remove_worktree_internal(repo_path, worktree_path, force, false, Some(name), None)?;
+    let changes = LocalChanges::Backup(None);
+    let RemovedWorktree { state, lease, staged, .. } = remove_worktree_internal(
+        repo_path,
+        worktree_path,
+        force,
+        false,
+        Some(name),
+        None,
+        changes,
+    )?;
     drop(lease);
     finish_staged_worktree_removal(Ok(state), staged)
 }
@@ -38,7 +63,8 @@ pub fn remove_worktree_registration(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, true, None, None)
+    let changes = LocalChanges::Backup(None);
+    remove_worktree_internal(repo_path, worktree_path, 0, true, None, None, changes)
         .map(|removed| removed.state)
 }
 
@@ -249,6 +275,7 @@ fn remove_worktree_internal(
     registration_only: bool,
     known_name: Option<&str>,
     _branch_to_delete: Option<&str>,
+    changes: LocalChanges<'_>,
 ) -> Result<RemovedWorktree, Error> {
     let repo = open_repository(repo_path)?;
     let lease = crate::checkout_reservations::lock(repo_path)?;
@@ -437,6 +464,10 @@ fn remove_worktree_internal(
             #[cfg(unix)]
             recovery,
         });
+    }
+    if let LocalChanges::Backup(confirmation) = changes {
+        let linked = open_admitted_linked_worktree(checkout, REMOVE_OPERATION)?;
+        crate::discard::capture_removed_worktree(&linked, &repo, confirmation)?;
     }
     let removal = move_to_removal_staging(
         &repo,
@@ -639,8 +670,14 @@ pub fn remove_worktree_with_branch(
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     let mut staged = None;
-    let removed =
-        stage_worktree_removal_with_branch(repo_path, request, force, environment, &mut staged);
+    let removed = stage_worktree_removal_with_branch(
+        repo_path,
+        request,
+        force,
+        environment,
+        None,
+        &mut staged,
+    );
     finish_staged_worktree_removal(removed, staged)
 }
 
@@ -649,6 +686,7 @@ pub fn stage_worktree_removal_with_branch(
     request: &WorktreeRemoveWithBranchRequest,
     force: u8,
     environment: crate::GitEnvironmentPolicy,
+    confirmation: Option<&[String]>,
     staged: &mut Option<StagedWorktreeRemoval>,
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
@@ -691,6 +729,7 @@ pub fn stage_worktree_removal_with_branch(
         false,
         None,
         Some(&request.branch_name),
+        LocalChanges::Backup(confirmation),
     )?;
     *staged = removed.staged.take();
     #[cfg(unix)]

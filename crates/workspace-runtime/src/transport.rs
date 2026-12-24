@@ -25,6 +25,7 @@ pub enum TransportOperation {
     Fetch { request: FetchRequest },
     UpdateSubmodule { submodule_path: String },
     Pull { request: PullRequest },
+    PullWithChanges { request: PullRequest, changes: shared_types::SwitchWithChangesRequest },
     PullAbortingConflicts { request: PullRequest },
     Push { request: PushRequest },
     PushRefspec { request: shared_types::PushRefspecRequest },
@@ -57,6 +58,7 @@ impl TransportOperation {
             Self::Fetch { .. } => "fetch_remote",
             Self::UpdateSubmodule { .. } => "update_submodule_to_recorded_commit",
             Self::Pull { .. } => "pull_pausing_conflicts",
+            Self::PullWithChanges { .. } => "pull_with_changes",
             Self::PullAbortingConflicts { .. } => "pull_branch",
             Self::Push { .. } => "push_branch",
             Self::PushRefspec { .. } => "push_refspec",
@@ -86,6 +88,7 @@ impl TransportResult {
                 | (Self::UpdateSubmodule(_), TransportOperation::UpdateSubmodule { .. })
                 | (Self::Pull(_), TransportOperation::Pull { .. })
                 | (Self::Pull(_), TransportOperation::PullAbortingConflicts { .. })
+                | (Self::Pull(_), TransportOperation::PullWithChanges { .. })
                 | (Self::Push(_), TransportOperation::Push { .. })
                 | (Self::PushRefspec(_), TransportOperation::PushRefspec { .. })
                 | (Self::PushSubtree(_), TransportOperation::PushSubtree { .. })
@@ -386,6 +389,10 @@ fn dispatch_transport(
     let DispatchScope { data_dir, team_peer, vault } = scope;
     authority(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
     let abort_conflicts = matches!(&operation, TransportOperation::PullAbortingConflicts { .. });
+    let changes = match &operation {
+        TransportOperation::PullWithChanges { changes, .. } => Some(changes.clone()),
+        _ => None,
+    };
     match operation {
         TransportOperation::Fetch { request } => git_engine::fetch_remote_with_checkpoint(
             path,
@@ -468,7 +475,8 @@ fn dispatch_transport(
         )
         .map(TransportResult::PushSubtree),
         TransportOperation::Pull { request }
-        | TransportOperation::PullAbortingConflicts { request } => {
+        | TransportOperation::PullAbortingConflicts { request }
+        | TransportOperation::PullWithChanges { request, .. } => {
             let failure = std::cell::RefCell::new(None);
             let cancelled = || {
                 if failure.borrow().is_some() {
@@ -484,7 +492,17 @@ fn dispatch_transport(
                     }
                 }
             };
-            let result = if abort_conflicts {
+            let result = if let Some(changes) = changes {
+                git_engine::pull_branch_with_changes(
+                    path,
+                    (&request, &changes),
+                    credentials,
+                    &cancelled,
+                    authority,
+                    environment,
+                    crate::repository_settings::policy_at(data_dir, path)?,
+                )
+            } else if abort_conflicts {
                 git_engine::pull_branch_aborting_conflicts_with_checkpoint(
                     path,
                     &request,

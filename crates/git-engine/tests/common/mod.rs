@@ -7,10 +7,25 @@ pub mod terminal_sync;
 
 use std::path::PathBuf;
 
+use git_engine::StagedWorktreeRemoval;
 use git2::{Oid, Repository};
+use shared_errors::Error;
+use shared_types::WorktreeState;
 pub use test_support::{
     ScratchRepo, commit_all, init_repo, scratch_repo_path, test_signature, write_file,
 };
+
+pub fn remove_worktree(
+    repo_path: &str,
+    worktree_path: &str,
+    force: u8,
+) -> Result<WorktreeState, Error> {
+    let mut staged = None;
+    let state =
+        git_engine::stage_worktree_removal(repo_path, worktree_path, force, None, &mut staged)?;
+    let deleted = staged.map_or(Ok(()), StagedWorktreeRemoval::delete);
+    git_engine::settle_staged_worktree_removal(Ok(state), deleted)
+}
 
 const BLOB_FILE_MODE: i32 = 0o100644;
 

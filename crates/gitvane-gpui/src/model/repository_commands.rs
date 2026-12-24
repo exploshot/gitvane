@@ -395,6 +395,7 @@ impl CommandPlan {
 
 fn pull_detail_lines(outcome: &PullOutcome) -> Vec<String> {
     [
+        outcome.local_changes.as_ref().map(copy::local_changes_detail),
         outcome.upstream_ref.as_deref().map(copy::pull_upstream),
         outcome.previous_oid.as_deref().map(|oid| copy::pull_previous(&short_oid(oid))),
         outcome.target_oid.as_deref().map(|oid| copy::pull_target(&short_oid(oid))),
@@ -454,7 +455,7 @@ impl CommandPlan {
     fn pull_report(&self, outcome: &PullOutcome) -> Result<CommandReport> {
         let policy = self.policy.ok_or_else(invalid_outcome)?;
         require(
-            matches!(&self.operation, TransportOperation::Pull { request } if request.target.is_some())
+            matches!(&self.operation, TransportOperation::Pull { request } | TransportOperation::PullWithChanges { request, .. } if request.target.is_some())
                 || status_fits_policy(outcome.status, policy),
         )?;
         self.require_pull_identity(outcome)?;

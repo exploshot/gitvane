@@ -1715,7 +1715,9 @@ impl Local {
                     None => Ok(None),
                 };
             }
-            TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. } => (
+            TransportOperation::Pull { .. }
+            | TransportOperation::PullAbortingConflicts { .. }
+            | TransportOperation::PullWithChanges { .. } => (
                 git_engine::pull_remote_name(path, git_engine::GitEnvironmentPolicy::HonourCaller)?,
                 git_engine::RemoteIntent::Fetch,
             ),

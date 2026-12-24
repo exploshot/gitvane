@@ -679,7 +679,7 @@ pub use stack_plan::{
 };
 pub use stash_preview::{StashCommand, StashPart, StashPreview};
 pub use submodule_history::{SubmoduleHistory, SubmoduleModalAction, SubmodulePage};
-pub use switch_dialog::{SwitchDialogAction, SwitchDialogState};
+pub use switch_dialog::{SwitchDialogAction, SwitchDialogOperation, SwitchDialogState};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
 pub use text_flow::{HOffset, RowHeights, TextFlow, WrappedText, char_count};

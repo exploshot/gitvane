@@ -17,7 +17,7 @@ const ID_HELP: &str = "Discard entry id, from `gv discard list`";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum DiscardCommand {
-    #[command(about = LIST_ABOUT)]
+    #[command(about = LIST_ABOUT, long_flag = "list")]
     List,
     #[command(about = RESTORE_ABOUT)]
     Restore {

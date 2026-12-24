@@ -16,15 +16,20 @@ pub fn render(outcome: &SwitchWithChangesOutcome) -> String {
         text.push_str(&format!("{STASHED_PREFIX}{}\n", sanitize(&stash.oid)));
     }
     if let Some(returned) = &outcome.switch_return {
-        let prefix = match returned.status {
-            SwitchReturnStatus::Applied => RETURN_APPLIED,
-            SwitchReturnStatus::AppliedEntryKept => RETURN_APPLIED_ENTRY_KEPT,
-            SwitchReturnStatus::Kept => RETURN_KEPT_PREFIX,
-        };
-        text.push_str(&format!("{prefix}{}\n", sanitize(&returned.stash_oid)));
-        if let Some(detail) = &returned.detail {
-            text.push_str(&format!("{}\n", sanitize(detail)));
-        }
+        text.push_str(&local_changes(returned));
+    }
+    text
+}
+
+pub fn local_changes(outcome: &shared_types::SwitchReturnOutcome) -> String {
+    let prefix = match outcome.status {
+        SwitchReturnStatus::Applied => RETURN_APPLIED,
+        SwitchReturnStatus::AppliedEntryKept => RETURN_APPLIED_ENTRY_KEPT,
+        SwitchReturnStatus::Kept => RETURN_KEPT_PREFIX,
+    };
+    let mut text = format!("{prefix}{}\n", sanitize(&outcome.stash_oid));
+    if let Some(detail) = &outcome.detail {
+        text.push_str(&format!("{}\n", sanitize(detail)));
     }
     text
 }

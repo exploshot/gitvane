@@ -824,11 +824,12 @@ fn an_edit_that_does_not_fit_after_the_rebase_is_reported_and_kept_in_the_stash(
     write_file(fixture.local.workdir().unwrap(), TRACKED_FILE, "an edit of mine\n");
     let target = fixture.advance_remote();
 
-    let result = git_engine::pull_branch(
+    let result = git_engine::pull_branch_with_checkpoint(
         path(&fixture),
         &PullRequest { target: None, expected_branch: None, policy: PullPolicy::Rebase },
         &Credentials::default(),
         &|| false,
+        &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         git_engine::StructuralPolicy::Enabled,
     );
@@ -934,4 +935,75 @@ fn a_phone_pull_is_refused_over_an_edit_hidden_as_assume_unchanged() {
         let held = fixture.local.workdir().unwrap().join(TRACKED_FILE);
         assert_eq!(std::fs::read_to_string(held).unwrap(), "a hidden edit\n");
     }
+}
+
+#[test]
+fn a_blocked_pull_merge_fetches_before_stashing_and_reports_the_kept_stash() {
+    let fixture = BareRemoteFixture::new("pull-rebase-choice");
+    test_support::configure_identity(&fixture.local, COMMITTER_NAME, COMMITTER_EMAIL);
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    commit_and_stage(&fixture, "local.txt", "local commit\n");
+    commit_all(&fixture.local, "local commit", Some(before));
+    fixture.dirty_worktree();
+    let target = fixture.advance_remote();
+    let request = PullRequest { target: None, expected_branch: None, policy: PullPolicy::Merge };
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    let policy = git_engine::StructuralPolicy::Disabled;
+    let error = git_engine::pull_branch_with_checkpoint(
+        path(&fixture),
+        &request,
+        &Credentials::default(),
+        &|| false,
+        &|_| Ok(()),
+        environment,
+        policy,
+    )
+    .unwrap_err();
+    let Error::SwitchMutationRefused {
+        context,
+        reason: shared_errors::SwitchMutationRefusal::FilesInTheWay { tracked, .. },
+        ..
+    } = error
+    else {
+        panic!("expected local changes dialog");
+    };
+    assert_eq!(tracked, [TRACKED_FILE.to_owned()]);
+    assert_eq!(context.target, target.to_string());
+    let changes = shared_types::SwitchWithChangesRequest {
+        target: context.target,
+        choice: shared_types::SwitchChangesChoice::StashAndSwitch,
+        include_untracked: false,
+        expected_head_oid: context.head_oid,
+        expected_branch: context.head_branch,
+    };
+    let pulled = git_engine::pull_branch_with_changes(
+        path(&fixture),
+        (&request, &changes),
+        &Credentials::default(),
+        &|| false,
+        &|_| {
+            assert_eq!(
+                std::fs::read_to_string(fixture.local.workdir().unwrap().join(TRACKED_FILE))
+                    .unwrap(),
+                common::bare_remote::DIRTY_CONTENT
+            );
+            Ok(())
+        },
+        environment,
+        policy,
+    )
+    .unwrap();
+    assert_eq!(pulled.status, PullStatus::Merged);
+    assert_eq!(
+        pulled.local_changes.as_ref().unwrap().status,
+        shared_types::SwitchReturnStatus::Kept
+    );
+    let head = fixture.local.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_id(1).unwrap(), target);
+    assert_eq!(pulled.head_oid, Some(head.id().to_string()));
+    assert_eq!(git_engine::list_stashes(path(&fixture)).unwrap().entries.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        REMOTE_CONTENT
+    );
 }

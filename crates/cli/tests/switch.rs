@@ -20,7 +20,7 @@ fn create_topic_branch(fixture: &common::Fixture) {
 }
 
 #[test]
-fn switch_without_flags_names_the_blocking_file_and_suggests_a_flag() {
+fn switch_without_flags_names_the_blocking_file_and_suggests_stashing() {
     let fixture = common::repository();
     create_topic_branch(&fixture);
     std::fs::write(fixture.path.join(TRACKED), DIRTY_CONTENT).unwrap();
@@ -30,5 +30,5 @@ fn switch_without_flags_names_the_blocking_file_and_suggests_a_flag() {
     assert_failure(&reply, "switch_mutation_refused", "refused");
     let message = reply["message"].as_str().unwrap();
     assert!(message.contains(TRACKED), "{message}");
-    assert!(message.contains("--stash"), "{message}");
+    assert!(message.contains("gv stash save"), "{message}");
 }

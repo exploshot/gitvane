@@ -7,7 +7,7 @@ use shared_types::{SwitchChangesChoice, SwitchWithChangesRequest};
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
-use crate::model::{SwitchDialogAction, SwitchDialogState};
+use crate::model::{SwitchDialogAction, SwitchDialogOperation, SwitchDialogState};
 use crate::organisms::{SwitchDialogHandler, switch_dialog};
 
 impl RepositoryView {
@@ -67,7 +67,40 @@ impl RepositoryView {
                     expected_branch: dialog.head_branch.clone(),
                 };
                 let reveal = dialog.reveal.clone();
-                self.run_switch(request, reveal, cx);
+                match dialog.operation.clone() {
+                    SwitchDialogOperation::Checkout => self.run_switch(request, reveal, cx),
+                    SwitchDialogOperation::Merge(mut plan) => {
+                        plan.operations = plan
+                            .operations
+                            .into_iter()
+                            .map(|operation| {
+                                workspace_runtime::mutations::MutationOperation::MergeWithChanges {
+                                    request: request.clone(),
+                                    operation: Box::new(operation),
+                                }
+                            })
+                            .collect();
+                        self.switch_dialog = None;
+                        self.spawn_plan(*plan, cx);
+                    }
+                    SwitchDialogOperation::Pull(mut plan, _) => {
+                        let pull = match plan.operation {
+                            workspace_runtime::transport::TransportOperation::Pull { request }
+                            | workspace_runtime::transport::TransportOperation::PullWithChanges {
+                                request,
+                                ..
+                            } => request,
+                            _ => return,
+                        };
+                        plan.operation =
+                            workspace_runtime::transport::TransportOperation::PullWithChanges {
+                                request: pull,
+                                changes: request,
+                            };
+                        self.switch_dialog = None;
+                        self.spawn_command_at(self.path.clone(), vec![*plan], None, cx);
+                    }
+                }
             }
             SwitchDialogAction::Cancel => self.switch_dialog = None,
         }
@@ -148,6 +181,7 @@ impl RepositoryView {
             return false;
         };
         let mut dialog = SwitchDialogState {
+            operation: SwitchDialogOperation::Checkout,
             target: context.target.clone(),
             reveal,
             head_oid: context.head_oid.clone(),
@@ -199,6 +233,21 @@ impl RepositoryView {
         self.switch_dialog = Some(dialog);
         self.switch_dialog_focus_pending = true;
         cx.notify();
+        true
+    }
+
+    pub(super) fn integration_blocked(
+        &mut self,
+        operation: SwitchDialogOperation,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.switch_blocked(None, error, cx) {
+            return false;
+        }
+        if let Some(dialog) = &mut self.switch_dialog {
+            dialog.operation = operation;
+        }
         true
     }
 

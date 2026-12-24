@@ -416,7 +416,9 @@ impl ReadHandler for DaemonReadBinding {
         let pull = matches!(
             &request.params,
             RepositoryOperation::Transport(
-                TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. },
+                TransportOperation::Pull { .. }
+                    | TransportOperation::PullAbortingConflicts { .. }
+                    | TransportOperation::PullWithChanges { .. },
             )
         );
         let gate =

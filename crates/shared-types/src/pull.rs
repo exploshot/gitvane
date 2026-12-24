@@ -54,6 +54,8 @@ pub enum PullRefusalReason {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullOutcome {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_changes: Option<crate::SwitchReturnOutcome>,
     pub branch_name: Option<String>,
     pub remote_name: Option<String>,
     pub upstream_ref: Option<String>,

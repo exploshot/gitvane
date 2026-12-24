@@ -138,10 +138,6 @@ impl StatusFooter {
         &self.shortcuts_focus
     }
 
-    pub fn messages_open(&self) -> bool {
-        self.messages_popover.open
-    }
-
     pub fn shortcuts_open(&self) -> bool {
         self.shortcuts_open
     }

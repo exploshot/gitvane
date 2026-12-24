@@ -172,8 +172,6 @@ mod operational_repository;
 mod operational_settings;
 #[path = "../overlap.rs"]
 mod overlap;
-#[path = "../overlap_coalescing.rs"]
-mod overlap_coalescing;
 #[path = "../ownership_gaps.rs"]
 mod ownership_gaps;
 #[path = "../path_probe.rs"]

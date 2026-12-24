@@ -529,7 +529,22 @@ pub fn issue_detail_content(
         (None, None) => None,
         (prs, relations) => Some(layout::column(layout::COMPACT).children(prs).children(
             relations.into_iter().flatten().enumerate().map(|(index, link)| {
-                relation_line(("issue-pr", index), &provider_row(link), on_pull_request, on_browser)
+                let browser = link
+                    .web_url
+                    .as_ref()
+                    .filter(|url| crate::model::is_browsable(url))
+                    .and_then(|url| {
+                        on_browser.map(|open| {
+                            let (url, open) = (url.clone(), Rc::clone(open));
+                            Rc::new(move |_: &str, cx: &mut App| open(&url, cx)) as LinkedIssueOpen
+                        })
+                    });
+                relation_line(
+                    ("issue-pr", index),
+                    &provider_row(link),
+                    on_pull_request,
+                    browser.as_ref(),
+                )
             }),
         )),
     };

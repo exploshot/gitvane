@@ -192,6 +192,7 @@ impl Render for Player {
             None => PREVIEW_SIZE,
         };
         let image = self.image.clone();
+        let failed = self.failed;
         let player = cx.entity();
         let modal =
             self.open.then(|| FullSizeView {
@@ -204,6 +205,7 @@ impl Render for Player {
                         .children(image.as_ref().map(|image| {
                             img(image.clone()).size_full().object_fit(ObjectFit::Contain)
                         }))
+                        .when(failed, |content| content.child(muted_text(copy::IMAGE_LOAD_FAILED)))
                         .into_any_element()
                 }),
                 size,
@@ -219,11 +221,9 @@ impl Render for Player {
                     });
                 })),
             });
-        v_flex()
+        div()
             .w_full()
-            .gap_1()
-            .child(preview)
-            .child(secondary_button(
+            .child(v_flex().w_full().gap_1().child(preview).child(secondary_button(
                 "media-preview",
                 if self.failed { copy::RETRY.to_owned() } else { self.source.label.clone() },
                 cx.listener(|player, _, _, cx| {
@@ -233,7 +233,7 @@ impl Render for Player {
                     }
                     cx.notify();
                 }),
-            ))
-            .children(modal)
+            )))
+            .children(modal.map(|modal| div().absolute().child(modal)))
     }
 }

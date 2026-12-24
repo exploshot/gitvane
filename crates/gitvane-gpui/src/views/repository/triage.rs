@@ -1142,11 +1142,11 @@ impl RepositoryView {
             Rc::new(move |key, cx| {
                 entity.update(cx, |view, cx| {
                     if crate::model::is_browsable(key) {
-                        let url = key.to_owned();
-                        view.open_browser_job(
-                            copy::JOB_OPENING_ISSUE,
+                        open_external(
+                            Ok(Some(key.to_owned())),
                             copy::ISSUE_OPEN_FAILED,
-                            async move { Ok(url) },
+                            &view.messages,
+                            None,
                             cx,
                         );
                     } else {

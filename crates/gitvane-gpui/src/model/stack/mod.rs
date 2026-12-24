@@ -585,6 +585,22 @@ fn candidate_row(
             })
             .collect();
         if let [node] = added.as_slice()
+            && existing.trunk_branch == candidate.stack.trunk_branch
+            && existing.nodes.iter().all(|saved| {
+                candidate.stack.nodes.iter().any(|other| other.branch_name == saved.branch_name)
+            })
+            && existing
+                .edges
+                .iter()
+                .map(|edge| (&edge.child_branch, &edge.parent_branch, edge.primary))
+                .collect::<std::collections::BTreeSet<_>>()
+                == candidate
+                    .stack
+                    .edges
+                    .iter()
+                    .filter(|edge| edge.child_branch != node.branch_name)
+                    .map(|edge| (&edge.child_branch, &edge.parent_branch, edge.primary))
+                    .collect()
             && let Some(edge) = candidate.stack.edges.iter().find(|edge| {
                 edge.primary
                     && edge.child_branch == node.branch_name

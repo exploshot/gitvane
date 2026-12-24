@@ -974,10 +974,7 @@ impl Flowchart {
                 edges.push(PlacedEdge {
                     tail,
                     tip: pair[1],
-                    label: (step == 0 && label.is_some())
-                        .then(|| edge.spec.label.clone())
-                        .flatten(),
-                    label_center: label.map_or(tail, |at| at),
+                    label: edge.spec.label.clone().zip(label.filter(|_| step == 0)),
                     arrow: edge.spec.arrow && step + 2 == smooth.len(),
                     back: edge.spec.back && step == 0,
                     dashed: edge.spec.line == LineStyle::Dashed,
@@ -1006,7 +1003,7 @@ impl Flowchart {
                             (base, (dy.abs() * width, dx.abs() * width))
                         }),
                 )
-                .chain(edge.label.as_deref().map(|label| (edge.label_center, label_size(label))))
+                .chain(edge.label.as_ref().map(|(label, center)| (*center, label_size(label))))
             }),
         );
         let (low, high) =
@@ -1026,7 +1023,9 @@ impl Flowchart {
         for edge in &mut edges {
             shift(&mut edge.tail);
             shift(&mut edge.tip);
-            shift(&mut edge.label_center);
+            if let Some((_, center)) = &mut edge.label {
+                shift(center);
+            }
         }
         FlowchartLayout {
             size: (high.0 - low.0 + margin * 2.0, high.1 - low.1 + margin * 2.0),
@@ -1062,110 +1061,101 @@ fn place_labels(
             label_rect((group.center.0, group.center.1 - group.size.1 / 2.0 + size.1 / 2.0), size)
         }))
         .collect();
-    let mut exterior = vec![None; routes.len()];
-    loop {
-        let mut labels = vec![None; routes.len()];
-        let mut occupied = Vec::new();
-        let mut rerouted = false;
-        for (index, (edge, points)) in routes.iter().enumerate() {
-            let Some(text) = edges[*edge].spec.label.as_deref() else { continue };
-            let size = label_size(text);
-            let candidate = points.windows(2).enumerate().find_map(|(segment, pair)| {
-                let (a, b) = (pair[0], pair[1]);
-                let fits = (a.1 == b.1 && (a.0 - b.0).abs() >= size.0 + clearance * 2.0)
-                    || (a.0 == b.0 && (a.1 - b.1).abs() >= size.1 + clearance * 2.0);
-                if !fits {
-                    return None;
-                }
-                let center = match exterior[index] {
-                    Some((span, center)) if segment == span => center,
-                    Some(_) => return None,
-                    None => ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0),
-                };
-                let rect = label_rect(center, size).inflated(clearance);
-                let blocked =
-                    obstacles.iter().chain(&occupied).any(|obstacle| rect.intersects(obstacle))
-                        || routes.iter().enumerate().any(|(other, (_, path))| {
+    let original = routes.to_vec();
+    let mut labels = vec![None; routes.len()];
+    let mut occupied = Vec::new();
+    for (index, (edge, points)) in original.iter().enumerate() {
+        let Some(text) = edges[*edge].spec.label.as_deref() else { continue };
+        let size = label_size(text);
+        let candidate = points.windows(2).enumerate().find_map(|(segment, pair)| {
+            let (a, b) = (pair[0], pair[1]);
+            let fits = (a.1 == b.1 && (a.0 - b.0).abs() >= size.0 + clearance * 2.0)
+                || (a.0 == b.0 && (a.1 - b.1).abs() >= size.1 + clearance * 2.0);
+            if !fits {
+                return None;
+            }
+            let center = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            let rect = label_rect(center, size).inflated(clearance);
+            let blocked =
+                obstacles.iter().chain(&occupied).any(|obstacle| rect.intersects(obstacle))
+                    || original.iter().enumerate().chain(routes.iter().enumerate()).any(
+                        |(other, (_, path))| {
                             path.windows(2).enumerate().any(|(step, pair)| {
                                 (other != index || step != segment)
                                     && rect.intersects(&segment_rect(pair[0], pair[1]))
                             })
-                        });
-                (!blocked).then_some(center)
-            });
-            if let Some(center) = candidate {
-                labels[index] = Some(center);
-                occupied.push(label_rect(center, size).inflated(clearance));
-                continue;
-            }
-            let axes = |(x, y): Vertex| if horizontal { (x, y) } else { (y, x) };
-            let (right, low, high) = routes
-                .iter()
-                .flat_map(|(_, path)| path.iter().copied())
-                .chain(
-                    obstacles
-                        .iter()
-                        .chain(&occupied)
-                        .flat_map(|rect| [(rect.x, rect.y), (rect.right(), rect.bottom())]),
-                )
-                .map(axes)
-                .fold((f32::MIN, f32::MAX, f32::MIN), |(right, low, high), point| {
-                    (right.max(point.0), low.min(point.1), high.max(point.1))
-                });
-            let size = axes(size);
-            let start = axes(points[0]);
-            let end = axes(points[points.len() - 1]);
-            let cross_port = start.0 == axes(points[1]).0;
-            let self_loop = edges[*edge].from == edges[*edge].to;
-            let keep = if cross_port && !self_loop && points.len() > 4 { 2 } else { 1 };
-            let last = points.len() - keep - 1;
-            let (mut a, mut b) = if points.len() > keep * 2 {
-                (axes(points[keep]), axes(points[last]))
-            } else {
-                let middle = ((start.0 + end.0) / 2.0, (start.1 + end.1) / 2.0);
-                (
-                    ((start.0 + middle.0) / 2.0, (start.1 + middle.1) / 2.0),
-                    ((end.0 + middle.0) / 2.0, (end.1 + middle.1) / 2.0),
-                )
-            };
-            let side = if self_loop { 1.0 } else { -1.0 };
-            let cross = if self_loop { high } else { low } + side * (size.1 + clearance * 2.0);
-            let outer = right + size.0 + clearance * EXTERIOR_LABEL_CLEARANCE_FACTOR;
-            let farther = cross + side * (size.1 + clearance * 2.0);
-            let mut detour = points[..keep].to_vec();
-            let loop_end = b;
-            if self_loop {
-                let source = &nodes[edges[*edge].from];
-                let main = axes(source.center).0;
-                let band_end = nodes
+                        },
+                    );
+            (!blocked).then_some(center)
+        });
+        if let Some(center) = candidate {
+            labels[index] = Some(center);
+            occupied.push(label_rect(center, size).inflated(clearance));
+            continue;
+        }
+        let axes = |(x, y): Vertex| if horizontal { (x, y) } else { (y, x) };
+        let (right, low, high) = routes
+            .iter()
+            .flat_map(|(_, path)| path.iter().copied())
+            .chain(
+                obstacles
                     .iter()
-                    .filter(|node| axes(node.center).0 == main)
-                    .map(|node| main + axes(node.size).0 / 2.0)
-                    .fold(main, f32::max);
-                detour.push(axes(a));
-                a.0 = band_end + clearance;
-                b.0 = band_end + clearance * 2.0;
-            }
-            let label_segment = detour.len() + 1;
-            detour.extend(
-                [a, (a.0, cross), (outer, cross), (outer, farther), (b.0, farther), b]
-                    .into_iter()
-                    .map(axes),
-            );
-            if self_loop {
-                detour.push(axes(loop_end));
-            }
-            detour.extend_from_slice(&points[points.len() - keep..]);
-            exterior[index] =
-                Some((label_segment, axes((outer - size.0 / 2.0 - clearance * 2.0, cross))));
-            routes[index].1 = detour;
-            rerouted = true;
-            break;
+                    .chain(&occupied)
+                    .flat_map(|rect| [(rect.x, rect.y), (rect.right(), rect.bottom())]),
+            )
+            .map(axes)
+            .fold((f32::MIN, f32::MAX, f32::MIN), |(right, low, high), point| {
+                (right.max(point.0), low.min(point.1), high.max(point.1))
+            });
+        let size = axes(size);
+        let start = axes(points[0]);
+        let end = axes(points[points.len() - 1]);
+        let cross_port = start.0 == axes(points[1]).0;
+        let self_loop = edges[*edge].from == edges[*edge].to;
+        let keep = if cross_port && !self_loop && points.len() > 4 { 2 } else { 1 };
+        let last = points.len() - keep - 1;
+        let (mut a, mut b) = if points.len() > keep * 2 {
+            (axes(points[keep]), axes(points[last]))
+        } else {
+            let middle = ((start.0 + end.0) / 2.0, (start.1 + end.1) / 2.0);
+            (
+                ((start.0 + middle.0) / 2.0, (start.1 + middle.1) / 2.0),
+                ((end.0 + middle.0) / 2.0, (end.1 + middle.1) / 2.0),
+            )
+        };
+        let side = if self_loop { 1.0 } else { -1.0 };
+        let cross = if self_loop { high } else { low } + side * (size.1 + clearance * 2.0);
+        let outer = right + size.0 + clearance * EXTERIOR_LABEL_CLEARANCE_FACTOR;
+        let farther = cross + side * (size.1 + clearance * 2.0);
+        let mut detour = points[..keep].to_vec();
+        let loop_end = b;
+        if self_loop {
+            let source = &nodes[edges[*edge].from];
+            let main = axes(source.center).0;
+            let band_end = nodes
+                .iter()
+                .filter(|node| axes(node.center).0 == main)
+                .map(|node| main + axes(node.size).0 / 2.0)
+                .fold(main, f32::max);
+            detour.push(axes(a));
+            a.0 = band_end + clearance;
+            b.0 = band_end + clearance * 2.0;
         }
-        if !rerouted {
-            return labels;
+        detour.extend(
+            [a, (a.0, cross), (outer, cross), (outer, farther), (b.0, farther), b]
+                .into_iter()
+                .map(axes),
+        );
+        if self_loop {
+            detour.push(axes(loop_end));
         }
+        detour.extend_from_slice(&points[points.len() - keep..]);
+        let center = axes((outer - size.0 / 2.0 - clearance * 2.0, cross));
+        labels[index] = Some(center);
+        occupied.push(label_rect(center, axes(size)).inflated(clearance));
+        routes[index].1 = detour;
     }
+    labels
 }
 
 pub(super) type Axes = (f32, f32);
@@ -1266,8 +1256,7 @@ impl PlacedNode {
 pub struct PlacedEdge {
     pub tail: Vertex,
     pub tip: Vertex,
-    pub label: Option<String>,
-    pub label_center: Vertex,
+    pub label: Option<(String, Vertex)>,
     pub arrow: bool,
     pub back: bool,
     pub dashed: bool,
@@ -1299,9 +1288,8 @@ impl From<FlowchartLayout> for DiagramLayout {
             if edge.back {
                 diagram.arrows.push((edge.tip, edge.tail));
             }
-            if let Some(label) = edge.label {
+            if let Some((label, (x, y))) = edge.label {
                 let (width, height) = label_size(&label);
-                let (x, y) = edge.label_center;
                 diagram.labels.push(((x - width / 2.0, y - height / 2.0), label));
             }
         }

@@ -829,20 +829,10 @@ impl OperationsModel {
         if self.conflicts_epoch != epoch {
             return false;
         }
-        let mut loaded = ConflictsModel::new(scope, conflicts);
-        if let ConflictScope::Worktree(path) = loaded.scope() {
-            let commit = self.recoveries.iter().find_map(|entry| {
-                let shared_types::RebaseRecoveryEntry::Available(recovery) = entry else {
-                    return None;
-                };
-                let pause = recovery.execution.pause.as_ref()?;
-                (std::path::Path::new(&pause.sequencer_path) == path)
-                    .then(|| pause.edit_commit_oid.clone())
-            });
-            if let Some(commit) = commit {
-                loaded.set_theirs_title(&commit);
-            }
+        if conflicts.is_empty() && matches!(scope, ConflictScope::Stash(_)) {
+            return false;
         }
+        let mut loaded = ConflictsModel::new(scope, conflicts);
         if let Some(previous) = &self.conflicts
             && previous.scope() == loaded.scope()
         {

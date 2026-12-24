@@ -1,4 +1,6 @@
-use super::{ModalSections, ModalShell, discard_confirmation, modal_confirmation, modal_shell};
+use super::{
+    ModalSections, ModalShell, discard_confirmation, modal_confirmation, modal_footer, modal_shell,
+};
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{
@@ -23,17 +25,17 @@ use crate::element_ids::{
     CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG, CONFLICT_PANE_THEIRS_SLUG,
     CONFLICT_PREVIOUS_HUNK_ID, CONFLICT_REDO_ID, CONFLICT_THEIRS_ID, CONFLICT_UNDO_ID,
     CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR, CONFLICTS_LEAVE_MODAL_SELECTOR,
-    CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_COMMITS_ID,
-    INTEGRATION_CONFIRM_ID, INTEGRATION_DIALOG_SELECTOR, INTEGRATION_MORE_ID, OPERATION_ABORT_SLUG,
-    OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_FORGET_SLUG, OPERATION_SKIP_SLUG,
-    OPERATIONS_BAR_SELECTOR, REBASE_ABORT_CONFIRMATION, REBASE_APPLY_ID, REBASE_BUILD_ID,
-    REBASE_CANCEL_ID, REBASE_HEAD_ID, REBASE_KEEP_ID, REBASE_NEXT_ID, REBASE_PANEL_SELECTOR,
-    REBASE_PREVIEW_SELECTOR, REBASE_PREVIOUS_ID, REBASE_REPLACE_ID, REBASE_REPLACEMENT_SELECTOR,
-    REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR, SCROLL_FRAME_SUFFIX,
-    SEQUENCE_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR, conflict_file_id, conflict_hunk_id,
-    conflict_hunk_line_id, conflict_overview_tick_id, conflict_pane_id, integration_choice_id,
-    operation_button_id, recovery_abort_id, recovery_close_id, recovery_continue_id,
-    session_resume_id,
+    CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, INTEGRATION_BODY_ID, INTEGRATION_CANCEL_ID,
+    INTEGRATION_COMMITS_ID, INTEGRATION_CONFIRM_ID, INTEGRATION_DIALOG_SELECTOR,
+    INTEGRATION_MORE_ID, OPERATION_ABORT_SLUG, OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG,
+    OPERATION_FORGET_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR, REBASE_ABORT_CONFIRMATION,
+    REBASE_APPLY_ID, REBASE_BUILD_ID, REBASE_CANCEL_ID, REBASE_HEAD_ID, REBASE_KEEP_ID,
+    REBASE_NEXT_ID, REBASE_PANEL_SELECTOR, REBASE_PREVIEW_SELECTOR, REBASE_PREVIOUS_ID,
+    REBASE_REPLACE_ID, REBASE_REPLACEMENT_SELECTOR, REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR,
+    SCROLL_FRAME_SUFFIX, SEQUENCE_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR, conflict_file_id,
+    conflict_hunk_id, conflict_hunk_line_id, conflict_overview_tick_id, conflict_pane_id,
+    integration_choice_id, operation_button_id, recovery_abort_id, recovery_close_id,
+    recovery_continue_id, session_resume_id,
 };
 use crate::model::{
     BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, ConsequenceView,
@@ -97,7 +99,7 @@ pub fn integration_dialog(
     on_action: &ActionHandler<OperationAction>,
 ) -> AnyElement {
     let counts = dialog.candidate().map(integration_commits_line);
-    let body = panel_frame(INTEGRATION_DIALOG_SELECTOR)
+    let body = layout::column(layout::LOOSE)
         .child(panel_header(copy::INTEGRATION_TITLE))
         .child(muted_text(SharedString::from(dialog.source_ref().to_owned())))
         .children(counts.map(|line| muted_text(SharedString::from(line))))
@@ -129,23 +131,25 @@ pub fn integration_dialog(
                 .children(reason.map(|line| muted_text(SharedString::from(line))))
         }))
         .child(moved_commits(dialog, on_action))
-        .child(
-            layout::row(layout::LOOSE)
-                .child(button(
-                    ButtonKind::Secondary,
-                    INTEGRATION_CONFIRM_ID,
-                    copy::OPS_CONFIRM,
-                    press_if(
-                        dialog.chosen().is_some(),
-                        action_click(on_action, OperationAction::ConfirmIntegration),
-                    ),
-                ))
-                .child(text_action(
-                    INTEGRATION_CANCEL_ID,
-                    copy::CANCEL,
-                    press(action_click(on_action, OperationAction::CloseIntegration)),
-                )),
-        );
+        .flex_1()
+        .min_h_0()
+        .overflow_hidden()
+        .scroll_y(INTEGRATION_BODY_ID);
+    let controls = modal_footer()
+        .child(button(
+            ButtonKind::Secondary,
+            INTEGRATION_CONFIRM_ID,
+            copy::OPS_CONFIRM,
+            press_if(
+                dialog.chosen().is_some(),
+                action_click(on_action, OperationAction::ConfirmIntegration),
+            ),
+        ))
+        .child(text_action(
+            INTEGRATION_CANCEL_ID,
+            copy::CANCEL,
+            press(action_click(on_action, OperationAction::CloseIntegration)),
+        ));
     let escape = Rc::clone(on_action);
     modal_shell(
         &ModalShell {
@@ -157,8 +161,8 @@ pub fn integration_dialog(
         ModalSections {
             header: div(),
             toolbar: div(),
-            body: body.flex_1().min_h_0().scroll_y(INTEGRATION_DIALOG_SELECTOR),
-            footer: div(),
+            body: div().flex().flex_col().flex_1().min_h_0().child(body),
+            footer: controls,
         },
         move |_: &KeyDownEvent, _, cx| escape(OperationAction::CloseIntegration, cx),
     )

@@ -500,7 +500,7 @@ fn candidate(
                     reason: NON_UTF8_SESSION_PATH.to_owned(),
                 })?,
                 repo,
-                source_oid,
+                (source_ref, source_oid),
                 &[target_oid],
                 &|| Ok(()),
             )?)
@@ -591,7 +591,7 @@ pub fn preview_branch_integration_scoped(
             BranchTip { name: target_ref, oid: target_oid },
             &worktrees,
             &source_reason,
-            true,
+            false,
         )?);
     }
     candidates.sort_by(|left, right| left.target_ref.cmp(&right.target_ref));

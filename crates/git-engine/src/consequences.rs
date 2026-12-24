@@ -1,3 +1,4 @@
+use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::git_err;
 use crate::validation::validated_oid;
 use git2::{ErrorCode, Oid, Repository};
@@ -80,7 +81,10 @@ pub fn preview_destructive_operation(
         _ => None,
     };
     if let Some((head, base)) = range {
-        preview.remote_rewrite = Some(remote_rewrite(repo_path, &repo, head, &base, checkpoint)?);
+        let checked_out = repo.head().map_err(git_error)?;
+        let branch = checked_out.name().map_err(git_error)?;
+        preview.remote_rewrite =
+            Some(remote_rewrite(repo_path, &repo, (branch, head), &base, checkpoint)?);
     }
     Ok(preview)
 }
@@ -92,7 +96,7 @@ const FETCH_TIME_FORMAT: &str = "%Y-%m-%d %H:%M UTC";
 pub(crate) fn remote_rewrite(
     path: &str,
     repo: &Repository,
-    head: Oid,
+    (branch_ref, head): (&str, Oid),
     base: &[Oid],
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<RemoteRewrite> {
@@ -144,8 +148,7 @@ pub(crate) fn remote_rewrite(
     let mut branches = std::collections::BTreeMap::new();
     let mut touches_default_branch = false;
     let mut has_default_ref = false;
-    let head_ref = repo.head().map_err(git_error)?;
-    let head_name = head_ref.shorthand().map_err(git_error)?;
+    let own_name = branch_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX);
     if published_commits > 0 {
         let range: std::collections::HashSet<Oid> = commits.iter().copied().collect();
         let masks = reach_masks(repo, &remotes, &range, checkpoint)?;
@@ -172,7 +175,7 @@ pub(crate) fn remote_rewrite(
                     branch.name.strip_prefix(remote).and_then(|name| name.strip_prefix('/'));
                 touches_default_branch |= default_head.as_deref()
                     == Some(branch.full_name.as_str())
-                    && (count > 0 || local == Some(head_name));
+                    && (count > 0 || (local.is_some() && local == own_name));
             }
             if count > 0 {
                 branches.insert(branch.name.clone(), count);

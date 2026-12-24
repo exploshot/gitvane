@@ -713,14 +713,14 @@ pub async fn agent_settings_status(
             Some(guest_cli_layer_available(CODEX_LAYER_NAME, &layers)?),
             Some(guest_cli_layer_available(CLAUDE_CODE_LAYER_NAME, &layers)?),
         ),
-        Some(IsolationClass::Host) => {
+        None if repository_choice == Some(RepositoryAgentChoice::InMicroVm) => (None, None),
+        Some(IsolationClass::Host) | None => {
             blocking_account_task(move || {
                 let (claude, codex) = cli_availability_for_settings()?;
                 Ok((codex, claude))
             })
             .await?
         }
-        None => (None, None),
     };
     Ok(AgentSettingsStatus {
         codex_installed,

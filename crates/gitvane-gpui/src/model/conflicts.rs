@@ -658,13 +658,6 @@ impl ConflictsModel {
         }
     }
 
-    pub(super) fn set_theirs_title(&mut self, title: &str) {
-        let title = shared_types::text_safety::sanitize(title);
-        for file in &mut self.files {
-            file.titles[side_index(ConflictSide::Theirs)] = title.clone();
-        }
-    }
-
     pub fn scope(&self) -> &ConflictScope {
         &self.scope
     }

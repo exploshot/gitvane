@@ -824,12 +824,30 @@ fn an_edit_that_does_not_fit_after_the_rebase_is_reported_and_kept_in_the_stash(
     write_file(fixture.local.workdir().unwrap(), TRACKED_FILE, "an edit of mine\n");
     let target = fixture.advance_remote();
 
-    let result = git_engine::pull_branch_with_checkpoint(
+    let request = PullRequest { target: None, expected_branch: None, policy: PullPolicy::Rebase };
+    let state = tracked_state(&fixture, TRACKED_FILE);
+    let asked = git_engine::pull_branch_with_checkpoint(
         path(&fixture),
-        &PullRequest { target: None, expected_branch: None, policy: PullPolicy::Rebase },
+        &request,
         &Credentials::default(),
         &|| false,
         &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    );
+    assert!(
+        matches!(&asked, Err(Error::SwitchMutationRefused { context, .. })
+            if context.pull_rebase == Some(true)),
+        "{asked:?}"
+    );
+    assert_eq!(tracked_state(&fixture, TRACKED_FILE), state);
+    assert!(git_engine::list_stashes(path(&fixture)).unwrap().entries.is_empty());
+
+    let result = git_engine::pull_branch(
+        path(&fixture),
+        &request,
+        &Credentials::default(),
+        &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         git_engine::StructuralPolicy::Enabled,
     );

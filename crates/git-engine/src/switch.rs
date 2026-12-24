@@ -573,6 +573,14 @@ pub(crate) fn check_integration_changes(
     Err(found.refusal(&head_state(repo)?, &to.to_string()))
 }
 
+pub(crate) fn check_rebase_changes(repo: &Repository, to: Oid) -> Result<(), Error> {
+    let found = integration_blockers(repo, to, IntegrationChangesMode::Rebase)?;
+    if found.is_empty() || found.carry_available {
+        return Ok(());
+    }
+    Err(found.refusal(&head_state(repo)?, &to.to_string()))
+}
+
 pub fn with_integration_changes<T>(
     repo_path: &str,
     request: &SwitchWithChangesRequest,

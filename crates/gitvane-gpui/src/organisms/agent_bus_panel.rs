@@ -8,8 +8,8 @@ use shared_types::agent_bus::{
 };
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconName, ScrollRegion, action_click, badge, button,
-    input_field, meta_text, press, press_if, secondary_button,
+    ActionHandler, BadgeTone, ButtonKind, IconName, ScrollRegion, action_click, action_press,
+    action_press_if, badge, button, input_field, meta_text, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -79,10 +79,7 @@ fn mailbox_row(mailbox: &BusMailbox, on_action: &Handler) -> Div {
             label: copy::bus_mailbox_mode(mode).into(),
             active: mailbox.mode == mode,
             focus: None,
-            on_click: press(action_click(
-                on_action,
-                ChannelAction::SetMode(principal.clone(), mode),
-            )),
+            on_click: action_press(on_action, ChannelAction::SetMode(principal.clone(), mode)),
         })
         .collect();
     option_row(escape_control(&principal.0), segmented_control(segments))
@@ -119,7 +116,7 @@ pub fn agent_bus_panel(
         ButtonKind::Primary,
         AGENT_BUS_STEER_SEND_ID,
         copy::AGENT_BUS_STEER_SEND,
-        press_if(model.draft_ready(), action_click(on_action, ChannelAction::SendSteer)),
+        action_press_if(model.draft_ready(), on_action, ChannelAction::SendSteer),
     ));
     let snapshot = model.bus_snapshot();
     let question = model.question().map(|entry| {

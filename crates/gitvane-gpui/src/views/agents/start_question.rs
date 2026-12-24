@@ -92,51 +92,43 @@ impl AgentsView {
             .and_then(repository_name)
             .map(copy::agent_access_repository);
         let picked = self.start_question.picked();
-        let question = match self.start_question.question()? {
-            AgentStartQuestion::Choice => AgentAccessModal {
-                selector: AGENT_ACCESS_CHOICE_MODAL_SELECTOR,
-                title: copy::AGENT_ACCESS_CHOICE_TITLE,
-                body: repository_label,
-                options: &CHOICE_OPTIONS,
-                picked,
-                confirm_label: copy::AGENT_ACCESS_SAVE,
-                can_confirm: picked.is_some(),
-                focus: &self.question_focus.trap,
-            },
+        let mut question = AgentAccessModal {
+            selector: AGENT_ACCESS_CHOICE_MODAL_SELECTOR,
+            title: copy::AGENT_ACCESS_CHOICE_TITLE,
+            body: repository_label,
+            options: &CHOICE_OPTIONS,
+            picked,
+            confirm_label: copy::AGENT_ACCESS_SAVE,
+            can_confirm: picked.is_some(),
+            focus: &self.question_focus.trap,
+        };
+        match self.start_question.question()? {
+            AgentStartQuestion::Choice => {}
             AgentStartQuestion::Fork { head_commit } => {
                 let prompt = agent_run_fork_confirmation_prompt(&short_oid(head_commit));
-                AgentAccessModal {
-                    selector: AGENT_ACCESS_FORK_MODAL_SELECTOR,
-                    title: copy::AGENT_ACCESS_FORK_TITLE,
-                    body: Some(match repository_label {
-                        Some(label) => format!("{label}{}{prompt}", copy::AGENT_RUNS_SEPARATOR),
-                        None => prompt,
-                    }),
-                    options: &[],
-                    picked,
-                    confirm_label: copy::AGENT_ACCESS_FORK_RUN,
-                    can_confirm: true,
-                    focus: &self.question_focus.trap,
-                }
+                question.selector = AGENT_ACCESS_FORK_MODAL_SELECTOR;
+                question.title = copy::AGENT_ACCESS_FORK_TITLE;
+                question.body = Some(match question.body {
+                    Some(label) => format!("{label}{}{prompt}", copy::AGENT_RUNS_SEPARATOR),
+                    None => prompt,
+                });
+                question.options = &[];
+                question.confirm_label = copy::AGENT_ACCESS_FORK_RUN;
+                question.can_confirm = true;
             }
-            AgentStartQuestion::AccountPreference(question) => {
-                let (options, prompt): (&[AgentAccessOption], &str) = if question.has_subscription {
+            AgentStartQuestion::AccountPreference(preference) => {
+                let (options, prompt): (&[AgentAccessOption], &str) = if preference.has_subscription
+                {
                     (&ACCOUNT_PREFERENCE_BOTH_OPTIONS, copy::ACCOUNT_PREFERENCE_BOTH_BODY)
                 } else {
                     (&ACCOUNT_PREFERENCE_SOLO_OPTIONS, copy::ACCOUNT_PREFERENCE_SOLO_BODY)
                 };
-                AgentAccessModal {
-                    selector: ACCOUNT_PREFERENCE_MODAL_SELECTOR,
-                    title: copy::ACCOUNT_PREFERENCE_TITLE,
-                    body: Some(prompt.to_owned()),
-                    options,
-                    picked,
-                    confirm_label: copy::AGENT_ACCESS_SAVE,
-                    can_confirm: picked.is_some(),
-                    focus: &self.question_focus.trap,
-                }
+                question.selector = ACCOUNT_PREFERENCE_MODAL_SELECTOR;
+                question.title = copy::ACCOUNT_PREFERENCE_TITLE;
+                question.body = Some(prompt.to_owned());
+                question.options = options;
             }
-        };
+        }
         Some(agent_access_modal(question, on_action))
     }
 

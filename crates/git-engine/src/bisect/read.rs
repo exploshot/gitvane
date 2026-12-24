@@ -654,9 +654,9 @@ pub(super) fn read_one_worktree_bisect_state(
     Ok(Some(base.finish(BisectPhase::Testing, Vec::new(), false, vars.steps)))
 }
 
-fn unreadable_state(worktree_path: String, origin: BisectOrigin, error: &Error) -> BisectState {
+fn unreadable_state(worktree_path: &str, origin: BisectOrigin, error: &Error) -> BisectState {
     BisectState {
-        worktree_path,
+        worktree_path: worktree_path.to_owned(),
         origin,
         phase: BisectPhase::Unreadable { detail: error.to_string() },
         terms: BisectTerms::default(),
@@ -711,7 +711,7 @@ pub fn read_bisect_states(
             Ok(false) => continue,
             Ok(true) => {}
             Err(error) => {
-                states.push(unreadable_state(record.path, unreadable_origin(checkout), &error));
+                states.push(unreadable_state(&record.path, unreadable_origin(checkout), &error));
                 continue;
             }
         }
@@ -722,7 +722,7 @@ pub fn read_bisect_states(
                 return Err(error);
             }
             Err(error) => {
-                states.push(unreadable_state(record.path, unreadable_origin(checkout), &error));
+                states.push(unreadable_state(&record.path, unreadable_origin(checkout), &error));
             }
         }
     }

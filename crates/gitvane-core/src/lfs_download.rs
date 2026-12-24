@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use git_engine::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential,
-    GitEnvironmentPolicy, LfsObject, RemoteIntent,
+    GitEnvironmentPolicy, LfsObject, MissingCredentialSource, RemoteIntent,
 };
 use providers::lfs::{LfsEndpoint, LfsProgress, LfsTrust, fetch_object, request_download};
 use shared_errors::{Error, JobCancellationCause, LfsDownloadRefusal, Result};
-use shared_types::{LfsDownloadRequest, LfsDownloadResult, LfsPreviewUse};
+use shared_types::{LfsDownloadRequest, LfsDownloadResult};
 use tokio::sync::{Semaphore, SemaphorePermit, TryAcquireError};
 
 use crate::remote_routing;
@@ -141,7 +141,7 @@ enum Prepared {
 struct PreparedDownload {
     object: LfsObject,
     endpoint: LfsEndpoint,
-    credential: Option<GitCredential>,
+    credential: Option<(GitCredential, Arc<dyn CredentialSource>)>,
 }
 
 fn resolved_remote_name(repo_path: &str, requested: Option<&str>) -> Result<String> {
@@ -156,25 +156,22 @@ fn resolved_remote_name(repo_path: &str, requested: Option<&str>) -> Result<Stri
 
 fn prepare_download(
     repo_path: &str,
-    blob_oid: &str,
-    preview: LfsPreviewUse,
-    requested_remote: Option<&str>,
-    credentials: &dyn CredentialSource,
-    allow_server: Option<&str>,
-    allow_storage: Option<&str>,
+    request: &LfsDownloadRequest,
+    open_store: StoreOpener,
+    common_directory: PathBuf,
 ) -> Result<Prepared> {
-    let object = git_engine::lfs_object_to_download(repo_path, blob_oid, preview)?;
+    let object = git_engine::lfs_object_to_download(repo_path, &request.blob_oid, request.preview)?;
     if git_engine::lfs_object_is_stored(repo_path, &object)? {
         return Ok(Prepared::AlreadyPresent { size: object.size() });
     }
-    let remote_name = resolved_remote_name(repo_path, requested_remote)?;
+    let remote_name = resolved_remote_name(repo_path, request.remote_name.as_deref())?;
     let source = git_engine::lfs_endpoint_source(
         repo_path,
         &remote_name,
         GitEnvironmentPolicy::HonourCaller,
-        allow_server,
+        request.allow_server.as_deref(),
     )?;
-    let endpoint = LfsEndpoint::new(&source, allow_storage)?;
+    let endpoint = LfsEndpoint::new(&source, request.allow_storage.as_deref())?;
     if source.is_foreign() {
         return Ok(Prepared::Ready(Box::new(PreparedDownload {
             object,
@@ -188,8 +185,14 @@ fn prepare_download(
         BATCH_CREDENTIAL_KINDS,
         RemoteIntent::Fetch,
     )?;
+    let helper: Arc<dyn CredentialSource> = if source.needs_account() {
+        Arc::new(MissingCredentialSource)
+    } else {
+        git_config_source(Path::new(repo_path))
+    };
+    let credentials = linked_repository_source(open_store, common_directory, helper);
     let credential = match credentials.credential(&credential_request) {
-        Ok(credential @ GitCredential::UserPassPlaintext { .. }) => Some(credential),
+        Ok(credential @ GitCredential::UserPassPlaintext { .. }) => Some((credential, credentials)),
         Ok(
             GitCredential::DefaultHelper
             | GitCredential::Username { .. }
@@ -218,33 +221,17 @@ pub async fn download_lfs_object(
     if remote_routing::is_remote(repo_path)? {
         return Err(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::RemoteWorkspace });
     }
-    let requested_remote = request.remote_name.clone();
-    let helper = git_config_source(Path::new(repo_path));
-    let credentials = linked_repository_source(open_store, common_directory, helper);
-
     let blocking_repo_path = repo_path.to_owned();
-    let blocking_blob_oid = request.blob_oid.clone();
-    let preview = request.preview;
-    let allow_server = request.allow_server.clone();
-    let allow_storage = request.allow_storage.clone();
-    let blocking_credentials = Arc::clone(&credentials);
+    let blocking_request = request.clone();
     let prepared = racing_cancel(
         progress,
         &request.blob_oid,
         run_blocking(move || {
-            prepare_download(
-                &blocking_repo_path,
-                &blocking_blob_oid,
-                preview,
-                requested_remote.as_deref(),
-                blocking_credentials.as_ref(),
-                allow_server.as_deref(),
-                allow_storage.as_deref(),
-            )
+            prepare_download(&blocking_repo_path, &blocking_request, open_store, common_directory)
         }),
     )
     .await?;
-    let (object, endpoint, git_credential) = match prepared {
+    let (object, endpoint, credential) = match prepared {
         Prepared::AlreadyPresent { size } => {
             return Ok(LfsDownloadResult { host: None, size, already_present: true });
         }
@@ -258,7 +245,7 @@ pub async fn download_lfs_object(
     let reservation = downloads.reserve(&key)?;
 
     let authentication =
-        git_credential.as_ref().map(|credential| (credential, credentials.as_ref()));
+        credential.as_ref().map(|(credential, source)| (credential, source.as_ref()));
     let bytes = download_bytes(&object, &endpoint, authentication, progress).await?;
 
     if progress.cancelled() {

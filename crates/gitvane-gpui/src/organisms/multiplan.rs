@@ -333,12 +333,8 @@ fn graph_node(node: &MultiplanGraphNodeView, tab: &MultiplanTab, rect: Rect, dim
         rect,
         selected: tab.graph_focus() == Some(node.id.as_str()),
         state: Some((tone, node.pill.label.as_str())),
-        scale: if far { theme::MULTIPLAN_SUMMARY_SCALE } else { scale },
-        label_lines: if far {
-            theme::MULTIPLAN_FAR_LABEL_LINES
-        } else {
-            theme::MULTIPLAN_LABEL_LINES
-        },
+        scale: if far { (scale * theme::MULTIPLAN_FAR_LABEL_RATIO).min(1.0) } else { scale },
+        label_lines: theme::MULTIPLAN_LABEL_LINES,
         compact: far,
     })
 }

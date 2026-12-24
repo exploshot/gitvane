@@ -165,6 +165,7 @@ pub enum MessageKind {
     WorktreeStatusFailed,
     WorkingStatsFailed,
     RemoteRecentMalformed,
+    SavedFilterRejected,
     PullRequestPollFailed,
     PullRequestLoadFailed,
     PullRequestHiddenCountFailed,
@@ -251,6 +252,7 @@ fn acknowledgeable(kind: MessageKind) -> bool {
         MessageKind::WorktreeStatusFailed
             | MessageKind::WorkingStatsFailed
             | MessageKind::RemoteRecentMalformed
+            | MessageKind::SavedFilterRejected
     )
 }
 
@@ -804,7 +806,7 @@ impl MessageCentre {
         for (code, summary, detail) in notices {
             let key = MessageKey {
                 code: Some(code.clone()),
-                ..MessageKey::bare(copy::SAVED_REJECTION_GROUP, MessageKind::PullRequestNotice)
+                ..MessageKey::bare(copy::SAVED_REJECTION_GROUP, MessageKind::SavedFilterRejected)
             };
             self.push_keyed_severity(
                 key,

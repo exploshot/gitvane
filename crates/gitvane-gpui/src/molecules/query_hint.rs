@@ -45,17 +45,17 @@ pub fn query_hint<A: Clone + 'static>(
             .child(hint_text(copy::PR_QUERY_HINT_QUESTION))
     });
     h_flex()
-        .flex_wrap()
+        .size_full()
+        .whitespace_nowrap()
         .items_center()
         .gap(px(theme::SPACE_6_PX))
         .px(px(theme::SPACE_10_PX))
-        .py(px(theme::SPACE_4_PX))
         .radius_md()
         .bg(theme::palette().danger_soft.rgba())
         .text_color(rgb(theme::query_invalid_color()))
-        .child(problem)
-        .children(suggestion)
+        .child(problem.min_w_0().overflow_hidden())
+        .children(suggestion.map(|suggestion| suggestion.flex_none()))
         .when(hint.problem != HintProblem::TermLimit, |this| {
-            this.child(muted_text(copy::PR_QUERY_HINT_IGNORED))
+            this.child(muted_text(copy::PR_QUERY_HINT_IGNORED).min_w_0().truncate())
         })
 }

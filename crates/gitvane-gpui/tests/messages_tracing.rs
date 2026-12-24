@@ -20,9 +20,12 @@ fn resolved_saved_rejections_dismiss_their_keyed_toast(cx: &mut TestAppContext) 
     };
     cx.update(gpui_component::init);
     let (messages, window) = cx.add_window_view(|_, _| MessageCentre::new());
-    for (snapshot, expected) in
-        [(rejected.clone(), 1), (rejected.clone(), 1), (SavedSnapshot::default(), 0), (rejected, 1)]
-    {
+    for (snapshot, expected) in [
+        (rejected.clone(), 1),
+        (rejected.clone(), 1),
+        (SavedSnapshot::default(), 0),
+        (rejected.clone(), 1),
+    ] {
         let notices = saved.apply_snapshot(snapshot);
         messages.update(window, |messages, cx| messages.report_saved_rejections(&notices, cx));
         assert_eq!(messages.read_with(window, |messages, _| messages.entries().len()), expected);
@@ -36,6 +39,13 @@ fn resolved_saved_rejections_dismiss_their_keyed_toast(cx: &mut TestAppContext) 
             expected > 0
         );
     }
+    let notices = saved.apply_snapshot(rejected);
+    messages.update(window, |messages, cx| {
+        let ids: Vec<u64> = messages.entries().iter().map(|entry| entry.id).collect();
+        messages.dismiss_entries(&ids, cx);
+        messages.report_saved_rejections(&notices, cx);
+        assert!(messages.entries().is_empty());
+    });
 }
 
 #[gpui::test]

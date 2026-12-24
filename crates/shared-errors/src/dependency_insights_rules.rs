@@ -30,12 +30,8 @@ pub enum DependencyInsightsRejection {
     CorpusStaleBeyondHorizon { age_hours: u64, horizon_hours: u64 },
     #[error("advisory corpus sync failed: {failures}")]
     CorpusSyncFailed { failures: String },
-    #[error("a token is required for '{ecosystem}' but none is available")]
-    TokenRequiredButAbsent { ecosystem: String },
     #[error("dependency analysis request '{request}' was superseded")]
     RequestSuperseded { request: String },
-    #[error("no advisory bundle source is configured for '{advisory_source}'")]
-    AdvisorySourceUnconfigured { advisory_source: String },
     #[error("ecosystem '{ecosystem}' is not enabled")]
     EcosystemDisabled { ecosystem: String },
     #[error("the enabled ecosystem list is not a subset of the canonical ecosystem sequence")]
@@ -68,8 +64,6 @@ pub enum DependencyInsightsRejection {
     BumpTargetNotNewer { package: String, current: String, target: String },
     #[error("lockfile {lockfile} cannot be rewritten for {package}: {reason}")]
     LockfileNeedsResolver { lockfile: String, package: String, reason: String },
-    #[error("lockfile format of {lockfile} is not supported")]
-    LockfileFormatUnsupported { lockfile: String },
     #[error("bump path {path} is not an allowed manifest or lockfile")]
     BumpPathNotAllowed { path: String },
     #[error("dependency usage scan reached a resource limit")]

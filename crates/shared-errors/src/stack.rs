@@ -102,10 +102,6 @@ pub enum StackRejection {
     ForeignMembershipChoiceDuplicated { tool: String, branch_name: String },
     #[error("{tool} import needs a membership choice for branch '{branch_name}'")]
     ForeignMembershipChoiceUnanswered { tool: String, branch_name: String },
-    #[error(
-        "join branch '{branch_name}' waits on unmerged parents: {unmerged_secondary_parents:?}"
-    )]
-    JoinMergeGateClosed { branch_name: String, unmerged_secondary_parents: Vec<String> },
     #[error("ancestry walk from '{descendant_oid}' exceeded {max_commits} commits")]
     AncestryWalkBoundExceeded { descendant_oid: String, max_commits: usize },
     #[error("repository holds more than {max} local branches to scan for stacks")]

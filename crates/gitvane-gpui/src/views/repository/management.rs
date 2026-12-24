@@ -17,8 +17,8 @@ use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
     ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementTab, MenuAction, RepositorySubview, RequestPlan, SubtreeMode, SubtreePushPlan,
-    SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan, branch_busy_blocker,
+    ManagementTab, RepositorySubview, RequestPlan, SubtreeMode, SubtreePushPlan, SubtreeSubmission,
+    TeamDocumentNamePlan, TeamDocumentSyncPlan, branch_busy_blocker,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -51,7 +51,6 @@ impl RepositoryView {
                 Some(sha) => self.spawn_or_refuse(self.management.create_branch(sha), cx),
                 None => self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx),
             },
-            ManagementAction::DismissBranchForm => self.menu_action(MenuAction::Dismiss, cx),
             ManagementAction::AddRemote => self.spawn_or_refuse(self.management.add_remote(), cx),
             ManagementAction::SyncTeamDocument => match self.management.sync_team_document() {
                 Ok(plan) => self.spawn_team_document_sync(plan, cx),

@@ -40,10 +40,6 @@ pub enum AccountRegistryRejection {
     RemoteUrlInvalidSegment,
     #[error("remote repository url exceeds its byte limit")]
     RemoteUrlTooLarge,
-    #[error("no enabled account is configured for tool '{tool}'")]
-    NoEligibleAccount { tool: &'static str },
-    #[error("profile directory for account {account} would escape the configured root")]
-    ProfileDirectoryEscapesRoot { account: String },
     #[error("account registry encodes to {encoded_bytes} bytes, more than {max}")]
     EncodedTooLarge { encoded_bytes: usize, max: usize },
     #[error("account registry could not be encoded for its size budget check")]

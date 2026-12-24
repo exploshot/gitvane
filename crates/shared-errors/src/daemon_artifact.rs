@@ -45,8 +45,6 @@ pub enum DaemonArtifactError {
 
 pub const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const PACKAGED_SOURCE: &str = "the packaged resource directory beside the executable";
-const TAURI_BUNDLE_SOURCE: &str = "the Tauri bundled resource directory";
-const DEV_TREE_SOURCE: &str = "the development source tree";
 const ARGUMENT_SOURCE: &str = "an explicit directory argument";
 const TARGET_SEPARATOR: &str = ", ";
 
@@ -54,8 +52,6 @@ const TARGET_SEPARATOR: &str = ", ";
 pub enum ResourceDirectorySource {
     Environment,
     Packaged,
-    TauriBundle,
-    DevTree,
     Argument,
 }
 
@@ -64,8 +60,6 @@ impl std::fmt::Display for ResourceDirectorySource {
         match self {
             Self::Environment => formatter.write_str(RESOURCE_DIRECTORY_ENV),
             Self::Packaged => formatter.write_str(PACKAGED_SOURCE),
-            Self::TauriBundle => formatter.write_str(TAURI_BUNDLE_SOURCE),
-            Self::DevTree => formatter.write_str(DEV_TREE_SOURCE),
             Self::Argument => formatter.write_str(ARGUMENT_SOURCE),
         }
     }
@@ -78,8 +72,6 @@ pub enum ResourceDirectoryUnresolved {
         RESOURCE_DIRECTORY_ENV
     )]
     PackagedLookupMissed,
-    #[error("the Tauri bundled resource directory could not be resolved: {0}")]
-    TauriBundleFailed(String),
     #[error("resolving the resource directory failed: {0}")]
     ResolutionFailed(String),
 }

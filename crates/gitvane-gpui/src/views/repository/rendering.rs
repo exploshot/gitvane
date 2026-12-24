@@ -1,0 +1,164 @@
+use super::*;
+
+impl Render for RepositoryView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        report_syntax_failures(&self.messages, cx);
+        let render_started = Instant::now();
+        if self.dependency_config_focus_pending {
+            self.dependency_config_focus_pending = false;
+            window.focus(&self.dependency_config_focus, cx);
+        }
+        if self.switch_dialog_focus_pending {
+            self.switch_dialog_focus_pending = false;
+            window.focus(&self.switch_dialog_focus, cx);
+        }
+        self.sync_searches(window, cx);
+        self.sync_source_editor(window, cx);
+        self.observe_issue_activation(window, cx);
+        if matches!(self.state, RepositoryState::Ready(_)) {
+            self.keep_selection_in_view();
+            self.graph_columns.set_lane_count(self.graph.lane_count());
+            self.graph_columns.set_available(
+                crate::views::stage_width(window)
+                    - self.sidebar.rendered_width()
+                    - self.inspector.rendered_width(),
+            );
+            self.open_probe.mark(REPOSITORY_FIRST_RENDER_EVENT);
+            if !self.graph.is_empty() {
+                self.open_probe.rows_rendered();
+            }
+            if !self.graph.in_flight() && self.revealing.is_none() {
+                self.sync_history_job(cx);
+            }
+        }
+        let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;
+        self.views_menu_open &= compact;
+        let body = match &self.state {
+            RepositoryState::Ready(_) => self.ready(window, cx),
+            RepositoryState::Loading => repository_loading_body(self.open_preview_summary()),
+            RepositoryState::Failed(detail) => self.recovery_body(
+                Some(RecoveryNotice {
+                    line: copy::REPOSITORY_LOAD_FAILED,
+                    detail: Some(detail.clone().into()),
+                }),
+                REPOSITORY_FAILED_SELECTOR,
+                cx,
+            ),
+            RepositoryState::Unavailable(reason) => self.recovery_body(
+                Some(RecoveryNotice {
+                    line: copy::REPOSITORY_UNAVAILABLE,
+                    detail: Some(unavailable_line(*reason).into()),
+                }),
+                REPOSITORY_UNAVAILABLE_SELECTOR,
+                cx,
+            ),
+            RepositoryState::Remote => self.remote_body(cx),
+        };
+        self.composer_focus = None;
+        self.settle_context_focus(window, cx);
+        self.worktrees_modal.take_focus(window, cx);
+        self.discards_modal.take_focus(window, cx);
+        self.discard_prompt_modal.take_focus(window, cx);
+        self.conflicts_leave.take_focus(window, cx);
+        self.submodule_modal.take_focus(window, cx);
+        self.revision_browser.take_focus(window, cx);
+        self.rebase_modal.take_focus(window, cx);
+        self.undo_modal.take_focus(window, cx);
+        if self.undo.confirmation.is_none() && self.undo_modal.focus.contains_focused(window, cx) {
+            window.focus(&self.root_focus, cx);
+        }
+        let surface_open = self.surface_open();
+        if surface_open && !self.surface_was_open {
+            window.focus(&self.root_focus, cx);
+        }
+        self.surface_was_open = surface_open;
+        self.rejected_push.modal.take_focus(window, cx);
+        let branch_form_open = self.management.branch_form_open();
+        if branch_form_open != self.branch_blur.is_some() {
+            if branch_form_open {
+                self.branch_blur =
+                    Some(cx.on_focus_out(&self.management_focus, window, |this, _, _, cx| {
+                        this.management.close_branch_form();
+                        cx.notify();
+                    }));
+            } else {
+                self.branch_blur = None;
+                if self.management_focus.contains_focused(window, cx) {
+                    window.focus(&self.root_focus, cx);
+                }
+            }
+        }
+        let entity = cx.entity();
+        let (_, on_issue, _) = self.card_actions(&entity);
+        let issue_card = self.issue_card_host(&entity, &on_issue);
+        let account_modal = self.account_modal(window, cx);
+        let view = div()
+            .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
+            .key_context(self.key_context(window, cx))
+            .track_focus(&self.root_focus)
+            .on_action(cx.listener(|this, _: &crate::shortcuts::UndoRepository, _, cx| {
+                this.start_undo(false, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::shortcuts::RedoRepository, _, cx| {
+                this.start_undo(true, cx)
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let handled = if event.keystroke.key == KEY_ESCAPE {
+                    this.close_topmost_surface(cx)
+                } else {
+                    this.switcher_key(&event.keystroke, cx)
+                        || this.worktrees_key(&event.keystroke, window, cx)
+                };
+                if handled {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(
+                cx.listener(|this, _: &MoveUp, _, cx| this.step_list(PaletteStep::Previous, cx)),
+            )
+            .capture_action(
+                cx.listener(|this, _: &MoveDown, _, cx| this.step_list(PaletteStep::Next, cx)),
+            )
+            .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
+                this.dismiss_context_on_scroll(cx);
+                this.dismiss_ticket_card(cx);
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(theme::ISLAND_GAP_PX))
+            .bg(rgb(theme::palette().background))
+            .on_mouse_move(
+                cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
+            )
+            .child(self.toolbar(compact, cx))
+            .children(self.operations_toolbar(cx))
+            .children(self.management_toolbar(cx))
+            .child(body)
+            .children(self.git_undo_modal(cx))
+            .children(self.rejected_push_modal(cx))
+            .children(self.discard_modal(cx))
+            .children(self.dependency_config_modal(cx))
+            .children(self.switch_dialog_modal(cx))
+            .children(self.preview_form(&Self::preview_handler(&cx.entity())))
+            .children(self.workers_modal(cx))
+            .children(self.worktrees_modal(cx))
+            .children(self.discards_modal(cx))
+            .children(self.discards_delete_modal(cx))
+            .children(self.discard_prompt_modal(cx))
+            .children(self.conflicts_leave_modal(cx))
+            .children(self.submodule_modal(cx))
+            .children(self.revision_browser_modal(cx))
+            .children(self.context_panel(window, cx))
+            .children(account_modal)
+            .children(issue_card);
+        if let Some(clock) = self.open_probe.first_page_clock() {
+            clock.emit_render(render_started.elapsed());
+        }
+        view
+    }
+}

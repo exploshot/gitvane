@@ -1,0 +1,547 @@
+use super::*;
+
+impl RepositoryRuntime {
+    pub fn graph_page(
+        &self,
+        path: PathBuf,
+        request: PageRequest,
+        clock: Option<StartupClock>,
+    ) -> RuntimeFuture<GraphPage> {
+        self.on_session(move |session| async move {
+            let read = |operation: ReadOperation| {
+                let name = operation.command_name();
+                let loading = session.load(path.clone(), operation);
+                async move {
+                    let result = loading.await;
+                    if let Some(clock) = clock {
+                        clock.emit_read(name);
+                    }
+                    result
+                }
+            };
+            let page = index_page(
+                &read,
+                request.cursor.as_ref(),
+                request.limit,
+                request.pinned_sha.as_deref(),
+                request.seed_filter.as_ref(),
+            )
+            .await?;
+            if let Some(clock) = clock {
+                clock.emit_read(GRAPH_PAGE_DONE_OPERATION);
+            }
+            Ok(page)
+        })
+    }
+
+    pub fn history_reorder_preflight(
+        &self,
+        path: PathBuf,
+        branch_name: String,
+    ) -> RuntimeFuture<HistoryReorderPreflight> {
+        self.on_session(move |session| async move {
+            let read = |operation| session.load(path.clone(), operation);
+            history_reorder_preflight(&read, branch_name).await
+        })
+    }
+
+    pub fn reveal_commit(
+        &self,
+        path: PathBuf,
+        revision: String,
+        snapshot: Option<String>,
+        pinned_sha: Option<String>,
+        seed_filter: Option<GraphSeedFilter>,
+    ) -> RuntimeFuture<(String, RevealOutcome)> {
+        self.on_session(move |session| async move {
+            let read = |operation| session.load(path.clone(), operation);
+            reveal_window(
+                &read,
+                snapshot.as_deref(),
+                &revision,
+                pinned_sha.as_deref(),
+                seed_filter.as_ref(),
+            )
+            .await
+        })
+    }
+
+    pub fn with_repository_lease<T, Work, Pending>(
+        &self,
+        path: PathBuf,
+        work: Work,
+    ) -> impl Future<Output = Result<T>> + Send + 'static
+    where
+        T: Send + 'static,
+        Work: FnOnce() -> Pending + Send + 'static,
+        Pending: Future<Output = Result<T>> + Send + 'static,
+    {
+        let session = Arc::clone(&self.session);
+        async move { session.with_repository_lease(path, work).await }
+    }
+
+    pub fn history_snapshot(
+        &self,
+        path: PathBuf,
+        seed_filter: Option<GraphSeedFilter>,
+    ) -> RuntimeFuture<String> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.load(path.clone(), operation);
+            open_index(&read, seed_filter.as_ref()).await
+        })
+    }
+
+    pub fn unreachable_commits(
+        &self,
+        path: PathBuf,
+        shas: Vec<String>,
+        seed_filter: Option<GraphSeedFilter>,
+    ) -> RuntimeFuture<Vec<String>> {
+        self.on_session(move |session| async move {
+            let read = |operation| session.load(path.clone(), operation);
+            unreachable_commits(&read, &shas, seed_filter.as_ref()).await
+        })
+    }
+
+    pub fn download_lfs_object(
+        &self,
+        path: PathBuf,
+        request: LfsDownloadRequest,
+        cancelled: Arc<AtomicBool>,
+    ) -> RuntimeFuture<LfsDownloadResult> {
+        let downloads = Arc::clone(&self.lfs_downloads);
+        self.on_session(move |session| async move {
+            let repo_path = path_text(&path)?.to_owned();
+            let common_directory = session.granted_common(&path)?;
+            let store = session.store();
+            let open_store: gitvane_core::stack_submission_session::StoreOpener =
+                Box::new(move || Ok(Arc::clone(&store)));
+            let progress = RuntimeLfsProgress { cancelled };
+            run_lfs_download(
+                &downloads,
+                open_store,
+                common_directory,
+                &repo_path,
+                &request,
+                &progress,
+            )
+            .await
+        })
+    }
+
+    pub fn file_diff(
+        &self,
+        path: PathBuf,
+        target: DiffTarget,
+        file: String,
+        ignore_whitespace: bool,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        self.on_session_read(move |session| async move {
+            Ok(vec![diff_of_file(&session, path, target, file, ignore_whitespace).await?])
+        })
+    }
+
+    pub fn scoped_diff(
+        &self,
+        path: PathBuf,
+        target: DiffTarget,
+        read: DiffRead,
+        ignore_whitespace: bool,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        self.on_session_read(move |session| async move {
+            match read {
+                DiffRead::File(None) => return Ok(Vec::new()),
+                DiffRead::File(Some(file)) => {
+                    let read =
+                        ReadOperation::DiffPath { target, path: file.clone(), ignore_whitespace };
+                    let files = session.load(path, read).await?.into_diff_path()?;
+                    let wanted = files.into_iter().find(|entry| {
+                        [&entry.old_path, &entry.new_path]
+                            .into_iter()
+                            .flatten()
+                            .any(|at| *at == file)
+                    });
+                    return Ok(wanted.into_iter().collect());
+                }
+                DiffRead::Everything if !ignore_whitespace => {
+                    return session.load(path, ReadOperation::Diff { target }).await?.into_diff();
+                }
+                DiffRead::Everything => {}
+            }
+            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
+            let summaries = session.load(path.clone(), read).await?.into_diff_files()?;
+            let mut files = Vec::with_capacity(summaries.len());
+            for summary in summaries {
+                let file = summary
+                    .new_path
+                    .or(summary.old_path)
+                    .ok_or_else(|| Error::Diff { detail: DIFF_SUMMARY_WITHOUT_PATH.to_owned() })?;
+                files.push(
+                    diff_of_file(&session, path.clone(), target.clone(), file, ignore_whitespace)
+                        .await?,
+                );
+            }
+            Ok(files)
+        })
+    }
+
+    pub fn file_at_revision(
+        &self,
+        path: PathBuf,
+        file: String,
+        revision: String,
+    ) -> RuntimeFuture<FileState> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = ReadOperation::FileAtRevision { path: file.clone(), revision };
+            let bytes = session.load(path, read).await?.into_file_at_revision()?;
+            run_blocking(PICTURE_OPERATION, move || Ok(FileState::read(&file, bytes))).await
+        })
+    }
+
+    pub fn list_tree(
+        &self,
+        path: PathBuf,
+        revision: String,
+    ) -> RuntimeFuture<Vec<git_engine::TreeEntry>> {
+        self.read_operation(
+            path,
+            ReadOperation::ListTree { revision, path: None, recursive: true },
+            ReadResult::into_list_tree,
+        )
+    }
+
+    pub fn grep_tree(
+        &self,
+        path: PathBuf,
+        revision: String,
+        pattern: String,
+    ) -> RuntimeFuture<git_engine::GrepReport> {
+        self.on_session(move |session| async move {
+            let read = ReadOperation::GrepTree {
+                pattern,
+                revision: Some(revision),
+                pathspecs: Vec::new(),
+            };
+            session.load(path, read).await?.into_grep_tree()
+        })
+    }
+
+    pub fn compare_files(
+        &self,
+        path: PathBuf,
+        old_sha: String,
+        new_sha: String,
+        limit: Option<String>,
+    ) -> RuntimeFuture<RangeSummary> {
+        self.on_session(move |session| async move {
+            let old_sha = resolve_revision(&session, &path, old_sha).await?;
+            let new_sha = resolve_revision(&session, &path, new_sha).await?;
+            let ancestry = ReadOperation::IsAncestor {
+                ancestor_sha: old_sha.clone(),
+                descendant_sha: new_sha.clone(),
+            };
+            let target = DiffTarget::TreeToTree { old_sha, new_sha };
+            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
+            let (files, old_is_ancestor) =
+                tokio::join!(session.load(path.clone(), read), session.load(path, ancestry));
+            let mut files = files?.into_diff_files()?;
+            let old_is_ancestor = old_is_ancestor.and_then(|read| read.into_is_ancestor());
+            if let Some(limit) = limit {
+                files.retain(|file| {
+                    diff_path_matches(file.old_path.as_deref(), file.new_path.as_deref(), &limit)
+                });
+            }
+            Ok(RangeSummary { target, files, old_is_ancestor })
+        })
+    }
+
+    pub fn branches_containing(
+        &self,
+        path: PathBuf,
+        revision: String,
+    ) -> ReadFuture<Vec<BranchRef>> {
+        self.on_session_started(move |session| async move {
+            session
+                .load(path, ReadOperation::BranchesContaining { revision })
+                .await?
+                .into_branches()
+        })
+    }
+
+    pub fn history_search(
+        &self,
+        path: PathBuf,
+        request: HistorySearchRequest,
+    ) -> RuntimeFuture<HistorySearchOutcome> {
+        self.on_session(move |session| async move {
+            if let Some((base, head)) = commit_range(&request.pattern) {
+                let base = resolve_revision(&session, &path, base.to_owned()).await?;
+                let head = resolve_revision(&session, &path, head.to_owned()).await?;
+                return history_range(&session, path, base, head).await;
+            }
+            session
+                .load(path, ReadOperation::HistorySearch { request })
+                .await?
+                .into_history_search()
+        })
+    }
+
+    pub fn commit_files(
+        &self,
+        path: PathBuf,
+        sha: String,
+        parents: Vec<String>,
+    ) -> RuntimeFuture<Vec<DiffFileSummary>> {
+        self.on_session(move |session| async move {
+            let target = commit_diff_target(&sha, &parents);
+            session
+                .load(path, ReadOperation::DiffFiles { target, tracked_only: false })
+                .await?
+                .into_diff_files()
+        })
+    }
+
+    pub fn commit_stats(
+        &self,
+        path: PathBuf,
+        sha: String,
+        parents: Vec<String>,
+    ) -> ReadFuture<Vec<DiffFileStats>> {
+        self.diff_stats(path, commit_diff_target(&sha, &parents), Vec::new())
+    }
+
+    pub fn diff_stats(
+        &self,
+        path: PathBuf,
+        target: DiffTarget,
+        paths: Vec<String>,
+    ) -> ReadFuture<Vec<DiffFileStats>> {
+        self.on_session_started(move |session| async move {
+            session
+                .load(path, ReadOperation::DiffStats { target, paths, tracked_only: false })
+                .await?
+                .into_diff_stats()
+        })
+    }
+
+    pub fn file_history(
+        &self,
+        path: PathBuf,
+        request: InspectionRequest,
+    ) -> ReadFuture<Vec<FileHistoryEntry>> {
+        self.on_session_started(move |session| async move {
+            let InspectionRequest { path: file, revision, .. } = request;
+            session
+                .load(path, ReadOperation::FileHistory { path: file, revision: Some(revision) })
+                .await?
+                .into_file_history()
+        })
+    }
+
+    pub fn file_blame(&self, path: PathBuf, request: InspectionRequest) -> ReadFuture<FileBlame> {
+        self.on_session_started(move |session| async move {
+            let InspectionRequest { path: file, revision, .. } = request;
+            session
+                .load(path, ReadOperation::FileBlame { path: file, revision: Some(revision) })
+                .await?
+                .into_file_blame()
+        })
+    }
+
+    pub fn status(
+        &self,
+        path: PathBuf,
+        lane: JobLane,
+        request: StatusRequest,
+    ) -> ReadFuture<RepositoryStatus> {
+        self.on_session_started(move |session| async move {
+            retry_superseded(|| {
+                let session = Arc::clone(&session);
+                let path = path.clone();
+                Box::pin(async move {
+                    match request {
+                        StatusRequest::Passive => session.read_status(path, lane).await,
+                        StatusRequest::Explicit => session.read_refreshing_status(path, lane).await,
+                    }
+                })
+            })
+            .await
+        })
+    }
+
+    pub fn worktree_states(
+        &self,
+        path: PathBuf,
+        paths: Vec<String>,
+    ) -> ReadFuture<Vec<WorktreeStateRead>> {
+        self.on_session_started(move |session| async move {
+            local_path(&path)?;
+            session
+                .read(path, ReadOperation::WorktreeStates { paths })
+                .await?
+                .into_get_worktree_states()
+        })
+    }
+
+    pub fn working_diff(&self, path: PathBuf, target: DiffTarget) -> RuntimeFuture<Vec<DiffFile>> {
+        self.on_session_read(move |session| async move {
+            session.load(path, ReadOperation::Diff { target }).await?.into_diff()
+        })
+    }
+
+    pub fn open_workdir_file(
+        &self,
+        path: PathBuf,
+        file: String,
+        action: WorkdirFileAction,
+    ) -> RuntimeFuture<()> {
+        self.blocking(WORKDIR_FILE_OPERATION, move || {
+            let repository = repository_text(&path)?;
+            match action {
+                WorkdirFileAction::Open => open_workdir_file(repository, &file, open_in_system),
+                WorkdirFileAction::Reveal => {
+                    reveal_workdir_file(repository, &file, reveal_in_system)
+                }
+            }
+        })
+    }
+
+    pub fn working_file(&self, path: PathBuf, file: String) -> RuntimeFuture<WorkingFileRead> {
+        self.read_operation(
+            path,
+            ReadOperation::WorkingFile { path: file },
+            ReadResult::into_working_file,
+        )
+    }
+
+    pub fn save_working_file(
+        &self,
+        path: PathBuf,
+        request: WorkingFileSaveRequest,
+    ) -> RuntimeFuture<WorkingFileSave> {
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            session
+                .mutate(path, MutationOperation::SaveWorkingFile { request })
+                .await?
+                .into_save_working_file()
+        })
+    }
+
+    pub fn apply_suggestion(
+        &self,
+        path: PathBuf,
+        request: SuggestionApplyRequest,
+    ) -> RuntimeFuture<WorkingFileSave> {
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            session
+                .mutate(path, MutationOperation::ApplySuggestion { request })
+                .await?
+                .into_apply_suggestion()
+        })
+    }
+
+    pub fn diff_context(
+        &self,
+        path: PathBuf,
+        request: DiffContextRequest,
+    ) -> RuntimeFuture<Vec<DiffLine>> {
+        self.read_operation(
+            path,
+            ReadOperation::DiffContext { request },
+            ReadResult::into_diff_context,
+        )
+    }
+
+    pub fn diff_sources(
+        &self,
+        path: PathBuf,
+        requests: Vec<SourceRequest>,
+    ) -> RuntimeFuture<ParsedSources> {
+        self.on_session(move |session| async move {
+            let mut texts = Vec::with_capacity(requests.len());
+            for SourceRequest { key, language, origin } in requests {
+                let text = source_text(&session, path.clone(), origin).await;
+                if !matches!(text, Err(Error::RevisionNotFound { .. })) {
+                    texts.push((key, language, text));
+                }
+            }
+            run_blocking(HIGHLIGHT_OPERATION, move || {
+                let parse = |(key, language, text): (String, _, Result<Option<String>>)| {
+                    let source =
+                        text.map(|text| text.and_then(|text| SourceSyntax::parse(language, &text)));
+                    (key, source)
+                };
+                Ok(texts.into_iter().map(parse).collect())
+            })
+            .await
+        })
+    }
+
+    pub fn image_blob(
+        &self,
+        path: PathBuf,
+        PictureId { oid, drawing }: PictureId,
+        wanted: Weak<()>,
+        renderer: SvgRenderer,
+    ) -> RuntimeFuture<LoadedImage> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = session.load(path, ReadOperation::ImageBlob { oid }).await?;
+            let blob = read.into_image_blob()?;
+            let slot = PICTURE_SLOTS
+                .acquire()
+                .await
+                .map_err(|error| Error::Validation { reason: error.to_string() })?;
+            if wanted.strong_count() == 0 {
+                return Ok((ImagePreview::Notice(ImageNotice::Loading), None));
+            }
+            run_blocking(PICTURE_OPERATION, move || {
+                let _slot = slot;
+                Ok(image_preview(blob, drawing, renderer))
+            })
+            .await
+        })
+    }
+
+    pub fn uasset_summary(
+        &self,
+        path: PathBuf,
+        source: shared_types::DiffBlob,
+    ) -> RuntimeFuture<UassetSummaryRead> {
+        self.on_session(move |session| async move {
+            session.load(path, ReadOperation::UassetSummary { source }).await?.into_uasset_summary()
+        })
+    }
+
+    pub fn review_file_diff(
+        &self,
+        path: PathBuf,
+        base_oid: String,
+        head_oid: String,
+        file: String,
+        previous_path: Option<String>,
+    ) -> RuntimeFuture<Option<DiffFile>> {
+        self.read_operation(
+            path,
+            ReadOperation::ReviewFileDiff { base_oid, head_oid, path: file, previous_path },
+            ReadResult::into_review_file_diff,
+        )
+    }
+
+    pub fn review_files(
+        &self,
+        path: PathBuf,
+        base_oid: String,
+        head_oid: String,
+    ) -> RuntimeFuture<Vec<LocalReviewFile>> {
+        self.read_operation(
+            path,
+            ReadOperation::ReviewFiles { base_oid, head_oid },
+            ReadResult::into_review_files,
+        )
+    }
+}

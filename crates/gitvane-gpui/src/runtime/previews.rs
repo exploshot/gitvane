@@ -1,0 +1,162 @@
+use super::*;
+
+impl RepositoryRuntime {
+    pub fn with_preview(mut self, store: Arc<store::SqlStore>, directory: PathBuf) -> Self {
+        self.preview = Some(Arc::new(PreviewHost::new(store, directory)));
+        self
+    }
+
+    pub(crate) fn preview_host(&self) -> Result<Arc<PreviewHost>> {
+        self.preview
+            .clone()
+            .ok_or_else(|| Error::Validation { reason: PREVIEW_SERVICE_UNAVAILABLE.to_owned() })
+    }
+
+    fn preview_operation<T, Fut>(
+        &self,
+        operation: impl FnOnce(Arc<PreviewService>, Arc<DashboardSession>) -> Fut + Send + 'static,
+    ) -> RuntimeFuture<T>
+    where
+        T: Send + 'static,
+        Fut: Future<Output = Result<T>> + Send + 'static,
+    {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move { operation(host?.service(&dashboard)?, dashboard).await })
+    }
+
+    pub fn preview_preflight(
+        &self,
+    ) -> RuntimeFuture<Vec<shared_types::preview::PreviewUnavailable>> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(
+            &self.handle,
+            async move { preview_host::preflight(host?.service(&dashboard)?).await },
+        )
+    }
+
+    pub fn preview_guest_install(&self) -> RuntimeFuture<()> {
+        let host = self.preview_host();
+        run_on(&self.handle, async move { host?.install_guest().await })
+    }
+
+    pub fn preview_open(
+        &self,
+        path: PathBuf,
+        target: PreviewTarget,
+    ) -> RuntimeFuture<PreviewReview> {
+        self.preview_operation(move |service, dashboard| {
+            let PreviewTarget { pull_request_id, revision } = target;
+            preview_host::open(service, dashboard, path, pull_request_id, revision)
+        })
+    }
+
+    pub fn preview_approve(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+        digest: String,
+        approval: PreviewApproval,
+    ) -> RuntimeFuture<PreviewReview> {
+        self.preview_operation(move |service, dashboard| {
+            preview_host::approve(service, dashboard, path, identity, digest, approval)
+        })
+    }
+
+    pub fn preview_configuration_has_comments(&self, path: PathBuf) -> RuntimeFuture<bool> {
+        self.preview_operation(move |service, _| {
+            preview_host::configuration_has_comments(service, path)
+        })
+    }
+
+    pub fn preview_edit(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+        edit: PreviewConfigurationEdit,
+    ) -> RuntimeFuture<PreviewReview> {
+        self.preview_operation(move |service, dashboard| {
+            preview_host::edit(service, dashboard, path, identity, edit)
+        })
+    }
+
+    pub fn preview_export(
+        &self,
+        path: PathBuf,
+        proposal: PreviewProposal,
+    ) -> RuntimeFuture<PreviewExportOutcome> {
+        self.preview_operation(move |service, _| preview_host::export(service, path, proposal))
+    }
+
+    pub fn preview_start(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+    ) -> RuntimeFuture<PreviewSessionOutcome> {
+        self.preview_operation(move |service, _| preview_host::start(service, path, identity))
+    }
+
+    pub fn preview_start_pair(
+        &self,
+        path: PathBuf,
+        identities: [PreviewIdentity; 2],
+    ) -> RuntimeFuture<PreviewPairStart> {
+        self.preview_operation(move |service, _| {
+            preview_host::start_pair(service, path, identities)
+        })
+    }
+
+    pub fn preview_close(&self, identity: PreviewIdentity) -> RuntimeFuture<()> {
+        self.preview_operation(move |service, _| preview_host::close(service, identity))
+    }
+
+    pub fn preview_page_address(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+    ) -> RuntimeFuture<Option<(String, String)>> {
+        self.preview_operation(move |service, _| {
+            preview_host::page_address(service, identity, generation)
+        })
+    }
+
+    pub fn preview_report(
+        &self,
+        source_prefix: String,
+        message: String,
+        changed: Vec<String>,
+    ) -> RuntimeFuture<PreviewAdapterSnapshot> {
+        run_on(&self.handle, preview_host::report(source_prefix, message, changed))
+    }
+
+    pub fn preview_publish(
+        &self,
+        session: (PreviewIdentity, u64),
+        snapshot: PreviewAdapterSnapshot,
+        changed: Vec<String>,
+    ) -> RuntimeFuture<bool> {
+        self.preview_operation(move |service, _| {
+            preview_host::publish(service, session, snapshot, changed)
+        })
+    }
+
+    pub fn preview_stop(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+        generation: u64,
+    ) -> RuntimeFuture<PreviewSessionOutcome> {
+        self.preview_operation(move |service, _| {
+            preview_host::stop(service, path, identity, generation)
+        })
+    }
+
+    pub fn preview_session(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+    ) -> RuntimeFuture<PreviewSessionOutcome> {
+        self.preview_operation(move |service, _| preview_host::session(service, path, identity))
+    }
+}

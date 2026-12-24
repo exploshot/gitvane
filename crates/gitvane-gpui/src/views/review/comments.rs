@@ -1,0 +1,570 @@
+use super::*;
+
+impl ReviewView {
+    pub(super) fn range_gesture(&mut self, gesture: RangeGesture, cx: &mut Context<Self>) {
+        if self.draft_saving() {
+            return;
+        }
+        if gesture == RangeGesture::Clear {
+            self.autoscroll_at = None;
+            self.cancel_draft_composer(cx);
+            cx.notify();
+        } else {
+            let target = self.model.diff_mut().range_gesture(gesture);
+            self.compose(target, ComposerSurface::Diff, cx);
+        }
+        self.sync_escape_watch(cx);
+    }
+
+    pub(super) fn card_range_gesture(&mut self, gesture: RangeGesture, cx: &mut Context<Self>) {
+        if self.draft_saving() {
+            return;
+        }
+        let source = CardLines { constellation: &self.constellation, hunks: &self.card_hunks };
+        let target = self.card_range.apply(&source, gesture);
+        self.compose(target, ComposerSurface::Dialog, cx);
+        self.sync_escape_watch(cx);
+    }
+
+    pub(super) fn range_held(&self) -> bool {
+        self.model.diff().range_held() || self.card_range.held()
+    }
+
+    pub(super) fn draft_saving(&self) -> bool {
+        self.drafts.composer().is_some_and(DraftComposer::saving)
+    }
+
+    pub(super) fn refuse_open_edit(
+        &mut self,
+        summary: &'static str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let open = self.drafts.inline_open() || self.draft_saving();
+        if open {
+            let error = Error::Validation { reason: copy::REVIEW_DRAFT_COMPOSER_OPEN.to_owned() };
+            self.report(summary, &error, cx);
+        }
+        open
+    }
+
+    pub(super) fn compose(
+        &mut self,
+        target: Option<CommentTarget>,
+        surface: ComposerSurface,
+        cx: &mut Context<Self>,
+    ) {
+        if target.is_some() && self.refuse_open_edit(copy::REVIEW_DRAFT_SAVE_FAILED, cx) {
+            return;
+        }
+        if let Some(target) = target.filter(|_| self.drafts.can_comment()) {
+            self.drafts.compose(target, surface);
+            self.model.form_mut().close();
+            self.drafts_changed();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn card_notes(&self, unit: &WalkUnit) -> Vec<CardNote> {
+        let Some(range) = unit.lines else {
+            return Vec::new();
+        };
+        self.drafts.notes_on(&unit.path, range)
+    }
+
+    pub(super) fn card_threads(&self, unit: &WalkUnit) -> Vec<CardThread> {
+        match unit.lines {
+            Some(range) => self.model.threads_on(&unit.path, range),
+            None => Vec::new(),
+        }
+    }
+
+    pub(super) fn card_review(&self, unit: &WalkUnit) -> CardReview {
+        CardReview {
+            progress: self
+                .model
+                .marks_available()
+                .then(|| self.model.marks().progress(&unit.nodes)),
+            notes: self.card_notes(unit),
+            threads: self.card_threads(unit),
+            saving: self.saving_marks,
+            range: self.card_range,
+        }
+    }
+
+    fn revert_target(&self) -> Option<DiffTarget> {
+        let request = self.model.request()?;
+        let new_sha = request.head_oid.clone();
+        Some(match &request.base_oid {
+            Some(old_sha) => DiffTarget::TreeToTree { old_sha: old_sha.clone(), new_sha },
+            None => DiffTarget::EmptyTreeToTree { new_sha },
+        })
+    }
+
+    fn revert_hunk(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
+        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            return;
+        };
+        let operation = self
+            .revert_target()
+            .and_then(|target| self.model.diff().revert_operation(&target, file, hunk));
+        let Some(operation) = operation else {
+            return;
+        };
+        let reverting = self.runtime.mutate_all(path, vec![operation]);
+        self.spawn_tracked(copy::JOB_REVERTING_HUNK, reverting, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report(copy::HUNK_REVERT_FAILED, &error, cx);
+            }
+        });
+    }
+
+    pub(super) fn revert_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
+        let entity = cx.entity();
+        (self.linked.is_some() && self.revert_target().is_some())
+            .then(|| revert_hunk_action(entity, Self::revert_hunk))
+    }
+
+    pub(super) fn save_draft_comment(&mut self, cx: &mut Context<Self>) {
+        let Some(head) = self.current_head() else {
+            return;
+        };
+        let base = self.model.request().and_then(|request| request.base_oid.clone());
+        let save = match self.drafts.begin_save(base, head) {
+            Ok(save) => save,
+            Err(error) => return self.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx),
+        };
+        let saving =
+            self.runtime.save_review_draft_comment(self.model.target().workspace_review(), save);
+        self.spawn_tracked(copy::JOB_SAVING_REVIEW_DRAFT, saving, cx, |view, outcome, cx| {
+            let added = view.drafts.composer().is_some();
+            let resave = match view.drafts.finish_save(outcome) {
+                Ok(()) => {
+                    if added {
+                        view.model.diff_mut().clear_range();
+                        view.card_range.clear();
+                    }
+                    view.drafts.inline_open()
+                }
+                Err(error) => {
+                    view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
+                    false
+                }
+            };
+            view.drafts_changed();
+            view.reload_drafts_if_pending(cx);
+            if resave {
+                view.save_draft_comment(cx);
+            }
+        });
+    }
+
+    pub(super) fn delete_draft_comment(&mut self, index: usize, cx: &mut Context<Self>) {
+        let id = match self.drafts.begin_delete(index) {
+            Ok(id) => id,
+            Err(error) => return self.report(copy::REVIEW_DRAFT_DELETE_FAILED, &error, cx),
+        };
+        let deleting = self.runtime.delete_review_draft_comment(id.clone());
+        self.spawn_tracked(
+            copy::JOB_DELETING_REVIEW_DRAFT,
+            deleting,
+            cx,
+            move |view, outcome, cx| {
+                if let Err(error) = view.drafts.finish_delete(&id, outcome) {
+                    view.report(copy::REVIEW_DRAFT_DELETE_FAILED, &error, cx);
+                }
+                view.drafts_changed();
+                view.reload_drafts_if_pending(cx);
+            },
+        );
+    }
+
+    pub(super) fn recover_draft(&mut self, action: DraftRecoveryAction, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_DRAFT_RECOVERY_FAILED, cx) else {
+            return;
+        };
+        let number = self.model.target().number;
+        let request = match self.drafts.begin_recovery(action, repository, number) {
+            Ok(Some(request)) => request,
+            Ok(None) => return,
+            Err(error) => return self.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx),
+        };
+        let recovering = self.runtime.recover_review_draft(request);
+        self.spawn_tracked(
+            copy::JOB_RECOVERING_REVIEW_DRAFT,
+            recovering,
+            cx,
+            |view, outcome, cx| {
+                view.drafts.finish_operation();
+                match outcome {
+                    Ok(Some(detail)) => view.messages.update(cx, |messages, cx| {
+                        messages.push_lines(
+                            MessageSeverity::Info,
+                            copy::REVIEW_DRAFT_RECONCILED,
+                            &[detail],
+                            cx,
+                        )
+                    }),
+                    Ok(None) => {}
+                    Err(error) => view.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx),
+                }
+                view.reload_drafts_if_pending(cx);
+            },
+        );
+    }
+
+    pub(super) fn drafts_changed(&mut self) {
+        let optional = self.drafts.count() > 0;
+        self.model.form_mut().set_summary_optional(optional);
+        self.model.diff_mut().set_draft_marks(self.drafts.draft_marks());
+        let anchor = self.drafts.diff_composer().map(DraftComposer::anchor);
+        self.model.diff_mut().set_composer(anchor);
+    }
+
+    pub(super) fn cancel_draft_composer(&mut self, cx: &mut Context<Self>) {
+        self.drafts.close_composer();
+        if self.drafts.composer().is_none() {
+            self.model.diff_mut().clear_range();
+            self.card_range.clear();
+        }
+        self.drafts_changed();
+        self.sync_escape_watch(cx);
+    }
+
+    pub(super) fn discard_draft_composer(&mut self, cx: &mut Context<Self>) {
+        let unsaved = self
+            .drafts
+            .diff_composer()
+            .is_some_and(|composer| !composer.saving() && !composer.body().trim().is_empty());
+        self.cancel_draft_composer(cx);
+        if unsaved {
+            self.messages
+                .update(cx, |messages, cx| messages.push_warning(copy::REVIEW_DRAFT_DISCARDED, cx));
+        }
+    }
+
+    pub(super) fn submit(&mut self, cx: &mut Context<Self>) {
+        let Some(verdict) = self.model.form().verdict() else {
+            return self.report(
+                copy::REVIEW_SUBMIT_FAILED,
+                &refused(copy::REVIEW_VERDICT_REQUIRED),
+                cx,
+            );
+        };
+        let Some(repository) = self.repository(copy::REVIEW_SUBMIT_FAILED, cx) else {
+            return;
+        };
+        let synced_repository = repository.clone();
+        let request = match self.model.begin_submit(repository) {
+            Ok(request) => request,
+            Err(error) => return self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx),
+        };
+        let unsent = UnsentReview { verdict, body: request.body.clone() };
+        match self.drafts.begin_submit(&request, verdict) {
+            SubmitRoute::Draft(plan) => {
+                let submitting = self.runtime.submit_review_draft(*plan);
+                self.track_submission(submitting, verdict, Some(unsent), cx);
+            }
+            SubmitRoute::Plain => self.queue_review(request, synced_repository, unsent, cx),
+            SubmitRoute::Refused(reason) => {
+                self.restore_review(unsent);
+                let error = Error::Validation { reason: reason.to_owned() };
+                self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+            }
+        }
+        cx.emit(ReviewEvent::OfflineStateChanged);
+    }
+
+    fn queue_review(
+        &mut self,
+        request: ProviderReviewSubmit,
+        repository: ProviderRepository,
+        unsent: UnsentReview,
+        cx: &mut Context<Self>,
+    ) {
+        let number = request.number;
+        let verdict = unsent.verdict;
+        let queueing = self.runtime.queue_provider_review(request);
+        let runtime = self.runtime.clone();
+        self.spawn_tracked(None, queueing, cx, move |view, outcome, cx| match outcome {
+            Ok(pull_request_id) => {
+                cx.emit(ReviewEvent::OfflineStateChanged);
+                let replaying =
+                    runtime.replay_pull_request_outbox(repository.clone(), pull_request_id, number);
+                let confirmed =
+                    Box::pin(async move { replaying.await.and_then(replay_held).map(|()| true) });
+                view.track_submission(confirmed, verdict, None, cx);
+            }
+            Err(error) => {
+                view.drafts.finish_operation();
+                view.restore_review(unsent);
+                view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+                cx.emit(ReviewEvent::OfflineStateChanged);
+            }
+        });
+    }
+
+    fn track_submission(
+        &mut self,
+        submitting: RuntimeFuture<bool>,
+        verdict: ReviewVerdict,
+        unsent: Option<UnsentReview>,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_tracked(
+            copy::JOB_SUBMITTING_REVIEW,
+            submitting,
+            cx,
+            move |view, outcome, cx| {
+                let outcome = outcome.and_then(|confirmed| {
+                    if confirmed {
+                        Ok(())
+                    } else {
+                        Err(Error::Validation {
+                            reason: copy::REVIEW_SUBMIT_UNCONFIRMED.to_owned(),
+                        })
+                    }
+                });
+                view.drafts.finish_operation();
+                match outcome {
+                    Ok(()) => {
+                        cx.emit(ReviewEvent::Submitted {
+                            target: view.model.target().clone(),
+                            verdict,
+                        });
+                    }
+                    Err(error) => {
+                        if let Some(unsent) = unsent {
+                            view.restore_review(unsent);
+                        }
+                        view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+                        view.reload_drafts_if_pending(cx);
+                        cx.emit(ReviewEvent::OfflineStateChanged);
+                    }
+                }
+            },
+        );
+    }
+
+    fn restore_review(&mut self, unsent: UnsentReview) {
+        let form = self.model.form_mut();
+        form.open(unsent.verdict);
+        form.set_body(unsent.body);
+    }
+
+    pub(super) fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if event.keystroke.key != KEY_ESCAPE
+            || (self.thread_compose.is_none()
+                && self.drafts.dialog_composer().is_some_and(DraftComposer::saving))
+        {
+            return;
+        }
+        if self.thread_compose.is_some() {
+            self.cancel_thread_compose();
+        } else {
+            self.model.form_mut().close();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn type_body(&mut self, body: String) {
+        if let Some(compose) = self.thread_compose.as_mut() {
+            compose.set_body(body);
+        } else if let Some(composer) = self.drafts.composer_mut() {
+            if !composer.saving() {
+                composer.set_body(body);
+            }
+        } else {
+            self.model.form_mut().set_body(body);
+        }
+    }
+
+    pub(super) fn insert_suggestion(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.drafts.diff_composer().map(|composer| composer.target().clone())
+        else {
+            return;
+        };
+        let lines = (target.side == DiffSide::New)
+            .then(|| self.model.diff().new_side_lines(&target.path, target.first, target.line))
+            .flatten();
+        match (lines, self.drafts.composer_mut()) {
+            (Some(lines), Some(composer)) => composer.append_suggestion(&lines),
+            _ => {
+                let error = Error::Validation {
+                    reason: copy::REVIEW_DRAFT_SUGGESTION_UNAVAILABLE.to_owned(),
+                };
+                self.report(copy::SUGGESTION_AUTHOR_FAILED, &error, cx);
+            }
+        }
+    }
+
+    pub(super) fn apply_suggestion(&mut self, at: CommentRef, cx: &mut Context<Self>) {
+        let Some(checkout) = self.drafts.checkout_path().map(PathBuf::from) else {
+            let error = Error::Validation { reason: copy::SUGGESTION_APPLY_UNLINKED.to_owned() };
+            self.report(copy::SUGGESTION_APPLY_FAILED, &error, cx);
+            return;
+        };
+        let request = match self.model.suggestion_request(at, self.current_head()) {
+            Ok(request) => request,
+            Err(error) => {
+                self.report(copy::SUGGESTION_APPLY_FAILED, &error, cx);
+                return;
+            }
+        };
+        let applying = self.runtime.apply_suggestion(checkout, request);
+        self.spawn_tracked(copy::JOB_APPLYING_SUGGESTION, applying, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report(copy::SUGGESTION_APPLY_FAILED, &error, cx);
+            }
+            cx.notify();
+        });
+    }
+
+    pub(super) fn open_thread_compose(
+        &mut self,
+        target: shared_errors::Result<(ThreadComposeKind, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.thread_compose.as_ref().is_some_and(ThreadCompose::saving) {
+            return;
+        }
+        match target {
+            Ok((kind, body)) => self.thread_compose = Some(ThreadCompose::new(kind, body)),
+            Err(error) => self.report(copy::THREAD_WRITE_FAILED, &error, cx),
+        }
+    }
+
+    pub(super) fn comment_now(&mut self, cx: &mut Context<Self>) {
+        let Some(composer) = self.drafts.diff_composer() else {
+            return;
+        };
+        if composer.saving() || composer.block().is_some() {
+            return;
+        }
+        if self.thread_compose.is_some() {
+            let error = Error::Validation { reason: copy::THREAD_COMPOSE_OPEN.to_owned() };
+            self.report(copy::THREAD_WRITE_FAILED, &error, cx);
+            return;
+        }
+        let mut compose = ThreadCompose::new(composer.thread_kind(), composer.body().to_owned());
+        self.cancel_draft_composer(cx);
+        compose.begin_saving();
+        let write = compose.write();
+        self.thread_compose = Some(compose);
+        self.write_thread(write, cx);
+    }
+
+    pub(super) fn submit_thread_compose(&mut self, cx: &mut Context<Self>) {
+        let Some(compose) = self.thread_compose.as_mut() else {
+            return;
+        };
+        if compose.saving() || compose.block().is_some() {
+            return;
+        }
+        let write = compose.write();
+        compose.begin_saving();
+        self.write_thread(write, cx);
+    }
+
+    pub(super) fn write_thread(&mut self, write: ThreadWrite, cx: &mut Context<Self>) {
+        let owns_compose = write.is_compose();
+        let key = match self.model.write_key(&write) {
+            Ok(key) => key,
+            Err(error) => {
+                self.finish_thread_write(None, owns_compose, false);
+                self.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                return;
+            }
+        };
+        let Some(repository) = self.repository(copy::THREAD_WRITE_FAILED, cx) else {
+            self.finish_thread_write(None, owns_compose, false);
+            return;
+        };
+        if key.as_ref().is_some_and(|key| self.threads_writing.contains(key)) {
+            self.finish_thread_write(None, owns_compose, false);
+            let error = Error::Validation { reason: copy::THREAD_WRITE_BUSY.to_owned() };
+            self.report(copy::THREAD_WRITE_FAILED, &error, cx);
+            return;
+        }
+        let request = match self.model.comment_write(&write, repository, self.current_head()) {
+            Ok(request) => request,
+            Err(error) => {
+                self.finish_thread_write(None, owns_compose, false);
+                self.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                return;
+            }
+        };
+        self.model.diff_mut().dismiss_prompt();
+        self.threads_writing.extend(key.clone());
+        let writing = self.runtime.write_provider_review_comment(request);
+        self.spawn_tracked(
+            copy::JOB_WRITING_REVIEW_COMMENT,
+            writing,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(receipt) if receipt.confirmed => {
+                        view.finish_thread_write(key.clone(), owns_compose, true);
+                        let generation = view.model.generation();
+                        view.load_comments(generation, cx);
+                    }
+                    Ok(_) => {
+                        view.finish_thread_write(key.clone(), owns_compose, false);
+                        let error =
+                            Error::Validation { reason: copy::THREAD_WRITE_UNCONFIRMED.to_owned() };
+                        view.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                    }
+                    Err(error) => {
+                        view.finish_thread_write(key.clone(), owns_compose, false);
+                        view.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    pub(super) fn bridge_comment_to_agent(&mut self, at: CommentRef, cx: &mut Context<Self>) {
+        let (review_ref, comment_id, body) = match self.model.agent_bridge_fields(at) {
+            Ok(fields) => fields,
+            Err(error) => return self.report(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx),
+        };
+        let bridging = self.runtime.bridge_review_comment(review_ref, comment_id, body);
+        self.spawn_tracked(
+            copy::JOB_BRIDGING_REVIEW_COMMENT,
+            bridging,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(_) => view.messages.update(cx, |messages, cx| {
+                    messages.push_severity(
+                        MessageSeverity::Info,
+                        copy::REVIEW_AGENT_BRIDGE_SENT,
+                        None,
+                        None,
+                        cx,
+                    )
+                }),
+                Err(error) => view.report(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx),
+            },
+        );
+    }
+
+    pub(super) fn cancel_thread_compose(&mut self) {
+        if self.thread_compose.as_ref().is_some_and(|compose| !compose.saving()) {
+            self.thread_compose = None;
+        }
+    }
+
+    fn finish_thread_write(&mut self, key: Option<WriteKey>, owns_compose: bool, confirmed: bool) {
+        if let Some(key) = key {
+            self.threads_writing.remove(&key);
+        }
+        if !owns_compose {
+            return;
+        }
+        if confirmed {
+            self.thread_compose = None;
+        } else if let Some(compose) = self.thread_compose.as_mut() {
+            compose.end_saving();
+        }
+    }
+}

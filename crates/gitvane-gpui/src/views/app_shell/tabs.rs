@@ -1,0 +1,492 @@
+use super::*;
+
+impl AppShell {
+    fn keeps_conflict_choices(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let refused = self
+            .tabs
+            .get(index)
+            .and_then(OpenRepository::view)
+            .cloned()
+            .is_some_and(|view| !view.update(cx, RepositoryView::guard_conflicts_choices));
+        if refused {
+            self.select_tab(index, cx);
+        }
+        refused
+    }
+
+    pub(super) fn quit_or_ask(&mut self, cx: &mut Context<Self>) {
+        let open = self.tabs.tabs().len();
+        if !(0..open).any(|index| self.keeps_conflict_choices(index, cx)) {
+            cx.propagate();
+        }
+    }
+
+    pub(super) fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.keeps_conflict_choices(index, cx) {
+            return;
+        }
+        self.retire_tab_messages(index, cx);
+        let Some(closed) = self.tabs.close(index) else {
+            return;
+        };
+        self.review_origins.remove(&closed.key());
+        self.foreign_active = None;
+        if self.tabs.is_empty() {
+            self.history.forget(ShellPage::Workspace);
+            self.history.record(ShellPage::Dashboard);
+            self.navigation.reveal(ShellPage::Dashboard);
+            self.sync_dashboard_refresh(cx);
+        }
+        self.tab_changed(cx);
+    }
+
+    pub(super) fn move_active_tab(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.navigation.page() != ShellPage::Workspace {
+            return;
+        }
+        if self.tabs.move_active(delta) {
+            self.tab_changed(cx);
+        }
+    }
+
+    pub(super) fn close_active_tab(&mut self, cx: &mut Context<Self>) {
+        if self.navigation.page() != ShellPage::Workspace {
+            return;
+        }
+        if let Some(index) = self.tabs.active_index() {
+            self.close_tab(index, cx);
+        }
+    }
+
+    pub(super) fn repository_opening(&self, cx: &Context<Self>) -> bool {
+        self.dashboard.read(cx).is_opening()
+    }
+
+    pub(super) fn remove_unavailable(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let shell = cx.entity().downgrade();
+        self.dashboard.update(cx, |dashboard, cx| {
+            dashboard.remove_recent_then(
+                path.display().to_string(),
+                move |cx| {
+                    if let Some(shell) = shell.upgrade() {
+                        shell.update(cx, |shell, cx| {
+                            shell.close_tab_for(&TabKey::Repository(path), cx)
+                        });
+                    }
+                },
+                cx,
+            )
+        });
+    }
+
+    pub(super) fn close_tab_for(&mut self, key: &TabKey, cx: &mut Context<Self>) {
+        if let Some(index) = self.tabs.index_of(key) {
+            self.close_tab(index, cx);
+        }
+    }
+
+    fn tab_of_view(&self, view: EntityId) -> Option<usize> {
+        self.tabs
+            .tabs()
+            .iter()
+            .position(|open| open.view().is_some_and(|candidate| candidate.entity_id() == view))
+    }
+
+    pub(super) fn close_view(&mut self, view: EntityId, cx: &mut Context<Self>) {
+        if let Some(index) = self.tab_of_view(view) {
+            self.close_tab(index, cx);
+        }
+    }
+
+    pub(super) fn show_repository(
+        &mut self,
+        repository: &Entity<RepositoryView>,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.tabs.tabs().iter().position(|tab| tab.view() == Some(repository));
+        if let Some(index) = shown {
+            self.select_tab(index, cx);
+        }
+    }
+
+    pub(super) fn select_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.tabs.activate(index) {
+            self.foreign_active = None;
+            self.select_page(ShellPage::Workspace, cx);
+            self.tab_changed(cx);
+        }
+    }
+
+    pub(super) fn dismiss_ticket_cards(&self, cx: &mut Context<Self>) {
+        for view in self.open_repository_views() {
+            view.update(cx, |view, cx| view.dismiss_ticket_card(cx));
+        }
+        for review in self.tabs.tabs().iter().filter_map(OpenRepository::review) {
+            review.update(cx, |review, _| review.release_escape_watch());
+        }
+    }
+
+    fn attach_reviews(&self, cx: &mut Context<Self>) {
+        let repositories = self.open_repository_views();
+        for review in self.tabs.tabs().iter().filter_map(OpenRepository::review) {
+            let linked = review.read(cx).unattached_target().and_then(|target| {
+                repositories.iter().find(|view| view.read(cx).is_linked_to_target(target))
+            });
+            if let Some(repository) = linked.cloned() {
+                review.update(cx, |review, cx| review.attach_repository(repository, cx));
+            }
+        }
+    }
+
+    pub(super) fn tab_changed(&mut self, cx: &mut Context<Self>) {
+        self.dismiss_ticket_cards(cx);
+        self.attach_reviews(cx);
+        self.show_tabs(cx);
+        self.persist_tabs(cx);
+    }
+
+    fn report_host_lookups(&mut self, cx: &mut Context<Self>) {
+        let remote = self.remote_runtime();
+        let mut lookups: Vec<(String, Option<String>)> = Vec::new();
+        for open in self.tabs.tabs() {
+            tab_status(open, remote.as_deref(), &self.remote_health, |endpoint, host| {
+                let failure = host
+                    .as_ref()
+                    .err()
+                    .filter(|error| !matches!(error, Error::RemoteSessionUnavailable))
+                    .map(ToString::to_string);
+                lookups.push((endpoint.to_owned(), failure));
+            });
+        }
+        for (endpoint, failure) in lookups {
+            match failure {
+                Some(detail) if self.host_lookup_reports.first_report(&endpoint, &detail) => {
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push(copy::TAB_HOST_LOOKUP_FAILED, Some(detail), cx)
+                    });
+                }
+                Some(_) => {}
+                None => self.host_lookup_reports.recovered(&endpoint),
+            }
+        }
+    }
+
+    fn show_tabs(&mut self, cx: &mut Context<Self>) {
+        self.tab_drag = None;
+        self.last_repository = self.shown_repository().map(|(_, path)| path.to_path_buf());
+        let open = self.repository_tabs().map(|(_, path)| path.to_path_buf()).collect();
+        self.dashboard.update(cx, |dashboard, cx| dashboard.set_open_tabs(open, cx));
+        self.sync_agent_repositories(cx);
+        self.report_host_lookups(cx);
+        self.build_active_view(cx);
+        self.refresh_settings_target(cx);
+        self.show_page(cx);
+    }
+
+    pub(super) fn review_origin(&self, key: &TabKey) -> Option<ReviewOrigin> {
+        if self.navigation.page() != ShellPage::Workspace {
+            return Some(ReviewOrigin::Page(self.navigation.page()));
+        }
+        let active = self.tabs.active().map(TabEntry::key).filter(|active| active != key)?;
+        Some(ReviewOrigin::Tab(active))
+    }
+
+    pub(super) fn repository_tabs(&self) -> impl Iterator<Item = (&OpenRepository, &Path)> {
+        self.tabs.tabs().iter().filter_map(|tab| tab.path().map(|path| (tab, path)))
+    }
+
+    pub(super) fn shown_repository(&self) -> Option<(&OpenRepository, &Path)> {
+        let last = self.last_repository.as_deref();
+        let active = self.tabs.active().and_then(|open| open.path().map(|path| (open, path)));
+        active.or_else(|| self.repository_tabs().find(|(_, path)| Some(*path) == last))
+    }
+
+    pub(super) fn sync_agent_repositories(&mut self, cx: &mut Context<Self>) {
+        let Some(agents) = &self.agents else {
+            return;
+        };
+        let choices = self
+            .repository_tabs()
+            .map(|(tab, path)| RepositoryChoice {
+                path: path.to_path_buf(),
+                label: tab.label.to_string(),
+            })
+            .collect();
+        let active = self.shown_repository().map(|(_, path)| path.to_path_buf());
+        agents.update(cx, |view, cx| view.set_repositories(choices, active.as_deref(), cx));
+    }
+
+    fn build_active_view(&mut self, cx: &mut Context<Self>) {
+        let Some(runtime) = self.repository_runtime.clone() else {
+            return;
+        };
+        let Some(TabBody::Repository { path, content: TabContent::Deferred }) =
+            self.tabs.active().map(|open| &open.body)
+        else {
+            return;
+        };
+        let path = path.clone();
+        let display = match repository_display(&path, runtime.remote().map(|remote| &**remote)) {
+            Ok(display) => display,
+            Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
+        };
+        let view = self.build_view(runtime, path, display, cx);
+        if let Some(TabBody::Repository { content, .. }) =
+            self.tabs.active_mut().map(|open| &mut open.body)
+        {
+            *content = TabContent::Open(view);
+        }
+    }
+
+    pub(super) fn sync_footer_review(&self, cx: &mut Context<Self>) {
+        let label = match self.navigation.page() {
+            ShellPage::Workspace => self.tabs.active().and_then(|open| match open.review() {
+                Some(_) => Some(open.label.clone()),
+                None => open.view().and_then(|view| view.read(cx).review_label()),
+            }),
+            ShellPage::Dashboard
+            | ShellPage::PullRequests
+            | ShellPage::Agents
+            | ShellPage::Settings => None,
+        };
+        let repository = match self.navigation.page() {
+            ShellPage::Workspace => self
+                .tabs
+                .active()
+                .and_then(OpenRepository::view)
+                .map(|view| view.read(cx).footer_label()),
+            _ => None,
+        };
+        let branch = self
+            .tabs
+            .active()
+            .and_then(OpenRepository::view)
+            .and_then(|view| view.read(cx).footer_branch(cx));
+        self.footer.update(cx, |footer, cx| {
+            footer.set_branch(branch, cx);
+            footer.set_review_label(label, cx);
+            footer.set_repository(repository, cx);
+        });
+    }
+
+    pub(super) fn push_tab(&mut self, body: TabBody, label: SharedString) -> Result<(), Error> {
+        let surface = WORKSPACE_TAB_SURFACE.to_owned();
+        self.fresh_tab_id()
+            .map(|id| self.tabs.open(OpenRepository { body, reconnect: None, label, id, surface }))
+    }
+
+    fn fresh_tab_id(&self) -> Result<String, Error> {
+        let highest = self
+            .tabs
+            .tabs()
+            .iter()
+            .map(|open| open.id.as_str())
+            .chain(self.foreign.iter().map(|(_, tab)| tab.id.as_str()))
+            .filter_map(|id| id.strip_prefix(TAB_ID_PREFIX)?.parse::<u64>().ok())
+            .fold(0, u64::max);
+        let next = highest
+            .checked_add(1)
+            .ok_or_else(|| Error::Validation { reason: copy::TAB_ID_EXHAUSTED.to_owned() })?;
+        Ok(format!("{TAB_ID_PREFIX}{next}"))
+    }
+
+    fn session_snapshot(&self) -> Result<WorkspaceSession, Error> {
+        let mut tabs = self
+            .repository_tabs()
+            .map(|(open, path)| {
+                Ok(WorkspaceTab {
+                    id: open.id.clone(),
+                    title: open.label.to_string(),
+                    repository_path: Some(match &open.reconnect {
+                        Some(reconnect) => reconnect.clone(),
+                        None => path_text(path)?.to_owned(),
+                    }),
+                    surface: open.surface.clone(),
+                    review: None,
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let shown_active = self.shown_repository().map(|(open, _)| open.id.clone());
+        for (position, tab) in &self.foreign {
+            tabs.insert((*position).min(tabs.len()), tab.clone());
+        }
+        let shown_active = shown_active.filter(|_| !self.on_dashboard());
+        let active_tab_id = self.foreign_active.clone().or(shown_active);
+        Ok(WorkspaceSession { tabs, active_tab_id })
+    }
+
+    fn on_dashboard(&self) -> bool {
+        self.navigation.underlying() == ShellPage::Dashboard
+    }
+
+    pub(super) fn persist_shown_page(&mut self, cx: &mut Context<Self>) {
+        if !self.tabs.is_empty() && self.on_dashboard() != self.saved_on_dashboard {
+            self.persist_tabs(cx);
+        }
+    }
+
+    fn persist_tabs(&mut self, cx: &mut Context<Self>) {
+        self.saved_on_dashboard = self.on_dashboard();
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let written =
+            self.session_snapshot().and_then(|session| put_workspace_session(&store, &session));
+        match written {
+            Ok(()) => self.session_save_failed = false,
+            Err(error) => {
+                if !std::mem::replace(&mut self.session_save_failed, true) {
+                    self.report(copy::TAB_SESSION_SAVE_FAILED, error, cx);
+                }
+            }
+        }
+    }
+
+    pub fn restore_tabs(&mut self, cx: &mut Context<Self>) {
+        let (Some(store), Some(runtime)) = (self.store.clone(), self.repository_runtime.clone())
+        else {
+            return;
+        };
+        let restore = app_settings(&store)
+            .map(|settings| settings.general.restore_session_on_launch)
+            .and_then(|enabled| if enabled { get_workspace_session(&store) } else { Ok(None) });
+        match restore {
+            Ok(Some(session)) => self.adopt_session(session, cx),
+            Ok(None) => {}
+            Err(error) => self.report(copy::TAB_SESSION_RESTORE_FAILED, error, cx),
+        }
+        self.restore_grants(runtime, cx);
+    }
+
+    fn restore_grants(&mut self, runtime: RepositoryRuntime, cx: &mut Context<Self>) {
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        let restoring = runtime.restore_grants();
+        spawn_tracked_with(
+            jobs,
+            self.messages.clone(),
+            Some(copy::JOB_RESTORING_ACCESS),
+            JobTracking::finished(),
+            restoring,
+            cx,
+            move |shell, outcome, cx| shell.grants_restored(&runtime, outcome, cx),
+        );
+    }
+
+    fn grants_restored(
+        &mut self,
+        runtime: &RepositoryRuntime,
+        outcome: Result<(), Error>,
+        cx: &mut Context<Self>,
+    ) {
+        let granted = match outcome {
+            Ok(()) => true,
+            Err(error) => {
+                self.report(copy::GRANT_RESTORE_FAILED, error, cx);
+                false
+            }
+        };
+        let mut failures = Vec::new();
+        for open in self.tabs.iter_mut() {
+            if let TabBody::Repository { path, content } = &mut open.body
+                && matches!(content, TabContent::Restoring)
+            {
+                *content = match granted.then(|| runtime.common_directory(path)) {
+                    Some(Ok(_)) => TabContent::Deferred,
+                    Some(Err(error)) => {
+                        failures.push(format!("{}: {error}", path.display()));
+                        TabContent::Unavailable(unavailable_reason(&error), None)
+                    }
+                    None => TabContent::Unavailable(None, None),
+                };
+            }
+        }
+        if !failures.is_empty() {
+            self.report_lines(copy::TAB_RESTORE_UNAVAILABLE, &failures, cx);
+        }
+        self.show_tabs(cx);
+    }
+
+    fn adopt_session(&mut self, session: WorkspaceSession, cx: &mut Context<Self>) {
+        let WorkspaceSession { tabs, active_tab_id } = session;
+        let active_id = match active_tab_id {
+            Some(id) if tabs.iter().any(|tab| tab.id == id) => Some(id),
+            Some(_) => tabs.first().map(|tab| tab.id.clone()),
+            None => None,
+        };
+        let mut active_shown = None;
+        let mut refused = Vec::new();
+        let remote = self.remote_runtime();
+        for (position, tab) in tabs.into_iter().enumerate() {
+            let shown = match shown_repository(&tab, remote.as_deref()) {
+                Ok(shown) => shown,
+                Err(error) => {
+                    refused.push(format!("{}: {error}", tab.id));
+                    None
+                }
+            };
+            match shown.filter(|(path, _)| self.tabs.index_of_path(path).is_none()) {
+                Some((path, label)) => {
+                    if active_id.as_deref() == Some(tab.id.as_str()) {
+                        active_shown = Some(self.tabs.len());
+                    }
+                    self.tabs.open(OpenRepository {
+                        body: TabBody::Repository { path, content: TabContent::Restoring },
+                        reconnect: None,
+                        label,
+                        id: tab.id,
+                        surface: tab.surface,
+                    });
+                }
+                None => self.foreign.push((position, tab)),
+            }
+        }
+        match active_shown {
+            Some(index) => {
+                self.tabs.activate(index);
+                self.navigation.reveal(ShellPage::Workspace);
+                self.history.record(ShellPage::Workspace);
+            }
+            None => {
+                self.tabs.activate(0);
+                self.foreign_active = active_id;
+                self.navigation.reveal(ShellPage::Dashboard);
+                self.saved_on_dashboard = true;
+            }
+        }
+        if !refused.is_empty() {
+            self.report_lines(copy::TAB_RESTORE_UNSUPPORTED, &refused, cx);
+        }
+        self.show_tabs(cx);
+    }
+
+    pub(super) fn begin_tab_drag(&mut self, index: usize, event: &MouseDownEvent) {
+        self.tab_pointer = (f32::from(event.position.x), f32::from(event.position.y));
+        let rects: Vec<TabRect<usize>> = self
+            .tab_scroll
+            .tab_rects()
+            .iter()
+            .enumerate()
+            .map(|(key, bounds)| TabRect {
+                key,
+                left: f32::from(bounds.origin.x),
+                width: f32::from(bounds.size.width),
+            })
+            .collect();
+        self.tab_drag = (rects.len() == self.tabs.len() && index < rects.len()).then(|| {
+            TabDrag::begin(
+                index,
+                f32::from(event.position.x) - self.tab_scroll.offset_x(),
+                f32::from(event.position.y),
+                rects,
+                theme::SPACE_8_PX,
+            )
+        });
+    }
+
+    pub(super) fn cancel_tab_drag(&mut self, cx: &mut Context<Self>) {
+        if let Some(drag) = self.tab_drag.as_mut() {
+            drag.cancel();
+            cx.notify();
+        }
+    }
+}

@@ -1,0 +1,817 @@
+use super::*;
+
+impl RepositoryView {
+    pub(super) fn load_identity(&mut self, cx: &mut Context<Self>) {
+        if self.coalesced(LoadKind::Identity) {
+            return;
+        }
+        let loading = self.runtime.commit_identity(self.path.clone());
+        self.spawn_single_flight(
+            LoadKind::Identity,
+            copy::JOB_LOADING_IDENTITY,
+            loading,
+            cx,
+            move |view, outcome, cx| view.apply_identity(outcome, cx),
+        );
+    }
+
+    fn apply_identity(&mut self, outcome: Result<Option<CommitIdentity>>, cx: &mut Context<Self>) {
+        match outcome {
+            Ok(identity) => self.identity = identity,
+            Err(error) => push_failure(&self.messages, copy::IDENTITY_LOAD_FAILED, &error, cx),
+        }
+    }
+
+    pub(super) fn load_commit_prefix(&mut self, cx: &mut Context<Self>) {
+        let generation = self.insight_loads.begin();
+        let message =
+            Some(self.composer.commit_summary().trim().to_owned()).filter(|text| !text.is_empty());
+        let delay =
+            if message.is_some() { theme::MESSAGE_INSIGHTS_DEBOUNCE } else { Duration::ZERO };
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(delay).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.read_commit_prefix(generation, message, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn read_commit_prefix(
+        &mut self,
+        generation: u64,
+        message: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.insight_loads.admits(generation) {
+            return;
+        }
+        let loading = self.runtime.message_insights(self.path.clone(), message);
+        self.spawn_single_flight(
+            LoadKind::MessageInsights,
+            copy::JOB_LOADING_MESSAGE_INSIGHTS,
+            loading,
+            cx,
+            move |view, outcome, cx| view.apply_commit_prefix(generation, outcome, cx),
+        );
+    }
+
+    fn apply_commit_prefix(
+        &mut self,
+        generation: u64,
+        outcome: Result<MessageInsights>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.insight_loads.admits(generation) {
+            return;
+        }
+        self.commit_prefix = None;
+        match outcome {
+            Ok(insights) => {
+                self.commit_prefix = commit_prefix(&insights);
+                self.sync_notices(
+                    MESSAGE_INSIGHTS_NOTICE_GROUP,
+                    MessageKind::MessageInsightsNotice,
+                    &message_notices(&insights),
+                    cx,
+                );
+            }
+            Err(error) => {
+                self.sync_notices(
+                    MESSAGE_INSIGHTS_NOTICE_GROUP,
+                    MessageKind::MessageInsightsNotice,
+                    &[],
+                    cx,
+                );
+                self.report_operation_error(copy::MESSAGE_INSIGHTS_FAILED, &error, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn apply_suggestion(&mut self, cx: &mut Context<Self>) {
+        if let Some(prefix) = &self.commit_prefix {
+            self.composer.apply_prefix(prefix);
+            self.composer_focus = Some(ComposerField::Summary);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn select_working(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.release_source(cx) {
+            return;
+        }
+        let Some(row) = self.shown_mut().select(index) else {
+            return;
+        };
+        let side = row.group;
+        let title = row.entry.title.clone();
+        self.supersede_reveal();
+        self.open_diff(cx);
+        self.pending_file = Some(title);
+        self.clear_selection();
+        self.load_working_diff(side, cx);
+        self.select_dependency_file();
+        cx.notify();
+    }
+
+    pub(super) fn working_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(PullRequestKey::Move(movement)) = self.working_keys.resolve(&event.keystroke)
+        else {
+            return;
+        };
+        if let Some(index) = self.shown().move_target(movement) {
+            self.select_working(index, cx);
+            if self.shown().is_selected(index)
+                && let Some((slot, position)) = self.shown().section_position(index)
+            {
+                reveal_row(&self.working_scrolls[slot], position, theme::COMMIT_ROW_HEIGHT_PX);
+            }
+            cx.stop_propagation();
+        }
+    }
+
+    fn enter_working_side(&mut self, side: WorkingGroup) {
+        self.working_side = Some(side);
+        self.pending_discard = None;
+        self.source.close_unless_dirty();
+        match side {
+            WorkingGroup::Unstaged | WorkingGroup::Untracked => {
+                self.dependencies_mut(DiffSlot::History).set_working()
+            }
+            WorkingGroup::Staged | WorkingGroup::Conflicted => {
+                self.dependencies_mut(DiffSlot::History).clear()
+            }
+        }
+    }
+
+    pub(super) fn scoped_working_diff(&self, side: WorkingGroup) -> RuntimeFuture<Vec<DiffFile>> {
+        let selected = self.shown().selected_path().or_else(|| self.diff.focused_path());
+        self.scoped_diff(self.shown_path(), side.diff_target(), selected.map(str::to_owned))
+    }
+
+    pub(super) fn scoped_diff(
+        &self,
+        path: PathBuf,
+        target: DiffTarget,
+        file: Option<String>,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        let live = matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead);
+        let ignore_whitespace = self.diff.ignore_whitespace() && !live;
+        let read = diff_read(self.diff.scope(), file);
+        self.runtime.scoped_diff(path, target, read, ignore_whitespace)
+    }
+
+    pub fn set_diff_scope(&mut self, scope: DiffScope, cx: &mut Context<Self>) {
+        if self.diff.scope() != scope {
+            self.diff.set_scope(scope);
+            self.review_diff.set_scope(scope);
+            self.local_review.select_file(self.review_diff.focused());
+            self.reload_open_diff(cx);
+        }
+    }
+
+    pub(super) fn reload_open_diff(&mut self, cx: &mut Context<Self>) {
+        if self.range_files().is_some() {
+            if let Some(index) = self.compare_file {
+                self.select_compare_file(index, cx);
+            }
+        } else if self.diff.reloads_in_place() {
+            if let Some(side) = self.working_side {
+                self.refresh_working_diff(side, cx);
+            }
+        } else if !self.comparing()
+            && let Some((path, _)) = self.revision_file()
+        {
+            self.load_commit_file(path, cx);
+        }
+    }
+
+    pub(super) fn load_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
+        self.enter_working_side(side);
+        let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
+        self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        let loading = self.scoped_working_diff(side);
+        self.spawn_single_flight(
+            LoadKind::Diff { review: false },
+            copy::JOB_LOADING_WORKING_DIFF,
+            loading,
+            cx,
+            move |view, outcome, cx| view.apply_diff(generation, outcome, DiffSlot::History, cx),
+        );
+    }
+
+    pub(super) fn toggle_working(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(plan) = self.shown_mut().toggle(index) {
+            self.run_mutation(plan, None, cx);
+        }
+    }
+
+    fn bulk_working(&mut self, group: WorkingGroup, cx: &mut Context<Self>) {
+        if let Some(plan) = self.shown_mut().bulk(group) {
+            self.run_mutation(plan, None, cx);
+        }
+    }
+
+    pub(super) fn release_source(&mut self, cx: &mut Context<Self>) -> bool {
+        let released = self.source.close_unless_dirty();
+        if !released {
+            push_note(&self.messages, copy::SOURCE_UNSAVED_EDIT, None, cx);
+        }
+        released
+    }
+
+    pub(super) fn run_mutation(
+        &mut self,
+        plan: WorkingMutation,
+        action: Option<ComposerAction>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.release_source(cx) {
+            return;
+        }
+        if let Some(plan) = self.shown_mut().start(plan, action.is_some()) {
+            self.spawn_mutation(plan, action, cx);
+        }
+    }
+
+    fn spawn_mutation(
+        &mut self,
+        plan: WorkingMutation,
+        action: Option<ComposerAction>,
+        cx: &mut Context<Self>,
+    ) {
+        let WorkingMutation { job, failure, operations, follow } = plan;
+        if let Some((group, _)) = &follow
+            && self.working_side.is_some_and(|current| current != *group)
+        {
+            self.enter_working_side(*group);
+        }
+        let target = self.working_target();
+        let path = self.shown_path();
+        let retry_operations = operations.clone();
+        let running = self.runtime.mutate_all(path.clone(), operations);
+        self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
+            view.load_undo_steps(cx);
+            let current = target == WorkingTarget::Current || view.inspects(&path);
+            if current {
+                view.working_model_mut(target).finish();
+            }
+            match outcome {
+                Ok(results) => {
+                    view.report_stage_warnings(&results, cx);
+                    if let Some(capture) = discard_capture(&results) {
+                        view.announce_discard(
+                            discard_summary(&retry_operations).text(),
+                            &capture,
+                            path.clone(),
+                            cx,
+                        );
+                    }
+                    view.finish_mutation(action, path, cx);
+                }
+                Err(error) => {
+                    let prompt = save_required_mutation(
+                        &error,
+                        job,
+                        failure,
+                        &retry_operations,
+                        follow,
+                        path.clone(),
+                    );
+                    match (current || action.is_some(), prompt) {
+                        (true, Some(prompt)) if view.discard_prompt.is_none() => {
+                            view.open_discard_prompt(prompt, cx)
+                        }
+                        (true, _) => view.fail_mutation(failure, action, error, cx),
+                        (false, Some(_)) => view.fail_mutation(failure, action, error, cx),
+                        (false, None) => {}
+                    }
+                }
+            }
+        });
+    }
+
+    fn report_stage_warnings(&mut self, results: &[MutationResult], cx: &mut Context<Self>) {
+        let lines: Vec<String> = results
+            .iter()
+            .filter_map(|result| match result {
+                MutationResult::StagePathspec(outcome) => Some(&outcome.warnings),
+                _ => None,
+            })
+            .flatten()
+            .map(|warning| match warning {
+                StagePathspecWarning::EmbeddedRepository { path } => path.clone(),
+            })
+            .collect();
+        if !lines.is_empty() {
+            self.messages.update(cx, |messages, cx| {
+                messages.push_lines(
+                    MessageSeverity::Warning,
+                    copy::STAGE_EMBEDDED_REPOSITORY,
+                    &lines,
+                    cx,
+                )
+            });
+        }
+    }
+
+    fn finish_mutation(
+        &mut self,
+        action: Option<ComposerAction>,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            Some(action) => {
+                self.composer.reset_commit();
+                self.reload(cx);
+                if self.inspects(&path) {
+                    self.load_working(WorkingTarget::Inspected, cx);
+                }
+                if action == ComposerAction::CommitAndPush {
+                    self.push_committed(path, cx);
+                }
+            }
+            None if self.shown_path() == path => self.refresh_working(cx),
+            None => {}
+        }
+        cx.notify();
+    }
+
+    fn fail_mutation(
+        &mut self,
+        failure: &'static str,
+        action: Option<ComposerAction>,
+        error: Error,
+        cx: &mut Context<Self>,
+    ) {
+        if action.is_none() {
+            self.refresh_working(cx);
+        }
+        push_failure(&self.messages, failure, &error, cx);
+        cx.notify();
+    }
+
+    fn hunk_mutation(
+        &mut self,
+        action: HunkKind,
+        file: usize,
+        hunk: usize,
+        cx: &mut Context<Self>,
+    ) {
+        match self.diff.hunk_selection(file, hunk) {
+            Some(selection) => {
+                self.run_mutation(WorkingMutation::for_hunk(action, selection), None, cx)
+            }
+            None => self.report_hunk_not_actionable(cx),
+        }
+    }
+
+    fn report_hunk_not_actionable(&self, cx: &mut Context<Self>) {
+        push_note(&self.messages, copy::HUNK_NOT_ACTIONABLE, None, cx);
+    }
+
+    fn toggle_line(&mut self, anchor: LineAnchor, cx: &mut Context<Self>) {
+        self.diff.toggle_line(anchor);
+        cx.notify();
+    }
+
+    pub(super) fn line_action(&self, cx: &mut Context<Self>) -> Option<LineAction> {
+        self.working_side.filter(|side| side.selects_lines())?;
+        Some(Self::bind(&cx.entity(), Self::toggle_line))
+    }
+
+    fn request_discard(
+        &mut self,
+        file: usize,
+        hunk: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.diff.discard_target(file, hunk) {
+            Some(target) => {
+                self.pending_discard = Some(target);
+                window.focus(&self.discard_focus, cx);
+            }
+            None => self.report_hunk_not_actionable(cx),
+        }
+        cx.notify();
+    }
+
+    fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.root_focus, cx);
+        if let Some(DiscardTarget { selection, .. }) = self.pending_discard.take() {
+            self.run_mutation(WorkingMutation::for_hunk(HunkKind::Discard, selection), None, cx);
+        }
+        cx.notify();
+    }
+
+    fn cancel_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_discard = None;
+        window.focus(&self.root_focus, cx);
+        cx.notify();
+    }
+
+    pub(super) fn discard_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let entity = cx.entity();
+        self.pending_discard.as_ref().map(|target| {
+            let confirm = entity.clone();
+            let cancel = entity;
+            let panel = consequence_confirmation(
+                DISCARD_CONFIRMATION,
+                &target.confirmation(),
+                &target.consequence(),
+                Box::new(move |_, window, cx| {
+                    confirm.update(cx, |view, cx| view.confirm_discard(window, cx))
+                }),
+                Box::new(move |_, window, cx| {
+                    cancel.update(cx, |view, cx| view.cancel_discard(window, cx))
+                }),
+            );
+            guarded_destructive_overlay(panel, &self.discard_focus, cx, |view, window, cx| {
+                view.cancel_discard(window, cx)
+            })
+        })
+    }
+
+    fn toggle_amend(&mut self, cx: &mut Context<Self>) {
+        let head = self.shown().head_sha().map(str::to_owned);
+        self.composer.toggle_amend(head.as_deref());
+        self.refresh_amend_notices(cx);
+        cx.notify();
+    }
+
+    fn retarget_amend(&mut self, cx: &mut Context<Self>) {
+        let head = self.shown().head_sha().map(str::to_owned);
+        self.composer.retarget_amend(head.as_deref());
+        self.refresh_amend_notices(cx);
+        cx.notify();
+    }
+
+    fn toggle_author(&mut self, cx: &mut Context<Self>) {
+        self.composer.toggle_author(self.identity.as_ref());
+        if self.composer.author_editing() {
+            self.composer_focus = Some(ComposerField::AuthorName);
+        }
+        cx.notify();
+    }
+
+    fn edit_composer(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut ComposerModel)) {
+        edit(&mut self.composer);
+        cx.notify();
+    }
+
+    pub(super) fn submit_commit(&mut self, cx: &mut Context<Self>) {
+        let action = if self.composer.push_after() {
+            ComposerAction::CommitAndPush
+        } else {
+            ComposerAction::Commit
+        };
+        let now = chrono::Local::now();
+        let moment = CommitMoment {
+            timestamp: now.timestamp(),
+            offset_minutes: now.offset().local_minus_utc() / SECONDS_PER_MINUTE,
+        };
+        let target = self.working_target();
+        let model = match target {
+            WorkingTarget::Current => &mut self.working,
+            WorkingTarget::Inspected => &mut self.inspected_working,
+        };
+        match model.submit_commit(&self.composer, self.identity.as_ref(), moment) {
+            Ok(plan) => self.spawn_mutation(plan, Some(action), cx),
+            Err(refusal) => {
+                let line = match refusal {
+                    ComposerRefusal::EmptyMessage => copy::COMPOSER_EMPTY_MESSAGE,
+                    ComposerRefusal::NothingStaged => copy::COMPOSER_NOTHING_STAGED,
+                    ComposerRefusal::IdentityMissing => copy::COMPOSER_IDENTITY_MISSING,
+                    ComposerRefusal::AuthorIncomplete => copy::COMPOSER_AUTHOR_INCOMPLETE,
+                    ComposerRefusal::AmendHeadUnknown => copy::COMPOSER_AMEND_HEAD_UNKNOWN,
+                    ComposerRefusal::AmendHeadChanged => copy::COMPOSER_AMEND_HEAD_CHANGED,
+                    ComposerRefusal::Busy => copy::COMPOSER_BUSY,
+                };
+                push_note(&self.messages, line, None, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn move_selected(&mut self, from: WorkingGroup, cx: &mut Context<Self>) {
+        if let Some(plan) = self.shown_mut().move_selected(from) {
+            self.run_mutation(plan, None, cx);
+        }
+    }
+
+    fn revision_target(&self) -> Option<DiffTarget> {
+        let sha = self.graph_selected.as_ref().filter(|_| self.shown_stash.is_none())?;
+        let (node, _) = self.graph.detail(sha)?;
+        Some(commit_diff_target(sha, &node.parents))
+    }
+
+    fn revert_hunk(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
+        let operation = self
+            .revision_target()
+            .and_then(|target| self.diff.revert_operation(&target, file, hunk));
+        match operation {
+            Some(operation) => self.run_mutation(WorkingMutation::revert_hunk(operation), None, cx),
+            None => self.report_hunk_not_actionable(cx),
+        }
+    }
+
+    fn revert_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
+        let entity = cx.entity();
+        (!self.comparing() && self.revision_target().is_some())
+            .then(|| revert_hunk_action(entity, Self::revert_hunk))
+    }
+
+    pub(super) fn hunk_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
+        let Some(side) = self.working_side else {
+            return self.revert_action(cx);
+        };
+        let entity = cx.entity();
+        Some(Rc::new(move |file: usize, hunk: usize, chosen: usize| {
+            let primary_entity = entity.clone();
+            let discard_entity = entity.clone();
+            match side {
+                WorkingGroup::Conflicted => None,
+                WorkingGroup::Staged => Some(
+                    hunk_actions(
+                        hunk_unstage_id(file, hunk),
+                        if chosen > 0 { copy::ACTION_UNSTAGE_LINES } else { copy::HUNK_UNSTAGE },
+                        move |_, _, cx| {
+                            primary_entity.update(cx, |view, cx| {
+                                view.hunk_mutation(HunkKind::Unstage, file, hunk, cx)
+                            })
+                        },
+                        None,
+                    )
+                    .into_any_element(),
+                ),
+                WorkingGroup::Unstaged | WorkingGroup::Untracked => {
+                    let on_discard: ClickHandler = Box::new(move |_, window, cx| {
+                        discard_entity
+                            .update(cx, |view, cx| view.request_discard(file, hunk, window, cx))
+                    });
+                    Some(
+                        hunk_actions(
+                            hunk_stage_id(file, hunk),
+                            if chosen > 0 { copy::ACTION_STAGE_LINES } else { copy::HUNK_STAGE },
+                            move |_, _, cx| {
+                                primary_entity.update(cx, |view, cx| {
+                                    view.hunk_mutation(HunkKind::Stage, file, hunk, cx)
+                                })
+                            },
+                            Some((
+                                hunk_discard_id(file, hunk).into(),
+                                if chosen > 0 {
+                                    copy::ACTION_DISCARD_LINES
+                                } else {
+                                    copy::HUNK_DISCARD
+                                },
+                                on_discard,
+                            )),
+                        )
+                        .into_any_element(),
+                    )
+                }
+            }
+        }))
+    }
+
+    fn composer_field(&self, field: ComposerField, cx: &mut Context<Self>) -> TextInput {
+        let (id, text, placeholder, lines, multiline) = match field {
+            ComposerField::Summary => (
+                COMPOSER_SUMMARY_ID,
+                self.composer.summary(),
+                copy::COMPOSER_SUMMARY_PLACEHOLDER,
+                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
+                false,
+            ),
+            ComposerField::Description => (
+                COMPOSER_DESCRIPTION_ID,
+                self.composer.description(),
+                copy::COMPOSER_DESCRIPTION_PLACEHOLDER,
+                theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX,
+                true,
+            ),
+            ComposerField::AuthorName => (
+                COMPOSER_AUTHOR_NAME_ID,
+                self.composer.author_name(),
+                copy::COMPOSER_AUTHOR_NAME_PLACEHOLDER,
+                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
+                false,
+            ),
+            ComposerField::AuthorEmail => (
+                COMPOSER_AUTHOR_EMAIL_ID,
+                self.composer.author_email(),
+                copy::COMPOSER_AUTHOR_EMAIL_PLACEHOLDER,
+                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
+                false,
+            ),
+        };
+        let entity = cx.entity();
+        let on_focus: ActionHandler<ComposerField> = {
+            let entity = entity.clone();
+            Rc::new(move |field, cx: &mut App| {
+                entity.update(cx, |this, cx| {
+                    this.composer.focus(field);
+                    cx.notify();
+                })
+            })
+        };
+        let input = text_input(id, text, placeholder, move |text, _, cx| {
+            entity.update(cx, |this, cx| {
+                this.composer.focus(field);
+                this.composer.set_active_text(text);
+                if field == ComposerField::Summary {
+                    this.load_commit_prefix(cx);
+                }
+                cx.notify();
+            })
+        })
+        .multiline_when(multiline, lines)
+        .focus_now(self.composer_focus == Some(field))
+        .on_focus_action(&on_focus, field)
+        .tab_navigates()
+        .selector(id);
+        match field {
+            ComposerField::Summary => input.embedded(),
+            _ => input,
+        }
+    }
+
+    pub(super) fn status_column(&self, cx: &mut Context<Self>) -> Div {
+        let entity = cx.entity();
+        let on_select: WorkingRowAction = Self::bind(&entity, Self::select_working);
+        let on_toggle: WorkingRowAction = Self::bind(&entity, Self::toggle_working);
+        let on_row_context: WorkingRowContext = {
+            let entity = entity.clone();
+            Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_working_menu(index, position, cx));
+            })
+        };
+        let on_collapse: WorkingGroupAction = {
+            let entity = entity.clone();
+            Rc::new(move |group: WorkingGroup, cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    view.shown_mut().toggle_group(group);
+                    cx.notify();
+                });
+            })
+        };
+        let on_hover: WorkingRowHover = {
+            let entity = entity.clone();
+            Rc::new(move |index: usize, entered: bool, cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    if view.shown_mut().set_hover(index, entered) {
+                        view.history_scopes.working.update(cx, |_, working| working.notify());
+                    }
+                });
+            })
+        };
+        let on_bulk: WorkingGroupAction = Self::bind(&entity, Self::bulk_working);
+        let filter_count = SharedString::from(copy::filter_count(
+            self.shown().matched_count(),
+            self.shown().tracked_count(),
+        ));
+        let filter = self
+            .search_field_with(WORKING_FILTER_ID, |state| counted_input_field(state, filter_count))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == KEY_ESCAPE {
+                    if !this.shown().filter().is_empty() {
+                        this.shown_mut().set_filter(String::new());
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }
+            }));
+        let open_discards = {
+            let entity = entity.clone();
+            icon_button(
+                WORKING_DISCARDS_OPEN_ID,
+                IconName::ArchiveRestore,
+                copy::DISCARDS_OPEN,
+                IconButtonKind::Compact,
+                press(move |_, _, cx| {
+                    entity
+                        .update(cx, |view, cx| view.open_surface(RepositorySurface::Discards, cx));
+                }),
+            )
+        };
+        let filter =
+            layout::inline(px(theme::SPACE_8_PX)).child(filter.flex_1()).child(open_discards);
+        let tree = working_tree(
+            &WorkingTree {
+                model: self.shown(),
+                ownership: self.inspected.is_none().then_some(&self.ownership),
+                scrolls: &self.working_scrolls,
+                title: self.working_title(),
+                path: self.working_path_line(),
+            },
+            filter,
+            &WorkingActions {
+                select: on_select,
+                toggle: on_toggle,
+                collapse: on_collapse,
+                context: on_row_context,
+                hover: on_hover,
+                bulk: on_bulk,
+            },
+        );
+        let summary = self.composer_field(ComposerField::Summary, cx);
+        let description = self.composer_field(ComposerField::Description, cx);
+        let author = AuthorFields {
+            name: self.composer_field(ComposerField::AuthorName, cx),
+            email: self.composer_field(ComposerField::AuthorEmail, cx),
+        };
+        let identity = self.identity.as_ref().map(|identity| {
+            SharedString::from(copy::identity_line(&identity.name, &identity.email))
+        });
+        let options = entity.clone();
+        let push_after = entity.clone();
+        let skip_hooks = entity.clone();
+        let toggle_author = entity.clone();
+        let amend = entity.clone();
+        let retarget = entity.clone();
+        let suggest = entity.clone();
+        let commit = entity;
+        let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_));
+        let head = self.shown().head_sha();
+        let staged = self.shown().staged_count();
+        let committing = self.shown().committing();
+        let refusal = self.composer.checked(staged, self.identity.as_ref(), head).err();
+        let commit_blocked = self.shown().mutating() || refusal.is_some();
+        let remote_warning = self
+            .noticed
+            .remote_rewrite
+            .as_ref()
+            .and_then(|read| crate::model::ConsequenceView::of(read).lines.into_iter().next());
+        let docked = commit_composer(
+            summary,
+            description,
+            author,
+            &CommitComposer {
+                options_open: self.composer.options_open(),
+                push_after: self.composer.push_after(),
+                skip_hooks: self.composer.skip_hooks(),
+                remaining: self.composer.summary_remaining(),
+                amend: self.composer.amend(),
+                remote_warning,
+                amend_state: self.composer.amend_state(head),
+                staged,
+                committing,
+                commit_blocked,
+                identity_missing: matches!(refusal, Some(ComposerRefusal::IdentityMissing)),
+                amend_available: head.is_some(),
+                author_editing: self.composer.author_editing(),
+                identity,
+                suggestion: self
+                    .commit_prefix
+                    .as_deref()
+                    .filter(|prefix| !self.composer.commit_summary().starts_with(prefix))
+                    .map(|prefix| SharedString::from(copy::composer_suggestion_line(prefix))),
+            },
+            ComposerHandlers {
+                on_options: Box::new(move |_, _, cx| {
+                    options.update(cx, |view, cx| {
+                        view.edit_composer(cx, ComposerModel::toggle_options)
+                    })
+                }),
+                on_push_after: Box::new(move |_, _, cx| {
+                    push_after.update(cx, |view, cx| {
+                        view.edit_composer(cx, ComposerModel::toggle_push_after)
+                    })
+                }),
+                on_skip_hooks: Box::new(move |_, _, cx| {
+                    skip_hooks.update(cx, |view, cx| {
+                        view.edit_composer(cx, ComposerModel::toggle_skip_hooks)
+                    })
+                }),
+                on_author: Box::new(move |_, _, cx| {
+                    toggle_author.update(cx, |view, cx| view.toggle_author(cx))
+                }),
+                on_amend: Box::new(move |_, _, cx| {
+                    amend.update(cx, |view, cx| view.toggle_amend(cx))
+                }),
+                on_retarget: Box::new(move |_, _, cx| {
+                    retarget.update(cx, |view, cx| view.retarget_amend(cx))
+                }),
+                on_suggestion: Box::new(move |_, _, cx| {
+                    suggest.update(cx, |view, cx| view.apply_suggestion(cx))
+                }),
+                on_commit: Box::new(move |_, _, cx| {
+                    commit.update(cx, |view, cx| view.submit_commit(cx))
+                }),
+            },
+        );
+        div()
+            .debug_selector(|| WORKING_PANEL_SELECTOR.to_owned())
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(tree)
+            .children(composer_available.then_some(docked))
+    }
+}

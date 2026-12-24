@@ -1,0 +1,364 @@
+use super::*;
+
+impl RepositoryRuntime {
+    pub fn dependency_summary(
+        &self,
+        path: PathBuf,
+        head: String,
+        paths: Vec<String>,
+    ) -> RuntimeFuture<DependencyDiffSummary> {
+        let source = self.dependencies.clone();
+        self.on_session(move |session| async move {
+            let (source, settings) = summary_context(source).await?;
+            let read = |operation| session.load(path.clone(), operation);
+            diff_summary(&read, &path, &head, &paths, &source.directory, &settings).await
+        })
+    }
+
+    pub fn working_dependency_summary(
+        &self,
+        path: PathBuf,
+        paths: Vec<String>,
+    ) -> RuntimeFuture<DependencyDiffSummary> {
+        let source = self.dependencies.clone();
+        run_on(&self.handle, async move {
+            let (source, settings) = summary_context(source).await?;
+            working_tree_summary(&path, &paths, &source.directory, &settings).await
+        })
+    }
+
+    pub fn dependency_detail(
+        &self,
+        request: DependencyDetailRequest,
+    ) -> RuntimeFuture<DependencyDetail> {
+        let source = self.dependency_source();
+        self.on_session_read(move |session| async move {
+            let source = source?;
+            let read = |operation| session.load(request.path.clone(), operation);
+            inventory_detail(
+                &read,
+                &source.store,
+                InventoryDetailRequest {
+                    repository: &request.path,
+                    directory: &source.directory,
+                    manifest: &request.manifest,
+                    head: request.head,
+                    base: request.base,
+                    scan: request.scan,
+                    loaded: request.loaded,
+                },
+            )
+            .await
+        })
+    }
+
+    pub fn dependency_inventory(
+        &self,
+        path: PathBuf,
+        head: String,
+    ) -> RuntimeFuture<(MatchedInventory, MatchedInventory)> {
+        let source = self.dependency_source();
+        self.on_session(move |session| async move {
+            let source = source?;
+            let read = |operation| session.load(path.clone(), operation);
+            let listed = listed_inventory(&read, &source.store, head).await?;
+            Ok((listed.clone(), listed))
+        })
+    }
+
+    pub fn dependency_matching(&self, listed: MatchedInventory) -> RuntimeFuture<MatchedInventory> {
+        let source = self.dependency_source();
+        run_on(&self.handle, async move {
+            let source = source?;
+            matched_inventory(&source.store, &source.directory, listed).await
+        })
+    }
+
+    pub fn dependency_policies(&self, path: &Path) -> RuntimeFuture<DependencyPolicyState> {
+        let source = self.dependency_source();
+        let common = self.common_directory(path);
+        run_on(&self.handle, async move {
+            let source = source?;
+            let common = common?;
+            let store = Arc::clone(&source.store);
+            run_blocking(DEPENDENCY_OPERATION, move || read_policies(&store, &common)).await
+        })
+    }
+
+    pub fn dependency_policy_update(
+        &self,
+        path: &Path,
+        change: PolicyChange,
+        today: i64,
+    ) -> RuntimeFuture<PolicyOutcome> {
+        let source = self.dependency_source();
+        let common = self.common_directory(path);
+        run_on(&self.handle, async move {
+            let source = source?;
+            let common = common?;
+            let store = Arc::clone(&source.store);
+            run_blocking(DEPENDENCY_OPERATION, move || {
+                dependency_policy::apply(&store, &common, change, today)
+            })
+            .await
+        })
+    }
+
+    pub fn dependency_releases(
+        &self,
+        path: &Path,
+        direct: Vec<DependencyInsight>,
+        latest: Arc<AtomicU64>,
+        generation: u64,
+        source_of_releases: ReleaseSource,
+    ) -> RuntimeFuture<ReleaseFetch> {
+        let source = self.dependency_source();
+        let common = self.common_directory(path);
+        self.on_providers(move |providers| async move {
+            let source = source?;
+            let common = common?;
+            let cache = providers?.cache;
+            let transport = match source_of_releases {
+                ReleaseSource::Cache => None,
+                ReleaseSource::Registry => {
+                    Some(RegistryReleaseTransport::new(ReqwestReleaseHttp::new()?))
+                }
+            };
+            let lookup = match &transport {
+                Some(transport) => ReleaseLookup::Network(transport),
+                None => ReleaseLookup::Cached,
+            };
+            let store = Arc::clone(&source.store);
+            let policies = {
+                let store = Arc::clone(&store);
+                run_blocking(DEPENDENCY_RELEASE_OPERATION, move || read_policies(&store, &common))
+                    .await?
+            };
+            fetch_release_rows(
+                &direct,
+                &policies,
+                &cache,
+                lookup,
+                || {
+                    let store = Arc::clone(&store);
+                    async move {
+                        run_blocking(DEPENDENCY_RELEASE_OPERATION, move || {
+                            configured_settings(&store)
+                        })
+                        .await
+                    }
+                },
+                || {
+                    if latest.load(Ordering::SeqCst) == generation {
+                        Ok(())
+                    } else {
+                        Err(Error::JobCancelled {
+                            query_key: DEPENDENCY_RELEASE_OPERATION.to_owned(),
+                            sequence: 0,
+                            reason: DEPENDENCY_RELEASE_SUPERSEDED.to_owned(),
+                            cause: JobCancellationCause::SupersededByNewerRequest,
+                        })
+                    }
+                },
+            )
+            .await
+        })
+    }
+
+    pub fn dependency_compare(
+        &self,
+        path: PathBuf,
+        base: String,
+        head: String,
+    ) -> RuntimeFuture<DependencyCompareOutcome> {
+        let source = self.dependency_source();
+        self.on_session(move |session| async move {
+            let source = source?;
+            let read = |operation| session.load(path.clone(), operation);
+            compare_inventories(&read, &source.store, &source.directory, base, head).await
+        })
+    }
+
+    pub fn dependency_origin(
+        &self,
+        path: PathBuf,
+        head: String,
+        identity: DependencyIdentity,
+    ) -> RuntimeFuture<DependencyOriginOutcome> {
+        self.on_session_read(move |session| async move {
+            let read = |operation| session.load(path.clone(), operation);
+            fetch_dependency_origin(&read, DependencyRevision::try_new(head)?, identity).await
+        })
+    }
+
+    pub fn dependency_explore(
+        &self,
+        path: PathBuf,
+        head: String,
+        identity: DependencyIdentity,
+        kind: ExploreKind,
+    ) -> RuntimeFuture<ExploreData> {
+        self.on_session_read(move |session| async move {
+            let read = |operation| session.load(path.clone(), operation);
+            let revision = DependencyRevision::try_new(head)?;
+            Ok(match kind {
+                ExploreKind::Tree => ExploreData::Tree(
+                    fetch_dependency_tree(&read, revision, identity.manifest_path).await?,
+                ),
+                ExploreKind::Paths => {
+                    ExploreData::Paths(fetch_dependency_paths(&read, revision, identity).await?)
+                }
+                ExploreKind::Locations => ExploreData::Locations(
+                    fetch_dependency_locations(&read, revision, identity).await?,
+                ),
+                ExploreKind::Usages => ExploreData::Usages(
+                    fetch_dependency_usages(
+                        &read,
+                        DependencyUsageQuery {
+                            revision: Some(revision.as_str().to_owned()),
+                            identity,
+                            roots: Vec::new(),
+                        },
+                    )
+                    .await?,
+                ),
+            })
+        })
+    }
+
+    pub fn dependency_bump_plan(
+        &self,
+        path: PathBuf,
+        head: String,
+        identity: DependencyIdentity,
+        target: BumpTarget,
+    ) -> RuntimeFuture<DependencyBumpPlan> {
+        self.on_session(move |session| async move {
+            let read = |operation| session.load(path.clone(), operation);
+            fetch_dependency_bump_plan(&read, DependencyRevision::try_new(head)?, identity, target)
+                .await
+        })
+    }
+
+    pub fn dependency_bump_apply(
+        &self,
+        path: PathBuf,
+        plan: DependencyBumpPlan,
+    ) -> RuntimeFuture<usize> {
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            session
+                .mutate(path, MutationOperation::WriteDependencyBump { plan })
+                .await?
+                .into_write_dependency_bump()
+        })
+    }
+
+    pub fn dependency_corpus_refresh(
+        &self,
+        stop: watch::Receiver<bool>,
+        events: mpsc::UnboundedSender<CorpusRefreshEvent>,
+    ) -> RuntimeFuture<()> {
+        let source = self.dependency_source();
+        run_on(&self.handle, async move {
+            let source = source?;
+            let sync = AdvisoryCorpusSync::new()?;
+            let load_settings = || {
+                let store = Arc::clone(&source.store);
+                run_blocking(DEPENDENCY_SYNC_OPERATION, move || configured_settings(&store))
+            };
+            let announce = events.clone();
+            let announcer: FirstRequestAnnouncer = Arc::new(move || {
+                if announce.send(CorpusRefreshEvent::Syncing).is_err() {
+                    tracing::warn!("{CORPUS_EVENTS_CLOSED}");
+                }
+            });
+            let publisher = events.clone();
+            let refresh = run_corpus_refresh(
+                stop,
+                &sync,
+                source.directory.clone(),
+                load_settings,
+                || {
+                    Ok(ReqwestAdvisoryTransport::new()?
+                        .announcing_first_request(Arc::clone(&announcer)))
+                },
+                move |ecosystem, result| {
+                    if publisher.send(CorpusRefreshEvent::Settled { ecosystem, result }).is_err() {
+                        tracing::warn!("{CORPUS_EVENTS_CLOSED}");
+                    }
+                },
+            );
+            tokio::select! {
+                () = refresh => Ok(()),
+                () = events.closed() => Err(Error::Ipc { detail: CORPUS_EVENTS_CLOSED.to_owned() }),
+            }
+        })
+    }
+
+    pub fn dependency_sync_corpus(
+        &self,
+        enable_lookups: bool,
+    ) -> RuntimeFuture<AdvisoryCorpusSyncOutcome> {
+        let source = self.dependency_source();
+        run_on(&self.handle, async move {
+            let source = source?;
+            let store = Arc::clone(&source.store);
+            let settings = run_blocking(DEPENDENCY_SYNC_OPERATION, move || {
+                if enable_lookups {
+                    workspace_runtime::operational_settings::update_app_settings(
+                        &store,
+                        |settings| {
+                            settings.dependency_insights.network_mode =
+                                shared_types::DependencyNetworkMode::Online;
+                            Ok(())
+                        },
+                    )?;
+                }
+                let settings = configured_settings(&store)?;
+                require_online(&settings)?;
+                Ok(settings)
+            })
+            .await?;
+            let request = SyncAdvisoryCorpusRequest {
+                ecosystems: settings.enabled_ecosystems.clone(),
+                budget_bytes: settings.corpus_budget_bytes,
+                force: false,
+            };
+            let transport = ReqwestAdvisoryTransport::new()?;
+            AdvisoryCorpusSync::new()?.sync(source.directory.clone(), request, &transport).await
+        })
+    }
+
+    pub fn dependency_config_preview(
+        &self,
+        path: PathBuf,
+        today: i64,
+        advisory_packages: BTreeSet<String>,
+    ) -> RuntimeFuture<ConfigPreview> {
+        let source = self.dependency_source();
+        let common = self.common_directory(&path);
+        run_on(&self.handle, async move {
+            let source = source?;
+            let common = common?;
+            run_blocking(DEPENDENCY_CONFIG_OPERATION, move || {
+                dependency_config::preview(&source.store, &common, &path, today, advisory_packages)
+            })
+            .await
+        })
+    }
+
+    pub fn dependency_config_write(
+        &self,
+        path: PathBuf,
+        files: Vec<ProjectFileWrite>,
+    ) -> RuntimeFuture<usize> {
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            session
+                .mutate(path, MutationOperation::WriteProjectConfig { files })
+                .await?
+                .into_write_project_config()
+        })
+    }
+}

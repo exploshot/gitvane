@@ -309,6 +309,60 @@ async fn a_push_asks_the_credential_helper_before_the_account_token() {
     ));
 }
 
+struct SilentProgress;
+
+impl providers::lfs::LfsProgress for SilentProgress {
+    fn received(&self, _: u64) {}
+
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ssh_lfs_download_without_an_account_never_asks_the_git_helper() {
+    let (directory, repo) = test_support::repository();
+    let asked = directory.path().join("helper-was-asked");
+    let mut config = repo.config().unwrap();
+    let helper = format!("!f() {{ touch '{}'; }}; f", asked.display());
+    config.set_str("credential.helper", &helper).unwrap();
+    repo.remote("origin", "git@forge.example.test:owner/name.git").unwrap();
+    let pointer = format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 12\n",
+        "a".repeat(64)
+    );
+    let blob_oid = repo.blob(pointer.as_bytes()).unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(store_directory.path()).unwrap());
+    let error = gitvane_core::lfs_download::download_lfs_object(
+        &gitvane_core::lfs_download::LfsDownloads::new(),
+        Box::new(move || Ok(Arc::clone(&database))),
+        repo.commondir().to_path_buf(),
+        repo.workdir().unwrap().to_str().unwrap(),
+        &shared_types::LfsDownloadRequest {
+            allow_server: None,
+            allow_storage: None,
+            blob_oid,
+            remote_name: None,
+            preview: shared_types::LfsPreviewUse::Image,
+        },
+        &SilentProgress,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            Error::LfsDownload {
+                host: Some(host),
+                reason: shared_errors::LfsDownloadRefusal::SshNeedsAccount
+            } if host == "forge.example.test"
+        ),
+        "{error:?}"
+    );
+    assert!(!asked.exists(), "the Git credential helper was asked");
+}
+
 fn gitlab_profile(account_id: &str, login: &str) -> ProviderProfile {
     let mut saved = profile(false);
     saved.account.connection_id = format!("gitlab|https://gitlab.com:443|{account_id}");

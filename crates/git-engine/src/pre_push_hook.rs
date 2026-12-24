@@ -1,8 +1,7 @@
 use std::{
-    fs::File,
-    io::{self, ErrorKind, Write},
+    io::ErrorKind,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
 };
 
 use git2::{ErrorCode, Oid, Repository};
@@ -15,10 +14,8 @@ use shared_types::PushWarning;
 use std::fs;
 
 use crate::{
-    command_failure::bounded_hook_output,
-    git_environment::{
-        HOOKS_PATH_CONFIG, isolate_limited_process, optional_config, wait_within_limit,
-    },
+    command_failure::{HOOK_OUTPUT_LIMIT_BYTES, printable},
+    git_environment::{HOOKS_PATH_CONFIG, capture_drained_output_with_input, optional_config},
     repository::git_err,
 };
 
@@ -108,18 +105,13 @@ pub(crate) fn run_hook(
         Some(path) => path,
         None => repo.path(),
     };
-    let stderr_file = tempfile::tempfile().map_err(|_| hook_failed(name))?;
-    let stdout_file = tempfile::tempfile().map_err(|_| hook_failed(name))?;
     let mut command = Command::new(&hook);
     crate::git_environment::select_repository_location_without_selection(&mut command, environment);
     command
         .args(arguments)
         .current_dir(directory)
         .env(GIT_DIR, repo.path())
-        .env_remove(GIT_COMMON_DIR)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::from(stdout_file.try_clone().map_err(|_| hook_failed(name))?))
-        .stderr(Stdio::from(stderr_file.try_clone().map_err(|_| hook_failed(name))?));
+        .env_remove(GIT_COMMON_DIR);
     match repo.workdir() {
         Some(workdir) => {
             command.env(GIT_WORK_TREE, workdir);
@@ -131,17 +123,21 @@ pub(crate) fn run_hook(
     if skip_lfs_push {
         command.env(LFS_SKIP_PUSH_ENV, LFS_SKIP_PUSH_ENABLED);
     }
-    isolate_limited_process(&mut command);
-    let mut child = command.spawn().map_err(|_| hook_failed(name))?;
-    let written = match child.stdin.take() {
-        Some(mut stdin) => stdin.write_all(input.as_bytes()),
-        None => Err(io::Error::from(ErrorKind::NotConnected)),
-    };
-    let status = wait_within_limit(&mut child, name)?;
-    written.or_else(|error| unread_input(error, name))?;
-    if !status.success() {
-        let stderr = captured_output(stderr_file, name)?;
-        let stdout = captured_output(stdout_file, name)?;
+    let output = capture_drained_output_with_input(
+        &mut command,
+        name,
+        Some(HOOK_OUTPUT_LIMIT_BYTES),
+        HOOK_OUTPUT_LIMIT_BYTES,
+        Some(input.as_bytes()),
+    )
+    .map_err(|error| match error {
+        Error::OperationTimedOut { .. } => error,
+        _ => hook_failed(name),
+    })?
+    .output;
+    if !output.status.success() {
+        let stderr = printable(&String::from_utf8_lossy(&output.stderr)).trim().to_owned();
+        let stdout = printable(&String::from_utf8_lossy(&output.stdout)).trim().to_owned();
         return Err(rejected(crate::command_failure::full_failure_detail(
             stdout.as_bytes(),
             stderr.as_bytes(),
@@ -213,16 +209,5 @@ fn hook_failed(name: &'static str) -> Error {
     match name {
         HOOK_NAME => Error::Validation { reason: FAILED.to_owned() },
         operation => Error::Git { operation, detail: HOOK_RUN_FAILED.to_owned() },
-    }
-}
-
-fn captured_output(file: File, name: &'static str) -> Result<String, Error> {
-    bounded_hook_output(&file).map_err(|_| hook_failed(name))
-}
-
-fn unread_input(error: std::io::Error, name: &'static str) -> Result<(), Error> {
-    match error.kind() {
-        ErrorKind::BrokenPipe => Ok(()),
-        _ => Err(hook_failed(name)),
     }
 }

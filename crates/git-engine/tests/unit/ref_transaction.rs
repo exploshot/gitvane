@@ -216,6 +216,45 @@ fn bare_relative_hook_lookup_shares_execution_access_check() {
 }
 
 #[test]
+fn hook_that_never_reads_a_large_input_stops_at_the_limit_and_output_stays_bounded() {
+    let (_directory, repo) = test_support::repository();
+    let hook = repo.path().join("hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/body-shim.sh"),
+        &hook,
+    )
+    .unwrap();
+    let input = "x".repeat(1024 * 1024);
+    let run = |body: &str, limit| {
+        std::fs::write(hook.with_file_name("reference-transaction.body"), body).unwrap();
+        crate::with_process_limit(limit, || {
+            crate::pre_push_hook::run_hook(
+                &repo,
+                GitEnvironmentPolicy::ScrubInherited,
+                "reference-transaction",
+                &["prepared"],
+                &input,
+                false,
+                |stderr| shared_errors::Error::ReferenceTransactionHookRejected { stderr },
+            )
+        })
+        .unwrap_err()
+    };
+    assert!(matches!(
+        run("sleep 600\n", Some(std::time::Duration::from_millis(200))),
+        shared_errors::Error::OperationTimedOut { .. }
+    ));
+    let shared_errors::Error::ReferenceTransactionHookRejected { stderr } = run(
+        "echo first >&2\nhead -c 1000000 /dev/zero | tr '\\0' y >&2\necho last >&2\nexit 1\n",
+        None,
+    ) else {
+        panic!("the hook result is a rejection");
+    };
+    assert!(stderr.starts_with("first") && stderr.ends_with("last") && stderr.len() < 4096);
+}
+
+#[test]
 fn checked_out_refusal_names_the_checkout_or_the_bare_repository() {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();

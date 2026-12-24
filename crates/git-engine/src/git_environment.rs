@@ -3,7 +3,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use shared_errors::Error;
 use std::cell::Cell;
-use std::io::{ErrorKind, PipeReader, Read};
+use std::io::{ErrorKind, PipeReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
@@ -316,22 +316,58 @@ pub(crate) fn capture_drained_output(
     stdout_limit: Option<usize>,
     stderr_limit: usize,
 ) -> Result<CapturedOutput, Error> {
+    capture_drained_output_with_input(command, operation, stdout_limit, stderr_limit, None)
+}
+
+pub(crate) fn capture_drained_output_with_input(
+    command: &mut Command,
+    operation: &'static str,
+    stdout_limit: Option<usize>,
+    stderr_limit: usize,
+    mut input: Option<&[u8]>,
+) -> Result<CapturedOutput, Error> {
     let failed = |error: std::io::Error| Error::Git { operation, detail: error.to_string() };
+    let keep_tail = input.is_some();
     let mut stdout = stdout_limit
         .map(|limit| {
-            let (output, writer) = DrainedOutput::new(limit)?;
+            let (output, writer) = DrainedOutput::new(limit, keep_tail)?;
             command.stdout(writer);
             Ok(output)
         })
         .transpose()
         .map_err(failed)?;
-    let (mut stderr, stderr_writer) = DrainedOutput::new(stderr_limit).map_err(failed)?;
+    let (mut stderr, stderr_writer) =
+        DrainedOutput::new(stderr_limit, keep_tail).map_err(failed)?;
     command.stderr(stderr_writer);
+    let mut stdin = input
+        .map(|_| {
+            let (reader, writer) = std::io::pipe()?;
+            rustix::fs::fcntl_setfl(&writer, rustix::fs::OFlags::NONBLOCK)?;
+            command.stdin(reader);
+            Ok(writer)
+        })
+        .transpose()
+        .map_err(failed)?;
     isolate_limited_process(command);
     let mut child = command.spawn().map_err(|error| spawn_error(operation, &error))?;
-    command.stdout(Stdio::null()).stderr(Stdio::null());
-    let mut drain =
-        || stdout.as_mut().map_or(Ok(()), DrainedOutput::drain).and_then(|()| stderr.drain());
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut drain = || {
+        while let (Some(writer), Some(bytes)) = (&mut stdin, &mut input) {
+            if bytes.is_empty() {
+                stdin = None;
+                break;
+            }
+            match writer.write(bytes) {
+                Ok(written) => *bytes = &bytes[written..],
+                Err(error) if error.kind() == ErrorKind::BrokenPipe => *bytes = &[],
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+        stdout.as_mut().map_or(Ok(()), DrainedOutput::drain)?;
+        stderr.drain()
+    };
     let deadline =
         PROCESS_LIMIT.get().map(|limit| crate::scan_checkpoint::deadline_only(limit, operation));
     let status = loop {
@@ -353,11 +389,12 @@ pub(crate) fn capture_drained_output(
         thread::sleep(CHILD_POLL_INTERVAL);
     };
     let (stdout, stdout_exceeded) = match stdout {
-        Some(output) => (output.bytes, output.exceeded),
+        Some(output) => output.finish(),
         None => (Vec::new(), false),
     };
-    let output = Output { status, stdout, stderr: stderr.bytes };
-    Ok(CapturedOutput { output, stdout_exceeded, stderr_exceeded: stderr.exceeded })
+    let (stderr, stderr_exceeded) = stderr.finish();
+    let output = Output { status, stdout, stderr };
+    Ok(CapturedOutput { output, stdout_exceeded, stderr_exceeded })
 }
 
 struct DrainedOutput {
@@ -365,13 +402,24 @@ struct DrainedOutput {
     bytes: Vec<u8>,
     limit: usize,
     exceeded: bool,
+    keep_tail: bool,
 }
 
 impl DrainedOutput {
-    fn new(limit: usize) -> std::io::Result<(Self, Stdio)> {
+    fn new(limit: usize, keep_tail: bool) -> std::io::Result<(Self, Stdio)> {
         let (reader, writer) = std::io::pipe()?;
         rustix::fs::fcntl_setfl(&reader, rustix::fs::OFlags::NONBLOCK)?;
-        Ok((Self { reader, bytes: Vec::new(), limit, exceeded: false }, Stdio::from(writer)))
+        Ok((
+            Self { reader, bytes: Vec::new(), limit, exceeded: false, keep_tail },
+            Stdio::from(writer),
+        ))
+    }
+
+    fn finish(mut self) -> (Vec<u8>, bool) {
+        if self.keep_tail && self.exceeded {
+            self.bytes.insert(self.limit / 2, b'\n');
+        }
+        (self.bytes, self.exceeded)
     }
 
     fn drain(&mut self) -> std::io::Result<()> {
@@ -380,9 +428,18 @@ impl DrainedOutput {
             match self.reader.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(read) => {
-                    let retained = read.min(self.limit.saturating_sub(self.bytes.len()));
+                    let retained = if self.keep_tail {
+                        read
+                    } else {
+                        read.min(self.limit.saturating_sub(self.bytes.len()))
+                    };
                     self.bytes.extend_from_slice(&buffer[..retained]);
                     self.exceeded |= retained < read;
+                    if self.bytes.len() > self.limit {
+                        let half = self.limit / 2;
+                        self.bytes.drain(half..self.bytes.len() - (self.limit - half));
+                        self.exceeded = true;
+                    }
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
                 Err(error) if error.kind() == ErrorKind::Interrupted => continue,
@@ -396,27 +453,6 @@ impl DrainedOutput {
 pub(crate) fn isolate_limited_process(command: &mut Command) {
     if PROCESS_LIMIT.get().is_some() {
         command.process_group(0);
-    }
-}
-
-pub(crate) fn wait_within_limit(
-    child: &mut Child,
-    operation: &'static str,
-) -> Result<ExitStatus, Error> {
-    let Some(limit) = PROCESS_LIMIT.get() else {
-        return child.wait().map_err(|error| Error::Git { operation, detail: error.to_string() });
-    };
-    let failed = |error: std::io::Error| Error::Git { operation, detail: error.to_string() };
-    let deadline = crate::scan_checkpoint::deadline_only(limit, operation);
-    loop {
-        if let Some(status) = child.try_wait().map_err(failed)? {
-            return Ok(status);
-        }
-        if let Err(timed_out) = deadline() {
-            end_process_group(child, operation)?;
-            return Err(timed_out);
-        }
-        thread::sleep(CHILD_POLL_INTERVAL);
     }
 }
 

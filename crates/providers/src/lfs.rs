@@ -288,8 +288,8 @@ pub async fn fetch_object(
     object: &LfsObject,
     progress: &dyn LfsProgress,
 ) -> Result<Vec<u8>> {
-    let address = resolve_and_pin(&action.href, endpoint).await?;
-    let client = storage_client(&action.href, address, trust, endpoint)?;
+    let addresses = resolve_and_pin(&action.href, endpoint).await?;
+    let client = storage_client(&action.href, &addresses, trust, endpoint)?;
     let mut request = client.get(action.href.clone());
     for (name, value) in &action.headers {
         request = request.header(name.clone(), value.clone());
@@ -343,7 +343,7 @@ pub async fn fetch_object(
     Ok(body)
 }
 
-async fn resolve_and_pin(href: &Url, endpoint: &LfsEndpoint) -> Result<SocketAddr> {
+async fn resolve_and_pin(href: &Url, endpoint: &LfsEndpoint) -> Result<Vec<SocketAddr>> {
     let host = href
         .host_str()
         .ok_or_else(|| refusal(endpoint.host(), LfsDownloadRefusal::StorageAddressRefused))?;
@@ -357,9 +357,9 @@ async fn resolve_and_pin(href: &Url, endpoint: &LfsEndpoint) -> Result<SocketAdd
         .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::TimedOut))?
         .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::Unreachable))?
         .collect::<Vec<SocketAddr>>();
-    let Some(first) = addresses.first().copied() else {
+    if addresses.is_empty() {
         return Err(refusal(endpoint.host(), LfsDownloadRefusal::Unreachable));
-    };
+    }
     if !same_host {
         for address in &addresses {
             if forbidden(address.ip()) {
@@ -367,12 +367,12 @@ async fn resolve_and_pin(href: &Url, endpoint: &LfsEndpoint) -> Result<SocketAdd
             }
         }
     }
-    Ok(first)
+    Ok(addresses)
 }
 
 fn storage_client(
     href: &Url,
-    address: SocketAddr,
+    addresses: &[SocketAddr],
     trust: &LfsTrust,
     endpoint: &LfsEndpoint,
 ) -> Result<reqwest::Client> {
@@ -385,7 +385,7 @@ fn storage_client(
         .retry(reqwest::retry::never())
         .no_proxy()
         .connect_timeout(CONNECT_TIMEOUT)
-        .resolve(host, address);
+        .resolve_to_addrs(host, addresses);
     for certificate in &trust.trusted_root_pem {
         let certificate = reqwest::Certificate::from_pem(certificate)
             .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::StorageRefused))?;

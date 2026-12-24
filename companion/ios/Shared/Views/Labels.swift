@@ -311,8 +311,6 @@ extension CompanionWorkNote {
         case .switchedStashKept: .noteSwitchedStashKept
         case .switchedStashEntryKept: .noteSwitchedStashEntryKept
         case .hookReported: .noteHookReported
-        case .pulledStashKept: .notePulledStashKept
-        case .pulledUnstaged: .notePulledUnstaged
         }
     }
 }

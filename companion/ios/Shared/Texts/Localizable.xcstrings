@@ -2173,28 +2173,6 @@
         }
       }
     },
-    "notePulledStashKept" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pulled. Your uncommitted changes conflict with it and are kept in a stash. Resolve them on the computer."
-          }
-        }
-      }
-    },
-    "notePulledUnstaged" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pulled. Your changes are in the files, but no longer staged."
-          }
-        }
-      }
-    },
     "outcomeFailed" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3070,7 +3048,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Local changes are in the way. Commit or stash them first."
+            "value" : "Commit or stash your changes first."
           }
         }
       }
@@ -3379,6 +3357,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "A hook or a signature took too long and was ended. Do it on the computer."
+          }
+        }
+      }
+    },
+    "refusedEndedMidway" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ended midway. Files may be partly updated; look at the computer."
           }
         }
       }

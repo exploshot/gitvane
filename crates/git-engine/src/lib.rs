@@ -162,7 +162,10 @@ pub use branch_integration::{
 };
 pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
-pub use branches::{list_branch_refs, list_branch_refs_bounded, list_branches_with_checkpoint};
+pub use branches::{
+    count_branch_divergence, list_branch_refs, list_branch_refs_bounded,
+    list_branches_with_checkpoint, reference_commit,
+};
 pub use bundle::{bundle_create, bundle_fetch, bundle_verify};
 pub use change_token::{get_checkout_change_token, get_repository_change_token};
 pub use changelog::{ChangelogCommit, read_changelog_commits};

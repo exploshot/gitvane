@@ -183,6 +183,7 @@ pub struct DashboardPullRequests {
     pub shows_account_login: bool,
     pub accounts_exist: bool,
     pub needs_initial_sweep: bool,
+    pub complete_since: Option<i64>,
     pub hidden_by_filter: HiddenByFilter,
 }
 
@@ -202,6 +203,7 @@ impl DashboardPullRequests {
         let state_counts = review_requested.state_counts;
         let pages = [review_requested, authored];
         let needs_initial_sweep = needs_initial_sweep(&pages);
+        let complete_since = complete_since(&pages);
         let groups = DASHBOARD_PULL_REQUEST_BUCKETS
             .into_iter()
             .zip(pages)
@@ -225,6 +227,7 @@ impl DashboardPullRequests {
             shows_account_login: listing.accounts.len() >= DASHBOARD_ACCOUNT_LOGIN_MIN_ACCOUNTS,
             accounts_exist: accounts_exist(listing),
             needs_initial_sweep,
+            complete_since,
             hidden_by_filter,
         })
     }
@@ -451,6 +454,12 @@ fn page_notice(page: &PrInboxPage, accounts_exist: bool) -> Option<DashboardPull
         return Some(DashboardPullRequestNotice::Truncated);
     }
     statuses.iter().find_map(|status| team_notice(page.bucket, status))
+}
+
+fn complete_since(pages: &[PrInboxPage]) -> Option<i64> {
+    let statuses = pages.iter().flat_map(|page| page.accounts.iter());
+    let completed = statuses.map(|status| status.last_complete_at).collect::<Option<Vec<_>>>()?;
+    completed.into_iter().min()
 }
 
 fn needs_initial_sweep(pages: &[PrInboxPage]) -> bool {

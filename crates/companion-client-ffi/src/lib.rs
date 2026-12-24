@@ -10,19 +10,28 @@ use shared_types::check_outcome::CheckOutcome as CoreCheckOutcome;
 use shared_types::companion::{
     CompanionAction as CoreAction, CompanionActionRecord as CoreActionRecord,
     CompanionAnchor as CoreAnchor, CompanionApproval as CoreApproval,
-    CompanionCapability as CoreCapability, CompanionChange as CoreChange,
+    CompanionBranch as CoreBranch, CompanionCapability as CoreCapability,
+    CompanionChange as CoreChange, CompanionChanges as CoreChanges, CompanionCommit as CoreCommit,
+    CompanionDashboard as CoreDashboard, CompanionDashboardRow as CoreDashboardRow,
     CompanionDeviceInfo as CoreDeviceInfo, CompanionDiffContent as CoreDiffContent,
     CompanionDiffLine as CoreDiffLine, CompanionDiffLineKind as CoreDiffLineKind,
     CompanionFileComment as CoreFileComment, CompanionFileDiff as CoreFileDiff,
-    CompanionMergeBlocker as CoreMergeBlocker, CompanionOutcome as CoreOutcome,
-    CompanionPullRequest as CorePullRequest, CompanionPullRequestWrite as CorePullRequestWrite,
-    CompanionRepository as CoreRepository, CompanionReview as CoreReview,
-    CompanionReviewComment as CoreReviewComment, CompanionReviewFile as CoreReviewFile,
-    CompanionReviewSummary as CoreReviewSummary, CompanionReviewWrite as CoreReviewWrite,
-    CompanionRun as CoreRun, CompanionRunStep as CoreRunStep, CompanionStatus as CoreStatus,
-    CompanionToolCall as CoreToolCall, CompanionVerdict as CoreVerdict,
-    CompanionWorktree as CoreWorktree, CompanionWrite as CoreWrite,
-    CompanionWriting as CoreWriting,
+    CompanionHistory as CoreHistory, CompanionHistoryCursor as CoreHistoryCursor,
+    CompanionInbox as CoreInbox, CompanionInboxItem as CoreInboxItem,
+    CompanionInboxReason as CoreInboxReason, CompanionIssue as CoreIssue,
+    CompanionIssueChange as CoreIssueChange, CompanionIssueList as CoreIssueList,
+    CompanionIssueQuery as CoreIssueQuery, CompanionIssueRow as CoreIssueRow,
+    CompanionIssueWrite as CoreIssueWrite, CompanionMergeBlocker as CoreMergeBlocker,
+    CompanionOutcome as CoreOutcome, CompanionPullRequest as CorePullRequest,
+    CompanionPullRequestWrite as CorePullRequestWrite, CompanionRefs as CoreRefs,
+    CompanionRepository as CoreRepository, CompanionRepositoryState as CoreRepositoryState,
+    CompanionReview as CoreReview, CompanionReviewComment as CoreReviewComment,
+    CompanionReviewFile as CoreReviewFile, CompanionReviewSummary as CoreReviewSummary,
+    CompanionReviewWrite as CoreReviewWrite, CompanionRun as CoreRun,
+    CompanionRunStep as CoreRunStep, CompanionStashes as CoreStashes,
+    CompanionStatus as CoreStatus, CompanionToolCall as CoreToolCall,
+    CompanionVerdict as CoreVerdict, CompanionWorktree as CoreWorktree,
+    CompanionWrite as CoreWrite, CompanionWriting as CoreWriting,
 };
 use shared_types::flow::FlowExecutionState as CoreFlowExecutionState;
 use shared_types::provider::ProviderMergeMethod as CoreMergeMethod;
@@ -150,6 +159,7 @@ pub enum CompanionCapability {
     WriteReviews,
     ManagePullRequests,
     MergePullRequests,
+    WriteIssues,
 }
 
 impl From<CoreCapability> for CompanionCapability {
@@ -164,6 +174,7 @@ impl From<CoreCapability> for CompanionCapability {
             CoreCapability::WriteReviews => Self::WriteReviews,
             CoreCapability::ManagePullRequests => Self::ManagePullRequests,
             CoreCapability::MergePullRequests => Self::MergePullRequests,
+            CoreCapability::WriteIssues => Self::WriteIssues,
         }
     }
 }
@@ -801,6 +812,137 @@ impl From<CoreFileDiff> for CompanionFileDiff {
 }
 
 #[derive(uniffi::Record)]
+pub struct CompanionHistoryCursor {
+    pub tip: String,
+    pub snapshot: String,
+    pub position: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionCommit {
+    pub id: String,
+    pub subject: String,
+    pub author: String,
+    pub at_seconds: Option<i64>,
+    pub names: Vec<String>,
+}
+
+impl From<CoreCommit> for CompanionCommit {
+    fn from(commit: CoreCommit) -> Self {
+        Self {
+            id: commit.id,
+            subject: commit.subject,
+            author: commit.author,
+            at_seconds: commit.at_seconds,
+            names: commit.names,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionHistory {
+    pub branch: Option<String>,
+    pub commits: Vec<CompanionCommit>,
+    pub next: Option<CompanionHistoryCursor>,
+    pub cut: bool,
+}
+
+impl From<CoreHistory> for CompanionHistory {
+    fn from(history: CoreHistory) -> Self {
+        Self {
+            branch: history.branch,
+            cut: history.cut,
+            commits: history.commits.into_iter().map(CompanionCommit::from).collect(),
+            next: history.next.map(|next| CompanionHistoryCursor {
+                tip: next.tip,
+                snapshot: next.snapshot,
+                position: next.position,
+            }),
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionChanges {
+    pub commit: CompanionCommit,
+    pub message: String,
+    pub files: Vec<CompanionReviewFile>,
+    pub file_count: u64,
+}
+
+impl From<CoreChanges> for CompanionChanges {
+    fn from(changes: CoreChanges) -> Self {
+        Self {
+            commit: changes.commit.into(),
+            message: changes.message,
+            files: changes.files.into_iter().map(CompanionReviewFile::from).collect(),
+            file_count: changes.file_count as u64,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionBranch {
+    pub reference: String,
+    pub name: String,
+    pub remote: bool,
+    pub current: bool,
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
+    pub upstream: Option<String>,
+    pub worktree: Option<String>,
+}
+
+impl From<CoreBranch> for CompanionBranch {
+    fn from(branch: CoreBranch) -> Self {
+        Self {
+            reference: branch.reference,
+            name: branch.name,
+            remote: branch.remote,
+            current: branch.current,
+            ahead: branch.ahead,
+            behind: branch.behind,
+            upstream: branch.upstream,
+            worktree: branch.worktree,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionRefs {
+    pub branches: Vec<CompanionBranch>,
+    pub branch_count: u64,
+    pub tags: Vec<String>,
+    pub tag_count: u64,
+}
+
+impl From<CoreRefs> for CompanionRefs {
+    fn from(refs: CoreRefs) -> Self {
+        Self {
+            branches: refs.branches.into_iter().map(CompanionBranch::from).collect(),
+            branch_count: refs.branch_count as u64,
+            tags: refs.tags,
+            tag_count: refs.tag_count as u64,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionStashes {
+    pub stashes: Vec<CompanionCommit>,
+    pub count: u64,
+}
+
+impl From<CoreStashes> for CompanionStashes {
+    fn from(stashes: CoreStashes) -> Self {
+        Self {
+            stashes: stashes.stashes.into_iter().map(CompanionCommit::from).collect(),
+            count: stashes.count as u64,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
 pub struct CompanionAnchor {
     pub path: String,
     pub old_side: bool,
@@ -1095,6 +1237,253 @@ pub struct ReviewerCandidate {
 }
 
 #[derive(uniffi::Enum)]
+pub enum InboxReason {
+    ReviewRequested,
+    Authored,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionInboxItem {
+    pub repository: Option<String>,
+    pub repository_name: String,
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    pub reason: InboxReason,
+    pub draft: bool,
+    pub failing_checks: Option<u64>,
+    pub updated_at_seconds: Option<i64>,
+    pub stored: bool,
+}
+
+impl From<CoreInboxItem> for CompanionInboxItem {
+    fn from(item: CoreInboxItem) -> Self {
+        Self {
+            repository: item.repository,
+            repository_name: item.repository_name,
+            number: item.number,
+            title: item.title,
+            author: item.author,
+            reason: match item.reason {
+                CoreInboxReason::ReviewRequested => InboxReason::ReviewRequested,
+                CoreInboxReason::Authored => InboxReason::Authored,
+            },
+            draft: item.draft,
+            failing_checks: item.failing_checks,
+            updated_at_seconds: item.updated_at_seconds,
+            stored: item.stored,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionInbox {
+    pub items: Vec<CompanionInboxItem>,
+    pub total: u64,
+    pub next: Option<u32>,
+    pub never_loaded: bool,
+    pub problem: bool,
+}
+
+impl From<CoreInbox> for CompanionInbox {
+    fn from(inbox: CoreInbox) -> Self {
+        Self {
+            items: inbox.items.into_iter().map(CompanionInboxItem::from).collect(),
+            total: inbox.total as u64,
+            next: inbox.next,
+            never_loaded: inbox.never_loaded,
+            problem: inbox.problem,
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum RepositoryState {
+    Loading,
+    Ready,
+    Stale,
+    Unavailable,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionDashboardRow {
+    pub repository: String,
+    pub name: String,
+    pub state: RepositoryState,
+    pub branch: Option<String>,
+    pub changed: u64,
+    pub conflicted: u64,
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
+    pub failing_checks: u64,
+    pub waiting_reviews: u64,
+}
+
+impl From<CoreDashboardRow> for CompanionDashboardRow {
+    fn from(row: CoreDashboardRow) -> Self {
+        Self {
+            repository: row.repository,
+            name: row.name,
+            state: match row.state {
+                CoreRepositoryState::Loading => RepositoryState::Loading,
+                CoreRepositoryState::Ready => RepositoryState::Ready,
+                CoreRepositoryState::Stale => RepositoryState::Stale,
+                CoreRepositoryState::Unavailable => RepositoryState::Unavailable,
+            },
+            branch: row.branch,
+            changed: row.changed as u64,
+            conflicted: row.conflicted as u64,
+            ahead: row.ahead,
+            behind: row.behind,
+            failing_checks: row.failing_checks as u64,
+            waiting_reviews: row.waiting_reviews as u64,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionDashboard {
+    pub repositories: Vec<CompanionDashboardRow>,
+    pub more: bool,
+}
+
+impl From<CoreDashboard> for CompanionDashboard {
+    fn from(dashboard: CoreDashboard) -> Self {
+        let rows = dashboard.repositories.into_iter().map(CompanionDashboardRow::from);
+        Self { repositories: rows.collect(), more: dashboard.more }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionIssueQuery {
+    pub repository: String,
+    pub closed: bool,
+    pub mine: bool,
+    pub search: String,
+    pub from: u32,
+    pub refresh: bool,
+}
+
+impl From<CompanionIssueQuery> for CoreIssueQuery {
+    fn from(query: CompanionIssueQuery) -> Self {
+        Self {
+            repository: query.repository,
+            closed: query.closed,
+            mine: query.mine,
+            search: query.search,
+            from: query.from,
+            refresh: query.refresh,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionIssueRow {
+    pub tracker: Option<String>,
+    pub key: String,
+    pub title: String,
+    pub open: bool,
+    pub state: Option<String>,
+    pub assignees: Vec<String>,
+    pub updated_at_seconds: Option<i64>,
+}
+
+impl From<CoreIssueRow> for CompanionIssueRow {
+    fn from(row: CoreIssueRow) -> Self {
+        Self {
+            tracker: row.tracker,
+            key: row.key,
+            title: row.title,
+            open: row.open,
+            state: row.state,
+            assignees: row.assignees,
+            updated_at_seconds: row.updated_at_seconds,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionIssueList {
+    pub issues: Vec<CompanionIssueRow>,
+    pub total: u64,
+    pub next: Option<u32>,
+    pub more_at_source: bool,
+    pub never_loaded: bool,
+    pub offers_closed: bool,
+    pub problem: bool,
+}
+
+impl From<CoreIssueList> for CompanionIssueList {
+    fn from(list: CoreIssueList) -> Self {
+        Self {
+            issues: list.issues.into_iter().map(CompanionIssueRow::from).collect(),
+            total: list.total as u64,
+            next: list.next,
+            more_at_source: list.more_at_source,
+            never_loaded: list.never_loaded,
+            offers_closed: list.offers_closed,
+            problem: list.problem,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionIssueComment {
+    pub author: Option<String>,
+    pub body: String,
+    pub at_seconds: i64,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionIssueMove {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionIssue {
+    pub row: CompanionIssueRow,
+    pub author: Option<String>,
+    pub description: Option<String>,
+    pub comments: Vec<CompanionIssueComment>,
+    pub missing_comments: bool,
+    pub can_comment: bool,
+    pub moves: Vec<CompanionIssueMove>,
+}
+
+impl From<CoreIssue> for CompanionIssue {
+    fn from(issue: CoreIssue) -> Self {
+        Self {
+            row: issue.row.into(),
+            author: issue.author,
+            description: issue.description,
+            comments: issue
+                .comments
+                .into_iter()
+                .map(|comment| CompanionIssueComment {
+                    author: comment.author,
+                    body: comment.body,
+                    at_seconds: comment.at_seconds,
+                })
+                .collect(),
+            missing_comments: issue.missing_comments,
+            can_comment: issue.can_comment,
+            moves: issue
+                .moves
+                .into_iter()
+                .map(|offered| CompanionIssueMove { id: offered.id, name: offered.name })
+                .collect(),
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionIssueChange {
+    Comment { body: String },
+    Move { id: String },
+}
+
+#[derive(uniffi::Enum)]
 pub enum CompanionAction {
     Decide { execution: String, revision: u64, approve: bool },
     CancelRun { run_id: String, revision: u64 },
@@ -1102,6 +1491,7 @@ pub enum CompanionAction {
     DecideToolCall { call_id: String, argument_sha256: String, approve: bool },
     Review { repository: String, number: u64, head: String, write: CompanionWrite },
     PullRequest { repository: String, number: u64, head: String, change: CompanionChange },
+    Issue { repository: String, tracker: Option<String>, key: String, change: CompanionIssueChange },
 }
 
 fn to_run_id(run_id: String) -> Result<AgentRunId, CompanionError> {
@@ -1133,6 +1523,13 @@ fn to_core_action(action: CompanionAction) -> Result<CoreAction, CompanionError>
         CompanionAction::PullRequest { repository, number, head, change } => {
             let change = to_core_change(change);
             CoreAction::PullRequest(CorePullRequestWrite { repository, number, head, change })
+        }
+        CompanionAction::Issue { repository, tracker, key, change } => {
+            let change = match change {
+                CompanionIssueChange::Comment { body } => CoreIssueChange::Comment { body },
+                CompanionIssueChange::Move { id } => CoreIssueChange::Move { id },
+            };
+            CoreAction::Issue(CoreIssueWrite { repository, tracker, key, change })
         }
     })
 }
@@ -1274,6 +1671,57 @@ impl CompanionClient {
             .map_err(map_error)
     }
 
+    pub async fn history(
+        &self,
+        repository: String,
+        reference: Option<String>,
+        after: Option<CompanionHistoryCursor>,
+    ) -> Result<CompanionHistory, CompanionError> {
+        let after = after.map(|after| CoreHistoryCursor {
+            tip: after.tip,
+            snapshot: after.snapshot,
+            position: after.position,
+        });
+        let history = self.core.history(repository, reference, after).await.map_err(map_error)?;
+        Ok(history.into())
+    }
+
+    pub async fn changes(
+        &self,
+        repository: String,
+        commit: String,
+        stash: bool,
+    ) -> Result<CompanionChanges, CompanionError> {
+        self.core
+            .changes(repository, commit, stash)
+            .await
+            .map(CompanionChanges::from)
+            .map_err(map_error)
+    }
+
+    pub async fn change_file(
+        &self,
+        repository: String,
+        commit: String,
+        stash: bool,
+        file: String,
+        from: u64,
+    ) -> Result<CompanionFileDiff, CompanionError> {
+        self.core
+            .change_file(repository, commit, stash, file, from)
+            .await
+            .map(CompanionFileDiff::from)
+            .map_err(map_error)
+    }
+
+    pub async fn refs(&self, repository: String) -> Result<CompanionRefs, CompanionError> {
+        self.core.refs(repository).await.map(CompanionRefs::from).map_err(map_error)
+    }
+
+    pub async fn stashes(&self, repository: String) -> Result<CompanionStashes, CompanionError> {
+        self.core.stashes(repository).await.map(CompanionStashes::from).map_err(map_error)
+    }
+
     pub async fn pull_request(
         &self,
         repository: String,
@@ -1309,6 +1757,31 @@ impl CompanionClient {
             .into_iter()
             .map(|candidate| ReviewerCandidate { login: candidate.login, name: candidate.name })
             .collect())
+    }
+
+    pub async fn inbox(&self, from: u32, refresh: bool) -> Result<CompanionInbox, CompanionError> {
+        self.core.inbox(from, refresh).await.map(CompanionInbox::from).map_err(map_error)
+    }
+
+    pub async fn dashboard(&self, refresh: bool) -> Result<CompanionDashboard, CompanionError> {
+        self.core.dashboard(refresh).await.map(CompanionDashboard::from).map_err(map_error)
+    }
+
+    pub async fn issues(
+        &self,
+        query: CompanionIssueQuery,
+    ) -> Result<CompanionIssueList, CompanionError> {
+        self.core.issues(query.into()).await.map(CompanionIssueList::from).map_err(map_error)
+    }
+
+    pub async fn issue(
+        &self,
+        repository: String,
+        tracker: Option<String>,
+        key: String,
+    ) -> Result<CompanionIssue, CompanionError> {
+        let issue = self.core.issue(repository, tracker, key).await.map_err(map_error)?;
+        Ok(CompanionIssue::from(issue))
     }
 
     pub async fn actions(&self) -> Result<Vec<CompanionActionRecord>, CompanionError> {

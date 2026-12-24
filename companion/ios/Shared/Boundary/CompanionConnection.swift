@@ -22,9 +22,20 @@ protocol CompanionConnection: AnyObject, Sendable {
     func reviewSummary(repository: String, number: UInt64) async throws -> CompanionReviewSummary
     func reviewFile(repository: String, number: UInt64, head: String, file: String, from: UInt64)
         async throws -> CompanionFileDiff
+    func history(repository: String, reference: String?, after: CompanionHistoryCursor?) async throws
+        -> CompanionHistory
+    func changes(repository: String, commit: String, stash: Bool) async throws -> CompanionChanges
+    func changeFile(repository: String, commit: String, stash: Bool, file: String, from: UInt64)
+        async throws -> CompanionFileDiff
+    func refs(repository: String) async throws -> CompanionRefs
+    func stashes(repository: String) async throws -> CompanionStashes
     func pullRequest(repository: String, number: UInt64) async throws -> CompanionPullRequest
     func jobLog(repository: String, check: String) async throws -> CompanionJobLog
     func reviewerCandidates(repository: String, query: String) async throws -> [ReviewerCandidate]
+    func inbox(from: UInt32, refresh: Bool) async throws -> CompanionInbox
+    func dashboard(refresh: Bool) async throws -> CompanionDashboard
+    func issues(query: CompanionIssueQuery) async throws -> CompanionIssueList
+    func issue(repository: String, tracker: String?, key: String) async throws -> CompanionIssue
     func actions() async throws -> [CompanionActionRecord]
     func act(sequence: UInt64, action: CompanionAction) async throws
 

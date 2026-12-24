@@ -135,8 +135,7 @@ mod working_file;
 mod worktrees;
 
 pub use agent_snapshot::{
-    AgentSnapshotSession, HarvestedRef, MICROVM_WORKTREE_GIT_DIRECTORY, ObjectSnapshot,
-    create_agent_object_snapshot, discard_unstarted_microvm_worktree_gitdir, harvest_microvm_ref,
+    MICROVM_WORKTREE_GIT_DIRECTORY, discard_unstarted_microvm_worktree_gitdir,
     reconcile_microvm_worktree_gitdir, stage_microvm_worktree_gitdir,
 };
 pub use agent_worktrees::{

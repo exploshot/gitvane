@@ -2,7 +2,7 @@ use std::{
     collections::BTreeSet,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 use git2::{Delta, DiffOptions, ErrorCode, FileMode, Oid, Repository, RepositoryState};

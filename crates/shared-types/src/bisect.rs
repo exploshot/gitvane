@@ -72,6 +72,7 @@ pub enum BisectPhase {
     FixedSince { merge_base: String },
     Leftover,
     WithoutCheckout,
+    Unreadable { detail: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

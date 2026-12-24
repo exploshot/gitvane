@@ -5,7 +5,6 @@ use shared_types::bisect::{BisectPreview, BisectRequest};
 use crate::GitEnvironmentPolicy;
 
 const PREVIEW_OPERATION: &str = "preview_bisect";
-const NO_WORKTREE: &str = "bisect requires a repository worktree";
 const NO_PARENT_DIRECTORY: &str = "repository has no parent directory";
 const PATH_NOT_UTF8: &str = "predicted worktree path is not valid UTF-8";
 
@@ -47,9 +46,8 @@ pub fn preview_bisect(
         (next, commits, vars.steps)
     };
     let (_, folder_name) = super::bisect_worktree_names(&repo, bad_id)?;
-    let workdir =
-        repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKTREE.to_owned() })?;
-    let parent = workdir
+    let main_checkout = crate::worktrees::main_checkout_root(&repo, PREVIEW_OPERATION)?;
+    let parent = main_checkout
         .parent()
         .ok_or_else(|| Error::Validation { reason: NO_PARENT_DIRECTORY.to_owned() })?;
     let predicted_path = parent.join(&folder_name);

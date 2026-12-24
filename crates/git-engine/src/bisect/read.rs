@@ -1,5 +1,5 @@
 use std::fs::OpenOptions;
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -16,6 +16,8 @@ use crate::validation::is_canonical_oid;
 
 pub(super) const READ_OPERATION: &str = "read_bisect_state";
 pub(super) const BISECT_ADMIN_PREFIX: &str = "gitvane-bisect-";
+const BISECT_MARKER_FILE: &str = "gitvane-bisect";
+const BISECT_MARKER_CONTENT: &str = "gitvane-bisect-worktree\nformat: 1\n";
 
 const BISECT_START_FILE: &str = "BISECT_START";
 const BISECT_LOG_FILE: &str = "BISECT_LOG";
@@ -80,6 +82,74 @@ pub(super) fn bisect_file_present(repo: &Repository, name: &str) -> Result<bool,
     Ok(open_bisect_file(repo, name)?.is_some())
 }
 
+pub(super) fn write_bisect_marker(repo: &Repository, operation: &'static str) -> Result<(), Error> {
+    let path = repo.path().join(BISECT_MARKER_FILE);
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)
+        .map_err(|error| Error::Git { operation, detail: error.to_string() })?;
+    file.write_all(BISECT_MARKER_CONTENT.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|error| Error::Git { operation, detail: error.to_string() })
+}
+
+pub(super) fn bisect_marker_present(
+    repo: &Repository,
+    operation: &'static str,
+) -> Result<bool, Error> {
+    let path = repo.path().join(BISECT_MARKER_FILE);
+    let mut file = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path) {
+        Ok(file) => file,
+        Err(error) if is_missing_or_symlink(&error) => return Ok(false),
+        Err(error) => return Err(Error::Git { operation, detail: error.to_string() }),
+    };
+    let mut content = String::new();
+    file.read_to_string(&mut content)
+        .map_err(|error| Error::Git { operation, detail: error.to_string() })?;
+    Ok(content == BISECT_MARKER_CONTENT)
+}
+
+fn resolve_admin_directory(
+    checkout: &Path,
+    operation: &'static str,
+) -> Result<Option<std::path::PathBuf>, Error> {
+    let dotgit = checkout.join(".git");
+    let metadata = match std::fs::symlink_metadata(&dotgit) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::Git { operation, detail: error.to_string() }),
+    };
+    if metadata.is_dir() {
+        return Ok(Some(dotgit));
+    }
+    if !metadata.is_file() {
+        return Ok(None);
+    }
+    let contents = std::fs::read_to_string(&dotgit)
+        .map_err(|error| Error::Git { operation, detail: error.to_string() })?;
+    let Some(gitdir) = contents.trim_end().strip_prefix("gitdir:") else {
+        return Ok(None);
+    };
+    let gitdir = Path::new(gitdir.trim());
+    Ok(Some(if gitdir.is_absolute() { gitdir.to_path_buf() } else { checkout.join(gitdir) }))
+}
+
+pub(super) fn worktree_bisect_interesting(
+    checkout: &Path,
+    operation: &'static str,
+) -> Result<bool, Error> {
+    let Some(admin) = resolve_admin_directory(checkout, operation)? else { return Ok(false) };
+    let exists = |name: &str| -> Result<bool, Error> {
+        admin
+            .join(name)
+            .try_exists()
+            .map_err(|error| Error::Git { operation, detail: error.to_string() })
+    };
+    Ok(exists(BISECT_START_FILE)? || exists(BISECT_MARKER_FILE)?)
+}
+
 fn read_bounded_bisect_file(
     repo: &Repository,
     name: &str,
@@ -120,9 +190,18 @@ pub(super) fn read_bisect_terms(repo: &Repository) -> Result<BisectTerms, Error>
     Ok(BisectTerms { bad: bad.to_owned(), good: good.to_owned() })
 }
 
+fn is_valid_ref_component(component: &str) -> bool {
+    !component.is_empty()
+        && !component.starts_with('.')
+        && component != "@"
+        && !component.ends_with(".lock")
+}
+
 fn is_valid_term(term: &str) -> bool {
-    const RESERVED: [&str; 14] = [
+    const RESERVED: [&str; 11] = [
+        "help",
         "start",
+        "skip",
         "next",
         "reset",
         "visualize",
@@ -131,17 +210,24 @@ fn is_valid_term(term: &str) -> bool {
         "log",
         "run",
         "terms",
-        "help",
-        "state",
-        "status",
-        "bisect",
-        "skip",
     ];
-    !term.is_empty()
-        && !term.starts_with('-')
-        && term.len() <= 40
-        && term.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        && !RESERVED.contains(&term)
+    const MAX_TERM_LEN: usize = 256;
+    if term.is_empty()
+        || term.len() > MAX_TERM_LEN
+        || term.starts_with('-')
+        || term.starts_with('/')
+        || term.ends_with('/')
+        || term.ends_with('.')
+        || term.contains("..")
+        || term.contains("@{")
+        || RESERVED.contains(&term)
+    {
+        return false;
+    }
+    if !term.split('/').all(is_valid_ref_component) {
+        return false;
+    }
+    term.chars().all(|c| !c.is_control() && !matches!(c, ' ' | '~' | '^' | ':' | '?' | '*' | '['))
 }
 
 pub(super) fn bisect_first_parent(repo: &Repository) -> Result<bool, Error> {
@@ -219,15 +305,22 @@ struct ParsedLog {
     more_candidates: bool,
 }
 
-fn extract_bracketed_oid(rest: &str) -> Option<String> {
-    let (oid, _subject) = rest.split_once(']')?;
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|window| window == needle)
+}
+
+fn extract_bracketed_oid_bytes(rest: &[u8]) -> Option<String> {
+    let bracket = rest.iter().position(|&byte| byte == b']')?;
+    let oid = std::str::from_utf8(&rest[..bracket]).ok()?;
     is_canonical_oid(oid).then(|| oid.to_owned())
 }
 
-fn parse_mark_comment(line: &str, terms: &BisectTerms) -> Option<BisectMark> {
-    let rest = line.strip_prefix("# ")?;
-    let (word, remainder) = rest.split_once(": [")?;
-    let oid = extract_bracketed_oid(remainder)?;
+fn parse_mark_comment_bytes(line: &[u8], terms: &BisectTerms) -> Option<BisectMark> {
+    let rest = line.strip_prefix(b"# ")?;
+    let separator = b": [";
+    let position = find_subslice(rest, separator)?;
+    let word = std::str::from_utf8(&rest[..position]).ok()?;
+    let oid = extract_bracketed_oid_bytes(&rest[position + separator.len()..])?;
     let verdict = if word == terms.bad {
         BisectVerdict::Bad
     } else if word == terms.good {
@@ -242,19 +335,16 @@ fn parse_mark_comment(line: &str, terms: &BisectTerms) -> Option<BisectMark> {
 
 fn parse_bisect_log(raw: &[u8], terms: &BisectTerms) -> ParsedLog {
     let mut parsed = ParsedLog::default();
-    let Ok(text) = std::str::from_utf8(raw) else {
-        return parsed;
-    };
     let first_marker = format!("# first {} commit: [", terms.bad);
     let possible_marker = format!("# possible first {} commit: [", terms.bad);
-    for line in text.lines() {
-        if line == SKIPPED_WALL_LINE {
+    for line in raw.split(|&byte| byte == b'\n') {
+        if line == SKIPPED_WALL_LINE.as_bytes() {
             parsed.candidates.clear();
             parsed.more_candidates = false;
             continue;
         }
-        if let Some(rest) = line.strip_prefix(possible_marker.as_str()) {
-            if let Some(oid) = extract_bracketed_oid(rest) {
+        if let Some(rest) = line.strip_prefix(possible_marker.as_bytes()) {
+            if let Some(oid) = extract_bracketed_oid_bytes(rest) {
                 if parsed.candidates.len() >= MAX_BISECT_CANDIDATES {
                     parsed.more_candidates = true;
                 } else {
@@ -263,13 +353,13 @@ fn parse_bisect_log(raw: &[u8], terms: &BisectTerms) -> ParsedLog {
             }
             continue;
         }
-        if let Some(rest) = line.strip_prefix(first_marker.as_str()) {
-            if let Some(oid) = extract_bracketed_oid(rest) {
+        if let Some(rest) = line.strip_prefix(first_marker.as_bytes()) {
+            if let Some(oid) = extract_bracketed_oid_bytes(rest) {
                 parsed.found = Some(oid);
             }
             continue;
         }
-        if let Some(mark) = parse_mark_comment(line, terms) {
+        if let Some(mark) = parse_mark_comment_bytes(line, terms) {
             parsed.marks.push(mark);
         }
     }
@@ -402,17 +492,23 @@ pub(super) fn current_head_oid(repo: &Repository) -> Result<Option<String>, Erro
     }
 }
 
+fn malformed_bisect_file(name: &str) -> Error {
+    Error::Bisect { reason: BisectRejection::Git { detail: format!("{name} is malformed") } }
+}
+
 fn read_bisect_expected_rev(repo: &Repository) -> Result<Option<String>, Error> {
     let Some(raw) =
         read_bounded_bisect_file(repo, BISECT_EXPECTED_REV_FILE, BISECT_SMALL_FILE_MAX_BYTES)?
     else {
         return Ok(None);
     };
-    let Ok(text) = std::str::from_utf8(&raw) else {
-        return Ok(None);
-    };
+    let text =
+        std::str::from_utf8(&raw).map_err(|_| malformed_bisect_file(BISECT_EXPECTED_REV_FILE))?;
     let trimmed = text.trim();
-    Ok(is_canonical_oid(trimmed).then(|| trimmed.to_owned()))
+    if !is_canonical_oid(trimmed) {
+        return Err(malformed_bisect_file(BISECT_EXPECTED_REV_FILE));
+    }
+    Ok(Some(trimmed.to_owned()))
 }
 
 struct StateBase {
@@ -556,8 +652,34 @@ pub(super) fn read_one_worktree_bisect_state(
     Ok(Some(base.finish(BisectPhase::Testing, Vec::new(), false, vars.steps)))
 }
 
-fn worktree_sort_key(state: &BisectState, is_current: bool) -> (bool, bool, String) {
-    (!is_current, !matches!(state.origin, BisectOrigin::Own), state.worktree_path.clone())
+fn unreadable_state(worktree_path: String, error: &Error) -> BisectState {
+    BisectState {
+        worktree_path,
+        origin: BisectOrigin::Other,
+        phase: BisectPhase::Unreadable { detail: error.to_string() },
+        terms: BisectTerms::default(),
+        current: None,
+        good: Vec::new(),
+        bad: Vec::new(),
+        skipped: Vec::new(),
+        marks: Vec::new(),
+        candidates: Vec::new(),
+        more_candidates: false,
+        steps_left: None,
+        first_parent: false,
+        paths: None,
+    }
+}
+
+fn read_one_worktree(
+    worktree_path: &str,
+    environment: GitEnvironmentPolicy,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Option<BisectState>, Error> {
+    let linked =
+        crate::repository::open_admitted_linked_worktree(Path::new(worktree_path), READ_OPERATION)?;
+    let is_ours = bisect_marker_present(&linked, READ_OPERATION)?;
+    read_one_worktree_bisect_state(&linked, worktree_path, is_ours, environment, checkpoint)
 }
 
 pub fn read_bisect_states(
@@ -565,46 +687,27 @@ pub fn read_bisect_states(
     environment: GitEnvironmentPolicy,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<BisectState>, Error> {
-    let opened = crate::repository::open_repository(repo_path)?;
-    let repo = crate::worktrees::resolve_main_repository(&opened, READ_OPERATION)?;
     let records = crate::worktrees::list_worktrees(repo_path)?;
-    let current_path = repo.workdir().and_then(|path| path.to_str()).map(str::to_owned);
     let mut states = Vec::new();
     for record in records {
         if record.unavailable_reason.is_some() || record.prunable {
             continue;
         }
         checkpoint()?;
-        let target = Path::new(&record.path);
-        let is_main = Some(record.path.as_str()) == current_path.as_deref();
-        let is_ours = if is_main {
-            false
-        } else {
-            super::is_own_bisect_worktree(&repo, target, READ_OPERATION)?
-        };
-        let state = if is_main {
-            read_one_worktree_bisect_state(&repo, &record.path, is_ours, environment, checkpoint)?
-        } else {
-            match crate::repository::open_admitted_linked_worktree(target, READ_OPERATION) {
-                Ok(linked) => read_one_worktree_bisect_state(
-                    &linked,
-                    &record.path,
-                    is_ours,
-                    environment,
-                    checkpoint,
-                )?,
-                Err(error) if error.is_repository_unavailable() => None,
-                Err(error) => return Err(error),
+        let checkout = Path::new(&record.path);
+        match worktree_bisect_interesting(checkout, READ_OPERATION) {
+            Ok(false) => continue,
+            Ok(true) => {}
+            Err(error) => {
+                states.push(unreadable_state(record.path, &error));
+                continue;
             }
-        };
-        if let Some(state) = state {
-            states.push(state);
+        }
+        match read_one_worktree(&record.path, environment, checkpoint) {
+            Ok(Some(state)) => states.push(state),
+            Ok(None) => {}
+            Err(error) => states.push(unreadable_state(record.path, &error)),
         }
     }
-    states.sort_by(|left, right| {
-        let left_current = Some(left.worktree_path.as_str()) == current_path.as_deref();
-        let right_current = Some(right.worktree_path.as_str()) == current_path.as_deref();
-        worktree_sort_key(left, left_current).cmp(&worktree_sort_key(right, right_current))
-    });
     Ok(states)
 }

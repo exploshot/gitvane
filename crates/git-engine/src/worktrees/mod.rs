@@ -74,13 +74,13 @@ pub use state::{
 };
 
 use state::{
-    collect_worktree_records, head_details, main_repository, registration_prunable, removal_state,
-    unavailable_record_at, unavailable_state, worktree_name, worktree_record, worktree_records,
+    collect_worktree_records, find_worktree_at_path, head_details, main_repository,
+    registration_prunable, removal_state, unavailable_record_at, unavailable_state, worktree_name,
+    worktree_record, worktree_records,
 };
 
 pub(crate) use state::{
-    admin_worktree_access_denied, find_worktree_at_path, linked_worktree_access_denied,
-    worktree_state,
+    admin_worktree_access_denied, linked_worktree_access_denied, worktree_state,
 };
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -846,11 +846,7 @@ fn not_a_working_tree_if_unmatched(err: Error, worktree_path: &str) -> Error {
     }
 }
 
-pub(crate) fn is_no_matching_worktree(error: &Error) -> bool {
-    matches!(error, Error::Worktree { detail, .. } if detail == NO_MATCHING_WORKTREE)
-}
-
-pub(crate) fn resolve_main_repository(
+fn resolve_main_repository(
     repo: &Repository,
     operation: &'static str,
 ) -> Result<Repository, Error> {
@@ -861,11 +857,12 @@ pub(crate) fn resolve_main_repository(
     }
 }
 
-pub(crate) fn main_worktree_path(
+pub(crate) fn main_checkout_root(
     repo: &Repository,
     operation: &'static str,
-) -> Result<Option<PathBuf>, Error> {
-    Ok(resolve_main_repository(repo, operation)?.workdir().map(Path::to_path_buf))
+) -> Result<PathBuf, Error> {
+    let main = resolve_main_repository(repo, operation)?;
+    canonicalize_path(&repository_workdir(&main)?, operation)
 }
 
 fn prune_error(error: impl std::fmt::Display) -> Error {

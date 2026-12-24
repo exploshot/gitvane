@@ -85,47 +85,50 @@ fn bisect_worktree_names(repo: &Repository, bad_id: Oid) -> Result<(String, Stri
 
 pub(crate) fn is_own_bisect_worktree(
     repo: &Repository,
-    target: &Path,
     operation: &'static str,
 ) -> Result<bool, Error> {
-    let worktree = match crate::worktrees::find_worktree_at_path(repo, target) {
-        Ok(worktree) => worktree,
-        Err(error) if crate::worktrees::is_no_matching_worktree(&error) => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    let name = worktree.name().map_err(|error| crate::repository::git_err(operation, error))?;
-    let Some(name) = name else { return Ok(false) };
-    if !name.starts_with(read::BISECT_ADMIN_PREFIX) {
-        return Ok(false);
-    }
-    let Some(repo_workdir) = crate::worktrees::main_worktree_path(repo, operation)? else {
-        return Ok(false);
-    };
-    let repo_workdir = repo_workdir
-        .canonicalize()
-        .map_err(|error| Error::Git { operation, detail: error.to_string() })?;
-    let target_canonical = target
-        .canonicalize()
-        .map_err(|error| Error::Git { operation, detail: error.to_string() })?;
-    Ok(repo_workdir.parent() == target_canonical.parent())
+    read::bisect_marker_present(repo, operation)
 }
 
 pub fn is_own_bisect_worktree_path(repo_path: &str, worktree_path: &str) -> Result<bool, Error> {
-    let repo = crate::repository::open_repository(repo_path)?;
-    is_own_bisect_worktree(&repo, Path::new(worktree_path), OWNERSHIP_OPERATION)
+    let linked = crate::repository::open_admitted_linked_worktree(
+        Path::new(worktree_path),
+        OWNERSHIP_OPERATION,
+    )?;
+    require_same_repository(repo_path, &linked, OWNERSHIP_OPERATION)?;
+    is_own_bisect_worktree(&linked, OWNERSHIP_OPERATION)
 }
 
-fn existing_own_bisect(repo_path: &str, repo: &Repository) -> Result<bool, Error> {
+fn require_same_repository(
+    repo_path: &str,
+    linked: &Repository,
+    operation: &'static str,
+) -> Result<(), Error> {
+    let repo = crate::repository::open_repository(repo_path)?;
+    let canonicalize = |path: &Path| {
+        path.canonicalize().map_err(|error| Error::Git { operation, detail: error.to_string() })
+    };
+    if canonicalize(repo.commondir())? == canonicalize(linked.commondir())? {
+        Ok(())
+    } else {
+        Err(Error::Worktree {
+            operation,
+            detail: "worktree does not belong to this repository".to_owned(),
+        })
+    }
+}
+
+fn existing_own_bisect(repo_path: &str) -> Result<bool, Error> {
     for record in crate::worktrees::list_worktrees(repo_path)? {
         if record.unavailable_reason.is_some() || record.prunable {
             continue;
         }
-        let target = Path::new(&record.path);
-        if !is_own_bisect_worktree(repo, target, START_OPERATION)? {
+        let checkout = Path::new(&record.path);
+        if !read::worktree_bisect_interesting(checkout, START_OPERATION)? {
             continue;
         }
-        let linked = crate::repository::open_admitted_linked_worktree(target, START_OPERATION)?;
-        if read::bisect_is_running(&linked)? {
+        let linked = crate::repository::open_admitted_linked_worktree(checkout, START_OPERATION)?;
+        if is_own_bisect_worktree(&linked, START_OPERATION)? && read::bisect_is_running(&linked)? {
             return Ok(true);
         }
     }
@@ -170,6 +173,15 @@ fn with_cleanup_failures(error: Error, notes: &[Option<String>]) -> Error {
     }
 }
 
+fn with_removal_cleanup(error: Error, repo_path: &str, worktree_path: &str) -> Error {
+    let removal_result = crate::worktrees::remove_worktree(
+        repo_path,
+        worktree_path,
+        STOP_FORCE_DIRTY | STOP_FORCE_LOCKED,
+    );
+    with_cleanup_failures(error, &[cleanup_failure_note(removal_result)])
+}
+
 fn cleanup_start_worktree(
     linked: &Repository,
     repo_path: &str,
@@ -209,7 +221,7 @@ pub fn start_bisect(
     let good_id = crate::revision::revparse_peeled(&repo, &request.good, ObjectType::Commit)?.id();
     let bad_id = crate::revision::revparse_peeled(&repo, &request.bad, ObjectType::Commit)?.id();
     let merge_base_first = classify_pair(&repo, good_id, bad_id, START_OPERATION)?;
-    if existing_own_bisect(repo_path, &repo)? {
+    if existing_own_bisect(repo_path)? {
         return Err(Error::Bisect { reason: BisectRejection::AlreadyRunning });
     }
     let first_commit = if merge_base_first {
@@ -241,17 +253,10 @@ pub fn start_bisect(
     )?;
     let worktree_path = created.worktree.path;
     let target = Path::new(&worktree_path);
-    let linked = match crate::repository::open_admitted_linked_worktree(target, START_OPERATION) {
-        Ok(linked) => linked,
-        Err(error) => {
-            let cleanup = crate::worktrees::remove_worktree(
-                repo_path,
-                &worktree_path,
-                STOP_FORCE_DIRTY | STOP_FORCE_LOCKED,
-            );
-            return Err(with_cleanup_failures(error, &[cleanup_failure_note(cleanup)]));
-        }
-    };
+    let linked = crate::repository::open_admitted_linked_worktree(target, START_OPERATION)
+        .map_err(|error| with_removal_cleanup(error, repo_path, &worktree_path))?;
+    read::write_bisect_marker(&linked, START_OPERATION)
+        .map_err(|error| with_removal_cleanup(error, repo_path, &worktree_path))?;
     let bad_text = bad_id.to_string();
     let good_text = good_id.to_string();
     let mut args: Vec<&str> = vec!["start"];
@@ -293,10 +298,10 @@ pub fn step_bisect(
     verdict: BisectVerdict,
     environment: GitEnvironmentPolicy,
 ) -> Result<BisectState, Error> {
-    let repo = crate::repository::open_repository(repo_path)?;
     let target = Path::new(worktree_path);
-    let is_ours = is_own_bisect_worktree(&repo, target, STEP_OPERATION)?;
     let linked = crate::repository::open_admitted_linked_worktree(target, STEP_OPERATION)?;
+    require_same_repository(repo_path, &linked, STEP_OPERATION)?;
+    let is_ours = is_own_bisect_worktree(&linked, STEP_OPERATION)?;
     if !read::bisect_is_running(&linked)? {
         return Err(Error::Bisect { reason: BisectRejection::NotRunning });
     }
@@ -352,11 +357,11 @@ pub fn stop_bisect(
     staged: &mut Option<crate::StagedWorktreeRemoval>,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<String>, Error> {
-    let repo = crate::repository::open_repository(repo_path)?;
     let target = Path::new(worktree_path);
-    let is_ours = is_own_bisect_worktree(&repo, target, STOP_OPERATION)?;
+    let linked = crate::repository::open_admitted_linked_worktree(target, STOP_OPERATION)?;
+    require_same_repository(repo_path, &linked, STOP_OPERATION)?;
+    let is_ours = is_own_bisect_worktree(&linked, STOP_OPERATION)?;
     if !is_ours {
-        let linked = crate::repository::open_admitted_linked_worktree(target, STOP_OPERATION)?;
         if !read::bisect_is_running(&linked)? {
             return Err(Error::Bisect { reason: BisectRejection::NotRunning });
         }
@@ -373,10 +378,6 @@ pub fn stop_bisect(
             modified,
             untracked,
         });
-    }
-    if modified + untracked > 0 {
-        let linked = crate::repository::open_admitted_linked_worktree(target, STOP_OPERATION)?;
-        reset_bisect(&linked, environment, STOP_OPERATION, true)?;
     }
     let empty_confirmation: &[String] = &[];
     let confirmation = options

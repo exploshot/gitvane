@@ -661,6 +661,11 @@ pub(crate) fn capture_around<T>(
     ))
 }
 
+fn own_bisect_in_progress(source: &Repository) -> Result<bool, Error> {
+    Ok(source.state() == RepositoryState::Bisect
+        && crate::bisect::is_own_bisect_worktree(source, OPERATION)?)
+}
+
 pub(crate) fn capture_removed_worktree(
     source: &Repository,
     destination: &Repository,
@@ -668,7 +673,7 @@ pub(crate) fn capture_removed_worktree(
 ) -> Result<(), Error> {
     let index = source.index().map_err(git_error)?;
     let in_operation = index.has_conflicts()
-        || source.state() != RepositoryState::Clean
+        || (source.state() != RepositoryState::Clean && !own_bisect_in_progress(source)?)
         || pending_sequence(source)?.is_some();
     let head_tree = match source.head() {
         Ok(head) => Some(head.peel_to_tree().map_err(git_error)?),

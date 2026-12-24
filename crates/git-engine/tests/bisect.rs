@@ -384,3 +384,127 @@ fn starting_from_a_linked_worktree_in_another_folder_reads_and_stops_correctly()
 
     stop_with_backup(&side_path, &worktree_path);
 }
+
+#[test]
+fn a_user_named_worktree_with_our_prefix_is_never_treated_as_ours() {
+    let scratch = init_repo("bisect-foreign-admin-name");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    repo.branch("notes", &repo.find_commit(good).unwrap(), false).unwrap();
+    let repo_path = scratch.path();
+    let repo_name = scratch.path.file_name().unwrap().to_string_lossy().into_owned();
+    let foreign_path = scratch.path.parent().unwrap().join(format!("{repo_name}-bisect-notes"));
+    let foreign_path = foreign_path.to_str().unwrap().to_owned();
+    git_engine::add_worktree_with_placement(
+        repo_path,
+        "notes",
+        &foreign_path,
+        "notes",
+        git_engine::WorktreePlacement::OutsideRepository,
+        ENV,
+    )
+    .unwrap();
+
+    let states = git_engine::read_bisect_states(repo_path, ENV, &|| Ok(())).unwrap();
+    assert!(!states.iter().any(|entry| entry.worktree_path == foreign_path));
+
+    let options = git_engine::BisectStopOptions {
+        force: true,
+        confirm_without_backup: true,
+        confirmed_unsaved_paths: None,
+    };
+    let mut staged = None;
+    let error =
+        git_engine::stop_bisect(repo_path, &foreign_path, options, &mut staged, ENV).unwrap_err();
+    assert!(matches!(error, Error::Bisect { reason: BisectRejection::NotRunning }));
+    assert!(staged.is_none());
+    assert!(Path::new(&foreign_path).exists());
+}
+
+#[test]
+fn a_refused_stop_leaves_the_bisect_intact_and_a_step_still_works() {
+    let scratch = init_repo("bisect-refused-stop");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let mid = commit_child_tree(repo, None, good, &[(TRACKED_FILE, "1")], "mid", &sig);
+    let bad = commit_child_tree(repo, None, mid, &[(TRACKED_FILE, "2")], "bad", &sig);
+    let repo_path = scratch.path();
+
+    let state = git_engine::start_bisect(repo_path, &request(good, bad), ENV).unwrap();
+    assert_eq!(state.current.as_deref(), Some(mid.to_string().as_str()));
+    let worktree_path = state.worktree_path.clone();
+
+    const OVERSIZED_BYTES: u64 = 50 * 1024 * 1024 + 1;
+    let tracked = Path::new(&worktree_path).join(TRACKED_FILE);
+    std::fs::File::create(&tracked).unwrap().set_len(OVERSIZED_BYTES).unwrap();
+
+    let options = git_engine::BisectStopOptions {
+        force: true,
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: None,
+    };
+    let mut staged = None;
+    let error =
+        git_engine::stop_bisect(repo_path, &worktree_path, options, &mut staged, ENV).unwrap_err();
+    assert!(matches!(
+        &error,
+        Error::Discard { reason: shared_errors::DiscardRejection::SaveRequired { reason, .. } }
+            if reason.contains("too large")
+    ));
+    assert!(staged.is_none());
+    assert!(Path::new(&worktree_path).exists());
+
+    let states = git_engine::read_bisect_states(repo_path, ENV, &|| Ok(())).unwrap();
+    let intact = states.into_iter().find(|entry| entry.worktree_path == worktree_path).unwrap();
+    assert_eq!(intact.origin, BisectOrigin::Own);
+    assert!(matches!(intact.phase, BisectPhase::Testing));
+
+    std::fs::write(&tracked, "1").unwrap();
+    let current = state.current.clone().unwrap();
+    let stepped =
+        git_engine::step_bisect(repo_path, &worktree_path, &current, BisectVerdict::Skip, ENV)
+            .unwrap();
+    assert!(stepped.skipped.contains(&mid.to_string()));
+
+    stop_with_backup(repo_path, &stepped.worktree_path);
+}
+
+#[test]
+fn preview_and_start_agree_from_a_linked_worktree_in_a_different_parent() {
+    let scratch = init_repo("bisect-other-parent-origin");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    const SIDE_BRANCH: &str = "side-other-parent";
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let bad = commit_child_tree(repo, None, good, &[(TRACKED_FILE, "1")], "bad", &sig);
+    repo.branch(SIDE_BRANCH, &repo.find_commit(good).unwrap(), false).unwrap();
+    let repo_path = scratch.path();
+
+    let other_parent = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("gitvane-bisect-other-parent-{}", std::process::id()));
+    std::fs::create_dir_all(&other_parent).unwrap();
+    let repo_name = scratch.path.file_name().unwrap().to_string_lossy().into_owned();
+    let side_path = other_parent.join(format!("{repo_name}-side"));
+    let side_path = side_path.to_str().unwrap().to_owned();
+    git_engine::add_worktree_with_placement(
+        repo_path,
+        SIDE_BRANCH,
+        &side_path,
+        SIDE_BRANCH,
+        git_engine::WorktreePlacement::OutsideRepository,
+        ENV,
+    )
+    .unwrap();
+
+    let preview = git_engine::preview_bisect(&side_path, &request(good, bad), ENV).unwrap();
+    let state = git_engine::start_bisect(&side_path, &request(good, bad), ENV).unwrap();
+    assert_eq!(preview.worktree_path, state.worktree_path);
+    assert_eq!(Path::new(&state.worktree_path).parent(), scratch.path.parent());
+
+    stop_with_backup(&side_path, &state.worktree_path);
+    std::fs::remove_dir_all(&other_parent).unwrap();
+}

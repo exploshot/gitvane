@@ -41,14 +41,17 @@ struct RewriteSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var chosen: CompanionRewrite?
     @State private var shown: CompanionRewritePreview?
-    @State private var failure: String?
+    @State private var failure: Notice?
     @State private var branches: [CompanionBranch] = []
 
     var body: some View {
         NavigationStack {
             List {
                 if let failure {
-                    Text(verbatim: failure).font(.callout).foregroundStyle(Palette.danger).surfaceRow()
+                    Text(verbatim: failure.text)
+                        .font(.callout)
+                        .foregroundStyle(failure.isProblem ? Palette.danger : Palette.text)
+                        .surfaceRow()
                 } else if let shown, let rewrite {
                     summary(shown, of: rewrite)
                 } else if rewrite == nil {
@@ -98,7 +101,7 @@ struct RewriteSheet: View {
                 branches = refs.branches.filter { !$0.current }
             }
         } catch {
-            failure = Refusal.text(of: error)
+            failure = Notice(text: Refusal.text(of: error), isProblem: true)
         }
     }
 
@@ -136,7 +139,7 @@ struct RewriteSheet: View {
                     HostLine(file).font(.footnote.monospaced())
                 }
             } header: {
-                Text(.previewFiles(Int(clamping: preview.count)))
+                Text(heading(ofFiles: preview, for: rewrite))
             } footer: {
                 if UInt64(preview.files.count) < preview.count {
                     Text(.listShortened(preview.files.count, Int(clamping: preview.count)))
@@ -156,8 +159,25 @@ struct RewriteSheet: View {
                 }
             } header: {
                 Text(heading(of: preview))
+            } footer: {
+                if preview.commits.isEmpty {
+                    Text(.previewTooLong)
+                } else if UInt64(preview.commits.count) < preview.count {
+                    Text(.listShortened(preview.commits.count, Int(clamping: preview.count)))
+                }
             }
             .surfaceRow()
+        }
+    }
+
+    private func heading(ofFiles preview: CompanionRewritePreview, for rewrite: CompanionRewrite)
+        -> LocalizedStringResource
+    {
+        let count = Int(clamping: preview.count)
+        return switch rewrite {
+        case .restack: .previewBranches(count)
+        case .deleteWorktree: .previewDeleted(count)
+        case .deleteBranch, .deleteTag, .deleteStash, .discard, .rebase, .leasePush: .previewFiles(count)
         }
     }
 
@@ -203,7 +223,7 @@ struct RewriteSheet: View {
                         if await host.rewrite(rewrite, shown: shown, in: request.repository) {
                             dismiss()
                         } else if let notice = host.notice {
-                            failure = notice.text
+                            failure = notice
                         }
                     }
                 }

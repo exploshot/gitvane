@@ -823,7 +823,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The folder of this worktree is removed, with the changes listed here."
+            "value" : "The folder of this worktree is removed. The ignored folders listed here are deleted with it."
           }
         }
       }
@@ -2789,6 +2789,17 @@
         }
       }
     },
+    "previewBranches" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Branches: %lld"
+          }
+        }
+      }
+    },
     "previewCommits" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2806,7 +2817,18 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This is the default branch of the remote."
+            "value" : "This is, or may be, the default branch."
+          }
+        }
+      }
+    },
+    "previewDeleted" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Will be deleted: %lld"
           }
         }
       }
@@ -2851,6 +2873,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Not merged."
+          }
+        }
+      }
+    },
+    "previewTooLong" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The list is too long to show here."
           }
         }
       }
@@ -3576,7 +3609,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The push was rejected. Do it on the computer for now."
+            "value" : "The push was rejected. If you rewrote this branch, use Force push with lease."
           }
         }
       }
@@ -3587,7 +3620,18 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The rebase ran into conflicts. It was aborted and everything is as before."
+            "value" : "This runs into conflicts. Nothing was changed; do it on the computer."
+          }
+        }
+      }
+    },
+    "refusedRebaseOverMerge" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contains merges, do it on the computer."
           }
         }
       }
@@ -3819,6 +3863,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Local changes block the switch. Take them along, stash them or cancel."
+          }
+        }
+      }
+    },
+    "refusedWorktreeHoldsFiles" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Has files that are only here. Delete it on the computer."
           }
         }
       }

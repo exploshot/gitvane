@@ -89,6 +89,8 @@ enum Refusal {
         "companion_discard_not_saved": .refusedDiscardNotSaved,
         "companion_rebase_conflicts": .refusedRebaseConflicts,
         "companion_nothing_to_do": .refusedNothingToDo,
+        "companion_worktree_holds_files": .refusedWorktreeHoldsFiles,
+        "companion_rebase_over_merge": .refusedRebaseOverMerge,
     ]
 
     static func text(for code: String) -> String {

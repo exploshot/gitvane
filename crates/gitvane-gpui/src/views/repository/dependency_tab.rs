@@ -83,8 +83,9 @@ impl RepositoryView {
     }
 
     fn load_dependency_forest(&mut self, cx: &mut Context<Self>) {
-        for (generation, head, manifest) in self.history_deps_mut().begin_forest() {
-            let reading = self.runtime.dependency_tree(self.path.clone(), head, manifest.clone());
+        for (generation, head, manifest, prepare) in self.history_deps_mut().begin_forest() {
+            let reading =
+                self.runtime.dependency_tree(self.path.clone(), head, manifest.clone(), prepare);
             self.spawn_tracked(
                 copy::JOB_READING_DEPENDENCY_TREE,
                 reading,
@@ -96,14 +97,17 @@ impl RepositoryView {
                 },
             );
         }
-        if let Some((generation, project)) = self.history_deps_mut().begin_forest_projection() {
+        for (manifest, generation, project) in self.history_deps_mut().begin_forest_projection() {
             let projecting = self.runtime.dependency_tree_projection(project);
             self.spawn_tracked(
                 copy::JOB_READING_DEPENDENCY_TREE,
                 projecting,
                 cx,
                 move |view, outcome, cx| {
-                    view.history_deps_mut().apply_forest_projection(generation, outcome);
+                    view.history_deps_mut().apply_forest_projection(manifest, generation, outcome);
+                    if let Some(position) = view.history_deps_mut().take_forest_reveal() {
+                        view.scroll_dependency_line_into_view(position);
+                    }
                     cx.notify();
                 },
             );
@@ -404,6 +408,15 @@ impl RepositoryView {
                 copy::DEPENDENCY_USAGES_FAILED,
             ),
         ] {
+            if kind == ExploreKind::Tree
+                && let Some(tree) = self.history_deps().shared_forest_tree(&selection.manifest)
+            {
+                let failures = self
+                    .history_deps_mut()
+                    .apply_explore(generation, crate::model::ExploreData::Tree(tree));
+                self.report_dependency_failure(failures, cx);
+                continue;
+            }
             let reading = self.runtime.dependency_explore(
                 self.path.clone(),
                 selection.head.clone(),
@@ -620,6 +633,9 @@ impl RepositoryView {
                     self.scroll_dependency_line_into_view(line);
                     self.load_dependency_selection(selection, false, cx);
                 }
+            }
+            DependencyAction::OpenInventoryTreeMenu(position) => {
+                self.history_deps_mut().open_inventory_tree_menu(position)
             }
             DependencyAction::OpenRowMenu(key) => self.history_deps_mut().open_menu(key),
             DependencyAction::CloseRowMenu => self.history_deps_mut().close_menu(),

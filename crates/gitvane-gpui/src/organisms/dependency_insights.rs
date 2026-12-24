@@ -17,8 +17,8 @@ use crate::model::{
     DependencyRowView,
 };
 use crate::molecules::{
-    dependency_delta_header, dependency_delta_row, dependency_group_row, dependency_inventory_row,
-    dependency_inventory_tree_row, dependency_status_icon, dependency_table_header, empty_state,
+    dependency_delta_header, dependency_delta_row, dependency_group_row, dependency_status_icon,
+    dependency_table_header, empty_state, inventory_row,
 };
 use crate::organisms::dependency_chips;
 use crate::theme;
@@ -112,8 +112,7 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
             *first..*first + lines.len(),
             lines.iter().map(|line| match line {
                 DependencyLineView::Tree { position, row, tree } => {
-                    dependency_inventory_tree_row(*position, row, tree, on_action)
-                        .into_any_element()
+                    inventory_row(row, Some((*position, tree)), on_action).into_any_element()
                 }
                 DependencyLineView::Message(text) => div()
                     .h(px(theme::ROW_H_PX))
@@ -125,7 +124,7 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
                     dependency_group_row(group, on_action).into_any_element()
                 }
                 DependencyLineView::Row(row) => {
-                    dependency_inventory_row(row, on_action).into_any_element()
+                    inventory_row(row, None, on_action).into_any_element()
                 }
             }),
         ),
@@ -168,6 +167,8 @@ fn footer(view: &DependencyInventoryView) -> Div {
         .child(div().ml_auto().child(copy::DEPENDENCY_KEYBOARD_HINT))
 }
 
+const LIST_MODE: &str = "list-mode";
+
 const PROJECT_RISK_ID: &str = "dependencies-project-risk";
 
 fn project_risk(view: &DependencyInventoryView) -> Scrollable<Div> {
@@ -207,7 +208,7 @@ pub fn dependency_inventory_panel(
                 |(tree, label)| {
                     pressable(
                         compact_tab(div().child(label), view.tree_mode == tree),
-                        crate::element_ids::dependencies_part_id("list-mode", tree as usize),
+                        crate::element_ids::dependencies_part_id(LIST_MODE, tree as usize),
                         action_press(on_action, DependencyAction::SetTreeMode(tree)),
                     )
                 },

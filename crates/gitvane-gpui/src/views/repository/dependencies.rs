@@ -274,6 +274,7 @@ impl RepositoryView {
             DependencyAction::SetTreeMode(_)
             | DependencyAction::ToggleInventoryTree(_)
             | DependencyAction::SelectInventoryTree(_)
+            | DependencyAction::OpenInventoryTreeMenu(_)
             | DependencyAction::TreeHorizontal(_)
             | DependencyAction::ToggleFacet(_)
             | DependencyAction::ClearFilters

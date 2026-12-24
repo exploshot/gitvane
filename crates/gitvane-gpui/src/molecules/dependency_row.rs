@@ -28,6 +28,9 @@ use crate::molecules::{
 use crate::theme;
 use gpui_base::v_flex;
 
+const INVENTORY_FOLD: &str = "inventory-fold";
+const INVENTORY_ROW: &str = "inventory-row";
+const INVENTORY_MENU: &str = "inventory-menu";
 const ROW_GROUP: &str = "dependency-row";
 
 struct ColumnSpec {
@@ -235,6 +238,7 @@ fn row_menu(
 
 fn menu_trigger(
     row: &DependencyInventoryRowView,
+    menu_action: DependencyAction,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let key = row.key;
@@ -248,11 +252,7 @@ fn menu_trigger(
         IconButtonKind::Compact,
         press(move |_, _, cx| {
             cx.stop_propagation();
-            let action = if open {
-                DependencyAction::CloseRowMenu
-            } else {
-                DependencyAction::OpenRowMenu(key)
-            };
+            let action = if open { DependencyAction::CloseRowMenu } else { menu_action };
             toggle(action, cx)
         }),
     ))
@@ -268,35 +268,20 @@ pub fn dependency_tree_fold(row: &TreeRowView) -> Div {
         .children(row.reference.then(|| meta_text(copy::DEPENDENCY_TREE_REFERENCE)))
 }
 
-pub fn dependency_inventory_row(
-    row: &DependencyInventoryRowView,
-    on_action: &ActionHandler<DependencyAction>,
-) -> Div {
-    inventory_row(row, None, on_action)
-}
-
-pub fn dependency_inventory_tree_row(
-    position: usize,
-    row: &DependencyInventoryRowView,
-    tree: &TreeRowView,
-    on_action: &ActionHandler<DependencyAction>,
-) -> Div {
-    inventory_row(row, Some((position, tree)), on_action)
-}
-
-fn inventory_row(
+pub fn inventory_row(
     row: &DependencyInventoryRowView,
     tree: Option<(usize, &TreeRowView)>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let key = row.key;
     let context = Rc::clone(on_action);
+    let menu_action = tree.map_or(DependencyAction::OpenRowMenu(key), |(position, _)| {
+        DependencyAction::OpenInventoryTreeMenu(position)
+    });
     let body = row_frame()
         .relative()
         .group(ROW_GROUP)
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-            context(DependencyAction::OpenRowMenu(key), cx)
-        })
+        .on_mouse_down(MouseButton::Right, move |_, _, cx| context(menu_action, cx))
         .children(INVENTORY_COLUMNS.map(|column| {
             let spec = inventory_spec(column);
             let Some((position, tree)) = tree else { return cell(&spec, row) };
@@ -305,7 +290,7 @@ fn inventory_row(
                 let toggle = Rc::clone(on_action);
                 let fold = pressable(
                     fold,
-                    dependencies_part_id("inventory-fold", position),
+                    dependencies_part_id(INVENTORY_FOLD, position),
                     press(move |_, _, cx| {
                         cx.stop_propagation();
                         toggle(DependencyAction::ToggleInventoryTree(position), cx);
@@ -322,17 +307,14 @@ fn inventory_row(
                 let license = if tree.expanded { &tree.license } else { &tree.branch_licenses };
                 return column_frame(&spec).children(license.clone().map(meta_text));
             }
-            if column == DependencyColumn::Advisories && !tree.expanded {
-                return column_frame(&spec).child(count_badge(tree.branch_advisories.to_string()));
-            }
             cell(&spec, row)
         }))
-        .child(menu_trigger(row, on_action));
+        .child(menu_trigger(row, menu_action, on_action));
     let pressed = pressable(
         body,
         tree.map_or_else(
             || dependencies_row_id(key),
-            |(position, _)| dependencies_part_id("inventory-row", position),
+            |(position, _)| dependencies_part_id(INVENTORY_ROW, position),
         ),
         action_press(
             on_action,
@@ -345,7 +327,7 @@ fn inventory_row(
     dropdown_host(
         tree.map_or_else(
             || dependencies_row_id(key),
-            |(position, _)| dependencies_part_id("inventory-menu", position),
+            |(position, _)| dependencies_part_id(INVENTORY_MENU, position),
         ),
         graph_row_states(pressed, row.selected, false, false, false),
         row.menu_open.then(|| row_menu(row, on_action)),

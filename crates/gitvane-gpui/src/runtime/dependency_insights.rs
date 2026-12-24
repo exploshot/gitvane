@@ -1,5 +1,7 @@
 use super::*;
 
+const DEPENDENCY_PROJECTION_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
+
 impl RepositoryRuntime {
     pub fn dependency_summary(
         &self,
@@ -195,18 +197,26 @@ impl RepositoryRuntime {
         &self,
         project: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
     ) -> RuntimeFuture<T> {
-        run_on(&self.handle, async move { run_blocking(DEPENDENCY_OPERATION, project).await })
+        run_on(&self.handle, async move {
+            tokio::time::sleep(DEPENDENCY_PROJECTION_DEBOUNCE).await;
+            run_blocking(DEPENDENCY_OPERATION, project).await
+        })
     }
 
-    pub fn dependency_tree(
+    pub fn dependency_tree<T: Send + 'static>(
         &self,
         path: PathBuf,
         head: String,
         manifest: String,
-    ) -> RuntimeFuture<shared_types::DependencyTreeView> {
+        prepare: impl FnOnce(shared_types::DependencyTreeView) -> shared_errors::Result<T>
+        + Send
+        + 'static,
+    ) -> RuntimeFuture<T> {
         self.on_session_read(move |session| async move {
             let read = |operation| session.load(path.clone(), operation);
-            fetch_dependency_tree(&read, DependencyRevision::try_new(head)?, manifest).await
+            let tree =
+                fetch_dependency_tree(&read, DependencyRevision::try_new(head)?, manifest).await?;
+            run_blocking(DEPENDENCY_OPERATION, move || prepare(tree)).await
         })
     }
 
@@ -221,9 +231,9 @@ impl RepositoryRuntime {
             let read = |operation| session.load(path.clone(), operation);
             let revision = DependencyRevision::try_new(head)?;
             Ok(match kind {
-                ExploreKind::Tree => ExploreData::Tree(
+                ExploreKind::Tree => ExploreData::Tree(Arc::new(
                     fetch_dependency_tree(&read, revision, identity.manifest_path).await?,
-                ),
+                )),
                 ExploreKind::Paths => {
                     ExploreData::Paths(fetch_dependency_paths(&read, revision, identity).await?)
                 }

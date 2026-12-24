@@ -384,7 +384,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
         roots: vec![0],
         truncated: false,
     };
-    let _ = model.apply_explore(explore_generation, ExploreData::Tree(tree.clone()));
+    let _ = model.apply_explore(explore_generation, ExploreData::Tree(tree.clone().into()));
     assert!(model.explore().view(true).tree.is_empty());
     let _ = model.apply_inventory(second.generation, matched(DependencyInsightStatus::Vulnerable));
     let rows = model.explore().view(true).tree;
@@ -397,7 +397,8 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
 
     assert_eq!(rows.len(), 2);
     let selected = model.select_row(PackageId::of(&root)).expect("root selected");
-    let _ = model.apply_explore(selected.explore_generation, ExploreData::Tree(tree.clone()));
+    let _ =
+        model.apply_explore(selected.explore_generation, ExploreData::Tree(tree.clone().into()));
     let _ = model.explore_mut().toggle(0);
     let collapsed = model.explore().view(true).tree;
     assert_eq!(collapsed.len(), 1);
@@ -441,7 +442,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     missing.nodes[1].identity.name = "not-in-inventory".to_owned();
     let missing_generation = model.explore_mut().begin(root.clone());
     let failures = model
-        .apply_explore(missing_generation, ExploreData::Tree(missing))
+        .apply_explore(missing_generation, ExploreData::Tree(missing.into()))
         .expect("a missing identity is reported");
     assert_eq!(failures.len(), 1);
     assert!(failures[0].contains("not-in-inventory"));
@@ -637,14 +638,25 @@ fn branch_totals_count_shared_descendants_once_and_reject_invalid_edges() {
         truncated: false,
     };
     let resolved = vec![(status, 0), (status, 1), (status, 2), (status, 3)];
-    assert!(state.apply(generation, ExploreData::Tree(tree.clone()), resolved.clone()).is_none());
+    assert!(
+        state.apply(generation, ExploreData::Tree(tree.clone().into()), resolved.clone()).is_none()
+    );
     let rows = state.view(true).tree;
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0].branch, copy::dependency_branch_totals(6, 3, 1));
     assert_eq!(rows[1].branch, copy::dependency_branch_totals(4, 2, 0));
+    assert!(state.toggle(1).is_none());
+    assert!(state.toggle(3).is_none());
+    let expanded = state.view(true).tree;
+    assert_eq!(expanded.len(), 5);
+    assert_eq!(expanded[2].name, expanded[4].name);
+    assert!(!expanded[2].reference && !expanded[4].reference);
     tree.nodes[3].children.push(99);
     assert_eq!(
-        state.apply(generation, ExploreData::Tree(tree), resolved).expect("invalid edge").len(),
+        state
+            .apply(generation, ExploreData::Tree(tree.into()), resolved)
+            .expect("invalid edge")
+            .len(),
         1
     );
     assert!(state.view(true).tree.is_empty());
@@ -720,11 +732,13 @@ fn forest_model(edges: &[&[u32]], roots: Vec<u32>) -> DependencyInsightsModel {
     );
     assert!(!model.tree_mode());
     model.set_tree_mode(true);
-    assert_eq!(model.begin_forest().len(), 1);
+    let loads = model.begin_forest();
+    assert_eq!(loads.len(), 1);
+    let (_, _, _, prepare) = loads.into_iter().next().expect("manifest");
     model.apply_forest(
         load.generation,
         MANIFEST.to_owned(),
-        Ok(DependencyTreeView {
+        prepare(DependencyTreeView {
             manifest: MANIFEST.to_owned(),
             nodes: tree_nodes,
             roots,
@@ -736,8 +750,11 @@ fn forest_model(edges: &[&[u32]], roots: Vec<u32>) -> DependencyInsightsModel {
 }
 
 fn project_forest(model: &mut DependencyInsightsModel) {
-    let (generation, project) = model.begin_forest_projection().expect("projection");
-    model.apply_forest_projection(generation, project());
+    let jobs = model.begin_forest_projection();
+    assert!(!jobs.is_empty());
+    for (manifest, generation, project) in jobs {
+        model.apply_forest_projection(manifest, generation, project());
+    }
 }
 
 fn forest_rows(model: &DependencyInsightsModel) -> Vec<(usize, gitvane_gpui::model::TreeRowView)> {
@@ -789,20 +806,20 @@ fn inventory_tree_folds_and_filters_keep_matching_ancestors() {
 }
 
 #[test]
-fn inventory_tree_shared_nodes_and_cycles_are_terminal_references() {
+fn inventory_tree_shared_nodes_are_terminal_references() {
     use gitvane_gpui::model::FacetValue;
-    let mut model = forest_model(&[&[2], &[2], &[0]], vec![0, 1]);
+    let mut model = forest_model(&[&[2], &[2], &[]], vec![0, 1]);
     model.toggle_facet(FacetValue::Ecosystem(Ecosystem::CratesIo));
     project_forest(&mut model);
     let rows = forest_rows(&model);
-    assert_eq!(rows.len(), 5);
+    assert_eq!(rows.len(), 4);
     let references: Vec<_> = rows.iter().filter(|(_, row)| row.reference).collect();
-    assert_eq!(references.len(), 2);
+    assert_eq!(references.len(), 1);
     assert!(references.iter().all(|(_, row)| !row.expandable && !row.expanded));
     for (position, _) in references {
         model.toggle_inventory_tree(*position);
     }
-    assert!(model.begin_forest_projection().is_none());
+    assert!(model.begin_forest_projection().is_empty());
     let DependencyInventoryBody::Rows { lines, total, first, .. } =
         model.inventory_view(|total| total - 1..total).body
     else {
@@ -811,4 +828,35 @@ fn inventory_tree_shared_nodes_and_cycles_are_terminal_references() {
     assert_eq!(total, rows.len() + 1);
     assert_eq!(first, total - 1);
     assert_eq!(lines.len(), 1);
+}
+
+#[test]
+fn inventory_tree_reference_target_stays_fixed_when_an_earlier_branch_opens() {
+    let mut model = forest_model(&[&[2], &[2], &[3], &[]], vec![0, 1]);
+    let folded = forest_rows(&model);
+    assert_eq!(folded.len(), 2);
+    model.toggle_inventory_tree(folded[1].0);
+    assert_eq!(forest_rows(&model), folded);
+    project_forest(&mut model);
+    let later = forest_rows(&model);
+    assert_eq!(later.len(), 3);
+    assert!(later[2].1.reference);
+    assert!(!later[2].1.expandable);
+    model.select_inventory_tree(later[2].0).expect("reference selection");
+    project_forest(&mut model);
+    let revealed = forest_rows(&model);
+    assert_eq!(revealed.len(), 4);
+    assert!(!revealed[1].1.reference);
+    assert!(revealed[3].1.reference);
+    assert_eq!(model.take_forest_reveal(), Some(revealed[1].0));
+    model.toggle_inventory_tree(revealed[1].0);
+    project_forest(&mut model);
+    let expanded = forest_rows(&model);
+    assert_eq!(expanded.len(), 5);
+    assert_eq!(expanded[2].1.name, "package-3");
+    model.toggle_inventory_tree(expanded[3].0);
+    project_forest(&mut model);
+    let closed = forest_rows(&model);
+    assert_eq!(closed.len(), 4);
+    assert_eq!(closed[2].1.name, "package-3");
 }

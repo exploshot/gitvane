@@ -1,5 +1,6 @@
 use shared_types::remote_host_specs::RemoteHostSpecs;
 
+use super::repository::plain_row;
 use super::{Listing, RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind};
 use crate::copy;
 
@@ -53,18 +54,7 @@ fn host_section(rows: Vec<RefRowView>) -> RefSection {
 }
 
 fn note(id: &str, label: String) -> RefRowView {
-    RefRowView {
-        id: id.to_owned(),
-        kind: RefRowKind::HostNote,
-        color: None,
-        label,
-        current: false,
-        ahead: 0,
-        behind: 0,
-        readout: None,
-        tooltip: None,
-        meta: None,
-    }
+    plain_row(id.to_owned(), RefRowKind::HostNote, label)
 }
 
 fn specs_label(specs: Option<&Listing<RemoteHostSpecs>>) -> String {

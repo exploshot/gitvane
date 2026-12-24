@@ -40,27 +40,16 @@ impl FlowPanes {
     }
 
     pub fn reset(&mut self, side: SplitSide) {
-        match side {
-            SplitSide::Sidebar => self.rail = SplitLayout::new(side),
-            SplitSide::Inspector => self.inspector = SplitLayout::new(side),
-            SplitSide::PullRequest
-            | SplitSide::Diff
-            | SplitSide::ReviewTree
-            | SplitSide::ReviewSide
-            | SplitSide::ReviewPreview => {}
+        if let Some(layout) = self.layout_mut(side) {
+            *layout = SplitLayout::new(side);
         }
     }
 
     pub fn begin(&mut self, side: SplitSide, pointer: f32) {
-        let size = match side {
-            SplitSide::Sidebar => self.rail.width(),
-            SplitSide::Inspector => self.inspector.width(),
-            SplitSide::PullRequest
-            | SplitSide::Diff
-            | SplitSide::ReviewTree
-            | SplitSide::ReviewSide
-            | SplitSide::ReviewPreview => return,
+        let Some(layout) = self.layout_mut(side) else {
+            return;
         };
+        let size = layout.width();
         self.drag = Some(SplitDrag::begin(side, pointer, size));
     }
 
@@ -68,15 +57,20 @@ impl FlowPanes {
         let Some(drag) = self.drag else {
             return;
         };
-        let size = drag.size_at(pointer);
-        match drag.side() {
-            SplitSide::Sidebar => self.rail.set_width(size),
-            SplitSide::Inspector => self.inspector.set_width(size),
+        if let Some(layout) = self.layout_mut(drag.side()) {
+            layout.set_width(drag.size_at(pointer));
+        }
+    }
+
+    fn layout_mut(&mut self, side: SplitSide) -> Option<&mut SplitLayout> {
+        match side {
+            SplitSide::Sidebar => Some(&mut self.rail),
+            SplitSide::Inspector => Some(&mut self.inspector),
             SplitSide::PullRequest
             | SplitSide::Diff
             | SplitSide::ReviewTree
             | SplitSide::ReviewSide
-            | SplitSide::ReviewPreview => {}
+            | SplitSide::ReviewPreview => None,
         }
     }
 

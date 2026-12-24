@@ -64,15 +64,17 @@ pub struct BrowserRow {
     pub text: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 enum Listing {
+    #[default]
     Loading,
     Listed(Vec<String>),
     Unavailable,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 enum Contents {
+    #[default]
     Idle,
     Searching,
     Found(GrepReport),
@@ -86,7 +88,7 @@ struct OpenFile {
     state: FileState,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct RevisionBrowserModel {
     revision: Option<String>,
     query: String,
@@ -97,22 +99,6 @@ pub struct RevisionBrowserModel {
     tree_gate: LoadGate,
     grep_gate: LoadGate,
     file_gate: LoadGate,
-}
-
-impl Default for RevisionBrowserModel {
-    fn default() -> Self {
-        Self {
-            revision: None,
-            query: String::new(),
-            listing: Listing::Loading,
-            matching: Vec::new(),
-            contents: Contents::Idle,
-            file: None,
-            tree_gate: LoadGate::default(),
-            grep_gate: LoadGate::default(),
-            file_gate: LoadGate::default(),
-        }
-    }
 }
 
 impl RevisionBrowserModel {

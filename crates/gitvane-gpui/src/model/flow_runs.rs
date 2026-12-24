@@ -265,26 +265,20 @@ fn execution_row(execution: &FlowExecution, selected: bool, now_seconds: i64) ->
 
 pub fn execution_detail_rows(execution: &FlowExecution, now_seconds: i64) -> Vec<FlowDetailRow> {
     vec![
-        FlowDetailRow {
-            label: copy::FLOW_RUN_DETAIL_PACKAGE,
-            value: escape_control(&execution.package.title),
-        },
-        FlowDetailRow {
-            label: copy::FLOW_RUN_DETAIL_VERSION,
-            value: copy::flow_version_saved(execution.version),
-        },
-        FlowDetailRow {
-            label: copy::FLOW_RUN_DETAIL_BRANCH,
-            value: execution.package.target_branch.clone(),
-        },
-        FlowDetailRow {
-            label: copy::FLOW_RUN_DETAIL_STARTED,
-            value: run_started_label(execution.created_at_ms, now_seconds),
-        },
-        FlowDetailRow {
-            label: copy::FLOW_RUN_DETAIL_DURATION,
-            value: run_duration_label(execution, now_seconds),
-        },
+        FlowDetailRow::new(copy::FLOW_RUN_DETAIL_PACKAGE, escape_control(&execution.package.title)),
+        FlowDetailRow::new(
+            copy::FLOW_RUN_DETAIL_VERSION,
+            copy::flow_version_saved(execution.version),
+        ),
+        FlowDetailRow::new(copy::FLOW_RUN_DETAIL_BRANCH, execution.package.target_branch.clone()),
+        FlowDetailRow::new(
+            copy::FLOW_RUN_DETAIL_STARTED,
+            run_started_label(execution.created_at_ms, now_seconds),
+        ),
+        FlowDetailRow::new(
+            copy::FLOW_RUN_DETAIL_DURATION,
+            run_duration_label(execution, now_seconds),
+        ),
     ]
 }
 

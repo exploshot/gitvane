@@ -7,8 +7,8 @@ use gitvane_gpui::model::{
 };
 use shared_errors::Error;
 use shared_types::{
-    CommitIdentity, DiffFile, DiffFileStatus, DiffHunk, HunkLineSelection, HunkSelection,
-    RepositoryStatus, RepositoryUnavailableReason, StatusEntry, WorkingTreeStatus,
+    CommitIdentity, DiffFile, DiffHunk, HunkLineSelection, HunkSelection, RepositoryStatus,
+    RepositoryUnavailableReason, StatusEntry, WorkingTreeStatus,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -113,17 +113,8 @@ fn hunk_selection_resolves_only_for_actionable_hunks() {
     model.apply(
         generation,
         Ok(vec![DiffFile {
-            context: None,
-            context_unavailable_reason: None,
-            old_path: Some("a.rs".to_owned()),
-            new_path: Some("a.rs".to_owned()),
-            status: DiffFileStatus::Modified,
-            binary: false,
-            old_blob: None,
-            new_blob: None,
-            encoding: None,
             hunks: vec![hunk(Some(selection)), hunk(None)],
-            content_unchanged: false,
+            ..crate::diff_support::file("a.rs", Vec::new())
         }]),
     );
     let resolved = model.hunk_selection(0, 0).expect("selection");

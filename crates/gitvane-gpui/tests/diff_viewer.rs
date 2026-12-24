@@ -1,3 +1,4 @@
+use crate::diff_support::{file, numbered_line as line};
 use gitvane_gpui::model::{
     DiffEffect, DiffLayout, DiffModel, DiffRow, DiffStatus, FileState, HunkAction, LineAnchor,
     SourceEditModel, SourceEffect, SourcePhase, WorkingMutation,
@@ -11,16 +12,6 @@ use workspace_runtime::mutations::MutationOperation;
 
 const SHORT: &str = "abc1234";
 
-fn line(origin: DiffLineOrigin, number: u32) -> DiffLine {
-    DiffLine {
-        origin,
-        old_lineno: Some(number),
-        new_lineno: Some(number),
-        content: format!("line {number}\n"),
-        raw_content: Vec::new(),
-    }
-}
-
 fn hunk(lines: Vec<DiffLine>) -> DiffHunk {
     DiffHunk {
         selection: None,
@@ -30,22 +21,6 @@ fn hunk(lines: Vec<DiffLine>) -> DiffHunk {
         new_start: 1,
         new_lines: 4,
         lines,
-    }
-}
-
-fn file(hunks: Vec<DiffHunk>) -> DiffFile {
-    DiffFile {
-        context: None,
-        context_unavailable_reason: None,
-        old_path: Some("a.rs".to_owned()),
-        new_path: Some("a.rs".to_owned()),
-        status: DiffFileStatus::Modified,
-        binary: false,
-        old_blob: None,
-        new_blob: None,
-        encoding: None,
-        hunks,
-        content_unchanged: false,
     }
 }
 
@@ -68,10 +43,10 @@ fn a_stale_diff_never_overwrites_a_newer_one() {
     let mut model = DiffModel::default();
     let first = model.begin("first");
     let second = model.begin("second");
-    assert_eq!(model.apply(first, Ok(vec![file(Vec::new())])), DiffEffect::Stale);
+    assert_eq!(model.apply(first, Ok(vec![file("a.rs", Vec::new())])), DiffEffect::Stale);
     assert_eq!(model.status(), DiffStatus::Loading);
     assert_eq!(model.apply(first, Err::<Vec<DiffFile>, _>(failure())), DiffEffect::Stale);
-    assert_eq!(model.apply(second, Ok(vec![file(Vec::new())])), DiffEffect::Applied);
+    assert_eq!(model.apply(second, Ok(vec![file("a.rs", Vec::new())])), DiffEffect::Applied);
     assert_eq!(model.subject(), Some("second"));
 }
 
@@ -79,7 +54,7 @@ fn a_stale_diff_never_overwrites_a_newer_one() {
 fn split_rows_pair_deletions_with_additions_and_leave_empty_sides() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    model.apply(generation, Ok(vec![file(vec![mixed_hunk()])]));
+    model.apply(generation, Ok(vec![file("a.rs", vec![mixed_hunk()])]));
     model.set_layout(DiffLayout::Split);
     let sides: Vec<_> = model
         .visible(0..model.len())
@@ -110,7 +85,7 @@ fn anchor(hunk: usize, index: u32) -> LineAnchor {
 fn toggled_lines_become_a_line_selection_and_clear_on_reload() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    model.apply(generation, Ok(vec![file(vec![selectable_hunk(), mixed_hunk()])]));
+    model.apply(generation, Ok(vec![file("a.rs", vec![selectable_hunk(), mixed_hunk()])]));
     assert!(matches!(
         model.hunk_selection(0, 0).map(|selection| selection.lines),
         Some(HunkLineSelection::WholeHunk)
@@ -133,7 +108,7 @@ fn toggled_lines_become_a_line_selection_and_clear_on_reload() {
     model.toggle_line(anchor(0, 2));
     let next = model.begin(SHORT);
     assert_eq!(model.chosen_count(0, 0), 0);
-    model.apply(next, Ok(vec![file(vec![selectable_hunk()])]));
+    model.apply(next, Ok(vec![file("a.rs", vec![selectable_hunk()])]));
     assert!(!model.is_chosen(anchor(0, 2)));
 }
 
@@ -241,7 +216,7 @@ fn a_dirty_edit_refuses_to_close_and_keeps_its_text() {
 fn chosen_lines_reach_every_hunk_mutation_as_a_line_selection() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    model.apply(generation, Ok(vec![file(vec![selectable_hunk()])]));
+    model.apply(generation, Ok(vec![file("a.rs", vec![selectable_hunk()])]));
     model.toggle_line(anchor(0, 1));
     let selection = model.hunk_selection(0, 0).expect("selectable hunk");
     assert_eq!(selection.lines, HunkLineSelection::Lines { line_indices: vec![1] });
@@ -293,7 +268,7 @@ fn oversized_added_asset_has_notice_rows_and_rejects_an_older_preview() {
             bytes: size,
             lfs: None,
         }),
-        ..file(Vec::new())
+        ..file("a.rs", Vec::new())
     };
     let mut model = DiffModel::default();
     let first = model.begin("working");

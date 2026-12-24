@@ -6,24 +6,17 @@ use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::model::{Anchoring, DiffLayout, DiffRow, TokenCache, flatten};
 use gitvane_gpui::theme;
 use gpui::TestAppContext;
-use shared_types::{DiffBlob, DiffFile, DiffFileStatus, LfsBlobStatus};
+use shared_types::{DiffBlob, DiffFile, LfsBlobStatus};
 use tokio::runtime::Runtime;
 
 use crate::{click_support, git_fixture, repository_mount, support};
 
 fn binary_file(old: Option<DiffBlob>, new: Option<DiffBlob>) -> DiffFile {
     DiffFile {
-        context: None,
-        context_unavailable_reason: None,
-        old_path: Some("asset.bin".to_owned()),
-        new_path: Some("asset.bin".to_owned()),
-        status: DiffFileStatus::Modified,
         binary: true,
         old_blob: old,
         new_blob: new,
-        encoding: None,
-        hunks: Vec::new(),
-        content_unchanged: false,
+        ..crate::diff_support::file("asset.bin", Vec::new())
     }
 }
 

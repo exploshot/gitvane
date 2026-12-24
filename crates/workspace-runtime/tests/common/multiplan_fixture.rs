@@ -1,7 +1,7 @@
 use shared_types::multiplan::{
     Multiplan, MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrSource,
     MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
-    MultiplanSnapshot,
+    MultiplanSnapshot, MultiplanStep,
 };
 
 pub fn local_pr(
@@ -51,4 +51,31 @@ pub fn snapshot(multiplan: Multiplan, group_id: &str, prs: Vec<MultiplanPr>) -> 
         read_marks: Vec::new(),
         build_window: None,
     }
+}
+
+pub fn release_snapshot(store: &store::SqlStore, steps: Vec<MultiplanStep>) -> MultiplanSnapshot {
+    let mut snapshot = workspace_runtime::multiplan_actions::create(store, "Release".to_owned(), 1)
+        .expect("create")
+        .snapshot;
+    let multiplan_id = snapshot.multiplan.id.clone();
+    snapshot.multiplan.repository_ids.push("repository".to_owned());
+    snapshot.groups.push(MultiplanGroup {
+        id: "group".to_owned(),
+        multiplan_id: multiplan_id.clone(),
+        label: "Group".to_owned(),
+        order: 0,
+    });
+    snapshot.prs.push(MultiplanPr {
+        key: "GV-1".to_owned(),
+        source: MultiplanPrSource::Local { branch_ref: "refs/heads/feature".to_owned() },
+        title: "Feature".to_owned(),
+        ci: MultiplanCiStatus::Green,
+        steps,
+        estimated_minutes: Some(5),
+        ..local_pr(&multiplan_id, "pr", "repository", "")
+    });
+    snapshot.multiplan.revision += 1;
+    store::refresh_multiplan_content_hashes(&mut snapshot).expect("hashes");
+    store::save_multiplan_at_revision(store, snapshot.clone(), 1).expect("save");
+    snapshot
 }

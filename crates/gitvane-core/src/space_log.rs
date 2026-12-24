@@ -9,8 +9,8 @@ use serde::Serialize;
 use shared_errors::{RelayRefusal, RelaySpaceError, Result};
 use shared_types::QuotaClaim;
 use store::SpaceHash;
-use team_docs::{DeviceId, SpaceId, Zeroizing, refuse};
-use tokio::sync::broadcast;
+use team_docs::{DeviceId, RelayedPresence, SpaceId, Zeroizing, refuse};
+use tokio::sync::{broadcast, mpsc};
 use workspace_runtime::gitvane_account::{AccountEvent, AccountWatch, RelayFuture, WatchHint};
 use workspace_runtime::space_admin::{AccessCut, SpaceAccount};
 use workspace_runtime::space_log::{Replacement, SpaceLog};
@@ -249,6 +249,18 @@ impl SpaceConnection {
 }
 
 impl AccountWatch for SpaceConnection {
+    fn hand_presence_to(&mut self, sink: mpsc::Sender<RelayedPresence>) -> bool {
+        self.log.session.hand_presence_to(sink)
+    }
+
+    fn send_presence<'a>(
+        &'a mut self,
+        space: SpaceId,
+        frame: Option<&'a [u8]>,
+    ) -> RelayFuture<'a, ()> {
+        Box::pin(self.log.session.send_presence(space, frame))
+    }
+
     fn next_event(&mut self) -> RelayFuture<'_, Option<AccountEvent>> {
         Box::pin(async move {
             Ok(self.log.session.next_event().await?.map(|event| match event {

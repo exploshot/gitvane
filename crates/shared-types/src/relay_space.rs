@@ -43,4 +43,5 @@ pub struct SpaceStatus {
     pub epoch: u64,
     pub record: String,
     pub devices: Vec<SpaceDevice>,
+    pub removed_members: Vec<SpaceDevice>,
 }

@@ -597,9 +597,15 @@ fn card_skeleton() -> Div {
 
 fn placeholder((line, detail, action): StateLine, on_action: &CanvasHandler) -> Div {
     let action = action.map(|(label, canvas_action)| {
-        div().pt_2().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
-            secondary_button(NODE_CANVAS_ANALYSE_ID, label, action_click(on_action, canvas_action)),
-        )
+        div()
+            .flex()
+            .pt_2()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(secondary_button(
+                NODE_CANVAS_ANALYSE_ID,
+                label,
+                action_click(on_action, canvas_action),
+            ))
     });
     div()
         .absolute()

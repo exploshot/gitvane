@@ -17,7 +17,7 @@ pub struct PresenceMark {
 pub struct CanvasPresence {
     peers: Vec<String>,
     members: Vec<PresentMember>,
-    pointer: Option<PlanPoint>,
+    pointer: Option<Point2>,
     unanswered: bool,
 }
 
@@ -83,12 +83,25 @@ impl CanvasPresence {
         !self.members.is_empty()
     }
 
-    pub fn point_at(&mut self, graph: Option<&MultiplanGraphView>, world: Option<Point2>) {
-        self.pointer = graph.zip(world).and_then(|(graph, world)| plan_point(graph, world));
+    pub fn point_at(&mut self, window: Option<Point2>) {
+        self.pointer = window;
     }
 
-    pub fn own(&self, selection: Option<&str>) -> PlanPresence {
-        PlanPresence { cursor: self.pointer.clone(), selection: selection.map(str::to_owned) }
+    pub fn pointer_within(&self, canvas: &Rect) -> Option<Point2> {
+        let (x, y) = self.pointer?;
+        let (x, y) = (x - canvas.x, y - canvas.y);
+        let inside = (0.0..=canvas.width).contains(&x) && (0.0..=canvas.height).contains(&y);
+        inside.then_some((x, y))
+    }
+
+    pub fn own(
+        &self,
+        graph: Option<&MultiplanGraphView>,
+        world: Option<Point2>,
+        selection: Option<&str>,
+    ) -> PlanPresence {
+        let cursor = graph.zip(world).and_then(|(graph, world)| plan_point(graph, world));
+        PlanPresence { cursor, selection: selection.map(str::to_owned) }
     }
 
     pub fn names(&self) -> Vec<String> {

@@ -7,6 +7,13 @@ struct CommitReference: Hashable {
     let stash: Bool
 }
 
+struct FileHistoryReference: Hashable {
+    let repository: String
+    let revision: String?
+    let file: String
+    let path: String
+}
+
 enum DiffSource: Hashable {
     case review(ReviewReference, head: String)
     case changes(CommitReference)
@@ -103,6 +110,20 @@ final class FileDiffModel {
     }
 
     var path: String { reference.files.indices.contains(index) ? reference.files[index].path : "" }
+
+    var history: FileHistoryReference? {
+        guard reference.files.indices.contains(index) else { return nil }
+        let file = reference.files[index]
+        let key = file.key.isEmpty ? file.path : file.key
+        return switch reference.source {
+        case .review(let review, let head):
+            FileHistoryReference(
+                repository: review.repository, revision: head, file: key, path: file.path)
+        case .changes(let commit):
+            FileHistoryReference(
+                repository: commit.repository, revision: commit.commit, file: key, path: file.path)
+        }
+    }
     var hasPrevious: Bool { index > 0 }
     var hasNext: Bool { index + 1 < reference.files.count }
 

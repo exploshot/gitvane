@@ -55,6 +55,13 @@ struct FileDiffView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.hidden, for: .tabBar)
         .toolbar {
+            if let history = model.history {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink(value: Destination.fileHistory(history)) {
+                        Label { Text(.fileHistoryTitle) } icon: { Image(systemName: "clock.arrow.circlepath") }
+                    }
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Toggle(isOn: $wraps) {
                     Label { Text(.diffWrap) } icon: { Image(systemName: "text.word.spacing") }

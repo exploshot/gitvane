@@ -30,8 +30,13 @@ use providers::contract::time::SystemClock;
 use providers::gitvane_account::{
     DeviceCredential, OsGitVaneAccountStore, RelayClient, RelayOrigin,
 };
-use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore, OAuthSecret};
-use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
+use providers::oauth::secret::{
+    OAuthCredentialBinding, OAuthCredentialEnvelope, OAuthCredentialStore, OAuthSecret,
+};
+use providers::transport::diagnostics::ConnectionFailure;
+use providers::transport::{
+    HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportFault,
+};
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Method, Request, StatusCode};
 use serde_json::json;
@@ -50,15 +55,16 @@ use shared_types::companion::{
     CompanionAgentWrite, CompanionAnchor, CompanionCapability, CompanionChange, CompanionDevice,
     CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff, CompanionHistory,
     CompanionHistoryCursor, CompanionIssueChange, CompanionIssueQuery, CompanionIssueWrite,
-    CompanionOutcome, CompanionPullRequest, CompanionPullRequestWrite, CompanionReply,
-    CompanionRepositoryWork, CompanionRepositoryWrite, CompanionRequest, CompanionReviewSummary,
-    CompanionReviewWrite, CompanionRewrite, CompanionRewritePreview, CompanionSwitchChoice,
-    CompanionToolCall, CompanionVerdict, CompanionWorkNote, CompanionWorkspace, CompanionWrite,
-    MAX_COMPANION_REPLY_BYTES, PairingLink,
+    CompanionNewPullRequest, CompanionOutcome, CompanionPullRequest, CompanionPullRequestWrite,
+    CompanionPullText, CompanionReply, CompanionRepositoryWork, CompanionRepositoryWrite,
+    CompanionRequest, CompanionReviewSummary, CompanionReviewWrite, CompanionRewrite,
+    CompanionRewritePreview, CompanionSwitchChoice, CompanionToolCall, CompanionVerdict,
+    CompanionWorkNote, CompanionWorkspace, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
-    ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions, ProviderConnectRequest,
-    ProviderDeployment, ProviderKind, ProviderMergeMethod, ProviderProfile, ProviderRepository,
+    ProviderAccount, ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions,
+    ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderMergeMethod,
+    ProviderOAuthGrant, ProviderOAuthGrantRecord, ProviderProfile, ProviderRepository,
     ProviderReviewComment, ProviderTokenKind,
 };
 use shared_types::pull_request_snapshot::{
@@ -90,6 +96,8 @@ mod memory_keychain;
 use memory_keychain::MemoryKeychain;
 
 const REPLIES: usize = 4;
+const FAR_EXPIRY: i64 = 4_000_000_000;
+const SIGN_IN_CLIENT: &str = "test-client";
 const TOO_LONG_TO_SHOW: usize = 4001;
 const LEFT_AFTER: Duration = Duration::from_millis(20);
 const WATCH_ENDS_WITHIN: Duration = Duration::from_secs(20);
@@ -574,6 +582,9 @@ struct Provided {
     auto_merge: bool,
     takes_merge_right: bool,
     issue_write: IssueAnswer,
+    lost_writes: bool,
+    gitlab: bool,
+    read_only: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -592,6 +603,9 @@ const PROVIDED: Provided = Provided {
     auto_merge: false,
     takes_merge_right: false,
     issue_write: IssueAnswer::Taken,
+    lost_writes: false,
+    gitlab: false,
+    read_only: false,
 };
 
 struct GitHub {
@@ -609,6 +623,10 @@ impl HttpTransport for GitHub {
         if let Some(bytes) = request.body().and_then(|body| body.as_bytes()) {
             let body = serde_json::from_slice(bytes).unwrap();
             self.bodies.lock().unwrap().push((path.clone(), body));
+        }
+        if self.provided.lost_writes && request.method() != Method::GET && path != "/graphql" {
+            let lost = TransportFault::new(ConnectionFailure::Timeout);
+            return Box::pin(async move { Err(lost) });
         }
         let merge_query = request
             .body()
@@ -655,6 +673,15 @@ impl HttpTransport for GitHub {
                 "html_url": "https://github.com/fork/project"}),
             MERGE_PATH => json!({"merged": true, "sha": "d".repeat(40), "message": "merged"}),
             "/user" => json!({"id": 1, "login": "viewer"}),
+            "/api/v4/user" => json!({"id": 1, "username": "viewer"}),
+            "/api/v4/personal_access_tokens/self" => {
+                json!({"id": 1, "active": true, "scopes": ["api"]})
+            }
+            "/api/v4/projects/42/issues/9" => json!({"iid": 9, "title": "Issue",
+                "description": "body", "state": "opened", "author": {"username": "author"},
+                "labels": [], "assignees": [], "user_notes_count": 0,
+                "web_url": "https://gitlab.com/group/project/-/issues/9",
+                "updated_at": "2026-12-13T12:00:00Z"}),
             ISSUE_PATH => {
                 let closes = request.method() == Method::PATCH
                     && self.provided.issue_write != IssueAnswer::LeftOpen;
@@ -752,22 +779,80 @@ impl OAuthCredentialStore for Credentials {
     }
 }
 
+struct ReadOnlySignIn;
+
+impl OAuthCredentialStore for ReadOnlySignIn {
+    fn load(&self, scope: &AccountScope) -> Result<OAuthCredentialEnvelope> {
+        Ok(OAuthCredentialEnvelope::new(
+            OAuthSecret::new("fixture-access")?,
+            None,
+            0,
+            Some(FAR_EXPIRY),
+            OAuthCredentialBinding {
+                scope_id: scope.id(),
+                client_id: SIGN_IN_CLIENT.to_owned(),
+                grant: ProviderOAuthGrant::DeviceCode,
+            },
+        ))
+    }
+
+    fn save(&self, _: &AccountScope, _: &OAuthCredentialEnvelope) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _: &AccountScope) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn read_only_profile() -> ProviderProfile {
+    ProviderProfile {
+        account: ProviderAccount {
+            connection_id: "github|https://api.github.com:443|1".to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "viewer".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::OAuth,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: Some(ProviderOAuthGrantRecord {
+            grant: ProviderOAuthGrant::DeviceCode,
+            client_id: SIGN_IN_CLIENT.to_owned(),
+            scopes: vec!["read:user".to_owned()],
+            expires_at: Some(FAR_EXPIRY),
+            refreshable: false,
+        }),
+    }
+}
+
 async fn hold_pull_request(
     store: &SqlStore,
     provider: &ProviderService,
     github: Arc<GitHub>,
 ) -> PullRequestSnapshotKey {
+    let (kind, api_origin, web_origin) = if github.provided.gitlab {
+        (ProviderKind::GitLab, "https://gitlab.com/api/v4", "https://gitlab.com")
+    } else {
+        (ProviderKind::GitHub, "https://api.github.com", "https://github.com")
+    };
     let request = ProviderConnectRequest {
-        kind: ProviderKind::GitHub,
+        kind,
         deployment: ProviderDeployment::Cloud,
-        api_origin: "https://api.github.com".to_owned(),
-        web_origin: "https://github.com".to_owned(),
+        api_origin: api_origin.to_owned(),
+        web_origin: web_origin.to_owned(),
         token: "fixture-token".to_owned().into(),
         token_kind: ProviderTokenKind::PersonalAccess,
         proxy: None,
         trusted_root_pem: None,
     };
-    provider.connect_with_transport(request, github).await.unwrap();
+    if !github.provided.read_only {
+        provider.connect_with_transport(request, github).await.unwrap();
+    }
     let account = provider.accounts().await.unwrap().accounts.remove(0).provider_account_id;
     let id = RecordId::generate().unwrap();
     let repository = ProviderRepositoryRecord {
@@ -868,12 +953,18 @@ async fn reviewed_with(provided: Provided) -> Reviewed {
             phone: None,
             sent: Mutex::new(Vec::new()),
         });
+        let sign_ins: Arc<dyn OAuthCredentialStore> = if provided.read_only {
+            store::put_provider_profile(&store, &read_only_profile()).unwrap();
+            Arc::new(ReadOnlySignIn)
+        } else {
+            Arc::new(Credentials)
+        };
         let provider = Arc::new(
             ProviderService::with_dependencies(
                 Arc::clone(&store),
                 Arc::clone(&store),
                 Arc::new(Credentials),
-                Arc::new(Credentials),
+                sign_ins,
                 Arc::new(Transports(Arc::clone(&github))),
                 SpendCaller::ManualRefresh,
             )
@@ -884,9 +975,10 @@ async fn reviewed_with(provided: Provided) -> Reviewed {
     });
     let (github, provider) = connected.unwrap();
     let (directory, phone, _run) = phone_with_run(&desktop).await;
+    let host = if provided.gitlab { "gitlab.com" } else { "github.com" };
     git2::Repository::open(directory.path())
         .unwrap()
-        .remote("origin", "https://github.com/group/project.git")
+        .remote("origin", &format!("https://{host}/group/project.git"))
         .unwrap();
     let key = hold_pull_request(&desktop.store, &provider, Arc::clone(&github)).await;
     let record = PullRequestRecord {
@@ -3094,4 +3186,186 @@ async fn the_mark_of_a_phone_is_not_counted_as_a_model_vendor() {
 
     assert_eq!(tools.len(), 1);
     assert_eq!(tools[&run_id].provider, None);
+}
+
+fn new_pull(reviewed: &Reviewed, source: &str, target: &str, body: &str) -> CompanionAction {
+    CompanionAction::NewPullRequest(CompanionNewPullRequest {
+        repository: reviewed.repository.clone(),
+        source: source.to_owned(),
+        target: target.to_owned(),
+        title: "New".to_owned(),
+        body: body.to_owned(),
+        draft: false,
+    })
+}
+
+fn set_text(reviewed: &Reviewed, stamp: &str, body: &str) -> CompanionAction {
+    CompanionAction::PullRequest(CompanionPullRequestWrite {
+        repository: reviewed.repository.clone(),
+        number: 7,
+        head: HEAD.to_owned(),
+        change: CompanionChange::SetText {
+            title: "New".to_owned(),
+            body: body.to_owned(),
+            stamp: stamp.to_owned(),
+        },
+    })
+}
+
+fn on_server(reviewed: &Reviewed) {
+    let repository = git2::Repository::open(reviewed.directory.path()).unwrap();
+    let tip = git2::Oid::from_str(&committed(&repository, "served")).unwrap();
+    for name in ["main", "topic"] {
+        repository.reference(&format!("refs/remotes/origin/{name}"), tip, true, "").unwrap();
+    }
+}
+
+fn writes_sent(reviewed: &Reviewed) -> usize {
+    let sent = reviewed.github.sent.lock().unwrap();
+    sent.iter().filter(|(method, path)| *method != Method::GET && path != "/graphql").count()
+}
+
+async fn text_stamp(reviewed: &Reviewed) -> String {
+    match shown(reviewed).await.text {
+        Some(CompanionPullText::Whole { stamp, .. }) => stamp,
+        text => panic!("no whole text: {text:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_phone_without_the_right_creates_and_edits_no_pull_request() {
+    let reviewed = reviewed().await;
+    on_server(&reviewed);
+    let actions = [new_pull(&reviewed, "topic", "main", ""), set_text(&reviewed, "stamp", "text")];
+    for (sequence, action) in (1..).zip(actions) {
+        let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(sequence, action)).await;
+        refused(outcome, CompanionRejection::CapabilityMissing);
+    }
+    assert_eq!(writes_sent(&reviewed), 0);
+}
+
+#[tokio::test]
+async fn a_new_pull_request_takes_two_different_branches_of_the_server() {
+    let reviewed = reviewed().await;
+    on_server(&reviewed);
+    may_write(&reviewed, CompanionCapability::ManagePullRequests);
+    let pairs = [("topic", "topic"), ("gone", "main"), ("topic", "gone")];
+    for (sequence, (source, target)) in (1..).zip(pairs) {
+        let action = new_pull(&reviewed, source, target, "");
+        let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(sequence, action)).await;
+        refused(outcome, CompanionRejection::StateChanged);
+    }
+    assert_eq!(writes_sent(&reviewed), 0);
+}
+
+#[tokio::test]
+async fn a_lost_answer_leaves_the_outcome_unknown_after_one_request() {
+    for case in ["new pull request", "set text", "issue comment"] {
+        let reviewed = reviewed_with(Provided { lost_writes: true, ..PROVIDED }).await;
+        on_server(&reviewed);
+        may_write(&reviewed, CompanionCapability::ManagePullRequests);
+        may_write(&reviewed, CompanionCapability::WriteIssues);
+        let cache_directory = tempfile::tempdir().unwrap();
+        let cache = store::open_gui_cache_store(cache_directory.path()).unwrap();
+        reviewed.desktop.store.attach_issue_cache(Arc::new(cache)).unwrap();
+        let action = match case {
+            "new pull request" => new_pull(&reviewed, "topic", "main", ""),
+            "set text" => set_text(&reviewed, &text_stamp(&reviewed).await, "text"),
+            _ => {
+                let comment = CompanionIssueChange::Comment { body: "done".to_owned() };
+                issue_change(&reviewed.repository, None, "#9", comment)
+            }
+        };
+        let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(1, action)).await;
+        let unknown = matches!(
+            &outcome,
+            Err(Error::Companion { reason: CompanionRejection::OutcomeUnknown })
+        );
+        assert!(unknown, "{case}: {outcome:?}");
+        assert_eq!(writes_sent(&reviewed), 1, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn an_account_that_may_only_read_refuses_a_new_pull_request_for_certain() {
+    let reviewed = reviewed_with(Provided { read_only: true, ..PROVIDED }).await;
+    on_server(&reviewed);
+    may_write(&reviewed, CompanionCapability::ManagePullRequests);
+    let action = new_pull(&reviewed, "topic", "main", "");
+    let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(1, action)).await;
+    let unavailable = matches!(
+        &outcome,
+        Err(Error::Companion { reason: CompanionRejection::ReviewActionUnavailable })
+    );
+    assert!(unavailable, "{outcome:?}");
+    assert_eq!(writes_sent(&reviewed), 0);
+}
+
+#[tokio::test]
+async fn a_text_changed_since_the_phone_showed_it_is_not_overwritten() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::ManagePullRequests);
+    let action = set_text(&reviewed, "older", "text");
+    let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(1, action)).await;
+    refused(outcome, CompanionRejection::StateChanged);
+    assert_eq!(writes_sent(&reviewed), 0);
+}
+
+#[tokio::test]
+async fn gitlab_gets_no_text_from_a_phone_that_would_run_as_a_command() {
+    const COMMAND: &str = "looks good\n/approve";
+    let reviewed = reviewed_with(Provided { gitlab: true, ..PROVIDED }).await;
+    on_server(&reviewed);
+    for right in [
+        CompanionCapability::ManagePullRequests,
+        CompanionCapability::WriteIssues,
+        CompanionCapability::WriteReviews,
+        CompanionCapability::SubmitReviews,
+    ] {
+        may_write(&reviewed, right);
+    }
+    let comment = CompanionIssueChange::Comment { body: COMMAND.to_owned() };
+    let submit = CompanionWrite::Submit {
+        verdict: CompanionVerdict::Comment,
+        body: COMMAND.to_owned(),
+        revision: None,
+        merge_shown: false,
+    };
+    let draft = CompanionWrite::AddDraft {
+        anchor: CompanionAnchor { path: NOTES.to_owned(), old_side: false, line: 1, start: None },
+        body: COMMAND.to_owned(),
+    };
+    let actions = [
+        issue_change(&reviewed.repository, None, "#9", comment),
+        new_pull(&reviewed, "topic", "main", COMMAND),
+        set_text(&reviewed, "stamp", COMMAND),
+        review_write(&reviewed, HEAD, submit),
+        review_write(&reviewed, HEAD, draft),
+    ];
+    for (sequence, action) in (1..).zip(actions) {
+        let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(sequence, action)).await;
+        refused(outcome, CompanionRejection::QuickAction);
+    }
+    assert_eq!(writes_sent(&reviewed), 0);
+}
+
+#[tokio::test]
+async fn a_file_history_stays_inside_the_repository_and_its_commits() {
+    let browsed = browsed().await;
+    let repository = git2::Repository::open(browsed.directory.path()).unwrap();
+    let tip = committed(&repository, "first");
+    let history = |revision: Option<&str>, file: &str| CompanionRequest::FileHistory {
+        repository: browsed.repository.clone(),
+        revision: revision.map(str::to_owned),
+        file: file.to_owned(),
+    };
+    assert!(browsed.ask(history(Some(&tip), "../x")).await.is_err());
+    let unlisted = browsed.ask(history(None, "../x")).await.map(drop);
+    refused(unlisted, CompanionRejection::StateChanged);
+    let unfetched = browsed.ask(history(Some(&"a".repeat(40)), KEPT)).await.map(drop);
+    refused(unfetched, CompanionRejection::CommitsMissing);
+    match browsed.ask(history(Some(&tip), "absent.txt")).await {
+        Ok(CompanionReply::History { history }) => assert!(history.commits.is_empty()),
+        reply => panic!("no empty history: {reply:?}"),
+    }
 }

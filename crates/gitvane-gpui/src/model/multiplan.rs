@@ -1235,10 +1235,8 @@ impl MultiplanTab {
         self.queue_collapsed
     }
 
-    pub fn point_at(&mut self, at: Option<Point2>) {
-        let world = at.map(|at| self.canvas.viewport().to_world(at));
-        let graph = shown_view(&self.past, &self.analysis).map(|view| &view.graph);
-        self.presence.point_at(graph, world);
+    pub fn point_at(&mut self, window: Option<Point2>) {
+        self.presence.point_at(window);
     }
 
     pub fn presence_marks(&self) -> Option<Vec<PresenceMark>> {
@@ -1255,8 +1253,11 @@ impl MultiplanTab {
         self.approval_pr.as_deref()
     }
 
-    pub fn own_presence(&self) -> PlanPresence {
-        self.presence.own(self.graph_focus())
+    pub fn own_presence(&self, canvas: &Rect) -> PlanPresence {
+        let at = self.presence.pointer_within(canvas);
+        let world = at.map(|at| self.canvas.viewport().to_world(at));
+        let graph = shown_view(&self.past, &self.analysis).map(|view| &view.graph);
+        self.presence.own(graph, world, self.graph_focus())
     }
 
     pub fn deleting(&self) -> bool {

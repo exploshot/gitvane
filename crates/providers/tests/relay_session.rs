@@ -178,6 +178,15 @@ async fn requests_and_replies_follow_the_relay_protocol() {
 }
 
 #[tokio::test]
+async fn a_relay_without_presence_gets_no_presence_frame() {
+    let (mut session, server) = fixture(vec![read(&get_request()), say(blob_reply())]).await;
+    session.send_presence(space(), Some(BLOB)).await.unwrap();
+    session.send_presence(space(), None).await.unwrap();
+    assert_eq!(session.get(space(), &hash()).await.unwrap(), BLOB);
+    server.abort();
+}
+
+#[tokio::test]
 async fn events_that_arrive_during_a_get_are_kept() {
     let (mut session, server) = fixture(vec![
         read(&get_request()),

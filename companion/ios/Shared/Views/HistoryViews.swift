@@ -53,6 +53,46 @@ struct HistoryView: View {
     }
 }
 
+struct FileHistoryView: View {
+    let host: HostModel
+    let reference: FileHistoryReference
+    @State private var reading = Reading<CompanionHistory>()
+    @State private var isOldComputer = false
+
+    var body: some View {
+        ReadingList(host: host, reading: reading) { history in
+            Section {
+                ForEach(history.commits, id: \.id) { commit in
+                    CommitLink(repository: reference.repository, commit: commit, stash: false)
+                }
+            } header: {
+                Text(verbatim: HostText.revealed(reference.path)).textCase(nil)
+            } footer: {
+                if history.cut { Text(.fileHistoryCut) }
+            }
+            .surfaceRow()
+        } read: {
+            do {
+                return try await host.connection.fileHistory(
+                    repository: reference.repository, revision: reference.revision,
+                    file: reference.file)
+            } catch CompanionError.Refused(code: Refusal.malformedRequest) {
+                isOldComputer = true
+                throw CancellationError()
+            }
+        }
+        .overlay {
+            if isOldComputer {
+                EmptyNote(title: .fileHistoryTitle, symbol: "arrow.up.circle", detail: .fileHistoryUpdate)
+            } else if let history = reading.value, history.commits.isEmpty {
+                EmptyNote(title: .historyEmpty, symbol: "clock", detail: .fileHistoryEmptyDetail)
+            }
+        }
+        .navigationTitle(Text(.fileHistoryTitle))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct CommitView: View {
     let host: HostModel
     let reference: CommitReference
@@ -97,21 +137,37 @@ struct BranchesView: View {
     let host: HostModel
     let repository: CompanionRepository
     @State private var reading = Reading<CompanionRefs>()
+    @State private var search = ""
+
+    private var asked: String { ActionText.trimmed(search) }
+
+    private func matches(_ name: String) -> Bool {
+        asked.isEmpty || name.localizedStandardContains(asked)
+    }
 
     var body: some View {
         ReadingList(host: host, reading: reading) { refs in
-            branches(.branchesLocal, refs.branches.filter { !$0.remote })
-            branches(.branchesRemote, refs.branches.filter(\.remote))
+            let listed = refs.branches.filter { matches($0.name) }
+            let tagged = refs.tags.filter(matches)
+            if listed.isEmpty, tagged.isEmpty, !asked.isEmpty {
+                Section { Text(.searchEmpty).font(.callout).foregroundStyle(Palette.muted) }
+                    .surfaceRow()
+            }
+            branches(.branchesLocal, listed.filter { !$0.remote })
+            branches(.branchesRemote, listed.filter(\.remote))
             if UInt64(refs.branches.count) < refs.branchCount {
                 Section {
                 } footer: {
                     Text(.listShortened(refs.branches.count, Int(clamping: refs.branchCount)))
                 }
             }
-            if !refs.tags.isEmpty { tags(refs) }
+            if !tagged.isEmpty { tags(refs, listed: tagged) }
         } read: {
             try await host.connection.refs(repository: repository.id)
         }
+        .searchable(text: $search, prompt: Text(.branchesSearch))
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
         .navigationTitle(Text(.branchesTitle))
         .navigationBarTitleDisplayMode(.inline)
         .modifier(SwitchBlockedDialog(host: host, repository: repository.id))
@@ -142,9 +198,9 @@ struct BranchesView: View {
         }
     }
 
-    private func tags(_ refs: CompanionRefs) -> some View {
+    private func tags(_ refs: CompanionRefs, listed: [String]) -> some View {
         Section {
-            ForEach(refs.tags, id: \.self) { tag in
+            ForEach(listed, id: \.self) { tag in
                 NavigationLink(value: Destination.history(repository, reference: "refs/tags/\(tag)")) {
                     Text(verbatim: HostText.revealed(tag)).font(.callout.monospaced())
                 }
@@ -227,7 +283,7 @@ private struct ReadingList<Value: Sendable, Content: View>: View {
                         }
                     }
                 } else if host.isConnected {
-                    ProgressView()
+                    if reading.isLoading { ProgressView() }
                 } else {
                     EmptyNote(title: .nothingLoaded, symbol: "tray", detail: .nothingLoadedDetail)
                 }

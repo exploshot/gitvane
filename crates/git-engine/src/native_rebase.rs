@@ -2,7 +2,7 @@ use std::{
     collections::BTreeSet,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 use git2::{Delta, DiffOptions, ErrorCode, FileMode, Oid, Repository, RepositoryState};
@@ -12,10 +12,7 @@ use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 use crate::{
     StructuralPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
-    git_environment::{
-        GitEnvironmentPolicy, capture_drained_output, select_repository_location,
-        worktree_git_command,
-    },
+    git_environment::{GitEnvironmentPolicy, capture_drained_output, git_command},
     rebase::{
         checkout_collision_error, checkout_rebase_tree, ensure_no_active_rebase_in,
         list_rebase_recoveries,
@@ -27,7 +24,6 @@ use crate::{
 };
 
 const OPERATION: &str = "native_rebase";
-const DIRECTORY_FLAG: &str = "-C";
 const REBASE_COMMAND: &str = "rebase";
 const AUTOSTASH_FLAG: &str = "--autostash";
 const ONTO_FLAG: &str = "--onto";
@@ -49,13 +45,11 @@ const APPLIED_COUNT_OVERFLOW: &str = "applied rebase commit count exceeds the su
 const NO_STEPS_APPLIED: u32 = 0;
 const MAX_ERROR_CHARS: usize = 4096;
 const MAX_REBASE_STDERR_BYTES: usize = 64 * 1024;
-const GIT_EDITOR: &str = "GIT_EDITOR";
 const GIT_REFLOG_ACTION: &str = "GIT_REFLOG_ACTION";
 const PULL_REBASE_REFLOG_ACTION: &str = "pull --rebase";
 const HEAD_REFERENCE: &str = "HEAD";
 const REBASE_START_REFLOG_MARKER: &str = " (start)";
 const REBASE_REFLOG_ACTION_SEPARATOR: &str = ": ";
-const NONINTERACTIVE_EDITOR: &str = "true";
 
 #[derive(Clone, Copy)]
 pub(crate) enum RebaseOrigin {
@@ -648,17 +642,6 @@ fn run_with_policy(
             result => return result,
         }
     }
-}
-
-fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
-    let mut command = worktree_git_command();
-    command
-        .arg(DIRECTORY_FLAG)
-        .arg(repo.workdir().ok_or_else(|| rebase_error("rebase requires a worktree".to_owned()))?);
-    select_repository_location(&mut command, repo, environment)?;
-    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
-    command.stdin(Stdio::null());
-    Ok(command)
 }
 
 fn head_oid(repo: &Repository) -> Result<String, Error> {

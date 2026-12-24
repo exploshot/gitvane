@@ -6,6 +6,7 @@ use std::time::Duration;
 use providers::team_document_iroh::{DeviceId, TeamDocumentEndpoint};
 use shared_errors::{Error, Result};
 use store::SqlStore;
+use team_docs::RelayedPresence;
 use tokio::task::{JoinError, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, sleep_until};
 use workspace_runtime::live_spaces::SPACE_COLLECT_DELAY;
@@ -20,6 +21,7 @@ const STEADY_LINK: Duration = Duration::from_secs(30);
 const NOT_RESOLVED: &str = "the presence of a programme could not be prepared";
 const NOT_DRIVEN: &str = "a step of live presence failed";
 const NO_ROUTE: &str = "the addresses of a space member could not be read";
+const NOT_HEARD: &str = "a relayed presence frame was dropped";
 const NOT_LINKED: &str = "a space member was not reached for presence";
 
 struct Attempt {
@@ -104,6 +106,11 @@ impl Links {
         Ok(())
     }
 
+    fn hear_relayed(&self, frame: RelayedPresence) -> Result<()> {
+        let direct = self.endpoint.presence_links().linked()?;
+        self.room.hear_relayed(frame, &direct)
+    }
+
     fn send(&self) -> Result<()> {
         for delivery in self.room.deliveries()? {
             self.endpoint.presence_links().send(&delivery.devices, &delivery.frame)?;
@@ -158,6 +165,11 @@ pub async fn drive_presence(
             () = collected => {
                 stale_at = resolve(&room).await;
                 logged(links.dial());
+            }
+            Some(frame) = room.relay().received() => {
+                if let Err(error) = links.hear_relayed(frame) {
+                    tracing::debug!(%error, "{NOT_HEARD}");
+                }
             }
             due = room.due(), if sending => {
                 sending = logged(due).is_some();

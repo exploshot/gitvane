@@ -8,14 +8,14 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, RelayWatchError, Result};
 use shared_types::gitvane_account::{RelayWatchEvent, RepositoryHint};
 use shared_types::{QuotaClaim, provider::ProviderKind};
-use team_docs::{MAX_ENTRY_BYTES, SpaceId, encode_hex};
-use tokio::sync::Mutex;
+use team_docs::{MAX_ENTRY_BYTES, RelayedPresence, SpaceId, encode_hex};
+use tokio::sync::{Mutex, mpsc};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::gitvane_account::RelayOrigin;
 use crate::oauth::secret::OAuthSecret;
 use crate::relay_socket::{RelaySocket, failure};
-use crate::relay_spaces::{malformed, space_field, space_uuid};
+use crate::relay_spaces::{canonical_id, malformed, space_field, space_uuid};
 
 pub const MAX_SESSION_MESSAGE_BYTES: usize = MAX_ENTRY_BYTES.div_ceil(3) * 4 + 4096;
 pub const MAX_REPLACE_SEQS: usize = 1_000;
@@ -24,6 +24,10 @@ pub const MAX_QUEUED_EVENTS: usize = 256;
 pub const SPACE_MESSAGE_PACE: MessagePace =
     MessagePace { messages: 300, window: Duration::from_secs(60) };
 const RELIED_ENTRIES_FEATURE: &str = "replace_relies_on";
+const PRESENCE_FEATURE: &str = "presence";
+const MAX_PRESENCE_BYTES: usize = 512;
+const MAX_PRESENCE_TEXT_BYTES: usize = MAX_PRESENCE_BYTES.div_ceil(3) * 4;
+const UNUSABLE_PRESENCE: &str = "a presence frame of the relay was dropped";
 const REPLY_LIMIT_MULTIPLE: u32 = 4;
 const BLOB_HASH_BYTES: usize = 32;
 const HEX_DIGITS_PER_BYTE: usize = 2;
@@ -120,6 +124,11 @@ enum Request<'a> {
         reserve: bool,
     },
     Watch,
+    Presence {
+        space: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        data: Option<String>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -153,6 +162,11 @@ enum Wire {
         repo: i64,
     },
     Spaces,
+    Presence {
+        space: String,
+        device: String,
+        data: Option<String>,
+    },
     Error {
         code: String,
     },
@@ -164,6 +178,7 @@ enum Incoming {
     Answer(Wire),
     Event(RelaySessionEvent),
     Refused(String),
+    Presence(RelayedPresence),
     Ignored,
 }
 
@@ -195,6 +210,8 @@ pub struct RelaySession {
     events: VecDeque<RelaySessionEvent>,
     pacer: MessagePacer,
     checks_relied_entries: bool,
+    offers_presence: bool,
+    presence: Option<mpsc::Sender<RelayedPresence>>,
 }
 
 impl RelaySession {
@@ -213,6 +230,8 @@ impl RelaySession {
             events: VecDeque::new(),
             pacer,
             checks_relied_entries: false,
+            offers_presence: false,
+            presence: None,
         };
         let features = session
             .request(&Request::Watch, watch_refusal, |answer| match answer {
@@ -220,8 +239,9 @@ impl RelaySession {
                 _ => None,
             })
             .await?;
-        session.checks_relied_entries =
-            features.iter().any(|feature| feature == RELIED_ENTRIES_FEATURE);
+        let offered = |wanted: &str| features.iter().any(|feature| feature == wanted);
+        session.checks_relied_entries = offered(RELIED_ENTRIES_FEATURE);
+        session.offers_presence = offered(PRESENCE_FEATURE);
         queue(&mut session.events, RelaySessionEvent::Watch(RelayWatchEvent::Watching));
         Ok(session)
     }
@@ -289,6 +309,30 @@ impl RelaySession {
         .await
     }
 
+    pub fn hand_presence_to(&mut self, sink: mpsc::Sender<RelayedPresence>) -> bool {
+        self.presence = Some(sink);
+        self.offers_presence
+    }
+
+    pub async fn send_presence(&mut self, space: SpaceId, data: Option<&[u8]>) -> Result<()> {
+        if !self.offers_presence {
+            return Ok(());
+        }
+        if data.is_some_and(|data| data.len() > MAX_PRESENCE_BYTES) {
+            return Err(Error::RelaySpace { reason: RelaySpaceError::TooLarge });
+        }
+        let data = data.map(|data| STANDARD.encode(data));
+        let request = Request::Presence { space: space_uuid(space), data };
+        let text = serde_json::to_string(&request).map_err(|_| malformed())?;
+        let socket = self.socket.as_mut().ok_or_else(|| failure(RelayWatchError::Transport))?;
+        let limit = socket.idle_limit();
+        let sent = socket.send(text, limit).await;
+        if sent.is_err() {
+            self.socket = None;
+        }
+        sent
+    }
+
     pub fn checks_relied_entries(&self) -> bool {
         self.checks_relied_entries
     }
@@ -351,6 +395,7 @@ impl RelaySession {
                 Incoming::Event(event) => return Ok(Some(event)),
                 Incoming::Refused(code) => return Err(failure(refusal(&code, true))),
                 Incoming::Answer(_) => return Err(malformed()),
+                Incoming::Presence(frame) => hand_over(self.presence.as_ref(), frame),
                 Incoming::Ignored => {}
             }
         }
@@ -370,7 +415,8 @@ impl RelaySession {
         self.pacer.admit().await;
         let mut socket = self.socket.take().ok_or_else(|| failure(RelayWatchError::Transport))?;
         let limit = socket.idle_limit().saturating_mul(REPLY_LIMIT_MULTIPLE);
-        let exchanged = exchange(&mut socket, &mut self.events, text, limit, refused);
+        let inboxes = (&mut self.events, self.presence.as_ref());
+        let exchanged = exchange(&mut socket, inboxes, text, limit, refused);
         let answer = timeout(limit, exchanged)
             .await
             .map_err(|_| failure(RelayWatchError::IdleTimeout))??;
@@ -382,7 +428,7 @@ impl RelaySession {
 
 async fn exchange(
     socket: &mut RelaySocket,
-    events: &mut VecDeque<RelaySessionEvent>,
+    (events, presence): (&mut VecDeque<RelaySessionEvent>, Option<&mpsc::Sender<RelayedPresence>>),
     text: String,
     limit: Duration,
     refused: fn(&str) -> Error,
@@ -393,10 +439,30 @@ async fn exchange(
             Incoming::Answer(answer) => return Ok(answer),
             Incoming::Event(event) => queue(events, event),
             Incoming::Refused(code) => return Err(refused(&code)),
+            Incoming::Presence(frame) => hand_over(presence, frame),
             Incoming::Ignored => {}
         }
     }
     Err(failure(RelayWatchError::Transport))
+}
+
+fn hand_over(sink: Option<&mpsc::Sender<RelayedPresence>>, frame: RelayedPresence) {
+    if sink.is_some_and(|sink| sink.try_send(frame).is_err()) {
+        tracing::debug!("{UNUSABLE_PRESENCE}");
+    }
+}
+
+fn relayed_presence(space: &str, device: &str, data: Option<String>) -> Option<RelayedPresence> {
+    let space = SpaceId::from_bytes(canonical_id(space).ok()?.into_bytes());
+    let device = canonical_id(device).ok()?.to_string();
+    let data = match data {
+        Some(text) if text.len() <= MAX_PRESENCE_TEXT_BYTES => {
+            Some(STANDARD.decode(text).ok().filter(|data| data.len() <= MAX_PRESENCE_BYTES)?)
+        }
+        Some(_) => return None,
+        None => None,
+    };
+    Some(RelayedPresence { space, device, data })
 }
 
 fn repository_hint(provider: &str, repo: i64) -> Option<RepositoryHint> {
@@ -483,6 +549,13 @@ fn decode(text: &str) -> Result<Incoming> {
             Incoming::Event(RelaySessionEvent::Watch(RelayWatchEvent::Lagged))
         }
         Wire::Error { code } => Incoming::Refused(code),
+        Wire::Presence { space, device, data } => match relayed_presence(&space, &device, data) {
+            Some(frame) => Incoming::Presence(frame),
+            None => {
+                tracing::debug!("{UNUSABLE_PRESENCE}");
+                Incoming::Ignored
+            }
+        },
         Wire::Other => Incoming::Ignored,
         answer => Incoming::Answer(answer),
     })

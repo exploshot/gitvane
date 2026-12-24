@@ -14,10 +14,11 @@ struct UnsentKey: Hashable, Codable {
         case work(CompanionRepositoryWork)
         case agentTitle
         case agentTask
+        case newPull
 
         var keepsText: Bool {
             switch self {
-            case .change, .issueMove, .work: false
+            case .change, .issueMove, .work, .newPull: false
             case .lines, .reply, .edit, .draft, .summary, .issueComment, .commit, .agentTitle,
                 .agentTask:
                 true
@@ -53,6 +54,12 @@ struct UnsentKey: Hashable, Codable {
         self.repository = repository
         number = 0
         target = .agentTask
+    }
+
+    init(newPullIn repository: String) {
+        self.repository = repository
+        number = 0
+        target = .newPull
     }
 
     init(commitIn repository: String) {
@@ -143,6 +150,14 @@ extension CompanionChange {
     var isMerge: Bool {
         if case .merge = self { return true }
         return false
+    }
+
+    var ownerReason: LocalizedStringResource? {
+        switch self {
+        case .merge: .ownerMerge
+        case .setText: .ownerEditPull
+        case .rerunFailed, .setDraft, .addReviewer, .removeReviewer, .addLabel, .removeLabel: nil
+        }
     }
 }
 

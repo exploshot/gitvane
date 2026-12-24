@@ -100,6 +100,7 @@ pub mod pull_request_snapshot_remote;
 pub mod pull_request_sync_coordinator;
 pub mod reads;
 pub mod recent_repositories;
+pub mod relay_presence;
 pub mod remote_codec;
 pub mod remote_watch;
 pub mod repository_command_options;

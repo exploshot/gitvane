@@ -111,6 +111,14 @@ struct Session {
 }
 
 impl AccountWatch for Session {
+    fn hand_presence_to(&mut self, _: mpsc::Sender<team_docs::RelayedPresence>) -> bool {
+        false
+    }
+
+    fn send_presence<'a>(&'a mut self, _: SpaceId, _: Option<&'a [u8]>) -> RelayFuture<'a, ()> {
+        unreachable!()
+    }
+
     fn next_event(&mut self) -> RelayFuture<'_, Option<AccountEvent>> {
         Box::pin(async move { self.events.recv().await.unwrap() })
     }

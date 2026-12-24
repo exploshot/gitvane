@@ -949,6 +949,7 @@ fn initialize_and_list_match_the_clap_tree() {
     let mut tree = Vec::new();
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
     let exclusions = [
+        "bisect.stop",
         "undo",
         "redo",
         "mcp",
@@ -1642,6 +1643,11 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1542, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     let expected = [
+        "bisect.start",
+        "bisect.good",
+        "bisect.bad",
+        "bisect.skip",
+        "bisect.next",
         "git.file.read",
         "git.file.save",
         "git.file.apply-suggestion",
@@ -1679,6 +1685,28 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
     assert_eq!(advertised, expected.len());
     let patch = tools.iter().find(|tool| tool["name"] == "git.patch.apply").unwrap();
     assert_eq!(patch["inputSchema"]["properties"]["yes"]["type"], "boolean");
+    for (offset, name) in
+        ["bisect.start", "bisect.good", "bisect.bad", "bisect.skip", "bisect.next"]
+            .into_iter()
+            .enumerate()
+    {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert_eq!(tool["inputSchema"]["properties"]["yes"]["type"], "boolean");
+        let arguments = if name == "bisect.start" {
+            json!({"good": fixture.head.to_string(), "bad": fixture.head.to_string()})
+        } else {
+            json!({})
+        };
+        let refused = call_tool(&mut server, 1544 + offset as i32, name, arguments);
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        assert_failure(&refused["result"]["structuredContent"], "validation", "invalid_input");
+        assert!(
+            refused["result"]["structuredContent"]["message"].as_str().unwrap().contains("--yes")
+        );
+    }
+    assert!(tools.iter().all(|tool| tool["name"] != "bisect.stop"));
+    let refused = call_tool(&mut server, 1549, "bisect.stop", json!({"yes": true}));
+    assert_eq!(refused["error"]["code"], INVALID_PARAMS_CODE, "{refused}");
     for (name, inline) in [
         ("git.file.save", "request"),
         ("git.patch.apply", "patch"),

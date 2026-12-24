@@ -27,6 +27,9 @@ struct PullRequestView: View {
         List {
             if let shown {
                 if !isCurrent { StaleSection(current: true) { self.shown = latest } }
+                if shown.state == .open && shown.mayManage && !shown.autoMerge {
+                    PullTextSection(pull: shown, reference: reference)
+                }
                 checks(shown)
                 if shown.state == .open && shown.mayManage && !(shown.autoMerge && shown.draft) {
                     draft(shown)

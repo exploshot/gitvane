@@ -41,6 +41,7 @@ use workspace_runtime::agent_runs::show_repository_choice;
 use workspace_runtime::gitvane_account::{GitVaneAccountService, WatchHints};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::space_presence::SpacePresence;
 use workspace_runtime::transport::TransportResult;
 use workspace_runtime::{guest_layers, user_layers};
 
@@ -368,6 +369,11 @@ impl ManagedBackend {
             })
             .map_err(|error| error.to_string());
         self
+    }
+
+    pub fn carry_presence(&self, room: Arc<SpacePresence>) -> Result<()> {
+        self.gitvane_service()?.carry_presence(room);
+        Ok(())
     }
 
     fn gitvane_service(&self) -> Result<Arc<GitVaneAccountService>> {

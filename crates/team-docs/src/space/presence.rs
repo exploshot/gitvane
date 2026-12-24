@@ -46,6 +46,13 @@ pub struct LivePresence {
     pub typing: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayedPresence {
+    pub space: SpaceId,
+    pub device: String,
+    pub data: Option<Vec<u8>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresenceFrame {
     pub author: DeviceId,

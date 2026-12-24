@@ -240,11 +240,13 @@ impl SpaceBackend {
             };
             for stored in service.list().await? {
                 let space = SpaceId::from_hex(&stored.space_id)?;
-                let devices = match service.members(space).await {
-                    Ok(status) => shown_devices(status.devices)?,
+                let (devices, removed_members) = match service.members(space).await {
+                    Ok(status) => {
+                        (shown_devices(status.devices)?, shown_devices(status.removed_members)?)
+                    }
                     Err(error) => {
                         overview.failures.push(error);
-                        Vec::new()
+                        (Vec::new(), Vec::new())
                     }
                 };
                 let removed_trusted = match service.removed_trusted(space).await {
@@ -269,6 +271,7 @@ impl SpaceBackend {
                     accounts: BTreeMap::new(),
                     conflicts,
                     removed_trusted,
+                    removed_members,
                 });
             }
             if overview.account == GitVaneConnectionState::Connected {

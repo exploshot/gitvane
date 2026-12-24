@@ -37,7 +37,7 @@ pub use removal::{
 pub(crate) use removal::{
     finish_staged_worktree_removal, move_to_removal_staging, nested_repository_at,
     refuse_nested_worktree, registered_worktree_below, removal_file_type, remove_named_worktree,
-    remove_worktree, unignored_nested_repository,
+    remove_worktree, unignored_nested_repository, worktree_dirty_counts,
 };
 
 use removal::staged_removal_in_progress;
@@ -125,8 +125,8 @@ use crate::{
     },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{
-        git_err, open_admitted_linked_worktree, open_repository, repository_directory_error,
-        with_admitted_worktree,
+        git_err, open_admitted_linked_worktree, open_repository, open_repository_directory,
+        repository_directory_error, with_admitted_worktree,
     },
     staged_admin_removal::{
         MODULES_DIRECTORY, NESTED_REPOSITORY_BLOCKER, admin_modules_present,
@@ -844,6 +844,25 @@ fn not_a_working_tree_if_unmatched(err: Error, worktree_path: &str) -> Error {
         }
         other => other,
     }
+}
+
+fn resolve_main_repository(
+    repo: &Repository,
+    operation: &'static str,
+) -> Result<Repository, Error> {
+    if repo.is_worktree() {
+        main_repository(repo)
+    } else {
+        open_repository_directory(repo.path(), operation)
+    }
+}
+
+pub(crate) fn main_checkout_root(
+    repo: &Repository,
+    operation: &'static str,
+) -> Result<PathBuf, Error> {
+    let main = resolve_main_repository(repo, operation)?;
+    canonicalize_path(&repository_workdir(&main)?, operation)
 }
 
 fn prune_error(error: impl std::fmt::Display) -> Error {

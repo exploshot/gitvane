@@ -25,12 +25,21 @@ const IPV6_PORT_URL: &str = "https://[2001:db8::1]:8443/org/repo.git";
 const IPV6_SCP_URL: &str = "[2001:db8::1]:org/repo.git";
 const SCP_BRACKETED_PATH_URL: &str = "git@git.example.test:repos/[wip]/tool.git";
 const SCP_BRACKETED_PATH_HOST: &str = "git.example.test";
+const BACKSLASH_SMUGGLED_HOST_URL: &str = "https://evil.example\\@github.com/o/r.git";
+const BACKSLASH_SMUGGLED_HOST_PORT_URL: &str = "https://evil.example:9443\\@github.com/o/r.git";
+const WHITESPACE_SMUGGLED_HOST_URL: &str = "https://evil.example @github.com/o/r.git";
+const QUERY_SMUGGLED_HOST_URL: &str = "https://evil.example?@github.com/o/r.git";
+const FRAGMENT_SMUGGLED_HOST_URL: &str = "https://evil.example#@github.com/o/r.git";
+const SCP_HOST_WITH_WINDOWS_STYLE_PATH: &str = "git@git.example.test:C:\\tool.git";
+const SCP_HOST_WITH_WINDOWS_STYLE_PATH_HOST: &str = "git.example.test";
 const UNSUPPORTED_SCHEME_REASON: &str =
     "remote URL scheme is not supported; use an https://, ssh:// or scp-style remote";
 const MALFORMED_HOST_REASON: &str = "remote URL host is malformed";
 const MALFORMED_PORT_REASON: &str = "remote URL port is out of range";
 const IPV6_HOST_REASON: &str =
     "remote URL host is an IPv6 literal, which is not supported; use a hostname";
+const AMBIGUOUS_AUTHORITY_REASON: &str =
+    "remote URL authority must not contain a backslash, ?, # or a space";
 const SUPPORTED_SCHEMES: [RemoteScheme; 2] = [RemoteScheme::Https, RemoteScheme::Ssh];
 const REFUSAL_REASONS: [&str; 4] =
     [UNSUPPORTED_SCHEME_REASON, MALFORMED_HOST_REASON, MALFORMED_PORT_REASON, IPV6_HOST_REASON];
@@ -69,6 +78,35 @@ fn parse_accepts_an_scp_style_remote_whose_path_contains_brackets() -> Result<()
     let identity = RemoteIdentity::parse(SCP_BRACKETED_PATH_URL)?;
     assert_eq!(identity.scheme(), RemoteScheme::Ssh);
     assert_eq!(identity.host(), SCP_BRACKETED_PATH_HOST);
+    assert_eq!(identity.port(), SSH_DEFAULT_PORT);
+    Ok(())
+}
+
+#[test]
+fn parse_rejects_an_authority_other_parsers_read_as_a_different_host() {
+    let rejected = [
+        BACKSLASH_SMUGGLED_HOST_URL,
+        BACKSLASH_SMUGGLED_HOST_PORT_URL,
+        WHITESPACE_SMUGGLED_HOST_URL,
+        QUERY_SMUGGLED_HOST_URL,
+        FRAGMENT_SMUGGLED_HOST_URL,
+    ];
+    for url in rejected {
+        match RemoteIdentity::parse(url) {
+            Err(Error::Validation { reason }) => assert_eq!(reason, AMBIGUOUS_AUTHORITY_REASON),
+            Err(other) => panic!("expected an authority refusal for {url}, got {other}"),
+            Ok(identity) => {
+                panic!("expected {url} to be rejected, parsed host '{}'", identity.host())
+            }
+        }
+    }
+}
+
+#[test]
+fn parse_still_accepts_an_scp_style_remote_whose_path_is_a_windows_drive_path() -> Result<()> {
+    let identity = RemoteIdentity::parse(SCP_HOST_WITH_WINDOWS_STYLE_PATH)?;
+    assert_eq!(identity.scheme(), RemoteScheme::Ssh);
+    assert_eq!(identity.host(), SCP_HOST_WITH_WINDOWS_STYLE_PATH_HOST);
     assert_eq!(identity.port(), SSH_DEFAULT_PORT);
     Ok(())
 }

@@ -10,6 +10,23 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 #[cfg(unix)]
 const NEW_FILE_MODE: u32 = 0o666;
 
+#[derive(Debug)]
+pub(crate) enum UnsafeDestination {
+    Symlink,
+    NotRegularFile,
+}
+
+impl std::fmt::Display for UnsafeDestination {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Symlink => formatter.write_str("destination is a symlink"),
+            Self::NotRegularFile => formatter.write_str("destination is not a regular file"),
+        }
+    }
+}
+
+impl std::error::Error for UnsafeDestination {}
+
 pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result<()> {
     publish_inner_with_prefix(path, bytes, create_new, None, None, None).map(|_| ())
 }
@@ -46,10 +63,10 @@ fn publish_inner_with_prefix(
     let parent = path.parent().ok_or_else(|| io::Error::other("destination has no parent"))?;
     let original = match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err(io::Error::other("destination is a symlink"));
+            return Err(io::Error::other(UnsafeDestination::Symlink));
         }
         Ok(metadata) if !metadata.is_file() => {
-            return Err(io::Error::other("destination is not a regular file"));
+            return Err(io::Error::other(UnsafeDestination::NotRegularFile));
         }
         Ok(_) if create_new => {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "destination exists"));
@@ -85,7 +102,7 @@ fn publish_inner_with_prefix(
     let current = fs::symlink_metadata(path);
     match current {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err(io::Error::other("destination is a symlink"));
+            return Err(io::Error::other(UnsafeDestination::Symlink));
         }
         Ok(_) if create_new => {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "destination exists"));

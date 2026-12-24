@@ -276,10 +276,10 @@ fn store_write_error(path: &Path, error: std::io::Error) -> Error {
     if is_storage_full(&error) {
         return Error::LfsDownload { host: None, reason: LfsDownloadRefusal::StoreFull };
     }
-    const SYMLINK_DESTINATION: &str = "destination is a symlink";
-    const NOT_REGULAR_DESTINATION: &str = "destination is not a regular file";
-    let detail = error.to_string();
-    if detail == SYMLINK_DESTINATION || detail == NOT_REGULAR_DESTINATION {
+    let is_unsafe_destination = error.get_ref().is_some_and(|source| {
+        source.downcast_ref::<crate::atomic_write::UnsafeDestination>().is_some()
+    });
+    if is_unsafe_destination {
         return Error::LfsDownload { host: None, reason: LfsDownloadRefusal::StoreUnsafe };
     }
     lfs_object_error(path, error)

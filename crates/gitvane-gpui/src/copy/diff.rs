@@ -62,8 +62,8 @@ pub fn lfs_download_label(bytes: u64) -> String {
     format!("Download {}", image_bytes(bytes))
 }
 
-pub fn lfs_download_tooltip(host: &str) -> String {
-    format!("Download from {host}. The file in your folder stays unchanged.")
+pub fn lfs_download_too_large_label(bytes: u64) -> String {
+    format!("{} \u{2014} too large to show here", image_bytes(bytes))
 }
 pub const JOB_LOADING_UASSET: &str = "Loading Unreal asset";
 pub const UASSET_LOAD_FAILED: &str = "Could not load the Unreal asset";

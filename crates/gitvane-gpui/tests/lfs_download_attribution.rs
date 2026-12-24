@@ -38,7 +38,7 @@ fn binary_row(files: &[Arc<DiffFile>]) -> DiffRow {
         &mut TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
     );
     rows.into_iter()
-        .find(|row| matches!(row, DiffRow::Binary(_)))
+        .find(|row| matches!(row, DiffRow::Binary { slice: 0, .. }))
         .expect("a binary row for a binary file")
 }
 
@@ -47,7 +47,7 @@ fn binary_row_attributes_each_missing_lfs_object_to_its_own_side() {
     let old = not_downloaded("old-object-oid", 111);
     let new = not_downloaded("new-object-oid", 222);
     let files = vec![Arc::new(binary_file(Some(old), Some(new)))];
-    let DiffRow::Binary(notice) = binary_row(&files) else {
+    let DiffRow::Binary { notice, .. } = binary_row(&files) else {
         panic!("expected a binary row");
     };
     let old_target = notice.old.expect("the old side is missing its download target");
@@ -63,7 +63,7 @@ fn binary_row_does_not_offer_a_download_for_an_already_found_side() {
     let old = not_downloaded("missing-oid", 333);
     let new = DiffBlob { working: None, oid: Some("found-oid".to_owned()), bytes: 444, lfs: None };
     let files = vec![Arc::new(binary_file(Some(old), Some(new)))];
-    let DiffRow::Binary(notice) = binary_row(&files) else {
+    let DiffRow::Binary { notice, .. } = binary_row(&files) else {
         panic!("expected a binary row");
     };
     assert_eq!(notice.old.map(|target| target.oid), Some("missing-oid".to_owned()));

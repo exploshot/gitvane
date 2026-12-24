@@ -209,7 +209,10 @@ pub enum DiffRow {
         old: Option<DiffLineView>,
         new: Option<DiffLineView>,
     },
-    Binary(BinaryNotice),
+    Binary {
+        slice: usize,
+        notice: BinaryNotice,
+    },
     ContentUnchanged,
     ImageSlice {
         slice: usize,
@@ -258,6 +261,17 @@ fn lfs_download_target(
     let blob = blob.as_ref()?;
     let LfsBlobStatus::NotDownloaded { size } = blob.lfs? else { return None };
     Some(LfsDownloadTarget { oid: blob.oid.clone()?, preview, bytes: size })
+}
+
+pub fn lfs_preview_limit_bytes(preview: LfsPreviewUse) -> u64 {
+    match preview {
+        LfsPreviewUse::Image | LfsPreviewUse::Text => git_engine::MAX_IMAGE_BLOB_BYTES as u64,
+        LfsPreviewUse::Uasset => git_engine::MAX_UASSET_BLOB_BYTES as u64,
+    }
+}
+
+pub fn lfs_download_too_large(target: &LfsDownloadTarget) -> bool {
+    target.bytes > lfs_preview_limit_bytes(target.preview)
 }
 
 pub fn image_lfs_target(
@@ -609,6 +623,13 @@ pub struct BinaryNotice {
     pub new: Option<LfsDownloadTarget>,
 }
 
+fn binary_block_rows(file: &DiffFile) -> usize {
+    match lfs_status(file) {
+        Some(_) => theme::DIFF_BINARY_BLOCK_ROWS,
+        None => 1,
+    }
+}
+
 fn binary_row(file: &DiffFile) -> BinaryNotice {
     let line = match lfs_status(file) {
         Some(LfsBlobStatus::NotDownloaded { .. }) => copy::IMAGE_LFS_NOT_DOWNLOADED,
@@ -926,7 +947,11 @@ pub fn flatten(
                     after_target: after_target.clone(),
                 }));
             } else if entry.binary {
-                rows.push(DiffRow::Binary(binary_row(entry)));
+                let notice = binary_row(entry);
+                rows.extend(
+                    (0..binary_block_rows(entry))
+                        .map(|slice| DiffRow::Binary { slice, notice: notice.clone() }),
+                );
             }
         }
         let gaps = contexts.get(file).and_then(Option::as_ref);

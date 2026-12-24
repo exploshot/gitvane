@@ -88,6 +88,8 @@ fn lfs_download_refusal_crosses_ipc_with_its_host_and_no_free_text() {
         LfsDownloadRefusal::TooLarge,
         LfsDownloadRefusal::NotOnServer,
         LfsDownloadRefusal::SignInRefused,
+        LfsDownloadRefusal::AccessRefused,
+        LfsDownloadRefusal::RateLimited,
         LfsDownloadRefusal::AnswerInvalid,
         LfsDownloadRefusal::StorageAddressRefused,
         LfsDownloadRefusal::StorageHeadersRefused,
@@ -101,7 +103,7 @@ fn lfs_download_refusal_crosses_ipc_with_its_host_and_no_free_text() {
         LfsDownloadRefusal::StoreFull,
         LfsDownloadRefusal::RemoteWorkspace,
     ];
-    assert!(reasons.len() >= 21);
+    assert!(reasons.len() >= 23);
     let mut carried = 0;
     for reason in reasons {
         let error = Error::LfsDownload { host: Some("storage.example.test".to_owned()), reason };

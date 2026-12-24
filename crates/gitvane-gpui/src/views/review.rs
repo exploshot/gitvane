@@ -2407,7 +2407,12 @@ impl ReviewView {
         path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let found = self.model.diff().pending_uassets().into_iter().find(|(key, _)| key == oid);
+        let found = self
+            .model
+            .diff()
+            .pending_uassets()
+            .into_iter()
+            .find(|(_, blob)| blob.oid.as_deref() == Some(oid));
         let Some((key, source)) = found else {
             return;
         };

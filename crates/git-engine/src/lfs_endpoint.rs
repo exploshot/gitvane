@@ -1,4 +1,4 @@
-use git2::ErrorCode;
+use git2::{ErrorCode, Repository};
 use shared_errors::{Error, LfsDownloadRefusal};
 
 use crate::credentials::{RemoteIdentity, RemoteIntent, RemoteScheme};
@@ -10,6 +10,7 @@ const LFS_REMOTE_URL_CONFIG_SUFFIX: &str = ".lfsurl";
 const LFS_URL_CONFIG_KEY: &str = "lfs.url";
 const GIT_SUFFIX: &str = ".git";
 const LFS_INFO_SUFFIX: &str = "/info/lfs";
+const LFSCONFIG_FILE_NAME: &str = ".lfsconfig";
 
 pub struct LfsEndpointSource {
     url: String,
@@ -34,14 +35,7 @@ pub fn lfs_endpoint_source(
     let repo = crate::caller_config::open(repo_path, environment)?;
     let remote_name = crate::remotes::validated_remote_name(remote_name)?;
     let config = repo.config().map_err(|error| git_err(LFS_ENDPOINT_OPERATION, error))?;
-    if let Some(configured) =
-        config_string(&config, &format!("remote.{remote_name}{LFS_REMOTE_URL_CONFIG_SUFFIX}"))?
-    {
-        let rewritten =
-            crate::remotes::rewritten_configured_url(repo_path, environment, &configured)?;
-        return validated_https_endpoint(rewritten);
-    }
-    if let Some(configured) = config_string(&config, LFS_URL_CONFIG_KEY)? {
+    if let Some(configured) = configured_lfs_url(&config, &remote_name)? {
         let rewritten =
             crate::remotes::rewritten_configured_url(repo_path, environment, &configured)?;
         return validated_https_endpoint(rewritten);
@@ -61,7 +55,50 @@ pub fn lfs_endpoint_source(
     if identity.scheme() != RemoteScheme::Https {
         return Err(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::SshNeedsAccount });
     }
-    validated_https_endpoint(lfs_info_url(&fetch_url))
+    let default_url = lfs_info_url(&fetch_url);
+    let Some(tracked) = tracked_lfs_url(&repo, &remote_name)? else {
+        return validated_https_endpoint(default_url);
+    };
+    let rewritten = crate::remotes::rewritten_configured_url(repo_path, environment, &tracked)?;
+    validated_https_endpoint(same_origin_or_refuse(&default_url, rewritten)?)
+}
+
+fn same_origin_or_refuse(baseline_url: &str, candidate_url: String) -> Result<String, Error> {
+    let invalid = || Error::LfsDownload { host: None, reason: LfsDownloadRefusal::EndpointInvalid };
+    let baseline = RemoteIdentity::parse(baseline_url).map_err(|_| invalid())?;
+    let candidate = RemoteIdentity::parse(&candidate_url).map_err(|_| invalid())?;
+    let same_origin = candidate.scheme() == baseline.scheme()
+        && candidate.host() == baseline.host()
+        && candidate.port() == baseline.port();
+    if same_origin {
+        Ok(candidate_url)
+    } else {
+        Err(Error::LfsDownload {
+            host: Some(candidate.host().to_owned()),
+            reason: LfsDownloadRefusal::RepositoryNamesOtherServer,
+        })
+    }
+}
+
+fn tracked_lfs_url(repo: &Repository, remote_name: &str) -> Result<Option<String>, Error> {
+    let Some(workdir) = repo.workdir() else {
+        return Ok(None);
+    };
+    let path = workdir.join(LFSCONFIG_FILE_NAME);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let config =
+        git2::Config::open(&path).map_err(|error| git_err(LFS_ENDPOINT_OPERATION, error))?;
+    configured_lfs_url(&config, remote_name)
+}
+
+fn configured_lfs_url(config: &git2::Config, remote_name: &str) -> Result<Option<String>, Error> {
+    let remote_key = format!("remote.{remote_name}{LFS_REMOTE_URL_CONFIG_SUFFIX}");
+    match config_string(config, &remote_key)? {
+        Some(configured) => Ok(Some(configured)),
+        None => config_string(config, LFS_URL_CONFIG_KEY),
+    }
 }
 
 fn config_string(config: &git2::Config, key: &str) -> Result<Option<String>, Error> {
@@ -107,6 +144,12 @@ fn validated_https_endpoint(url: String) -> Result<LfsEndpointSource, Error> {
         host: None,
         reason: LfsDownloadRefusal::EndpointInvalid,
     })?;
+    let agrees = remote.scheme() == RemoteScheme::Https
+        && parsed.host_str() == Some(remote.host())
+        && parsed.port_or_known_default() == Some(remote.port());
+    if !agrees {
+        return Err(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::EndpointInvalid });
+    }
     Ok(LfsEndpointSource { url, remote })
 }
 

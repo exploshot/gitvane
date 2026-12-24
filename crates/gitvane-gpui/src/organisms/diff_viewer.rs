@@ -246,6 +246,9 @@ fn lfs_download_state(
     if props.lfs_remote {
         return LfsDownloadState::Unavailable;
     }
+    if crate::model::lfs_download_too_large(target) {
+        return LfsDownloadState::TooLarge { bytes: target.bytes };
+    }
     if model.is_downloading_lfs(&target.oid) {
         return LfsDownloadState::Downloading;
     }
@@ -494,13 +497,16 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             .child(side(old, true, props))
             .child(side(new, false, props))
             .into_any_element(),
-        DiffRow::Binary(notice) => gpui_base::v_flex()
-            .gap_2()
-            .px(px(theme::SPACE_16_PX))
-            .child(muted_text(notice.line))
-            .children(lfs_row(notice.old.as_ref(), "old", model, props))
-            .children(lfs_row(notice.new.as_ref(), "new", model, props))
-            .into_any_element(),
+        DiffRow::Binary { slice, notice } if *slice == 0 || leads_window => {
+            let content = gpui_base::v_flex()
+                .gap_2()
+                .px(px(theme::SPACE_16_PX))
+                .child(muted_text(notice.line))
+                .children(lfs_row(notice.old.as_ref(), "old", model, props))
+                .children(lfs_row(notice.new.as_ref(), "new", model, props));
+            block_slice(*slice, theme::DIFF_BINARY_BLOCK_ROWS, content).into_any_element()
+        }
+        DiffRow::Binary { .. } => div().into_any_element(),
         DiffRow::ContentUnchanged => div()
             .px(px(theme::SPACE_16_PX))
             .child(muted_text(copy::DIFF_CONTENT_UNCHANGED))

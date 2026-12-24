@@ -154,7 +154,10 @@ async fn our_authorization_echoed_back_on_another_origin_is_refused() {
         .await
         .err()
         .expect("the download is refused");
-    assert!(matches!(error, Error::LfsDownload { reason: LfsDownloadRefusal::SignInRefused, .. }));
+    assert!(matches!(
+        error,
+        Error::LfsDownload { reason: LfsDownloadRefusal::StorageHeadersRefused, .. }
+    ));
 }
 
 #[tokio::test]

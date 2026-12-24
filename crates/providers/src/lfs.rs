@@ -23,7 +23,10 @@ const NOT_FOUND_CODE: u32 = 404;
 const GONE_CODE: u32 = 410;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DNS_TIMEOUT: Duration = Duration::from_secs(10);
+const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 const OBJECT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const MINIMUM_THROUGHPUT_GRACE: Duration = Duration::from_secs(60);
+const MINIMUM_THROUGHPUT_BYTES_PER_SEC: u64 = 8 * 1024;
 const CANCEL_REASON: &str = "lfs object download was cancelled";
 const AUTHORIZATION_HEADER_NAME: &str = "authorization";
 
@@ -49,6 +52,10 @@ impl LfsEndpoint {
 
     pub fn host(&self) -> &str {
         &self.host
+    }
+
+    fn port(&self) -> Option<u16> {
+        self.url.port_or_known_default()
     }
 
     fn batch_url(&self) -> Result<Url> {
@@ -162,10 +169,15 @@ pub async fn request_download(
     let encoded = serde_json::to_vec(&body)
         .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::AnswerInvalid))?;
     *request.body_mut() = Some(encoded.into());
-    let response = transport.send(request).await.map_err(|fault| fault.error)?;
-    let result = parse_batch_response(endpoint, &response, sent_authorization.as_deref(), object);
-    if let Some(mut sent) = sent_authorization {
-        sent.fill(0);
+    let sent = transport.send(request).await;
+    let result = match &sent {
+        Ok(response) => {
+            parse_batch_response(endpoint, response, sent_authorization.as_deref(), object)
+        }
+        Err(fault) => Err(fault.error.clone()),
+    };
+    if let Some(mut sent_authorization) = sent_authorization {
+        sent_authorization.fill(0);
     }
     result
 }
@@ -177,11 +189,20 @@ fn parse_batch_response(
     object: &LfsObject,
 ) -> Result<DownloadAction> {
     let invalid = || refusal(endpoint.host(), LfsDownloadRefusal::AnswerInvalid);
-    if response.status == StatusCode::UNAUTHORIZED || response.status == StatusCode::FORBIDDEN {
-        return Err(refusal(endpoint.host(), LfsDownloadRefusal::SignInRefused));
-    }
-    if !response.status.is_success() {
-        return Err(refusal(endpoint.host(), LfsDownloadRefusal::StorageRefused));
+    match response.status {
+        StatusCode::UNAUTHORIZED => {
+            return Err(refusal(endpoint.host(), LfsDownloadRefusal::SignInRefused));
+        }
+        StatusCode::FORBIDDEN => {
+            return Err(refusal(endpoint.host(), LfsDownloadRefusal::AccessRefused));
+        }
+        StatusCode::TOO_MANY_REQUESTS => {
+            return Err(refusal(endpoint.host(), LfsDownloadRefusal::RateLimited));
+        }
+        status if !status.is_success() => {
+            return Err(refusal(endpoint.host(), LfsDownloadRefusal::StorageRefused));
+        }
+        _ => {}
     }
     if response.body.len() > MAX_BATCH_RESPONSE_BYTES {
         return Err(invalid());
@@ -218,7 +239,8 @@ fn parse_batch_response(
         return Err(invalid());
     }
     let href_host = href.host_str().ok_or_else(invalid)?.to_owned();
-    let same_origin = href_host.eq_ignore_ascii_case(endpoint.host());
+    let same_origin = href_host.eq_ignore_ascii_case(endpoint.host())
+        && href.port_or_known_default() == endpoint.port();
     if action.header.len() > MAX_STORAGE_HEADERS {
         return Err(refusal(endpoint.host(), LfsDownloadRefusal::StorageHeadersRefused));
     }
@@ -242,10 +264,11 @@ fn parse_batch_response(
             && !same_origin
             && sent_authorization.is_some_and(|ours| ours == value.as_bytes())
         {
-            return Err(refusal(endpoint.host(), LfsDownloadRefusal::SignInRefused));
+            return Err(headers_refused());
         }
         let header_name = HeaderName::try_from(name).map_err(|_| headers_refused())?;
-        let header_value = HeaderValue::from_str(&value).map_err(|_| headers_refused())?;
+        let mut header_value = HeaderValue::from_str(&value).map_err(|_| headers_refused())?;
+        header_value.set_sensitive(true);
         headers.push((header_name, header_value));
     }
     Ok(DownloadAction { href, headers })
@@ -271,9 +294,9 @@ pub async fn fetch_object(
     for (name, value) in &action.headers {
         request = request.header(name.clone(), value.clone());
     }
-    let response = request
-        .send()
+    let response = tokio::time::timeout(RESPONSE_HEADER_TIMEOUT, request.send())
         .await
+        .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::TimedOut))?
         .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::Unreachable))?;
     if !response.status().is_success() {
         return Err(refusal(endpoint.host(), LfsDownloadRefusal::StorageRefused));
@@ -283,6 +306,7 @@ pub async fn fetch_object(
     }
     let mut body = Vec::with_capacity(object.size() as usize);
     let mut response = response;
+    let started = std::time::Instant::now();
     loop {
         if progress.cancelled() {
             return Err(Error::JobCancelled {
@@ -305,6 +329,13 @@ pub async fn fetch_object(
         }
         body.extend_from_slice(&chunk);
         progress.received(body.len() as u64);
+        let elapsed = started.elapsed();
+        if elapsed >= MINIMUM_THROUGHPUT_GRACE {
+            let bytes_per_sec = body.len() as u64 / elapsed.as_secs().max(1);
+            if bytes_per_sec < MINIMUM_THROUGHPUT_BYTES_PER_SEC {
+                return Err(refusal(endpoint.host(), LfsDownloadRefusal::TimedOut));
+            }
+        }
     }
     if body.len() as u64 != object.size() {
         return Err(refusal(endpoint.host(), LfsDownloadRefusal::ContentMismatch));
@@ -319,7 +350,7 @@ async fn resolve_and_pin(href: &Url, endpoint: &LfsEndpoint) -> Result<SocketAdd
     let port = href
         .port_or_known_default()
         .ok_or_else(|| refusal(endpoint.host(), LfsDownloadRefusal::StorageAddressRefused))?;
-    let same_host = host.eq_ignore_ascii_case(endpoint.host());
+    let same_host = host.eq_ignore_ascii_case(endpoint.host()) && Some(port) == endpoint.port();
     let lookup_name = format!("{host}:{port}");
     let addresses = tokio::time::timeout(DNS_TIMEOUT, tokio::net::lookup_host(lookup_name))
         .await
@@ -352,7 +383,6 @@ fn storage_client(
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
-        .no_proxy()
         .connect_timeout(CONNECT_TIMEOUT)
         .resolve(host, address);
     for certificate in &trust.trusted_root_pem {

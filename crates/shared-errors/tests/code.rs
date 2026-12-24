@@ -112,6 +112,8 @@ fn every_lfs_download_refusal_has_a_registered_code() {
         LfsDownloadRefusal::TooLarge,
         LfsDownloadRefusal::NotOnServer,
         LfsDownloadRefusal::SignInRefused,
+        LfsDownloadRefusal::AccessRefused,
+        LfsDownloadRefusal::RateLimited,
         LfsDownloadRefusal::AnswerInvalid,
         LfsDownloadRefusal::StorageAddressRefused,
         LfsDownloadRefusal::StorageHeadersRefused,
@@ -125,7 +127,7 @@ fn every_lfs_download_refusal_has_a_registered_code() {
         LfsDownloadRefusal::StoreFull,
         LfsDownloadRefusal::RemoteWorkspace,
     ];
-    assert!(reasons.len() >= 21);
+    assert!(reasons.len() >= 23);
     let mut codes = HashSet::new();
     for reason in reasons {
         let expected = match reason {
@@ -140,6 +142,8 @@ fn every_lfs_download_refusal_has_a_registered_code() {
             LfsDownloadRefusal::TooLarge => "lfs_download_too_large",
             LfsDownloadRefusal::NotOnServer => "lfs_download_not_on_server",
             LfsDownloadRefusal::SignInRefused => "lfs_download_sign_in_refused",
+            LfsDownloadRefusal::AccessRefused => "lfs_download_access_refused",
+            LfsDownloadRefusal::RateLimited => "lfs_download_rate_limited",
             LfsDownloadRefusal::AnswerInvalid => "lfs_download_answer_invalid",
             LfsDownloadRefusal::StorageAddressRefused => "lfs_download_storage_address_refused",
             LfsDownloadRefusal::StorageHeadersRefused => "lfs_download_storage_headers_refused",

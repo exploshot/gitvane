@@ -20,6 +20,10 @@ pub enum LfsDownloadRefusal {
     NotOnServer,
     #[error("the server did not accept the sign-in for this repository")]
     SignInRefused,
+    #[error("the signed-in account does not have rights to this file")]
+    AccessRefused,
+    #[error("the server is rate-limiting these requests; try again later")]
+    RateLimited,
     #[error("the server's answer is not a valid Git LFS batch reply")]
     AnswerInvalid,
     #[error("the storage address is not allowed")]

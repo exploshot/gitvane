@@ -3246,7 +3246,11 @@ impl RepositoryView {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
-        let found = self.slot_diff(slot).pending_uassets().into_iter().find(|(key, _)| key == oid);
+        let found = self
+            .slot_diff(slot)
+            .pending_uassets()
+            .into_iter()
+            .find(|(_, blob)| blob.oid.as_deref() == Some(oid));
         let Some((key, source)) = found else {
             return;
         };

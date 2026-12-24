@@ -24,6 +24,9 @@ const MAX_HOST_LENGTH: usize = 253;
 const MAX_HOST_LABEL_LENGTH: usize = 63;
 const MALFORMED_REMOTE_URL: &str =
     "remote URL must not be empty or contain NUL or control characters";
+const AMBIGUOUS_REMOTE_AUTHORITY: &str =
+    "remote URL authority must not contain a backslash, ?, # or a space";
+const AMBIGUOUS_AUTHORITY_CHARACTERS: [char; 4] = ['\\', '?', '#', ' '];
 pub const UNSUPPORTED_REMOTE_SCHEME: &str =
     "remote URL scheme is not supported; use an https://, ssh:// or scp-style remote";
 const MALFORMED_REMOTE_HOST: &str = "remote URL host is malformed";
@@ -100,7 +103,7 @@ impl GitCredential {
         plain.push(BASIC_AUTH_SEPARATOR);
         let mut secret_copy = secret.clone();
         plain.extend_from_slice(secret_copy.as_bytes());
-        let encoded = BASE64_STANDARD.encode(&plain);
+        let mut encoded: SecretBytes = BASE64_STANDARD.encode(&plain).into_bytes().into();
         plain.fill(ERASED_SECRET_BYTE);
         let mut header = BASIC_AUTH_SCHEME.as_bytes().to_vec();
         header.extend_from_slice(encoded.as_bytes());
@@ -138,7 +141,13 @@ impl RemoteIdentity {
         match url.split_once(SCHEME_SEPARATOR) {
             Some((scheme_name, remainder)) => {
                 let scheme = scheme_from_name(scheme_name)?;
-                let authority = without_ipv6_literal(up_to(remainder, PATH_SEPARATOR))?;
+                let authority = up_to(remainder, PATH_SEPARATOR);
+                if authority.contains(AMBIGUOUS_AUTHORITY_CHARACTERS) {
+                    return Err(Error::Validation {
+                        reason: AMBIGUOUS_REMOTE_AUTHORITY.to_string(),
+                    });
+                }
+                let authority = without_ipv6_literal(authority)?;
                 let (host, port) =
                     split_host_and_port(after_userinfo(authority), default_port(scheme))?;
                 Ok(Self::new(scheme, validated_host(host)?, port))

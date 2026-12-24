@@ -335,8 +335,8 @@ pub use diff::{
     DiffMode, DiffModel, DiffRead, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation,
     FilePaths, GapRow, ImageDimensions, ImageNotice, ImagePreview, LfsDownloadTarget, LineAnchor,
     LoadedImage, PictureId, ReadyImage, TokenCache, UassetPreview, UassetReady, diff_read, flatten,
-    image_change_line, image_lfs_target, image_preview, is_uasset_path, uasset_lfs_target,
-    uasset_notice_line, uasset_preview,
+    image_change_line, image_lfs_target, image_preview, is_uasset_path, lfs_download_too_large,
+    uasset_lfs_target, uasset_notice_line, uasset_preview,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;

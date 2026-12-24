@@ -35,7 +35,9 @@ impl RepositoryView {
             own_bisect_worktree_paths(&data.bisect_states).into_iter().map(str::to_owned).collect(),
         );
         let state = primary.map(|(state, _)| state);
-        self.bisect.note_state(state);
+        if self.bisect.note_state(state) {
+            self.bisect_result_modal.open();
+        }
         self.bisect.forced_stop = false;
         if let Some(state) = state
             && let Some(BisectResultView::Found { commit }) = bisect_result(state)

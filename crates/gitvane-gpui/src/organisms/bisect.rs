@@ -366,11 +366,9 @@ fn result_footer(props: &BisectResultProps, on_action: &ActionHandler<BisectResu
         Some(sha) => action_press(on_action, BisectResultAction::Revert(sha.to_owned())),
         None => None,
     };
-    let open_click = match props.result {
-        BisectResultView::Found { commit } => {
-            action_press(on_action, BisectResultAction::Open(commit.clone()))
-        }
-        _ => None,
+    let open_click = match props.revert_target {
+        Some(sha) => action_press(on_action, BisectResultAction::Open(sha.to_owned())),
+        None => None,
     };
     modal_footer()
         .child(button(

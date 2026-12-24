@@ -324,16 +324,19 @@ pub struct BisectModel {
 }
 
 impl BisectModel {
-    pub fn note_state(&mut self, state: Option<&BisectState>) {
+    pub fn note_state(&mut self, state: Option<&BisectState>) -> bool {
         let key = state.and_then(result_key);
-        if key.is_some() && key != self.result_seen {
+        let opens = key.is_some() && key != self.result_seen;
+        if opens {
             self.result_open = true;
             self.selected_candidate = None;
+            self.revert_confirm = None;
         }
         if key.is_none() {
             self.result_open = false;
         }
         self.result_seen = key;
+        opens
     }
 
     pub fn open_result(&mut self) {

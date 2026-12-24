@@ -1,12 +1,120 @@
-use gpui::prelude::*;
-use gpui::{ElementId, HighlightStyle, Hsla, SharedString, StyleRefinement, px, rgb};
-use gpui_base::{MarkdownExtensions, TextView, TextViewStyle};
+use std::sync::Arc;
 
-use crate::theme;
+use gpui::prelude::*;
+use gpui::{ElementId, HighlightStyle, Hsla, SharedString, StyleRefinement, div, px, rgb};
+use gpui_base::{
+    MarkdownExtensions, MarkdownNode, TextView, TextViewState, TextViewStyle, markdown_ast,
+};
+
+use super::{IconName, IconSize, icon_sized};
+use crate::{copy, theme};
 
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(no_json)]
 pub struct OpenMarkdownLink(pub String);
+
+pub fn markdown_extensions(preserve_hard_wraps: bool) -> MarkdownExtensions {
+    let palette = theme::palette();
+    let mut extensions = MarkdownExtensions::default();
+    if preserve_hard_wraps {
+        extensions = extensions.preserve_hard_wraps();
+    }
+    for (marker, title, icon, colour) in [
+        ("[!NOTE]", copy::MARKDOWN_NOTE, IconName::Info, palette.blue),
+        ("[!TIP]", copy::MARKDOWN_TIP, IconName::Zap, palette.success),
+        ("[!IMPORTANT]", copy::MARKDOWN_IMPORTANT, IconName::MessageSquare, palette.accent),
+        ("[!WARNING]", copy::MARKDOWN_WARNING, IconName::TriangleAlert, palette.warning),
+        ("[!CAUTION]", copy::MARKDOWN_CAUTION, IconName::TriangleAlert, palette.danger),
+    ] {
+        extensions = extensions
+            .block_parser(move |node, cx| {
+                let markdown_ast::Node::Blockquote(quote) = node else {
+                    return None;
+                };
+                let first = quote.children.first()?;
+                if !matches!(first, markdown_ast::Node::Paragraph(_))
+                    || node.position()?.start.line != first.position()?.start.line
+                    || !cx
+                        .node_source(first)?
+                        .lines()
+                        .next()?
+                        .trim_end()
+                        .eq_ignore_ascii_case(marker)
+                {
+                    return None;
+                }
+                let source = cx.node_source(node)?;
+                let offset = node.position()?.start.offset;
+                let preceding = cx.source().get(..offset)?;
+                let prefix = match preceding.rsplit_once('\n') {
+                    Some((_, prefix)) => prefix,
+                    None => preceding,
+                };
+                let continuation = prefix
+                    .chars()
+                    .map(|part| if part == '>' || part.is_whitespace() { part } else { ' ' })
+                    .collect::<String>();
+                let mut body = String::new();
+                if let Some((_, content)) = source.split_once('\n') {
+                    for line in content.split_inclusive('\n') {
+                        let Some(unprefixed) = line.strip_prefix(&continuation) else {
+                            body.push_str(line);
+                            continue;
+                        };
+                        let Some(quoted) = unprefixed.strip_prefix('>') else {
+                            body.push_str(unprefixed);
+                            continue;
+                        };
+                        let Some(unspaced) = quoted.strip_prefix(' ') else {
+                            body.push_str(quoted);
+                            continue;
+                        };
+                        body.push_str(unspaced);
+                    }
+                }
+                let body = Arc::new(SharedString::from(body));
+                Some(
+                    MarkdownNode::new(marker, Arc::clone(&body))
+                        .text(body.as_ref().clone())
+                        .markdown(source.to_owned()),
+                )
+            })
+            .block_renderer(marker, move |node, window, cx| {
+                let (Some(body), Some(range)) =
+                    (node.data::<Arc<SharedString>>(), node.source_range())
+                else {
+                    return div().child(copy::MARKDOWN_CALLOUT_INVALID);
+                };
+                let id = SharedString::from(format!(
+                    "callout-body/{:p}/{}",
+                    Arc::as_ptr(body),
+                    range.start
+                ));
+                let state = window
+                    .use_keyed_state(id, cx, |_, cx| TextViewState::markdown(body.as_str(), cx));
+                div()
+                    .flex()
+                    .flex_col()
+                    .border_l_2()
+                    .border_color(rgb(colour))
+                    .pl(px(theme::SPACE_12_PX))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(theme::SPACE_8_PX))
+                            .text_color(rgb(colour))
+                            .child(icon_sized(icon, IconSize::Chip, colour))
+                            .child(title),
+                    )
+                    .child(
+                        markdown_view(TextView::new(&state))
+                            .markdown_extensions(markdown_extensions(preserve_hard_wraps)),
+                    )
+            });
+    }
+    extensions
+}
 
 fn colour(value: u32) -> Hsla {
     rgb(value).into()
@@ -39,14 +147,15 @@ fn markdown_style() -> TextViewStyle {
 }
 
 pub fn markdown_text(id: impl Into<ElementId>, source: impl Into<SharedString>) -> TextView {
-    TextView::markdown(id, source).style(markdown_style()).on_link_click(
-        |url, _event, window, cx| {
-            window.dispatch_action(Box::new(OpenMarkdownLink(url.to_string())), cx);
-        },
-    )
+    markdown_view(TextView::markdown(id, source)).markdown_extensions(markdown_extensions(false))
+}
+
+fn markdown_view(view: TextView) -> TextView {
+    view.style(markdown_style()).on_link_click(|url, _event, window, cx| {
+        window.dispatch_action(Box::new(OpenMarkdownLink(url.to_string())), cx);
+    })
 }
 
 pub fn written_markdown(id: impl Into<ElementId>, source: impl Into<SharedString>) -> TextView {
-    markdown_text(id, source)
-        .markdown_extensions(MarkdownExtensions::default().preserve_hard_wraps())
+    markdown_text(id, source).markdown_extensions(markdown_extensions(true))
 }

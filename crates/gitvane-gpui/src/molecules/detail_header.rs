@@ -23,10 +23,25 @@ pub fn detail_header(header: DetailHeader) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .child(title);
     if page {
+        let beside_title = |part: AnyElement| {
+            h_flex()
+                .flex_none()
+                .h(px(theme::TYPE_PAGE_TITLE_PX * theme::DETAIL_SUBJECT_LINE_HEIGHT))
+                .child(part)
+        };
         return h_flex()
             .items_start()
             .gap_2()
-            .child(h_flex().flex_1().min_w_0().gap_2().children(key).child(title).children(state))
+            .child(
+                h_flex()
+                    .items_start()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .children(key.map(beside_title))
+                    .child(title)
+                    .children(state.map(beside_title)),
+            )
             .child(actions)
             .children(close);
     }

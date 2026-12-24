@@ -383,6 +383,7 @@ pub struct IssueDetailProps<'a> {
     pub pull_requests: Option<Div>,
     pub development: Option<Div>,
     pub compact: bool,
+    pub shows_points: bool,
     pub on_issue: Option<&'a LinkedIssueOpen>,
     pub on_pull_request: Option<&'a LinkedIssueOpen>,
     pub comment_order: CommentOrder,
@@ -406,6 +407,7 @@ pub fn issue_detail_content(
         pull_requests,
         development,
         compact,
+        shows_points,
         on_issue,
         on_pull_request,
         comment_order,
@@ -431,7 +433,11 @@ pub fn issue_detail_content(
             (copy::ISSUES_COLUMN_ASSIGNEE, Some(people)),
             (copy::ISSUE_FIELD_REPORTER, reporter),
             (copy::ISSUES_COLUMN_PRIORITY, issue.priority.as_ref().map(|field| field.name.clone())),
-            (copy::TRIAGE_POINTS, jira.and_then(|jira| jira.story_points.clone())),
+            (
+                copy::TRIAGE_POINTS,
+                jira.and_then(|jira| jira.story_points.clone())
+                    .or_else(|| shows_points.then(|| copy::STATS_UNAVAILABLE.to_owned())),
+            ),
             (copy::ISSUE_LABELS, (!issue.labels.is_empty()).then(|| issue.labels.join(", "))),
         ]
         .into_iter()
@@ -440,15 +446,19 @@ pub fn issue_detail_content(
     let description = details
         .and_then(|details| details.description.as_ref())
         .or(issue.description_excerpt.as_ref());
-    let merged_pull_requests =
-        match (pull_requests, details.and_then(|details| details.linked_pull_requests.as_ref())) {
-            (None, None) => None,
-            (prs, relations) => Some(layout::column(layout::COMPACT).children(prs).children(
-                relations.into_iter().flatten().enumerate().map(|(index, link)| {
-                    relation_line(("issue-pr", index), &provider_row(link), on_pull_request)
-                }),
-            )),
-        };
+    let merged_pull_requests = match (
+        pull_requests,
+        details
+            .and_then(|details| details.linked_pull_requests.as_ref())
+            .filter(|links| !links.is_empty()),
+    ) {
+        (None, None) => None,
+        (prs, relations) => Some(layout::column(layout::COMPACT).children(prs).children(
+            relations.into_iter().flatten().enumerate().map(|(index, link)| {
+                relation_line(("issue-pr", index), &provider_row(link), on_pull_request)
+            }),
+        )),
+    };
     let description_section = match description {
         Some(text) => Some(section(
             copy::TRIAGE_DESCRIPTION,

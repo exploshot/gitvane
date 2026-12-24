@@ -178,7 +178,7 @@ pub fn issue_linked_line(link_type: &str, id: &str, summary: &str) -> String {
 pub fn issue_relation(relation: &str, count: usize) -> String {
     let mut letters = relation.chars();
     let first: String = letters.next().into_iter().flat_map(char::to_uppercase).collect();
-    format!("{first}{} {count}", letters.as_str())
+    format!("{first}{}{}{count}", letters.as_str(), super::DETAIL_SEPARATOR)
 }
 
 pub fn provider_card_checks(

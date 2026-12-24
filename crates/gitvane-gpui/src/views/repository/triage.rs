@@ -1167,6 +1167,10 @@ impl RepositoryView {
             pull_requests,
             development: has_development.then_some(development),
             compact,
+            shows_points: self.triage.open
+                || self.issues.tracker_connection(&issue.connection_id).is_some_and(|connection| {
+                    connection.source == shared_types::TrackerSource::Jira
+                }),
             on_issue: Some(&on_linked),
             on_pull_request: Some(&on_pull_request),
             comment_order,

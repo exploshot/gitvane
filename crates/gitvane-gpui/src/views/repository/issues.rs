@@ -408,6 +408,9 @@ impl RepositoryView {
                         view.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
                     }
                     view.restore_issue_anchor(anchor);
+                    if let Some(index) = view.issues.outdated_provider_detail() {
+                        view.load_provider_issue_detail(index, cx);
+                    }
                 }
                 Err(error) => view.provider_read_failed(
                     generation,

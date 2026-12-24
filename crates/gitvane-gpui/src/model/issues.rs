@@ -391,6 +391,7 @@ struct ProviderEntry {
     number: u64,
     origin: IssueOrigin,
     kind: ProviderKind,
+    outdated: bool,
 }
 
 #[derive(Debug)]
@@ -398,6 +399,13 @@ struct ProviderIssues {
     repository: ProviderRepository,
     entries: Vec<ProviderEntry>,
     next: Option<String>,
+}
+
+impl ProviderIssues {
+    fn serves(&self, repository: &ProviderRepository) -> bool {
+        self.repository.connection_id == repository.connection_id
+            && self.repository.remote_id == repository.remote_id
+    }
 }
 
 #[derive(Debug, Default)]
@@ -464,7 +472,23 @@ impl ProviderEntry {
             latest_comment: None,
             details: issue.details.clone(),
         };
-        Self { preview, number: issue.number, origin: issue.source.into(), kind: issue.source }
+        Self {
+            preview,
+            number: issue.number,
+            origin: issue.source.into(),
+            kind: issue.source,
+            outdated: false,
+        }
+    }
+
+    fn keep_details(&mut self, earlier: &mut Self) {
+        if self.preview.details.is_some() {
+            return;
+        }
+        self.preview.details = earlier.preview.details.take();
+        self.outdated = earlier.outdated
+            || self.preview.updated_at_millis != earlier.preview.updated_at_millis
+            || self.preview.comment_count != earlier.preview.comment_count;
     }
 }
 
@@ -838,11 +862,18 @@ impl IssuesModel {
         &mut self,
         index: usize,
     ) -> Option<(u64, ProviderRepository, u64)> {
-        if details_complete(self.visible().get(index)?) {
+        let issue = *self.visible().get(index)?;
+        if details_complete(issue) && !self.provider_entry(issue)?.outdated {
             return None;
         }
         let (repository, number) = self.provider_target(index)?;
         Some((self.provider_detail_loads.begin(), repository, number))
+    }
+
+    pub fn outdated_provider_detail(&self) -> Option<usize> {
+        let index = self.selected_index()?;
+        let issue = *self.visible().get(index)?;
+        self.provider_entry(issue)?.outdated.then_some(index)
     }
 
     pub fn apply_provider_detail(&mut self, generation: u64, issue: &ProviderIssue) {
@@ -874,9 +905,7 @@ impl IssuesModel {
         comment: IssueComment,
     ) {
         let ProviderListing::Linked(linked) = &mut self.provider else { return };
-        if linked.repository.connection_id != repository.connection_id
-            || linked.repository.remote_id != repository.remote_id
-        {
+        if !linked.serves(repository) {
             return;
         }
         let Some(entry) = linked.entries.iter_mut().find(|entry| entry.number == number) else {
@@ -1087,10 +1116,8 @@ impl IssuesModel {
         self.cached_provider = false;
         self.provider_paging.busy = false;
         self.provider_failure_reported = false;
-        if !appended {
-            self.provider_detail_loads.begin();
-        }
         let Some((repository, page)) = outcome else {
+            self.provider_detail_loads.begin();
             self.provider = ProviderListing::Unlinked;
             self.stale();
             return false;
@@ -1100,12 +1127,24 @@ impl IssuesModel {
             .as_ref()
             .is_some_and(|cursor| !self.provider_seen.insert(cursor.clone()));
         let next = page.next_cursor.filter(|_| !repeated);
-        let incoming =
+        let mut incoming: Vec<_> =
             page.items.iter().map(|issue| ProviderEntry::new(&repository, issue)).collect();
-        let mut entries = match (std::mem::take(&mut self.provider), appended) {
-            (ProviderListing::Linked(current), true) => current.entries,
-            _ => Vec::new(),
-        };
+        let mut entries = Vec::new();
+        match std::mem::take(&mut self.provider) {
+            ProviderListing::Linked(current) if appended => entries = current.entries,
+            ProviderListing::Linked(mut current) if current.serves(&repository) => {
+                for entry in &mut incoming {
+                    if let Some(earlier) =
+                        current.entries.iter_mut().find(|earlier| earlier.number == entry.number)
+                    {
+                        entry.keep_details(earlier);
+                    }
+                }
+            }
+            _ => {
+                self.provider_detail_loads.begin();
+            }
+        }
         append_new(&mut entries, incoming, |entry| entry.preview.issue_id.clone());
         self.provider = ProviderListing::Linked(ProviderIssues { repository, entries, next });
         self.stale();

@@ -201,6 +201,24 @@ fn an_interrupted_provider_issue_load_resumes_and_a_late_page_keeps_the_complete
     model.apply_provider_comment_page(resumed, &page);
 
     assert!(model.begin_provider_detail(index).is_none());
+
+    model.select(index);
+    let shown = |model: &IssuesModel| {
+        model.visible()[index].details.as_ref().is_some_and(|kept| kept.comments.is_some())
+    };
+    model.begin_refresh();
+    let (refreshed, _) = model.begin_provider().expect("provider refresh");
+    model.apply_provider(refreshed, provider_batch(&[1], None), false);
+    assert!(shown(&model));
+    assert_eq!(model.outdated_provider_detail(), None);
+
+    let mut changed = provider_batch(&[1], None).expect("page");
+    changed.1.items[0].comment_count = Some(1);
+    model.begin_refresh();
+    let (refreshed, _) = model.begin_provider().expect("provider refresh");
+    model.apply_provider(refreshed, Some(changed), false);
+    assert!(shown(&model));
+    assert_eq!(model.outdated_provider_detail(), Some(index));
 }
 
 #[test]

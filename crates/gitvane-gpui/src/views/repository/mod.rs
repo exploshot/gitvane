@@ -398,7 +398,7 @@ pub struct RepositoryView {
     reported_pr_search_refusal: Option<String>,
     compare_form: CompareForm,
     compare_ref_menu: Option<CompareField>,
-    compare_subject: Option<String>,
+    shown_compare: Option<ShownCompare>,
     compare_file: Option<usize>,
     compare_files: CompareFiles,
     card: CommitCard,
@@ -639,7 +639,7 @@ impl RepositoryView {
             reported_pr_search_refusal: None,
             compare_form: CompareForm::default(),
             compare_ref_menu: None,
-            compare_subject: None,
+            shown_compare: None,
             compare_file: None,
             compare_files: CompareFiles::default(),
             card: CommitCard::default(),
@@ -916,7 +916,7 @@ impl RepositoryView {
                 let weak = cx.entity().downgrade();
                 if cx
                     .try_global::<OpenRepositories>()
-                    .is_none_or(|open| open.0.get(&self.path) != Some(&weak))
+                    .is_none_or(|shown| shown.0.get(&self.path) != Some(&weak))
                 {
                     let open = &mut cx.default_global::<OpenRepositories>().0;
                     open.retain(|_, view| view.upgrade().is_some());
@@ -2708,7 +2708,7 @@ impl RepositoryView {
         self.compare_file = None;
         let generation = self.compare_files.begin(&subject, path.is_some());
         self.diff.begin(&subject);
-        self.compare_subject = Some(subject);
+        self.shown_compare = Some(ShownCompare { subject, workdir: None });
         let loading = self.runtime.compare_files(self.path.clone(), old, new, path);
         self.spawn_single_flight(
             LoadKind::Diff { review: false },
@@ -3082,7 +3082,7 @@ impl RepositoryView {
         let short = short_oid(sha);
         self.dependencies_mut(DiffSlot::History).set_commit(sha, &parents);
         self.dismiss_dependency_card();
-        self.compare_subject = None;
+        self.shown_compare = None;
         self.compare_files.cancel();
         self.diff.begin(&short);
     }
@@ -4668,6 +4668,13 @@ impl RepositoryView {
             self.runtime.working_diff(self.path.clone(), preview.target())
         } else if let Some(side) = self.working_side.filter(|_| self.diff.reloads_in_place()) {
             self.scoped_working_diff(side)
+        } else if self.comparing() {
+            let Some(compare) =
+                self.shown_compare.as_ref().and_then(|shown| shown.workdir.as_ref())
+            else {
+                return;
+            };
+            self.workdir_compare_diff(compare)
         } else {
             let Some((path, sha)) = self.revision_file() else { return };
             let Some((node, _)) = self.graph.detail(&sha) else { return };
@@ -4905,7 +4912,7 @@ impl RepositoryView {
     pub fn branch_color(path: &str, branch: &str, cx: &App) -> usize {
         let repository = cx
             .try_global::<OpenRepositories>()
-            .and_then(|open| open.0.get(Path::new(path)))
+            .and_then(|shown| shown.0.get(Path::new(path)))
             .and_then(|view| view.upgrade());
         let trunk = repository
             .as_ref()
@@ -6734,6 +6741,16 @@ fn guarded_destructive_overlay(
     )))
     .with_priority(1)
     .into_any_element()
+}
+
+struct ShownCompare {
+    subject: String,
+    workdir: Option<WorkdirCompare>,
+}
+
+enum WorkdirCompare {
+    Commit(String),
+    Worktree { path: PathBuf, target: String },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -16,7 +16,7 @@ use super::RepositoryView;
 use super::repository::operations::{push_failure, push_note};
 use crate::copy;
 use crate::jobs::{JobOutcome, settle, track};
-use crate::messages::{MessageKey, MessageKind};
+use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     ComparisonAction, ComparisonView, PreviewAction, PreviewComparison, PreviewComponents,
     PreviewFile, PreviewModel, PreviewPanelView, PreviewSide, preview_export_result,
@@ -591,7 +591,7 @@ impl PullRequestPreviewHost {
             return;
         };
         if let Err(error) = page.components.settle(document, outcome) {
-            let failure = Some((copy::PREVIEW_COMPONENTS_FAILED, Some(error.to_string())));
+            let failure = Some((copy::PREVIEW_COMPONENTS_FAILED, vec![error.to_string()]));
             self.sync_preview_line(copy::PREVIEW_COMPONENTS_GROUP, side, failure, cx);
         }
         self.publish_preview_page(side, key, cx);
@@ -664,7 +664,7 @@ impl PullRequestPreviewHost {
                 })
             }
         };
-        let line = line.map(|line| (line, None));
+        let line = line.map(|line| (line, Vec::new()));
         self.sync_preview_line(copy::PREVIEW_PAGE_GROUP, side, line, cx);
     }
 
@@ -775,8 +775,8 @@ impl PullRequestPreviewHost {
     }
 
     fn sync_preview_message(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
-        let line = self.preview_side(side).unavailable_message();
-        let line = line.map(|line| (line, None));
+        let model = self.preview_side(side);
+        let line = model.unavailable_message().map(|line| (line, model.unavailable_details()));
         self.sync_preview_line(copy::PREVIEW_UNAVAILABLE_GROUP, side, line, cx);
     }
 
@@ -788,19 +788,21 @@ impl PullRequestPreviewHost {
         &mut self,
         group: &str,
         side: PreviewSide,
-        line: Option<(&'static str, Option<String>)>,
+        line: Option<(&'static str, Vec<String>)>,
         cx: &mut Context<Self>,
     ) {
         let group = self.preview_line_group(group, side, cx.entity_id());
         self.messages.update(cx, |messages, cx| match line {
-            Some((line, detail)) => {
-                messages.dismiss_group_except(&group, &[line], cx);
-                let key = MessageKey {
-                    group,
-                    kind: MessageKind::PreviewUnavailable,
-                    code: Some(line.to_owned()),
-                };
-                messages.push_keyed(key, line, detail, cx);
+            Some((line, details)) => {
+                let code = std::iter::once(line)
+                    .chain(details.iter().map(String::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                messages.dismiss_group_except(&group, &[&code], cx);
+                let key =
+                    MessageKey { group, kind: MessageKind::PreviewUnavailable, code: Some(code) };
+                let severity = MessageSeverity::Error;
+                messages.push_keyed_lines_in(key, severity, None, line, &details, cx);
             }
             None => messages.dismiss_group(&group, cx),
         });

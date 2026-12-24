@@ -123,8 +123,6 @@ pub const HIGHLIGHT_SOURCE_FAILED: &str = "Highlighting could not read a file";
 pub fn diff_context_count(count: u32) -> String {
     super::plural(count, "unchanged line", "unchanged lines")
 }
-pub const IMAGE_MISSING: &str = "\u{2014}";
-
 pub fn image_dimensions(width: u32, height: u32) -> String {
     format!("{width} \u{d7} {height} px")
 }

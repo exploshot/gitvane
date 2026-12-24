@@ -244,8 +244,8 @@ fn menu_trigger(
     let key = row.key;
     let open = row.menu_open;
     let toggle = Rc::clone(on_action);
-    let trigger = div().absolute().top_0().bottom_0().right(px(theme::SPACE_12_PX));
-    hover_reveal(trigger.flex().items_center(), ROW_GROUP, row.selected || open).child(icon_button(
+    let trigger = div().flex_none().flex().items_center();
+    hover_reveal(trigger, ROW_GROUP, row.selected || open).child(icon_button(
         dependencies_part_id(DEPENDENCIES_PART_MENU, key),
         IconName::Ellipsis,
         copy::DEPENDENCY_ROW_MENU_LABEL,
@@ -279,7 +279,6 @@ pub fn inventory_row(
         DependencyAction::OpenInventoryTreeMenu(position)
     });
     let body = row_frame()
-        .relative()
         .group(ROW_GROUP)
         .on_mouse_down(MouseButton::Right, move |_, _, cx| context(menu_action, cx))
         .children(INVENTORY_COLUMNS.map(|column| {
@@ -343,8 +342,10 @@ pub fn dependency_table_header(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let palette = theme::palette();
-    row_frame().border_b_1().border_color(rgb(palette.border)).children(
-        INVENTORY_COLUMNS.map(inventory_spec).map(|spec| {
+    row_frame()
+        .border_b_1()
+        .border_color(rgb(palette.border))
+        .children(INVENTORY_COLUMNS.map(inventory_spec).map(|spec| {
             let marker = (!tree_mode && sort.column == spec.column).then(|| {
                 let name = if sort.ascending { IconName::ChevronUp } else { IconName::ChevronDown };
                 icon_sized(name, IconSize::Chip, palette.text_faint)
@@ -367,8 +368,8 @@ pub fn dependency_table_header(
                 dependencies_part_id(DEPENDENCIES_PART_HEADER, spec.column as usize),
                 action_press_if(!tree_mode, on_action, DependencyAction::SortBy(spec.column)),
             )
-        }),
-    )
+        }))
+        .child(div().flex_none().w(px(theme::CONTROL_H_SM_PX)))
 }
 
 pub fn dependency_group_row(

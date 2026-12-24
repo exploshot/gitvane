@@ -65,7 +65,7 @@ fn toolbar(search: Div, sidebar_open: bool, on_action: &ActionHandler<Dependency
 }
 
 fn empty(line: &'static str, detail: &'static str) -> Div {
-    empty_state(line, Some(detail), DEPENDENCIES_EMPTY_SELECTOR)
+    empty_state(line, Some(detail), DEPENDENCIES_EMPTY_SELECTOR).px(px(theme::SPACE_12_PX))
 }
 
 fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAction>) -> Div {

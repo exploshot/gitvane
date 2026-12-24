@@ -350,6 +350,13 @@ impl DependencyInsightsModel {
     ) -> DependencyInventoryBody {
         let forest = &self.inventory.forest;
         let total = forest.trees.values().map(|tree| tree.projection.lines.len()).sum();
+        if total == 0 {
+            return if self.inventory.filtered() {
+                DependencyInventoryBody::NoMatches
+            } else {
+                DependencyInventoryBody::Loading
+            };
+        }
         let range = window(total);
         let current = self
             .inventory

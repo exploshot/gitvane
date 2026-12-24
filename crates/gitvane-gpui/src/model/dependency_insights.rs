@@ -2847,6 +2847,10 @@ impl DependencyInsightsModel {
                 let shape = self.shape(data);
                 view.facets = shape.facets.clone();
                 data.describe(&mut view, state);
+                if data.nodes.is_empty() {
+                    view.body = DependencyInventoryBody::NoManifests;
+                    return view;
+                }
                 if self.tree_mode() {
                     view.body = self.forest_body(window);
                     if state.matching {
@@ -2855,9 +2859,7 @@ impl DependencyInsightsModel {
                     return view;
                 }
                 let lines = &shape.lines;
-                view.body = if data.nodes.is_empty() {
-                    DependencyInventoryBody::NoManifests
-                } else if lines.is_empty() {
+                view.body = if lines.is_empty() {
                     DependencyInventoryBody::NoMatches
                 } else {
                     let range = window(lines.len());

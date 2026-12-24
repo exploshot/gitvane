@@ -825,6 +825,9 @@ fn inventory_tree_folds_and_filters_keep_matching_ancestors() {
     assert!(!model.tree_mode());
     model.set_tree_mode(true);
     assert!(model.tree_mode());
+    model.set_query("no-such-package".to_owned());
+    project_forest(&mut model);
+    assert_eq!(model.inventory_view(|total| 0..total).body, DependencyInventoryBody::NoMatches);
 }
 
 #[test]

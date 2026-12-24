@@ -32,6 +32,10 @@ macro_rules! ipc_refusal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IpcRefusal {
+    MergeRecovery {
+        #[serde(rename = "indexPath", default, skip_serializing_if = "Option::is_none")]
+        index_path: Option<shared_errors::MergeRecoveryIndexPath>,
+    },
     ConflictAgent {
         reason: IpcConflictAgentRefusal,
     },
@@ -121,6 +125,7 @@ pub enum IpcRefusal {
 impl IpcRefusal {
     pub fn matches_code(&self, code: &str) -> bool {
         match self {
+            Self::MergeRecovery { .. } => code == "merge_recovery_refused",
             Self::ConflictAgent { .. } => code == "conflict_agent_refused",
             Self::AgentBus { reason } => code == reason.code(),
             Self::AgentRun { reason, micro_vm_refusal } => {
@@ -686,6 +691,15 @@ fn agent_run_micro_vm_refusal(
 
 pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
+        shared_errors::Error::MergeRecovery { reason } => {
+            let index_path = match reason {
+                shared_errors::MergeRecoveryRejection::UnsupportedState { index_path } => {
+                    index_path.clone()
+                }
+                _ => None,
+            };
+            Some(IpcRefusal::MergeRecovery { index_path })
+        }
         shared_errors::Error::ConflictAgentRefused { reason } => {
             Some(IpcRefusal::ConflictAgent { reason: reason.into() })
         }

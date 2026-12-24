@@ -176,9 +176,12 @@ async fn follow(
             return Ok(());
         }
         if started.elapsed() >= timeout {
-            return Err(
-                Error::OperationTimedOut { operation: LOGS_COMMAND, budget: timeout }.into()
-            );
+            return Err(Error::OperationTimedOut {
+                operation: LOGS_COMMAND,
+                budget: timeout,
+                detail: String::new(),
+            }
+            .into());
         }
         tokio::time::sleep(LOGS_POLL_INTERVAL).await;
     }

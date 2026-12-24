@@ -120,7 +120,7 @@ use crate::{
     checkout::{create_branch_at_revision, delete_branch_after_worktree_removal},
     consequences::MAX_CONSEQUENCE_ENTRIES,
     git_environment::{
-        GitEnvironmentPolicy, capture_to_files, select_repository_location_without_selection,
+        GitEnvironmentPolicy, capture_drained_output, select_repository_location_without_selection,
         spawn_error, worktree_git_command,
     },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},

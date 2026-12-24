@@ -11,7 +11,7 @@ pub use nested_reason::NestedReason;
 pub use worktree_path::WorktreePathState;
 use worktree_path::registered_worktree_message;
 mod merge_recovery;
-pub use merge_recovery::MergeRecoveryRejection;
+pub use merge_recovery::{MergeRecoveryIndexPath, MergeRecoveryRejection};
 mod discard;
 pub use discard::DiscardRejection;
 mod branch_upstream;
@@ -757,8 +757,8 @@ pub enum Error {
     #[error("git operation '{operation}' exceeded its {timeout_milliseconds} ms deadline")]
     GitSubprocessTimeout { operation: &'static str, timeout_milliseconds: u64 },
 
-    #[error("operation '{operation}' exceeded its {budget:?} budget")]
-    OperationTimedOut { operation: &'static str, budget: std::time::Duration },
+    #[error("operation '{operation}' exceeded its {budget:?} budget{detail}")]
+    OperationTimedOut { operation: &'static str, budget: std::time::Duration, detail: String },
 
     #[error("the native file watch limit was reached")]
     WatchBudgetExceeded,

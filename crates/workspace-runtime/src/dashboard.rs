@@ -795,6 +795,7 @@ impl ServiceInner {
                         &Error::OperationTimedOut {
                             operation: DASHBOARD_ROW_OPERATION,
                             budget: deadline,
+                            detail: String::new(),
                         },
                         report,
                     ),

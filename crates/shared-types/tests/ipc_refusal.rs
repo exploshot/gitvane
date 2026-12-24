@@ -128,3 +128,28 @@ fn lfs_download_refusal_crosses_ipc_with_its_host_and_no_free_text() {
         Some(IpcRefusal::LfsDownload { host: None, reason: IpcLfsDownloadRefusal::NotOnServer })
     );
 }
+
+#[test]
+fn merge_index_detail_crosses_ipc_and_missing_legacy_detail_decodes() {
+    let detail = shared_errors::MergeRecoveryIndexPath {
+        actual: Some("/repository/alternate-index".into()),
+        expected: "/repository/.git/index".into(),
+    };
+    let error = Error::MergeRecovery {
+        reason: shared_errors::MergeRecoveryRejection::UnsupportedState {
+            index_path: Some(detail.clone()),
+        },
+    };
+    let typed = RpcTypedFailure::from_error(&error).unwrap();
+    let wire = serde_json::to_value(&typed).unwrap();
+    assert_eq!(wire["refusal"]["indexPath"]["actual"], "/repository/alternate-index");
+    let decoded: RpcTypedFailure = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(decoded.refusal(), Some(&IpcRefusal::MergeRecovery { index_path: Some(detail) }));
+    let mut old = wire;
+    old["refusal"].as_object_mut().unwrap().remove("indexPath");
+    let decoded: RpcTypedFailure = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(decoded.refusal(), Some(&IpcRefusal::MergeRecovery { index_path: None }));
+    old.as_object_mut().unwrap().remove("refusal");
+    let decoded: RpcTypedFailure = serde_json::from_value(old).unwrap();
+    assert_eq!(decoded.refusal(), None);
+}

@@ -149,8 +149,10 @@ fn failed_commit_hook_preserves_stderr_after_oversized_stdout() {
         .expect("hook executable");
     test_support::write_and_stage(repo, TRACKED_FILE, LOCAL_CONTENT);
 
-    let error = create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited)
-        .expect_err("hook refuses commit");
+    let error = git_engine::with_process_limit(Some(Duration::from_secs(10)), || {
+        create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited)
+    })
+    .expect_err("hook refuses commit");
     match error {
         Error::Commit { detail, .. } => {
             assert!(detail.contains("pre-commit hook exited with status 1"), "{detail}");
@@ -159,6 +161,25 @@ fn failed_commit_hook_preserves_stderr_after_oversized_stdout() {
         }
         other => panic!("unexpected error: {other:?}"),
     }
+}
+
+#[test]
+fn noisy_successful_hooks_use_bounded_streams_without_waiting_for_descendants() {
+    let fixture = BareRemoteFixture::new("commit-bounded-hook");
+    let repo = &fixture.local;
+    let hook = repo.path().join("hooks/pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\ntest ! -f /dev/fd/1 || exit 42\nprintf 'retained hook output\\n' >&2\ndd if=/dev/zero bs=8192 count=256 2>/dev/null\n(sleep 3; printf 'late output') &\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    test_support::write_and_stage(repo, TRACKED_FILE, LOCAL_CONTENT);
+    let started = std::time::Instant::now();
+    let outcome = git_engine::with_process_limit(Some(Duration::from_secs(10)), || {
+        create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited)
+    })
+    .expect("large successful hook commits");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    let stderr = outcome.stderr.expect("bounded hook output");
+    assert!(stderr.starts_with("retained hook output\n"));
+    assert_eq!(stderr.len(), 1024 * 1024);
 }
 
 #[test]
@@ -283,7 +304,10 @@ fn a_commit_that_outlasts_its_limit_ends_its_hooks_and_leaves_no_lock() {
     let hook = repo.path().join("hooks/pre-commit");
     std::fs::write(
         &hook,
-        format!("#!/bin/sh\n(sleep 3; touch '{}') &\nsleep 60\n", marker.display()),
+        format!(
+            "#!/bin/sh\nprintf 'timeout hook output\\n' >&2\n(sleep 3; touch '{}') &\nsleep 60\n",
+            marker.display()
+        ),
     )
     .unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -293,7 +317,10 @@ fn a_commit_that_outlasts_its_limit_ends_its_hooks_and_leaves_no_lock() {
         create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited)
     });
 
-    assert!(matches!(result, Err(Error::OperationTimedOut { .. })), "{result:?}");
+    let Err(Error::OperationTimedOut { detail, .. }) = result else {
+        panic!("expected a process deadline");
+    };
+    assert!(detail.contains("timeout hook output"));
     assert!(!repo.path().join("index.lock").exists());
     thread::sleep(Duration::from_secs(4));
     assert!(!marker.exists(), "a process of the hook outlived the limit");

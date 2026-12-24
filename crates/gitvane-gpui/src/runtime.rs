@@ -1959,6 +1959,7 @@ impl RepositoryRuntime {
                 .map_err(|_| Error::OperationTimedOut {
                 operation: PROVIDER_REFERENCE_OPERATION,
                 budget: crate::theme::PROVIDER_REFERENCE_TIMEOUT,
+                detail: String::new(),
             })?
         })
     }

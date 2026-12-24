@@ -90,7 +90,11 @@ fn a_drained_quit_runs_one_tracked_job_terminates_once_and_ignores_repeats() {
 #[test]
 fn a_failed_drain_keeps_a_force_quit_on_the_stored_message_until_used() {
     let timed_out = || {
-        Err(Error::OperationTimedOut { operation: QUIT_DRAIN_OPERATION, budget: Duration::ZERO })
+        Err(Error::OperationTimedOut {
+            operation: QUIT_DRAIN_OPERATION,
+            budget: Duration::ZERO,
+            detail: String::new(),
+        })
     };
     let (mut installed, result) = install_with("cmd-q", timed_out);
     assert!(result.is_ok());

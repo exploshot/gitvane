@@ -201,3 +201,36 @@ fn merge_recovery_refuses_a_token_from_an_aborted_and_restarted_merge() {
     assert_eq!(fixture.repo.head().unwrap().target(), Some(ours));
     assert_eq!(fixture.repo.state(), RepositoryState::Merge);
 }
+
+#[test]
+fn alternate_index_refusal_names_both_paths_and_how_to_recover() {
+    let (fixture, _, _) = conflicting();
+    start(&fixture.path);
+    let expected = fixture.repo.path().join("index");
+    let actual = fixture.path.join("alternate-index");
+    std::fs::copy(&expected, &actual).unwrap();
+    let before = std::fs::read(&actual).unwrap();
+    assert!(!before.is_empty());
+    let mut refused = 0;
+    for action in ["status", "continue", "abort"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(&fixture.path)
+            .args(["--json", "merge", action])
+            .env_remove("GIT_DIR")
+            .env("GIT_INDEX_FILE", &actual)
+            .env("GITVANE_DATA_DIR", fixture.path.join("index-recovery-data"))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(crate::common::REFUSED_EXIT));
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_failure(&reply, "merge_recovery_refused", "refused");
+        let message = reply["message"].as_str().unwrap();
+        assert!(message.contains(actual.to_str().unwrap()), "{message}");
+        assert!(message.contains(expected.to_str().unwrap()), "{message}");
+        assert!(message.contains("unset GIT_INDEX_FILE"), "{message}");
+        assert_eq!(std::fs::read(&actual).unwrap(), before);
+        refused += 1;
+    }
+    assert_eq!(refused, 3);
+}

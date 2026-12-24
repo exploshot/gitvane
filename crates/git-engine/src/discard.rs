@@ -6,7 +6,6 @@ use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use git2::{
     Delta, Diff, DiffFile, DiffOptions, ErrorCode, FileMode, Index, IndexEntry, IndexTime,
@@ -37,7 +36,8 @@ const DISCARD_MAX_PATHS: usize = 5_000;
 const DISCARD_RETENTION_DAYS: u32 = 14;
 const DISCARD_RETENTION_SECONDS: i64 = DISCARD_RETENTION_DAYS as i64 * 24 * 60 * 60;
 const DISCARD_MESSAGE_VERSION: u32 = 1;
-const DISCARD_CLEANUP_BUDGET: Duration = Duration::from_millis(250);
+const REMOVED_WORKTREE_IN_OPERATION: &str =
+    "a merge, rebase or similar operation is still in progress in this worktree";
 
 const DISCARD_FAMILY: &str = "discards";
 const SYMLINKS_KEY: &str = "core.symlinks";
@@ -667,9 +667,7 @@ pub(crate) fn capture_removed_worktree(
     confirmation: Option<&[String]>,
 ) -> Result<(), Error> {
     let index = source.index().map_err(git_error)?;
-    if index.has_conflicts() || repository_operation_in_progress(source)? {
-        return Err(rejected(DiscardRejection::OperationInProgress));
-    }
+    let in_operation = index.has_conflicts() || repository_operation_in_progress(source)?;
     let head_tree = match source.head() {
         Ok(head) => Some(head.peel_to_tree().map_err(git_error)?),
         Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
@@ -700,6 +698,9 @@ pub(crate) fn capture_removed_worktree(
             }
         }
     }
+    if in_operation && workdir_paths.is_empty() {
+        return Ok(());
+    }
     let request = DiscardRequest {
         operation: DiscardOperation::Paths,
         workdir_paths,
@@ -710,7 +711,15 @@ pub(crate) fn capture_removed_worktree(
         confirmed_unsaved_paths: confirmation.map_or_else(Vec::new, <[String]>::to_vec),
     };
     let mut unsaved = BTreeMap::new();
-    let collected = save(source, &request, &mut unsaved, destination);
+    let collected = if in_operation {
+        Err(Refusal {
+            reason: DiscardNotSavedReason::Failed,
+            detail: REMOVED_WORKTREE_IN_OPERATION.to_owned(),
+            all_lost: true,
+        })
+    } else {
+        save(source, &request, &mut unsaved, destination)
+    };
     let all_lost = matches!(&collected, Err(refusal) if refusal.all_lost);
     let lost = lost_paths(&request, &unsaved, all_lost);
     if confirmed_mismatch(&request, &lost) {
@@ -865,22 +874,11 @@ fn cleanup(
     environment: GitEnvironmentPolicy,
     evicted: &mut usize,
 ) -> Result<(), Error> {
-    let started = Instant::now();
-    let check_budget = || {
-        if started.elapsed() >= DISCARD_CLEANUP_BUDGET {
-            return Err(Error::OperationTimedOut {
-                operation: OPERATION,
-                budget: DISCARD_CLEANUP_BUDGET,
-            });
-        }
-        Ok(())
-    };
     let now = unix_now()?;
     let mut unreadable = Ok(());
     let mut entries = Vec::new();
     let glob = format!("{DISCARD_REF_PREFIX}*");
     for reference in repo.references_glob(&glob).map_err(git_error)? {
-        check_budget()?;
         let reference = reference.map_err(git_error)?;
         match read_entry(repo, &reference) {
             Ok(entry) => entries.push((entry.message.created_at.min(now), entry)),
@@ -896,7 +894,6 @@ fn cleanup(
     let mut blobs: BTreeMap<Oid, u64> = BTreeMap::new();
     let mut full = false;
     for (created_at, entry) in entries {
-        check_budget()?;
         blobs.extend(&entry.blobs);
         full |= blobs.values().sum::<u64>() > DISCARD_MAX_REPO_BYTES;
         let expired = now.saturating_sub(created_at) > DISCARD_RETENTION_SECONDS;

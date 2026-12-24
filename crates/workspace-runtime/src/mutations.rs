@@ -222,9 +222,9 @@ pub enum MutationOperation {
         placement: WorktreePlacement,
     },
     RemoveWorktree {
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         confirm_without_backup: bool,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         confirmed_unsaved_paths: Vec<String>,
         worktree_path: String,
         #[serde(default)]
@@ -237,9 +237,9 @@ pub enum MutationOperation {
         request: WorktreeLockRequest,
     },
     RemoveWorktreeWithBranch {
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         confirm_without_backup: bool,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         confirmed_unsaved_paths: Vec<String>,
         request: WorktreeRemoveWithBranchRequest,
         #[serde(default)]

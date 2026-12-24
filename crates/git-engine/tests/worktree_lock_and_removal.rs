@@ -516,6 +516,42 @@ fn remove_worktree_with_branch_reports_partial_success_when_branch_delete_fails(
     );
 }
 
+fn remove_with_backup(fixture: &Fixture, checkout: &str) -> Result<(), Error> {
+    let mut staged = None;
+    git_engine::stage_worktree_removal(repo_path(fixture), checkout, 1, None, &mut staged)?;
+    staged.unwrap().delete()
+}
+
+#[test]
+fn removing_a_conflicted_worktree_needs_and_accepts_a_confirmed_loss() {
+    let fixture = build_fixture("remove-worktree-conflicted");
+    let checkout = add_feature_worktree(&fixture);
+    let linked = Repository::open(&checkout).unwrap();
+    std::fs::write(Path::new(&checkout).join(README_FILE), "half resolved\n").unwrap();
+    let head = linked.head().unwrap().target().unwrap();
+    std::fs::write(linked.path().join("MERGE_HEAD"), format!("{head}\n")).unwrap();
+    assert_ne!(linked.state(), RepositoryState::Clean);
+
+    let error = remove_with_backup(&fixture, &checkout).unwrap_err();
+    let Error::Discard { reason: shared_errors::DiscardRejection::SaveRequired { paths, .. } } =
+        error
+    else {
+        panic!("a paused merge must ask for a confirmed loss: {error:?}");
+    };
+    assert_eq!(paths, [README_FILE]);
+    let mut staged = None;
+    git_engine::stage_worktree_removal(
+        repo_path(&fixture),
+        &checkout,
+        1,
+        Some(&paths),
+        &mut staged,
+    )
+    .unwrap();
+    staged.unwrap().delete().unwrap();
+    assert!(!Path::new(&checkout).exists());
+}
+
 #[test]
 fn removing_local_changes_requires_a_backup_restorable_in_the_surviving_checkout() {
     let fixture = build_fixture("remove-worktree-ledger");
@@ -531,14 +567,14 @@ fn removing_local_changes_requires_a_backup_restorable_in_the_surviving_checkout
     std::fs::create_dir_all(markers.parent().unwrap()).unwrap();
     std::fs::write(&markers, "blocked").unwrap();
 
-    assert!(git_engine::remove_worktree(repo_path(&fixture), &checkout, 1).is_err());
+    assert!(remove_with_backup(&fixture, &checkout).is_err());
     assert_eq!(std::fs::read_to_string(&tracked).unwrap(), "unstaged edit\n");
     assert_eq!(std::fs::read_to_string(&untracked).unwrap(), "untracked edit\n");
     assert!(Path::new(&checkout).join(".git").exists());
     std::fs::remove_file(markers).unwrap();
     drop(linked);
 
-    git_engine::remove_worktree(repo_path(&fixture), &checkout, 1).unwrap();
+    remove_with_backup(&fixture, &checkout).unwrap();
     assert!(!Path::new(&checkout).exists());
     let listing = git_engine::list_discards(repo_path(&fixture)).unwrap();
     assert_eq!(listing.entries.len(), 1);
@@ -554,7 +590,7 @@ fn removing_local_changes_requires_a_backup_restorable_in_the_surviving_checkout
     let tracked = Path::new(&checkout).join(README_FILE);
     const OVERSIZED_BYTES: u64 = 50 * 1024 * 1024 + 1;
     std::fs::File::create(&tracked).unwrap().set_len(OVERSIZED_BYTES).unwrap();
-    let error = git_engine::remove_worktree(repo_path(&fixture), &checkout, 1).unwrap_err();
+    let error = remove_with_backup(&fixture, &checkout).unwrap_err();
     assert!(
         matches!(error, Error::Discard { reason: shared_errors::DiscardRejection::SaveRequired { ref paths, ref reason } }
         if paths == &[README_FILE.to_owned()] && reason.contains("too large"))
@@ -955,7 +991,7 @@ fn removing_a_worktree_keeps_its_backup_when_an_old_ledger_entry_is_unreadable()
     std::fs::write(markers.join(old.to_string()), b"").unwrap();
     let before = git_engine::list_discards(repo_path(&fixture)).unwrap();
     assert_eq!(before.unreadable_entries.len(), 1);
-    git_engine::remove_worktree(repo_path(&fixture), &checkout, 1).unwrap();
+    remove_with_backup(&fixture, &checkout).unwrap();
     assert!(!Path::new(&checkout).exists());
     assert!(fixture.repo.find_reference(&old_ref).is_ok());
     let listing = git_engine::list_discards(repo_path(&fixture)).unwrap();

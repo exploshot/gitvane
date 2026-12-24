@@ -30,7 +30,7 @@ pub enum SwitchMutationRefusal {
         carry_available: bool,
     },
     #[error(
-        "untracked files would be overwritten: {}; pass --include-untracked to agree to stash all untracked files",
+        "untracked files would be overwritten: {}; agree to stash all untracked files, or cancel",
         render_conflict_paths(paths)
     )]
     UntrackedConsentRequired { paths: Vec<String> },
@@ -50,8 +50,8 @@ fn switch_choices(untracked: &[String], ignored: &[String]) -> &'static str {
     if !ignored.is_empty() {
         "Move the ignored files before retrying."
     } else if !untracked.is_empty() {
-        "Run `gv stash save --include-untracked` to save tracked and untracked changes, then retry, or cancel."
+        "Stash the changes together with the untracked files, then retry, or cancel."
     } else {
-        "Commit the changes or run `gv stash save`, then retry, or cancel."
+        "Commit or stash the changes, then retry, or cancel."
     }
 }

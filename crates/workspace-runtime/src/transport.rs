@@ -491,7 +491,6 @@ fn dispatch_transport(
                 }
             };
             let result = if let Some(changes) = changes {
-                authority(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
                 git_engine::pull_branch_with_changes(
                     path,
                     (&request, &changes),

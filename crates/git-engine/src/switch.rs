@@ -559,6 +559,13 @@ pub(crate) fn check_integration_changes(
     {
         return Ok(());
     }
+    if let (Some(from), IntegrationChangesMode::Merge { .. }) = (before.0, mode) {
+        match repo.merge_base(from, to) {
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(()),
+            Err(error) => return Err(git_err(SWITCH, error)),
+        }
+    }
     let found = integration_blockers(repo, to, mode)?;
     if found.is_empty() {
         return Ok(());

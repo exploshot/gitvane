@@ -109,7 +109,6 @@ const MAX_SESSIONS: usize = MAX_SUBSCRIPTIONS;
 const MAX_GRANTS_PER_SESSION: usize = 64;
 const MAX_JOBS_PER_SESSION: usize = 32;
 const RANDOM_BYTES: usize = 16;
-const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 const LOCK_FAILED: &str = "remote session authority is unavailable";
 const SESSION_REFUSED: &str = "remote session is not active";
 const SETTINGS_STORE_UNAVAILABLE: &str = "repository settings store is unavailable";
@@ -3520,14 +3519,7 @@ fn grant_unavailable() -> Error {
     Error::RepositoryNotInSession { path: None }
 }
 fn random_id() -> Result<String> {
-    let mut bytes = [0u8; RANDOM_BYTES];
-    getrandom::fill(&mut bytes).map_err(|_| refusal(RANDOM_FAILED))?;
-    let mut text = String::with_capacity(RANDOM_BYTES * 2);
-    for byte in bytes {
-        text.push(HEX_DIGITS[(byte >> 4) as usize] as char);
-        text.push(HEX_DIGITS[(byte & 15) as usize] as char);
-    }
-    Ok(text)
+    workspace_runtime::random_hex::random_hex::<RANDOM_BYTES>().map_err(|_| refusal(RANDOM_FAILED))
 }
 fn record_watch_exhaustion(
     lifecycle: &Lifecycle,

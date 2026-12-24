@@ -58,7 +58,6 @@ const INVALID: &str = "daemon configuration or lifecycle is invalid";
 const BUS_RECONCILER_UNAVAILABLE: &str = "agent bus cross-process reconciler unavailable";
 const BUS_RECONCILE_RETRYING: &str = "agent bus cross-process reconcile failed, retrying";
 const ID_BYTES: usize = 16;
-const HEX: &[u8; 16] = b"0123456789abcdef";
 const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
 const MICRO_VM_ISOLATION_UNAVAILABLE: &str = "agent run microVM isolation unavailable";
 const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
@@ -680,13 +679,7 @@ async fn working(binding: &DaemonReadBinding) -> bool {
     }
 }
 fn incarnation() -> Result<RemoteIncarnationId> {
-    let mut bytes = [0; ID_BYTES];
-    getrandom::fill(&mut bytes).map_err(|_| invalid())?;
-    let mut text = String::with_capacity(ID_BYTES * 2);
-    for byte in bytes {
-        text.push(HEX[(byte >> 4) as usize] as char);
-        text.push(HEX[(byte & 15) as usize] as char);
-    }
+    let text = workspace_runtime::random_hex::random_hex::<ID_BYTES>().map_err(|_| invalid())?;
     RemoteIncarnationId::try_from(text)
 }
 fn invalid() -> Error {

@@ -267,9 +267,6 @@ impl Failure {
             Self::PushUpstream { source } => source.exit_code(),
             Self::PartialActions { source, .. } => source.exit_code(),
             Self::MicroVmRefused { source, .. } => source.exit_code(),
-            Self::Clone { .. } | Self::CloneCheckout { .. } | Self::CloneCancelled => {
-                exit_code(self.class())
-            }
             Self::Local(
                 Error::RevertMainlineRequired { .. } | Error::RevertMainlineInvalid { .. },
             )
@@ -300,7 +297,6 @@ impl Failure {
             Self::PushUpstream { source } => source.git_output(),
             Self::PartialActions { source, .. } => source.git_output(),
             Self::MicroVmRefused { source, .. } => source.git_output(),
-            Self::Clone { .. } | Self::CloneCheckout { .. } | Self::CloneCancelled => None,
             _ => None,
         }
     }

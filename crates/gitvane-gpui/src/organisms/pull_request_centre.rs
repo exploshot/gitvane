@@ -138,7 +138,7 @@ fn ready(view: &PullRequestCardView, rows: AnyElement, on_action: &SavedHandler)
                 .flex_shrink_0()
                 .min_w_0()
                 .truncate()
-                .hint(notices),
+                .when(!notices.is_empty(), |row| row.hint(notices)),
         )
         .child(rows)
 }

@@ -22,7 +22,7 @@ use crate::copy;
 use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
 };
-use crate::jobs::{is_superseded, retry_superseded};
+use crate::jobs::retry_superseded;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity, failure_detail};
 use crate::model::times::epoch_seconds;
 use crate::model::{

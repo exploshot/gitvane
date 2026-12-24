@@ -1235,18 +1235,15 @@ fn sync_reason(code: &str, reset_at: Option<i64>, now: i64) -> String {
 
 pub fn provider_failure_detail(error: &Error, now: i64) -> Option<String> {
     match error {
-        Error::Dispatch { source, .. }
-        | Error::PrimaryCleanup { primary: source, .. }
-        | Error::DiscardInterrupted { primary: source, .. } => provider_failure_detail(source, now),
+        Error::Dispatch { source, .. } | Error::PrimaryCleanup { primary: source, .. } => {
+            provider_failure_detail(source, now)
+        }
         Error::RateLimited { reset_at, .. } => Some(sync_reason(error.code(), *reset_at, now)),
         Error::Provider { .. }
-        | Error::ProviderReconnectRequired { .. }
-        | Error::ProviderNativeStackMissing { .. }
-        | Error::ProviderAccountMismatch { .. }
         | Error::ProviderResponse { .. }
+        | Error::ProviderResponseField { .. }
         | Error::ProviderRefused { .. }
-        | Error::ProviderVersionBelowMinimum { .. }
-        | Error::ProviderPermissionDenied { .. } => Some(sync_reason(error.code(), None, now)),
+        | Error::FeedbackDeliveryUncertain { .. } => Some(sync_reason(error.code(), None, now)),
         _ => None,
     }
 }

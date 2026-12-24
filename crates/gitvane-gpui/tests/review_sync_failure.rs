@@ -142,4 +142,6 @@ fn local_validation_keeps_its_own_failure_detail() {
         detail: "untrusted provider detail".to_owned(),
     };
     assert_eq!(failure_detail(&provider), copy::PR_SYNC_REASON_TRANSPORT);
+    let reconnect = Error::ProviderReconnectRequired { provider: "github".to_owned() };
+    assert_eq!(failure_detail(&reconnect), reconnect.to_string());
 }

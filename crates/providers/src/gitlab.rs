@@ -26,6 +26,8 @@ use crate::github::{
     INTERNAL_VISIBILITY, PRIVATE_VISIBILITY, PUBLIC_VISIBILITY, borrow_path, map_page, map_write,
     page_query, positive_number, settle_retarget,
 };
+use crate::github_mutations::comment_body;
+use shared_types::IssueComment;
 use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
 
 use crate::provider_issues::{
@@ -743,6 +745,19 @@ impl GitlabAdapter {
             transition,
             self.scope().instance().kind(),
         )
+    }
+
+    pub async fn comment_on_issue(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        body: &str,
+    ) -> Result<WriteOutcome<IssueComment>> {
+        let body = comment_body(body, "body")?;
+        let mut path = self.repository_path(repository)?;
+        path.extend(["issues".into(), positive_number(number)?, "notes".into()]);
+        let outcome = self.client.post(&borrow_path(&path), json!({ "body": body })).await?;
+        map_write(outcome, |value| gitlab_comment(value)?.ok_or_else(|| wire::rejected("comment")))
     }
 
     async fn issue_with_details(

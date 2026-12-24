@@ -5,7 +5,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::provider::{
-    ProviderIssuePage, ProviderIssueState, ProviderKind, ProviderRepository,
+    ProviderIssueCommentOutcome, ProviderIssueCommentRequest, ProviderIssuePage,
+    ProviderIssueState, ProviderKind, ProviderRepository,
 };
 use shared_types::{
     RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure, TrackerIssueListOutcome,
@@ -19,7 +20,7 @@ use super::{
     list_connections_impl, sources, work_reference,
 };
 use crate::issue_trackers::{bound_connections, issue_prefix, preview_admission_holds};
-use crate::provider_commands::list_provider_issues_impl;
+use crate::provider_commands::{list_provider_issues_impl, post_provider_issue_comment_impl};
 use crate::provider_environment::ProviderEnvironment;
 use crate::repository_pull_requests::cached_repository;
 
@@ -90,6 +91,25 @@ pub async fn refresh_provider_issue_page(
         Err(_) => {}
     }
     result
+}
+
+pub async fn post_provider_issue_comment(
+    environment: &ProviderEnvironment,
+    request: ProviderIssueCommentRequest,
+) -> Result<ProviderIssueCommentOutcome> {
+    let service = environment.provider();
+    let (_, account) =
+        service.registered_connected_account_identity(&request.repository.connection_id).await?;
+    for state in [ProviderIssueState::Open, ProviderIssueState::Closed] {
+        let key = CacheKey::Forge {
+            account: account.as_str().to_owned(),
+            remote_id: request.repository.remote_id.clone(),
+            state,
+            cursor: None,
+        };
+        issue_cache::invalidate(environment.store(), &key).await?;
+    }
+    post_provider_issue_comment_impl(service.as_ref(), request).await
 }
 
 pub(crate) async fn drop_cached_provider_issue(

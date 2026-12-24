@@ -14,7 +14,8 @@ use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::{
-    ProviderIssuePage, ProviderIssueState, ProviderIssueTransition, ProviderRepository,
+    ProviderIssueCommentOutcome, ProviderIssuePage, ProviderIssueState, ProviderIssueTransition,
+    ProviderRepository,
 };
 use shared_types::{
     NewTrackerIssue, RepositoryEndpoint, RepositoryTrackerBinding, TrackerConnection,
@@ -68,6 +69,7 @@ const ISSUE_CREATE_COMMAND: &str = "issue.create";
 const ISSUE_FILE_UNREADABLE: &str = "issue text file is unreadable";
 const ISSUE_APPLIED: &str = "Issue updated\n";
 const ISSUE_TRANSITION_COMMAND: &str = "issue.provider.transition";
+const ISSUE_PROVIDER_COMMENT_COMMAND: &str = "issue.provider.comment";
 const TRACKER_CONNECT_COMMAND: &str = "issue.tracker.connect";
 const TRACKER_UPDATE_COMMAND: &str = "issue.tracker.update";
 const TRACKER_FORGET_COMMAND: &str = "issue.tracker.forget-credentials";
@@ -256,6 +258,21 @@ pub enum ProviderIssueCommand {
         remote_id: Option<String>,
         #[arg(help = "Issue number to show")]
         number: u64,
+        #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
+        token_env: Option<String>,
+    },
+    #[command(about = "Comment on an issue in a provider repository")]
+    Comment {
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text, help = "Provider repository to comment on")]
+        repository: String,
+        #[arg(long, value_parser = crate::parse_text, help = "GitLab numeric project id for a renamed path")]
+        remote_id: Option<String>,
+        #[arg(help = "Issue number to comment on")]
+        number: u64,
+        #[arg(long, short = 'F', help = "File containing the comment text")]
+        body_file: std::path::PathBuf,
         #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
         token_env: Option<String>,
     },
@@ -1343,6 +1360,31 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
                 &result,
                 format!("#{}  {}\n{}\n", result.number, result.title, result.web_url),
             )
+        }
+        ProviderIssueCommand::Comment {
+            connection_id,
+            repository,
+            remote_id,
+            number,
+            body_file,
+            token_env,
+        } => {
+            let session = provider_session(Arc::clone(&store), &connection_id, token_env).await?;
+            let mapped = session
+                .map_linked_with_remote_id(&repository, remote_id.as_deref())
+                .await?
+                .repository;
+            let body = issue_file(&body_file)?;
+            let outcome = session.comment_on_issue(mapped, number, body).await?;
+            let text = match &outcome {
+                ProviderIssueCommentOutcome::Posted { comment } => {
+                    format!("{}\n", crate::views::sanitize(&comment.body))
+                }
+                ProviderIssueCommentOutcome::Uncertain { detail } => {
+                    format!("uncertain: {}\n", crate::views::sanitize(detail))
+                }
+            };
+            Output::new(ISSUE_PROVIDER_COMMENT_COMMAND, &outcome, text)
         }
         ProviderIssueCommand::Transition {
             connection_id,

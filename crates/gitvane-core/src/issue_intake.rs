@@ -19,7 +19,10 @@ use crate::issue_trackers::{
 
 mod cache;
 pub(crate) use cache::drop_cached_provider_issue;
-pub use cache::{IssueMarks, cached_provider_issue_page, refresh_provider_issue_page};
+pub use cache::{
+    IssueMarks, cached_provider_issue_page, post_provider_issue_comment,
+    refresh_provider_issue_page,
+};
 
 pub const WORK_BRANCH_PREFIX: &str = "issue/";
 const WORK_SLUG_LIMIT: usize = 48;

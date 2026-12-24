@@ -23,8 +23,8 @@ use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::forge_repository::ForgeRepositoryQuery;
 use shared_types::provider::{
     ProviderAccount, ProviderCompatibility, ProviderConnectRequest, ProviderIssue,
-    ProviderIssuePage, ProviderIssueState, ProviderIssueTransition, ProviderProfile,
-    ProviderRepository, ProviderTokenKind,
+    ProviderIssueCommentOutcome, ProviderIssuePage, ProviderIssueState, ProviderIssueTransition,
+    ProviderProfile, ProviderRepository, ProviderTokenKind,
 };
 use shared_types::{MappedProviderRepository, RemoteEntry};
 
@@ -682,6 +682,17 @@ impl Session {
     ) -> Result<ProviderIssue> {
         let identity = repository_identity(self.adapter.scope(), &repository)?;
         self.adapter.transition_issue(&identity, number, transition).await
+    }
+
+    pub async fn comment_on_issue(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        body: String,
+    ) -> Result<ProviderIssueCommentOutcome> {
+        let identity = repository_identity(self.adapter.scope(), &repository)?;
+        let outcome = self.adapter.comment_on_issue(&identity, number, &body).await?;
+        Ok(crate::provider_adapter::issue_comment_outcome(outcome))
     }
 }
 

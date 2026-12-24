@@ -6,10 +6,10 @@ use shared_errors::Error;
 use shared_types::{UndoKind, UndoStep, UndoStepStatus, UndoStepsListing};
 
 use crate::git_environment::GitEnvironmentPolicy;
+use crate::ref_prefixes::UNDO_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::sequence_state::repository_operation_in_progress;
 
-pub const UNDO_REF_PREFIX: &str = "refs/ngg/undo/";
 const UNDO_FAMILY: &str = "undo";
 const OPERATION: &str = "undo";
 const UNDO_MESSAGE_VERSION: u32 = 1;

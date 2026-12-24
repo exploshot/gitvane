@@ -1,4 +1,4 @@
-use git_engine::undo::UndoScope;
+use git_engine::UndoScope;
 use shared_types::{ResetMode, UndoKind};
 
 use crate::mutations::MutationOperation;

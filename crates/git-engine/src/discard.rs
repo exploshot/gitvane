@@ -24,12 +24,12 @@ use crate::external_filter::with_clean_filters;
 use crate::git_environment::{GitEnvironmentPolicy, capture_capped_output};
 use crate::merge_cleanup::is_hidden;
 use crate::path_identity::encode;
+use crate::ref_prefixes::DISCARD_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::reset::diff_paths;
 use crate::sequence_state::repository_operation_in_progress;
 use crate::validation::is_absent;
 
-pub const DISCARD_REF_PREFIX: &str = "refs/ngg/discard/";
 const DISCARD_MAX_REPO_BYTES: u64 = 500 * 1024 * 1024;
 const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const DISCARD_MAX_PATHS: usize = 5_000;

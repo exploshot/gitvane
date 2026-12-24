@@ -409,7 +409,7 @@ pub use tree_search::{
     list_tree, scan_tree,
 };
 pub use uasset::{MAX_UASSET_BLOB_BYTES, read_uasset_summary};
-pub use undo::{PendingUndo, UNDO_REF_PREFIX, UndoScope, begin_undo, finish_undo, list_undo_steps};
+pub use undo::{PendingUndo, UndoScope, begin_undo, finish_undo, list_undo_steps};
 pub use validation::{
     MAX_OID_HEX_LEN, PATHSPEC_MAGIC_MARKER, SHA1_OID_HEX_LEN, SHA256_OID_HEX_LEN,
     STACK_RESTACK_WORKTREE_DIR_NAME, is_canonical_oid, is_full_oid_hex, is_oid_hex_len,

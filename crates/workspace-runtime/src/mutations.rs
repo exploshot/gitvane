@@ -1088,7 +1088,7 @@ where
                     admission.with_binding(check)?;
                 }
                 let pending = match crate::undo::undo_scope(&operation) {
-                    Some(scope) => git_engine::undo::begin_undo(path, scope, environment)?,
+                    Some(scope) => git_engine::begin_undo(path, scope, environment)?,
                     None => None,
                 };
                 let dispatched = admission.with_binding(|| {
@@ -1108,10 +1108,10 @@ where
                         )
                     })
                 });
-                if let Some(pending) = pending {
-                    if let Err(error) = git_engine::undo::finish_undo(path, pending, environment) {
-                        tracing::warn!(%error, "undo journal finish failed");
-                    }
+                if let Some(pending) = pending
+                    && let Err(error) = git_engine::finish_undo(path, pending, environment)
+                {
+                    tracing::warn!(%error, "undo journal finish failed");
                 }
                 result = Some(dispatched?);
                 Ok(())

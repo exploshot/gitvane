@@ -270,7 +270,9 @@ fn corrupt_sql_view_state_is_removed_with_a_recovery() {
     let read = store::get_worktree_view_state(&store, &worktree).unwrap();
     assert!(read.state.is_none());
     assert!(read.recovery.is_some());
-    assert!(store::load_worktree_view_states(&store).unwrap().states.is_empty());
+    let reread = store::get_worktree_view_state(&store, &worktree).unwrap();
+    assert!(reread.state.is_none());
+    assert!(reread.recovery.is_none());
 }
 
 #[test]
@@ -285,8 +287,12 @@ fn sqlite_view_state_evicts_oldest_entries_at_the_durable_limit() {
         paths.push(path);
     }
 
-    let loaded = store::load_worktree_view_states(&store).unwrap();
-    assert_eq!(loaded.states.len(), store::WORKTREE_VIEW_STATE_ROW_LIMIT);
+    assert!(paths.len() > store::WORKTREE_VIEW_STATE_ROW_LIMIT);
+    let retained = paths
+        .iter()
+        .filter(|path| store::get_worktree_view_state(&store, path).unwrap().state.is_some())
+        .count();
+    assert_eq!(retained, store::WORKTREE_VIEW_STATE_ROW_LIMIT);
     assert!(store::get_worktree_view_state(&store, &paths[0]).unwrap().state.is_none());
     assert!(store::get_worktree_view_state(&store, paths.last().unwrap()).unwrap().state.is_some());
 }
@@ -449,25 +455,32 @@ fn patch_rejects_oversized_merged_state_without_replacing_saved_record() {
 }
 
 #[test]
-fn missing_and_replaced_worktrees_have_distinct_recovery_behavior() {
+fn missing_and_replaced_worktrees_keep_the_original_saved_state() {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().join("checkout");
     let detached = root.path().join("detached");
     std::fs::create_dir(&worktree).unwrap();
     let sql = sql_store(root.path());
     patch_full_state(&sql, &view_state(&worktree));
+    let saved = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
+    let saved = serde_json::to_value(saved).unwrap();
     std::fs::rename(&worktree, &detached).unwrap();
-    let unavailable = store::load_worktree_view_states(&sql).unwrap();
-    assert!(unavailable.states.is_empty());
-    assert_eq!(unavailable.recoveries.len(), 1);
+    assert!(matches!(
+        store::get_worktree_view_state(&sql, &worktree),
+        Err(shared_errors::Error::Store { .. })
+    ));
     std::fs::rename(&detached, &worktree).unwrap();
-    assert_eq!(store::load_worktree_view_states(&sql).unwrap().states.len(), 1);
+    let restored = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
+    assert_eq!(serde_json::to_value(restored).unwrap(), saved);
     std::fs::rename(&worktree, &detached).unwrap();
     std::fs::create_dir(&worktree).unwrap();
-    let replaced = store::load_worktree_view_states(&sql).unwrap();
-    assert!(replaced.states.is_empty());
-    assert_eq!(replaced.recoveries.len(), 1);
-    assert!(store::get_worktree_view_state(&sql, &worktree).unwrap().state.is_none());
+    let replaced = store::get_worktree_view_state(&sql, &worktree).unwrap();
+    assert!(replaced.state.is_none());
+    assert!(replaced.recovery.is_none());
+    std::fs::remove_dir(&worktree).unwrap();
+    std::fs::rename(&detached, &worktree).unwrap();
+    let restored = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
+    assert_eq!(serde_json::to_value(restored).unwrap(), saved);
 }
 
 #[test]

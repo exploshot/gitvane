@@ -1,11 +1,10 @@
 use graphql_client::GraphQLQuery;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use shared_errors::{DispatchPhase, Error, Result};
 
 use crate::contract::dto::{ReviewVerdict, WriteOutcome};
 use crate::contract::identity::RepositoryIdentity;
-use crate::github::{GithubAdapter, borrow_path, map_write, positive_number};
+use crate::github::{GithubAdapter, map_write, positive_number};
 use crate::github_graphql::{
     AddComment, AddPullRequestReview, AddPullRequestReviewThread, AddPullRequestReviewThreadReply,
     AddReaction, ConvertPullRequestToDraft, DeletePullRequestReview,
@@ -20,6 +19,7 @@ use crate::github_graphql::{
     update_pull_request_review_comment,
 };
 use crate::github_review_comment::{ThreadDiffSide, ThreadSubjectType};
+use crate::provider_issues::post_issue_comment as post_comment;
 use crate::wire;
 use shared_types::DiffSide;
 use shared_types::provider::ProviderThreadAnchor;
@@ -446,9 +446,9 @@ impl GithubAdapter {
         body: &str,
     ) -> Result<WriteOutcome<shared_types::IssueComment>> {
         let body = comment_body(body, BODY_FIELD)?;
-        let mut path = self.repository_path(repository).await?;
-        path.extend(["issues".into(), positive_number(number)?, "comments".into()]);
-        let outcome = self.client().post(&borrow_path(&path), json!({ "body": body })).await?;
+        let path = self.repository_path(repository).await?;
+        let number = positive_number(number)?;
+        let outcome = post_comment(self.client(), path, number, "comments", body).await?;
         map_write(outcome, |value| {
             crate::provider_issues::github_comment(value)?.ok_or_else(|| wire::rejected("comment"))
         })

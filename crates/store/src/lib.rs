@@ -299,9 +299,8 @@ pub use schema::{
     WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key, worktree_view_state_key,
 };
 pub use view_state::{
-    WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateLoad,
-    WorktreeViewStateRead, get_worktree_view_state, load_worktree_view_states,
-    patch_worktree_view_state,
+    WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateRead,
+    get_worktree_view_state, patch_worktree_view_state,
 };
 
 pub use provider_profiles::{
@@ -326,7 +325,7 @@ pub use sql::AccountRegistryMutation;
 pub use agent_records::{
     StoredAgentRunDelivery, StoredDeliveredCommits, StoredDeliveredPullRequest, StoredDeliveryMerge,
 };
-pub use job_sequence_ledger::{JobSequenceLedger, LedgerHighWater, MAX_ADMITTED_QUERY_KEYS};
+pub use job_sequence_ledger::{JobSequenceLedger, MAX_ADMITTED_QUERY_KEYS};
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::AgentRunTool;
 pub use sql::agent_run_spending::{RunSpending, SpendingAdmission};

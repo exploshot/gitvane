@@ -34,6 +34,17 @@ pub struct IssueRows {
 pub type IssueReport = dyn Fn(ProviderIssue) -> Result<()> + Send + Sync;
 pub(crate) type RowsReport<'a> = dyn Fn(&[Value]) -> Result<()> + Send + Sync + 'a;
 
+pub(crate) async fn post_issue_comment(
+    client: &ApiClient,
+    mut path: Vec<String>,
+    number: String,
+    endpoint: &str,
+    body: String,
+) -> Result<WriteOutcome<Value>> {
+    path.extend([GITHUB_ISSUE_PATH.to_owned(), number, endpoint.to_owned()]);
+    client.post(&crate::github::borrow_path(&path), serde_json::json!({ "body": body })).await
+}
+
 pub async fn issue_rows(client: &ApiClient, path: &[&str]) -> Result<IssueRows> {
     issue_rows_reporting(client, path, &|_| Ok(())).await
 }

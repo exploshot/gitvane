@@ -19,7 +19,7 @@ use crate::github_mutations::{MutatedNode, ReviewThreadDraft, comment_body};
 use crate::github_review_comment::{
     GithubCommentDetail, GithubReviewComment, GithubReviewThread, GithubThreadDetail,
 };
-use crate::provider_issues::comment_rows;
+use crate::provider_issues::{comment_rows, post_issue_comment as post_comment};
 use crate::wire;
 
 const MINIMUM_RANGE_MAJOR: u64 = 16;
@@ -60,7 +60,6 @@ impl ForgejoAdapter {
         Ok(rows)
     }
 
-    // A new review publishes the pending one of the same author.
     async fn require_no_pending_review(&self, pull: &[String]) -> Result<()> {
         for row in self.review_rows(pull).await? {
             if parse_review(&row)?.verdict == ReviewVerdict::Pending && self.is_viewer(&row)? {
@@ -362,8 +361,7 @@ impl ForgejoAdapter {
         let body = pre_send(comment_body(body, "body"))?;
         let number = pre_send(positive_number(number))?;
         let base = pre_send(self.rest().repository_path(repository).await)?;
-        let path = extended(&base, &[ISSUES_SEGMENT, &number, COMMENTS_SEGMENT]);
-        self.client().post(&borrow_path(&path), json!({ "body": body })).await
+        post_comment(self.client(), base, number, COMMENTS_SEGMENT, body).await
     }
 
     fn review_threads(

@@ -33,6 +33,8 @@ const NETWORK_MODE: &str = "networkMode";
 const NETWORK_MODE_ONLINE: &str = "online";
 const NETWORK_MODE_OFFLINE: &str = "offline";
 const RETIRED_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
+const SANDBOXING_TABLE: &str = "sandboxing";
+const RETIRED_BACKEND_KEY: &str = "isolationBackend";
 const LEGACY_RECORD_OPERATION: &str = "legacy_app_settings_upgrade";
 const LEGACY_FLAG_NOT_BOOLEAN: &str = "legacy dependency flag must be a boolean";
 const OLDEST_READABLE_VERSION: i64 = 1;
@@ -246,6 +248,11 @@ fn legacy_json_flag(
 }
 
 pub(crate) fn upgrade_legacy_record(mut record: serde_json::Value) -> Result<serde_json::Value> {
+    if let Some(sandboxing) =
+        record.get_mut(SANDBOXING_TABLE).and_then(serde_json::Value::as_object_mut)
+    {
+        sandboxing.remove(RETIRED_BACKEND_KEY);
+    }
     let Some(table) = record.get_mut(DEPENDENCY_TABLE).and_then(serde_json::Value::as_object_mut)
     else {
         return Ok(record);
@@ -271,8 +278,15 @@ fn upgrade_document(path: &Path, text: String, scope: SettingScope) -> Result<St
     let mut document: DocumentMut = text.parse().map_err(|error: toml_edit::TomlError| {
         rejection(path, &text, error.span(), error.message().to_owned())
     })?;
-    let retired = scope == SettingScope::Repository
-        && document.as_table_mut().remove(RETIRED_SANDBOX_KEY).is_some();
+    let retired = match scope {
+        SettingScope::Repository => document.as_table_mut().remove(RETIRED_SANDBOX_KEY),
+        SettingScope::Global => document
+            .as_table_mut()
+            .get_mut(SANDBOXING_TABLE)
+            .and_then(Item::as_table_like_mut)
+            .and_then(|table| table.remove(RETIRED_BACKEND_KEY)),
+    }
+    .is_some();
     let text = if retired { document.to_string() } else { text };
     let version = document.as_table().get(VERSION_KEY).and_then(Item::as_integer);
     let legacy_file = version

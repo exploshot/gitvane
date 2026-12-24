@@ -389,6 +389,8 @@ impl Render for ReviewView {
                 | RepositoryPullRequestsAction::SubmitViewName
                 | RepositoryPullRequestsAction::CancelViewName
                 | RepositoryPullRequestsAction::RemoveView(_)
+                | RepositoryPullRequestsAction::StartLocal
+                | RepositoryPullRequestsAction::EscapeLocal
                 | RepositoryPullRequestsAction::CreateLocal
                 | RepositoryPullRequestsAction::CancelLocal
                 | RepositoryPullRequestsAction::SetLocalMenu(_)

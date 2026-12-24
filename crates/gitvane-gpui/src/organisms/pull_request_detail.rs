@@ -331,8 +331,7 @@ fn side_sections(
     let labels = detail.labels.as_deref().filter(|labels| row.is_open() || !labels.is_empty());
     let reviewers: Vec<&ReviewerView> = detail.reviewers.iter().flatten().collect();
     let assignees = detail.assignees.as_ref().filter(|assignees| !assignees.is_empty());
-    let stack_expanded = matches!(props.stack, crate::model::ReviewStackNav::Pending)
-        || !props.stack.layers().is_empty();
+    let stack_expanded = !matches!(props.stack, crate::model::ReviewStackNav::Absent);
     [
         detail
             .branches

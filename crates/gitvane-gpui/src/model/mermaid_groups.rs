@@ -333,17 +333,22 @@ pub(super) fn placed_group(title: &str, a: Axes, b: Axes) -> PlacedNode {
 }
 
 impl PlacedNode {
-    pub(crate) fn group_title_origin(
-        &self,
-        segments: impl Iterator<Item = (crate::model::Vertex, crate::model::Vertex)> + Clone,
-    ) -> crate::model::Vertex {
-        let size = crate::model::label_size(&self.label);
+    pub(crate) fn title_origin(&self) -> crate::model::Vertex {
+        let width = crate::model::label_size(&self.label).0;
         let left = self.center.0 - self.size.0 / 2.0 + theme::DIAGRAM_GROUP_PAD_PX;
-        let right =
-            (self.center.0 + self.size.0 / 2.0 - theme::DIAGRAM_GROUP_PAD_PX - size.0).max(left);
-        let top = self.center.1 - self.size.1 / 2.0;
-        let collisions = |x| {
-            let title = crate::model::Rect::new(x, top, size.0, size.1);
+        let right = self.center.0 + self.size.0 / 2.0 - theme::DIAGRAM_GROUP_PAD_PX - width;
+        (if self.title_right { right.max(left) } else { left }, self.center.1 - self.size.1 / 2.0)
+    }
+
+    pub(super) fn avoid_title_crossings(
+        &mut self,
+        segments: impl Iterator<Item = (crate::model::Vertex, crate::model::Vertex)> + Clone,
+    ) {
+        let size = crate::model::label_size(&self.label);
+        let mut collisions = |title_right| {
+            self.title_right = title_right;
+            let at = self.title_origin();
+            let title = crate::model::Rect::new(at.0, at.1, size.0, size.1);
             segments
                 .clone()
                 .filter(|(a, b)| {
@@ -358,6 +363,7 @@ impl PlacedNode {
                 })
                 .count()
         };
-        (if collisions(left) <= collisions(right) { left } else { right }, top)
+        let (left, right) = (collisions(false), collisions(true));
+        self.title_right = right < left;
     }
 }

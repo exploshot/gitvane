@@ -128,7 +128,7 @@ fn canvas(diagram: &DiagramLayout, scale: f32) -> Div {
             scale,
         ))
         .children(diagram.groups.iter().map(|group| {
-            let at = group.group_title_origin(diagram.strokes.iter().copied());
+            let at = group.title_origin();
             positioned_text(
                 scaled(at, scale),
                 scaled(label_size(&group.label), scale),

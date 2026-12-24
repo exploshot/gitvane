@@ -131,7 +131,7 @@ fn saved_row(saved: &SavedToolApproval, on_action: &Handler) -> Div {
         let now = crate::model::times::epoch_seconds(std::time::SystemTime::now());
         Some(
             meta_text(crate::model::times::relative_short(seconds, now))
-                .id((agent_tooling_take_back_id(&saved.id), "saved-time"))
+                .id((gpui::ElementId::from(agent_tooling_take_back_id(&saved.id)), "saved-time"))
                 .hint(exact),
         )
     });

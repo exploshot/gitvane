@@ -8,6 +8,47 @@ const MAX_BACKOFF_SHIFT: u32 = 6;
 pub const MAX_BACKOFF_SECONDS: i64 = 3_600;
 const HOST_KEY_ERROR: &str = "transport_host_key";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkMetering {
+    Metered,
+    NotMetered,
+    Unknown,
+}
+
+#[cfg(target_os = "linux")]
+pub fn network_metering() -> NetworkMetering {
+    use dbus::blocking::Connection;
+    use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
+    use std::time::Duration;
+
+    const DESTINATION: &str = "org.freedesktop.NetworkManager";
+    const PATH: &str = "/org/freedesktop/NetworkManager";
+    const PROPERTY: &str = "Metered";
+    const TIMEOUT: Duration = Duration::from_secs(1);
+    const YES: u32 = 1;
+    const NO: u32 = 2;
+    const GUESS_YES: u32 = 3;
+    const GUESS_NO: u32 = 4;
+
+    let metered = Connection::new_system().and_then(|connection| {
+        connection.with_proxy(DESTINATION, PATH, TIMEOUT).get::<u32>(DESTINATION, PROPERTY)
+    });
+    match metered {
+        Ok(YES | GUESS_YES) => NetworkMetering::Metered,
+        Ok(NO | GUESS_NO) => NetworkMetering::NotMetered,
+        Ok(_) => NetworkMetering::Unknown,
+        Err(error) => {
+            tracing::debug!(%error, "automatic fetch network metering unavailable");
+            NetworkMetering::Unknown
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn network_metering() -> NetworkMetering {
+    NetworkMetering::Unknown
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemoteFetchState {
     pub last_start: Option<i64>,
@@ -53,12 +94,14 @@ impl RemoteFetchState {
 
 pub fn next_fetch(
     now: i64,
+    network: NetworkMetering,
     settings: &AutomaticFetchSettings,
     remotes: &[(PathBuf, String, RemoteFetchState)],
     active: Option<&Path>,
     open_tabs: &[PathBuf],
 ) -> Option<usize> {
-    if settings.scope == FetchScope::Off
+    if network == NetworkMetering::Metered
+        || settings.scope == FetchScope::Off
         || remotes.iter().filter(|(_, _, state)| state.running).count() >= MAX_IN_FLIGHT
         || remotes
             .iter()

@@ -32,6 +32,9 @@ store = { workspace = true }
 team-docs = { workspace = true }
 getrandom = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = { workspace = true }
+
 [dev-dependencies]
 git2 = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "test-util"] }

@@ -1300,6 +1300,7 @@ impl AppShell {
     fn automatic_fetch_tick(
         &mut self,
         settings: shared_errors::Result<AppSettings>,
+        network: workspace_runtime::automatic_fetch::NetworkMetering,
         cx: &mut Context<Self>,
     ) {
         let settings = match settings {
@@ -1342,6 +1343,7 @@ impl AppShell {
             .collect();
         if let Some(index) = workspace_runtime::automatic_fetch::next_fetch(
             now,
+            network,
             &settings.automatic_fetch,
             &remotes,
             active.as_deref(),
@@ -1416,7 +1418,12 @@ impl AppShell {
                         app_settings(&store)
                     })
                     .await;
-                shell.update(cx, |shell, cx| shell.automatic_fetch_tick(settings, cx));
+                let network = cx
+                    .background_spawn(async {
+                        workspace_runtime::automatic_fetch::network_metering()
+                    })
+                    .await;
+                shell.update(cx, |shell, cx| shell.automatic_fetch_tick(settings, network, cx));
             }
         })
         .detach();

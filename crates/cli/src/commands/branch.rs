@@ -618,7 +618,11 @@ async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Ou
             if let Some(path) = &outcome.removed_worktree_path {
                 text.push_str(&format!("Removed worktree {}\n", views::sanitize(path)));
             }
-            text.push_str(REMOVAL_UNDO_HINT);
+            let undoable =
+                outcome.cleanup_recovery.iter().all(|entry| entry.path != outcome.branch_name);
+            if undoable {
+                text.push_str(REMOVAL_UNDO_HINT);
+            }
             for recovery in &outcome.cleanup_recovery {
                 let path = views::sanitize(&recovery.path);
                 text.push_str(&match &recovery.detail {

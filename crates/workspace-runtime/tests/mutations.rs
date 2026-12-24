@@ -638,9 +638,9 @@ async fn a_deletion_whose_undo_step_stays_incomplete_names_the_last_commit() {
         expected_tip_oid: None,
     };
     let error = execute_mutation(
-        scope,
+        scope.clone(),
         &scheduler,
-        path,
+        path.clone(),
         MutationOperation::DeleteBranch { request },
         None,
     )
@@ -655,6 +655,29 @@ async fn a_deletion_whose_undo_step_stays_incomplete_names_the_last_commit() {
     };
     assert_eq!((branch.as_str(), tip), ("unfinished", head.id().to_string()));
     assert!(repository.find_branch("unfinished", git2::BranchType::Local).is_err());
+
+    std::fs::remove_file(&journal).unwrap();
+    repository.branch("unfinished-worktree", &head, false).unwrap();
+    let removal = MutationOperation::RemoveBranchAndWorktree {
+        base_ref: repository.head().unwrap().shorthand().unwrap().to_owned(),
+        request: shared_types::BranchRemovalRequest {
+            branch_name: "unfinished-worktree".into(),
+            observed_tip_oid: head.id().to_string(),
+            observed_verdict: shared_types::BranchHygieneVerdict::Fresh,
+        },
+    };
+    let removed = execute_mutation(scope, &scheduler, path, removal, None)
+        .await
+        .unwrap()
+        .into_remove_branch_and_worktree()
+        .unwrap();
+    let [recovery] = removed.cleanup_recovery.as_slice() else {
+        panic!("{removed:?}");
+    };
+    assert_eq!(
+        recovery.recovery_command,
+        ["git", "branch", "unfinished-worktree", &head.id().to_string()]
+    );
 }
 
 #[tokio::test]

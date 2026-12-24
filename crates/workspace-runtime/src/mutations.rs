@@ -1109,7 +1109,7 @@ where
                 };
                 result = Some(admission.with_binding(|| {
                     let scope = crate::undo::undo_scope(path, &operation);
-                    crate::undo::journalled(path, scope, environment, dispatch)
+                    crate::undo::journalled_mutation(path, scope, environment, dispatch)
                 })?);
                 Ok(())
             });
@@ -1125,10 +1125,13 @@ where
                 tracing::info!("worktree files are deleted after the caller left");
             }
             executed?;
-            let mut result = result.ok_or_else(|| Error::Validation {
+            let (mut result, missing) = result.ok_or_else(|| Error::Validation {
                 reason: "mutation publication returned no result".to_owned(),
             })?;
             crate::lease_gate::discard_removed_worktrees(&scope, &admission, removed, &mut result)?;
+            if let Some(missing) = missing {
+                crate::undo::report_missing_step(&mut result, missing)?;
+            }
             Ok(result)
         })
         .await;

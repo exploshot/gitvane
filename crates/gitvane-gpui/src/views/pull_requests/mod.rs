@@ -1132,7 +1132,7 @@ impl PullRequestPanel {
     }
 
     fn shown_width(&self, side: SplitSide, window: &Window) -> f32 {
-        let available = f32::from(window.viewport_size().width) - theme::PANE_RAIL_PX;
+        let available = crate::views::stage_width(window);
         let nav = self.nav.fit(SplitSide::Sidebar, theme::PANE_DETAIL_MIN_PX, available);
         match side {
             SplitSide::Sidebar => nav,

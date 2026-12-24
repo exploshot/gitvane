@@ -51,3 +51,7 @@ pub use settings::{
 };
 pub use spaces::{SpaceSettingsRequested, SpacesView};
 pub use status_footer::StatusFooter;
+
+fn stage_width(window: &gpui::Window) -> f32 {
+    f32::from(window.viewport_size().width) - crate::theme::STAGE_CHROME_PX
+}

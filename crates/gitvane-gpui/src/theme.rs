@@ -780,6 +780,7 @@ pub const COLOR_SWATCH_PX: f32 = 22.0;
 pub const COLOR_SWATCH_RING_PX: f32 = 2.0;
 pub const PANEL_BORDER_PX: f32 = 1.0;
 pub const ISLAND_GAP_PX: f32 = 10.0;
+pub const STAGE_CHROME_PX: f32 = PANE_RAIL_PX + 2.0 * ISLAND_GAP_PX;
 pub const TOOLBAR_DIVIDER_HEIGHT_PX: f32 = 18.0;
 pub const TOOLBAR_COMPACT_BELOW_PX: f32 = 1400.0;
 pub const FOCUS_RING_PX: f32 = 2.0;

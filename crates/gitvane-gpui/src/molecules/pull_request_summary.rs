@@ -3,8 +3,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
 use gpui_base::v_flex;
 
-use crate::atoms::{avatar, badge, meta_text};
+use crate::atoms::{TooltipExt, avatar, badge, meta_text};
 use crate::copy;
+use crate::element_ids::pull_request_ci_badge_id;
 use crate::model::{PullRequestRowView, initials, state_pill};
 use crate::theme;
 
@@ -15,7 +16,16 @@ pub fn pr_state_badges(row: &PullRequestRowView) -> Vec<AnyElement> {
         .map(state_pill)
         .map(|pill| badge(pill.label, pill.tone).into_any_element())
         .into_iter()
-        .chain(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone).into_any_element()))
+        .chain(row.pills.iter().map(|pill| {
+            let shown = badge(pill.label.clone(), pill.tone);
+            match row.detail.ci.as_ref().filter(|ci| ci.pill == *pill) {
+                Some(ci) => shown
+                    .id(pull_request_ci_badge_id(&row.key))
+                    .card_hint(ci.card.clone())
+                    .into_any_element(),
+                None => shown.into_any_element(),
+            }
+        }))
         .chain(
             row.detail
                 .mergeability

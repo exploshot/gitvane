@@ -5351,8 +5351,8 @@ impl RepositoryView {
             id,
             active,
             side.axis(),
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                this.begin_drag(side, event, cx)
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.begin_drag(side, event, window, cx)
             }),
             cx.listener(move |this, _: &ClickEvent, _, cx| this.reset_split(side, cx)),
         )
@@ -5372,13 +5372,22 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
+    fn begin_drag(
+        &mut self,
+        side: SplitSide,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let size = match side {
             SplitSide::Sidebar => self.sidebar.width(),
             SplitSide::Inspector => self.inspector.width(),
             SplitSide::PullRequest => self.pull_request_detail.width(),
             SplitSide::Diff => self.diff_height,
-            SplitSide::ReviewTree | SplitSide::ReviewSide | SplitSide::ReviewPreview => {
+            SplitSide::ReviewSide => {
+                self.review_panes.side_width(crate::views::stage_width(window))
+            }
+            SplitSide::ReviewTree | SplitSide::ReviewPreview => {
                 self.review_panes.layout(side).width()
             }
         };
@@ -6644,7 +6653,7 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return Some(Empty.into_any_element());
         };
-        let width = f32::from(window.viewport_size().width) - self.sidebar.rendered_width();
+        let width = crate::views::stage_width(window) - self.sidebar.rendered_width();
         let panel = self.issues_panel(&data.branches, width, cx).flex_1().min_h_0();
         Some(Self::fixed_subview_body(self.subview, panel).size_full().into_any_element())
     }
@@ -6658,7 +6667,7 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return Some(Empty.into_any_element());
         };
-        let width = f32::from(window.viewport_size().width) - self.sidebar.rendered_width();
+        let width = crate::views::stage_width(window);
         Some(self.pull_requests_surface(&data.branches, width, cx).into_any_element())
     }
 
@@ -6942,7 +6951,7 @@ impl Render for RepositoryView {
             self.keep_selection_in_view();
             self.graph_columns.set_lane_count(self.graph.lane_count());
             self.graph_columns.set_available(
-                f32::from(window.viewport_size().width)
+                crate::views::stage_width(window)
                     - self.sidebar.rendered_width()
                     - self.inspector.rendered_width(),
             );

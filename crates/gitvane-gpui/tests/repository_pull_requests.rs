@@ -873,19 +873,26 @@ fn ci_rollup_keeps_its_verdict_and_omits_contradictory_counts() {
         );
         let ci = row.detail.ci.as_ref().expect("provider CI verdict");
         assert_eq!(ci.status, status);
-        assert_eq!(ci.pill.label, rollup);
+        let label = if status == StatusKind::Success {
+            copy::PR_CHECKS_PASSED
+        } else {
+            copy::PR_CHECKS_FAILED
+        };
+        assert_eq!(ci.pill.label, label);
         assert!(!row.pills.is_empty());
         assert!(row.pills.contains(&ci.pill));
         assert_eq!(
             ci.counts.map(|counts| (counts.passed, counts.failed, counts.pending)),
             shows_counts.then_some((passed, failed, pending)),
         );
-        let mut card = TooltipCard::titled(rollup);
+        let mut card = TooltipCard::titled(label);
         if shows_counts {
             card = card
                 .row(copy::REPO_PR_CHECKS_PASSED, passed.to_string())
                 .row(copy::REPO_PR_CHECKS_FAILED, failed.to_string())
                 .row(copy::REPO_PR_CHECKS_PENDING, pending.to_string());
+        } else {
+            card = card.row(copy::PR_CHECKS_REPORTED_BY_HOST, copy::PR_CHECKS_COUNTS_MISSING);
         }
         assert_eq!(ci.card, card);
         let mut detail = row.detail.clone();

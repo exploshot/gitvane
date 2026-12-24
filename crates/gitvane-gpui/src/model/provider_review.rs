@@ -44,7 +44,7 @@ use crate::model::file_tree::{DetailRow, FileTree, TreePath};
 use crate::model::issue_ranges::{merged_issue_keys, referenced_issue_keys};
 use crate::model::person_picture::{email_picture, login_picture};
 use crate::model::pr_list_query::RowFacts;
-use crate::model::pull_requests::{CiCounts, checks_ci, row_ci, unsuccessful_checks};
+use crate::model::pull_requests::{CiCounts, RowCi, checks_ci, row_ci, unsuccessful_checks};
 use crate::model::rebase::short_oid;
 use crate::model::recency_cache::RecencyCache;
 use crate::model::release::natural;
@@ -55,8 +55,8 @@ use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestHead, PullRequestRowDetail,
     PullRequestRowView, ReviewMarks, ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor,
-    ThreadComposeKind, ThreadSlot, ThreadWrite, ViewerSignals, WriteKey, anchored_original,
-    card_thread_block, parse_hunk, place, state_pill, wrapping_step,
+    ThreadComposeKind, ThreadSlot, ThreadWrite, TooltipCard, ViewerSignals, WriteKey,
+    anchored_original, card_thread_block, parse_hunk, place, state_pill, wrapping_step,
 };
 use crate::model::{
     Before, Emphasis, SyntaxLanguage, diff_text, recolor_sourced, sourced_emphases, syntax_language,
@@ -68,6 +68,7 @@ fn thread_write_unavailable() -> Error {
 }
 
 const CHECK_BAR_MIN_PERCENT: f32 = 4.0;
+const NAMED_CHECKS_MAX: usize = 5;
 const REVIEW_ISSUE_MENU_LIMIT: usize = 50;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1795,19 +1796,42 @@ impl ProviderReviewModel {
         let unsuccessful = unsuccessful_checks(failed, cancelled);
         if row.detail.checks_block.is_none() {
             row.detail.unsuccessful_checks = Some(unsuccessful);
-            row.detail.ci = checks_ci(CiCounts { passed, failed, cancelled, pending });
+            let ci = checks_ci(CiCounts { passed, failed, cancelled, pending });
+            row.set_ci(ci.map(|ci| RowCi { card: self.name_unsuccessful(ci.card), ..ci }));
             row.detail.checks = Some(copy::repo_pr_checks(passed, failed, cancelled, pending));
         } else {
             row.detail.unsuccessful_checks =
                 row.detail.unsuccessful_checks.max((unsuccessful > 0).then_some(unsuccessful));
         }
         if self.checks_coverage == ChecksCoverage::ForkOnly {
-            row.detail.ci = Some(row_ci(FORK_PIPELINE_NOT_COUNTED.to_owned(), None));
+            row.set_ci(Some(row_ci(FORK_PIPELINE_NOT_COUNTED.to_owned(), None)));
         }
         if row.detail.conflicts.is_some() || row.detail.mergeability.is_some() {
             row.detail.refresh_mergeability();
         }
         Some(row)
+    }
+
+    fn name_unsuccessful(&self, card: TooltipCard) -> TooltipCard {
+        let current = self.checks.iter().filter(|check| !check.outdated);
+        let unsuccessful: Vec<_> = [
+            (ReviewCheckState::Failed, copy::REVIEW_CHECK_FAILED),
+            (ReviewCheckState::Cancelled, copy::REVIEW_CHECK_CANCELLED),
+        ]
+        .into_iter()
+        .flat_map(|(state, label)| {
+            current
+                .clone()
+                .filter(move |check| check.state == state)
+                .map(move |check| (label, check.name.to_string()))
+        })
+        .collect();
+        let hidden = unsuccessful.len().saturating_sub(NAMED_CHECKS_MAX);
+        let named = unsuccessful
+            .into_iter()
+            .take(NAMED_CHECKS_MAX)
+            .fold(card, |card, (label, name)| card.row(label, name));
+        if hidden > 0 { named.row(copy::PR_CHECKS_MORE, hidden.to_string()) } else { named }
     }
 
     fn unlisted_row(&self, request: &ProviderChangeRequest) -> PullRequestRowView {

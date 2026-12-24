@@ -278,6 +278,11 @@ pub(super) fn author_text(author: Option<&str>) -> String {
     }
 }
 
+const ROLLUP_FAILURE: &str = "failure";
+const ROLLUP_RUNNING: &str = "running";
+const ROLLUP_CANCELLED: &str = "cancelled";
+const ROLLUP_SUCCESS: &str = "success";
+
 pub(super) fn ci_pill(label: String) -> PillView {
     let tone = match ci_tone(&label) {
         alert @ (BadgeTone::Danger | BadgeTone::Warning) => alert,
@@ -287,7 +292,16 @@ pub(super) fn ci_pill(label: String) -> PillView {
 }
 
 fn ci_text(rollup: String) -> String {
-    if rollup == FORK_PIPELINE_NOT_COUNTED { copy::PR_CI_IN_FORK.to_owned() } else { rollup }
+    let text = match CheckOutcome::of(&rollup) {
+        CheckOutcome::Passed => copy::PR_CHECKS_PASSED,
+        CheckOutcome::Failed => copy::PR_CHECKS_FAILED,
+        CheckOutcome::Cancelled => copy::PR_CHECKS_CANCELLED,
+        CheckOutcome::Running => copy::PR_CHECKS_RUNNING,
+        CheckOutcome::Pending => copy::PR_CHECKS_WAITING,
+        CheckOutcome::Neutral if rollup == FORK_PIPELINE_NOT_COUNTED => copy::PR_CI_IN_FORK,
+        CheckOutcome::Neutral | CheckOutcome::Unknown => return rollup,
+    };
+    text.to_owned()
 }
 
 pub(super) fn change_pill(additions: i64, deletions: i64) -> PillView {
@@ -328,7 +342,8 @@ pub(super) fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
             };
             settled.row(copy::REPO_PR_CHECKS_PENDING, pending.to_string())
         }
-        None => title,
+        None if rollup == FORK_PIPELINE_NOT_COUNTED => title,
+        None => title.row(copy::PR_CHECKS_REPORTED_BY_HOST, copy::PR_CHECKS_COUNTS_MISSING),
     };
     RowCi {
         tone: ci_tone(&rollup),
@@ -340,18 +355,18 @@ pub(super) fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
 }
 
 pub(super) fn checks_ci(counts: CiCounts) -> Option<RowCi> {
-    let (rollup, tone) = if counts.failed > 0 {
-        (copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
+    let rollup = if counts.failed > 0 {
+        ROLLUP_FAILURE
     } else if counts.pending > 0 {
-        (copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
+        ROLLUP_RUNNING
     } else if counts.cancelled.is_some_and(|count| count > 0) {
-        (copy::REVIEW_CHECK_CANCELLED, BadgeTone::Warning)
+        ROLLUP_CANCELLED
     } else if counts.passed > 0 {
-        (copy::REVIEW_CHECK_PASSED, BadgeTone::Success)
+        ROLLUP_SUCCESS
     } else {
         return None;
     };
-    Some(RowCi { tone, ..row_ci(rollup.to_owned(), Some(counts)) })
+    Some(row_ci(rollup.to_owned(), Some(counts)))
 }
 
 fn label_color(color: &str) -> Option<u32> {
@@ -732,6 +747,32 @@ pub enum PullRequestCardState {
 }
 
 impl PullRequestRowView {
+    pub(super) fn set_ci(&mut self, ci: Option<RowCi>) {
+        let shown = self
+            .detail
+            .ci
+            .as_ref()
+            .and_then(|previous| self.pills.iter().position(|pill| *pill == previous.pill));
+        match (shown, &ci) {
+            (Some(index), Some(ci)) => self.pills[index] = ci.pill.clone(),
+            (Some(index), None) => {
+                self.pills.remove(index);
+            }
+            (None, Some(ci)) => {
+                let size = self.detail.change.and_then(|change| {
+                    let size = change_pill(change.additions, change.deletions);
+                    self.pills.iter().position(|pill| *pill == size)
+                });
+                match size {
+                    Some(index) => self.pills.insert(index, ci.pill.clone()),
+                    None => self.pills.push(ci.pill.clone()),
+                }
+            }
+            (None, None) => {}
+        }
+        self.detail.ci = ci;
+    }
+
     pub fn apply_review_verdict(&mut self, verdict: ReviewVerdict) {
         let Some(decision) = verdict.decision() else {
             return;

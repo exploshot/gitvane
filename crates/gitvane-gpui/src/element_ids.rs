@@ -456,6 +456,7 @@ const PR_BADGE_PREFIX: &str = "pr-badge-";
 formatted_id!(pull_request_badge_id(key: &str) -> SharedString, "{PR_BADGE_PREFIX}{key}");
 formatted_id!(stack_badge_focus_id(row_id: &str, key: &str) -> SharedString, "{row_id}/{}", pull_request_badge_id(key));
 formatted_id!(pull_request_author_id(key: &str) -> SharedString, "{PR_ROW_PREFIX}{key}{PR_AUTHOR_SUFFIX}");
+formatted_id!(pull_request_ci_badge_id(key: &str) -> SharedString, "{PR_BADGE_PREFIX}{key}{PR_CI_SUFFIX}");
 formatted_id!(pull_request_ci_id(key: &str) -> SharedString, "{PR_ROW_PREFIX}{key}{PR_CI_SUFFIX}");
 
 pub const FOOTER_JOBS_ID: &str = "footer-jobs";

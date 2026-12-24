@@ -584,7 +584,10 @@ pub(crate) fn check_rebase_changes(repo: &Repository, to: Oid) -> Result<(), Err
         .map(|from| repo.merge_base(from, to))
         .transpose()
         .map_err(|error| git_err(SWITCH, error))?;
-    if blockers(repo, base, to)?.is_empty() {
+    let index = repo.index().map_err(|error| git_err(SWITCH, error))?;
+    if blockers(repo, base, to)?.is_empty()
+        && crate::discard::marked_changes(repo, &index)?.is_empty()
+    {
         return Ok(());
     }
     let found = integration_blockers(repo, to, IntegrationChangesMode::Rebase)?;

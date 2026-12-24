@@ -971,6 +971,32 @@ fn a_phone_pull_is_refused_over_an_edit_hidden_as_assume_unchanged() {
 }
 
 #[test]
+fn an_app_rebase_pull_asks_over_an_edit_hidden_as_assume_unchanged() {
+    let fixture = BareRemoteFixture::new("pull-app-hidden");
+    fixture.diverge();
+    let status = Command::new("git")
+        .current_dir(fixture.local.workdir().unwrap())
+        .args(["update-index", "--assume-unchanged", TRACKED_FILE])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    write_file(fixture.local.workdir().unwrap(), TRACKED_FILE, "a hidden edit\n");
+    let error = git_engine::pull_branch_with_checkpoint(
+        path(&fixture),
+        &PullRequest { target: None, expected_branch: None, policy: PullPolicy::Rebase },
+        &Credentials::default(),
+        &|| false,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Disabled,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::SwitchMutationRefused { .. }), "{error:?}");
+    let held = fixture.local.workdir().unwrap().join(TRACKED_FILE);
+    assert_eq!(std::fs::read_to_string(held).unwrap(), "a hidden edit\n");
+}
+
+#[test]
 fn a_blocked_pull_merge_fetches_before_stashing_and_reports_the_kept_stash() {
     let fixture = BareRemoteFixture::new("pull-rebase-choice");
     test_support::configure_identity(&fixture.local, COMMITTER_NAME, COMMITTER_EMAIL);

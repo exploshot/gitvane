@@ -646,7 +646,7 @@ pub fn ensure_managed_review_repository(
         }
         state.waiters -= 1;
         if let Some(reason) = state.failures.get(&generation) {
-            return Err(refused(*reason));
+            return Err(refused(reason.clone()));
         }
     }
     if state.waiters == 0 {
@@ -669,7 +669,7 @@ pub fn ensure_managed_review_repository(
     state.running = false;
     if let Err(error) = &outcome {
         let reason = match error {
-            Error::ReviewRepository { reason } => *reason,
+            Error::ReviewRepository { reason } => reason.clone(),
             _ => Rejection::FetchRefused,
         };
         state.failures.insert(generation, reason);

@@ -123,8 +123,11 @@ pub fn pull_request_list(
             ))
             .into_any_element();
     }
-    empty_state(copy::PR_VIEW_EMPTY, Some(copy::PR_VIEW_EMPTY_DETAIL), PR_EMPTY_SELECTOR)
-        .into_any_element()
+    let title = match view.hidden {
+        Some(count) if count > 0 => copy::PR_FILTER_EMPTY,
+        _ => copy::PR_VIEW_EMPTY,
+    };
+    empty_state(title, None, PR_EMPTY_SELECTOR).into_any_element()
 }
 
 fn ready(view: &PullRequestCardView, rows: AnyElement, on_action: &SavedHandler) -> Div {

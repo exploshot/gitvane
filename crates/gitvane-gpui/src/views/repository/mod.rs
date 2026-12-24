@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use shared_types::repository_insights::GraphHeatMetric;
 
@@ -2287,7 +2288,11 @@ impl RepositoryView {
             return;
         }
         self.graph_insights.begin_load();
-        let loading = self.runtime.graph_date_map(self.path.clone(), snapshot);
+        let loading = self.runtime.read_operation(
+            self.path.clone(),
+            ReadOperation::GraphDateMap { snapshot },
+            ReadResult::into_graph_date_map,
+        );
         self.spawn_loading(copy::JOB_GRAPH_INSIGHTS, loading, cx, |view, outcome, _| {
             view.graph_insights.finish_load(outcome.ok())
         });
@@ -2324,12 +2329,15 @@ impl RepositoryView {
         if !self.graph_heat.is_wanted(&request) {
             return;
         }
-        let loading = self.runtime.graph_heat_range(
+        let loading = self.runtime.read_operation(
             self.path.clone(),
-            request.snapshot.clone(),
-            request.start,
-            request.count,
-            request.metric,
+            ReadOperation::GraphHeatRange {
+                snapshot: request.snapshot.clone(),
+                start: request.start,
+                count: request.count,
+                metric: request.metric,
+            },
+            ReadResult::into_graph_heat_range,
         );
         self.spawn_loading(
             copy::JOB_GRAPH_HEAT,

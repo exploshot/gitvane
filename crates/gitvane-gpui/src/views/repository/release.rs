@@ -1,6 +1,7 @@
 use gpui::{AsyncApp, ClipboardItem, Context, Stateful, WeakEntity};
 use shared_errors::Result;
 use shared_types::ChangelogReport;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
@@ -71,7 +72,11 @@ impl RepositoryView {
         };
         let runtime = self.runtime.clone();
         let path = self.path.clone();
-        let reading = runtime.changelog(path, from, to);
+        let reading = runtime.read_operation(
+            path,
+            ReadOperation::Changelog { from_ref: from, to_ref: to },
+            ReadResult::into_changelog,
+        );
         self.spawn_tracked(copy::JOB_BUILDING_RELEASE, reading, cx, move |view, outcome, cx| {
             view.apply_release(generation, outcome, cx)
         });

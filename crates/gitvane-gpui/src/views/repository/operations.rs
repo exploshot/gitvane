@@ -1,6 +1,8 @@
 use gpui::prelude::*;
 use std::path::PathBuf;
 use std::rc::Rc;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, Context, Div, Entity, InteractiveElement, KeyDownEvent,
@@ -54,7 +56,11 @@ pub(super) fn push_failure<C: AppContext>(
 impl RepositoryView {
     pub(super) fn load_recoverable(&mut self, cx: &mut Context<Self>) {
         self.load_recoveries(cx);
-        let loading = self.runtime.integration_sessions(self.path.clone());
+        let loading = self.runtime.read_operation(
+            self.path.clone(),
+            ReadOperation::BranchIntegrationSessions {},
+            ReadResult::into_branch_integration_sessions,
+        );
         self.spawn_loading(copy::JOB_LOADING_SESSIONS, loading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(sessions) => {
@@ -741,7 +747,14 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let settings_loading = honour_defaults.then(|| self.runtime.branch_integration_settings());
-        let loading = self.runtime.integration_preview(self.path.clone(), source, Some(target));
+        let loading = self.runtime.read_operation(
+            self.path.clone(),
+            ReadOperation::PreviewBranchIntegration {
+                source_ref: source,
+                target_ref: Some(target),
+            },
+            ReadResult::into_preview_branch_integration,
+        );
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -814,7 +827,11 @@ impl RepositoryView {
     }
 
     fn spawn_integrate(&mut self, request: BranchIntegrationRequest, cx: &mut Context<Self>) {
-        let working = self.runtime.integrate(self.path.clone(), request.clone());
+        let working = self.runtime.mutation_operation(
+            self.path.clone(),
+            MutationOperation::IntegrateBranches { request: request.clone() },
+            MutationResult::into_integrate_branches,
+        );
         self.spawn_tracked(copy::JOB_INTEGRATING, working, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(outcome) => match session_from_outcome(&outcome, &request) {
@@ -887,7 +904,11 @@ impl RepositoryView {
         head: String,
         cx: &mut Context<Self>,
     ) {
-        let planning = self.runtime.rebase_plan(self.path.clone(), upstream.clone(), head.clone());
+        let planning = self.runtime.read_operation(
+            self.path.clone(),
+            ReadOperation::BuildRebase { upstream_oid: upstream.clone(), head_oid: head.clone() },
+            ReadResult::into_build_rebase_plan,
+        );
         let previewing = self.runtime.preview_destructive(
             self.path.clone(),
             shared_types::DestructiveOperation::RewriteRange {
@@ -933,12 +954,15 @@ impl RepositoryView {
         else {
             return;
         };
-        let loading = self.runtime.integration_moved_commits(
+        let loading = self.runtime.read_operation(
             self.path.clone(),
-            page.source_oid.clone(),
-            page.target_oid.clone(),
-            page.offset,
-            INTEGRATION_COMMIT_PAGE_SIZE,
+            ReadOperation::BranchIntegrationMovedCommits {
+                source_oid: page.source_oid.clone(),
+                target_oid: page.target_oid.clone(),
+                offset: page.offset,
+                limit: INTEGRATION_COMMIT_PAGE_SIZE,
+            },
+            ReadResult::into_branch_integration_moved_commits,
         );
         self.spawn_tracked(
             copy::JOB_LOADING_MOVED_COMMITS,

@@ -13,7 +13,7 @@ const STOP: &str = "bisect.stop";
 const STOP_NOTICE: &str = "Ignored build output in our own worktree folder is deleted; a bisect started elsewhere is only ended and its folder stays.\n";
 const SELECT_WORKTREE: &str = "Select a bisect with --worktree";
 const STOP_CONSENT: &str = "Stopping a bisect requires --yes";
-const SAVED_NOTICE: &str = "Local changes: see gv discard list.\n";
+const SAVED_NOTICE: &str = "Local changes that could be saved: see gv discard list.\n";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum BisectCommand {

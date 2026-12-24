@@ -916,7 +916,7 @@ impl RepositoryView {
                 let weak = cx.entity().downgrade();
                 if cx
                     .try_global::<OpenRepositories>()
-                    .is_none_or(|shown| shown.0.get(&self.path) != Some(&weak))
+                    .is_none_or(|open| open.0.get(&self.path) != Some(&weak))
                 {
                     let open = &mut cx.default_global::<OpenRepositories>().0;
                     open.retain(|_, view| view.upgrade().is_some());
@@ -4912,7 +4912,7 @@ impl RepositoryView {
     pub fn branch_color(path: &str, branch: &str, cx: &App) -> usize {
         let repository = cx
             .try_global::<OpenRepositories>()
-            .and_then(|shown| shown.0.get(Path::new(path)))
+            .and_then(|open| open.0.get(Path::new(path)))
             .and_then(|view| view.upgrade());
         let trunk = repository
             .as_ref()

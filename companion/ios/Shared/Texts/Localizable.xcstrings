@@ -309,6 +309,17 @@
         }
       }
     },
+    "changeConflicted" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conflict"
+          }
+        }
+      }
+    },
     "changeCount" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -339,6 +350,72 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Changed files"
+          }
+        }
+      }
+    },
+    "changeNew" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New"
+          }
+        }
+      }
+    },
+    "changePartly" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partly staged"
+          }
+        }
+      }
+    },
+    "changesEmpty" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No changes"
+          }
+        }
+      }
+    },
+    "changesEmptyDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The working copy is clean."
+          }
+        }
+      }
+    },
+    "changesNotAllowed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Local changes for this phone in GitVane on the computer to stage and commit."
+          }
+        }
+      }
+    },
+    "changesTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changes"
           }
         }
       }
@@ -482,6 +559,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No comments."
+          }
+        }
+      }
+    },
+    "commitMessagePrompt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commit message"
+          }
+        }
+      }
+    },
+    "commitTo" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commit to %1$@"
           }
         }
       }
@@ -729,6 +828,17 @@
         }
       }
     },
+    "didChangeRepository" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changed the repository"
+          }
+        }
+      }
+    },
     "didDeny" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -780,6 +890,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Request changes"
+          }
+        }
+      }
+    },
+    "didSyncRepository" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fetched, pulled or pushed"
           }
         }
       }
@@ -2008,6 +2129,50 @@
         }
       }
     },
+    "notePushedWithoutUpstream" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pushed, but the upstream was not set."
+          }
+        }
+      }
+    },
+    "noteSwitchedStashKept" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched. Your changes are kept in a stash."
+          }
+        }
+      }
+    },
+    "noteSwitchedStashEntryKept" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched. Your changes are back in the files, but their stash could not be removed."
+          }
+        }
+      }
+    },
+    "noteHookReported" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done, but a hook of the repository reported a problem or took too long."
+          }
+        }
+      }
+    },
     "outcomeFailed" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2767,6 +2932,17 @@
         }
       }
     },
+    "refusedBranchElsewhere" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The branch is checked out in another worktree."
+          }
+        }
+      }
+    },
     "refusedCallNotWaiting" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2811,6 +2987,28 @@
         }
       }
     },
+    "refusedConflictedFile" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A conflicted file is resolved on the computer."
+          }
+        }
+      }
+    },
+    "refusedDetachedHead" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No branch is checked out. Switch to a branch first."
+          }
+        }
+      }
+    },
     "refusedDeviceLimit" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2818,6 +3016,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Too many phones are paired with this computer. Revoke one there first."
+          }
+        }
+      }
+    },
+    "refusedHookRefused" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A hook refused it. See the computer."
+          }
+        }
+      }
+    },
+    "refusedIdentityMissing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No author name and email are set on the computer."
+          }
+        }
+      }
+    },
+    "refusedLocalChanges" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commit or stash your changes first."
           }
         }
       }
@@ -2855,6 +3086,17 @@
         }
       }
     },
+    "refusedMessageInvalid" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The message is empty or too long."
+          }
+        }
+      }
+    },
     "refusedNoAddress" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2862,6 +3104,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The computer has no network address the phone could reach."
+          }
+        }
+      }
+    },
+    "refusedNoRemote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer cannot tell which remote to use."
+          }
+        }
+      }
+    },
+    "refusedNothingStaged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing is staged."
+          }
+        }
+      }
+    },
+    "refusedNothingToStash" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is nothing to stash."
           }
         }
       }
@@ -2877,6 +3152,28 @@
         }
       }
     },
+    "refusedNoUpstream" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This branch has no upstream yet. Load it again and push."
+          }
+        }
+      }
+    },
+    "refusedOperationInProgress" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A merge, rebase or similar is in progress. Finish it on the computer."
+          }
+        }
+      }
+    },
     "refusedPairing" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2884,6 +3181,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The pairing was rejected, or the code expired or was used already. Show a new code on the computer."
+          }
+        }
+      }
+    },
+    "refusedPullConflicts" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The pull has conflicts and was undone. Do it on the computer."
+          }
+        }
+      }
+    },
+    "refusedPullDiverged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The branch has diverged. Pull on the computer."
+          }
+        }
+      }
+    },
+    "refusedPushRejected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The push was rejected. Do it on the computer for now."
+          }
+        }
+      }
+    },
+    "refusedRepositoryBusy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An agent or another operation is working in this repository."
           }
         }
       }
@@ -2954,6 +3295,116 @@
         }
       }
     },
+    "refusedSigningFailed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signing failed on the computer."
+          }
+        }
+      }
+    },
+    "refusedSignInNeeded" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to the provider on the computer, then try again."
+          }
+        }
+      }
+    },
+    "refusedStashConflicts" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This stash does not fit the current files, so nothing was changed. Apply it on the computer."
+          }
+        }
+      }
+    },
+    "refusedRepositoryOutcomeUnknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer does not know whether the repository was changed. Look at it on the computer before you try again."
+          }
+        }
+      }
+    },
+    "refusedRemoteUnreachable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer cannot reach the remote."
+          }
+        }
+      }
+    },
+    "refusedCommandTimedOut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A hook or a signature took too long and was ended. Do it on the computer."
+          }
+        }
+      }
+    },
+    "refusedEndedMidway" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ended midway. Files may be partly updated; look at the computer."
+          }
+        }
+      }
+    },
+    "refusedRemoteNeedsComputer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer does not fetch this remote for a phone. Do it on the computer."
+          }
+        }
+      }
+    },
+    "refusedNoPushTarget" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git does not say where this branch would be pushed to. Look at it on the computer."
+          }
+        }
+      }
+    },
+    "refusedStashRefused" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git cannot stash these files. Look at it on the computer."
+          }
+        }
+      }
+    },
     "refusedStateChanged" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2961,6 +3412,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This changed on the computer in the meantime. Look at it again and decide anew."
+          }
+        }
+      }
+    },
+    "refusedSubmoduleChanged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A submodule has changes. Handle it on the computer."
+          }
+        }
+      }
+    },
+    "refusedSwitchBlocked" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local changes block the switch. Stash them or cancel."
+          }
+        }
+      }
+    },
+    "refusedSwitchBlockedCanCarry" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local changes block the switch. Take them along, stash them or cancel."
           }
         }
       }
@@ -3253,6 +3737,17 @@
         }
       }
     },
+    "rightChangeRepository" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change the repository"
+          }
+        }
+      }
+    },
     "rightDecideApprovals" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3359,6 +3854,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "What this phone may do"
+          }
+        }
+      }
+    },
+    "rightSyncRepository" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fetch, pull and push"
           }
         }
       }
@@ -3627,6 +4133,28 @@
         }
       }
     },
+    "stage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stage"
+          }
+        }
+      }
+    },
+    "stageAll" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stage all"
+          }
+        }
+      }
+    },
     "staleChanged" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3656,6 +4184,72 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Show current state"
+          }
+        }
+      }
+    },
+    "stashApply" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apply"
+          }
+        }
+      }
+    },
+    "stashChanges" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stash"
+          }
+        }
+      }
+    },
+    "stashChangesTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stash changes"
+          }
+        }
+      }
+    },
+    "stashMessagePrompt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Message (optional)"
+          }
+        }
+      }
+    },
+    "stashPop" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pop"
+          }
+        }
+      }
+    },
+    "stashWithNew" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stash with new files"
           }
         }
       }
@@ -3825,6 +4419,50 @@
         }
       }
     },
+    "stillWorking" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer is still working on it. Pull down later to see the result."
+          }
+        }
+      }
+    },
+    "switchBlockedCarryMeaning" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taking along keeps your changes in the files on the other branch. Stashing puts them, new files included, in a stash."
+          }
+        }
+      }
+    },
+    "switchBlockedStashMeaning" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stashing puts your changes, new files included, in a stash, then switches."
+          }
+        }
+      }
+    },
+    "switchBlockedTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local changes block the switch"
+          }
+        }
+      }
+    },
     "switchComputer" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3832,6 +4470,116 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Switch computer"
+          }
+        }
+      }
+    },
+    "switchStash" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stash changes and switch"
+          }
+        }
+      }
+    },
+    "switchTakeAlong" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Take changes along"
+          }
+        }
+      }
+    },
+    "switchToBranch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch to this branch"
+          }
+        }
+      }
+    },
+    "syncFetch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fetch"
+          }
+        }
+      }
+    },
+    "syncPull" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pull"
+          }
+        }
+      }
+    },
+    "syncPullCount" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pull %1$lld"
+          }
+        }
+      }
+    },
+    "syncPush" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push"
+          }
+        }
+      }
+    },
+    "syncPushTo" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push to %@"
+          }
+        }
+      }
+    },
+    "syncPushCountTo" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push %1$lld to %2$@"
+          }
+        }
+      }
+    },
+    "syncPublishTo" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push to %@ and set upstream"
           }
         }
       }
@@ -3920,6 +4668,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Try again"
+          }
+        }
+      }
+    },
+    "unstage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unstage"
+          }
+        }
+      }
+    },
+    "unstageAll" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unstage all"
           }
         }
       }

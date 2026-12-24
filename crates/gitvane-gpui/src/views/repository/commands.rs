@@ -408,6 +408,10 @@ impl RepositoryView {
             self.warn(copy::PULL_CANCELLED, None, cx);
             return false;
         }
+        if let Err(error @ Error::RebasedLocalChanges { .. }) = &outcome {
+            self.warn(copy::PULL_LEFT_LOCAL_CHANGES, Some(error.to_string()), cx);
+            return true;
+        }
         if outcome.as_ref().err().is_some_and(is_outcome_unknown) {
             self.warn(copy::TRANSPORT_OUTCOME_UNKNOWN, None, cx);
             return true;
@@ -512,6 +516,7 @@ fn job_outcome(outcome: &Result<TransportResult>) -> JobOutcome {
         }
         Ok(_) => JobOutcome::Finished,
         Err(error) if error.is_job_cancelled() => JobOutcome::Cancelled,
+        Err(Error::RebasedLocalChanges { .. }) => JobOutcome::Finished,
         Err(_) => JobOutcome::Failed,
     }
 }

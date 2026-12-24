@@ -31,6 +31,14 @@ pub struct SwitchWithChangesOutcome {
     pub post_checkout_warning: Option<String>,
 }
 
+impl SwitchWithChangesOutcome {
+    pub fn stash_left_aside(&self) -> Option<&StashEntry> {
+        self.stash.as_ref().filter(|stash| {
+            !self.switch_return.as_ref().is_some_and(|returned| returned.stash_oid == stash.oid)
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SwitchReturnStatus {

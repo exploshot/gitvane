@@ -11,9 +11,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::command_failure::{MAX_ERROR_CHARS, bounded_failure_detail, printable};
 use crate::git_environment::{
-    GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
+    GitEnvironmentPolicy, output_within_limit, select_repository_location, worktree_git_command,
 };
-use crate::repository::git_err;
+use crate::repository::{git_err, open_repository};
 
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
 const INVALID_SIGNATURE: &str = "commit signature is malformed";
@@ -194,11 +194,8 @@ fn write_commit(
     let trace = tempfile::NamedTempFile::new().map_err(|error| commit_error(&error.to_string()))?;
     command.env(TRACE_EVENT_ENV, trace.path());
     command.env_remove(TRACE_PARENT_NAME_ENV).env_remove(TRACE_PARENT_SID_ENV);
-    let output = command
-        .arg(MESSAGE_FLAG)
-        .arg(&request.message)
-        .output()
-        .map_err(|error| spawn_error(COMMIT, &error))?;
+    command.arg(MESSAGE_FLAG).arg(&request.message);
+    let output = output_within_limit(&mut command, COMMIT)?;
     if !output.status.success() {
         let (prefix, suffix, hook_rejected) = match attribute_hook(trace.path()) {
             Ok(HookAttribution::Hook { name, code }) => {
@@ -360,4 +357,19 @@ fn commit_error(detail: &str) -> Error {
 
 fn hook_rejection_error(detail: &str) -> Error {
     Error::Commit { detail: detail.to_string(), cause: CommitCause::HookRejected }
+}
+
+pub fn staged_fingerprint(repo_path: &str) -> Result<String, Error> {
+    let repo = open_repository(repo_path)?;
+    let index = repo.index().map_err(|error| git_err("repo_index", error))?;
+    let mut staged = Vec::new();
+    for entry in index.iter() {
+        staged.extend_from_slice(&entry.path);
+        staged.push(0);
+        staged.extend_from_slice(entry.id.as_bytes());
+        staged.extend_from_slice(&entry.mode.to_be_bytes());
+    }
+    git2::Oid::hash_object(git2::ObjectType::Blob, &staged)
+        .map(|oid| oid.to_string())
+        .map_err(|error| git_err("staged_fingerprint", error))
 }

@@ -178,7 +178,8 @@ pub use cherry_pick::{
 #[cfg(unix)]
 pub use clone_process::{CloneCancelHandle, CloneProcess, GIT_PROGRAM};
 pub use commit::{
-    amend_commit, author_signature_at, create_commit, current_author_signature, get_commit_identity,
+    amend_commit, author_signature_at, create_commit, current_author_signature,
+    get_commit_identity, staged_fingerprint,
 };
 pub use commit_graph::{
     CommitGraphBuild, CommitGraphRefSnapshot, CommitGraphSeedTip, INITIAL_COMMIT_GRAPH_NODES,
@@ -212,7 +213,7 @@ pub use discard::{delete_discard, list_discards, restore_discard};
 pub use file_inspection::{
     file_at_revision, file_blame, file_history, file_history_with_index, list_files,
 };
-pub use git_environment::{GitEnvironmentPolicy, remove_repository_location};
+pub use git_environment::{GitEnvironmentPolicy, remove_repository_location, with_process_limit};
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
     GraphPageLimits, GraphPageSession, GraphPageStore, GraphParentWalkOptions, GraphRenderState,
@@ -302,7 +303,9 @@ pub use pull::{
     PullCheckpoint, configured_pull_policy, pull_branch,
     pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_checkpoint, pull_remote_name,
 };
-pub use push_target::{configured_push_target, publish_push_target, reject_push_mapped_remote};
+pub use push_target::{
+    configured_push_target, publish_push_target, push_address_digest, reject_push_mapped_remote,
+};
 #[cfg(unix)]
 pub use rebase::verify_retained_rebase_sequencer_directory;
 #[cfg(unix)]
@@ -374,7 +377,7 @@ pub use staging::{
 };
 pub use stash::{
     StashShowConfig, apply_stash, drop_stash, list_stashes, pop_stash, save_stash,
-    stash_show_config, stash_show_patch,
+    stash_apply_would_conflict, stash_show_config, stash_show_patch,
 };
 pub use status::{
     InProgressOperations, MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS, OpenSequence,
@@ -392,7 +395,7 @@ pub use subtrees::{
     SubtreeSource, add_subtree_with_remote, list_subtrees, pull_subtree_with_remote,
     push_subtree_with_remote, subtree_push_credential_identity, subtree_source,
 };
-pub use switch::{resolve_head_state, switch_with_changes};
+pub use switch::{resolve_head_state, switch_with_changes, unborn_branch};
 pub use tags::{create_tag, delete_tag, list_tags};
 pub use team_document_refs::{
     Converged, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef, TeamDocumentReads,

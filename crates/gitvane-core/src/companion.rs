@@ -17,14 +17,15 @@ use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
 use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
 use shared_types::agent_tooling::{ToolCallAnswerer, WaitingToolCall};
 use shared_types::companion::{
-    CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionApproval,
-    CompanionCapability, CompanionChange, CompanionDevice, CompanionDeviceInfo,
+    COMPANION_FILE_STAGING_TARGET, CompanionAction, CompanionActionRecord, CompanionAnchor,
+    CompanionApproval, CompanionCapability, CompanionChange, CompanionDevice, CompanionDeviceInfo,
     CompanionDiffContent, CompanionDiffLine, CompanionDiffLineKind, CompanionFile,
     CompanionFileComment, CompanionFileDiff, CompanionIssueChange, CompanionOutcome,
-    CompanionReply, CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewComment,
-    CompanionReviewFile, CompanionReviewSummary, CompanionRun, CompanionRunStep, CompanionStatus,
-    CompanionToolCall, CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS,
-    PairingLink, bounded_host_addresses, pairing_addresses, valid_relay_scheme,
+    CompanionReply, CompanionRepository, CompanionRepositoryWork, CompanionRequest,
+    CompanionReview, CompanionReviewComment, CompanionReviewFile, CompanionReviewSummary,
+    CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall, CompanionWorktree,
+    CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS, PairingLink, bounded_host_addresses,
+    pairing_addresses, valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{ProviderChangedFile, ProviderReviewComment};
@@ -73,6 +74,7 @@ mod issues;
 mod pull_request;
 mod refresh;
 mod repository;
+mod work;
 mod writing;
 
 use repository::RepositoryRead;
@@ -145,6 +147,7 @@ impl Pairing {
     }
 }
 
+#[derive(Clone)]
 struct Right {
     store: Arc<store::SqlStore>,
     device: String,
@@ -409,6 +412,14 @@ impl CompanionHost {
 
     pub fn pairing(&self) -> Option<PairingStage> {
         self.pairing.borrow().as_ref().filter(|held| held.open()).map(|held| held.stage.clone())
+    }
+
+    pub fn pairing_remaining(&self) -> Option<Duration> {
+        self.pairing
+            .borrow()
+            .as_ref()
+            .filter(|held| held.open())
+            .map(|held| held.expires.saturating_duration_since(Instant::now()))
     }
 
     pub async fn next_pairing(&self, seen: Option<&PairingStage>) -> Option<PairingStage> {
@@ -1066,6 +1077,34 @@ impl CompanionHost {
                 let repository = self.repository_name(&write.repository)?;
                 text(&format!("{repository} {} {changed}", write.key))
             }
+            CompanionAction::Repository(write) => {
+                let changed = match &write.work {
+                    CompanionRepositoryWork::Stage { .. } => "stage",
+                    CompanionRepositoryWork::Unstage { .. } => "unstage",
+                    CompanionRepositoryWork::Commit { .. } => "commit",
+                    CompanionRepositoryWork::Stash { .. } => "stash",
+                    CompanionRepositoryWork::ApplyStash { .. } => "apply stash",
+                    CompanionRepositoryWork::PopStash { .. } => "pop stash",
+                    CompanionRepositoryWork::SwitchBranch { .. } => "switch branch",
+                    CompanionRepositoryWork::Fetch => "fetch",
+                    CompanionRepositoryWork::Pull => "pull",
+                    CompanionRepositoryWork::Push { .. } => "push",
+                };
+                let repository = self.repository_name(&write.repository)?;
+                let subject = match &write.work {
+                    CompanionRepositoryWork::SwitchBranch { target, .. } => Some(target),
+                    _ => write.branch.as_ref(),
+                };
+                let subject = subject.map_or("", String::as_str);
+                let line = format!("{repository} {changed} {subject:?}");
+                match &write.work {
+                    CompanionRepositoryWork::Stage { file: Some(_), .. }
+                    | CompanionRepositoryWork::Unstage { file: Some(_), .. } => {
+                        text(&format!("{COMPANION_FILE_STAGING_TARGET} {line}"))
+                    }
+                    _ => text(&line),
+                }
+            }
             CompanionAction::Review(review) => {
                 let written = match &review.write {
                     CompanionWrite::Reply { .. } => "reply".to_owned(),
@@ -1085,12 +1124,22 @@ impl CompanionHost {
         })
     }
 
+    async fn workspace_read(&self, device: &DeviceId, repository: &str) -> Result<CompanionReply> {
+        let rights = self.require(device)?.capabilities;
+        let read = RepositoryRead::Workspace {
+            may_change: rights.contains(&CompanionCapability::ChangeRepository),
+            may_sync: rights.contains(&CompanionCapability::SyncRepository),
+        };
+        self.repository_read(device, repository, read).await
+    }
+
     async fn prepare(
         &self,
         action: CompanionAction,
         right: Right,
         idempotency_key: String,
         target: &mut String,
+        noted: work::Noted,
     ) -> Result<Work> {
         match action {
             CompanionAction::Decide { execution, revision, approve } => {
@@ -1108,6 +1157,7 @@ impl CompanionHost {
             CompanionAction::Review(review) => self.write_review(review, right).await,
             CompanionAction::PullRequest(write) => self.change_pull_request(write, right).await,
             CompanionAction::Issue(write) => self.write_issue(write, right).await,
+            CompanionAction::Repository(write) => self.change_repository(write, right, noted).await,
         }
     }
 
@@ -1140,7 +1190,8 @@ impl CompanionHost {
             capability: record.capability,
         };
         let key = format!("{COMPANION_OPERATION}-{}-{sequence}", record.device);
-        let work = self.prepare(action, right, key, &mut record.target).await;
+        let noted = work::Noted::default();
+        let work = self.prepare(action, right, key, &mut record.target, Arc::clone(&noted)).await;
         let (log, acted) = (self.session.store(), self.acted.clone());
         settle(async move {
             let outcome = match work {
@@ -1148,7 +1199,10 @@ impl CompanionHost {
                 Err(error) => Err(error),
             };
             record.outcome = match &outcome {
-                Ok(()) => CompanionOutcome::Done,
+                Ok(()) => match noted.get() {
+                    Some(note) => CompanionOutcome::Noted { note: *note },
+                    None => CompanionOutcome::Done,
+                },
                 Err(error) => CompanionOutcome::Failed { code: error.code().to_owned() },
             };
             let finished = record.clone();
@@ -1201,7 +1255,13 @@ impl CompanionHost {
                 action.outcome == CompanionOutcome::Started && action.at_ms < since
             });
             for action in interrupted {
-                let code = rejected(CompanionRejection::OutcomeUnknown).code().to_owned();
+                let reason = match action.capability {
+                    CompanionCapability::ChangeRepository | CompanionCapability::SyncRepository => {
+                        CompanionRejection::RepositoryOutcomeUnknown
+                    }
+                    _ => CompanionRejection::OutcomeUnknown,
+                };
+                let code = rejected(reason).code().to_owned();
                 let outcome = CompanionOutcome::Failed { code };
                 let settled = CompanionActionRecord { outcome, ..action.clone() };
                 *action = store::settle_companion_action(&store, &settled)?;
@@ -1271,6 +1331,9 @@ impl CompanionHost {
             }
             CompanionRequest::Stashes { repository } => {
                 self.repository_read(&device, &repository, RepositoryRead::Stashes).await?
+            }
+            CompanionRequest::Workspace { repository } => {
+                self.workspace_read(&device, &repository).await?
             }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,

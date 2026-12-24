@@ -251,6 +251,8 @@ extension CompanionCapability {
         case .managePullRequests: .rightManagePullRequests
         case .mergePullRequests: .rightMergePullRequests
         case .writeIssues: .rightWriteIssues
+        case .changeRepository: .rightChangeRepository
+        case .syncRepository: .rightSyncRepository
         }
     }
 }
@@ -271,6 +273,8 @@ extension CompanionActionRecord {
         case (.managePullRequests, _): .didChangePullRequest
         case (.mergePullRequests, _): .didMerge
         case (.writeIssues, _): .didChangeIssue
+        case (.changeRepository, _): .didChangeRepository
+        case (.syncRepository, _): .didSyncRepository
         }
     }
 }
@@ -279,7 +283,7 @@ extension CompanionOutcome {
     var label: LocalizedStringResource {
         switch self {
         case .started: .outcomeStarted
-        case .done: .outcomeDone
+        case .done, .noted: .outcomeDone
         case .failed: .outcomeFailed
         }
     }
@@ -287,8 +291,26 @@ extension CompanionOutcome {
     var tone: Color {
         switch self {
         case .started: Palette.warning
-        case .done: Palette.success
+        case .done, .noted: Palette.success
         case .failed: Palette.danger
+        }
+    }
+
+    var isCarriedOut: Bool {
+        switch self {
+        case .done, .noted: true
+        case .started, .failed: false
+        }
+    }
+}
+
+extension CompanionWorkNote {
+    var text: LocalizedStringResource {
+        switch self {
+        case .pushedWithoutUpstream: .notePushedWithoutUpstream
+        case .switchedStashKept: .noteSwitchedStashKept
+        case .switchedStashEntryKept: .noteSwitchedStashEntryKept
+        case .hookReported: .noteHookReported
         }
     }
 }

@@ -11,8 +11,10 @@ use shared_types::{
 };
 
 use crate::discard::replaced_by_decomposed_name;
+use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 
+const HEAD: &str = "HEAD";
 const SWITCH: &str = "switch_with_changes";
 const RETURN_PREFIX: &str = "gitvane-switch-return: ";
 const STASH_MESSAGE: &str = "GitVane branch switch";
@@ -249,6 +251,13 @@ fn head_state(repo: &Repository) -> Result<(Option<Oid>, Option<String>), Error>
         }
         Err(error) => Err(git_err(SWITCH, error)),
     }
+}
+
+pub fn unborn_branch(repo_path: &str) -> Result<Option<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let head = repo.find_reference(HEAD).map_err(|error| git_err(SWITCH, error))?;
+    let target = head.symbolic_target().map_err(|error| git_err(SWITCH, error))?;
+    Ok(target.and_then(|name| name.strip_prefix(LOCAL_BRANCH_REF_PREFIX)).map(str::to_owned))
 }
 
 pub fn resolve_head_state(repo_path: &str) -> Result<(Option<String>, Option<String>), Error> {
@@ -551,11 +560,15 @@ fn apply_pending_switch_return(
         }
         restore_stash(repo_path, &stash, environment)
     };
-    apply().map(Some).map_err(|error| Error::Git {
-        operation: SWITCH,
-        detail: format!(
-            "the changes of stash {} were not restored: {error}",
-            stash.oid.chars().take(STASH_OID_PREFIX_LEN).collect::<String>()
-        ),
-    })
+    Ok(Some(match apply() {
+        Ok(returned) => returned,
+        Err(error) => SwitchReturnOutcome {
+            stash_oid: stash.oid.clone(),
+            status: SwitchReturnStatus::Kept,
+            detail: Some(format!(
+                "the changes of stash {} were not restored: {error}",
+                stash.oid.chars().take(STASH_OID_PREFIX_LEN).collect::<String>()
+            )),
+        },
+    }))
 }

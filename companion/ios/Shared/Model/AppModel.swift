@@ -23,6 +23,7 @@ enum Destination: Hashable {
     case history(CompanionRepository, reference: String?)
     case branches(CompanionRepository)
     case stashes(CompanionRepository)
+    case changes(CompanionRepository)
     case commit(CommitReference)
     case computer(Computer.ID)
 }

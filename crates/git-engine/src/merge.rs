@@ -20,6 +20,7 @@ const MERGE: &str = "merge";
 const NO_EDIT: &str = "--no-edit";
 const NO_FF: &str = "--no-ff";
 const FF_ONLY: &str = "--ff-only";
+const NO_STAT: &str = "--no-stat";
 const NO_OVERWRITE_IGNORE: &str = "--no-overwrite-ignore";
 const ABORT: &str = "--abort";
 const CONTINUE: &str = "--continue";
@@ -106,7 +107,7 @@ fn run_merge(
     crate::revision::resolve_revision(repo_path, revision)?;
     let before = head_oid(&repo)?;
     let mut command = command(&repo, environment)?;
-    command.arg(MERGE).arg(NO_EDIT);
+    command.arg(MERGE).arg(NO_EDIT).arg(NO_STAT);
     if let Some(flag) = flag {
         command.arg(flag);
     }
@@ -185,6 +186,7 @@ pub(crate) fn fast_forward_merge(
             .env(GIT_REFLOG_ACTION, PULL_REFLOG_ACTION)
             .arg(MERGE)
             .arg(FF_ONLY)
+            .arg(NO_STAT)
             .arg(NO_OVERWRITE_IGNORE)
             .arg(ARGUMENT_TERMINATOR)
             .arg(target.to_string());

@@ -133,6 +133,7 @@ pub struct TransportAuthority {
     credentials: Arc<dyn git_engine::CredentialSource>,
     vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
     data_dir: PathBuf,
+    process_limit: Option<std::time::Duration>,
 }
 impl TransportAuthority {
     pub fn new(
@@ -149,7 +150,12 @@ impl TransportAuthority {
             credentials,
             vault,
             data_dir,
+            process_limit: None,
         }
+    }
+    pub fn with_process_limit(mut self, limit: Option<std::time::Duration>) -> Self {
+        self.process_limit = limit;
+        self
     }
     pub fn with_publication_admission(mut self, admission: Arc<RepositoryAdmission>) -> Self {
         self.publication_admission = admission;
@@ -185,6 +191,7 @@ where
         credentials,
         vault,
         data_dir,
+        process_limit,
     } = authority;
     let team_peer = match &operation {
         TransportOperation::TeamDocumentSync { request } => Some(TeamPeer {
@@ -236,21 +243,23 @@ where
                 external_checkpoint(phase)?;
                 publication.checkpoint()
             };
-            let dispatched = git_engine::with_repository_binding(
-                admission.canonical(),
-                admission.metadata(),
-                || {
-                    dispatch_transport(
-                        path,
-                        operation.clone(),
-                        credentials.as_ref(),
-                        &context,
-                        environment,
-                        DispatchScope { data_dir: &data_dir, team_peer, vault: vault.as_ref() },
-                        &checkpoint,
-                    )
-                },
-            );
+            let dispatched = git_engine::with_process_limit(process_limit, || {
+                git_engine::with_repository_binding(
+                    admission.canonical(),
+                    admission.metadata(),
+                    || {
+                        dispatch_transport(
+                            path,
+                            operation.clone(),
+                            credentials.as_ref(),
+                            &context,
+                            environment,
+                            DispatchScope { data_dir: &data_dir, team_peer, vault: vault.as_ref() },
+                            &checkpoint,
+                        )
+                    },
+                )
+            });
             match (dispatched, publication.finish()) {
                 (Ok(result), Ok(())) => Ok(result),
                 (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),

@@ -11,10 +11,11 @@ use shared_types::agent_runtime::AgentRunId;
 use store::AGENT_RETENTION_BATCH_MAX;
 use tokio::sync::watch;
 use workspace_runtime::agent_history::{
-    AGENT_HISTORY_RETENTION_INTERVAL, AGENT_HISTORY_SWEEP_BATCHES_PER_TICK, AgentHistoryService,
+    AGENT_HISTORY_SWEEP_BATCHES_PER_TICK, AgentHistoryService,
     configure_pool_history_retention_and_wait,
 };
 
+const AGENT_HISTORY_RETENTION_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const SWEEP_INTERVAL: Duration = Duration::from_millis(10);
 const STARTUP_DEADLINE: Duration = Duration::from_secs(2);
 const CONTINUATION_DEADLINE: Duration = Duration::from_secs(10);

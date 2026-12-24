@@ -146,16 +146,6 @@ pub fn break_repository_lease(
     break_matching_lease(&backend, &admission, lease_id)
 }
 
-pub fn break_run_repository_lease(
-    scope: Arc<RepositoryScope>,
-    admission: Arc<RepositoryAdmission>,
-    run_id: AgentRunId,
-    lease_id: &str,
-) -> Result<RepositoryLeaseView, Error> {
-    let backend = run_backend(scope, &admission, run_id)?;
-    break_matching_lease(&backend, &admission, lease_id)
-}
-
 fn break_matching_lease(
     backend: &RepositoryLocalLeaseBackend,
     admission: &Arc<RepositoryAdmission>,

@@ -29,7 +29,6 @@ use tokio::sync::mpsc;
 use tokio::sync::watch;
 
 use workspace_runtime::agent_runs::validate_egress_denial_host;
-use workspace_runtime::agent_runs::validate_runner_output;
 use workspace_runtime::agent_runs::validate_runner_output_with_limit;
 
 const ANTIGRAVITY_BUILT_IN_STEP: &[u8] = br#"{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"run_command"}}
@@ -147,7 +146,9 @@ async fn missing_terminal_is_refused() {
     drop(sender);
     let mut stream = handle.take_output().await.expect("stream");
     assert!(matches!(
-        validate_runner_output(handle.run_id(), &mut stream).await,
+        validate_runner_output_with_limit(handle.run_id(), &mut stream, false, false, None)
+            .await
+            .and_then(|(output, _, _, _)| output),
         Err(Error::AgentRun { reason: AgentRunError::OutputTerminalMissing { .. } })
     ));
 }
@@ -179,7 +180,11 @@ async fn slow_stream_ingestion_rejects_output_above_constant_bound() {
         .expect("terminal frame");
     let mut stream = handle.take_output().await.expect("stream");
     assert_eq!(
-        invalid_cause(validate_runner_output(handle.run_id(), &mut stream).await),
+        invalid_cause(
+            validate_runner_output_with_limit(handle.run_id(), &mut stream, false, false, None)
+                .await
+                .and_then(|(output, _, _, _)| output)
+        ),
         AgentRunOutputInvalidCause::TextBudget
     );
 }
@@ -366,7 +371,11 @@ async fn injected_output_remains_inert_text() {
         .await
         .expect("terminal");
     let mut stream = handle.take_output().await.expect("stream");
-    let output = validate_runner_output(handle.run_id(), &mut stream).await.expect("validated");
+    let output =
+        validate_runner_output_with_limit(handle.run_id(), &mut stream, false, false, None)
+            .await
+            .and_then(|(output, _, _, _)| output)
+            .expect("validated");
     assert_eq!(output.text().as_str(), INJECTED_TEXT);
     assert_eq!(output.terminal(), RunTerminal::Completed);
     assert!(output.proposals().is_empty());
@@ -700,7 +709,9 @@ async fn validate_frames(
         }
     });
     let mut stream = handle.take_output().await.expect("stream");
-    validate_runner_output(handle.run_id(), &mut stream).await
+    validate_runner_output_with_limit(handle.run_id(), &mut stream, false, false, None)
+        .await
+        .and_then(|(output, _, _, _)| output)
 }
 
 #[tokio::test]

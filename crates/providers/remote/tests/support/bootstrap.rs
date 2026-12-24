@@ -1,6 +1,9 @@
+#[path = "discovery.rs"]
+mod discovery;
+
 use providers_remote::{
     DaemonDeploymentConsent, DeploymentConsentToken, SshStagingConfig, StagedDaemon,
-    VerifiedDaemonArtifact, daemon_deployment_consent_request, discover_ssh_host, stage_daemon,
+    VerifiedDaemonArtifact, daemon_deployment_consent_request, stage_daemon,
     verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
@@ -88,7 +91,7 @@ impl Fixture {
                 ssh_binary,
                 known_hosts,
                 intent,
-                pinned_host: None,
+                pinned_host: Some("fixture.example.test".to_owned()),
                 pinned_proxy_command: None,
                 pinned_proxy_jump: None,
             },
@@ -108,7 +111,7 @@ impl Fixture {
         Grant.authorize(&request).unwrap()
     }
     pub async fn staged(&self) -> StagedDaemon {
-        let capabilities = discover_ssh_host(&self.config, &self.token()).await.unwrap();
+        let capabilities = discovery::discover(&self.config).await.unwrap();
         let staged = stage_daemon(
             self.config.clone(),
             capabilities,

@@ -25,20 +25,6 @@ pub const REASON_PORT_INVALID: &str = "remote endpoint port must be between 1 an
 
 pub const REASON_PATH_NOT_UTF8: &str = "repository endpoint path must be valid UTF-8";
 
-pub const REPOSITORY_ENDPOINT_PARSE_REFUSAL_REASONS: &[&str] = &[
-    REASON_INPUT_EMPTY,
-    REASON_SCHEME_UNSUPPORTED,
-    REASON_FILE_AUTHORITY_UNSUPPORTED,
-    REASON_PATH_NOT_ABSOLUTE,
-    REASON_PARENT_SEGMENT,
-    REASON_PERCENT_ESCAPE_INVALID,
-    REASON_PERCENT_ESCAPE_NOT_UTF8,
-    REASON_NUL_BYTE,
-    REASON_HOST_EMPTY,
-    REASON_HOST_INVALID,
-    REASON_PORT_INVALID,
-];
-
 const SCHEME_SEPARATOR: &str = "://";
 const PATH_SEPARATOR: char = '/';
 const PATH_SEPARATOR_TEXT: &str = "/";

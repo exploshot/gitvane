@@ -1,3 +1,6 @@
+#[path = "../../store/tests/support/preview_workspace_seed.rs"]
+mod preview_workspace_seed;
+
 #[path = "../../store/tests/support/preview_seed.rs"]
 mod preview_seed;
 
@@ -515,21 +518,18 @@ fn missing_recovery_repository_preserves_the_error() {
         pull_request_id: "33333333333333333333333333333333".to_owned(),
         revision: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
     };
-    let broken_session = begin_authorized_session(&store, broken_identity.clone());
-    store
-        .record_preview_workspace(
-            broken_identity.clone(),
-            broken_session.generation,
-            "/missing/gitvane/repository/.git".to_owned(),
-            "check-0123456789abcdef0123456789abcdef".to_owned(),
-            std::env::temp_dir()
-                .join(git_engine::LOCAL_CHECK_WORKTREE_ROOT_PREFIX)
-                .join("check-0123456789abcdef0123456789abcdef")
-                .to_str()
-                .expect("managed path")
-                .to_owned(),
-        )
-        .expect("record");
+    begin_authorized_session(&store, broken_identity.clone());
+    preview_workspace_seed::workspace(
+        &store,
+        &broken_identity,
+        "/missing/gitvane/repository/.git",
+        "check-0123456789abcdef0123456789abcdef",
+        std::env::temp_dir()
+            .join(git_engine::LOCAL_CHECK_WORKTREE_ROOT_PREFIX)
+            .join("check-0123456789abcdef0123456789abcdef")
+            .to_str()
+            .expect("managed path"),
+    );
     begin_authorized_session(&store, healthy_identity.clone());
     let service = PreviewService::new(Arc::clone(&store));
     assert_eq!(

@@ -69,17 +69,6 @@ pub struct AdvanceLocalPullRequestHeadRequest {
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct OpenLocalPullRequestRequest {
-    pub repository_path: String,
-    pub id: LocalPullRequestId,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ListLocalPullRequestsRequest {
-    pub repository_path: String,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct ReadLocalPullRequestDiffRequest {
     pub repository_path: String,
     pub id: LocalPullRequestId,

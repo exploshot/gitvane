@@ -1,9 +1,7 @@
 use agent_mcp::relay::{
     RELAY_READ_TIMEOUT, RelayAuthenticator, RelayChannel, RelayExitSignal, RelayReader,
 };
-use agent_mcp::server::{
-    GitVaneToolServer, MCP_PROTOCOL_VERSION, ToolAudit, ToolAuthority, ToolExecutor,
-};
+use agent_mcp::server::{GitVaneToolServer, ToolAudit, ToolAuthority, ToolExecutor};
 use agents::RepositoryLeaseFence;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -23,6 +21,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, mpsc};
 use workspace_runtime::waiting_tool_calls::{ToolCallPermit, WaitingToolCalls};
 
+const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 const FENCE: u64 = 7;
 const NONCE: [u8; 32] = [42; 32];
 const OTHER_RUN_BYTES: [u8; 16] = [6; 16];

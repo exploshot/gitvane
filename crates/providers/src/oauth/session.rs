@@ -174,19 +174,6 @@ impl OAuthSession {
         self.rotate(generation).await
     }
 
-    pub async fn refresh_now(&self) -> Result<ApiToken> {
-        let generation = {
-            let mut state = self.state.lock().await;
-            let active = self.active(&mut state)?;
-            if active.credential_pending || active.metadata_pending {
-                self.repair(active).await?;
-                return active.envelope.access().to_api_token();
-            }
-            active.generation
-        };
-        self.rotate(generation).await
-    }
-
     pub async fn record(&self) -> Result<ProviderOAuthGrantRecord> {
         let mut state = self.state.lock().await;
         let active = self.active(&mut state)?;

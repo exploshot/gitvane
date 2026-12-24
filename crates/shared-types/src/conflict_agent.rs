@@ -9,10 +9,6 @@ pub const MAX_CONFLICT_AGENT_PATH_BYTES: usize = 4096;
 pub const MAX_CONFLICT_AGENT_BRANCH_BYTES: usize = 4096;
 pub const MAX_CONFLICT_AGENT_BLOB_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_CONFLICT_AGENT_METADATA_BYTES: usize = 16 * 1024 * 1024;
-pub const CONFLICT_AGENT_STAGES_PER_PATH: usize = 3;
-pub const MAX_CONFLICT_AGENT_CONTENT_BYTES: usize =
-    MAX_CONFLICT_AGENT_PATHS * CONFLICT_AGENT_STAGES_PER_PATH * MAX_CONFLICT_AGENT_BLOB_BYTES;
-
 fn refused(reason: ConflictAgentRefusal) -> Error {
     Error::ConflictAgentRefused { reason }
 }

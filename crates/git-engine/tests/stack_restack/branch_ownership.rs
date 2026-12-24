@@ -77,7 +77,7 @@ fn public_branch_mutations_preserve_real_linked_rebases_and_bisects() {
             linked_repo.path().join(if rebase { "rebase-merge/head-name" } else { "BISECT_START" });
         let state = fs::read(&state_file).unwrap();
         let head = fs::read(linked_repo.path().join("HEAD")).unwrap();
-        for action in ["delete", "rename", "fast-forward", "reset", "restack", "remove-if-tip"] {
+        for action in ["delete", "rename", "fast-forward", "reset", "restack", "remove-worktree"] {
             let error = match action {
                 "delete" => git_engine::delete_branch(
                     scenario.repo_path(),
@@ -123,10 +123,14 @@ fn public_branch_mutations_preserve_real_linked_rebases_and_bisects() {
                 "restack" => {
                     apply_with(&scenario, &(), &mut RecordingJournal::default()).unwrap_err()
                 }
-                "remove-if-tip" => git_engine::delete_branch_if_tip(
+                "remove-worktree" => git_engine::remove_branch_and_worktree(
                     scenario.repo_path(),
-                    BRANCH_A,
-                    original,
+                    MAIN_BRANCH,
+                    &shared_types::BranchRemovalRequest {
+                        branch_name: BRANCH_A.to_owned(),
+                        observed_tip_oid: original.to_string(),
+                        observed_verdict: shared_types::BranchHygieneVerdict::Fresh,
+                    },
                     git_engine::GitEnvironmentPolicy::ScrubInherited,
                 )
                 .unwrap_err(),
@@ -137,7 +141,7 @@ fn public_branch_mutations_preserve_real_linked_rebases_and_bisects() {
                 "rename" => assert!(matches!(error, Error::BranchRenameRefused { .. })),
                 "fast-forward" => assert!(matches!(error, Error::BranchFastForwardRefused { .. })),
                 "reset" => assert!(matches!(error, Error::ResetRefused { .. })),
-                "remove-if-tip" => assert!(matches!(error, Error::BranchRemoval { .. })),
+                "remove-worktree" => assert!(matches!(error, Error::BranchRemoval { .. })),
                 "restack" => {
                     assert!(error.to_string().contains(linked.to_str().unwrap()), "{error}")
                 }

@@ -1588,20 +1588,6 @@ pub fn validate_review_analysis(
     )
 }
 
-pub fn validate_review_analysis_with_rules(
-    repo_path: &str,
-    analysis: &ReviewAnalysis,
-    inventory: &ReviewAnalysisInventory,
-    rule_table: &ReviewOrderRuleTable,
-    table_source: &ReviewOrderRuleSource,
-) -> Result<()> {
-    let rule_table = rule_table.validated(table_source)?;
-    if analysis.order_rule_digest != rule_table.digest() {
-        return Err(invalid("review analysis rule digest does not match the effective rules"));
-    }
-    validate_review_analysis(repo_path, analysis, inventory)
-}
-
 fn validate_analysis_against_diff(
     base_reader: &RevisionBlobReader<'_>,
     head_reader: &RevisionBlobReader<'_>,

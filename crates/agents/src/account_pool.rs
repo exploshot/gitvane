@@ -341,31 +341,7 @@ impl AccountPool {
         })
     }
 
-    pub fn new_durable(
-        registry: &AccountRegistry,
-        accounts: Vec<ModelAccount>,
-        clock: Arc<dyn AccountPoolClock>,
-        store: Arc<SqlStore>,
-    ) -> Result<Self> {
-        let (current_registry, revision) = store.load_configured_account_registry_revision()?;
-        if &current_registry != registry {
-            return Err(unavailable());
-        }
-        Self::new_durable_guarded(registry, accounts, clock, store, revision)?
-            .ok_or_else(unavailable)
-    }
-
     pub fn new_durable_at_revision(
-        registry: &AccountRegistry,
-        accounts: Vec<ModelAccount>,
-        clock: Arc<dyn AccountPoolClock>,
-        store: Arc<SqlStore>,
-        revision: String,
-    ) -> Result<Option<Self>> {
-        Self::new_durable_guarded(registry, accounts, clock, store, revision)
-    }
-
-    fn new_durable_guarded(
         registry: &AccountRegistry,
         accounts: Vec<ModelAccount>,
         clock: Arc<dyn AccountPoolClock>,

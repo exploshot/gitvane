@@ -1,14 +1,5 @@
 use super::*;
 
-pub async fn validate_runner_output(
-    run_id: AgentRunId,
-    stream: &mut RunnerOutputStream,
-) -> Result<AgentRunOutput> {
-    validate_runner_output_with_limit(run_id, stream, false, false, None)
-        .await
-        .and_then(|(output, _, _, _)| output)
-}
-
 pub fn validate_egress_denial_host(host: &EgressHost) -> Result<()> {
     let value = host.as_str();
     let ip = value.trim_start_matches('[').trim_end_matches(']');

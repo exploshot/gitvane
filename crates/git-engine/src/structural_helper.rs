@@ -56,8 +56,6 @@ const BOTH_WORKERS_PANICKED: &str = "writer and reader threads panicked";
 #[cfg(unix)]
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
 static HELPER_EXECUTABLE: OnceLock<PathBuf> = OnceLock::new();
-pub const HELPER_ARGUMENT: &str = "--gitvane-structural-helper";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StructuralResolution {
     Resolved(Vec<u8>),

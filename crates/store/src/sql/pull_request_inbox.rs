@@ -30,10 +30,6 @@ use crate::sql::types::{
     PullRequestSyncFailure, RecordId, StoredProviderKind,
 };
 
-pub const BEGIN_INBOX_SWEEP_OPERATION: &str = "pull_request_inbox_begin_sweep";
-pub const APPLY_INBOX_PAGE_OPERATION: &str = "pull_request_inbox_apply_page";
-pub const FINISH_INBOX_SWEEP_OPERATION: &str = "pull_request_inbox_finish_sweep";
-pub const LIST_INBOX_OPERATION: &str = "pull_request_inbox_list";
 pub const FIRST_INBOX_SWEEP_GENERATION: i64 = 1;
 
 const NEGATIVE_TIMESTAMP: &str = "inbox timestamp must not be negative";

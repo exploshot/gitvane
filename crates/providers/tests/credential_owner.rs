@@ -2,9 +2,8 @@
 use providers::contract::{
     credential_owner::{
         API_KEYCHAIN_SERVICE, CREDENTIAL_OWNER_DOMAIN_TAG, CREDENTIAL_OWNER_HASH_HEX_LEN,
-        CREDENTIAL_OWNER_PREFIX_LEN, CREDENTIAL_OWNER_REFERENCE_LEN,
-        CREDENTIAL_OWNER_REFERENCE_PREFIX, CredentialOwner, CredentialOwnerKind,
-        OAUTH_KEYCHAIN_SERVICE,
+        CREDENTIAL_OWNER_REFERENCE_LEN, CREDENTIAL_OWNER_REFERENCE_PREFIX, CredentialOwner,
+        CredentialOwnerKind, OAUTH_KEYCHAIN_SERVICE,
     },
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
 };
@@ -43,7 +42,6 @@ fn fixed_literal_service_and_independent_fingerprint_vector() {
     assert_eq!(OAUTH_KEYCHAIN_SERVICE, "com.gitvane.provider.oauth-credential.v1");
     assert_eq!(CREDENTIAL_OWNER_DOMAIN_TAG, b"com.gitvane.provider.credential-owner.v1");
     assert_eq!(CREDENTIAL_OWNER_REFERENCE_PREFIX, "keychain:owner-v1-");
-    assert_eq!(CREDENTIAL_OWNER_PREFIX_LEN, 18);
     assert_eq!(CREDENTIAL_OWNER_HASH_HEX_LEN, 64);
     assert_eq!(CREDENTIAL_OWNER_REFERENCE_LEN, 82);
 
@@ -79,7 +77,7 @@ fn web_origin_variation_preserves_owner_while_auth_checks_full_scope() {
 
     // web_origin variation preserves identical owner.
     // Full AccountScope checks remain separate.
-    assert!(scope_a.isolates(&scope_b));
+    assert_ne!(scope_a, scope_b);
     assert_ne!(scope_a.instance().web_origin(), scope_b.instance().web_origin());
 
     let owner_a = CredentialOwner::for_api(&scope_a);

@@ -335,13 +335,6 @@ pub struct SetReviewNodesExpandedRequest {
     pub expanded: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReviewNodeExpansion {
-    pub node_id: ReviewNodeId,
-    pub expanded: bool,
-}
-
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -1078,72 +1071,6 @@ impl ReviewAnalysis {
                 relations,
             })
         })
-    }
-
-    pub fn from_pages(
-        manifest: ReviewAnalysisManifest,
-        pages: Vec<ReviewAnalysisPage>,
-    ) -> Result<Self> {
-        let mut validator = ReviewAnalysisPageValidator::new(&manifest)?;
-        let mut stacks = Vec::with_capacity(pages.len());
-        let mut files_by_id = BTreeMap::new();
-        let mut trees_by_stack = BTreeMap::new();
-        let mut relations = Vec::new();
-        for page in pages {
-            validator.accept(&page)?;
-            stacks.push(page.stack);
-            for file in page.files {
-                files_by_id.insert(file.id.clone(), file);
-            }
-            trees_by_stack.insert(page.file_tree.stack_id.clone(), page.file_tree);
-            relations.extend(page.relations);
-        }
-        validator.finish()?;
-        let mut files = Vec::with_capacity(manifest.file_ids.len());
-        for file_id in &manifest.file_ids {
-            files.push(
-                files_by_id
-                    .remove(file_id)
-                    .ok_or_else(|| invalid("review analysis manifest file order is invalid"))?,
-            );
-        }
-        let mut file_tree = Vec::with_capacity(manifest.file_tree_stack_ids.len());
-        for stack_id in &manifest.file_tree_stack_ids {
-            file_tree.push(
-                trees_by_stack
-                    .remove(stack_id)
-                    .ok_or_else(|| invalid("review analysis manifest tree order is invalid"))?,
-            );
-        }
-        relations.sort_by(|left, right| {
-            (&left.from_node_id, &left.to_node_id, left.kind).cmp(&(
-                &right.from_node_id,
-                &right.to_node_id,
-                right.kind,
-            ))
-        });
-        Ok(Self {
-            schema_version: manifest.schema_version,
-            scope: manifest.scope,
-            intent: manifest.intent,
-            summary: manifest.summary,
-            confidence: manifest.confidence,
-            stacks,
-            files,
-            file_tree,
-            order_rule_version: manifest.order_rule_version,
-            order_rule_digest: manifest.order_rule_digest,
-            relations,
-            relations_truncated: manifest.relations_truncated,
-        })
-    }
-
-    pub fn decode_json_slice(input: &[u8]) -> Result<Self> {
-        if input.len() > MAX_REVIEW_ANALYSIS_JSON_BYTES {
-            return Err(invalid("review analysis JSON exceeds the byte limit"));
-        }
-        serde_json::from_slice(input)
-            .map_err(|error| invalid(format!("review analysis JSON is invalid: {error}")))
     }
 
     pub fn validated_against(&self, inventory: &ReviewAnalysisInventory) -> Result<&Self> {

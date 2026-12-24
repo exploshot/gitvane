@@ -106,10 +106,6 @@ impl AccountScope {
     pub fn id(&self) -> String {
         format!("{}|{}", self.instance.id(), self.account.as_str())
     }
-
-    pub fn isolates(&self, other: &Self) -> bool {
-        self.instance != other.instance || self.account != other.account
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

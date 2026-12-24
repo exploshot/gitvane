@@ -4,8 +4,7 @@ use futures_util::{SinkExt, StreamExt};
 use git_engine::network_timeouts::NetworkTimeouts;
 use providers::oauth::secret::OAuthSecret;
 use providers::relay_session::{
-    BlobHash, LOG_PAGE_LIMIT, LogEntry, MAX_REPLACE_SEQS, MessagePace, RelaySession,
-    RelaySessionEvent, SPACE_MESSAGE_PACE,
+    BlobHash, LOG_PAGE_LIMIT, LogEntry, MAX_REPLACE_SEQS, RelaySession, RelaySessionEvent,
 };
 use shared_errors::{Error, RelaySpaceError, RelayWatchError};
 use shared_types::gitvane_account::{RelayWatchEvent, RepositoryHint};
@@ -96,18 +95,17 @@ async fn start(
     first_reply: &str,
     steps: Vec<Step>,
     server_milliseconds: i32,
-    pace: MessagePace,
 ) -> (Result<RelaySession, Error>, JoinHandle<()>) {
     let (listener, origin) = listen().await;
     let first_reply = first_reply.to_owned();
     let server = tokio::spawn(async move { serve(&listener, &first_reply, steps).await });
     let token = OAuthSecret::new(TOKEN).unwrap();
-    let session = client(&origin).paced(pace).session(&token, &limits(server_milliseconds)).await;
+    let session = client(&origin).session(&token, &limits(server_milliseconds)).await;
     (session, server)
 }
 
 async fn fixture(steps: Vec<Step>) -> (RelaySession, JoinHandle<()>) {
-    let (session, server) = start(WATCHING, steps, 1000, SPACE_MESSAGE_PACE).await;
+    let (session, server) = start(WATCHING, steps, 1000).await;
     (session.unwrap(), server)
 }
 
@@ -173,7 +171,7 @@ async fn requests_and_replies_follow_the_relay_protocol() {
     assert_eq!(session.get(space(), &self::hash()).await.unwrap(), BLOB);
     assert_eq!(session.replace(space(), BLOB, &[2, 4], &[3], claim).await.unwrap(), 5);
     server.abort();
-    let (session, server) = start(OUTDATED, Vec::new(), 1000, SPACE_MESSAGE_PACE).await;
+    let (session, server) = start(OUTDATED, Vec::new(), 1000).await;
     let refused = session.unwrap().replace(space(), BLOB, &[2, 4], &[3], claim).await;
     assert_eq!(space_error(refused), RelaySpaceError::OutdatedRelay);
     server.abort();
@@ -271,29 +269,10 @@ async fn oversized_requests_are_refused_without_ending_the_session() {
 }
 
 #[tokio::test]
-async fn messages_are_paced_across_the_sessions_of_one_client() {
-    let pace = MessagePace { messages: 2, window: Duration::from_secs(2) };
-    let (listener, origin) = listen().await;
-    let server = tokio::spawn(async move {
-        serve(&listener, WATCHING, vec![read(&get_request()), say(blob_reply())]).await;
-        serve(&listener, WATCHING, Vec::new()).await;
-    });
-    let relay = client(&origin).paced(pace);
-    let token = OAuthSecret::new(TOKEN).unwrap();
-    let started = tokio::time::Instant::now();
-    let mut first = relay.session(&token, &limits(1000)).await.unwrap();
-    first.get(space(), &hash()).await.unwrap();
-    drop(first);
-    relay.session(&token, &limits(1000)).await.unwrap();
-    assert!(started.elapsed() >= pace.window);
-    server.abort();
-}
-
-#[tokio::test]
 async fn a_reply_slower_than_the_idle_limit_is_awaited() {
     let steps =
         vec![read(&get_request()), Step::Pause(Duration::from_millis(700)), say(blob_reply())];
-    let (session, server) = start(WATCHING, steps, 300, SPACE_MESSAGE_PACE).await;
+    let (session, server) = start(WATCHING, steps, 300).await;
     assert_eq!(session.unwrap().get(space(), &hash()).await.unwrap(), BLOB);
     server.abort();
 }
@@ -301,7 +280,7 @@ async fn a_reply_slower_than_the_idle_limit_is_awaited() {
 #[tokio::test]
 async fn a_cancelled_next_event_still_pings() {
     let steps = vec![Step::ReadPing, say(r#"{"ev":"error","code":"lagged"}"#)];
-    let (session, server) = start(WATCHING, steps, 600, SPACE_MESSAGE_PACE).await;
+    let (session, server) = start(WATCHING, steps, 600).await;
     let mut session = session.unwrap();
     assert_eq!(next(&mut session).await, Some(watching()));
     let mut received = None;

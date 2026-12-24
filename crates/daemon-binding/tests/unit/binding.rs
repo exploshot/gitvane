@@ -25,7 +25,7 @@ async fn failed_worker_launch_removes_its_repository_lease_entry() {
     let (root, _, _, binding) = fixture();
     let session = welcome("session-worker-launch-failed");
     binding.session_opened(&session).unwrap();
-    let grant_id = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let grant_id = binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     let profile_id = WorkerProfileId::try_from("failed-launch".to_owned()).unwrap();
     let profile = WorkerProfile {
         profile_id: profile_id.clone(),
@@ -156,7 +156,7 @@ async fn index_progress_answers_when_an_index_moves() {
     binding.services.history_index = Some(Arc::clone(&history));
     let session = welcome("session-index-progress");
     binding.session_opened(&session).unwrap();
-    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     let mut wait = request(&session, grant.clone(), 1);
     wait.params = RepositoryOperation::IndexProgress { seen: Some(0) };
     let mut read = request(&session, grant, 2);
@@ -222,7 +222,7 @@ async fn flow_dispatch_refuses_replaced_repository_admission() {
     let (root, _, _, binding) = fixture();
     let session = welcome("session-flow-replaced-repository");
     binding.session_opened(&session).unwrap();
-    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     std::fs::rename(root.path().join(".git"), root.path().join(".git-parked")).unwrap();
     git2::Repository::init(root.path()).unwrap();
     let mut read = request(&session, grant.clone(), 1);
@@ -257,7 +257,7 @@ async fn revoking_grant_waits_for_admitted_flow_driver_to_stop() {
     let (root, _, _, binding) = fixture();
     let session = welcome("session-flow-revocation-driver");
     binding.session_opened(&session).unwrap();
-    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     let bound = binding.capture_grant(&session.session_id, &session.incarnation, &grant).unwrap();
     let operation = GrantOperation::begin(Arc::clone(&bound.grant)).unwrap();
     let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
@@ -317,7 +317,7 @@ async fn closing_the_client_session_keeps_an_admitted_flow_running() {
     let (root, _, _, binding) = fixture();
     let session = welcome("session-flow-detached-driver");
     binding.session_opened(&session).unwrap();
-    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     let bound = binding.capture_grant(&session.session_id, &session.incarnation, &grant).unwrap();
     let operation = GrantOperation::begin(Arc::clone(&bound.grant)).unwrap();
     let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
@@ -375,7 +375,7 @@ async fn explicit_grants_are_session_and_incarnation_bound_and_reads_use_real_ru
     let second = welcome("session-second-1234567");
     binding.session_opened(&first).unwrap();
     binding.session_opened(&second).unwrap();
-    let grant = binding.grant_repository(&first.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&first.session_id, root.path(), None).await.unwrap();
     let valid = request(&first, grant.clone(), 1);
     assert_eq!(binding.resolve_grant(&valid).unwrap(), grant);
     assert!(matches!(
@@ -393,7 +393,7 @@ async fn old_remote_grant_never_inherits_a_reenrolled_scope_generation() {
     let (root, scope, _, binding) = fixture();
     let session = welcome("session-first-12345678");
     binding.session_opened(&session).unwrap();
-    let old = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let old = binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     let identity = repository_identity_from_directory(root.path()).unwrap();
     assert!(scope.remove(&identity).unwrap().is_some());
     enroll(&scope, root.path());
@@ -402,7 +402,7 @@ async fn old_remote_grant_never_inherits_a_reenrolled_scope_generation() {
         Err(Error::RepositoryNotInSession { .. })
     ));
     assert!(binding.revoke_grant(&session.session_id, &old).await.unwrap());
-    let fresh = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let fresh = binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     assert_ne!(old, fresh);
     assert!(binding.resolve_grant(&request(&session, old, 2)).is_err());
     assert!(matches!(
@@ -417,7 +417,7 @@ async fn session_close_cancels_queued_read_and_keeps_worker_permits_until_comple
     let common = scope.admit(root.path()).unwrap().common().to_path_buf();
     let session = welcome("session-first-12345678");
     binding.session_opened(&session).unwrap();
-    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
     let held_scheduler = scheduler.clone();
@@ -470,9 +470,9 @@ async fn explicit_host_grant_refuses_unenrolled_paths_and_closed_sessions() {
     binding.session_opened(&session).unwrap();
     let other = tempfile::tempdir().unwrap();
     git2::Repository::init(other.path()).unwrap();
-    assert!(binding.grant_repository(&session.session_id, other.path()).await.is_err());
+    assert!(binding.grant_labelled(&session.session_id, other.path(), None).await.is_err());
     binding.close_session(&session.session_id).unwrap();
-    assert!(binding.grant_repository(&session.session_id, other.path()).await.is_err());
+    assert!(binding.grant_labelled(&session.session_id, other.path(), None).await.is_err());
 }
 
 #[tokio::test]
@@ -480,14 +480,14 @@ async fn captured_watcher_authority_signals_revocation_without_rebinding_old_gra
     let (root, _, _, binding) = fixture();
     let welcome = welcome("session-first-12345678");
     binding.session_opened(&welcome).unwrap();
-    let grant = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&welcome.session_id, root.path(), None).await.unwrap();
     let captured =
         binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant).unwrap();
     captured.checkpoint().unwrap();
     assert!(binding.revoke_grant(&welcome.session_id, &grant).await.unwrap());
     tokio::time::timeout(DEADLINE, captured.revoked()).await.unwrap();
     assert!(matches!(captured.checkpoint(), Err(Error::RepositoryNotInSession { .. })));
-    let fresh = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let fresh = binding.grant_labelled(&welcome.session_id, root.path(), None).await.unwrap();
     let captured =
         binding.capture_grant(&welcome.session_id, &welcome.incarnation, &fresh).unwrap();
     binding.close_session(&welcome.session_id).unwrap();
@@ -500,7 +500,7 @@ async fn failed_watcher_retries_with_capped_backoff_then_reports_exhaustion() {
     let (root, _, _, binding) = fixture();
     let welcome = welcome("session-watch-retry-12345678");
     binding.session_opened(&welcome).unwrap();
-    let grant = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&welcome.session_id, root.path(), None).await.unwrap();
     let repository =
         binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant).unwrap();
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -540,7 +540,7 @@ async fn watcher_revocation_cancels_pending_backoff() {
     let (root, _, _, binding) = fixture();
     let welcome = welcome("session-watch-revoke-12345678");
     binding.session_opened(&welcome).unwrap();
-    let grant = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&welcome.session_id, root.path(), None).await.unwrap();
     let repository =
         binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant).unwrap();
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -589,7 +589,7 @@ async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source(
     let session = welcome("subtree-source-grants");
     binding.session_opened(&session).unwrap();
     let destination_grant =
-        binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
+        binding.grant_labelled(&session.session_id, destination.path(), None).await.unwrap();
     let source_url = source.path().to_str().unwrap().to_owned();
     let add = || MutationOperation::AddSubtree {
         request: SubtreeAddRequest {
@@ -646,7 +646,8 @@ async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source(
         Err(Error::RepositoryNotInSession { .. })
     ));
 
-    let source_grant = binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    let source_grant =
+        binding.grant_labelled(&session.session_id, source.path(), None).await.unwrap();
     let allowed = mutation_request(&session, destination_grant.clone(), 2, add());
     assert!(matches!(
         binding.execute(allowed, Cancellation::default()).await.unwrap(),
@@ -679,7 +680,7 @@ async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source(
             .unwrap(),
         "first\n"
     );
-    binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    binding.grant_labelled(&session.session_id, source.path(), None).await.unwrap();
     let allowed = mutation_request(&session, destination_grant, 4, pull());
     assert!(matches!(
         binding.execute(allowed, Cancellation::default()).await.unwrap(),
@@ -730,7 +731,7 @@ async fn submodule_update_requires_a_separate_session_grant_for_local_source() {
     let session = welcome("submodule-source-grants");
     binding.session_opened(&session).unwrap();
     let destination_grant =
-        binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
+        binding.grant_labelled(&session.session_id, destination.path(), None).await.unwrap();
     let update = || MutationOperation::UpdateSubmoduleToRecordedCommit {
         submodule_path: SUBMODULE_PATH.to_owned(),
     };
@@ -741,7 +742,8 @@ async fn submodule_update_requires_a_separate_session_grant_for_local_source() {
     ));
     assert_eq!(child.head().unwrap().target(), Some(newer));
 
-    let source_grant = binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    let source_grant =
+        binding.grant_labelled(&session.session_id, source.path(), None).await.unwrap();
     let alternate = tempfile::tempdir().unwrap();
     git2::Repository::init(alternate.path()).unwrap();
     enroll(&scope, alternate.path());
@@ -829,8 +831,8 @@ async fn submodule_update_fetches_from_admitted_source_after_alias_is_retargeted
     let session = welcome("submodule-source-swap");
     binding.session_opened(&session).unwrap();
     let destination_grant =
-        binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
-    binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+        binding.grant_labelled(&session.session_id, destination.path(), None).await.unwrap();
+    binding.grant_labelled(&session.session_id, source.path(), None).await.unwrap();
     let common = scope.admit(destination.path()).unwrap().common().to_path_buf();
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
@@ -894,7 +896,7 @@ async fn remote_submodule_mutations_reject_symlink_components_on_host() {
     std::os::unix::fs::symlink("vendor", repository.path().join("alias")).unwrap();
     let session = welcome("submodule-alias-grant");
     binding.session_opened(&session).unwrap();
-    let grant = binding.grant_repository(&session.session_id, repository.path()).await.unwrap();
+    let grant = binding.grant_labelled(&session.session_id, repository.path(), None).await.unwrap();
     let alias = "alias/library".to_owned();
     for (number, operation) in [
         MutationOperation::InitSubmodule { submodule_path: alias.clone() },
@@ -927,7 +929,7 @@ async fn revocation_drains_an_admitted_save_before_returning() {
     };
     let session = welcome("session-save-revoke-12345678");
     binding.session_opened(&session).unwrap();
-    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     let common = scope.admit(root.path()).unwrap().common().to_path_buf();
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
@@ -993,7 +995,7 @@ async fn remote_mutation_uses_the_same_lease_service_and_rejects_a_forged_read_m
     std::fs::write(root.path().join("change.txt"), "change\n").unwrap();
     let session = welcome("session-first-12345678");
     binding.session_opened(&session).unwrap();
-    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     let admission = binding
         .capture_grant(&session.session_id, &session.incarnation, &grant)
         .unwrap()
@@ -1038,7 +1040,7 @@ async fn queued_remote_mutation_cannot_inherit_a_reenrolled_original_grant() {
     std::fs::write(root.path().join("change.txt"), "change\n").unwrap();
     let session = welcome("session-first-12345678");
     binding.session_opened(&session).unwrap();
-    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     let common = scope.admit(root.path()).unwrap().common().to_path_buf();
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
@@ -1170,7 +1172,7 @@ async fn host_clone_rejects_destination_inside_an_admitted_repository() {
     let session = welcome("session-first-12345678");
     binding.session_opened(&session).unwrap();
     let host_grant = binding.host_grant(&session.session_id).unwrap();
-    binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     let destination = root.path().join("nested-clone");
     let operation = CloneOperation::Start(clone_request(&destination));
     let request = host_clone_request(&session, host_grant, 1, operation);
@@ -1214,7 +1216,7 @@ async fn host_clone_rejects_a_repository_grant_in_place_of_the_host_grant() {
     let session = welcome("session-first-12345678");
     binding.session_opened(&session).unwrap();
     let repository_grant =
-        binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+        binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     let destination = existing_destination(root.path());
     let operation = CloneOperation::Start(clone_request(&destination));
     let request = host_clone_request(&session, repository_grant, 1, operation);
@@ -1258,7 +1260,7 @@ async fn repository_transport_uses_exact_session_grant_and_real_fetch() {
     let second = welcome("transport-session-second");
     binding.session_opened(&first).unwrap();
     binding.session_opened(&second).unwrap();
-    let grant = binding.grant_repository(&first.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&first.session_id, root.path(), None).await.unwrap();
     let transport_request = |session: &ServerWelcome, number| {
         let mut call = request(session, grant.clone(), number);
         call.method = RpcMethod::RepositoryTransport;
@@ -1296,7 +1298,7 @@ async fn remote_job_control_refuses_missing_and_replaced_repository_admissions()
         let (root, _, _, binding) = fixture();
         let origin = welcome("job-admission-origin-session");
         binding.session_opened(&origin).unwrap();
-        let grant = binding.grant_repository(&origin.session_id, root.path()).await.unwrap();
+        let grant = binding.grant_labelled(&origin.session_id, root.path(), None).await.unwrap();
         assert!(matches!(
             binding.execute(request(&origin, grant.clone(), 31), Cancellation::default()).await,
             Ok(RepositoryResult::Read(_))
@@ -1353,7 +1355,7 @@ async fn local_check_definition_mutations_refuse_cancelled_invalid_and_revoked_r
     let binding = binding.with_preview_mapping_opener(move || Ok(Arc::clone(&store)));
     let session = welcome("session-check-refusals-0001");
     binding.session_opened(&session).unwrap();
-    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let grant = binding.grant_labelled(&session.session_id, root.path(), None).await.unwrap();
     let set = local_check_request(
         &session,
         grant.clone(),
@@ -1446,8 +1448,9 @@ async fn local_subtree_push_respects_destination_publication_lease() {
     enroll(&scope, destination.path());
     let session = welcome("subtree-push-destination-lease");
     binding.session_opened(&session).unwrap();
-    let source_grant = binding.grant_repository(&session.session_id, source.path()).await.unwrap();
-    binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
+    let source_grant =
+        binding.grant_labelled(&session.session_id, source.path(), None).await.unwrap();
+    binding.grant_labelled(&session.session_id, destination.path(), None).await.unwrap();
     let lease = hold_repository_lease(
         Arc::clone(&scope),
         Arc::new(scope.admit(destination.path()).unwrap()),

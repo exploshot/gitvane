@@ -227,12 +227,19 @@ fn seed_accounts_with_swapped_credentials(fixture: &Fixture) {
         preference: AccountPreference::Included,
     });
     let registry = fixture.store.load_configured_account_registry().expect("account registry");
-    AccountPool::new_durable(
-        &registry,
-        models.into(),
-        Arc::new(SystemAccountPoolClock),
-        Arc::clone(&fixture.store),
-    )
+    {
+        let (_, revision) = (Arc::clone(&fixture.store))
+            .load_configured_account_registry_revision()
+            .expect("registry revision");
+        AccountPool::new_durable_at_revision(
+            &registry,
+            models.into(),
+            Arc::new(SystemAccountPoolClock),
+            Arc::clone(&fixture.store),
+            revision,
+        )
+        .map(|pool| pool.expect("current registry"))
+    }
     .expect("durable pool");
 }
 

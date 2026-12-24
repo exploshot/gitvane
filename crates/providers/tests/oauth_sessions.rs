@@ -280,8 +280,9 @@ fn mismatched_provider_grant_origin_and_account_bindings_fail_before_network() {
 async fn failed_rotated_credential_save_retries_the_retained_pair_without_refreshing_again() {
     let fixture = Fixture::new(ProviderKind::GitLab);
     let session = fixture.session();
+    fixture.clock.0.store(START + 3590, Ordering::SeqCst);
     fixture.credentials.fail_save.store(true, Ordering::SeqCst);
-    assert!(session.refresh_now().await.is_err());
+    assert!(session.access_token().await.is_err());
     assert!(session.access_token().await.is_err());
     assert_eq!(fixture.credentials.load(&fixture.scope).unwrap().access().expose(), OLD_ACCESS);
     fixture.credentials.fail_save.store(false, Ordering::SeqCst);
@@ -300,13 +301,14 @@ async fn failed_rotated_credential_save_retries_the_retained_pair_without_refres
 async fn reduced_scope_refresh_deletes_the_saved_credential_before_reconnect() {
     let fixture = Fixture::new(ProviderKind::GitLab);
     let session = fixture.session();
+    fixture.clock.0.store(START + 3590, Ordering::SeqCst);
     assert_eq!(fixture.credentials.load(&fixture.scope).unwrap().access().expose(), OLD_ACCESS);
     *fixture.transport.responses.lock().unwrap() = vec![
         json!({ "access_token": NEW_ACCESS, "refresh_token": NEW_REFRESH, "expires_in": 7200, "scope": "read_user" }),
     ]
     .into();
 
-    assert!(session.refresh_now().await.is_err());
+    assert!(session.access_token().await.is_err());
     assert!(fixture.credentials.load(&fixture.scope).is_err());
     assert!(OAuthSession::restore(fixture.parts()).is_err());
     assert!(session.access_token().await.is_err());
@@ -354,10 +356,11 @@ fn api_client_rejects_a_session_for_another_account_on_the_same_instance() {
 async fn concurrent_refreshes_share_one_rotation_and_publish_one_new_pair() {
     let fixture = Fixture::new(ProviderKind::GitLab);
     let session = fixture.session();
+    fixture.clock.0.store(START + 3590, Ordering::SeqCst);
     fixture.transport.gated.store(true, Ordering::SeqCst);
     let worker = {
         let session = session.clone();
-        tokio::spawn(async move { tokio::join!(session.refresh_now(), session.refresh_now()) })
+        tokio::spawn(async move { tokio::join!(session.access_token(), session.access_token()) })
     };
     fixture.transport.entered.notified().await;
     fixture.transport.release.notify_one();
@@ -387,9 +390,10 @@ async fn expired_replacement_from_another_session_refreshes_and_saves_its_rotate
         json!({ "access_token": LATEST_ACCESS, "refresh_token": LATEST_REFRESH, "expires_in": 7200, "scope": fixture_scope(fixture.kind) }),
     ]
     .into();
-    assert_token(&first.refresh_now().await.unwrap(), &fixture.scope, NEW_ACCESS);
+    fixture.clock.0.store(START + 3590, Ordering::SeqCst);
+    assert_token(&first.access_token().await.unwrap(), &fixture.scope, NEW_ACCESS);
     fixture.clock.0.fetch_add(MIN_REFRESH_INTERVAL_SECONDS as i64, Ordering::SeqCst);
-    assert_token(&second.refresh_now().await.unwrap(), &fixture.scope, LATEST_ACCESS);
+    assert_token(&second.access_token().await.unwrap(), &fixture.scope, LATEST_ACCESS);
     let requests = fixture.requests();
     assert_eq!(requests.len(), 2);
     assert!(requests[0].1.contains(OLD_REFRESH));
@@ -411,8 +415,9 @@ async fn disconnect_waits_for_another_session_refresh_and_removes_the_rotated_pa
     let (refresh_session, _) = OAuthSession::restore(refresh_parts).unwrap();
     let (disconnect_session, _) = OAuthSession::restore(disconnect_parts).unwrap();
     assert_token(&refresh_session.access_token().await.unwrap(), &fixture.scope, OLD_ACCESS);
+    fixture.clock.0.store(START + 3590, Ordering::SeqCst);
     fixture.transport.gated.store(true, Ordering::SeqCst);
-    let refresh = tokio::spawn(async move { refresh_session.refresh_now().await });
+    let refresh = tokio::spawn(async move { refresh_session.access_token().await });
     fixture.transport.entered.notified().await;
     let mut disconnect = tokio::spawn(async move { disconnect_session.disconnect().await });
     assert!(tokio::time::timeout(DISCONNECT_WAIT, &mut disconnect).await.is_err());
@@ -428,18 +433,19 @@ async fn unknown_refresh_errors_never_echo_provider_fields_and_keep_known_reconn
     for kind in [ProviderKind::GitHub, ProviderKind::GitLab] {
         let fixture = Fixture::new(kind);
         let session = fixture.session();
+        fixture.clock.0.store(START + 3590, Ordering::SeqCst);
         *fixture.transport.responses.lock().unwrap() = vec![
             json!({ "error": "fixture_refresh_secret_echo", "error_description": OLD_REFRESH }),
             json!({ "error": "invalid_grant", "error_description": OLD_REFRESH }),
         ]
         .into();
-        let unknown = session.refresh_now().await.expect_err("unknown error refused");
+        let unknown = session.access_token().await.expect_err("unknown error refused");
         let rendered = format!("{unknown:?} {unknown}");
         assert!(!rendered.contains("fixture_refresh_secret_echo"));
         assert!(!rendered.contains(OLD_REFRESH));
         assert!(!matches!(unknown, Error::ProviderReconnectRequired { .. }));
         fixture.clock.0.fetch_add(MIN_REFRESH_INTERVAL_SECONDS as i64, Ordering::SeqCst);
-        let revoked = session.refresh_now().await.expect_err("revoked error refused");
+        let revoked = session.access_token().await.expect_err("revoked error refused");
         assert!(matches!(revoked, Error::ProviderReconnectRequired { .. }));
         assert_eq!(fixture.requests().len(), 2);
         assert_eq!(fixture.credentials.saves.load(Ordering::SeqCst), 1);

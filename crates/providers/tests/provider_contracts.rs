@@ -302,7 +302,7 @@ fn explicit_instances_accounts_and_stable_repository_ids_are_isolated() {
         assert_eq!(repository.scope(), renamed.scope());
         assert_eq!(repository.remote_id(), renamed.remote_id());
         for (other, right) in scopes.iter().enumerate() {
-            assert_eq!(left.isolates(right), index != other);
+            assert_eq!(left != right, index != other);
             let other_repository = identity(right);
             assert_eq!(
                 (repository.scope(), repository.remote_id())

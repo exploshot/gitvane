@@ -110,6 +110,7 @@ impl RunStartFence for RejectRunStartFence {
     }
 }
 
+const CONFLICT_AGENT_STAGES_PER_PATH: usize = 3;
 const MCP_TEST_HELLO: &[u8] = b"{\"runId\":\"ready\"}\n";
 const MCP_CANCELLED_RELEASE_DEADLINE: Duration = Duration::from_secs(1);
 const TEST_EGRESS_OK_STATUS: u16 = 200;
@@ -2161,7 +2162,9 @@ fn resource_limits_refuse_zero_and_out_of_envelope_values() {
     );
     assert_eq!(cli_ack_timeout(Some(&reference), base_ack).expect("runtime cap"), base_ack);
     let maximum = ConflictBundleFile {
-        bytes: shared_types::conflict_agent::MAX_CONFLICT_AGENT_CONTENT_BYTES,
+        bytes: shared_types::conflict_agent::MAX_CONFLICT_AGENT_PATHS
+            * CONFLICT_AGENT_STAGES_PER_PATH
+            * shared_types::conflict_agent::MAX_CONFLICT_AGENT_BLOB_BYTES,
         ..reference
     };
     assert!(cli_ack_timeout(Some(&maximum), runtime).expect("maximum deadline") > snapshot_ack);

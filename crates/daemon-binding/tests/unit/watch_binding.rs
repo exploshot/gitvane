@@ -86,7 +86,7 @@ async fn restart_watch_resyncs_exhausted_grant()
     let (root, scope, scheduler, mut binding) = fixture();
     let welcome = welcome(WATCH_FAILURE_SESSION);
     binding.session_opened(&welcome)?;
-    let grant_id = binding.grant_repository(&welcome.session_id, root.path()).await?;
+    let grant_id = binding.grant_labelled(&welcome.session_id, root.path(), None).await?;
     let session = binding.session(&welcome.session_id)?;
     let grant = session.grants.lock().unwrap().get(&grant_id).cloned().unwrap();
     let mut events =

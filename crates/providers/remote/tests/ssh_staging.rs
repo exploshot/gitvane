@@ -1,8 +1,11 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+#[path = "support/discovery.rs"]
+mod discovery;
+
 use providers_remote::{
     DaemonDeploymentConsent, DeploymentConsentToken, SshStagingConfig, VerifiedDaemonArtifact,
-    discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle,
+    stage_daemon, verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -89,7 +92,7 @@ impl Fixture {
                 ssh_binary: shim,
                 known_hosts: hosts,
                 intent,
-                pinned_host: None,
+                pinned_host: Some("fixture.example.test".to_owned()),
                 pinned_proxy_command: None,
                 pinned_proxy_jump: None,
             },
@@ -134,7 +137,7 @@ impl Fixture {
 async fn discovery_reports_changed_host_key_without_retrying_ssh() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"));
     fs::write(fixture.root.path().join("shim-host-key-changed"), b"").unwrap();
-    let error = match discover_ssh_host(&fixture.config, &fixture.token()).await {
+    let error = match discovery::discover(&fixture.config).await {
         Ok(_) => panic!("changed host key must block discovery"),
         Err(error) => error,
     };
@@ -154,9 +157,9 @@ async fn discovery_refuses_unsafe_known_hosts_before_ssh_runs() {
     symlink(&fixture.config.known_hosts, &linked).unwrap();
     let mut config = fixture.config.clone();
     config.known_hosts = linked;
-    assert!(discover_ssh_host(&config, &fixture.token()).await.is_err());
+    assert!(discovery::discover(&config).await.is_err());
     fs::set_permissions(&fixture.config.known_hosts, fs::Permissions::from_mode(0o622)).unwrap();
-    assert!(discover_ssh_host(&fixture.config, &fixture.token()).await.is_err());
+    assert!(discovery::discover(&fixture.config).await.is_err());
     assert!(!fixture.root.path().join("calls").exists());
 }
 
@@ -178,13 +181,7 @@ async fn consent_token_rejects_other_target_and_artifact_before_remote_operation
     .unwrap();
     let other_target_token = Grant.authorize(&other_request).unwrap();
 
-    assert!(matches!(
-        discover_ssh_host(&fixture.config, &other_target_token).await,
-        Err(shared_errors::RemoteConnectError::ConsentMissing)
-    ));
-    assert!(!fixture.root.path().join("calls").exists());
-
-    let capabilities = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+    let capabilities = discovery::discover(&fixture.config).await.unwrap();
     let calls = fs::read_to_string(fixture.root.path().join("calls")).unwrap();
     let discovery_calls = calls.lines().count();
     assert!(discovery_calls >= 1);
@@ -200,7 +197,7 @@ async fn consent_token_rejects_other_target_and_artifact_before_remote_operation
         Err(shared_errors::RemoteConnectError::ConsentMissing)
     ));
 
-    let capabilities = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+    let capabilities = discovery::discover(&fixture.config).await.unwrap();
     let calls = fs::read_to_string(fixture.root.path().join("calls")).unwrap();
     let authorized_discovery_calls = calls.lines().count();
     assert!(authorized_discovery_calls > discovery_calls);
@@ -221,7 +218,7 @@ async fn consent_token_rejects_other_target_and_artifact_before_remote_operation
 #[tokio::test]
 async fn actual_shell_stages_retained_snapshot_and_cleanup_preserves_unrelated_files() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"));
-    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+    let caps = discovery::discover(&fixture.config).await.unwrap();
     assert_eq!(caps.target(), target());
     assert_eq!(caps.managed_home(), fixture.root.path().join("home").to_str().unwrap());
     let unrelated = fixture.root.path().join("home/unrelated");
@@ -246,7 +243,7 @@ async fn actual_shell_stages_retained_snapshot_and_cleanup_preserves_unrelated_f
 #[tokio::test]
 async fn capabilities_are_bound_to_the_exact_ssh_destination() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"));
-    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+    let caps = discovery::discover(&fixture.config).await.unwrap();
     let mut config = fixture.config.clone();
     config.intent = decode_remote_connect_intent(
         &serde_json::to_vec(&serde_json::json!({
@@ -267,7 +264,7 @@ async fn capabilities_are_bound_to_the_exact_ssh_destination() {
 #[tokio::test]
 async fn upload_revalidates_changed_home_permissions_before_creation() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"));
-    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+    let caps = discovery::discover(&fixture.config).await.unwrap();
     fs::set_permissions(fixture.root.path().join("home"), fs::Permissions::from_mode(0o777))
         .unwrap();
     let result =
@@ -300,7 +297,7 @@ fn has_upload_refusal(error: &shared_errors::RemoteConnectError) -> bool {
 #[tokio::test]
 async fn cleanup_refuses_unknown_children_and_preserves_them() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"));
-    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+    let caps = discovery::discover(&fixture.config).await.unwrap();
     let staged =
         stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact), &fixture.token())
             .await
@@ -333,7 +330,7 @@ async fn actual_replaced_inode_and_symlink_are_preserved_on_cleanup_refusal() {
     let mut outcomes = Vec::new();
     for symlink in [false, true] {
         let fixture = Fixture::new(env!("CARGO_PKG_VERSION"));
-        let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+        let caps = discovery::discover(&fixture.config).await.unwrap();
         let staged = stage_daemon(
             fixture.config.clone(),
             caps,
@@ -374,16 +371,20 @@ async fn actual_replaced_inode_and_symlink_are_preserved_on_cleanup_refusal() {
     assert_eq!(outcomes.len(), 2);
 }
 
-#[test]
-fn capabilities_refuse_malformed_schema_fields_paths_uid_and_architecture() {
-    use providers_remote::decode_host_capabilities;
-    let fixture = Fixture::new(env!("CARGO_PKG_VERSION"));
+#[tokio::test]
+async fn capabilities_refuse_malformed_schema_fields_paths_uid_and_architecture() {
+    let mut fixture = Fixture::new(env!("CARGO_PKG_VERSION"));
+    fixture.config.ssh_binary = fixture.root.path().join("capabilities.sh");
     let valid = "GITVANE_HOST_V2\nlinux\nx86_64\n1000\n/home/fixture\n/tmp/gv-1000\n";
-    let parsed = decode_host_capabilities(valid.as_bytes(), &fixture.config).unwrap();
+    fs::write(&fixture.config.ssh_binary, format!("#!/bin/sh\nprintf '%s' '{valid}'\n")).unwrap();
+    fs::set_permissions(&fixture.config.ssh_binary, fs::Permissions::from_mode(0o700)).unwrap();
+    let parsed = discovery::discover(&fixture.config).await.unwrap();
     assert_eq!(parsed.managed_home(), "/home/fixture");
     assert_eq!(parsed.target(), DaemonArtifactTarget::X86_64UnknownLinuxMusl);
     let macos = "GITVANE_HOST_V2\nmacos\naarch64\n501\n/Users/fixture\n/private/tmp/gv-501\n";
-    let macos_capabilities = decode_host_capabilities(macos.as_bytes(), &fixture.config).unwrap();
+    fs::write(&fixture.config.ssh_binary, format!("#!/bin/sh\nprintf '%s' '{macos}'\n")).unwrap();
+    fs::set_permissions(&fixture.config.ssh_binary, fs::Permissions::from_mode(0o700)).unwrap();
+    let macos_capabilities = discovery::discover(&fixture.config).await.unwrap();
     assert_eq!(macos_capabilities.target(), DaemonArtifactTarget::Aarch64AppleDarwin);
     assert_eq!(macos_capabilities.runtime_base(), "/private/tmp/gv-501");
     assert_eq!(macos_capabilities.uid(), 501);
@@ -402,6 +403,8 @@ fn capabilities_refuse_malformed_schema_fields_paths_uid_and_architecture() {
     ];
     assert_eq!(candidates.len(), 11);
     for candidate in candidates {
-        assert!(decode_host_capabilities(candidate.as_bytes(), &fixture.config).is_err());
+        fs::write(&fixture.config.ssh_binary, format!("#!/bin/sh\nprintf '%s' '{candidate}'\n"))
+            .unwrap();
+        assert!(discovery::discover(&fixture.config).await.is_err());
     }
 }

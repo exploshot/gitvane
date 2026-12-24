@@ -298,10 +298,11 @@ impl SettingsView {
         };
         CompanionModalContent {
             title: SharedString::from(device.name.clone()),
-            body: [identity, muted_text(copy::COMPANION_ALWAYS_READS).into_any_element()]
-                .into_iter()
-                .chain(groups)
-                .collect(),
+            body: vec![
+                identity,
+                muted_text(copy::COMPANION_ALWAYS_READS).into_any_element(),
+                layout::column(layout::LOOSE).pt_4().children(groups).into_any_element(),
+            ],
             footer: Some(button(
                 ButtonKind::Danger,
                 COMPANION_REMOVE_ID,

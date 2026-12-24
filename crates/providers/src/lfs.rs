@@ -361,9 +361,9 @@ pub async fn fetch_object(
             }
         }
     }
-    if body.len() as u64 != object.size() {
-        return Err(refusal(endpoint.host(), LfsDownloadRefusal::ContentMismatch));
-    }
+    object
+        .verify(&body)
+        .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::ContentMismatch))?;
     Ok(body)
 }
 

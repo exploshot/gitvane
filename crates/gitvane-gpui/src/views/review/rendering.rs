@@ -189,10 +189,6 @@ impl Render for ReviewView {
                 entity.update(cx, |view, cx| view.start_lfs_download(target, cx));
             })
         };
-        let lfs_remote = match &self.linked {
-            Some(linked) => is_remote_path(&linked.path),
-            None => true,
-        };
         let picture_of = |email: &str| self.model.picture_of(email);
         let head = self.model.blame_target().map(|target| target.revision);
         let blame_card = self.blame_card_host(cx);
@@ -251,7 +247,6 @@ impl Render for ReviewView {
                 }),
                 relation: None,
                 on_lfs_download: &on_lfs_download,
-                lfs_remote,
             },
             &on_layout,
         );

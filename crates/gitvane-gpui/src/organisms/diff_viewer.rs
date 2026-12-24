@@ -154,7 +154,6 @@ pub struct DiffViewer<'a> {
     pub review_mark: Option<ReviewMarkControl<'a>>,
     pub relation: Option<&'static str>,
     pub on_lfs_download: &'a LfsDownloadAction,
-    pub lfs_remote: bool,
 }
 
 fn agent_marker(
@@ -220,9 +219,6 @@ fn lfs_download_state(
     model: &DiffModel,
     props: &DiffViewer,
 ) -> LfsDownloadState {
-    if props.lfs_remote {
-        return LfsDownloadState::Unavailable;
-    }
     if crate::model::lfs_download_too_large(target) {
         return LfsDownloadState::TooLarge { bytes: target.bytes };
     }

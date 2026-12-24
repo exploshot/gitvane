@@ -1640,3 +1640,93 @@ async fn uncertain_stop_keeps_worktree_occupied() -> TestResult {
     assert!(timeout(WAIT, fixture.binding.shutdown_and_drain()).await?.is_err());
     Ok(())
 }
+
+fn lfs_pointer_blob(repository: &Repository, oid: &str, size: usize) -> TestResult<String> {
+    let repo = git2::Repository::open(&repository.main)?;
+    repo.config()?.set_str("lfs.url", "https://files.example.test/repo/info/lfs")?;
+    let pointer =
+        format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {size}\n");
+    Ok(repo.blob(pointer.as_bytes())?.to_string())
+}
+
+#[tokio::test]
+async fn daemon_refuses_lfs_bytes_with_a_wrong_hash() -> TestResult {
+    let daemon = daemon().await?;
+    let oid = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9";
+    let blob_oid = lfs_pointer_blob(&daemon.repository, oid, 11)?;
+    let grant = daemon.grant(MAIN)?;
+    let reply = daemon
+        .request(
+            &grant,
+            MutationOperation::StoreLfsObject {
+                blob_oid: blob_oid.clone(),
+                bytes_base64: "aGVsbG8gV29ybGQ=".to_owned(),
+            }
+            .into(),
+        )
+        .await?;
+    let refusal = failure(reply)?;
+    assert_eq!(refusal.code, RpcFailureCode::ExecutionFailed);
+    assert_eq!(
+        refusal.typed.ok_or("missing typed refusal")?.code()?,
+        "lfs_download_content_mismatch"
+    );
+    let path = daemon.repository.main.to_str().ok_or("path")?;
+    let object =
+        git_engine::lfs_object_to_download(path, &blob_oid, shared_types::LfsPreviewUse::Image)?;
+    assert!(!git_engine::lfs_object_is_stored(path, &object)?);
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn remote_lfs_read_and_sixteen_mibibyte_store_round_trip() -> TestResult {
+    use workspace_runtime::reads::ReadOperation;
+    let daemon = daemon().await?;
+    let size = MAX_LFS_STORE_OBJECT_BYTES;
+    let oid = "5b6ff2e19d0da0fe323061018fc381393492884e74af8296c81ab9cb2694783a";
+    let blob_oid = lfs_pointer_blob(&daemon.repository, oid, size)?;
+    let grant = daemon.grant(MAIN)?;
+    let reply = daemon
+        .request(
+            &grant,
+            ReadOperation::LfsDownloadInfo {
+                blob_oid: blob_oid.clone(),
+                preview: shared_types::LfsPreviewUse::Uasset,
+                remote_name: Some("origin".to_owned()),
+            }
+            .into(),
+        )
+        .await?;
+    let RpcResponse::Success(reply) = reply else {
+        return Err("metadata read failed".into());
+    };
+    let RepositoryResult::Read(reply) = reply.result else {
+        return Err("wrong read result".into());
+    };
+    let info = reply.into_lfs_download_info()?;
+    assert_eq!(info.oid, oid);
+    assert_eq!(info.size, size as u64);
+    assert_eq!(info.endpoint_url, "https://files.example.test/repo/info/lfs");
+    let mut encoded = "YWFh".repeat(size / 3);
+    encoded.push_str("YQ==");
+    assert_eq!(encoded.len(), MAX_LFS_STORE_BASE64_BYTES);
+    let reply = daemon
+        .request(
+            &grant,
+            MutationOperation::StoreLfsObject { blob_oid: blob_oid.clone(), bytes_base64: encoded }
+                .into(),
+        )
+        .await?;
+    assert!(matches!(
+        reply,
+        RpcResponse::Success(RpcSuccess {
+            result: RepositoryResult::Mutation(MutationResult::StoreLfsObject(())),
+            ..
+        })
+    ));
+    let path = daemon.repository.main.to_str().ok_or("path")?;
+    let object =
+        git_engine::lfs_object_to_download(path, &blob_oid, shared_types::LfsPreviewUse::Uasset)?;
+    assert!(git_engine::lfs_object_is_stored(path, &object)?);
+    daemon.disconnect_and_drain().await
+}

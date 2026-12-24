@@ -207,10 +207,31 @@ pub fn lfs_object_to_download(
     let blob =
         repo.find_blob(oid).map_err(|error| git_err(LFS_DOWNLOAD_OBJECT_OPERATION, error))?;
     let pointer = parse_lfs_pointer(blob.content()).ok_or_else(not_a_pointer)?;
-    if pointer.size > preview_use_limit(preview) {
-        return Err(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::TooLarge });
+    LfsObject::from_pointer(&pointer.oid, pointer.size, preview)
+}
+
+impl LfsObject {
+    pub fn from_pointer(oid: &str, size: u64, preview: LfsPreviewUse) -> Result<Self, Error> {
+        if !is_lower_hex_oid(oid) {
+            return Err(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::NotAPointer });
+        }
+        if size > preview_use_limit(preview) {
+            return Err(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::TooLarge });
+        }
+        Ok(Self { oid: LfsOid(oid.to_owned()), size })
     }
-    Ok(LfsObject { oid: LfsOid(pointer.oid), size: pointer.size })
+
+    pub fn verify(&self, bytes: &[u8]) -> Result<(), Error> {
+        if bytes.len() as u64 != self.size
+            || format!("{:x}", Sha256::digest(bytes)) != self.oid.as_str()
+        {
+            return Err(Error::LfsDownload {
+                host: None,
+                reason: LfsDownloadRefusal::ContentMismatch,
+            });
+        }
+        Ok(())
+    }
 }
 
 pub fn lfs_object_is_stored(repo_path: &str, object: &LfsObject) -> Result<bool, Error> {
@@ -236,14 +257,7 @@ fn object_matches(path: &Path, object: &LfsObject) -> Result<bool, Error> {
 }
 
 pub fn store_lfs_object(repo_path: &str, object: &LfsObject, bytes: &[u8]) -> Result<(), Error> {
-    let mismatch =
-        || Error::LfsDownload { host: None, reason: LfsDownloadRefusal::ContentMismatch };
-    if bytes.len() as u64 != object.size {
-        return Err(mismatch());
-    }
-    if format!("{:x}", Sha256::digest(bytes)) != *object.oid.as_str() {
-        return Err(mismatch());
-    }
+    object.verify(bytes)?;
     let repo = open_repository(repo_path)?;
     let storage_root = lfs_storage_root(&repo)?;
     let path = lfs_object_path(&repo, object.oid.as_str())?;

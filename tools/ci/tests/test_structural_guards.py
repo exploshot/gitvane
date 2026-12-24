@@ -11,7 +11,7 @@ SPEC.loader.exec_module(guards)
 
 SHORTCUTS = guards.REBIND_HELPER_PATH
 SHELL = 'crates/gitvane-gpui/src/views/app_shell.rs'
-STORE_WORKER = 'crates/store/src/sql/worker.rs'
+STORE_WORKER = 'crates/store/src/sql/worker/repository_records.rs'
 OUTBOX = 'crates/store/src/outbox.rs'
 REPLAY = 'crates/gitvane-core/src/outbox_replay.rs'
 VIEW = 'crates/gitvane-gpui/src/views/sample.rs'

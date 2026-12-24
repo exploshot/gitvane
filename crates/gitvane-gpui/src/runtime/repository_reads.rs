@@ -544,4 +544,97 @@ impl RepositoryRuntime {
             ReadResult::into_review_files,
         )
     }
+
+    pub(super) fn blocking<T: Send + 'static>(
+        &self,
+        label: &'static str,
+        work: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> RuntimeFuture<T> {
+        run_on(&self.handle, run_blocking(label, work))
+    }
+
+    pub fn read_patch_file(&self, source: PathBuf) -> RuntimeFuture<String> {
+        self.blocking(READ_PATCH_OPERATION, move || {
+            let refuse = |detail: String| Error::Repo {
+                operation: READ_PATCH_OPERATION,
+                path: Some(source.clone()),
+                detail,
+            };
+            let file = std::fs::File::open(&source).map_err(|error| refuse(error.to_string()))?;
+            if !file.metadata().map_err(|error| refuse(error.to_string()))?.is_file() {
+                return Err(refuse(PATCH_FILE_NOT_REGULAR.to_owned()));
+            }
+            let mut text = String::new();
+            let read = file
+                .take(git_engine::MAX_PATCH_BYTES as u64 + 1)
+                .read_to_string(&mut text)
+                .map_err(|error| refuse(error.to_string()))?;
+            if read > git_engine::MAX_PATCH_BYTES {
+                return Err(refuse(PATCH_FILE_TOO_LARGE.to_owned()));
+            }
+            Ok(text)
+        })
+    }
+
+    pub fn unmerged_branches(
+        &self,
+        path: PathBuf,
+        names: Vec<String>,
+    ) -> RuntimeFuture<Vec<String>> {
+        self.on_session(move |session| async move {
+            session
+                .load(path, ReadOperation::UnmergedBranches { names })
+                .await?
+                .into_unmerged_branches()
+        })
+    }
+
+    pub fn head_oid(&self, path: PathBuf) -> RuntimeFuture<String> {
+        self.revision_oid(path, HEAD_REVISION.to_owned())
+    }
+
+    pub fn revision_oid(&self, path: PathBuf, revision: String) -> RuntimeFuture<String> {
+        self.on_session(
+            move |session| async move { resolve_revision(&session, &path, revision).await },
+        )
+    }
+
+    pub fn submodule_history(
+        &self,
+        path: PathBuf,
+        submodule_path: String,
+        head: String,
+        limit: u32,
+    ) -> RuntimeFuture<SubmodulePage> {
+        self.on_session(move |session| async move {
+            let refs = ReadOperation::SubmoduleRefs { submodule_path: submodule_path.clone() };
+            let operation = ReadOperation::SubmoduleHistory { submodule_path, head, limit };
+            let (refs, page) =
+                tokio::join!(session.load(path.clone(), refs), session.load(path, operation));
+            let page = page?.into_log_page()?;
+            let refs = Listing::from_read(refs.and_then(ReadResult::into_submodule_refs));
+            Ok(SubmodulePage { nodes: page.nodes, more: page.has_more, refs })
+        })
+    }
+
+    pub fn stash_patch(&self, path: PathBuf, stash: &StashEntry) -> RuntimeFuture<String> {
+        let operation = ReadOperation::StashShowPatch {
+            old_sha: Some(stash.parent_oid.clone()),
+            new_sha: stash.oid.clone(),
+            untracked_sha: stash.untracked_parent_oid.clone(),
+        };
+        self.on_session(move |session| async move {
+            session.load(path, operation).await?.into_stash_show_patch()
+        })
+    }
+
+    pub fn export_text(&self, destination: PathBuf, contents: String) -> RuntimeFuture<()> {
+        self.blocking(EXPORT_OPERATION, move || {
+            std::fs::write(&destination, contents).map_err(|error| Error::Repo {
+                operation: EXPORT_OPERATION,
+                path: Some(destination.clone()),
+                detail: error.to_string(),
+            })
+        })
+    }
 }

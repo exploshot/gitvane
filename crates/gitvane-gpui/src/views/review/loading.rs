@@ -280,7 +280,7 @@ impl ReviewView {
         .detach();
     }
 
-    fn follow_checks(
+    async fn follow_checks(
         this: &WeakEntity<Self>,
         runtime: &RepositoryRuntime,
         stream: &mut ReviewStream,
@@ -300,7 +300,7 @@ impl ReviewView {
         }
     }
 
-    fn reload_snapshot_checks(
+    async fn reload_snapshot_checks(
         this: &WeakEntity<Self>,
         runtime: &RepositoryRuntime,
         key: &PullRequestSnapshotKey,
@@ -318,7 +318,7 @@ impl ReviewView {
         }))
     }
 
-    fn follow_snapshot(
+    async fn follow_snapshot(
         this: &WeakEntity<Self>,
         runtime: &RepositoryRuntime,
         stream: &mut ReviewStream,
@@ -346,7 +346,7 @@ impl ReviewView {
         }
     }
 
-    fn follow_external_writes(
+    async fn follow_external_writes(
         this: &WeakEntity<Self>,
         runtime: &RepositoryRuntime,
         stream: &mut ReviewStream,
@@ -382,7 +382,7 @@ impl ReviewView {
         }
     }
 
-    fn reload_snapshot_files(
+    async fn reload_snapshot_files(
         this: &WeakEntity<Self>,
         runtime: &RepositoryRuntime,
         key: &PullRequestSnapshotKey,
@@ -419,7 +419,7 @@ impl ReviewView {
         }
     }
 
-    fn await_sync_change(
+    async fn await_sync_change(
         events: &mut broadcast::Receiver<SyncEvent>,
         key: &PullRequestSnapshotKey,
     ) -> shared_errors::Result<SnapshotWake> {

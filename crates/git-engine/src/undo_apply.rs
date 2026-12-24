@@ -80,9 +80,15 @@ fn entries(repo: &Repository) -> Result<Vec<UndoEntry>, Error> {
 
 fn select(repo: &mut Repository, request: &UndoRequest, redo: bool) -> Result<UndoEntry, Error> {
     if let Some(id) = &request.entry_id {
-        Oid::from_str(id).map_err(git_error)?;
+        Oid::from_str(id).map_err(|_| rejected(UndoRejection::EntryChanged))?;
         let reference =
-            repo.find_reference(&format!("{UNDO_REF_PREFIX}{id}")).map_err(git_error)?;
+            repo.find_reference(&format!("{UNDO_REF_PREFIX}{id}")).map_err(|error| {
+                if error.code() == ErrorCode::NotFound {
+                    rejected(UndoRejection::EntryChanged)
+                } else {
+                    git_error(error)
+                }
+            })?;
         let entry =
             read_entry(repo, &reference)?.ok_or_else(|| rejected(UndoRejection::EntryChanged))?;
         if entry.message.worktree != worktree_identity(repo) {
@@ -464,21 +470,33 @@ fn published(
             *name == HEAD_REF || name.starts_with("refs/heads/") || name.starts_with("refs/tags/")
         })
         .collect();
-    let mut heads = BTreeSet::new();
+    let mut deleted = BTreeSet::new();
     let mut hidden = BTreeSet::new();
+    let mut remotes = BTreeSet::new();
     for name in names {
         let before = publication_tip(repo, refs, message, redo, name, false)?;
         let after = publication_tip(repo, refs, message, redo, name, true)?;
         if before != after {
-            heads.extend(before);
+            if name.starts_with("refs/heads/")
+                && let (Some(before), Some(after)) = (before, after)
+            {
+                remotes.extend(crate::branch_containment::published_ranges(
+                    repo,
+                    &[before],
+                    &[after],
+                )?);
+            } else {
+                deleted.extend(before);
+            }
         }
         hidden.extend(after);
     }
-    crate::branch_containment::published_ranges(
+    remotes.extend(crate::branch_containment::published_ranges(
         repo,
-        &heads.into_iter().collect::<Vec<_>>(),
+        &deleted.into_iter().collect::<Vec<_>>(),
         &hidden.into_iter().collect::<Vec<_>>(),
-    )
+    )?);
+    Ok(remotes.into_iter().collect())
 }
 
 pub(super) fn moves_files(repo: &Repository, message: &UndoMessage) -> Result<bool, Error> {
@@ -499,26 +517,12 @@ pub(super) fn moves_files(repo: &Repository, message: &UndoMessage) -> Result<bo
     {
         return Ok(false);
     }
-    let tree = |before: bool| -> Result<Option<Oid>, Error> {
-        let mut name = HEAD_REF;
-        let mut seen = BTreeSet::new();
-        loop {
-            if !seen.insert(name) {
-                return Err(rejected(UndoRejection::EntryChanged));
+    let tree = |destination| -> Result<Option<Oid>, Error> {
+        match head_oid(repo, message, false, destination)? {
+            Some(oid) => {
+                repo.find_commit(oid).map(|commit| Some(commit.tree_id())).map_err(object_error)
             }
-            let Some(tracked) = message.refs.iter().find(|tracked| tracked.name == name) else {
-                return Ok(None);
-            };
-            match if before { &tracked.before } else { &tracked.after } {
-                Some(RefValueRecord::Symbolic { target }) => name = target,
-                Some(RefValueRecord::Object { oid }) => {
-                    return repo
-                        .find_commit(Oid::from_str(oid).map_err(git_error)?)
-                        .map(|commit| Some(commit.tree_id()))
-                        .map_err(object_error);
-                }
-                None => return Ok(None),
-            }
+            None => Ok(None),
         }
     };
     Ok(tree(true)? != tree(false)?)

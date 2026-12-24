@@ -754,12 +754,7 @@ fn effects_table_covers_every_kind_with_exact_round_trips_or_typed_refusals() {
                 .delete()
                 .unwrap(),
             RenameBranch => {
-                scratch
-                    .repo
-                    .find_branch(SECOND, git2::BranchType::Local)
-                    .unwrap()
-                    .move_("renamed", false)
-                    .unwrap();
+                test_support::git(&scratch.path, &["branch", "-m", SECOND, "renamed"]);
             }
             CreateTag => {
                 scratch
@@ -1422,12 +1417,7 @@ fn branches_that_keep_commits_reachable_need_no_confirmation() {
         match kind {
             UndoKind::CreateBranch => set_branch(&scratch.repo, SECOND, root),
             UndoKind::RenameBranch => {
-                scratch
-                    .repo
-                    .find_branch(SECOND, git2::BranchType::Local)
-                    .unwrap()
-                    .move_("renamed", false)
-                    .unwrap();
+                test_support::git(&scratch.path, &["branch", "-m", SECOND, "renamed"]);
             }
             UndoKind::DeleteBranch => scratch
                 .repo
@@ -1596,6 +1586,7 @@ fn published_checks_skip_noncommit_remotes_and_share_stale_history() {
         let (scratch, root) =
             init_checked_out_repo("undo-remote-walk", MAIN, &[("a.txt", "base\n")]);
         let next = recorded_keep(&scratch, root);
+        set_branch(&scratch.repo, SECOND, next);
         let blob = scratch.repo.blob(b"not a commit").unwrap();
         scratch.repo.reference("refs/remotes/origin/blob", blob, false, "blob").unwrap();
         for index in 0..32 {
@@ -1647,6 +1638,48 @@ fn published_checks_skip_noncommit_remotes_and_share_stale_history() {
         }
         assert_eq!(scratch.repo.refname_to_id("refs/heads/main").unwrap(), root);
     }
+}
+
+#[test]
+fn checked_out_fast_forward_round_trips_files_and_index() {
+    let (scratch, root) = init_checked_out_repo("undo-fast-forward", MAIN, &[("a.txt", "base\n")]);
+    let next = test_support::commit_child_tree(
+        &scratch.repo,
+        None,
+        root,
+        &[("a.txt", "next\n"), ("added", "new\n")],
+        "next",
+        &test_support::test_signature(),
+    );
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let before = undo_snapshot(&scratch.repo);
+    let scope = UndoScope {
+        head: false,
+        branches: vec![MAIN.to_owned()],
+        ..head_scope(UndoKind::Merge, "Fast-forward")
+    };
+    let pending = begin_undo(scratch.path(), scope, environment).unwrap().unwrap();
+    git_engine::fast_forward_branch(
+        scratch.path(),
+        &shared_types::BranchFastForwardRequest {
+            branch_name: MAIN.to_owned(),
+            target: Some(next.to_string()),
+            expected_tip_oid: Some(root.to_string()),
+        },
+    )
+    .unwrap();
+    finish_undo(scratch.path(), pending, environment).unwrap();
+    let after = undo_snapshot(&scratch.repo);
+    assert_ne!(before.index, after.index);
+    assert_ne!(before.files, after.files);
+    let undone = git_engine::apply_undo(scratch.path(), &undo_request(), environment).unwrap();
+    assert!(undone.step.moves_files);
+    assert_eq!(undo_snapshot(&scratch.repo), before);
+    assert!(test_support::git(&scratch.path, &["status", "--porcelain"]).is_empty());
+    let redone = git_engine::apply_redo(scratch.path(), &undone.opposite, environment).unwrap();
+    assert!(redone.step.moves_files);
+    assert_eq!(undo_snapshot(&scratch.repo), after);
+    assert!(test_support::git(&scratch.path, &["status", "--porcelain"]).is_empty());
 }
 
 #[test]

@@ -1009,10 +1009,17 @@ fn stash_record(
     signature: &Signature<'_>,
     message: Option<&str>,
 ) -> Result<StashRecord, Error> {
+    let changed = |_| apply::rejected(shared_errors::UndoRejection::EntryChanged);
+    let name = signature.name().map_err(changed)?;
+    let email = signature.email().map_err(changed)?;
+    let recreated = Signature::new(name, email, &signature.when()).map_err(changed)?;
+    if recreated.name().map_err(changed)? != name || recreated.email().map_err(changed)? != email {
+        return Err(apply::rejected(shared_errors::UndoRejection::EntryChanged));
+    }
     Ok(StashRecord {
         oid: oid.to_string(),
-        name: signature.name().map_err(git_error)?.to_owned(),
-        email: signature.email().map_err(git_error)?.to_owned(),
+        name: name.to_owned(),
+        email: email.to_owned(),
         seconds: signature.when().seconds(),
         offset: signature.when().offset_minutes(),
         message: message.map(str::to_owned),
@@ -1028,7 +1035,10 @@ fn read_stash_records(repo: &Repository) -> Result<Vec<StashRecord>, Error> {
     reflog
         .iter()
         .map(|entry| {
-            stash_record(entry.id_new(), &entry.committer(), entry.message().map_err(git_error)?)
+            let message = entry
+                .message()
+                .map_err(|_| apply::rejected(shared_errors::UndoRejection::EntryChanged))?;
+            stash_record(entry.id_new(), &entry.committer(), message)
         })
         .collect()
 }

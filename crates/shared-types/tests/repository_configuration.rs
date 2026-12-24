@@ -646,3 +646,41 @@ fn executable_definition_digest_uses_the_exact_transferred_bytes() {
         activation_digest
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn changed_server_definition_changes_the_activation_digest() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    std::fs::create_dir(root.path().join("tools")).expect("tools directory");
+    std::fs::create_dir(root.path().join("other")).expect("alternate directory");
+    write_executable(&root.path().join("tools/server"), "original");
+    write_executable(&root.path().join("tools/other"), "original");
+    let digest = |server: &McpServerDefinition| {
+        server.definition_digest(root.path()).expect("definition digest")
+    };
+    let original = stdio_server();
+    let approved = digest(&original);
+    let mut executable = original.clone();
+    executable.executable = "tools/other".to_owned();
+    let mut arguments = original.clone();
+    arguments.args.push("--verbose".to_owned());
+    let mut environment = original.clone();
+    environment.env_refs.push("keychain:other".to_owned().try_into().expect("keychain reference"));
+    let mut workdir = original.clone();
+    workdir.workdir = Some("other".to_owned());
+    for changed in [executable, arguments, environment, workdir] {
+        assert_ne!(digest(&changed), approved);
+    }
+    write_executable(&root.path().join("tools/server"), "changed");
+    assert_ne!(digest(&original), approved);
+
+    let mut proxy = original;
+    proxy.transport = McpServerTransport::GuestStreamableHttp;
+    proxy.executable = "http://127.0.0.1:4317/proxy".to_owned();
+    proxy.args.clear();
+    proxy.env_refs.clear();
+    proxy.workdir = None;
+    let approved = digest(&proxy);
+    proxy.executable = "http://127.0.0.1:4317/other".to_owned();
+    assert_ne!(digest(&proxy), approved);
+}

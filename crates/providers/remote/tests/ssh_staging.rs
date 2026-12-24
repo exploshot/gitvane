@@ -376,14 +376,15 @@ async fn capabilities_refuse_malformed_schema_fields_paths_uid_and_architecture(
     let mut fixture = Fixture::new(env!("CARGO_PKG_VERSION"));
     fixture.config.ssh_binary = fixture.root.path().join("capabilities.sh");
     let valid = "GITVANE_HOST_V2\nlinux\nx86_64\n1000\n/home/fixture\n/tmp/gv-1000\n";
-    fs::write(&fixture.config.ssh_binary, format!("#!/bin/sh\nprintf '%s' '{valid}'\n")).unwrap();
+    let answer = fixture.root.path().join("capabilities.sh.out");
+    fs::write(&fixture.config.ssh_binary, "#!/bin/sh\ncat \"$0.out\"\n").unwrap();
+    fs::write(&answer, valid).unwrap();
     fs::set_permissions(&fixture.config.ssh_binary, fs::Permissions::from_mode(0o700)).unwrap();
     let parsed = discovery::discover(&fixture.config).await.unwrap();
     assert_eq!(parsed.managed_home(), "/home/fixture");
     assert_eq!(parsed.target(), DaemonArtifactTarget::X86_64UnknownLinuxMusl);
     let macos = "GITVANE_HOST_V2\nmacos\naarch64\n501\n/Users/fixture\n/private/tmp/gv-501\n";
-    fs::write(&fixture.config.ssh_binary, format!("#!/bin/sh\nprintf '%s' '{macos}'\n")).unwrap();
-    fs::set_permissions(&fixture.config.ssh_binary, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&answer, macos).unwrap();
     let macos_capabilities = discovery::discover(&fixture.config).await.unwrap();
     assert_eq!(macos_capabilities.target(), DaemonArtifactTarget::Aarch64AppleDarwin);
     assert_eq!(macos_capabilities.runtime_base(), "/private/tmp/gv-501");
@@ -403,8 +404,7 @@ async fn capabilities_refuse_malformed_schema_fields_paths_uid_and_architecture(
     ];
     assert_eq!(candidates.len(), 11);
     for candidate in candidates {
-        fs::write(&fixture.config.ssh_binary, format!("#!/bin/sh\nprintf '%s' '{candidate}'\n"))
-            .unwrap();
+        fs::write(&answer, candidate).unwrap();
         assert!(discovery::discover(&fixture.config).await.is_err());
     }
 }

@@ -480,7 +480,6 @@ pub(super) struct FakeGuest {
     pub(super) attempted: Arc<AtomicBool>,
     pub(super) attempted_signal: Arc<Notify>,
     staged_cargo: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
-    staged_npm: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
 }
 
 impl FakeGuest {
@@ -495,7 +494,6 @@ impl FakeGuest {
             attempted: Arc::new(AtomicBool::new(false)),
             attempted_signal: Arc::new(Notify::new()),
             staged_cargo: Arc::new(Mutex::new(Vec::new())),
-            staged_npm: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -523,7 +521,6 @@ impl LocalCheckGuest for FakeGuest {
             attempted: Arc::clone(&self.attempted),
             attempted_signal: Arc::clone(&self.attempted_signal),
             staged_cargo: Arc::clone(&self.staged_cargo),
-            staged_npm: Arc::clone(&self.staged_npm),
         }))
     }
 }
@@ -537,7 +534,6 @@ struct FakeBackend {
     attempted: Arc<AtomicBool>,
     attempted_signal: Arc<Notify>,
     staged_cargo: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
-    staged_npm: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
 }
 
 impl ContainedWorkerBackend for FakeBackend {
@@ -561,13 +557,6 @@ impl ContainedWorkerBackend for FakeBackend {
             let mut entries = BTreeSet::new();
             collect_cache_paths(&cargo, &cargo, &mut entries);
             self.staged_cargo.lock().expect("staged Cargo cache").push(entries);
-        }
-        let npm = launch.worktree().join(".gitvane-check-deps/npm-cache");
-        if npm.is_dir() {
-            assert!(!launch.worktree().join("node_modules").exists());
-            let mut entries = BTreeSet::new();
-            collect_cache_paths(&npm, &npm, &mut entries);
-            self.staged_npm.lock().expect("staged npm cache").push(entries);
         }
         let session = FakeSession {
             mode: self.mode,

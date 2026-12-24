@@ -90,7 +90,7 @@ impl ToolConfigurationSource for BothTools {
 }
 
 struct WorkspaceFixture {
-    _run_lease: Option<RepositoryLocalLeasePermit>,
+    run_lease: Option<RepositoryLocalLeasePermit>,
     scope: Arc<RepositoryScope>,
     store: Arc<store::SqlStore>,
     main: PathBuf,
@@ -217,7 +217,7 @@ async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
     } else {
         assert_eq!(current.run.state, RunState::Queued);
     }
-    WorkspaceFixture { _run_lease: run_lease, scope, store, main, linked, _scratch: scratch }
+    WorkspaceFixture { run_lease, scope, store, main, linked, _scratch: scratch }
 }
 
 async fn workspace_fixture() -> WorkspaceFixture {
@@ -924,4 +924,40 @@ async fn role_change_invalidates_grant_for_a_shared_tool() {
         .await
         .expect("decision");
     assert_eq!(decision, ToolDecision::Denied { source: ToolDecisionSource::RunFence });
+}
+
+#[tokio::test]
+async fn ended_live_lease_refuses_running_record_grants_and_calls() {
+    let mut fixture = workspace_fixture().await;
+    let tooling = RunTooling::new(workspace_source(&fixture));
+    let grant = tooling
+        .approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus])
+        .await
+        .expect("grant before release");
+    fixture.run_lease.take().expect("run lease").release().expect("release lease");
+    assert_eq!(
+        fixture.store.get_agent_run(run_id()).await.expect("record").run.state,
+        RunState::Running
+    );
+    assert!(matches!(
+        tooling.preview_run_tool_grant(run_id()).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+    assert!(matches!(
+        tooling.approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus]).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+    let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
+    assert!(matches!(
+        tooling
+            .authorize_tool_name(
+                &grant,
+                fence,
+                &effective(&[STATUS_NAME]),
+                GitVaneTool::RepositoryStatus,
+                grant.expires_at_ms() - 1,
+            )
+            .await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
 }

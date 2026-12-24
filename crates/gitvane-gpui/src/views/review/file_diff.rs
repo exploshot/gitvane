@@ -179,7 +179,6 @@ impl ReviewView {
         request: LfsDownloadRequest,
         cx: &mut Context<Self>,
     ) {
-        let generation = self.model.diff().generation();
         let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
             return;
         };
@@ -213,8 +212,7 @@ impl ReviewView {
                 return;
             };
             view.update(cx, |view, cx| {
-                if generation != view.model.diff().generation() {
-                    cx.notify();
+                if !view.model.diff().is_downloading_lfs(&oid) {
                     return;
                 }
                 view.model.diff_mut().set_downloading_lfs(oid.clone(), false);
@@ -231,7 +229,6 @@ impl ReviewView {
                                     entity.update(cx, |view, cx| {
                                         view.lfs_consent = None;
                                         if let Some(request) = request
-                                            && generation == view.model.diff().generation()
                                             && view
                                                 .linked
                                                 .as_ref()

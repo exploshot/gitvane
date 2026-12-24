@@ -2,18 +2,19 @@ pub(crate) use publication::{checkout_rebase_tree, source_has_pending_changes};
 use publication::{
     conflict_paths, path_to_str, path_to_string, persist_rebase_result, preflight_rebase_checkout,
     rebase_step_index, remove_recovery_refs, require_clean_source, restore_original_checkout,
-    run_post_rewrite_hook, run_pre_rebase_hook, source_branch, validate_source_tip,
+    run_post_rewrite_hook, run_pre_rebase_hook, sequencer_recovery_ref, source_branch,
+    validate_source_tip,
 };
 #[cfg(unix)]
 pub use recovery::verify_retained_rebase_sequencer_directory;
 pub use recovery::{abort_rebase, cleanup_rebase_session, list_rebase_recoveries};
 use recovery::{
     complete_recovery_registration, ensure_no_active_rebase, finish_completed_session,
-    invalid_recovery, lock_session, path_is_missing, preserved_sequencer_error,
-    read_bounded_regular_file, read_recovery_registration, reclaim_recovery_journal,
-    recovery_directory, register_recovery, registration_name, release_session,
-    remove_journal_entry, remove_sequencer_directory, retained_recovery, sync_recovery_directory,
-    validate_recovery_directory,
+    invalid_recovery, is_pending_registration, journal_record, lock_session, path_is_missing,
+    preserved_sequencer_error, read_bounded_regular_file, read_recovery_registration,
+    reclaim_recovery_journal, recovery_directory, register_recovery, registration_name,
+    release_session, remove_journal_entry, remove_sequencer_directory, retained_recovery,
+    sync_recovery_directory, validate_recovery_directory,
 };
 pub(crate) use recovery::{ensure_no_active_rebase_in, rebase_recovery_metadata_roots};
 pub use replay::rebase_availability;

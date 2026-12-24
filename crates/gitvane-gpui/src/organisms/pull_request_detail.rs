@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant, TooltipExt,
     action_click, badge, caps_title, edit_action, icon_button, label_badge, meta_text, muted_text,
     press_if, surface, text_input,
 };
@@ -55,6 +55,7 @@ pub struct PullRequestDetail<'a> {
     pub row: &'a PullRequestRowView,
     pub stack: &'a crate::model::ReviewStackNav,
     pub ci: Option<&'a CiInsightsBody>,
+    pub preview_unavailable: &'a str,
     pub preview: Option<&'a PreviewPanelView>,
     pub comparison: Option<&'a ComparisonView>,
     pub conversation: Option<&'a [ConversationComment]>,
@@ -455,19 +456,29 @@ pub fn pull_request_detail(
         )
         .children(detail.outbox.as_ref().and_then(outbox_section))
         .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
-        .child(crate::atoms::button(
-            ButtonKind::Secondary,
-            crate::element_ids::PR_PREVIEW_DETAILS_ID,
-            copy::PREVIEW_OPEN,
-            crate::atoms::action_press_if(
-                detail.preview.is_some() || detail.comparison.is_some(),
-                on_action,
-                RepositoryPullRequestsAction::Preview(
-                    PreviewSide::Head,
-                    crate::model::PreviewAction::Inspect,
+        .child(
+            crate::atoms::button(
+                ButtonKind::Secondary,
+                crate::element_ids::PR_PREVIEW_DETAILS_ID,
+                copy::PREVIEW_OPEN,
+                crate::atoms::action_press_if(
+                    detail.preview.is_some() || detail.comparison.is_some(),
+                    on_action,
+                    RepositoryPullRequestsAction::Preview(
+                        PreviewSide::Head,
+                        crate::model::PreviewAction::Inspect,
+                    ),
                 ),
-            ),
-        ));
+            )
+            .hint(SharedString::from(
+                if detail.preview.is_some() || detail.comparison.is_some() {
+                    copy::PREVIEW_OPEN
+                } else {
+                    detail.preview_unavailable
+                }
+                .to_owned(),
+            )),
+        );
     detail_frame(
         detail.placement,
         div()

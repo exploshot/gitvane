@@ -126,38 +126,33 @@ pub fn pull_request_preview_modal(
         ModalSections {
             header: section_title(copy::PREVIEW_OPEN),
             toolbar: div(),
-            body: div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .gap_3()
-                .child(
+            body: div().flex().flex_1().min_h_0().gap_3().children(
+                [
+                    (
+                        crate::element_ids::PR_PREVIEW_MODAL_SCROLL_ID,
+                        preview
+                            .map(|preview| pr_preview_panel(preview, PreviewSide::Head, on_action)),
+                    ),
+                    (
+                        crate::element_ids::PR_PREVIEW_COMPARISON_SCROLL_ID,
+                        comparison
+                            .map(|comparison| preview_comparison_panel(comparison, on_action)),
+                    ),
+                ]
+                .into_iter()
+                .map(|(id, panel)| {
                     div().flex().flex_col().flex_1().min_w_0().min_h_0().child(
                         layout::column(layout::NORMAL)
                             .flex_1()
                             .min_h_0()
-                            .children(preview.map(|preview| {
-                                pr_preview_panel(preview, PreviewSide::Head, on_action)
-                            }))
-                            .scroll_y(crate::element_ids::PR_PREVIEW_MODAL_SCROLL_ID),
-                    ),
-                )
-                .child(
-                    div().flex().flex_col().flex_1().min_w_0().min_h_0().child(
-                        layout::column(layout::NORMAL)
-                            .flex_1()
-                            .min_h_0()
-                            .children(
-                                comparison.map(|comparison| {
-                                    preview_comparison_panel(comparison, on_action)
-                                }),
-                            )
-                            .scroll_y(crate::element_ids::PR_PREVIEW_COMPARISON_SCROLL_ID),
-                    ),
-                ),
+                            .children(panel)
+                            .scroll_y(id),
+                    )
+                }),
+            ),
             footer: div().child(secondary_button(
                 crate::element_ids::PR_PREVIEW_MODAL_CLOSE_ID,
-                copy::CLOSE,
+                copy::PREVIEW_DISMISS,
                 action_click(on_action, close.clone()),
             )),
         },

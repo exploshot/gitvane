@@ -15,7 +15,6 @@ use shared_errors::{Error, Result};
 use shared_types::durable::SurfaceDensity;
 use shared_types::outbox::ReplayReport;
 use shared_types::pr_query::PrQueryState;
-use shared_types::preview::PreviewIdentity;
 use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrStaleReason, PrSyncStatus,
@@ -35,12 +34,10 @@ use super::pr_list_query::{
     splice_token, suggestions,
 };
 use super::pr_saved_views::{AccountViews, OpenRepository, PrSavedViews, ViewChipView, ViewScope};
-use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
+use super::preview_comparison::ComparisonAction;
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::pull_request_actions::PullRequestBarState;
-use super::pull_request_preview::{
-    PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
-};
+use super::pull_request_preview::{PreviewAction, PreviewSide, preview_inputs};
 use super::pull_requests::{
     OfflineMarks, PillView, PullRequestBarAction, PullRequestRowView, RepositoryOfflineMarks,
     StackKey, StackLeads, TeamScope, ViewerSignals, author_picture, author_text, change_pill,
@@ -542,8 +539,7 @@ pub struct RepositoryPullRequestsModel {
     linked_issues: LinkedIssueKeys,
     bar: PullRequestBarState,
     local_form: LocalPullRequestForm,
-    preview: PreviewModel,
-    comparison: PreviewComparison,
+    preview_inputs: super::pull_request_preview::PreviewInputs,
     filter: PullRequestFilter,
     visible_order: Vec<usize>,
     shown_order: Vec<usize>,
@@ -966,89 +962,8 @@ impl RepositoryPullRequestsModel {
         &mut self.bar
     }
 
-    pub fn prepare_preview(
-        &mut self,
-        item: &shared_types::pull_request_ipc::NormalizedPullRequest,
-    ) -> shared_errors::Result<()> {
-        let (targets, bases) = preview_inputs(std::slice::from_ref(item))?;
-        self.selected = Some(u64::try_from(item.number).map_err(|_| {
-            shared_errors::Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() }
-        })?);
-        self.preview.set_targets(targets);
-        self.comparison.set_bases(bases);
-        Ok(())
-    }
-
-    pub fn preview_mut(&mut self) -> &mut PreviewModel {
-        &mut self.preview
-    }
-
-    pub fn preview_side(&self, side: PreviewSide) -> &PreviewModel {
-        match side {
-            PreviewSide::Head => &self.preview,
-            PreviewSide::Base => &self.comparison.base,
-        }
-    }
-
-    pub fn preview_side_mut(&mut self, side: PreviewSide) -> &mut PreviewModel {
-        match side {
-            PreviewSide::Head => &mut self.preview,
-            PreviewSide::Base => &mut self.comparison.base,
-        }
-    }
-
-    pub fn comparison_mut(&mut self) -> &mut PreviewComparison {
-        &mut self.comparison
-    }
-
-    pub fn preview_panel(&self) -> Option<PreviewPanelView> {
-        self.preview.panel(self.selected)
-    }
-
-    pub fn comparison_view(&self) -> Option<ComparisonView> {
-        self.comparison_view_for(self.selected?)
-    }
-
-    pub fn comparison_view_for(&self, number: u64) -> Option<ComparisonView> {
-        let view = self.comparison.view(number, self.preview.target(number)?)?;
-        let can_start = view.can_close && self.pair_identities().is_some();
-        Some(ComparisonView { can_start, ..view })
-    }
-
-    fn pair_identities(&self) -> Option<[PreviewIdentity; 2]> {
-        let (head, base) = (&self.preview, &self.comparison.base);
-        let pair = [head.pairable_identity()?.clone(), base.pairable_identity()?.clone()];
-        head.startable_identity().or(base.startable_identity())?;
-        Some(pair)
-    }
-
-    pub fn begin_pair_start(&mut self) -> Option<[PreviewIdentity; 2]> {
-        let pair = self.pair_identities()?;
-        self.preview.begin_pair_start();
-        self.comparison.base.begin_pair_start();
-        Some(pair)
-    }
-
-    pub fn close_preview(&mut self, side: PreviewSide) {
-        match side {
-            PreviewSide::Head => {
-                self.preview.close();
-                self.comparison.close();
-            }
-            PreviewSide::Base => self.comparison.base.close(),
-        }
-    }
-
-    pub fn take_abandoned_previews(&mut self) -> Vec<PreviewIdentity> {
-        let mut abandoned = self.preview.take_abandoned();
-        abandoned.extend(self.comparison.base.take_abandoned());
-        abandoned
-    }
-
-    fn clear_preview(&mut self) {
-        self.close_preview(PreviewSide::Head);
-        self.preview.set_targets(HashMap::new());
-        self.comparison.bases.clear();
+    pub fn preview_inputs(&self) -> Option<super::pull_request_preview::PreviewInputs> {
+        self.repository.as_ref().map(|_| self.preview_inputs.clone())
     }
 
     pub fn close(&mut self) {
@@ -1175,8 +1090,8 @@ impl RepositoryPullRequestsModel {
         }
         view.rows.splice(0..0, fresh);
         view.freshness = freshness_view(&page.freshness);
-        self.preview.extend_targets(targets);
-        self.comparison.bases.extend(bases);
+        self.preview_inputs.0.extend(targets);
+        self.preview_inputs.1.extend(bases);
         self.refresh_counts();
         Ok(())
     }
@@ -1284,7 +1199,7 @@ impl RepositoryPullRequestsModel {
             self.offline.clear();
             self.offline_owner = None;
             self.state_views.clear();
-            self.clear_preview();
+            self.preview_inputs = Default::default();
             self.views.apply(None, None);
         }
         self.body = Some(match loaded {
@@ -1375,8 +1290,7 @@ impl RepositoryPullRequestsModel {
     ) -> Result<RepositoryPullRequestsBody> {
         let view = self.linked_view(linked, now_seconds)?;
         let (targets, bases) = preview_inputs(&linked.page.items)?;
-        self.preview.set_targets(targets);
-        self.comparison.set_bases(bases);
+        self.preview_inputs = (targets, bases);
         let owner = (linked.repository.connection_id.clone(), linked.repository.remote_id.clone());
         if self.offline_owner.as_ref() != Some(&owner) {
             self.offline.clear();
@@ -1564,8 +1478,8 @@ impl RepositoryPullRequestsModel {
         let rows =
             self.accounts.context(repository, &self.open_pull_requests, now_seconds).rows(fresh)?;
         let (targets, bases) = preview_inputs(&page.items)?;
-        self.preview.extend_targets(targets);
-        self.comparison.bases.extend(bases);
+        self.preview_inputs.0.extend(targets);
+        self.preview_inputs.1.extend(bases);
         view.rows.extend(rows);
         view.page = page.page;
         view.has_more = page.has_more;

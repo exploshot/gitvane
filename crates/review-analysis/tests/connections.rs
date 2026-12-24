@@ -355,7 +355,27 @@ fn invalid_configs_disable_all_aliases_but_preserve_relative_imports() {
 }
 
 #[test]
-fn package_extends_resolve_in_the_reviewed_tree_or_report_unknown_paths() {
+fn package_extends_resolve_in_the_reviewed_tree_and_skip_absent_packages() {
+    for extends in [
+        r#""@tsconfig/node20/tsconfig.json""#,
+        r#"["package/config","./shared","@vue/tsconfig/base.json"]"#,
+    ] {
+        let config =
+            format!(r#"{{"extends":{extends},"compilerOptions":{{"paths":{{"@/*":["src/*"]}}}}}}"#);
+        let analysis = analyze_changes(
+            &[
+                ("tsconfig.json", &config),
+                ("shared.json", r#"{"compilerOptions":{"paths":{"wrong/*":["absent/*"]}}}"#),
+            ],
+            &[("use.ts", "import '@/item';\n"), ("src/item.ts", "export {};\n")],
+        );
+        assert_eq!(
+            import_connections(&analysis),
+            BTreeSet::from([("src/item.ts", "use.ts", "@/item")])
+        );
+        assert!(!analysis.summary.contains("Script aliases skipped"));
+    }
+
     let sources = [
         ("app/use.ts", "import '@/item';\nimport './relative';\n"),
         ("app/src/item.ts", "export {};\n"),
@@ -410,9 +430,19 @@ fn package_extends_resolve_in_the_reviewed_tree_or_report_unknown_paths() {
         );
         assert_eq!(
             import_connections(&analysis),
-            BTreeSet::from([("app/relative.ts", "app/use.ts", "./relative"),])
+            if parent == "missing" || parent == "@scope/missing/base.json" {
+                BTreeSet::from([
+                    ("app/src/item.ts", "app/use.ts", "@/item"),
+                    ("app/relative.ts", "app/use.ts", "./relative"),
+                ])
+            } else {
+                BTreeSet::from([("app/relative.ts", "app/use.ts", "./relative")])
+            }
         );
-        assert!(analysis.summary.contains("Script aliases skipped"));
+        assert_eq!(
+            analysis.summary.contains("Script aliases skipped"),
+            parent != "missing" && parent != "@scope/missing/base.json"
+        );
     }
     for package in [
         r#"{"extends":"config"}"#,

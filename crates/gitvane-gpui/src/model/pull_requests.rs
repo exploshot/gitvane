@@ -212,7 +212,10 @@ fn collect_notices<'a>(
             .filter(|notice| !account_notices.iter().any(|(existing, _)| existing == notice))
             .map(|notice| (notice, None));
         for (notice, login) in
-            group_notice.into_iter().chain(account_notices).filter(|(notice, _)| announced(*notice))
+            group_notice.into_iter().chain(account_notices).filter(|(notice, _)| {
+                announced(*notice)
+                    && !(group.has_more && *notice == DashboardPullRequestNotice::Truncated)
+            })
         {
             let notice = PullRequestNotice {
                 text: notice_text(notice, now),

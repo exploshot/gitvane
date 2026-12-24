@@ -5,7 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_core::dashboard_pull_requests::{
-    DashboardPullRequestFilter, DashboardPullRequests, HiddenByFilter, dashboard_default_filter,
+    DashboardPullRequestFilter, DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
+    dashboard_default_filter,
 };
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gitvane_core::pull_request_deferrals::PullRequestDeferral;
@@ -206,6 +207,9 @@ pub struct PullRequestPanel {
     preview_host: Option<Entity<super::pull_request_preview::PullRequestPreviewHost>>,
     preview_watch: Option<gpui::Subscription>,
     preview_generation: u64,
+    preview_lookup: Option<(String, Option<String>)>,
+    preview_pending: bool,
+    preview_failure: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -296,6 +300,9 @@ impl PullRequestPanel {
             preview_host: None,
             preview_watch: None,
             preview_generation: 0,
+            preview_lookup: None,
+            preview_pending: false,
+            preview_failure: None,
         };
         Self::drive_presence(cx);
         Self::drive_members(cx);
@@ -418,7 +425,8 @@ impl PullRequestPanel {
         self.filter = filter;
         self.leave_multiplan();
         self.local_selected = false;
-        self.rebuild(cx);
+        self.pull_requests = None;
+        self.reload(false, cx);
         self.refresh_merge_options(false, cx);
         self.refresh_offline_marks(cx);
         cx.notify();
@@ -484,6 +492,7 @@ impl PullRequestPanel {
                     .and_then(|loaded| loaded.groups.iter().find(|group| group.bucket == bucket))
                     .map_or(0, |group| group.rows.len())
             });
+        cx.notify();
         let loading = self.runtime.load(self.inbox_filter.clone(), query_state, retained);
         let teams = self.runtime.viewer_teams();
         let deferrals = self.runtime.deferrals();
@@ -536,6 +545,7 @@ impl PullRequestPanel {
         let offset = group.rows.len();
         let generation = self.generation;
         self.loading_more = true;
+        cx.notify();
         let loading = self.runtime.load_page(self.inbox_filter.clone(), state, bucket, offset);
         self.spawn_tracked(None, loading, cx, move |panel, outcome, cx| {
             if generation != panel.generation {
@@ -552,7 +562,20 @@ impl PullRequestPanel {
                     else {
                         return;
                     };
-                    group.rows.extend(page.rows);
+                    let key = |row: &DashboardPullRequestRow| {
+                        (
+                            row.inbox_row.connection_id.clone(),
+                            row.inbox_row.repository_remote_id.clone(),
+                            row.number,
+                        )
+                    };
+                    let mut shown: HashSet<_> = group.rows.iter().map(&key).collect();
+                    if page.rows.iter().any(|row| shown.contains(&key(row))) {
+                        panel.reload(false, cx);
+                        cx.notify();
+                        return;
+                    }
+                    group.rows.extend(page.rows.into_iter().filter(|row| shown.insert(key(row))));
                     group.has_more = page.has_more;
                     group.notice = page.notice;
                     group.account_notices = page.account_notices;
@@ -874,6 +897,9 @@ impl PullRequestPanel {
         self.preview_generation += 1;
         self.preview_watch = None;
         self.preview_host = None;
+        self.preview_lookup = None;
+        self.preview_pending = false;
+        self.preview_failure = None;
     }
 
     fn show_selected(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -925,33 +951,46 @@ impl PullRequestPanel {
                 })
             })
             .map(|item| item.inbox_row.pull_request.clone());
-        if let (Some(host), Some(item)) = (&self.preview_host, &item) {
-            let refreshed = host.update(cx, |host, cx| host.refresh(item, cx));
-            if let Err(error) = refreshed {
-                self.report_error(copy::PREVIEW_REFRESH_FAILED, &error, cx);
+        let lookup = (row.key.clone(), item.as_ref().map(|item| item.head_oid.clone()));
+        if self.preview_lookup.as_ref() == Some(&lookup) {
+            if let (Some(host), Some(item)) = (&self.preview_host, &item) {
+                match crate::model::preview_inputs(std::slice::from_ref(item)) {
+                    Ok(inputs) => host.update(cx, |host, cx| {
+                        host.sync_inputs(Some(inputs), Some(row.number));
+                        host.settle_previews(cx);
+                    }),
+                    Err(error) => self.preview_failure = Some(error.to_string()),
+                }
             }
             return;
         }
+        self.clear_previews();
+        self.preview_lookup = Some(lookup);
         let prepared: Result<_> = (|| {
             let item = item.ok_or_else(|| Error::Validation {
                 reason: copy::REVIEW_PREVIEW_TARGET_MISSING.to_owned(),
             })?;
-            let mut model = crate::model::RepositoryPullRequestsModel::default();
-            model.prepare_preview(&item)?;
+            let model = crate::model::preview_inputs(std::slice::from_ref(&item))?;
             Ok((self.runtime.repositories()?.clone(), model))
         })();
         let (runtime, model) = match prepared {
             Ok(prepared) => prepared,
-            Err(error) => return self.report_error(copy::PREVIEW_OPEN_FAILED, &error, cx),
+            Err(error) => {
+                self.preview_failure = Some(error.to_string());
+                return;
+            }
         };
         self.preview_generation += 1;
         let generation = self.preview_generation;
+        self.preview_pending = true;
         let loading =
             runtime.review_repository_path(ReviewTarget::from_row(&row).workspace_review());
         self.spawn_tracked(None, loading, cx, move |panel, outcome, cx| {
             if panel.preview_generation != generation || panel.selected.as_ref() != Some(&row.key) {
                 return;
             }
+            panel.preview_pending = false;
+            cx.notify();
             match outcome {
                 Ok(Some(linked)) => {
                     let host = cx.new(|cx| {
@@ -959,6 +998,7 @@ impl PullRequestPanel {
                             runtime,
                             linked.path,
                             model,
+                            Some(row.number),
                             panel.messages.clone(),
                             panel.jobs.clone(),
                             cx,
@@ -969,7 +1009,7 @@ impl PullRequestPanel {
                     cx.notify();
                 }
                 Ok(None) => {}
-                Err(error) => panel.report_error(copy::PREVIEW_OPEN_FAILED, &error, cx),
+                Err(error) => panel.preview_failure = Some(error.to_string()),
             }
         });
     }
@@ -1415,6 +1455,7 @@ impl PullRequestPanel {
         let on_action: SavedHandler = forward(cx.entity(), Self::saved_action);
         let on_row = |row: &PullRequestRowView| Self::on_keyed(Self::select_row, &row.key, cx);
         let rows = PullRequestRows {
+            loading: self.loading_more,
             offline: &self.offline,
             now_seconds: self.now_seconds,
             query: &self.query,
@@ -1479,8 +1520,9 @@ impl PullRequestPanel {
                 }
                 _ => {}
             });
-        let (preview, comparison) =
-            self.preview_host.as_ref().map_or((None, None), |host| host.read(cx).panels());
+        let (preview, comparison) = self.preview_host.as_ref().map_or((None, None), |host| {
+            host.read(cx).panels(self.selected_row().map(|row| row.number))
+        });
         let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
             forward(cx.entity(), Self::resolve_outbox);
         let selected = self.selected_row();
@@ -1495,6 +1537,13 @@ impl PullRequestPanel {
                     stack: &self.stack,
                     row,
                     ci: self.ci.as_ref(),
+                    preview_unavailable: if self.preview_pending {
+                        copy::PREVIEW_LOOKING
+                    } else {
+                        self.preview_failure
+                            .as_deref()
+                            .map_or(copy::PREVIEW_NOT_LOCAL, |failure| failure)
+                    },
                     preview: preview.as_ref(),
                     comparison: comparison.as_ref(),
                     conversation: self.conversation.as_deref(),
@@ -1538,6 +1587,9 @@ impl Render for PullRequestPanel {
         let revision = if self.multiplan.selected { self.revision_row(window, cx) } else { None };
         let saved_menu = self.saved_menu_panel(window, cx);
         let defer_modal = self.defer_modal(cx);
+        if let Some(host) = &self.preview_host {
+            host.update(cx, |host, cx| host.take_focus(window, &self.focus, cx));
+        }
         let (preview_modal, preview_form) =
             self.preview_host.as_ref().map_or((None, None), |host| {
                 let handler = super::pull_request_preview::PullRequestPreviewHost::handler(host);
@@ -1674,6 +1726,10 @@ impl Render for PullRequestPanel {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    if this.preview_host.as_ref().is_some_and(|host| host.read(cx).is_modal_open())
+                    {
+                        return;
+                    }
                     this.saved.release_list();
                     let on_canvas = this.graph_focus.is_focused(window)
                         && this.focus.contains_focused(window, cx);
@@ -1691,6 +1747,10 @@ impl Render for PullRequestPanel {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.preview_host.as_ref().is_some_and(|host| host.read(cx).is_modal_open()) {
+                    this.list_keys.reset();
+                    return;
+                }
                 if this.search_key(event, window, cx)
                     || typing_in_field(window, cx)
                     || this.multiplan_graph_key(event, window, cx)

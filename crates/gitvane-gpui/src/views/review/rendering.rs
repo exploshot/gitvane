@@ -351,15 +351,22 @@ impl Render for ReviewView {
                 &on_action,
             )
         });
-        let repository = self.repository.as_ref().and_then(WeakEntity::upgrade);
-        let (dock, preview_form) = repository
+        let host = self
+            .repository
             .as_ref()
-            .and_then(|repository| {
-                let view = repository.read(cx);
-                let dock = view.preview_dock(self.model.target().number)?;
-                let on_preview = RepositoryView::preview_handler(repository);
-                let form = view.preview_form(&on_preview);
-                Some(((dock, on_preview), form))
+            .and_then(WeakEntity::upgrade)
+            .map(|repository| repository.read(cx).preview_host.clone());
+        let (dock, preview_form) = host
+            .as_ref()
+            .and_then(|host| {
+                host.update(cx, |host, cx| host.take_focus(window, &self.close_focus, cx));
+                let on_preview =
+                    super::super::pull_request_preview::PullRequestPreviewHost::handler(host);
+                let host = host.read(cx);
+                Some((
+                    (host.preview_dock(self.model.target().number)?, on_preview.clone()),
+                    host.preview_form(&on_preview),
+                ))
             })
             .unzip();
         let on_bar: RepositoryPullRequestsHandler = {
@@ -418,6 +425,7 @@ impl Render for ReviewView {
                     confirmation: self.bar.confirmation(row),
                     row,
                     ci: None,
+                    preview_unavailable: copy::PREVIEW_NOT_LOCAL,
                     preview: None,
                     comparison: None,
                     conversation: None,

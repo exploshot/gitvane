@@ -106,6 +106,7 @@ impl PullRequestPanel {
             }
             SavedAction::SetState(state) => {
                 self.state_filter = state;
+                self.pull_requests = None;
                 self.reload(false, cx);
             }
             SavedAction::CloseHeaderMenu => {}
@@ -114,6 +115,7 @@ impl PullRequestPanel {
                 self.inbox_filter = dashboard_default_filter();
                 self.saved.set_applied(None);
                 self.saved.close_filters();
+                self.pull_requests = None;
                 self.reload(false, cx);
             }
             SavedAction::ToggleFilters => self.toggle_filters(cx),
@@ -137,6 +139,7 @@ impl PullRequestPanel {
                 Ok(filter) => {
                     self.inbox_filter = filter;
                     self.saved.set_applied(None);
+                    self.pull_requests = None;
                     self.reload(false, cx);
                 }
                 Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
@@ -262,6 +265,7 @@ impl PullRequestPanel {
                 self.inbox_filter = filter;
                 self.saved.set_applied(None);
                 self.saved.close_filters();
+                self.pull_requests = None;
                 self.reload(false, cx);
             }
             Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
@@ -302,6 +306,7 @@ impl PullRequestPanel {
                     self.saved.move_cursor_to(id);
                     self.saved.focus(Some(SavedField::List));
                 }
+                self.pull_requests = None;
                 self.reload(false, cx);
             }
             None => {

@@ -130,6 +130,7 @@ impl Render for ListHost {
         div().size_full().flex().flex_col().child(pull_request_browser(
             &[],
             &PullRequestRows {
+                loading: false,
                 offline: &RepositoryOfflineMarks::default(),
                 now_seconds: NOW,
                 query: "",

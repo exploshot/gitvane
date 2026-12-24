@@ -213,7 +213,9 @@ impl ScriptPaths {
             return Err(skipped());
         }
         for parent in parents {
-            let parent = self.parent_config(reader, directory, parent)?;
+            let Some(parent) = self.parent_config(reader, directory, parent)? else {
+                continue;
+            };
             let inherited = self.load(reader, &parent)?;
             config.chain.extend(inherited.chain.iter().cloned());
             if config.chain.len() > MAX_CHAIN_CONFIGS {
@@ -267,13 +269,13 @@ impl ScriptPaths {
         reader: &Reader<'_>,
         directory: &str,
         parent: &str,
-    ) -> Result<String> {
+    ) -> Result<Option<String>> {
         if parent.starts_with("./") || parent.starts_with("../") {
             let mut path = join(directory, parent).ok_or_else(skipped)?;
             if !path.ends_with(".json") {
                 path.push_str(".json");
             }
-            return Ok(path);
+            return Ok(Some(path));
         }
         let parts = parent.split('/').collect::<Vec<_>>();
         let package_parts = if parent.starts_with('@') { 2 } else { 1 };
@@ -290,7 +292,7 @@ impl ScriptPaths {
             let root = join(&modules, &package).ok_or_else(skipped)?;
             let path = join(&modules, parent).ok_or_else(skipped)?;
             if let Some(path) = self.config_file(reader, &path)? {
-                return Ok(path);
+                return Ok(Some(path));
             }
             self.spend()?;
             if reader.directory_exists(&root)? {
@@ -300,15 +302,15 @@ impl ScriptPaths {
                         let value = self.read(reader, &manifest)?;
                         if let Some(target) = &value.tsconfig {
                             let path = join(&root, target).ok_or_else(skipped)?;
-                            return self.config_file(reader, &path)?.ok_or_else(skipped);
+                            return self.config_file(reader, &path)?.map(Some).ok_or_else(skipped);
                         }
                     }
                 }
                 let path = join(&path, CONFIG_NAMES[0]).ok_or_else(skipped)?;
-                return self.config_file(reader, &path)?.ok_or_else(skipped);
+                return self.config_file(reader, &path)?.map(Some).ok_or_else(skipped);
             }
             if folder.is_empty() {
-                return Err(skipped());
+                return Ok(None);
             }
             folder = path_directory(folder);
         }

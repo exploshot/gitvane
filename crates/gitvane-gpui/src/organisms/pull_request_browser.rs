@@ -5,9 +5,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, ScrollHandle, Stateful, div, point, px};
 
-use crate::atoms::{
-    ClickHandler, action_click, caps_title, scrollbar_frame, secondary_button, viewport_rows,
-};
+use crate::atoms::{ClickHandler, action_click, caps_title, scrollbar_frame, viewport_rows};
 use crate::copy;
 use crate::element_ids::{PR_BROWSER_ID, PR_BROWSER_LIST_ID};
 use crate::model::{
@@ -27,6 +25,7 @@ pub struct BrowserGroup<'a> {
 }
 
 pub struct PullRequestRows<'a> {
+    pub loading: bool,
     pub offline: &'a RepositoryOfflineMarks,
     pub now_seconds: i64,
     pub query: &'a str,
@@ -177,10 +176,15 @@ pub fn pull_request_browser(
                 Entry::LoadMore(bucket) => div()
                     .flex_none()
                     .h(px(row_px))
-                    .child(secondary_button(
+                    .child(crate::atoms::button(
+                        crate::atoms::ButtonKind::Secondary,
                         crate::element_ids::pr_bucket_more_id(*bucket),
                         copy::PR_LOAD_MORE,
-                        action_click(on_action, SavedAction::LoadMore(*bucket)),
+                        crate::atoms::action_press_if(
+                            !inputs.loading,
+                            on_action,
+                            SavedAction::LoadMore(*bucket),
+                        ),
                     ))
                     .into_any_element(),
                 Entry::Row { row, stacks, .. } => {

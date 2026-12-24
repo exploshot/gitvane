@@ -629,14 +629,21 @@ impl RepositoryView {
                             }
                             _ => view.report_operation_error(failure, error, cx),
                         }
-                        if matches!(error, shared_errors::Error::StashMutationRefused {
-                            reason: shared_errors::StashMutationRefusal::ConflictsOnApply { .. }, ..
-                        }) && let Some(
-                            MutationOperation::PopStash { request }
-                            | MutationOperation::ApplyStash { request },
-                        ) = retry_operations.get(index) {
-                            view.replace_conflicts(
-                                crate::model::ConflictScope::Stash(request.oid.clone()), cx);
+                        let stash =
+                            retry_operations.get(index).and_then(|operation| match operation {
+                                MutationOperation::PopStash { request } => Some(&request.oid),
+                                MutationOperation::ApplyStash { request } => Some(&request.oid),
+                                _ => None,
+                            });
+                        if let shared_errors::Error::StashMutationRefused { reason, .. } = error
+                            && matches!(
+                                reason,
+                                shared_errors::StashMutationRefusal::ConflictsOnApply { .. }
+                            )
+                            && let Some(oid) = stash
+                        {
+                            let scope = crate::model::ConflictScope::Stash(oid.clone());
+                            view.replace_conflicts(scope, cx);
                         }
                     }
                 }

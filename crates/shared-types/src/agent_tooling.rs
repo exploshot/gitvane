@@ -1816,6 +1816,8 @@ pub struct ToolingConfigurationStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedToolApproval {
+    #[serde(default)]
+    pub saved_at_seconds: Option<i64>,
     pub id: String,
     pub origin_repository_identity: String,
     pub repository_path: Option<String>,

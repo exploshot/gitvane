@@ -12,7 +12,7 @@ use crate::engine::{
     AGENT_RUNS, MCP_APPROVAL_BOUNDARIES, MCP_APPROVAL_POLICY_DIGESTS, MCP_APPROVAL_SCOPE,
     MCP_SERVER_ACTIVATIONS, MCP_TOOL_APPROVALS, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
-use crate::error::store_failure;
+use crate::error::{current_unix_seconds, store_failure};
 use crate::sql::agent_runs::{is_terminal_state, run_key, run_state_of};
 use crate::sql::{SqlStore, payload_bytes_of};
 
@@ -26,11 +26,14 @@ const CORRUPT_RECORD: &str = "agent tooling record is corrupt";
 const EMPTY_SCOPE_KEY: &str = "";
 const NO_APPROVAL_BOUNDARY: u64 = 0;
 
+pub type ToolApprovalEntry = (String, ToolApproval, Option<i64>);
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredToolApproval {
     origin_repository_identity: String,
     configuration_digest: String,
     tool: String,
+    saved_at_seconds: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,6 +247,7 @@ fn stage_approval(
         origin_repository_identity: repository_identity.to_owned(),
         configuration_digest: digest,
         tool: approval.tool().wire_name().to_owned(),
+        saved_at_seconds: Some(current_unix_seconds(APPROVALS_SUBJECT)?),
     };
     writes.put_if(&MCP_TOOL_APPROVALS, &key, RecordVersion::ABSENT, &stored)?;
     Ok(writes)
@@ -369,7 +373,7 @@ fn stored_scope(name: &str) -> Option<ToolApprovalScope> {
 fn decode_approval(
     key: &RecordKey,
     stored: StoredToolApproval,
-) -> Result<Option<(String, ToolApproval)>> {
+) -> Result<Option<ToolApprovalEntry>> {
     let texts = key.texts()?;
     let [scope, run, repository, ..] = texts.as_slice() else {
         return Ok(None);
@@ -382,10 +386,10 @@ fn decode_approval(
     let run_id = (run != EMPTY_SCOPE_KEY).then(|| AgentRunId::try_from(run.clone())).transpose()?;
     let repository = (repository != EMPTY_SCOPE_KEY).then(|| repository.clone());
     let approval = ToolApproval::new(scope, run_id, repository, stored.configuration_digest, tool)?;
-    Ok(Some((stored.origin_repository_identity, approval)))
+    Ok(Some((stored.origin_repository_identity, approval, stored.saved_at_seconds)))
 }
 
-fn list_approvals(snapshot: &Snapshot) -> Result<Vec<(String, ToolApproval)>> {
+fn list_approvals(snapshot: &Snapshot) -> Result<Vec<ToolApprovalEntry>> {
     snapshot
         .scan_prefix(&MCP_TOOL_APPROVALS, &RecordKey::new())?
         .into_iter()
@@ -489,7 +493,7 @@ pub async fn put_tool_approval(
         .await
 }
 
-pub async fn list_tool_approvals(store: &SqlStore) -> Result<Vec<(String, ToolApproval)>> {
+pub async fn list_tool_approvals(store: &SqlStore) -> Result<Vec<ToolApprovalEntry>> {
     store.read_snapshot(list_approvals).await
 }
 

@@ -1,5 +1,5 @@
 use shared_errors::{SwitchMutationRefusal, render_conflict_location};
-use shared_types::{SwitchReturnStatus, SwitchWithChangesOutcome};
+use shared_types::SwitchReturnStatus;
 
 use crate::model::rebase::short_oid;
 
@@ -58,18 +58,6 @@ pub fn switch_refusal_detail(reason: &SwitchMutationRefusal) -> String {
         }
         other => other.to_string(),
     }
-}
-
-pub fn switch_success_detail(outcome: &SwitchWithChangesOutcome) -> Option<String> {
-    let mut lines = Vec::new();
-    if let Some(returned) = &outcome.switch_return {
-        let line = local_changes_detail(returned);
-        lines.push(line);
-    }
-    if let Some(warning) = &outcome.post_checkout_warning {
-        lines.push(warning.clone());
-    }
-    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 pub const MERGE_DIALOG_TITLE: &str = "Merging is blocked by local changes";

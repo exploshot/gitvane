@@ -475,7 +475,12 @@ impl CommandPlan {
             (PullStatus::Refused, None) => return Err(invalid_outcome()),
         };
         let fetched = outcome.target_oid.is_some();
-        Ok(CommandReport { details: pull_detail_lines(outcome), fetched, ..report })
+        let stash_kept = outcome
+            .local_changes
+            .as_ref()
+            .is_some_and(shared_types::SwitchReturnOutcome::keeps_stash);
+        let tone = if stash_kept { MessageSeverity::Warning } else { report.tone };
+        Ok(CommandReport { tone, details: pull_detail_lines(outcome), fetched, ..report })
     }
 }
 

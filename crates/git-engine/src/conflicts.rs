@@ -62,12 +62,18 @@ fn conflict_revision(repo: &Repository, revision: &str) -> Result<Option<String>
         Err(error) => return Err(git_err(LIST_CONFLICTS, error)),
     };
     for kind in [BranchType::Local, BranchType::Remote] {
+        let mut names = Vec::new();
         for branch in repo.branches(Some(kind)).map_err(|error| git_err(LIST_CONFLICTS, error))? {
             let (branch, _) = branch.map_err(|error| git_err(LIST_CONFLICTS, error))?;
             if branch.get().target() == Some(commit.id()) {
                 let name = branch.name_bytes().map_err(|error| git_err(LIST_CONFLICTS, error))?;
-                return Ok(Some(String::from_utf8_lossy(name).into_owned()));
+                names.push(String::from_utf8_lossy(name).into_owned());
             }
+        }
+        match names.len() {
+            0 => {}
+            1 => return Ok(names.pop()),
+            _ => break,
         }
     }
     let mut label = commit.id().to_string();

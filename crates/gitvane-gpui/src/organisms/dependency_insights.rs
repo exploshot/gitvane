@@ -22,7 +22,7 @@ use crate::molecules::{
 };
 use crate::organisms::dependency_chips;
 use crate::theme;
-use gpui_base::h_flex, v_flex;
+use gpui_base::{h_flex, v_flex};
 use gpui_component::scroll::Scrollable;
 
 pub fn dependency_row(row: &DependencyRowView) -> Div {

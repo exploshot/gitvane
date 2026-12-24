@@ -1030,7 +1030,7 @@ fn stash_group(data: &RepositoryData, query: &str) -> RefGroup {
     }
 }
 
-fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowView {
+pub(super) fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowView {
     RefRowView {
         color: None,
         id,

@@ -157,36 +157,35 @@ pub struct FlowDetailRow {
     pub value: String,
 }
 
+impl FlowDetailRow {
+    pub(super) fn new(label: &'static str, value: String) -> Self {
+        Self { label, value }
+    }
+}
+
 pub fn flow_detail_rows(record: &FlowRecord, definition: &FlowDefinition) -> Vec<FlowDetailRow> {
     let entry = definition.nodes.iter().find(|node| node.kind == FlowNodeType::PackageReceived);
     let mut rows = vec![
-        FlowDetailRow {
-            label: copy::FLOW_DETAIL_VERSION,
-            value: record.summary.latest_version.to_string(),
-        },
-        FlowDetailRow {
-            label: copy::FLOW_DETAIL_NODE_COUNT,
-            value: definition.nodes.len().to_string(),
-        },
+        FlowDetailRow::new(copy::FLOW_DETAIL_VERSION, record.summary.latest_version.to_string()),
+        FlowDetailRow::new(copy::FLOW_DETAIL_NODE_COUNT, definition.nodes.len().to_string()),
     ];
-    rows.extend(entry.map(|node| FlowDetailRow {
-        label: copy::FLOW_DETAIL_ENTRY_NODE,
-        value: node.label.clone(),
-    }));
-    rows.push(FlowDetailRow {
-        label: copy::FLOW_DETAIL_MAX_PARALLEL,
-        value: definition.limits.max_parallel_agents.to_string(),
-    });
-    rows.push(FlowDetailRow {
-        label: copy::FLOW_DETAIL_MAX_STEPS,
-        value: definition.limits.max_steps.to_string(),
-    });
+    rows.extend(
+        entry.map(|node| FlowDetailRow::new(copy::FLOW_DETAIL_ENTRY_NODE, node.label.clone())),
+    );
+    rows.push(FlowDetailRow::new(
+        copy::FLOW_DETAIL_MAX_PARALLEL,
+        definition.limits.max_parallel_agents.to_string(),
+    ));
+    rows.push(FlowDetailRow::new(
+        copy::FLOW_DETAIL_MAX_STEPS,
+        definition.limits.max_steps.to_string(),
+    ));
     rows.extend(
         definition
             .nodes
             .iter()
             .find_map(|node| node.settings.workspace.clone())
-            .map(|value| FlowDetailRow { label: copy::FLOW_DETAIL_ISOLATION, value }),
+            .map(|value| FlowDetailRow::new(copy::FLOW_DETAIL_ISOLATION, value)),
     );
     rows
 }

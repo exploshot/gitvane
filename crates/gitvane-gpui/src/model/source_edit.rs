@@ -7,8 +7,9 @@ use shared_types::{
 use crate::copy;
 use crate::model::LoadGate;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SourcePhase {
+    #[default]
     Closed,
     Loading,
     Editing,
@@ -35,7 +36,7 @@ fn unavailable_line(reason: WorkingFileUnavailable) -> String {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct SourceEditModel {
     gate: LoadGate,
     phase: SourcePhase,
@@ -44,20 +45,6 @@ pub struct SourceEditModel {
     original: String,
     version: Option<WorkingFileVersion>,
     stale: bool,
-}
-
-impl Default for SourceEditModel {
-    fn default() -> Self {
-        Self {
-            gate: LoadGate::default(),
-            phase: SourcePhase::Closed,
-            path: None,
-            content: String::new(),
-            original: String::new(),
-            version: None,
-            stale: false,
-        }
-    }
 }
 
 impl SourceEditModel {

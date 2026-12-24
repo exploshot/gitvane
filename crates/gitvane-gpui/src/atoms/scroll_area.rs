@@ -13,10 +13,6 @@ pub trait ScrollRegion: ScrollableElement + Sized {
         self.overflow_x_scrollbar().id(id)
     }
 
-    fn scroll_xy(self, id: impl Into<ElementId>) -> Scrollable<Self> {
-        self.overflow_scrollbar().id(id)
-    }
-
     fn scroll_y_fit(self, id: impl Into<ElementId>) -> Scrollable<Self> {
         self.h_auto().scroll_y(id)
     }

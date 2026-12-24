@@ -122,11 +122,8 @@ fn local_changes(
     }
     if !mixed {
         let index = repo.index().map_err(git_error)?;
-        let mut hidden: BTreeSet<Vec<u8>> = index
-            .iter()
-            .filter(crate::merge_cleanup::is_hidden)
-            .map(|entry| entry.path)
-            .collect();
+        let mut hidden: BTreeSet<Vec<u8>> =
+            index.iter().filter(crate::merge_cleanup::is_hidden).map(|entry| entry.path).collect();
         hidden.extend(crate::discard::marked_changes(repo, &index)?);
         for path in hidden {
             let path = PathBuf::from(OsStr::from_bytes(&path));

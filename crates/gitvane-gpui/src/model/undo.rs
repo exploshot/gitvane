@@ -75,7 +75,7 @@ impl UndoModel {
 
 pub fn undo_request(step: &UndoStep) -> UndoRequest {
     UndoRequest {
-        entry_id: Some(step.entry_id.clone()),
+        entry_id: None,
         expected_entry_oid: Some(step.expected_entry_oid.clone()),
         confirm_published: false,
     }

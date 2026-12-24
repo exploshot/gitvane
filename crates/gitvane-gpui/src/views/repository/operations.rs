@@ -1173,7 +1173,10 @@ impl RepositoryView {
         panels
     }
 
-    fn operation_handler(&self, cx: &mut Context<Self>) -> ActionHandler<OperationAction> {
+    pub(super) fn operation_handler(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> ActionHandler<OperationAction> {
         Self::bind(&cx.entity(), Self::operation_action)
     }
 

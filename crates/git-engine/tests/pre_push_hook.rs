@@ -84,6 +84,7 @@ fn refspec_push_hook_receives_distinct_source_and_destination_refs() {
         source_branch: TOPIC.to_owned(),
         destination_branch: PUBLISHED.to_owned(),
         expected_remote_oid: None,
+        skip_lfs_push: false,
         no_verify: false,
     };
     let outcome = push_refspec_with_checkpoint(
@@ -185,6 +186,7 @@ fn leased_request(expected: git2::Oid, no_verify: bool) -> PushRefspecRequest {
         source_branch: TOPIC.to_owned(),
         destination_branch: TOPIC.to_owned(),
         expected_remote_oid: Some(expected.to_string()),
+        skip_lfs_push: false,
         no_verify,
     }
 }

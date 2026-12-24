@@ -27,6 +27,7 @@ mod subtree;
 mod switch;
 mod tag;
 mod transport;
+mod undo;
 mod worktrees;
 
 pub use branch::containment as branch_containment;
@@ -90,6 +91,7 @@ pub use switch::render as switch;
 pub use tag::render as tag_created;
 pub use tag::{deleted as tag_deleted, list as tags};
 pub use transport::{fetch, pull, push, push_delete, push_worktree_note};
+pub use undo::render as undo_steps;
 use unicode_width::UnicodeWidthStr;
 pub use worktrees::overview as worktree_overview;
 pub use worktrees::recovery as merge_cleanup_recovery;

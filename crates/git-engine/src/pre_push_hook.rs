@@ -36,7 +36,10 @@ const LINE_END: &str = "\n";
 const GIT_DIR: &str = "GIT_DIR";
 const GIT_WORK_TREE: &str = "GIT_WORK_TREE";
 const GIT_COMMON_DIR: &str = "GIT_COMMON_DIR";
+const LFS_SKIP_PUSH_ENV: &str = "GIT_LFS_SKIP_PUSH";
+const LFS_SKIP_PUSH_ENABLED: &str = "1";
 pub(crate) struct PushRefs<'a> {
+    pub(crate) skip_lfs_push: bool,
     pub(crate) local_ref: Option<&'a str>,
     pub(crate) local_oid: Option<Oid>,
     pub(crate) remote_ref: &'a str,
@@ -50,7 +53,7 @@ pub(crate) fn run(
     remote_url: &str,
     refs: PushRefs<'_>,
 ) -> Result<Option<PushWarning>, Error> {
-    let PushRefs { local_ref, local_oid, remote_ref, remote_oid } = refs;
+    let PushRefs { skip_lfs_push, local_ref, local_oid, remote_ref, remote_oid } = refs;
     let input = if local_oid == remote_oid {
         String::new()
     } else {
@@ -72,13 +75,19 @@ pub(crate) fn run(
             "{source_ref}{FIELD_SEPARATOR}{source_oid}{FIELD_SEPARATOR}{remote_ref}{FIELD_SEPARATOR}{destination_oid}{LINE_END}"
         )
     };
-    run_hook(repo, environment, HOOK_NAME, &[remote_name, remote_url], &input, |stderr| {
-        Error::PushHookRejected {
+    run_hook(
+        repo,
+        environment,
+        HOOK_NAME,
+        &[remote_name, remote_url],
+        &input,
+        skip_lfs_push,
+        |stderr| Error::PushHookRejected {
             remote_name: remote_name.to_owned(),
             hook: HOOK_NAME.to_owned(),
             stderr,
-        }
-    })
+        },
+    )
 }
 
 pub(crate) fn run_hook(
@@ -87,6 +96,7 @@ pub(crate) fn run_hook(
     name: &'static str,
     arguments: &[&str],
     input: &str,
+    skip_lfs_push: bool,
     rejected: impl FnOnce(String) -> Error,
 ) -> Result<Option<PushWarning>, Error> {
     let hook = match lookup_hook(repo, name)? {
@@ -117,6 +127,9 @@ pub(crate) fn run_hook(
         None => {
             command.env_remove(GIT_WORK_TREE);
         }
+    }
+    if skip_lfs_push {
+        command.env(LFS_SKIP_PUSH_ENV, LFS_SKIP_PUSH_ENABLED);
     }
     isolate_limited_process(&mut command);
     let mut child = command.spawn().map_err(|_| hook_failed(name))?;

@@ -286,6 +286,8 @@ mod tags;
 mod team_document_transport;
 #[path = "../transport_tls.rs"]
 mod transport_tls;
+#[path = "../undo_ledger.rs"]
+mod undo_ledger;
 #[path = "../watch_paths_recovery_roots.rs"]
 mod watch_paths_recovery_roots;
 #[path = "../watch_snapshot.rs"]

@@ -6,11 +6,10 @@ use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{
     Delta, Diff, DiffFile, DiffOptions, ErrorCode, FileMode, Index, IndexEntry, IndexTime,
-    ObjectType, Oid, Reference, Repository, Signature, Tree, TreeWalkMode, TreeWalkResult,
+    ObjectType, Oid, Reference, Repository, Signature, Tree,
 };
 use shared_errors::{DiscardRejection, Error};
 use shared_types::{
@@ -18,19 +17,19 @@ use shared_types::{
     DiscardOperation, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary,
 };
 
-use crate::atomic_write::{publish, publish_if_matches, sync_file};
+use crate::atomic_write::{publish, publish_if_matches};
 use crate::checkout_filters::{command, recovery_path};
 use crate::commit::is_intent_to_add;
 use crate::external_filter::with_clean_filters;
 use crate::git_environment::{GitEnvironmentPolicy, capture_capped_output};
 use crate::merge_cleanup::is_hidden;
 use crate::path_identity::encode;
+use crate::ref_ledger::DISCARD_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::reset::diff_paths;
 use crate::sequence_state::repository_operation_in_progress;
 use crate::validation::is_absent;
 
-pub const DISCARD_REF_PREFIX: &str = "refs/ngg/discard/";
 const DISCARD_MAX_REPO_BYTES: u64 = 500 * 1024 * 1024;
 const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const DISCARD_MAX_PATHS: usize = 5_000;
@@ -38,9 +37,7 @@ const DISCARD_RETENTION_DAYS: u32 = 14;
 const DISCARD_RETENTION_SECONDS: i64 = DISCARD_RETENTION_DAYS as i64 * 24 * 60 * 60;
 const DISCARD_MESSAGE_VERSION: u32 = 1;
 
-const MARKER_DIRECTORY: &str = "gitvane/discards";
-const OBJECTS_DIRECTORY: &str = "objects";
-const OBJECT_FOLDER_LENGTH: usize = 2;
+const DISCARD_FAMILY: &str = "discards";
 const SYMLINKS_KEY: &str = "core.symlinks";
 const OPERATION: &str = "discard";
 const SIGNATURE_NAME: &str = "gitvane";
@@ -55,7 +52,6 @@ const GITLINK_MODE: u32 = 0o160_000;
 const EXECUTE_BITS: u32 = 0o111;
 const OWNER_EXECUTE_BIT: u32 = 0o100;
 const READ_BITS: u32 = 0o444;
-const MAIN_WORKTREE: &str = "main";
 const GIT_DIRECTORY_NAME: &str = ".git";
 const HASH_OUTPUT_BYTES: usize = 4096;
 
@@ -91,11 +87,7 @@ fn git_error(error: git2::Error) -> Error {
 }
 
 fn io_error(path: &Path, error: io::Error) -> Error {
-    Error::Repo {
-        operation: OPERATION,
-        path: Some(path.to_path_buf()),
-        detail: error.kind().to_string(),
-    }
+    crate::ref_ledger::io_error(OPERATION, path, error)
 }
 
 fn unsavable(reason: &str) -> Error {
@@ -115,17 +107,11 @@ fn corrupt_git(id: &str, error: git2::Error) -> Error {
 }
 
 fn unix_now() -> Result<i64, Error> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .map_err(|error| Error::Validation { reason: error.to_string() })
+    crate::ref_ledger::unix_now()
 }
 
 fn worktree_identity(repo: &Repository) -> String {
-    match repo.path().file_name().filter(|_| repo.is_worktree()) {
-        Some(name) => format!("worktrees/{}", encode(name.as_bytes())),
-        None => MAIN_WORKTREE.to_owned(),
-    }
+    crate::ref_ledger::worktree_identity(repo)
 }
 
 fn discard_ref_name(id: &str) -> String {
@@ -133,45 +119,19 @@ fn discard_ref_name(id: &str) -> String {
 }
 
 fn marker_path(repo: &Repository, id: &str) -> PathBuf {
-    repo.commondir().join(MARKER_DIRECTORY).join(id)
+    crate::ref_ledger::marker_path(repo, DISCARD_FAMILY, id)
 }
 
 fn mark(repo: &Repository, id: &str) -> Result<(), Error> {
-    let directory = repo.commondir().join(MARKER_DIRECTORY);
-    fs::create_dir_all(&directory).map_err(|error| io_error(&directory, error))?;
-    let marker = marker_path(repo, id);
-    fs::write(&marker, b"").map_err(|error| io_error(&marker, error))
+    crate::ref_ledger::mark(OPERATION, repo, DISCARD_FAMILY, id)
 }
 
-fn sync(path: &Path) -> Result<(), Error> {
-    match File::open(path).and_then(|file| sync_file(&file)) {
-        Err(error) if !is_absent(&error) => Err(io_error(path, error)),
-        _ => Ok(()),
-    }
-}
-
-fn sync_with_parents(repo: &Repository, path: &Path) -> Result<(), Error> {
-    path.ancestors().take_while(|path| path.starts_with(repo.commondir())).try_for_each(sync)
+fn sync_with_parents(repo: &Repository, paths: &[&Path]) -> Result<(), Error> {
+    crate::ref_ledger::sync_with_parents(OPERATION, repo, paths)
 }
 
 fn sync_objects(repo: &Repository, commit: Oid, tree: &Tree<'_>) -> Result<(), Error> {
-    let mut objects = BTreeSet::from([commit, tree.id()]);
-    tree.walk(TreeWalkMode::PreOrder, |_, entry| {
-        objects.insert(entry.id());
-        TreeWalkResult::Ok
-    })
-    .map_err(git_error)?;
-    let store = repo.commondir().join(OBJECTS_DIRECTORY);
-    let mut folders = BTreeSet::new();
-    for object in objects {
-        let name = object.to_string();
-        let (folder, file) = name.split_at(OBJECT_FOLDER_LENGTH);
-        let folder = store.join(folder);
-        sync(&folder.join(file))?;
-        folders.insert(folder);
-    }
-    folders.iter().try_for_each(|folder| sync(folder))?;
-    sync(&store)
+    crate::ref_ledger::sync_objects(OPERATION, repo, commit, tree)
 }
 
 fn remove_entry(
@@ -179,12 +139,9 @@ fn remove_entry(
     reference: &Reference<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let marker = marker_path(repo, &entry_id(reference)?);
-    crate::ref_transaction::delete_reference(repo, reference, environment)?;
-    match fs::remove_file(&marker) {
-        Err(error) if !is_absent(&error) => Err(io_error(&marker, error)),
-        _ => Ok(()),
-    }
+    let id = entry_id(reference)?;
+    crate::ref_transaction::delete_reference_no_hook(repo, reference, environment)?;
+    crate::ref_ledger::remove_marker(OPERATION, repo, DISCARD_FAMILY, &id)
 }
 
 pub(crate) fn index_entry(path: Vec<u8>, id: Oid, mode: u32) -> IndexEntry {
@@ -613,8 +570,9 @@ fn write_entry(
         Err(error) if error.code() != ErrorCode::Exists => return Err(git_error(error)),
         _ => {}
     }
-    sync_with_parents(repo, &marker_path(repo, &id))?;
-    sync_with_parents(repo, &repo.commondir().join(name))?;
+    let marker = marker_path(repo, &id);
+    let ref_path = repo.commondir().join(&name);
+    sync_with_parents(repo, &[&marker, &ref_path])?;
     Ok(id)
 }
 
@@ -709,8 +667,7 @@ fn entry_id(reference: &Reference<'_>) -> Result<String, Error> {
 
 fn read_entry(repo: &Repository, reference: &Reference<'_>) -> Result<DiscardEntry, Error> {
     let id = entry_id(reference)?;
-    let marker = marker_path(repo, &id);
-    if !marker.try_exists().map_err(|error| io_error(&marker, error))? {
+    if !crate::ref_ledger::marker_exists(OPERATION, repo, DISCARD_FAMILY, &id)? {
         return Err(rejected(DiscardRejection::ForeignClone { id }));
     }
     let commit = reference.peel_to_commit().map_err(|error| corrupt_git(&id, error))?;
@@ -737,11 +694,7 @@ fn read_entry(repo: &Repository, reference: &Reference<'_>) -> Result<DiscardEnt
 }
 
 fn discard_refs(repo: &Repository) -> Result<Vec<Reference<'_>>, Error> {
-    let glob = format!("{DISCARD_REF_PREFIX}*");
-    repo.references_glob(&glob)
-        .map_err(git_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(git_error)
+    crate::ref_ledger::refs_glob(OPERATION, repo, DISCARD_REF_PREFIX)
 }
 
 fn find_entry_ref<'repo>(repo: &'repo Repository, id: &str) -> Result<Reference<'repo>, Error> {
@@ -834,7 +787,11 @@ fn cleanup(
             Err(error) => unreadable = Err(error),
         }
     }
-    entries.sort_by_key(|(created_at, entry)| (entry.id != kept, Reverse(*created_at)));
+    crate::ref_ledger::recency_order(
+        &mut entries,
+        |entry: &DiscardEntry| entry.id.as_str(),
+        &BTreeSet::from([kept.to_owned()]),
+    );
     let mut blobs: BTreeMap<Oid, u64> = BTreeMap::new();
     let mut full = false;
     for (created_at, entry) in entries {

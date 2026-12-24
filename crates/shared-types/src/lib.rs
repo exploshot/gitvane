@@ -382,6 +382,10 @@ pub use discard::{
     DiscardOperation, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary,
 };
 
+pub mod undo;
+
+pub use undo::{UndoKind, UndoStep, UndoStepStatus, UndoStepsListing};
+
 pub mod branch_integration;
 pub mod durable;
 pub mod shortcut_ids;
@@ -1695,6 +1699,8 @@ pub fn branch_push_ref(branch_name: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PushRefspecRequest {
+    #[serde(default)]
+    pub skip_lfs_push: bool,
     #[serde(default)]
     pub expected_local_oid: Option<String>,
     pub remote_name: String,

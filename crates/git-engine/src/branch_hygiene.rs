@@ -342,8 +342,12 @@ impl LocalBranchScan {
         let mut targets = Vec::new();
         for reference in self.repository.references().map_err(|err| git_err(OPERATION, err))? {
             let reference = reference.map_err(|err| git_err(OPERATION, err))?;
+            let name = reference.name_bytes();
+            if crate::ref_ledger::is_recovery_ref_bytes(name) {
+                continue;
+            }
             targets.push(ReferenceTarget {
-                name: reference.name_bytes().to_vec(),
+                name: name.to_vec(),
                 target: reference.target().map(|target| target.to_string()),
             });
         }
@@ -587,7 +591,10 @@ fn branch_tip_reachable_from_other_ref(
     for reference in references {
         let reference = reference.map_err(|err| git_err(OPERATION, err))?;
         let name = reference.name().map_err(|err| git_err(OPERATION, err))?;
-        if is_branch_own_ref(name, branch) || is_removal_backup_ref(name) {
+        if is_branch_own_ref(name, branch)
+            || is_removal_backup_ref(name)
+            || crate::ref_ledger::is_recovery_ref(name)
+        {
             continue;
         }
         let Some(target) = reference.target() else { continue };

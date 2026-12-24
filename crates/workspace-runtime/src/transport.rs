@@ -229,6 +229,7 @@ where
             let publication = LazyPublication::new(gate.as_ref(), publication_admission)
                 .for_transport(&operation)
                 .try_only(unattended);
+            let pending = std::cell::RefCell::new(None);
             let checkpoint = |phase| {
                 scope.validate_repository_admission(&admission)?;
                 context.checkpoint()?;
@@ -241,14 +242,21 @@ where
                 }
                 publication.enter_for(phase)?;
                 external_checkpoint(phase)?;
-                publication.checkpoint()
+                publication.checkpoint()?;
+                if phase == git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate
+                    && pending.borrow().is_none()
+                    && let Some(scope) = crate::undo::transport_undo_scope(&operation)
+                {
+                    *pending.borrow_mut() = crate::undo::begin(path, scope, environment);
+                }
+                Ok(())
             };
             let dispatched = git_engine::with_process_limit(process_limit, || {
                 git_engine::with_repository_binding(
                     admission.canonical(),
                     admission.metadata(),
                     || {
-                        dispatch_transport(
+                        let dispatched = dispatch_transport(
                             path,
                             operation.clone(),
                             credentials.as_ref(),
@@ -256,7 +264,11 @@ where
                             environment,
                             DispatchScope { data_dir: &data_dir, team_peer, vault: vault.as_ref() },
                             &checkpoint,
-                        )
+                        );
+                        if let Some(pending) = pending.take() {
+                            crate::undo::finish(path, pending, environment);
+                        }
+                        dispatched
                     },
                 )
             });

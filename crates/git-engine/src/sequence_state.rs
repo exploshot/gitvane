@@ -14,7 +14,7 @@ const SEQUENCE_TODO_PATH: &str = "sequencer/todo";
 const SEQUENCE_PICK: &str = "pick";
 const SEQUENCE_REVERT: &str = "revert";
 const SEQUENCE_LAST_STEP_PATH: &str = "sequencer/abort-safety";
-const SEQUENCE_START_PATH: &str = "sequencer/head";
+pub(crate) const SEQUENCE_START_PATH: &str = "sequencer/head";
 const MAX_SEQUENCE_START_BYTES: u64 = 80;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -87,7 +87,7 @@ pub(crate) fn sequence_head_moved(repo: &Repository) -> Result<bool, Error> {
     }
 }
 
-fn sequence_file_start(repo: &Repository, name: &str) -> Result<Option<String>, Error> {
+pub(crate) fn sequence_file_start(repo: &Repository, name: &str) -> Result<Option<String>, Error> {
     let failed = |error: std::io::Error| Error::Git {
         operation: READ_SEQUENCE_OPERATION,
         detail: error.to_string(),

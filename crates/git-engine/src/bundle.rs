@@ -24,7 +24,7 @@ const GIT_LIST_HEADS: &str = "list-heads";
 const GIT_FETCH: &str = "fetch";
 const GIT_ALL: &str = "--all";
 const GIT_EXCLUDE_FLAG: &str = "--exclude=";
-const DISCARD_REF_GLOB_SUFFIX: &str = "*";
+const RECOVERY_REF_GLOB_SUFFIX: &str = "*";
 const GIT_QUIET: &str = "--quiet";
 const GIT_NO_RECURSE_SUBMODULES: &str = "--no-recurse-submodules";
 const GIT_NO_WRITE_FETCH_HEAD: &str = "--no-write-fetch-head";
@@ -73,11 +73,12 @@ pub fn bundle_create(
     let mut command = git_command(&repository, environment)?;
     command.arg(GIT_BUNDLE).arg(GIT_CREATE).arg(GIT_QUIET).arg(&file);
     if request.all {
-        let exclude_discard = format!(
-            "{GIT_EXCLUDE_FLAG}{}{DISCARD_REF_GLOB_SUFFIX}",
-            crate::discard::DISCARD_REF_PREFIX
-        );
-        command.arg(exclude_discard).arg(GIT_ALL);
+        command
+            .args(
+                crate::ref_ledger::RECOVERY_REF_PREFIXES
+                    .map(|prefix| format!("{GIT_EXCLUDE_FLAG}{prefix}{RECOVERY_REF_GLOB_SUFFIX}")),
+            )
+            .arg(GIT_ALL);
     }
     command.args(&request.revisions);
     run(&mut command, BUNDLE_CREATE, &request.file)?;

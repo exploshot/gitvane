@@ -1091,7 +1091,8 @@ where
                 if let Some(check) = before_effect.take() {
                     admission.with_binding(check)?;
                 }
-                result = Some(admission.with_binding(|| {
+                let scope = crate::undo::undo_scope(&operation);
+                let dispatch = || {
                     git_engine::with_process_limit(process_limit, || {
                         dispatch_mutation(
                             path,
@@ -1107,6 +1108,9 @@ where
                             &mut staged,
                         )
                     })
+                };
+                result = Some(admission.with_binding(|| {
+                    crate::undo::journalled(path, scope, environment, dispatch)
                 })?);
                 Ok(())
             });
@@ -1837,7 +1841,8 @@ pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
         LocalCheckVerdict::NotRun => git_engine::LocalCheckVerdict::NotRun,
     };
     let gate = git_engine::LocalMergeGate { checks };
-    let outcome = match expected_target_oid {
+    let scope = crate::undo::local_merge_scope(&engine_request.target_branch);
+    let merge = || match expected_target_oid {
         Some(oid) => git_engine::merge_local_pull_request_on_target_with_rendezvous(
             path,
             &engine_request,
@@ -1846,7 +1851,7 @@ pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
             environment,
             unresolved_threads_at_ref_update,
             structural,
-        )?,
+        ),
         None => git_engine::merge_local_pull_request_with_rendezvous(
             path,
             &engine_request,
@@ -1854,9 +1859,9 @@ pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
             environment,
             unresolved_threads_at_ref_update,
             structural,
-        )?,
+        ),
     };
-    Ok(merge_outcome(outcome))
+    crate::undo::journalled(path, Some(scope), environment, merge).map(merge_outcome)
 }
 
 fn revert_hunk(

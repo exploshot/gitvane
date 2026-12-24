@@ -95,7 +95,7 @@ impl<'repo> RefTransaction<'repo> {
             if input.is_empty() {
                 return Ok(None);
             }
-            run_hook(repo, environment, HOOK, &[state], &input, |stderr| {
+            run_hook(repo, environment, HOOK, &[state], &input, false, |stderr| {
                 SharedError::ReferenceTransactionHookRejected { stderr }
             })
         }
@@ -183,15 +183,15 @@ fn aborted(
     crate::worktrees::with_rollback(error, notified)
 }
 
-pub(crate) fn delete_reference(
-    repo: &Repository,
+fn prepare_reference_deletion<'repo>(
+    repo: &'repo Repository,
     reference: &git2::Reference<'_>,
     environment: GitEnvironmentPolicy,
-) -> Result<(), SharedError> {
-    let name = reference.name().map_err(|error| git_err(HOOK, error))?;
+) -> Result<(RefTransaction<'repo>, String), SharedError> {
+    let name = reference.name().map_err(|error| git_err(HOOK, error))?.to_owned();
     let mut transaction = transaction(repo, environment, HOOK)?;
-    transaction.lock_ref(name)?;
-    let current = repo.find_reference(name).map_err(|error| git_err(HOOK, error))?;
+    transaction.lock_ref(&name)?;
+    let current = repo.find_reference(&name).map_err(|error| git_err(HOOK, error))?;
     if current.target() != reference.target()
         || current.symbolic_target() != reference.symbolic_target()
     {
@@ -200,8 +200,31 @@ pub(crate) fn delete_reference(
             Error::new(ErrorCode::Modified, git2::ErrorClass::Reference, CHANGED),
         ));
     }
-    transaction.remove(name)?;
+    transaction.remove(&name)?;
+    Ok((transaction, name))
+}
+
+pub(crate) fn delete_reference(
+    repo: &Repository,
+    reference: &git2::Reference<'_>,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), SharedError> {
+    let (transaction, _) = prepare_reference_deletion(repo, reference, environment)?;
     transaction.finish()
+}
+
+pub(crate) fn delete_reference_no_hook(
+    repo: &Repository,
+    reference: &git2::Reference<'_>,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), SharedError> {
+    let (transaction, name) = prepare_reference_deletion(repo, reference, environment)?;
+    transaction.inner.commit().map_err(|error| git_err(HOOK, error))?;
+    match repo.reflog_delete(&name) {
+        Ok(()) => Ok(()),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
+        Err(error) => Err(git_err(HOOK, error)),
+    }
 }
 
 #[cfg(unix)]

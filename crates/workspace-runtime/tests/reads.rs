@@ -178,6 +178,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
                 limit: 20,
             },
         },
+        ReadOperation::ListUndoSteps {},
     ];
     let operation_count = operations.len();
     assert!(operation_count > 0);
@@ -349,6 +350,10 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             }
             ReadResult::WorkingFile(other) => panic!("expected editable file: {other:?}"),
             ReadResult::GraphPage(page) => assert_eq!(page.nodes.len(), 1),
+            ReadResult::ListUndoSteps(listing) => {
+                assert!(listing.entries.is_empty());
+                assert!(listing.unreadable_entries.is_empty());
+            }
         }
     }
     assert_eq!(seen.len(), operation_count);

@@ -18,6 +18,8 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 const FETCH_COMMAND: &str = "fetch";
 const PULL_COMMAND: &str = "pull";
 const PUSH_COMMAND: &str = "push";
+const LFS_SKIP_PUSH_ENV: &str = "GIT_LFS_SKIP_PUSH";
+const LFS_TRUE_VALUES: [&str; 5] = ["true", "1", "on", "yes", "t"];
 const PUSH_ALL_REMOTES_COMMAND: &str = "push.all_remotes";
 const PUSH_DELETE_COMMAND: &str = "push.delete";
 const SET_UPSTREAM_COMMAND: &str = "push.set_upstream";
@@ -206,6 +208,7 @@ pub async fn push(
                 .into());
             }
             let request = PushRefspecRequest {
+                skip_lfs_push: false,
                 expected_local_oid: None,
                 remote_name,
                 source_branch,
@@ -225,6 +228,7 @@ pub async fn push(
             let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
             expect_read!(configured, ConfiguredPushTarget(configured), PUSH_COMMAND);
             let request = PushRefspecRequest {
+                skip_lfs_push: false,
                 expected_local_oid: None,
                 remote_name: configured.remote_name,
                 source_branch: configured.source_branch,
@@ -247,6 +251,7 @@ async fn publish_request(
     let published = target.read(ReadOperation::PublishPushTarget { remote_name }).await?;
     expect_read!(published, PublishPushTarget(published), PUSH_COMMAND);
     let request = PushRefspecRequest {
+        skip_lfs_push: false,
         expected_local_oid: None,
         expected_remote_oid,
         no_verify,
@@ -283,6 +288,7 @@ pub async fn push_all_remotes(
             configured.source_branch.clone()
         };
         let request = PushRefspecRequest {
+            skip_lfs_push: false,
             expected_local_oid: None,
             remote_name: remote.name.clone(),
             source_branch: configured.source_branch.clone(),
@@ -366,11 +372,16 @@ fn bare_target(target: &Target) -> bool {
 
 async fn publish(
     target: &Target,
-    request: PushRefspecRequest,
+    mut request: PushRefspecRequest,
     local_branches: Option<Vec<BranchRef>>,
     set_upstream: bool,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
+    request.skip_lfs_push = std::env::var_os(LFS_SKIP_PUSH_ENV).is_some_and(|value| {
+        value.to_str().is_some_and(|value| {
+            LFS_TRUE_VALUES.iter().any(|truth| value.eq_ignore_ascii_case(truth))
+        })
+    });
     let source_branch_name = match request.source_branch.strip_prefix(LOCAL_BRANCH_PREFIX) {
         Some(name) => name,
         None => &request.source_branch,

@@ -134,6 +134,7 @@ pub mod team_document_sync;
 pub mod team_identity;
 pub mod team_thread_mirror;
 pub mod transport;
+mod undo;
 pub mod unix_millis;
 pub mod user_layers;
 pub mod waiting_tool_calls;

@@ -140,7 +140,8 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
 
 pub fn finalize_prompt(purge_id: &str) -> String {
     format!(
-        "Finalize purge {}? This cannot be undone and removes every saved discard in this repository.\n",
+        "Finalize purge {}? This cannot be undone and removes every saved discard and undo step \
+in this repository, including anything they were keeping reachable.\n",
         views::sanitize(purge_id)
     )
 }

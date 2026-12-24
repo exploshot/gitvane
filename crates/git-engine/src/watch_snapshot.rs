@@ -42,7 +42,7 @@ impl RepositoryWatchSnapshotReader {
         let mut current = previous.clone();
         current.head_oid = head_oid(&self.repo)?;
         for name in changed_refs {
-            if name.starts_with(crate::discard::DISCARD_REF_PREFIX) {
+            if crate::ref_ledger::is_recovery_ref(name) {
                 continue;
             }
             if name.len() > MAX_REF_BYTES
@@ -102,7 +102,7 @@ fn snapshot(repo: &git2::Repository) -> Result<RepositoryWatchSnapshot> {
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
-        if name.starts_with(crate::discard::DISCARD_REF_PREFIX) {
+        if crate::ref_ledger::is_recovery_ref(name) {
             continue;
         }
         if counted == MAX_SNAPSHOT_REFS {

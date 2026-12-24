@@ -67,6 +67,11 @@ pub(crate) async fn fixture() -> Fixture {
         vec![(ProtocolText::try_from(GRANT_LABEL.to_owned()).expect("label"), admission)],
     )
     .expect("binding")
+    .with_transport_credentials(Arc::new(
+        providers::git_config_credentials::GitConfigCredentialSource::unattended(
+            repository.path.clone(),
+        ),
+    ))
     .with_preview_mapping_opener({
         let host_store = Arc::clone(&host_store);
         move || Ok(Arc::clone(&host_store))
@@ -91,6 +96,67 @@ pub(crate) async fn fixture() -> Fixture {
         }
     });
     Fixture { repository, runtime, _host_data: host_data, host_store, client_data, server: serving }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_push_carries_only_the_callers_lfs_skip_boolean_per_request() {
+    const LFS_ENV: &str = "GIT_LFS_SKIP_PUSH";
+    const CLIENT_ONLY_ENV: &str = "GITVANE_LFS_CLIENT_ONLY";
+    const CLIENT_ONLY_VALUE: &str = "client-value-must-not-reach-hook";
+    const HOOK: &str = "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n%s\\n' \"$GIT_LFS_SKIP_PUSH\" \"$GITVANE_LFS_CLIENT_ONLY\" > hook-environment\n";
+    let fixture = fixture().await;
+    let repository = &fixture.repository;
+    let bare_path = repository.temp.path().join("lfs-remote.git");
+    let bare = git2::Repository::init_bare(&bare_path).unwrap();
+    repository.repo.remote("origin", bare_path.to_str().unwrap()).unwrap();
+    let hook = repository.repo.path().join("hooks/pre-push");
+    std::fs::write(&hook, HOOK).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(PRIVATE_MODE)).unwrap();
+    let old: shared_types::PushRefspecRequest = serde_json::from_value(serde_json::json!({
+        "remoteName": "origin", "sourceBranch": "main", "destinationBranch": "main",
+        "expectedRemoteOid": null
+    }))
+    .unwrap();
+    assert!(!old.skip_lfs_push);
+    let host_only_value = std::env::var(CLIENT_ONLY_ENV).unwrap_or_default();
+    assert_ne!(host_only_value, CLIENT_ONLY_VALUE);
+    let branch = repository.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let inherited = std::env::var(LFS_ENV).unwrap_or_default();
+    for (value, expected) in [
+        (Some("On"), "1"),
+        (Some("off"), inherited.as_str()),
+        (Some("1"), "1"),
+        (None, inherited.as_str()),
+    ] {
+        let runtime = fixture.runtime.path().to_path_buf();
+        let data = fixture.client_data.path().to_path_buf();
+        let branch = branch.clone();
+        let output = tokio::task::spawn_blocking(move || {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+            command
+                .arg("--remote")
+                .arg(runtime)
+                .args(["--grant", GRANT_LABEL, "--json", "push", "origin", &branch])
+                .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data)
+                .env(CLIENT_ONLY_ENV, CLIENT_ONLY_VALUE);
+            match value {
+                Some(value) => command.env(LFS_ENV, value),
+                None => command.env_remove(LFS_ENV),
+            };
+            command.output().unwrap()
+        })
+        .await
+        .unwrap();
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(output.status.success(), "{value:?}: {reply}");
+        assert_eq!(reply["status"], "success", "{value:?}: {reply}");
+        assert_eq!(
+            std::fs::read_to_string(repository.path.join("hook-environment")).unwrap(),
+            format!("{expected}\n{host_only_value}\n"),
+            "{value:?}"
+        );
+    }
+    assert_eq!(bare.refname_to_id(&format!("refs/heads/{branch}")).unwrap(), repository.head);
 }
 
 pub(crate) async fn call(fixture: &Fixture, daemon: bool, args: &[&str]) -> Value {

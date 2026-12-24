@@ -541,6 +541,7 @@ fn expected_oid_lease_refuses_a_remote_move_before_upload() {
             source_branch: "main".to_owned(),
             destination_branch: "main".to_owned(),
             expected_remote_oid: Some(old.to_string()),
+            skip_lfs_push: false,
             no_verify: false,
         },
         &NoCredential,
@@ -1054,6 +1055,7 @@ fn ssh_no_verify_skips_the_user_hook_but_keeps_the_upload_fence() {
         source_branch: "main".to_owned(),
         destination_branch: "main".to_owned(),
         expected_remote_oid: Some(old.to_string()),
+        skip_lfs_push: false,
         no_verify: true,
     };
     let refused = push_refspec_with_checkpoint(
@@ -1103,6 +1105,7 @@ fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
         source_branch: SSH_TAG_NAME.to_owned(),
         destination_branch: SSH_TAG_NAME.to_owned(),
         expected_remote_oid: None,
+        skip_lfs_push: false,
         no_verify: false,
     };
 

@@ -28,6 +28,7 @@ const FILE_MODE: i32 = 0o100_644;
 const USER_NAME_KEY: &str = "user.name";
 const USER_EMAIL_KEY: &str = "user.email";
 const SIGNING_KEY: &str = "commit.gpgsign";
+const RECOVERY_REF_PREFIX: &str = "refs/ngg/";
 const REBASE_BACKEND_KEY: &str = "rebase.backend";
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const FAILING_EDITOR: &str = "false";
@@ -211,7 +212,15 @@ fn clean_rebase_matches_git_refs_and_exit_status() {
     assert!(stock_refs.status.success());
     assert!(gv_refs.status.success());
     assert!(!stock_refs.stdout.is_empty());
-    assert_eq!(gv_refs.stdout, stock_refs.stdout);
+    assert_eq!(without_recovery_refs(&gv_refs.stdout), without_recovery_refs(&stock_refs.stdout));
+}
+
+fn without_recovery_refs(refs: &[u8]) -> String {
+    String::from_utf8_lossy(refs)
+        .lines()
+        .filter(|line| !line.starts_with(RECOVERY_REF_PREFIX))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[test]

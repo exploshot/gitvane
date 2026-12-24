@@ -641,7 +641,7 @@ fn collect_seed_tip_views(
         let mut counted = 0usize;
         for reference_result in references {
             let reference = reference_result.map_err(|err| git_err("reference", err))?;
-            if reference.name_bytes().starts_with(crate::discard::DISCARD_REF_PREFIX.as_bytes()) {
+            if crate::ref_ledger::is_recovery_ref_bytes(reference.name_bytes()) {
                 continue;
             }
             if counted >= reference_limit {

@@ -86,7 +86,8 @@ pub async fn run(
         _ => return Err(Error::Ipc { detail: command.to_owned() }.into()),
     };
     let mut text = format!(
-        "{command}: {} ({})\n",
+        "{command}: {:?} {} ({})\n",
+        outcome.step.kind,
         views::sanitize(&outcome.step.label),
         outcome.step.entry_id
     );

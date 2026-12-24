@@ -6988,6 +6988,11 @@ impl Render for RepositoryView {
         };
         self.composer_focus = None;
         self.settle_context_focus(window, cx);
+        let surface_open = self.surface_open();
+        if surface_open && !self.surface_was_open {
+            window.focus(&self.root_focus, cx);
+        }
+        self.surface_was_open = surface_open;
         self.worktrees_modal.take_focus(window, cx);
         self.discards_modal.take_focus(window, cx);
         self.discard_prompt_modal.take_focus(window, cx);
@@ -6999,11 +7004,6 @@ impl Render for RepositoryView {
         if self.undo.confirmation.is_none() && self.undo_modal.focus.contains_focused(window, cx) {
             window.focus(&self.root_focus, cx);
         }
-        let surface_open = self.surface_open();
-        if surface_open && !self.surface_was_open {
-            window.focus(&self.root_focus, cx);
-        }
-        self.surface_was_open = surface_open;
         self.rejected_push.modal.take_focus(window, cx);
         let branch_form_open = self.management.branch_form_open();
         if branch_form_open != self.branch_blur.is_some() {

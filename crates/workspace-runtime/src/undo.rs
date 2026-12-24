@@ -6,6 +6,9 @@ use crate::mutations::{MutationOperation, MutationResult};
 use crate::transport::TransportOperation;
 
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+const LABEL_CHARACTERS: usize = 72;
+const SHORT_OID_CHARACTERS: usize = 8;
+const NO_LABEL: &str = "";
 
 pub(crate) fn begin(
     path: &str,
@@ -109,19 +112,23 @@ pub(crate) fn report_missing_step(
 
 pub(crate) fn local_merge_scope(target_branch: &str) -> UndoScope {
     let name = target_branch.trim_start_matches(LOCAL_BRANCH_PREFIX);
-    branch_scope(UndoKind::Merge, "Merge pull request", vec![name.to_owned()])
+    branch_scope(UndoKind::Merge, name, vec![name.to_owned()])
 }
 
 fn scope(kind: UndoKind, label: &str) -> UndoScope {
     UndoScope {
         kind,
-        label: label.to_owned(),
+        label: label.trim_start_matches(LOCAL_BRANCH_PREFIX).to_owned(),
         head: false,
         branches: Vec::new(),
         tags: Vec::new(),
         stash: false,
         continuation: false,
     }
+}
+
+fn subject(message: &str) -> String {
+    message.trim_start().lines().take(1).flat_map(str::chars).take(LABEL_CHARACTERS).collect()
 }
 
 fn head_scope(kind: UndoKind, label: &str) -> UndoScope {
@@ -141,7 +148,7 @@ fn stash_scope(kind: UndoKind, label: &str) -> UndoScope {
 }
 
 fn continuation_scope() -> UndoScope {
-    UndoScope { continuation: true, ..scope(UndoKind::Rebase, "Continue") }
+    UndoScope { continuation: true, ..scope(UndoKind::Rebase, NO_LABEL) }
 }
 
 pub(crate) fn undo_scope(path: &str, operation: &MutationOperation) -> Option<UndoScope> {
@@ -156,80 +163,93 @@ pub(crate) fn undo_scope(path: &str, operation: &MutationOperation) -> Option<Un
 
 fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<UndoScope>, Error> {
     Ok(match operation {
-        MutationOperation::CreateCommit { .. } => Some(head_scope(UndoKind::Commit, "Commit")),
-        MutationOperation::AmendCommit { .. } => Some(head_scope(UndoKind::Amend, "Amend commit")),
-        MutationOperation::ResetBranch { request } => {
-            let (kind, label) = match request.mode {
-                ResetMode::Soft => (UndoKind::ResetSoft, "Reset (soft)"),
-                ResetMode::Mixed => (UndoKind::ResetMixed, "Reset (mixed)"),
-                ResetMode::Hard => (UndoKind::ResetHard, "Reset (hard)"),
-            };
-            Some(head_scope(kind, label))
+        MutationOperation::CreateCommit { request } => {
+            Some(head_scope(UndoKind::Commit, &subject(&request.message)))
         }
-        MutationOperation::StartMerge { .. } => Some(head_scope(UndoKind::Merge, "Merge")),
+        MutationOperation::AmendCommit { request } => {
+            Some(head_scope(UndoKind::Amend, &subject(&request.message)))
+        }
+        MutationOperation::ResetBranch { request } => {
+            let kind = match request.mode {
+                ResetMode::Soft => UndoKind::ResetSoft,
+                ResetMode::Mixed => UndoKind::ResetMixed,
+                ResetMode::Hard => UndoKind::ResetHard,
+            };
+            Some(head_scope(kind, &request.branch_name))
+        }
+        MutationOperation::StartMerge { revision, .. } => {
+            Some(head_scope(UndoKind::Merge, revision))
+        }
         MutationOperation::ContinueMerge { .. } | MutationOperation::AbortMerge { .. } => {
             Some(continuation_scope())
         }
         MutationOperation::ExecuteRebase { .. } | MutationOperation::ContinueRebase { .. } => {
-            Some(head_scope(UndoKind::Rebase, "Rebase"))
+            Some(head_scope(UndoKind::Rebase, NO_LABEL))
         }
         MutationOperation::RunNativeRebase { upstream_oid, .. } => Some(UndoScope {
             branches: git_engine::undo_rebase_branches(path, Some(upstream_oid))?,
-            ..head_scope(UndoKind::Rebase, "Rebase")
+            ..head_scope(UndoKind::Rebase, NO_LABEL)
         }),
         MutationOperation::ContinueNativeRebase {}
         | MutationOperation::SkipNativeRebase {}
         | MutationOperation::AbortNativeRebase {}
         | MutationOperation::AbortRebase { .. }
         | MutationOperation::ResolveConflicts { .. } => Some(continuation_scope()),
-        MutationOperation::Checkout { .. } | MutationOperation::CheckoutCommit { .. } => {
-            Some(head_scope(UndoKind::Checkout, "Checkout"))
+        MutationOperation::Checkout { request } => {
+            Some(head_scope(UndoKind::Checkout, &request.target))
+        }
+        MutationOperation::CheckoutCommit { commit_oid } => {
+            let label: String = commit_oid.chars().take(SHORT_OID_CHARACTERS).collect();
+            Some(head_scope(UndoKind::Checkout, &label))
         }
         MutationOperation::CreateBranch { request } => Some(branch_scope(
             UndoKind::CreateBranch,
-            "Create branch",
+            &request.branch_name,
             vec![request.branch_name.clone()],
         )),
         MutationOperation::DeleteBranch { request } => Some(branch_scope(
             UndoKind::DeleteBranch,
-            "Delete branch",
+            &request.branch_name,
             vec![request.branch_name.clone()],
         )),
         MutationOperation::RenameBranch { request } => Some(branch_scope(
             UndoKind::RenameBranch,
-            "Rename branch",
+            &format!("{} → {}", request.current_name, request.new_name),
             vec![request.current_name.clone(), request.new_name.clone()],
         )),
         MutationOperation::CreateTag { request } => {
-            Some(tag_scope(UndoKind::CreateTag, "Create tag", request.tag_name.clone()))
+            Some(tag_scope(UndoKind::CreateTag, &request.tag_name, request.tag_name.clone()))
         }
         MutationOperation::DeleteTag { name } => {
-            Some(tag_scope(UndoKind::DeleteTag, "Delete tag", name.clone()))
+            Some(tag_scope(UndoKind::DeleteTag, name, name.clone()))
         }
-        MutationOperation::SaveStash { .. } => Some(stash_scope(UndoKind::StashSave, "Stash")),
-        MutationOperation::ApplyStash { .. } => {
-            Some(stash_scope(UndoKind::StashApply, "Apply stash"))
+        MutationOperation::SaveStash { request } => {
+            let label: String = request.message.iter().map(|message| subject(message)).collect();
+            Some(stash_scope(UndoKind::StashSave, &label))
         }
-        MutationOperation::PopStash { .. } => Some(stash_scope(UndoKind::StashPop, "Pop stash")),
-        MutationOperation::DropStash { .. } => Some(stash_scope(UndoKind::StashDrop, "Drop stash")),
-        MutationOperation::SwitchWithChanges { .. } => {
-            Some(UndoScope { stash: true, ..head_scope(UndoKind::Checkout, "Checkout") })
+        MutationOperation::ApplyStash { .. } => Some(stash_scope(UndoKind::StashApply, NO_LABEL)),
+        MutationOperation::PopStash { .. } => Some(stash_scope(UndoKind::StashPop, NO_LABEL)),
+        MutationOperation::DropStash { .. } => Some(stash_scope(UndoKind::StashDrop, NO_LABEL)),
+        MutationOperation::SwitchWithChanges { request } => {
+            Some(UndoScope { stash: true, ..head_scope(UndoKind::Checkout, &request.target) })
         }
         MutationOperation::CleanupBranch { candidate, .. } => Some(branch_scope(
             UndoKind::DeleteBranch,
-            "Delete branch",
+            &candidate.branch_name,
             vec![candidate.branch_name.clone()],
         )),
         MutationOperation::RemoveBranchAndWorktree { request, .. } => Some(branch_scope(
             UndoKind::DeleteBranch,
-            "Delete branch",
+            &request.branch_name,
             vec![request.branch_name.clone()],
         )),
-        MutationOperation::FastForwardBranch { request } => {
-            Some(branch_scope(UndoKind::Merge, "Fast-forward", vec![request.branch_name.clone()]))
-        }
+        MutationOperation::FastForwardBranch { request } => Some(branch_scope(
+            UndoKind::Merge,
+            &request.branch_name,
+            vec![request.branch_name.clone()],
+        )),
         MutationOperation::CherryPickCommits { .. } => {
-            Some(head_scope(UndoKind::CherryPick, "Cherry-pick"))
+            Some(head_scope(UndoKind::CherryPick, NO_LABEL))
         }
         MutationOperation::ContinueCherryPick {}
         | MutationOperation::AbortCherryPick {}
@@ -237,13 +257,11 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         | MutationOperation::ForgetSequence {} => Some(continuation_scope()),
         MutationOperation::RevertCommit { .. }
         | MutationOperation::RevertCommitRecoverable { .. }
-        | MutationOperation::RevertNoCommit { .. } => Some(head_scope(UndoKind::Revert, "Revert")),
+        | MutationOperation::RevertNoCommit { .. } => Some(head_scope(UndoKind::Revert, NO_LABEL)),
         MutationOperation::ContinueRevert {} | MutationOperation::AbortRevert {} => {
             Some(continuation_scope())
         }
-        MutationOperation::HistoryEdit { .. } => {
-            Some(head_scope(UndoKind::HistoryEdit, "Edit history"))
-        }
+        MutationOperation::HistoryEdit { .. } => Some(head_scope(UndoKind::HistoryEdit, NO_LABEL)),
         MutationOperation::IntegrateBranches { request }
         | MutationOperation::ContinueBranchIntegrationMerge { request, .. }
         | MutationOperation::ContinueBranchIntegrationRebase { request, .. } => {
@@ -342,7 +360,12 @@ fn try_transport_undo_scope(
             } else {
                 request.policy
             };
-            let mut scope = head_scope(UndoKind::Merge, "Pull");
+            let label: String = request
+                .target
+                .iter()
+                .map(|target| format!("{}/{}", target.remote_name, target.branch_name))
+                .collect();
+            let mut scope = head_scope(UndoKind::Merge, &label);
             if policy == shared_types::PullPolicy::Rebase {
                 let upstream = request.target.as_ref().map(|target| {
                     format!("refs/remotes/{}/{}", target.remote_name, target.branch_name)

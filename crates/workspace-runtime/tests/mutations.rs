@@ -658,12 +658,20 @@ async fn a_deletion_whose_undo_step_stays_incomplete_names_the_last_commit() {
 
     std::fs::remove_file(&journal).unwrap();
     repository.branch("unfinished-worktree", &head, false).unwrap();
+    let base_ref = repository.head().unwrap().shorthand().unwrap().to_owned();
+    let observed_verdict = git_engine::classify_local_branch(
+        path.to_str().unwrap(),
+        &base_ref,
+        "unfinished-worktree",
+        git_engine::BranchHygieneLimits::standard(),
+    )
+    .unwrap();
     let removal = MutationOperation::RemoveBranchAndWorktree {
-        base_ref: repository.head().unwrap().shorthand().unwrap().to_owned(),
+        base_ref,
         request: shared_types::BranchRemovalRequest {
             branch_name: "unfinished-worktree".into(),
             observed_tip_oid: head.id().to_string(),
-            observed_verdict: shared_types::BranchHygieneVerdict::Fresh,
+            observed_verdict,
         },
     };
     let removed = execute_mutation(scope, &scheduler, path, removal, None)

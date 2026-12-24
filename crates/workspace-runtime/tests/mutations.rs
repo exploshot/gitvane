@@ -561,6 +561,67 @@ async fn active_run_lease_allows_other_worktree_creation_stage_and_commit() {
 }
 
 #[tokio::test]
+async fn a_commit_runs_when_the_undo_journal_cannot_be_written() {
+    let (_root, path, scope, scheduler) = fixture();
+    let ledger = path.join(".git/gitvane");
+    std::fs::create_dir_all(&ledger).unwrap();
+    std::fs::write(ledger.join("undo"), "not a directory").unwrap();
+    std::fs::write(path.join("file.txt"), "changed\n").unwrap();
+    for operation in [
+        MutationOperation::StageFile { path: "file.txt".into() },
+        MutationOperation::CreateCommit { request: commit("unrecorded") },
+    ] {
+        execute_mutation(scope.clone(), &scheduler, path.clone(), operation, None).await.unwrap();
+    }
+    let head =
+        git2::Repository::open(&path).unwrap().head().unwrap().peel_to_commit().unwrap().id();
+    let repository = git2::Repository::open(&path).unwrap();
+    assert_eq!(repository.find_commit(head).unwrap().summary(), Ok(Some("unrecorded")));
+}
+
+#[tokio::test]
+async fn a_rebase_plan_that_paused_is_one_undo_step_after_continue() {
+    let (_root, path, scope, scheduler) = fixture();
+    let text = path.to_str().unwrap().to_owned();
+    let repository = git2::Repository::open(&path).unwrap();
+    let base = repository.head().unwrap().target().unwrap();
+    for body in ["first\n", "second\n"] {
+        subtree_commit(&repository, "file.txt", body);
+    }
+    let head = repository.head().unwrap().target().unwrap();
+    let mut plan =
+        git_engine::build_rebase_plan(&text, &base.to_string(), &head.to_string()).unwrap();
+    plan.steps[1].action = shared_types::RebaseAction::Edit;
+    let pause = execute_mutation(
+        scope.clone(),
+        &scheduler,
+        path.clone(),
+        MutationOperation::ExecuteRebase { plan },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_execute_rebase_plan()
+    .unwrap()
+    .pause
+    .unwrap();
+    assert!(git_engine::list_undo_steps(&text).unwrap().entries.is_empty());
+    let sequencer = git2::Repository::open(&pause.sequencer_path).unwrap();
+    std::fs::write(sequencer.workdir().unwrap().join("file.txt"), "edited\n").unwrap();
+    let mut index = sequencer.index().unwrap();
+    index.add_path(std::path::Path::new("file.txt")).unwrap();
+    index.write().unwrap();
+    execute_mutation(scope, &scheduler, path, MutationOperation::ContinueRebase { pause }, None)
+        .await
+        .unwrap();
+    assert_ne!(repository.head().unwrap().target().unwrap(), head);
+    let steps = git_engine::list_undo_steps(&text).unwrap().entries;
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0].kind, shared_types::UndoKind::Rebase);
+    assert_eq!(steps[0].status, shared_types::UndoStepStatus::Applied);
+}
+
+#[tokio::test]
 async fn all_ten_mutations_preserve_real_git_effects() {
     let (_root, path, scope, scheduler) = fixture();
     let mut seen = std::collections::BTreeSet::new();

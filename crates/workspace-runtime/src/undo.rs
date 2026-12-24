@@ -7,6 +7,21 @@ use crate::transport::TransportOperation;
 
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
+// NGG-4364: a journal that cannot be written never stops the operation.
+pub(crate) fn begin(
+    path: &str,
+    scope: UndoScope,
+    environment: GitEnvironmentPolicy,
+) -> Option<PendingUndo> {
+    match git_engine::begin_undo(path, scope, environment) {
+        Ok(pending) => pending,
+        Err(error) => {
+            tracing::warn!(%error, "undo journal begin failed");
+            None
+        }
+    }
+}
+
 pub(crate) fn finish(path: &str, pending: PendingUndo, environment: GitEnvironmentPolicy) {
     if let Err(error) = git_engine::finish_undo(path, pending, environment) {
         tracing::warn!(%error, "undo journal finish failed");
@@ -22,7 +37,7 @@ pub(crate) fn journalled<T>(
     let Some(scope) = scope else {
         return run();
     };
-    let pending = git_engine::begin_undo(path, scope, environment)?;
+    let pending = begin(path, scope, environment);
     let outcome = run();
     if let Some(pending) = pending {
         finish(path, pending, environment);
@@ -83,13 +98,12 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
         MutationOperation::ContinueMerge { .. } | MutationOperation::AbortMerge { .. } => {
             Some(continuation_scope())
         }
-        MutationOperation::ExecuteRebase { .. } | MutationOperation::RunNativeRebase { .. } => {
-            Some(head_scope(UndoKind::Rebase, "Rebase"))
-        }
+        MutationOperation::ExecuteRebase { .. }
+        | MutationOperation::ContinueRebase { .. }
+        | MutationOperation::RunNativeRebase { .. } => Some(head_scope(UndoKind::Rebase, "Rebase")),
         MutationOperation::ContinueNativeRebase {}
         | MutationOperation::SkipNativeRebase {}
         | MutationOperation::AbortNativeRebase {}
-        | MutationOperation::ContinueRebase { .. }
         | MutationOperation::AbortRebase { .. }
         | MutationOperation::ResolveConflicts { .. } => Some(continuation_scope()),
         MutationOperation::Checkout { .. } | MutationOperation::CheckoutCommit { .. } => {

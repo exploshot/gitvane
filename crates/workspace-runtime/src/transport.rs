@@ -247,7 +247,7 @@ where
                     && pending.borrow().is_none()
                     && let Some(scope) = crate::undo::transport_undo_scope(&operation)
                 {
-                    *pending.borrow_mut() = git_engine::begin_undo(path, scope, environment)?;
+                    *pending.borrow_mut() = crate::undo::begin(path, scope, environment);
                 }
                 Ok(())
             };

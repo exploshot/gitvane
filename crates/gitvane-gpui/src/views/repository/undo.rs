@@ -7,7 +7,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::messages::MessageSeverity;
-use crate::model::{UndoConfirmation, undo_moves_files, undo_request};
+use crate::model::{UndoConfirmation, undo_request};
 
 impl RepositoryView {
     pub(super) fn load_undo_steps(&mut self, cx: &mut Context<Self>) {
@@ -67,7 +67,7 @@ impl RepositoryView {
             return;
         }
         let confirmation = UndoConfirmation { step, request, redo, remotes: Vec::new() };
-        if undo_moves_files(confirmation.step.kind) {
+        if confirmation.step.moves_files {
             self.show_undo_confirmation(confirmation, cx);
         } else {
             self.run_undo(confirmation, cx);

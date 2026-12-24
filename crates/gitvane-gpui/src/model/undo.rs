@@ -1,5 +1,5 @@
 use shared_errors::{Error, UndoRejection};
-use shared_types::{UndoKind, UndoRequest, UndoStep, UndoStepStatus, UndoStepsListing};
+use shared_types::{UndoRequest, UndoStep, UndoStepStatus, UndoStepsListing};
 
 use crate::copy;
 
@@ -22,7 +22,7 @@ pub struct UndoModel {
 impl UndoModel {
     pub fn step(&self, redo: bool) -> Result<&UndoStep, UndoRejection> {
         let listing = match &self.listing {
-            Some(Ok(listing)) if !self.busy && listing.unreadable_entries.is_empty() => listing,
+            Some(Ok(listing)) if !self.busy => listing,
             _ => return Err(UndoRejection::EntryChanged),
         };
         let step = listing
@@ -79,16 +79,4 @@ pub fn undo_request(step: &UndoStep) -> UndoRequest {
         expected_entry_oid: Some(step.expected_entry_oid.clone()),
         confirm_published: false,
     }
-}
-
-pub fn undo_moves_files(kind: UndoKind) -> bool {
-    !matches!(
-        kind,
-        UndoKind::Commit
-            | UndoKind::Amend
-            | UndoKind::ResetSoft
-            | UndoKind::ResetMixed
-            | UndoKind::CreateTag
-            | UndoKind::DeleteTag
-    )
 }

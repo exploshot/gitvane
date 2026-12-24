@@ -973,7 +973,9 @@ pub fn git_undo_modal(
                     )))
                     .truncate(),
                 )
-                .child(muted_text(copy::UNDO_FILES_WARNING)),
+                .children(
+                    confirmation.step.moves_files.then(|| muted_text(copy::UNDO_FILES_WARNING)),
+                ),
             body: v_flex()
                 .flex_1()
                 .min_h_0()

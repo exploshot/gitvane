@@ -508,7 +508,7 @@ pub use node_canvas::{
     SceneFrame, UNIT_SCALE, Viewport, ZOOM_STEP_FACTOR, canvas_centre, dashed, hit_test,
     minimap_frame, minimap_shown, route_bounds, step_target, visible_indices,
 };
-pub use undo::{UndoConfirmation, UndoModel, undo_moves_files, undo_request};
+pub use undo::{UndoConfirmation, UndoModel, undo_request};
 
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,

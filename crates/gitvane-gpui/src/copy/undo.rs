@@ -48,7 +48,7 @@ pub fn undo_step(step: &UndoStep, redo: bool) -> String {
 }
 
 pub fn undo_result(outcome: &UndoOutcome, redo: bool) -> String {
-    let action = if redo { "Redid" } else { "Undid" };
+    let action = if redo { "Redone" } else { "Undone" };
     let mut text = format!("{action}: {}.", outcome.step.label);
     if let Some(stash) = &outcome.kept_stash {
         text.push_str(&format!(" Switch stash kept: {stash}."));
@@ -74,8 +74,8 @@ pub fn undo_rejection(reason: &UndoRejection) -> String {
         UndoRejection::CheckedOutElsewhere { branch, worktree_path } => {
             format!("{branch} is checked out at {worktree_path}.")
         }
-        UndoRejection::Interrupted { entry_id } => {
-            format!("Interrupted step {entry_id} blocks this operation.")
+        UndoRejection::Interrupted { .. } => {
+            "The last step was interrupted and cannot be undone or redone.".to_owned()
         }
         UndoRejection::ObjectsMissing => "Git objects needed for this step are missing.".to_owned(),
         UndoRejection::UnsupportedFormat { version } => {

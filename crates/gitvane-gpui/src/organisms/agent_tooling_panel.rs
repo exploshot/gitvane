@@ -116,10 +116,9 @@ fn digest_line((label, value): (&str, &str)) -> Div {
 
 fn saved_row(saved: &SavedToolApproval, on_action: &Handler) -> Div {
     let sep = copy::AGENT_CHANNELS_SEPARATOR;
-    let repository = match (&saved.repository_path, saved.approval.repository_identity()) {
-        (Some(path), _) => escape_control(path),
-        (None, Some(_)) => copy::AGENT_TOOLING_SAVED_UNKNOWN.to_owned(),
-        (None, None) => copy::AGENT_TOOLING_SAVED_EVERYWHERE.to_owned(),
+    let repository = match &saved.repository_path {
+        Some(path) => escape_control(path),
+        None => escape_control(&saved.origin_repository_identity),
     };
     let scope = copy::tooling_scope(saved.approval.scope());
     let run = saved.approval.run_id().map(|run| meta_text(run.to_hex()).truncate());

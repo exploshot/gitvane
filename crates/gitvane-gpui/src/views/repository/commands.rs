@@ -1,13 +1,13 @@
 use crate::model::{FetchHistory, Listing, times::epoch_seconds};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
 use shared_errors::{Error, Result, StackRejection};
 use shared_types::{FetchRequest, JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
-use workspace_runtime::jobs::named_job_for_scope;
+use workspace_runtime::jobs::{named_job_for_request, named_job_for_scope};
 use workspace_runtime::transport::TransportResult;
 
 use super::operations::push_note;
@@ -24,6 +24,7 @@ use crate::model::{
 use crate::organisms::RemoteHandler;
 use crate::runtime::RepositoryRuntime;
 
+const TRANSPORT_PROGRESS_POLL: Duration = Duration::from_millis(250);
 const PULL_SCHEDULER_JOB: &str = "repository-pull";
 
 impl RepositoryView {
@@ -495,11 +496,43 @@ impl TransportStep<'_> {
             Some(job) => job,
             None => jobs.update(cx, |jobs, cx| jobs.start(plan.kind.job(), cx)),
         };
-        let scheduler_job = self.scheduler_job.filter(|_| plan.kind == CommandKind::Pull).cloned();
-        let settlement = self
-            .runtime
-            .transport(self.path.to_path_buf(), plan.operation.clone(), scheduler_job)
-            .await;
+        let scheduler_job = match self.scheduler_job.filter(|_| plan.kind == CommandKind::Pull) {
+            Some(job) => Ok(job.clone()),
+            None => {
+                named_job_for_request(plan.operation.command_name(), self.path, &plan.operation)
+            }
+        };
+        let scheduler_job = match scheduler_job {
+            Ok(job) => job,
+            Err(error) => {
+                settle(jobs, messages, started, JobOutcome::Failed, cx);
+                return (Err(error), None);
+            }
+        };
+        let mut transporting = self.runtime.transport(
+            self.path.to_path_buf(),
+            plan.operation.clone(),
+            Some(scheduler_job.clone()),
+        );
+        let settlement = loop {
+            tokio::select! {
+                biased;
+                settlement = &mut transporting => break settlement,
+                () = cx.background_executor().timer(TRANSPORT_PROGRESS_POLL) => {
+                    let reported = match self.runtime.job_progress(scheduler_job.clone()).await {
+                        Ok(progress) => jobs.update(cx, |jobs, cx| {
+                            jobs.report(started, progress.completed_units, progress.total_units, cx)
+                        }),
+                        Err(Error::JobNotFound { .. }) => continue,
+                        Err(error) => Err(error),
+                    };
+                    if let Err(error) = reported {
+                        deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+                        break transporting.await;
+                    }
+                }
+            }
+        };
         let (outcome, warning) = match settlement {
             Ok(settlement) => (settlement.result, settlement.warning),
             Err(error) => (Err(error), None),

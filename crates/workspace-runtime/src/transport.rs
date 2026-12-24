@@ -441,19 +441,21 @@ fn dispatch_transport(
             )
             .map(TransportResult::TeamDocumentSync)
         }
-        TransportOperation::Push { request } => git_engine::push_branch_with_checkpoint(
+        TransportOperation::Push { request } => git_engine::push_branch_with_progress(
             path,
             &request,
             credentials,
             authority,
+            &|completed, total| context.report(completed, total),
             environment,
         )
         .map(TransportResult::Push),
-        TransportOperation::PushRefspec { request } => git_engine::push_refspec_with_checkpoint(
+        TransportOperation::PushRefspec { request } => git_engine::push_refspec_with_progress(
             path,
             &request,
             credentials,
             authority,
+            &|completed, total| context.report(completed, total),
             environment,
         )
         .map(TransportResult::PushRefspec),

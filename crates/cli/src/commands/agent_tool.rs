@@ -62,7 +62,6 @@ const WAITING_COMMAND: &str = "agent.tool.waiting";
 const ANSWER_COMMAND: &str = "agent.tool.answer";
 const NOTHING_WAITS: &str =
     "no tool call waits on a run host; the app answers calls of its own runs";
-const ALL_REPOSITORIES: &str = "all repositories";
 const NO_SAVED_APPROVALS: &str = "no tool permission is saved";
 const NOTHING_TAKEN_BACK: &str = "no saved tool permission matched, nothing was taken back";
 const TAKEN_BACK: &str = "saved entries removed: ";
@@ -372,10 +371,9 @@ fn approvals_text(rows: &[SavedToolApproval]) -> String {
         .iter()
         .take(MAX_HUMAN_ROWS)
         .map(|row| {
-            let repository = match (&row.repository_path, row.approval.repository_identity()) {
-                (Some(path), _) => field(path),
-                (None, Some(identity)) => field(identity),
-                (None, None) => ALL_REPOSITORIES.to_owned(),
+            let repository = match &row.repository_path {
+                Some(path) => field(path),
+                None => field(&row.origin_repository_identity),
             };
             let line = format!(
                 "{}\t{}\t{:?}\t{repository}",

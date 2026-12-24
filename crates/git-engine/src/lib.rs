@@ -331,9 +331,10 @@ pub use remotes::{
     delete_remote_branch, delete_remote_branch_with_checkpoint, fetch_missing_review_commits,
     fetch_preserves_local_branches, fetch_remote, fetch_remote_with_checkpoint,
     list_remote_push_urls, list_remote_url_views, list_remote_url_views_pinned, list_remotes,
-    missing_review_commits, push_branch, push_branch_with_checkpoint, push_refspec_with_checkpoint,
-    rejected_push, remote_credential_identity, remote_tip, remove_remote, rename_remote,
-    show_remote, ssh_login_user,
+    missing_review_commits, push_branch, push_branch_with_checkpoint, push_branch_with_progress,
+    push_refspec_with_checkpoint, push_refspec_with_progress, rejected_push,
+    remote_credential_identity, remote_tip, remove_remote, rename_remote, show_remote,
+    ssh_login_user,
 };
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,

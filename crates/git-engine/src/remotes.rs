@@ -74,6 +74,7 @@ const INVALID_REMOTE_BRANCH_OID: &str = "expected remote oid is not a full hexad
 const REJECTED_PUSH_BRANCH_REQUIRED: &str = "only a rejected push to a branch can be compared";
 const INVALID_PUSH_SOURCE: &str = "push source must resolve to a local commit";
 const INVALID_EFFECTIVE_REMOTE_URL: &str = "effective remote URL is invalid";
+const PUSH_PROGRESS_REFUSED: &str = "push progress reporting failed";
 const DELETE_NEGOTIATION_REFUSED: &str = "remote branch deletion negotiation refused";
 
 const OP_REMOTES: &str = "remotes";
@@ -1508,6 +1509,17 @@ pub fn push_branch_with_checkpoint(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
+    push_branch_with_progress(repo_path, request, source, checkpoint, &|_, _| Ok(()), environment)
+}
+
+pub fn push_branch_with_progress(
+    repo_path: &str,
+    request: &PushRequest,
+    source: &dyn CredentialSource,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    progress: &dyn Fn(u32, Option<u32>) -> Result<(), Error>,
+    environment: GitEnvironmentPolicy,
+) -> Result<PushOutcome, Error> {
     push_named_branch_with_checkpoint(
         repo_path,
         PushTarget {
@@ -1522,6 +1534,7 @@ pub fn push_branch_with_checkpoint(
         },
         source,
         checkpoint,
+        progress,
         environment,
     )
 }
@@ -1545,6 +1558,17 @@ pub fn push_refspec_with_checkpoint(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
+    push_refspec_with_progress(repo_path, request, source, checkpoint, &|_, _| Ok(()), environment)
+}
+
+pub fn push_refspec_with_progress(
+    repo_path: &str,
+    request: &PushRefspecRequest,
+    source: &dyn CredentialSource,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    progress: &dyn Fn(u32, Option<u32>) -> Result<(), Error>,
+    environment: GitEnvironmentPolicy,
+) -> Result<PushOutcome, Error> {
     let expected = expected_remote_oid(request.expected_remote_oid.as_deref())?;
     push_named_branch_with_checkpoint(
         repo_path,
@@ -1560,6 +1584,7 @@ pub fn push_refspec_with_checkpoint(
         },
         source,
         checkpoint,
+        progress,
         environment,
     )
 }
@@ -1569,6 +1594,7 @@ fn push_named_branch_with_checkpoint(
     target: PushTarget<'_>,
     source: &dyn CredentialSource,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    progress: &dyn Fn(u32, Option<u32>) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
@@ -1688,6 +1714,18 @@ fn push_named_branch_with_checkpoint(
     let checkpoint_failure: RefCell<Option<Error>> = RefCell::new(None);
     let push_result = {
         let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Push)?;
+        callbacks.push_transfer_progress(|current, total, bytes| {
+            tracing::debug!(current, total, bytes, "push transfer progress");
+            let reporting = checkpoint_failure.borrow().is_none();
+            if reporting
+                && let Err(error) = progress(
+                    current.min(u32::MAX as usize) as u32,
+                    Some(total.min(u32::MAX as usize) as u32),
+                )
+            {
+                *checkpoint_failure.borrow_mut() = Some(error);
+            }
+        });
         callbacks.push_negotiation(|updates| {
             let observed = updates
                 .iter()
@@ -1709,6 +1747,9 @@ fn push_named_branch_with_checkpoint(
             }
         });
         callbacks.push_update_reference(|ref_name, status| {
+            if checkpoint_failure.borrow().is_some() {
+                return Err(git2::Error::from_str(PUSH_PROGRESS_REFUSED));
+            }
             if let Some(status) = status {
                 if ref_name == destination_ref
                     && matches!(status.trim(), NON_FAST_FORWARD_STATUS | FETCH_FIRST_STATUS)

@@ -509,7 +509,15 @@ async fn taking_back_one_global_permission_ends_it_in_every_repository_that_save
     assert!(elsewhere().await.expect("before").contains(&GitVaneTool::CommitDiff));
     let mut saved = service.list_saved_tool_approvals().await.expect("saved approvals");
     saved.retain(|row| row.approval == same);
-    assert_eq!(saved.len(), 1);
+    assert_eq!(saved.len(), stored.iter().filter(|(_, approval)| *approval == same).count());
+    assert!(saved.len() > 1);
+    let known = saved.iter().find(|row| row.repository_path.is_some()).expect("known origin");
+    assert_eq!(known.repository_path.as_deref(), fixture.main.to_str());
+    let identity = repository_identity_from_directory(&fixture.main).expect("main identity");
+    assert_eq!(known.origin_repository_identity, identity.as_str());
+    let unknown = saved.iter().find(|row| row.repository_path.is_none()).expect("unknown origin");
+    assert_eq!(unknown.origin_repository_identity, REPOSITORY);
+    assert_ne!(known.id, unknown.id);
     let taken = service
         .take_back_tool_approvals(TakeBack::One(saved[0].id.clone()))
         .await

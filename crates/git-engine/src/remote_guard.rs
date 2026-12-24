@@ -207,7 +207,7 @@ pub fn classify_remote_error(
     let detail = scrubbed_detail(err.message(), url);
     if let Some(endpoint) = endpoint {
         let logged_detail = detail.replace(endpoint.host(), HOST_PLACEHOLDER);
-        tracing::info!(operation, detail = %logged_detail, "remote transport error");
+        tracing::debug!(operation, detail = %logged_detail, "remote transport error");
     }
     if err.class() == ErrorClass::Ssl
         && err.code() == ErrorCode::Invalid

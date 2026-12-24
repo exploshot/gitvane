@@ -11,8 +11,8 @@ mod replay;
 mod snapshot;
 
 use branch::{
-    find_registration, names_same_checkout, record_path, registered_worktree,
-    remove_backup_checkout, restore_recovery_checkout,
+    find_registration, names_same_checkout, registered_worktree, remove_backup_checkout,
+    restore_recovery_checkout,
 };
 
 pub use branch::{

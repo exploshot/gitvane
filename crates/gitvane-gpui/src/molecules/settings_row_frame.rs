@@ -168,6 +168,21 @@ pub fn select_row<A: Clone + 'static>(
     choices: Vec<(impl Into<SharedString>, A)>,
     on_action: &ActionHandler<A>,
 ) -> Div {
+    settings_row_frame(
+        selector.to_owned(),
+        [section_title(label).into_any_element()],
+        [select_control(selector, value, state, set_open, choices, on_action).into_any_element()],
+    )
+}
+
+pub fn select_control<A: Clone + 'static>(
+    selector: &'static str,
+    value: impl Into<SharedString>,
+    state: SelectState,
+    set_open: impl Fn(bool) -> A,
+    choices: Vec<(impl Into<SharedString>, A)>,
+    on_action: &ActionHandler<A>,
+) -> Div {
     let SelectState { open, enabled } = state;
     let panel = (open && enabled).then(|| {
         let choices = choices.into_iter().map(|(text, action)| (text.into(), action)).collect();
@@ -190,20 +205,15 @@ pub fn select_row<A: Clone + 'static>(
     } else {
         trigger
     };
-    settings_row_frame(
-        selector.to_owned(),
-        [section_title(label).into_any_element()],
-        [dropdown_host(
-            selector,
-            trigger,
-            panel,
-            theme::MENU_WIDTH_PX,
-            DropdownAlign::End,
-            move |_, _, cx| dismiss(close.clone(), cx),
-        )
-        .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
-        .into_any_element()],
+    dropdown_host(
+        selector,
+        trigger,
+        panel,
+        theme::MENU_WIDTH_PX,
+        DropdownAlign::End,
+        move |_, _, cx| dismiss(close.clone(), cx),
     )
+    .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
 }
 
 pub fn field_row(id: SharedString, label: &'static str, input: TextInput) -> Div {

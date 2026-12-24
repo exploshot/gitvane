@@ -1,6 +1,9 @@
 use crate::{click_support, support};
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids::{KEY_ESCAPE, SETTING_CONTROL_TEXT, setting_control_id};
+use gitvane_gpui::element_ids::{
+    KEY_ESCAPE, SETTING_CONTROL_TEXT, choice_id, select_trigger_selector, setting_control_id,
+    setting_row_selector,
+};
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
 use gitvane_gpui::model::{
@@ -13,7 +16,7 @@ use gpui::prelude::*;
 use gpui::{TestAppContext, VisualTestContext};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
-use shared_types::settings_id::SettingId;
+use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingCategory, SettingScope};
 use shared_types::{AppSettings, RepositorySettings};
 use std::rc::Rc;
@@ -240,6 +243,63 @@ fn a_settings_reload_preserves_an_independent_pending_scale_preview(cx: &mut Tes
     assert_eq!(theme::palette().rem_size_px, previewed);
     window_cx.simulate_keystrokes(KEY_ESCAPE);
     assert_eq!(theme::palette().rem_size_px, stored);
+}
+
+#[gpui::test]
+fn automatic_fetch_scope_is_a_dropdown_that_keeps_the_interval_in_place(cx: &mut TestAppContext) {
+    let (view, _, _directory, window_cx) = attached_settings(cx);
+    view.update(window_cx, |view, cx| {
+        view.open_at(SettingsDestination::Category(SettingCategory::Git), cx)
+    });
+    support::redraw(window_cx);
+    let key = SettingId::AutomaticFetchScope.key();
+    let interval = setting_row_selector(SettingId::AutomaticFetchInterval.key());
+    let before = support::bounds(window_cx, interval.clone()).expect("interval row");
+    let options = view.read_with(window_cx, |view, _| match view.model().display(key) {
+        Some(SettingDisplay::Choice { options, current }) => {
+            assert_eq!(*current, SettingChoice::ActiveRepository);
+            *options
+        }
+        other => panic!("scope choices: {other:?}"),
+    });
+    assert_eq!(options.len(), 3);
+    assert!(support::bounds(window_cx, choice_id(key, 0).to_string()).is_none());
+    click_support::click(window_cx, select_trigger_selector(key));
+    support::redraw(window_cx);
+    for (index, option) in options.iter().enumerate() {
+        assert!(
+            support::bounds(window_cx, choice_id(key, index).to_string()).is_some(),
+            "missing scope {option:?}"
+        );
+    }
+    assert_eq!(support::bounds(window_cx, interval.clone()).expect("open interval row"), before);
+    window_cx.simulate_keystrokes(KEY_ESCAPE);
+    support::redraw(window_cx);
+    assert!(support::bounds(window_cx, choice_id(key, 0).to_string()).is_none());
+    click_support::click(window_cx, select_trigger_selector(key));
+    support::redraw(window_cx);
+    let all = options
+        .iter()
+        .position(|choice| *choice == SettingChoice::AllRepositories)
+        .expect("all open tabs option");
+    click_support::click(window_cx, choice_id(key, all).to_string());
+    support::redraw(window_cx);
+    view.update(window_cx, |view, cx| {
+        view.apply_event(SettingsEvent::Changed(SettingScope::Global), cx)
+    });
+    support::redraw(window_cx);
+    assert!(support::bounds(window_cx, choice_id(key, 0).to_string()).is_none());
+    assert_eq!(support::bounds(window_cx, interval).expect("closed interval row"), before);
+    view.read_with(window_cx, |view, _| {
+        assert!(matches!(
+            view.model().display(key),
+            Some(SettingDisplay::Choice { current: SettingChoice::AllRepositories, .. })
+        ));
+        assert!(matches!(
+            view.model().display(SettingId::AutomaticFetchInterval.key()),
+            Some(SettingDisplay::Choice { current: SettingChoice::FifteenMinutes, .. })
+        ));
+    });
 }
 
 fn attached_settings(

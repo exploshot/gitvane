@@ -267,7 +267,10 @@ pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
-pub use companion::{CompanionReadout, companion_action_line, companion_identity, companion_rows};
+pub use companion::{
+    CompanionReadout, CompanionRowKind, companion_action_line, companion_identity,
+    companion_row_kind, companion_rows,
+};
 pub use compare_files::{CompareFiles, RangeSummary};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{

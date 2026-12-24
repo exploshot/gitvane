@@ -6,7 +6,7 @@ use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Window, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, TooltipExt, badge, button, icon_button,
-    muted_text, press_if, provider_icon, qr_code, section_title, text_action,
+    muted_text, press_if, provider_icon, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{managed_action_id, managed_menu_id, managed_row_selector};
@@ -15,7 +15,7 @@ use crate::molecules::{DropdownAlign, dropdown_host, reason_menu_row, settings_r
 use crate::theme;
 use gpui_base::v_flex;
 
-fn detail_text(row: &ManagedRow) -> String {
+pub(crate) fn detail_text(row: &ManagedRow) -> String {
     match &row.detail {
         ManagedDetail::Text(text) => text.clone(),
         ManagedDetail::Unset => copy::VALUE_UNSET.to_owned(),
@@ -140,8 +140,7 @@ pub fn managed_row(
         .children(row.provider.map(provider_icon))
         .child(layout::column(layout::COMPACT).min_w_0().children(text))
         .into_any_element();
-    let code = row.code.clone().map(|code| qr_code(code).into_any_element());
-    let details = std::iter::once(summary).chain(code);
+    let details = std::iter::once(summary);
     let menu =
         row.menu.then(|| menu_control(row, on_command, busy, open_menu == Some(row.id.as_str())));
     settings_row_frame(selector, details, flat.chain(menu))

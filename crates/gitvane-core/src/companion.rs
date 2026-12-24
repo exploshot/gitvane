@@ -398,6 +398,14 @@ impl CompanionHost {
         self.pairing.borrow().as_ref().filter(|held| held.open()).map(|held| held.stage.clone())
     }
 
+    pub fn pairing_remaining(&self) -> Option<Duration> {
+        self.pairing
+            .borrow()
+            .as_ref()
+            .filter(|held| held.open())
+            .map(|held| held.expires.saturating_duration_since(Instant::now()))
+    }
+
     pub async fn next_pairing(&self, seen: Option<&PairingStage>) -> Option<PairingStage> {
         let mut changes = self.pairing.subscribe();
         loop {

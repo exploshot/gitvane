@@ -1,17 +1,17 @@
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use gitvane_core::antigravity::{
     ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL, AntigravityAvailability,
 };
+use gitvane_core::companion::PairingStage;
 use gitvane_core::model_providers::{
     ModelKeyService, ModelProviderAccount, ModelProviderAvailability, ModelProviderLane,
     ModelProviderSnapshot,
 };
 use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
-use shared_errors::{Error, Result};
+use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 use shared_types::account_registry::{
     AccountToolKind, LoginEmail, OPENROUTER_SERVICE_URL, RunSpendingLimit,
 };
@@ -117,7 +117,7 @@ pub enum ManagedCommand {
     BeginRevokeCompanion { device: String, name: String },
     RevokeCompanion(String),
     ManageCompanion(Box<CompanionDevice>),
-    ShowCompanionPairing(Box<ManagedRow>),
+    ShowCompanionPairing(Box<PairingStage>),
     ShowCompanionDetails(Vec<ManagedRow>),
     Fetch(String),
     Push(String),
@@ -177,6 +177,16 @@ impl ManagedCommand {
             Self::DownloadAntigravity => copy::MODEL_ANTIGRAVITY_DOWNLOAD_FAILED,
             Self::SignOutModel(_) => copy::MODEL_ANTIGRAVITY_SIGN_OUT_FAILED,
             Self::SubmitModelCode { .. } => copy::MODEL_ANTIGRAVITY_CODE_FAILED,
+            Self::PairCompanion
+                if matches!(
+                    error,
+                    Error::CredentialStoreUnavailable {
+                        reason: CredentialStoreUnavailableReason::ServiceMissing
+                    }
+                ) =>
+            {
+                copy::COMPANION_KEYRING_MISSING
+            }
             Self::PairCompanion => copy::COMPANION_PAIRING_FAILED,
             Self::AllowCompanion { .. } => copy::COMPANION_PERMISSION_FAILED,
             Self::FetchGuestLayer(name) if name == guest_layers::BASE_LAYER_NAME => {
@@ -298,7 +308,6 @@ pub struct ManagedRow {
     pub failure: Option<(&'static str, String)>,
     pub badge: Option<(&'static str, BadgeTone)>,
     pub hint: Option<String>,
-    pub code: Option<Arc<Vec<Vec<bool>>>>,
 }
 
 pub(super) fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
@@ -330,7 +339,6 @@ pub(super) fn row(
         failure: None,
         badge: None,
         hint: None,
-        code: None,
     }
 }
 

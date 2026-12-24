@@ -1,9 +1,10 @@
+use std::time::Duration;
+
 use shared_types::companion::CompanionCapability;
 
 pub const COMPANION_UNAVAILABLE: &str = "The phone companion is unavailable";
 pub const COMPANION_PAIR_TITLE: &str = "Pair a phone";
-pub const COMPANION_PAIR_HINT: &str =
-    "Shows a code for the GitVane phone app. The phone and this computer must share a network.";
+pub const COMPANION_PAIR_LEAD: &str = "Shows a code for the GitVane phone app.";
 pub const COMPANION_PAIR: &str = "Show pairing code";
 pub const COMPANION_SCAN_TITLE: &str = "Scan this code with the phone";
 pub const COMPANION_SCAN_HINT: &str = "The code works once and expires after two minutes.";
@@ -18,6 +19,7 @@ pub const COMPANION_ACTION_STARTED: &str = "not finished";
 pub const COMPANION_ACTION_DONE: &str = "done";
 pub const COMPANION_ACTION_FAILED: &str = "refused";
 pub const COMPANION_LAST_ACTIVE: &str = "Last active";
+pub const COMPANION_NEVER: &str = "never";
 pub const COMPANION_ENDPOINT_TITLE: &str = "This computer";
 pub const COMPANION_ENDPOINT_OFF: &str =
     "Phones cannot reach it yet. This starts when you pair a phone.";
@@ -39,10 +41,12 @@ pub const COMPANION_NO_RELAY: &str = "None";
 pub const COMPANION_NOT_REGISTERED: &str = "The relay does not have the current list of phones";
 pub const COMPANION_LIST_SEPARATOR: &str = "\n";
 pub const COMPANION_SUMMARY_SEPARATOR: &str = " · ";
-pub const COMPANION_PAIR_AGAIN: &str = "New code";
 pub const COMPANION_PAIRED: &str = "Paired";
 pub const COMPANION_NONE_TITLE: &str = "No phone paired";
-pub const COMPANION_NOT_ACTIVE: &str = "Not active yet";
+pub const COMPANION_NONE_SENTENCE: &str =
+    "No phone is paired yet. Pair one to follow repositories, agent runs and approvals.";
+pub const COMPANION_GROUP_PHONES: &str = "Paired phones";
+pub const COMPANION_GROUP_ACTIVITY: &str = "Phone activity";
 pub const COMPANION_MANAGE: &str = "Manage";
 pub const COMPANION_CLOSE: &str = "Close";
 pub const COMPANION_REMOVE: &str = "Remove phone";
@@ -59,6 +63,8 @@ pub const COMPANION_NEW_CODE: &str = "Show a new code";
 pub const COMPANION_PERMISSION_FAILED: &str = "The permission could not be changed";
 pub const COMPANION_PAIRING_FAILED: &str = "The pairing code could not be created";
 pub const COMPANION_RESUME_FAILED: &str = "Paired phones cannot connect";
+pub const COMPANION_KEYRING_MISSING: &str = "GitVane needs a keyring service to store the pairing key. Start GNOME Keyring, \
+    KWallet, or another Secret Service provider, then try again.";
 pub const JOB_PAIRING_COMPANION: &str = "Creating pairing code";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionGroup {
@@ -165,7 +171,32 @@ pub fn companion_action_title(
 }
 
 pub fn companion_subject(name: &str, fingerprint: &str) -> String {
-    format!("{fingerprint}, named {name:?}")
+    format!("{name:?}, fingerprint {}", companion_fingerprint_label(fingerprint))
+}
+
+pub fn companion_fingerprint_label(fingerprint: &str) -> String {
+    fingerprint
+        .to_uppercase()
+        .chars()
+        .collect::<Vec<_>>()
+        .chunks(4)
+        .map(|chunk| chunk.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn companion_pair_hint(reach: &str) -> String {
+    format!("{COMPANION_PAIR_LEAD} {reach}")
+}
+
+pub fn companion_pairing_remaining(remaining: Option<Duration>) -> String {
+    match remaining {
+        Some(remaining) => {
+            let total = remaining.as_secs();
+            format!("{COMPANION_SCAN_HINT} Expires in {}:{:02}.", total / 60, total % 60)
+        }
+        None => COMPANION_SCAN_HINT.to_owned(),
+    }
 }
 
 pub fn companion_relay(url: &str, connected: bool) -> String {

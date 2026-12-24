@@ -10,6 +10,7 @@ pub struct CompanionModalContent {
     pub title: SharedString,
     pub body: Vec<AnyElement>,
     pub footer: Option<Stateful<Div>>,
+    pub height_px: f32,
 }
 
 pub fn companion_modal(
@@ -22,7 +23,7 @@ pub fn companion_modal(
         &ModalShell {
             selector: COMPANION_MODAL_SELECTOR,
             width_px: theme::COMPANION_MODAL_WIDTH_PX,
-            height_px: theme::COMPANION_MODAL_HEIGHT_PX,
+            height_px: content.height_px,
             focus,
         },
         ModalSections {

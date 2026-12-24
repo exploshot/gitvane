@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use gitvane_core::antigravity;
 use gitvane_core::companion::{PairingStage, allow_companion};
@@ -286,6 +287,10 @@ impl ManagedBackend {
 
     pub fn companion_actions(&self) -> Option<broadcast::Receiver<CompanionActionRecord>> {
         self.companion.as_ref().map(CompanionRuntime::acted)
+    }
+
+    pub fn companion_pairing_remaining(&self) -> Option<Duration> {
+        self.companion.as_ref().and_then(CompanionRuntime::pairing_remaining)
     }
 
     pub fn resume_companion(&self) -> RuntimeFuture<()> {
@@ -701,7 +706,7 @@ impl ManagedBackend {
                     user_layers::status(&data_dir).await.map(|layers| layer_rows(&layers))
                 }
                 ManagedPage::Companion => {
-                    companion_rows(&companion_runtime(companion)?.readout().await?)
+                    Ok(companion_rows(&companion_runtime(companion)?.readout().await?))
                 }
                 ManagedPage::EngineRemotes => {
                     let runtime = engine_runtime(engine)?;

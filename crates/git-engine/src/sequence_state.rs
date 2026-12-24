@@ -23,9 +23,30 @@ pub(crate) fn recovery_failure_detail(
     operation: &'static str,
     detail: String,
 ) -> Result<String, Error> {
-    let index = repo.index().map_err(|error| git_err(operation, error))?;
-    let paths = crate::conflicts::conflict_paths(operation, &index)?;
-    Ok(recovery_paths_detail(detail, &paths))
+    let paths = repo
+        .index()
+        .map_err(|error| git_err(operation, error))
+        .and_then(|index| recovery_conflict_paths(operation, &index));
+    match paths {
+        Ok(paths) => Ok(recovery_paths_detail(detail, &paths)),
+        Err(Error::Git { .. } | Error::GitContention { .. }) => Ok(detail),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn recovery_conflict_paths(
+    operation: &'static str,
+    index: &git2::Index,
+) -> Result<Vec<String>, Error> {
+    let failed = |error| git_err(operation, error);
+    let mut paths = std::collections::BTreeSet::new();
+    for conflict in index.conflicts().map_err(failed)? {
+        let conflict = conflict.map_err(failed)?;
+        for entry in [conflict.ancestor, conflict.our, conflict.their].into_iter().flatten() {
+            paths.insert(String::from_utf8_lossy(&entry.path).into_owned());
+        }
+    }
+    Ok(paths.into_iter().collect())
 }
 
 pub(crate) fn recovery_paths_detail(detail: String, paths: &[String]) -> String {

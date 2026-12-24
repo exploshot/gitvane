@@ -2649,11 +2649,8 @@ pub(crate) fn source_has_pending_changes(repository: &Repository) -> Result<bool
 fn dirty_source_detail(source: &Repository) -> Result<String, Error> {
     let paths = crate::status::dirty_workdir_paths(source, false, true)?
         .into_iter()
-        .map(|path| {
-            String::from_utf8(path)
-                .map_err(|error| rebase_error(REBASE_CHECKOUT_STEP, error.to_string()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|path| String::from_utf8_lossy(&path).into_owned())
+        .collect::<Vec<_>>();
     Ok(crate::sequence_state::recovery_paths_detail(DIRTY_SOURCE_DETAIL.to_owned(), &paths))
 }
 
@@ -2874,9 +2871,10 @@ fn require_no_staged_changes(
     let diff =
         source.diff_tree_to_tree(Some(head), Some(original), Some(&mut options)).map_err(failed)?;
     let index = source.index().map_err(failed)?;
-    let mut blockers = crate::conflicts::conflict_paths(REBASE_CHECKOUT_STEP, &index)?
-        .into_iter()
-        .collect::<std::collections::BTreeSet<_>>();
+    let mut blockers =
+        crate::sequence_state::recovery_conflict_paths(REBASE_CHECKOUT_STEP, &index)?
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
     for delta in diff.deltas() {
         let files = [delta.old_file(), delta.new_file()];
         let path = files[1]
@@ -2887,10 +2885,7 @@ fn require_no_staged_changes(
             .iter()
             .any(|file| staged == file.exists().then(|| (file.id(), u32::from(file.mode()))))
         {
-            let path = path
-                .to_str()
-                .ok_or_else(|| rebase_error(REBASE_CHECKOUT_STEP, NON_UTF8_PATH_DETAIL))?;
-            blockers.insert(path.to_owned());
+            blockers.insert(path.to_string_lossy().into_owned());
         }
     }
     if blockers.is_empty() {

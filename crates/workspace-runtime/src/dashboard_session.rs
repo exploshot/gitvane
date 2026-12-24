@@ -26,10 +26,7 @@ use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource, St
 use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::HistoryIndexService;
-use crate::jobs::{
-    GitOperationKind, GitScheduler, JobContext, JobLane, MutationInterruption,
-    cancelled_progress_at, named_job_for_scope,
-};
+use crate::jobs::{GitScheduler, JobContext, JobLane, MutationInterruption, cancelled_progress_at};
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::mutations::{
     AdmittedMutationRequest, GuardedMutationSettings, MutationAdmission, MutationChecks,
@@ -185,7 +182,7 @@ pub async fn relocate_recent(
     }
 }
 
-fn restored_state(outcome: Result<()>) -> EntryRestoration {
+fn restored_state(outcome: Result<RestoredGrant>) -> EntryRestoration {
     match outcome {
         Ok(_) | Err(Error::RepositoryNotInSession { .. }) => EntryRestoration::Settled,
         Err(error) => EntryRestoration::Failed(DashboardFailure::from(&error)),
@@ -824,20 +821,9 @@ impl DashboardSession {
         let (store, scope) = (Arc::clone(&self.store), Arc::clone(&self.scope));
         let restorer = Arc::clone(&self.restorer);
         let canonical = PathBuf::from(&canonical_path);
-        let job = named_job_for_scope("restore_repository_grant", &canonical);
-        let scheduler = Arc::clone(&self.scheduler);
-        let mut restoring = Box::pin(async move {
-            scheduler
-                .run(
-                    GitOperationKind::BackgroundRead,
-                    Some(canonical.clone()),
-                    Some(job?),
-                    move |_| {
-                        restorer(store.as_ref(), scope.as_ref(), &identity, &canonical).map(|_| ())
-                    },
-                )
-                .await
-        });
+        let mut restoring = Box::pin(run_blocking(SESSION_OPERATION, move || {
+            restorer(store.as_ref(), scope.as_ref(), &identity, &canonical)
+        }));
         let restored = tokio::time::timeout(self.restore_timeout, &mut restoring).await;
         let (restoration, service) = (self.restoration.clone(), self.service.clone());
         if let Ok(outcome) = restored {

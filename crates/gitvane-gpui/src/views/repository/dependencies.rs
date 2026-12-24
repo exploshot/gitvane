@@ -20,7 +20,9 @@ use crate::model::{
     DependencyAction, DependencyConfigDialog, DependencyInsightsModel, DependencySettled, epoch_day,
 };
 use crate::molecules::{DetailsAction, FocusTrap};
-use crate::organisms::{dependency_config_dialog, dependency_detail_pane, modal_frame_sized};
+use crate::organisms::{
+    dependency_config_dialog, dependency_detail_pane, dependency_fix_dialog, modal_frame_sized,
+};
 use crate::runtime::{CorpusRefreshEvent, DependencyDetailRequest, RuntimeFuture};
 use crate::theme;
 
@@ -303,6 +305,8 @@ impl RepositoryView {
             | DependencyAction::OpenUsage(_)
             | DependencyAction::OpenAdvisory(_)
             | DependencyAction::ShowManifests
+            | DependencyAction::ChooseFixedBump
+            | DependencyAction::PlanFixedBump(_)
             | DependencyAction::PlanBump
             | DependencyAction::PlanWantedBump
             | DependencyAction::ConfirmBump
@@ -406,6 +410,27 @@ impl RepositoryView {
                 cx.notify();
             },
         );
+    }
+
+    pub(super) fn dependency_fix_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.dependency_tab_active() {
+            return None;
+        }
+        let fix = self.history_deps().fix_view().filter(|fix| fix.open)?;
+        let panel = dependency_fix_dialog(&fix, &self.dependency_handler(cx));
+        Some(
+            deferred(
+                modal_frame_sized(panel, theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)
+                    .bg(theme::MODAL_SCRIM.rgba())
+                    .trap_focus(&self.dependency_config_focus)
+                    .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
+                        this.history_deps_mut().explore_mut().dismiss_plan();
+                        cx.notify();
+                    })),
+            )
+            .with_priority(theme::MODAL_SHELL_PRIORITY)
+            .into_any_element(),
+        )
     }
 
     pub(super) fn dependency_config_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

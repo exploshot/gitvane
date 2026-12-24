@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use shared_types::{
     DependencyBumpPlan, DependencyIdentity, DependencyLocations, DependencyPath,
@@ -41,6 +41,7 @@ pub struct TreeRowView {
     pub status: DependencyStatus,
     pub advisories: u32,
     pub license: Option<String>,
+    pub branch: String,
     pub expandable: bool,
     pub expanded: bool,
 }
@@ -90,6 +91,8 @@ pub struct BumpPlanView {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FixView {
     pub offered: bool,
+    pub open: bool,
+    pub versions: Vec<String>,
     pub wanted_offered: bool,
     pub busy: bool,
     pub plan: Option<BumpPlanView>,
@@ -123,6 +126,9 @@ pub struct ExploreState {
     rows_capped: bool,
     failed: bool,
     applying: bool,
+    fixing: bool,
+    fix_versions: Vec<String>,
+    totals: BTreeMap<usize, String>,
 }
 
 fn hop_label(identity: &DependencyIdentity) -> String {
@@ -208,6 +214,7 @@ impl ExploreState {
                     named(true).or_else(|| named(false))
                 });
                 self.expanded.extend(self.root.map(|root| vec![root]));
+                self.totals.clear();
                 self.resolved = resolved;
                 self.tree = Some(tree);
                 return self.rebuild_rows();
@@ -237,9 +244,24 @@ impl ExploreState {
         self.rebuild_rows()
     }
 
+    pub(super) fn tree(&self) -> Option<&DependencyTreeView> {
+        self.tree.as_ref()
+    }
+
+    pub(super) fn refresh(
+        &mut self,
+        resolved: Vec<(DependencyStatus, u32)>,
+    ) -> Option<Vec<String>> {
+        self.resolved = resolved;
+        self.totals.clear();
+        self.rebuild_rows()
+    }
+
     fn rebuild_rows(&mut self) -> Option<Vec<String>> {
         let built = match (self.tree.as_ref(), self.root) {
-            (Some(tree), Some(root)) => tree_rows(tree, root, &self.expanded, &self.resolved),
+            (Some(tree), Some(root)) => {
+                tree_rows(tree, root, &self.expanded, &self.resolved, &mut self.totals)
+            }
             _ => Err(TreeInvalid),
         };
         match built {
@@ -288,10 +310,16 @@ impl ExploreState {
         Some((usage.path.clone(), usize::try_from(usage.line).ok()?))
     }
 
+    pub fn open_fix(&mut self, versions: Vec<String>) {
+        self.fixing = true;
+        self.fix_versions = versions;
+    }
+
     pub fn begin_plan(&mut self) -> Option<u64> {
         if self.planning || self.applying {
             return None;
         }
+        self.fixing = true;
         self.planning = true;
         Some(self.plan_gate.begin())
     }
@@ -307,12 +335,15 @@ impl ExploreState {
         let admitted = self.plan_gate.admits(generation);
         if admitted {
             self.planning = false;
+            self.fixing = !self.fix_versions.is_empty();
         }
         admitted
     }
 
     pub fn dismiss_plan(&mut self) {
         if !self.applying {
+            self.fixing = false;
+            self.fix_versions.clear();
             self.plan_gate.begin();
             self.plan = None;
             self.planning = false;
@@ -331,6 +362,8 @@ impl ExploreState {
     pub fn finish_apply(&mut self, applied: bool) {
         self.applying = false;
         if applied {
+            self.fixing = false;
+            self.fix_versions.clear();
             self.plan = None;
         }
     }
@@ -364,6 +397,8 @@ impl ExploreState {
             },
             fix: FixView {
                 offered: direct,
+                open: self.fixing,
+                versions: self.fix_versions.clone(),
                 wanted_offered: false,
                 busy: self.applying || self.planning,
                 plan: self.plan.as_ref().map(|plan| BumpPlanView {
@@ -387,6 +422,7 @@ fn tree_rows(
     root: usize,
     expanded: &BTreeSet<Vec<usize>>,
     resolved: &[(DependencyStatus, u32)],
+    totals: &mut BTreeMap<usize, String>,
 ) -> Result<(Vec<TreeRowView>, bool), TreeInvalid> {
     let mut rows = Vec::new();
     let mut stack = vec![vec![root]];
@@ -409,16 +445,59 @@ fn tree_rows(
         rows.push(TreeRowView {
             depth: path.len() - 1,
             path,
-            name: node.identity.name.clone(),
-            version: node.version.clone(),
+            name: shared_types::text_safety::bounded_line(
+                &node.identity.name,
+                shared_types::MAX_DEPENDENCY_NAME_BYTES,
+            ),
+            version: shared_types::text_safety::bounded_line(
+                &node.version,
+                shared_types::MAX_DEPENDENCY_VERSION_BYTES,
+            ),
             status,
             advisories,
-            license: node.license.clone(),
+            license: node.license.as_deref().map(|license| {
+                shared_types::text_safety::bounded_line(
+                    license,
+                    shared_types::MAX_DEPENDENCY_LICENSE_BYTES,
+                )
+            }),
+            branch: match totals.entry(index) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(branch_totals(tree, index, resolved)?).clone()
+                }
+            },
             expandable,
             expanded: open,
         });
     }
     Ok((rows, false))
+}
+
+fn branch_totals(
+    tree: &DependencyTreeView,
+    root: usize,
+    resolved: &[(DependencyStatus, u32)],
+) -> Result<String, TreeInvalid> {
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![root];
+    let (mut advisories, mut licensed, mut unknown) = (0_u64, 0_usize, 0_usize);
+    while let Some(index) = pending.pop() {
+        if !seen.insert(index) {
+            continue;
+        }
+        let node = tree.nodes.get(index).ok_or(TreeInvalid)?;
+        advisories += u64::from(resolved.get(index).ok_or(TreeInvalid)?.1);
+        if node.license.is_some() {
+            licensed += 1;
+        } else {
+            unknown += 1;
+        }
+        for &child in &node.children {
+            pending.push(usize::try_from(child).map_err(|_| TreeInvalid)?);
+        }
+    }
+    Ok(copy::dependency_branch_totals(advisories, licensed, unknown))
 }
 
 fn usage_groups(report: &DependencyUsageReport) -> Vec<UsageGroupView> {

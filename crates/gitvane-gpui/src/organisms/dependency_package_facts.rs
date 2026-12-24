@@ -114,11 +114,15 @@ fn advisory_card(
         .border_1()
         .border_color(rgb(palette.border))
         .bg(rgb(palette.surface_sunken))
-        .child(
-            layout::inline(layout::NORMAL)
-                .children(severity_badge(card.band, None))
-                .child(mono_text(SharedString::from(card.id.clone()), palette.text)),
-        )
+        .child(layout::inline(layout::NORMAL).children(severity_badge(card.band, None)).child(
+            mono_text(
+                SharedString::from(shared_types::text_safety::bounded_line(
+                    &card.id,
+                    shared_types::MAX_ADVISORY_SUMMARY_BYTES,
+                )),
+                palette.text,
+            ),
+        ))
         .children(
             (!card.summary.is_empty())
                 .then(|| muted_text(SharedString::from(card.summary.clone()))),
@@ -126,7 +130,13 @@ fn advisory_card(
         .children((!card.fixed_in.is_empty()).then(|| {
             layout::inline(layout::COMPACT)
                 .child(muted_text(copy::DEPENDENCY_ADVISORY_FIXED_IN))
-                .child(mono_text(SharedString::from(card.fixed_in.join(", ")), palette.success))
+                .child(mono_text(
+                    SharedString::from(shared_types::text_safety::bounded_line(
+                        &card.fixed_in.join(", "),
+                        shared_types::MAX_ADVISORY_SUMMARY_BYTES,
+                    )),
+                    palette.success,
+                ))
         }))
         .children(card.link.as_ref().map(|link| meta_text(SharedString::from(link.host.clone()))));
     match &card.link {

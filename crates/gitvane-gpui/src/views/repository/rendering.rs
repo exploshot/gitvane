@@ -156,6 +156,7 @@ impl Render for RepositoryView {
             .children(self.rejected_push_modal(cx))
             .children(self.discard_modal(cx))
             .children(self.dependency_config_modal(cx))
+            .children(self.dependency_fix_modal(cx))
             .children(self.switch_dialog_modal(cx))
             .children(self.preview_form(&Self::preview_handler(&cx.entity())))
             .children(self.workers_modal(cx))

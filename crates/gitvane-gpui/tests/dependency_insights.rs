@@ -236,6 +236,7 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
             panic!("expected a risk group");
         };
         assert_eq!((group.group, group.count), (risk, 1));
+        assert_eq!(view.risk, [(group.label, 1)]);
         let DependencyLineView::Row(row) = &lines[1] else {
             panic!("expected a package row");
         };
@@ -259,7 +260,7 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
     let load = model.begin_inventory();
     let _ = model.apply_inventory(load.generation, matched());
     check(&model, RiskGroup::Unassessed, StatusFacet::Unassessed, copy::DEPENDENCY_STATUS_CLEAR);
-    model.apply_releases(load.generation, fetch(Vec::new()));
+    let _ = model.apply_releases(load.generation, fetch(Vec::new()));
     model.toggle_facet(FacetValue::Status(StatusFacet::Unassessed));
     check(&model, RiskGroup::Unassessed, StatusFacet::Unassessed, copy::DEPENDENCY_STATUS_CLEAR);
     let release = |status, risk| DependencyReleaseRow {
@@ -272,7 +273,7 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
         latest_release_day: None,
         release_days: Default::default(),
     };
-    model.apply_releases(
+    let _ = model.apply_releases(
         load.generation,
         fetch(vec![release(UpdateStatus::UpToDate, RiskGroup::UpToDate)]),
     );
@@ -282,7 +283,7 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
     let reload = model.begin_inventory();
     let _ = model.apply_inventory(reload.generation, matched());
     check(&model, RiskGroup::Unassessed, StatusFacet::Unassessed, copy::DEPENDENCY_STATUS_CLEAR);
-    model.apply_releases(
+    let _ = model.apply_releases(
         reload.generation,
         fetch(vec![release(UpdateStatus::Outdated { lapsed: None }, RiskGroup::MinorBehind)]),
     );
@@ -394,6 +395,48 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
         "a tree child should resolve its status from the matched inventory row"
     );
 
+    assert_eq!(rows.len(), 2);
+    let selected = model.select_row(PackageId::of(&root)).expect("root selected");
+    let _ = model.apply_explore(selected.explore_generation, ExploreData::Tree(tree.clone()));
+    let _ = model.explore_mut().toggle(0);
+    let collapsed = model.explore().view(true).tree;
+    assert_eq!(collapsed.len(), 1);
+    let _ = model.apply_releases(
+        second.generation,
+        ReleaseFetch::Fetched(Box::new(FetchedReleases {
+            rows: vec![DependencyReleaseRow {
+                identity: root.clone(),
+                resolved_version: "2.0.0".to_owned(),
+                latest: "2.1.0".to_owned(),
+                wanted: Some("2.1.0".to_owned()),
+                update: None,
+                status: ReleaseStatus::Evaluated {
+                    status: gitvane_core::dependency_policy::UpdateStatus::Deferred {
+                        days_left: Some(3),
+                    },
+                    risk: gitvane_core::dependency_policy::RiskGroup::DeferredOrSkipped,
+                },
+                latest_release_day: None,
+                release_days: Default::default(),
+            }],
+            failed: Default::default(),
+            first_failure: None,
+            no_stable_release: 0,
+            uncached: Vec::new(),
+            policy_failure: None,
+            unchecked: 0,
+            fetched_at_millis: 0,
+            today: 0,
+        })),
+    );
+    let refreshed = model.explore().view(true).tree;
+    assert_eq!(refreshed.len(), 1);
+    assert_eq!(refreshed[0].status.text, copy::DEPENDENCY_STATUS_DEFERRED);
+    assert!(!refreshed[0].expanded);
+    assert_eq!(model.selected_identity(), Some(&root));
+    let _ = model.explore_mut().toggle(0);
+    assert_eq!(model.explore().view(true).tree.len(), 2);
+
     let mut missing = tree;
     missing.nodes[1].identity.name = "not-in-inventory".to_owned();
     let missing_generation = model.explore_mut().begin(root.clone());
@@ -488,9 +531,9 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
         identifier: AdvisoryIdentifier::canonical("RUSTSEC-1", Vec::new()),
         affected_ranges: Vec::new(),
         affected_versions: Vec::new(),
-        fixed_versions: Vec::new(),
+        fixed_versions: vec!["2.1.0".to_owned(), "3.0.0".to_owned(), "2.1.0".to_owned()],
         severity: AdvisorySeverity::Unavailable,
-        summary: String::new(),
+        summary: "unsafe\u{202e} advisory\0".to_owned(),
         links: vec![
             "http://example.com/RUSTSEC-1".to_owned(),
             "https://RUSTSEC-1@evil.example/x".to_owned(),
@@ -548,6 +591,61 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
         },
     );
     let facts = model.selection_view().and_then(|view| view.facts).expect("facts");
+    assert_eq!(facts.explore.fix.versions, ["2.1.0", "3.0.0"]);
+    model.explore_mut().open_fix(facts.explore.fix.versions.clone());
+    assert!(model.fix_view().expect("fix").open);
+    model.explore_mut().dismiss_plan();
+    assert!(!model.fix_view().expect("fix").open);
+    assert_eq!(facts.advisories.len(), 1);
+    assert_eq!(facts.advisories[0].summary, "unsafe advisory");
     assert_eq!(facts.manifests, [MANIFEST, "crates/other/Cargo.toml"]);
     assert_eq!(model.advisory_link(0).as_deref(), Some("https://example.com/RUSTSEC-1"));
+}
+
+#[test]
+fn branch_totals_count_shared_descendants_once_and_reject_invalid_edges() {
+    let identity = root_identity();
+    let mut model = DependencyInsightsModel::default();
+    let state = model.explore_mut();
+    let generation = state.begin(identity.clone());
+    let status = gitvane_gpui::model::DependencyStatus {
+        text: copy::DEPENDENCY_STATUS_CLEAR,
+        label: copy::DEPENDENCY_STATUS_CLEAR,
+        tone: gitvane_gpui::atoms::BadgeTone::Neutral,
+        icon: gitvane_gpui::atoms::IconName::CircleDot,
+    };
+    let mut nodes: Vec<_> = (0..4)
+        .map(|index| DependencyTreeNode {
+            identity: DependencyIdentity { name: format!("package-{index}"), ..identity.clone() },
+            version: "2.0.0".to_owned(),
+            depth: index,
+            children: Vec::new(),
+            status: DependencyInsightStatus::Clear,
+            advisory_count: 0,
+            license: (index != 2).then(|| "MIT".to_owned()),
+        })
+        .collect();
+    assert_eq!(nodes.len(), 4);
+    nodes[0].identity = identity;
+    nodes[0].children = vec![1, 2];
+    nodes[1].children = vec![3];
+    nodes[2].children = vec![3];
+    let mut tree = DependencyTreeView {
+        manifest: MANIFEST.to_owned(),
+        nodes,
+        roots: vec![0],
+        truncated: false,
+    };
+    let resolved = vec![(status, 0), (status, 1), (status, 2), (status, 3)];
+    assert!(state.apply(generation, ExploreData::Tree(tree.clone()), resolved.clone()).is_none());
+    let rows = state.view(true).tree;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].branch, copy::dependency_branch_totals(6, 3, 1));
+    assert_eq!(rows[1].branch, copy::dependency_branch_totals(4, 2, 0));
+    tree.nodes[3].children.push(99);
+    assert_eq!(
+        state.apply(generation, ExploreData::Tree(tree), resolved).expect("invalid edge").len(),
+        1
+    );
+    assert!(state.view(true).tree.is_empty());
 }

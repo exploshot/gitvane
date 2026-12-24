@@ -209,6 +209,9 @@ fn manifest_rows(
             registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
             if let Some(graphs) = graphs.as_deref_mut() {
                 graphs.record(&rows, |_| cargo_cache.lock_graph(&lock_path))?;
+                if let Some((name, version, license)) = cargo_cache.package_license(path, root)? {
+                    graphs.licenses.insert((lock_path.clone(), name, version), license);
+                }
             }
             Ok(rows)
         };

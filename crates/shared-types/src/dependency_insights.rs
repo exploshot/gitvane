@@ -1,7 +1,7 @@
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
-pub const DEPENDENCY_RESOLVER_VERSION: u32 = 4;
+pub const DEPENDENCY_RESOLVER_VERSION: u32 = 5;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
 pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;

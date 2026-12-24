@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::path::Path;
 
-pub use dependency_insights::bump::is_wanted_update;
+pub use dependency_insights::bump::{admits_bump_target, is_wanted_update};
 pub use dependency_insights::policy::{RiskGroup, UpdateKind, UpdateStatus, compare_versions};
 use dependency_insights::policy::{extended_until, parse_version, update_kind, validate_policy};
 pub use dependency_insights::severity::{SeverityBand, band as severity_band};

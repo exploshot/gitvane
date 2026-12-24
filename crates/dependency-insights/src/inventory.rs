@@ -24,6 +24,7 @@ pub(crate) type LockGraph = BTreeMap<Arc<str>, LockNode>;
 #[derive(Default)]
 pub(crate) struct LockGraphs {
     graphs: BTreeMap<String, LockGraph>,
+    pub(crate) licenses: BTreeMap<crate::locate::LicenseKey, String>,
     truncated: bool,
 }
 
@@ -105,6 +106,23 @@ pub fn inventory_with_direct(
         let graph = graphs.graphs.get(path).ok_or_else(|| invalid(MISSING_LOCKFILE))?;
         let limit = MAX_DEPENDENCY_INSIGHTS.saturating_sub(nodes.len());
         nodes.extend(walk(graph, path, &group, limit, &mut truncated));
+    }
+    for node in &mut nodes {
+        if node.identity.ecosystem == Ecosystem::CratesIo
+            && node.identity.source == PackageSource::Path
+        {
+            node.license = node
+                .lockfile
+                .as_ref()
+                .and_then(|lockfile| {
+                    graphs.licenses.get(&(
+                        lockfile.clone(),
+                        node.identity.name.clone(),
+                        node.resolved_version.clone(),
+                    ))
+                })
+                .cloned();
+        }
     }
     let inventory = DependencyInventory {
         revision_oid: revision_oid.to_owned(),

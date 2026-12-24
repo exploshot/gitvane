@@ -175,3 +175,33 @@ fn bump_of_a_transitive_package_needs_a_resolver() {
     let error = transitive_refusal(LOCK_PATH, "serde_derive");
     assert!(matches!(refusal(error), DependencyInsightsRejection::LockfileNeedsResolver { .. }));
 }
+
+#[test]
+fn cargo_tree_uses_local_workspace_licenses_without_assigning_them_to_registry_packages() {
+    let root = format!(
+        "{MANIFEST}\n[workspace]\nmembers = ['local']\n[workspace.package]\nlicense = 'MIT'\n"
+    );
+    let lock = format!(
+        "version = 4\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['serde']\n\
+         [[package]]\nname = 'serde'\nversion = '1.0.100'\nsource = '{REGISTRY}'\ndependencies = ['local']\n\
+         [[package]]\nname = 'local'\nversion = '1.0.0'\n"
+    );
+    let documents = BTreeMap::from([
+        (MANIFEST_PATH.to_owned(), root.into_bytes()),
+        (LOCK_PATH.to_owned(), lock.into_bytes()),
+        (
+            "local/Cargo.toml".to_owned(),
+            b"[package]\nname = 'local'\nversion = '1.0.0'\nlicense.workspace = true\n".to_vec(),
+        ),
+    ]);
+    let inventory =
+        inventory_with_direct(documents, &[Ecosystem::CratesIo], OID).expect("inventory").inventory;
+    let tree = dependency_tree(&inventory, MANIFEST_PATH, &Documents::new()).expect("tree");
+    assert_eq!(tree.nodes.len(), 2);
+    let local =
+        tree.nodes.iter().find(|node| node.identity.name == "local").expect("local package");
+    assert_eq!(local.license.as_deref(), Some("MIT"));
+    let registry =
+        tree.nodes.iter().find(|node| node.identity.name == "serde").expect("registry package");
+    assert_eq!(registry.license, None);
+}

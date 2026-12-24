@@ -20,6 +20,7 @@ pub(super) type WorkspaceMembers = BTreeMap<String, (String, String, BTreeSet<St
 const MISSING_DEPENDENCY_SPAN: &str = "dependency has no source span";
 const INVALID_DEPENDENCY: &str = "dependency must be a version string or a dependency table";
 const INVALID_FIELD: &str = "dependency field has an invalid type or exceeds its limit";
+const INVALID_LICENSE: &str = "package license must be a bounded string";
 const INVALID_NAME: &str =
     "crate name must contain only ASCII letters, digits, hyphens or underscores";
 const INHERITANCE_INVALID: &str =
@@ -76,6 +77,7 @@ pub(super) struct Manifest {
 struct ManifestPackage {
     name: String,
     version: Option<Value>,
+    license: Option<Value>,
 }
 
 pub(super) fn package_identity<'a>(
@@ -103,6 +105,35 @@ pub(super) fn package_identity<'a>(
         _ => None,
     };
     Ok(Some((package.name.as_str(), version)))
+}
+
+pub(super) fn package_license<'a>(
+    manifest: &'a Manifest,
+    workspace: Option<&'a Manifest>,
+    path: &str,
+) -> Result<Option<&'a str>> {
+    let Some(package) = &manifest.package else { return Ok(None) };
+    let value = match package.license.as_ref() {
+        Some(Value::Table(value))
+            if value.get("workspace").and_then(Value::as_bool) == Some(true) =>
+        {
+            Some(
+                workspace
+                    .and_then(|manifest| manifest.workspace.as_ref())
+                    .and_then(|workspace| workspace.package.as_ref())
+                    .and_then(|package| package.license.as_ref())
+                    .ok_or_else(|| input::manifest_error(path, INVALID_FIELD))?,
+            )
+        }
+        value => value,
+    };
+    match value {
+        Some(Value::String(license)) if shared_types::license_within_cap(license) => {
+            Ok(Some(license))
+        }
+        None => Ok(None),
+        Some(_) => Err(input::manifest_error(path, INVALID_LICENSE)),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -278,6 +309,7 @@ fn member_pattern(value: &str) -> Option<Pattern> {
 #[derive(Debug, Deserialize)]
 struct WorkspacePackage {
     version: Option<Value>,
+    license: Option<Value>,
 }
 
 pub(super) struct Declaration {

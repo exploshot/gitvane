@@ -16,6 +16,36 @@ const SEQUENCE_REVERT: &str = "revert";
 const SEQUENCE_LAST_STEP_PATH: &str = "sequencer/abort-safety";
 pub(crate) const SEQUENCE_START_PATH: &str = "sequencer/head";
 const MAX_SEQUENCE_START_BYTES: u64 = 80;
+const MAX_RECOVERY_PATH_CHARS: usize = 200;
+
+pub(crate) fn recovery_failure_detail(
+    repo: &Repository,
+    operation: &'static str,
+    detail: String,
+) -> Result<String, Error> {
+    let index = repo.index().map_err(|error| git_err(operation, error))?;
+    let paths = crate::conflicts::conflict_paths(operation, &index)?;
+    Ok(recovery_paths_detail(detail, &paths))
+}
+
+pub(crate) fn recovery_paths_detail(detail: String, paths: &[String]) -> String {
+    if paths.is_empty() {
+        return detail;
+    }
+    let shown = paths
+        .iter()
+        .take(shared_errors::MAX_DISPLAYED_CONFLICT_PATHS)
+        .map(|path| shared_types::text_safety::revealed(path, MAX_RECOVERY_PATH_CHARS, |_| false).0)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let total = paths.len();
+    format!(
+        "{detail}; blocking paths ({total} total, showing up to {}): {shown}; resolve and stage conflicts \
+         or save local changes outside this operation, then retry continue or abort; \
+         `gv conflicts list` lists unresolved conflicts",
+        shared_errors::MAX_DISPLAYED_CONFLICT_PATHS
+    )
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PendingSequence {

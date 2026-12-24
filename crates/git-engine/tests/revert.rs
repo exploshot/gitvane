@@ -280,3 +280,53 @@ fn scrubbed_revert_accepts_role_configuration_without_user_identity() {
     assert_eq!(commit.author().name().unwrap(), USER_NAME);
     assert_eq!(commit.committer().email().unwrap(), USER_EMAIL);
 }
+
+#[test]
+fn refused_revert_continue_names_a_bounded_list_of_index_paths_and_the_way_out() {
+    let fixture = fixture("revert-continue-named-paths");
+    let repo = &fixture.local;
+    let paths = (0..shared_errors::MAX_DISPLAYED_CONFLICT_PATHS + 2)
+        .map(|index| {
+            if index == 0 {
+                "blocked-00-\u{202e}.txt".to_owned()
+            } else {
+                format!("blocked-{index:02}.txt")
+            }
+        })
+        .collect::<Vec<_>>();
+    for (content, message) in [
+        (CONTENT_A, MESSAGE_A),
+        (CONFLICTING_LEFT, MESSAGE_LEFT),
+        (CONFLICTING_RIGHT, MESSAGE_RIGHT),
+    ] {
+        for path in &paths {
+            stage(repo, path, content);
+        }
+        let parent = repo.head().unwrap().target().unwrap();
+        commit_all(repo, message, Some(parent));
+    }
+    let head = repo.head().unwrap().peel_to_commit().unwrap();
+    let left = head.parent_id(FIRST_PARENT).unwrap();
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    let conflict = revert_commit(&repo_path(&fixture), &request(left, FIRST_MAINLINE), environment)
+        .unwrap_err();
+    let Error::RevertConflict { paths: actual, .. } = conflict else {
+        panic!("expected a conflicted revert");
+    };
+    assert_eq!(actual, paths);
+    assert!(actual.len() > shared_errors::MAX_DISPLAYED_CONFLICT_PATHS);
+    let error = continue_revert(&repo_path(&fixture), environment).unwrap_err();
+    let detail = error.to_string();
+    let summary = detail.split("; ").find(|part| part.contains("blocking paths")).unwrap();
+    assert!(summary.starts_with(&format!("blocking paths ({} total", actual.len())));
+    for path in actual.iter().take(shared_errors::MAX_DISPLAYED_CONFLICT_PATHS) {
+        assert!(summary.contains(&shared_types::text_safety::sanitize(path)), "{summary}");
+    }
+    for path in actual.iter().skip(shared_errors::MAX_DISPLAYED_CONFLICT_PATHS) {
+        assert!(!summary.contains(path), "{summary}");
+    }
+    assert!(!summary.contains('\u{202e}'));
+    assert!(detail.contains("resolve and stage"));
+    assert!(detail.contains("retry continue or abort"));
+    assert!(detail.contains("gv conflicts list"));
+}

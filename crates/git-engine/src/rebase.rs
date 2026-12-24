@@ -2646,12 +2646,23 @@ pub(crate) fn source_has_pending_changes(repository: &Repository) -> Result<bool
     Ok(!statuses.is_empty())
 }
 
+fn dirty_source_detail(source: &Repository) -> Result<String, Error> {
+    let paths = crate::status::dirty_workdir_paths(source, false, true)?
+        .into_iter()
+        .map(|path| {
+            String::from_utf8(path)
+                .map_err(|error| rebase_error(REBASE_CHECKOUT_STEP, error.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(crate::sequence_state::recovery_paths_detail(DIRTY_SOURCE_DETAIL.to_owned(), &paths))
+}
+
 fn require_clean_source(repository: &Repository) -> Result<(), Error> {
     if source_has_pending_changes(repository)
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?
         || repository_operation_in_progress(repository)?
     {
-        return Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL));
+        return Err(rebase_error(REBASE_CHECKOUT_STEP, dirty_source_detail(repository)?));
     }
     Ok(())
 }
@@ -2800,7 +2811,7 @@ fn persist_rebase_result(
         if checkout_matches(source_repository, &result_tree)? {
             Ok(())
         } else {
-            Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL))
+            Err(rebase_error(REBASE_CHECKOUT_STEP, dirty_source_detail(source_repository)?))
         }
     })();
     if let Err(error) = checked_out {
@@ -2863,18 +2874,36 @@ fn require_no_staged_changes(
     let diff =
         source.diff_tree_to_tree(Some(head), Some(original), Some(&mut options)).map_err(failed)?;
     let index = source.index().map_err(failed)?;
-    let mut unchanged = !index.has_conflicts();
+    let mut blockers = crate::conflicts::conflict_paths(REBASE_CHECKOUT_STEP, &index)?
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
     for delta in diff.deltas() {
         let files = [delta.old_file(), delta.new_file()];
         let path = files[1]
             .path()
             .ok_or_else(|| rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL))?;
         let staged = index.get_path(path, 0).map(|entry| (entry.id, entry.mode));
-        unchanged &= files
+        if !files
             .iter()
-            .any(|file| staged == file.exists().then(|| (file.id(), u32::from(file.mode()))));
+            .any(|file| staged == file.exists().then(|| (file.id(), u32::from(file.mode()))))
+        {
+            let path = path
+                .to_str()
+                .ok_or_else(|| rebase_error(REBASE_CHECKOUT_STEP, NON_UTF8_PATH_DETAIL))?;
+            blockers.insert(path.to_owned());
+        }
     }
-    if unchanged { Ok(()) } else { Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL)) }
+    if blockers.is_empty() {
+        Ok(())
+    } else {
+        Err(rebase_error(
+            REBASE_CHECKOUT_STEP,
+            crate::sequence_state::recovery_paths_detail(
+                DIRTY_SOURCE_DETAIL.to_owned(),
+                &blockers.into_iter().collect::<Vec<_>>(),
+            ),
+        ))
+    }
 }
 
 fn rollback_checkout_failure(

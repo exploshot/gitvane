@@ -177,20 +177,6 @@ pub fn roll_back_open(
     Ok(GrantRollbackOutcome::Restored)
 }
 
-#[cfg(target_os = "macos")]
-fn regrant_repository_grant_with_source(
-    store: &store::SqlStore,
-    scope: &RepositoryScope,
-    recorded_identity: &str,
-    identity: shared_types::RepositoryIdentity,
-    canonical: &Path,
-    source: GrantSource,
-) -> Result<()> {
-    let mut ledger = lock_grants()?;
-    regrant_grant(&mut ledger, store, scope, recorded_identity, identity, canonical, source)?;
-    Ok(())
-}
-
 fn regrant_grant(
     ledger: &mut GrantLedger,
     store: &store::SqlStore,
@@ -298,17 +284,30 @@ fn require_recorded_grant(store: &store::SqlStore, identity: &str, canonical: &P
     }
 }
 
+fn lock_restoring_grant(
+    store: &store::SqlStore,
+    identity: &str,
+    canonical: &Path,
+    epoch: Option<u64>,
+) -> Result<MutexGuard<'static, GrantLedger>> {
+    let ledger = lock_grants()?;
+    if ledger.epochs.get(identity).copied() != epoch {
+        return Err(Error::RepositoryNotInSession { path: Some(canonical.to_path_buf()) });
+    }
+    require_recorded_grant(store, identity, canonical)?;
+    Ok(ledger)
+}
+
 pub fn restore_repository_grant_with_store(
     store: &store::SqlStore,
     scope: &RepositoryScope,
     recorded_identity: &str,
     canonical: &Path,
 ) -> Result<RestoredGrant> {
+    let epoch = lock_grants()?.epochs.get(recorded_identity).copied();
     let restored =
         scope.restore_authorized_repository_grant(recorded_identity, canonical, || {
-            let ledger = lock_grants()?;
-            require_recorded_grant(store, recorded_identity, canonical)?;
-            Ok(ledger)
+            lock_restoring_grant(store, recorded_identity, canonical, epoch)
         })?;
     #[cfg(target_os = "macos")]
     if restored == RestoredGrant::IdentityMismatch {
@@ -321,7 +320,9 @@ pub fn restore_repository_grant_with_store(
             detail: error.to_string(),
         })?;
         if live_canonical == canonical && recorded.is_legacy_identity_for(&live) {
-            return match regrant_repository_grant_with_source(
+            let mut ledger = lock_restoring_grant(store, recorded_identity, canonical, epoch)?;
+            return match regrant_grant(
+                &mut ledger,
                 store,
                 scope,
                 recorded_identity,
@@ -329,7 +330,7 @@ pub fn restore_repository_grant_with_store(
                 canonical,
                 GrantSource::RestoredGrant,
             ) {
-                Ok(()) => Ok(RestoredGrant::Rekeyed),
+                Ok(_) => Ok(RestoredGrant::Rekeyed),
                 Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                     Ok(RestoredGrant::Unavailable(git_engine::repository_unavailable_reason(
                         canonical,

@@ -382,7 +382,11 @@ fn abort_after_a_failed_ref_publication_restores_the_original_checkout() {
 
     let refused = git_engine::abort_rebase(fixture.path(), pause.clone()).unwrap_err();
 
-    assert!(matches!(refused, Error::Rebase { detail, .. } if detail.contains("local changes")));
+    assert!(matches!(&refused, Error::Rebase { detail, .. } if detail.contains("local changes")));
+    let detail = refused.to_string();
+    assert!(detail.contains("blocking paths (1 total"), "{detail}");
+    assert!(detail.contains("edited.txt"), "{detail}");
+    assert!(detail.contains("retry continue or abort"), "{detail}");
     let source = Repository::open(fixture.path()).unwrap();
     assert_eq!(source.index().unwrap().write_tree().unwrap(), staged);
     test_support::write_and_stage(&source, "edited.txt", &rebased);

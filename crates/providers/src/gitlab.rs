@@ -352,6 +352,7 @@ pub fn gitlab_capabilities() -> CapabilitySet {
         Capability::Approvals,
         Capability::Pipelines,
         Capability::CommitStatuses,
+        Capability::CommitPullRequests,
         Capability::ServerVersionReport,
         Capability::JobLogs,
     ])

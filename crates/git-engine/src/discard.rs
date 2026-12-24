@@ -295,7 +295,9 @@ fn tracked_files_removed(
         };
         let relative = Path::new(OsStr::from_bytes(path));
         let is_tracked = index.get_path(relative, 0).is_some_and(|entry| entry.path == path);
-        if is_tracked && occupant(root, relative)?.is_some_and(|(found, _)| found == relative) {
+        let stands = occupant(root, relative)?
+            .is_some_and(|(found, metadata)| found == relative && !metadata.is_dir());
+        if is_tracked && stands {
             removed.insert(file_identity(repo, relative)?);
         }
     }

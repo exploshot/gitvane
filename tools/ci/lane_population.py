@@ -135,7 +135,7 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 52),
-    'git-engine': ('git_engine_integration', 1070),
+    'git-engine': ('git_engine_integration', 1072),
     'agents': ('agents_integration', 214),
     'gitvane-core': ('issue_tracker_origin', 10),
     'store': ('store_integration', 441),
@@ -150,7 +150,7 @@ AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None): 214,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 211, 'git-engine': 1067, 'shared-types': 227, 'workspace-runtime': 712, 'gitvane-cli': 605, 'providers': 455}
+MACOS_CONSOLIDATED_TESTS = {'agents': 211, 'git-engine': 1069, 'shared-types': 227, 'workspace-runtime': 712, 'gitvane-cli': 605, 'providers': 455}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'team_document_replica_iroh', 9),
     ('gitvane-core', 'remote_consent', 8),
@@ -194,7 +194,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_reopen': '637530fd8d15f8683fb2954d0a60749fb5247dd1a517056bf5e0cf059afb4bb1',
     'gitvane-core/remote_session_workers': 'ce30b9f43550d51e3f3e97445664e313299d1ea3b413deca91b2ef28aa334002',
     'agent-mcp': '187ff44e82db6b739ea409066face125f232cb82a9510b323bc4ade87e988aeb',
-    'git-engine': '32c9de4554b01330656d2c27693264ef9130936a2634bb7a35f528d22f34974d',
+    'git-engine': '589e91cba98791346e80929ba560122f523c6a65aa4261add89d774680a25f21',
     'agents': '9a6b050c46cdbbfc9f3bf500f5abadd3112139b23db83e5435207a3604f114b8',
     'gitvane-core': '15beb86dc1526eadf4c42ade2aa8c74804d6d28845d66c142ac91f7327c72fee',
     'gitvane-core/remote_integrations': '11ba2ec06ce6b18ef5c35bfa6051d660d773f802a4bd10a9c8e5a21938dfaf54',
@@ -230,7 +230,7 @@ AARCH64_LINUX_NAME_DIGESTS = {
 }
 MACOS_NAME_DIGESTS = {
     'providers': '27a0948a344d84ee843fe5328880c5ebb42345ea01a0bb8f2ffa77c221a75abb',
-    'git-engine': 'fa9336cb7035ac7ea248a82c078136ffbfb3252c43400cc7d0fb22cbf89e255c',
+    'git-engine': 'c1828495770bbb51880498830571b94ed7aa956377295f092945f56befffd9b3',
     'agents': 'b374b40d0a11c9568be47643fd6872cce9fc6ad8ff0418e02b8a6b13c9e8e82b',
     'shared-types': 'dbde6715f952b07c5b416a2571020cce16020b8f5a340b3481025aceb3b4fe31',
     'gitvane-cli': '79ba759cc5fcd576a6938e12ee8a4e47171dd404028d983868550134f1ce4b4d',

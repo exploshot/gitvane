@@ -97,12 +97,15 @@ pub fn model_provider_dialog(
         FormDialog {
             selector: MODEL_FORM_ID,
             title,
-            body: layout::column(layout::NORMAL)
-                .when(form.adding(), |body| body.h(px(theme::MODEL_KEY_FORM_HEIGHT_PX)))
-                .children(lane)
-                .children(form.fields().iter().map(|field| field_row(form, *field, on_action)))
-                .children(form.help().map(muted_text))
-                .children(form.adding().then(|| concurrency_row(form, on_action))),
+            body: layout::column(layout::NORMAL).child(
+                layout::column(layout::LOOSE)
+                    .flex_shrink_0()
+                    .when(form.adding(), |body| body.min_h(px(theme::MODEL_KEY_FORM_HEIGHT_PX)))
+                    .children(lane)
+                    .children(form.fields().iter().map(|field| field_row(form, *field, on_action)))
+                    .children(form.help().map(muted_text))
+                    .children(form.adding().then(|| concurrency_row(form, on_action))),
+            ),
             cancel: button(
                 ButtonKind::Secondary,
                 MODEL_CANCEL_ID,

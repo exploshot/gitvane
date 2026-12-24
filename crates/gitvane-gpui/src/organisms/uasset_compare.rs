@@ -24,7 +24,6 @@ pub struct UassetCompare {
     after_lfs: Option<LfsDownloadState>,
     layout: DiffLayout,
     key: SharedString,
-    slice: usize,
 }
 
 pub fn uasset_compare(
@@ -34,7 +33,6 @@ pub fn uasset_compare(
     after_lfs: Option<LfsDownloadState>,
     layout: DiffLayout,
     key: impl Into<SharedString>,
-    slice: usize,
 ) -> UassetCompare {
     UassetCompare {
         before: before.cloned(),
@@ -43,7 +41,6 @@ pub fn uasset_compare(
         after_lfs,
         layout,
         key: key.into(),
-        slice,
     }
 }
 
@@ -124,7 +121,6 @@ impl RenderOnce for UassetCompare {
                     None,
                     self.layout,
                     self.key.clone(),
-                    self.slice,
                 )
                 .into_any_element();
                 let no_thumbnail = (before_thumbnail.is_none() && after_thumbnail.is_none())

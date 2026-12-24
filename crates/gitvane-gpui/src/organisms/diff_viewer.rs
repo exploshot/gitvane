@@ -30,9 +30,9 @@ use crate::element_ids::{
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, ContextIntent, DependencyInsightsModel, DiffLayout,
     DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths,
-    FileState, FileStats, ImagePreview, InspectionModel, InspectionStatus, LfsDownloadTarget,
-    LineAnchor, LineToken, RangeGesture, RowHeights, ThreadColumn, UassetPreview, image_lfs_target,
-    syntax_language, uasset_lfs_target,
+    FileState, FileStats, InspectionModel, InspectionStatus, LfsDownloadTarget, LineAnchor,
+    LineToken, RangeGesture, RowHeights, ThreadColumn, image_lfs_target, syntax_language,
+    uasset_lfs_target,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, LfsDownloadState, Segment,
@@ -214,30 +214,6 @@ fn pinned_header(text: SharedString) -> Div {
         .child(hunk_header(None, text, None))
 }
 
-fn image_slice(
-    slice: usize,
-    layout: DiffLayout,
-    key: String,
-    before: Option<&ImagePreview>,
-    after: Option<&ImagePreview>,
-    before_lfs: Option<LfsDownloadState>,
-    after_lfs: Option<LfsDownloadState>,
-) -> Div {
-    row_slice(slice, image_compare(before, after, before_lfs, after_lfs, layout, key, slice))
-}
-
-fn uasset_slice(
-    slice: usize,
-    layout: DiffLayout,
-    key: String,
-    before: Option<&UassetPreview>,
-    after: Option<&UassetPreview>,
-    before_lfs: Option<LfsDownloadState>,
-    after_lfs: Option<LfsDownloadState>,
-) -> Div {
-    row_slice(slice, uasset_compare(before, after, before_lfs, after_lfs, layout, key, slice))
-}
-
 fn lfs_download_state(
     target: &LfsDownloadTarget,
     model: &DiffModel,
@@ -269,17 +245,6 @@ fn lfs_row(
     let target = target?;
     let state = lfs_download_state(target, model, props);
     Some(lfs_download_row(lfs_download_id(&format!("{side}:{}", target.oid)), state))
-}
-
-fn row_slice(slice: usize, content: impl IntoElement) -> Div {
-    div().relative().flex_1().h_full().overflow_hidden().child(
-        div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .top(px(-(slice as f32) * theme::ROW_H_DENSE_PX))
-            .child(content),
-    )
 }
 
 fn block_slice(slice: usize, rows: usize, content: impl IntoElement) -> Div {
@@ -536,7 +501,7 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             .px(px(theme::SPACE_16_PX))
             .child(muted_text(copy::diff_outdated_heading(*count)))
             .into_any_element(),
-        DiffRow::ImageSlice { slice, before, after } => {
+        DiffRow::ImageSlice { slice, before, after } if *slice == 0 || leads_window => {
             let key = [before, after]
                 .into_iter()
                 .flatten()
@@ -549,18 +514,20 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
                 .map(|target| lfs_download_state(&target, model, props));
             let after_lfs = image_lfs_target(after.as_ref(), after_preview)
                 .map(|target| lfs_download_state(&target, model, props));
-            image_slice(
-                *slice,
-                model.layout(),
-                key,
+            let content = image_compare(
                 before_preview,
                 after_preview,
                 before_lfs,
                 after_lfs,
-            )
-            .into_any_element()
+                model.layout(),
+                key,
+            );
+            block_slice(*slice, theme::DIFF_IMAGE_BLOCK_ROWS, content).into_any_element()
         }
-        DiffRow::UassetSlice { slice, before, after, before_target, after_target } => {
+        DiffRow::ImageSlice { .. } => div().into_any_element(),
+        DiffRow::UassetSlice { slice, before, after, before_target, after_target }
+            if *slice == 0 || leads_window =>
+        {
             let key = [before, after]
                 .into_iter()
                 .flatten()
@@ -573,17 +540,17 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
                 .map(|target| lfs_download_state(&target, model, props));
             let after_lfs = uasset_lfs_target(after_target.as_ref(), after_preview)
                 .map(|target| lfs_download_state(&target, model, props));
-            uasset_slice(
-                *slice,
-                model.layout(),
-                key,
+            let content = uasset_compare(
                 before_preview,
                 after_preview,
                 before_lfs,
                 after_lfs,
-            )
-            .into_any_element()
+                model.layout(),
+                key,
+            );
+            block_slice(*slice, theme::DIFF_UASSET_BLOCK_ROWS, content).into_any_element()
         }
+        DiffRow::UassetSlice { .. } => div().into_any_element(),
     }
 }
 

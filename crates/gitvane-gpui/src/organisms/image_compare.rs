@@ -23,10 +23,7 @@ pub struct ImageCompare {
     after_lfs: Option<LfsDownloadState>,
     layout: DiffLayout,
     key: SharedString,
-    slice: usize,
 }
-
-const EXPAND_SLICE: usize = 0;
 
 pub fn image_compare(
     before: Option<&ImagePreview>,
@@ -35,7 +32,6 @@ pub fn image_compare(
     after_lfs: Option<LfsDownloadState>,
     layout: DiffLayout,
     key: impl Into<SharedString>,
-    slice: usize,
 ) -> ImageCompare {
     ImageCompare {
         before: before.cloned(),
@@ -44,7 +40,6 @@ pub fn image_compare(
         after_lfs,
         layout,
         key: key.into(),
-        slice,
     }
 }
 
@@ -248,7 +243,7 @@ impl RenderOnce for ImageCompare {
         let shown = [&self.before, &self.after]
             .into_iter()
             .any(|side| matches!(side, Some(ImagePreview::Ready(_))));
-        if !shown || self.slice != EXPAND_SLICE {
+        if !shown {
             return block.into_any_element();
         }
         let key: SharedString = format!("{}-full", self.key).into();

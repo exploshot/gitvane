@@ -1,8 +1,15 @@
 use std::sync::Arc;
 
+use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{commit_row_selector, lfs_download_id};
+use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::model::{Anchoring, DiffLayout, DiffRow, TokenCache, flatten};
 use gitvane_gpui::theme;
+use gpui::TestAppContext;
 use shared_types::{DiffBlob, DiffFile, DiffFileStatus, LfsBlobStatus};
+use tokio::runtime::Runtime;
+
+use crate::{click_support, git_fixture, repository_mount, support};
 
 fn binary_file(old: Option<DiffBlob>, new: Option<DiffBlob>) -> DiffFile {
     DiffFile {
@@ -68,4 +75,38 @@ fn binary_row_does_not_offer_a_download_for_an_already_found_side() {
     };
     assert_eq!(notice.old.map(|target| target.oid), Some("missing-oid".to_owned()));
     assert!(notice.new.is_none());
+}
+
+#[test]
+fn one_click_on_the_picture_download_button_starts_the_download() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = repository_mount::init_repository(root.path());
+    let pointer = format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 19830\n",
+        "a".repeat(64)
+    );
+    repository_mount::commit_files(&repository, &[("poster.png".to_owned(), pointer)], "poster");
+    let head = git_fixture::git(&repository, &["rev-parse", "HEAD"]);
+    let blob = git_fixture::git(&repository, &["rev-parse", "HEAD:poster.png"]);
+    let button = lfs_download_id(&format!("{blob}-after")).to_string();
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (_shell, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    repository_mount::wait_until(window, "the commit row never rendered", |window| {
+        support::bounds(window, commit_row_selector(&head)).is_some()
+    });
+    click_support::click(window, commit_row_selector(&head));
+    repository_mount::wait_until(window, "the download button never rendered", |window| {
+        support::bounds(window, button.clone()).is_some()
+    });
+    click_support::click(window, button.clone());
+    let jobs = dashboard.read_with(&*window, |dashboard, _| dashboard.jobs().clone());
+    repository_mount::wait_until(window, "the click never reached the download", |window| {
+        jobs.read_with(&*window, |jobs, _| {
+            jobs.finished().iter().any(|job| {
+                job.label.as_ref() == copy::LFS_DOWNLOAD_JOB_LABEL
+                    && job.outcome == JobOutcome::Failed
+            })
+        })
+    });
 }

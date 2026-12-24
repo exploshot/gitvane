@@ -965,5 +965,5 @@ fn inventory_tree_reference_target_stays_fixed_when_an_earlier_branch_opens() {
     read.inventory.nodes.clear();
     read.direct.clear();
     model.apply_inventory(reload.generation, inventory);
-    assert!(forest_rows(&model).is_empty());
+    assert_eq!(model.inventory_view(|total| 0..total).body, DependencyInventoryBody::NoManifests);
 }

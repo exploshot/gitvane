@@ -88,7 +88,7 @@ use crate::organisms::{
 use crate::organisms::{CardReview, ThreadAction, ThreadIntent};
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
-use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture, is_remote_path};
+use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture};
 use crate::shortcuts::{
     REVIEW_NEXT_PULL_REQUEST_ID, REVIEW_PREVIOUS_PULL_REQUEST_ID, ShortcutRegistry,
 };

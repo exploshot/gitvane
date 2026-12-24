@@ -63,6 +63,10 @@ const REVERT_TARGET_UNSUPPORTED: &str = "a hunk can be reverted only from a comm
     deny_unknown_fields
 )]
 pub enum MutationOperation {
+    StoreLfsObject {
+        blob_oid: String,
+        bytes_base64: String,
+    },
     Undo {
         request: shared_types::UndoRequest,
     },
@@ -416,6 +420,7 @@ pub enum MutationOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum MutationResult {
+    StoreLfsObject(()),
     Undo(shared_types::UndoOutcome),
     Redo(shared_types::UndoOutcome),
     SaveWorkingFile(WorkingFileSave),
@@ -518,7 +523,12 @@ pub enum MutationResult {
 
 impl shared_types::remote_protocol::RpcOperation for MutationOperation {
     fn method(&self) -> shared_types::remote_protocol::RpcMethod {
-        shared_types::remote_protocol::RpcMethod::RepositoryMutation
+        match self {
+            Self::StoreLfsObject { .. } => {
+                shared_types::remote_protocol::RpcMethod::RepositoryLfsStore
+            }
+            _ => shared_types::remote_protocol::RpcMethod::RepositoryMutation,
+        }
     }
 }
 
@@ -561,6 +571,7 @@ impl MutationOperation {
 
     pub fn command_name(&self) -> &'static str {
         match self {
+            Self::StoreLfsObject { .. } => "store_lfs_object",
             Self::Undo { .. } => "undo",
             Self::Redo { .. } => "redo",
             Self::SaveWorkingFile { .. } => "save_working_file",
@@ -688,6 +699,7 @@ impl MutationResult {
         }
     }
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+        into_store_lfs_object => StoreLfsObject: (),
         into_save_working_file => SaveWorkingFile: WorkingFileSave,
         into_apply_suggestion => ApplySuggestion: WorkingFileSave,
         into_ignore_file => IgnoreFile: (),
@@ -783,7 +795,8 @@ impl MutationResult {
         }
         matches!(
             (self, operation),
-            (Self::SaveWorkingFile(_), MutationOperation::SaveWorkingFile { .. })
+            (Self::StoreLfsObject(_), MutationOperation::StoreLfsObject { .. })
+                | (Self::SaveWorkingFile(_), MutationOperation::SaveWorkingFile { .. })
                 | (Self::ApplySuggestion(_), MutationOperation::ApplySuggestion { .. })
                 | (Self::IgnoreFile(_), MutationOperation::IgnoreFile { .. })
                 | (Self::WriteProjectConfig(_), MutationOperation::WriteProjectConfig { .. })
@@ -1182,6 +1195,26 @@ fn dispatch_mutation(
         }
         MutationOperation::Redo { request } => {
             git_engine::apply_redo(path, &request, environment).map(MutationResult::Redo)
+        }
+        MutationOperation::StoreLfsObject { blob_oid, bytes_base64 } => {
+            use base64::{Engine as _, engine::general_purpose::STANDARD};
+            let object = git_engine::lfs_object_to_download(
+                path,
+                &blob_oid,
+                shared_types::LfsPreviewUse::Uasset,
+            )?;
+            if bytes_base64.len() > shared_types::remote_protocol::MAX_LFS_STORE_BASE64_BYTES {
+                return Err(Error::LfsDownload {
+                    host: None,
+                    reason: shared_errors::LfsDownloadRefusal::TooLarge,
+                });
+            }
+            let bytes = STANDARD.decode(bytes_base64).map_err(|_| Error::LfsDownload {
+                host: None,
+                reason: shared_errors::LfsDownloadRefusal::ContentMismatch,
+            })?;
+            git_engine::store_lfs_object(path, &object, &bytes)?;
+            Ok(MutationResult::StoreLfsObject(()))
         }
         MutationOperation::SaveWorkingFile { request } => {
             git_engine::save_working_file(path, &request).map(MutationResult::SaveWorkingFile)

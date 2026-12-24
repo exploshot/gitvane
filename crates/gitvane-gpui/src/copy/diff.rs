@@ -55,8 +55,6 @@ pub const IMAGE_LFS_DAMAGED: &str = "This Git LFS object is damaged";
 pub const LFS_DOWNLOADING: &str = "Downloading";
 pub const LFS_DOWNLOAD_JOB_LABEL: &str = "Download Git LFS file";
 pub const LFS_DOWNLOAD_FAILED: &str = "Could not download the Git LFS file";
-pub const LFS_DOWNLOAD_REMOTE_WORKSPACE: &str =
-    "Downloading is not available for remote workspaces yet";
 
 pub fn lfs_download_label(bytes: u64) -> String {
     format!("Download {}", image_bytes(bytes))
@@ -171,7 +169,7 @@ pub fn lfs_consent_body(host: &str, storage: bool) -> String {
         )
     } else {
         format!(
-            "The repository's settings file .lfsconfig names {host} for large files. GitVane will send that server the ID and size of this file. No sign-in is sent, including any sign-in stored for that host."
+            "The repository names {host} for large files. GitVane will send that server the ID and size of this file. No sign-in is sent, including any sign-in stored for that host."
         )
     }
 }

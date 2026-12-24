@@ -779,6 +779,7 @@ fn unavailable_response<P: RpcOperation, R>(
     let indeterminate = matches!(
         request.method,
         RpcMethod::RepositoryMutation
+            | RpcMethod::RepositoryLfsStore
             | RpcMethod::RepositoryJobCancel
             | RpcMethod::HostClone
             | RpcMethod::RepositoryTransport

@@ -126,6 +126,7 @@ fn every_lfs_download_refusal_has_a_registered_code() {
         LfsDownloadRefusal::TooManyWaiting,
         LfsDownloadRefusal::StoreUnsafe,
         LfsDownloadRefusal::StoreFull,
+        LfsDownloadRefusal::RemoteNeedsConsent,
         LfsDownloadRefusal::RemoteWorkspace,
     ];
     assert!(reasons.len() >= 23);
@@ -157,6 +158,7 @@ fn every_lfs_download_refusal_has_a_registered_code() {
             LfsDownloadRefusal::TooManyWaiting => "lfs_download_too_many_waiting",
             LfsDownloadRefusal::StoreUnsafe => "lfs_download_store_unsafe",
             LfsDownloadRefusal::StoreFull => "lfs_download_store_full",
+            LfsDownloadRefusal::RemoteNeedsConsent => "lfs_download_remote_needs_consent",
             LfsDownloadRefusal::RemoteWorkspace => "lfs_download_remote_workspace",
         };
         let error = Error::LfsDownload { host: Some("example.test".to_owned()), reason };

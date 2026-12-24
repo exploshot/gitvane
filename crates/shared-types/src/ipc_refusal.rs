@@ -463,6 +463,7 @@ ipc_refusal!(IpcLfsDownloadRefusal, LfsDownloadRefusal, codes {
     TooManyWaiting => "lfs_download_too_many_waiting",
     StoreUnsafe => "lfs_download_store_unsafe",
     StoreFull => "lfs_download_store_full",
+    RemoteNeedsConsent => "lfs_download_remote_needs_consent",
     RemoteWorkspace => "lfs_download_remote_workspace",
 });
 

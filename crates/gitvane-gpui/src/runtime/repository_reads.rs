@@ -114,11 +114,17 @@ impl RepositoryRuntime {
         let downloads = Arc::clone(&self.lfs_downloads);
         self.on_session(move |session| async move {
             let repo_path = path_text(&path)?.to_owned();
+            let progress = RuntimeLfsProgress { cancelled, bytes };
+            if gitvane_core::remote_routing::is_remote(&repo_path)? {
+                return gitvane_core::lfs_download::download_remote_lfs_object(
+                    &downloads, &session, &repo_path, &request, &progress,
+                )
+                .await;
+            }
             let common_directory = session.granted_common(&path)?;
             let store = session.store();
             let open_store: gitvane_core::stack_submission_session::StoreOpener =
                 Box::new(move || Ok(Arc::clone(&store)));
-            let progress = RuntimeLfsProgress { cancelled, bytes };
             run_lfs_download(
                 &downloads,
                 open_store,

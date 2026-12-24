@@ -816,6 +816,15 @@ pub struct LfsDownloadResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteLfsDownloadInfo {
+    pub oid: String,
+    pub size: u64,
+    pub endpoint_url: String,
+    pub endpoint_host: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UassetPackageSummary {
     pub asset_class: Option<String>,

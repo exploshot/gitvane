@@ -390,3 +390,36 @@ async fn accepting_a_storage_host_does_not_allow_authorization_to_reach_it() {
         Error::LfsDownload { reason: LfsDownloadRefusal::StorageHeadersRefused, .. }
     ));
 }
+
+#[tokio::test]
+async fn a_remote_workspace_endpoint_never_receives_a_credential() {
+    let (local_source, object) = fixture("https://forge.example.test/owner/name.git");
+    let url = local_source.url().to_owned();
+    let host = local_source.remote().host();
+    assert!(matches!(
+        LfsEndpointSource::from_remote_workspace(url.clone(), host, None),
+        Err(Error::LfsDownload { host: Some(reported), reason: LfsDownloadRefusal::RemoteNeedsConsent }) if reported == host
+    ));
+    let source = LfsEndpointSource::from_remote_workspace(url, host, Some(host)).unwrap();
+    assert!(source.is_foreign());
+    let endpoint = LfsEndpoint::new(&source, Some(host)).unwrap();
+    let credential = git_engine::GitCredential::UserPassPlaintext {
+        username: "ada".to_owned(),
+        secret: git_engine::SecretBytes::from(b"must-not-leak".to_vec()),
+    };
+    let transport = ScriptedTransport::new(vec![batch_response(json!({
+        "objects": [{ "oid": OBJECT_OID, "size": OBJECT_SIZE,
+            "actions": {"download": {"href": "https://forge.example.test/storage/obj"}}
+        }]
+    }))]);
+    request_download(transport.as_ref(), &endpoint, Some(&credential), &object).await.unwrap();
+    transport.assert_exhausted(1);
+    assert_eq!(transport.header(0, "authorization"), None);
+    assert!(matches!(
+        endpoint.validate_storage_addresses(
+            &reqwest::Url::parse(source.url()).unwrap(),
+            &["127.0.0.1:443".parse().unwrap()],
+        ),
+        Err(Error::LfsDownload { reason: LfsDownloadRefusal::StorageAddressRefused, .. })
+    ));
+}

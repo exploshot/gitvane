@@ -19,7 +19,6 @@ use crate::model::{
 };
 use crate::molecules::dependency_status_pills;
 use crate::theme;
-use gpui_component::scroll::Scrollable;
 
 const FIX_CHOICES_ID: &str = "dependency-fix-choices";
 

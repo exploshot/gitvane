@@ -661,8 +661,10 @@ impl RepositoryView {
             ),
             DependencyAction::ShowManifests => self.history_deps_mut().show_manifests(),
             DependencyAction::ChooseFixedBump => {
-                self.history_deps_mut().explore_mut().open_fix();
-                self.dependency_config_focus_pending = true;
+                if let Some(versions) = self.history_deps().fix_view().map(|fix| fix.versions) {
+                    self.history_deps_mut().explore_mut().open_fix(versions);
+                    self.dependency_config_focus_pending = true;
+                }
             }
             DependencyAction::PlanFixedBump(index) => {
                 let version = self

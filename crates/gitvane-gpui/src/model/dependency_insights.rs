@@ -15,7 +15,7 @@ use gitvane_core::dependency_local::{
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
 use gitvane_core::dependency_policy::{
-    UpdateKind, UpdateStatus, compare_versions, is_wanted_update, severity_band,
+    UpdateKind, UpdateStatus, admits_bump_target, compare_versions, is_wanted_update, severity_band,
 };
 use shared_errors::{Error, Result};
 use shared_types::endpoint::secure_web_url;
@@ -1007,14 +1007,17 @@ fn explore_view(state: &InventoryState, node: &DependencyNode, facts: &NodeFacts
             Some(wanted) != facts.latest()
                 && is_wanted_update(declared, &node.resolved_version, wanted)
         });
-    view.fix.versions = facts
-        .findings
-        .iter()
-        .flat_map(|card| card.fixed_in.iter())
-        .cloned()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    if view.fix.versions.is_empty() {
+        view.fix.versions = facts
+            .findings
+            .iter()
+            .flat_map(|card| card.fixed_in.iter())
+            .filter(|version| admits_bump_target(&node.resolved_version, version))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+    }
     view
 }
 
@@ -2332,6 +2335,10 @@ impl DependencyInsightsModel {
         self.inventory.load = load;
         let moved = self.inventory.selected.as_ref().is_some_and(|selected| {
             self.selected_node().is_none_or(|(node, _)| node.identity != selected.identity)
+        }) || self.inventory.explore.tree().is_some_and(|tree| {
+            self.inventory.data().is_none_or(|data| {
+                tree.nodes.iter().any(|node| data.node_status(&node.identity).is_err())
+            })
         });
         if moved {
             let state = &mut self.inventory;

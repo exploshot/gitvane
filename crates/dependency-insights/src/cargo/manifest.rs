@@ -127,15 +127,10 @@ pub(super) fn package_license<'a>(
         value => value,
     };
     match value {
-        None => Ok(None),
         Some(Value::String(license)) if shared_types::license_within_cap(license) => {
             Ok(Some(license))
         }
-        Some(_) => Err(Error::DependencyInsights {
-            reason: DependencyInsightsRejection::LicenseExpressionInvalid {
-                package: package.name.clone(),
-            },
-        }),
+        None | Some(_) => Ok(None),
     }
 }
 

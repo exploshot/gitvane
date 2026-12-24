@@ -127,6 +127,7 @@ pub struct ExploreState {
     failed: bool,
     applying: bool,
     fixing: bool,
+    fix_versions: Vec<String>,
     totals: BTreeMap<usize, String>,
 }
 
@@ -309,8 +310,9 @@ impl ExploreState {
         Some((usage.path.clone(), usize::try_from(usage.line).ok()?))
     }
 
-    pub fn open_fix(&mut self) {
+    pub fn open_fix(&mut self, versions: Vec<String>) {
         self.fixing = true;
+        self.fix_versions = versions;
     }
 
     pub fn begin_plan(&mut self) -> Option<u64> {
@@ -333,6 +335,7 @@ impl ExploreState {
         let admitted = self.plan_gate.admits(generation);
         if admitted {
             self.planning = false;
+            self.fixing = !self.fix_versions.is_empty();
         }
         admitted
     }
@@ -340,6 +343,7 @@ impl ExploreState {
     pub fn dismiss_plan(&mut self) {
         if !self.applying {
             self.fixing = false;
+            self.fix_versions.clear();
             self.plan_gate.begin();
             self.plan = None;
             self.planning = false;
@@ -359,6 +363,7 @@ impl ExploreState {
         self.applying = false;
         if applied {
             self.fixing = false;
+            self.fix_versions.clear();
             self.plan = None;
         }
     }
@@ -393,7 +398,7 @@ impl ExploreState {
             fix: FixView {
                 offered: direct,
                 open: self.fixing,
-                versions: Vec::new(),
+                versions: self.fix_versions.clone(),
                 wanted_offered: false,
                 busy: self.applying || self.planning,
                 plan: self.plan.as_ref().map(|plan| BumpPlanView {

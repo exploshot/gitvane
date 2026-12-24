@@ -92,11 +92,15 @@ fn installed(row: &DependencyInsight) -> String {
     }
 }
 
-fn refuse_not_newer(row: &DependencyInsight, from: &str, to: &str) -> Result<()> {
+pub fn admits_bump_target(from: &str, to: &str) -> bool {
     let (Ok(current), Ok(target)) = (Version::parse(from), Version::parse(to)) else {
-        return Ok(());
+        return true;
     };
-    if target > current {
+    target > current
+}
+
+fn refuse_not_newer(row: &DependencyInsight, from: &str, to: &str) -> Result<()> {
+    if admits_bump_target(from, to) {
         return Ok(());
     }
     Err(Error::DependencyInsights {

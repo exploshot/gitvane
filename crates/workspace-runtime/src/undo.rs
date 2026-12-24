@@ -91,6 +91,42 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
         }
         MutationOperation::PopStash { .. } => Some(stash_scope(UndoKind::StashPop, "Pop stash")),
         MutationOperation::DropStash { .. } => Some(stash_scope(UndoKind::StashDrop, "Drop stash")),
+        MutationOperation::SwitchWithChanges { .. } => {
+            Some(head_scope(UndoKind::Checkout, "Checkout"))
+        }
+        MutationOperation::CleanupBranch { candidate, .. } => Some(branch_scope(
+            UndoKind::DeleteBranch,
+            "Delete branch",
+            vec![candidate.branch_name.clone()],
+        )),
+        MutationOperation::RemoveBranchAndWorktree { request, .. } => Some(branch_scope(
+            UndoKind::DeleteBranch,
+            "Delete branch",
+            vec![request.branch_name.clone()],
+        )),
+        MutationOperation::FastForwardBranch { request } => {
+            Some(branch_scope(UndoKind::Merge, "Fast-forward", vec![request.branch_name.clone()]))
+        }
+        MutationOperation::MergeLocalPullRequest { request, .. } => Some(branch_scope(
+            UndoKind::Merge,
+            "Merge pull request",
+            vec![request.target_branch.clone()],
+        )),
+        MutationOperation::CherryPickCommits { .. } => {
+            Some(head_scope(UndoKind::CherryPick, "Cherry-pick"))
+        }
+        MutationOperation::ContinueCherryPick {}
+        | MutationOperation::AbortCherryPick {}
+        | MutationOperation::SkipCherryPick {} => Some(continuation_scope()),
+        MutationOperation::RevertCommit { .. }
+        | MutationOperation::RevertCommitRecoverable { .. }
+        | MutationOperation::RevertNoCommit { .. } => Some(head_scope(UndoKind::Revert, "Revert")),
+        MutationOperation::ContinueRevert {} | MutationOperation::AbortRevert {} => {
+            Some(continuation_scope())
+        }
+        MutationOperation::HistoryEdit { .. } => {
+            Some(head_scope(UndoKind::HistoryEdit, "Edit history"))
+        }
         MutationOperation::SaveWorkingFile { .. }
         | MutationOperation::ApplySuggestion { .. }
         | MutationOperation::IgnoreFile { .. }
@@ -109,8 +145,6 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
         | MutationOperation::ContinueBranchIntegrationRebase { .. }
         | MutationOperation::AbortBranchIntegrationRebase { .. }
         | MutationOperation::UndoBranchIntegration { .. }
-        | MutationOperation::CleanupBranch { .. }
-        | MutationOperation::RemoveBranchAndWorktree { .. }
         | MutationOperation::UndoBranchRemoval { .. }
         | MutationOperation::AddWorktree { .. }
         | MutationOperation::AddWorktreeFromStart { .. }
@@ -125,17 +159,7 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
         | MutationOperation::BundleFetch { .. }
         | MutationOperation::SetRef { .. }
         | MutationOperation::DeleteRef { .. }
-        | MutationOperation::RevertCommit { .. }
-        | MutationOperation::RevertCommitRecoverable { .. }
-        | MutationOperation::RevertNoCommit { .. }
-        | MutationOperation::ContinueRevert {}
-        | MutationOperation::AbortRevert {}
-        | MutationOperation::CherryPickCommits { .. }
-        | MutationOperation::ContinueCherryPick {}
-        | MutationOperation::AbortCherryPick {}
-        | MutationOperation::SkipCherryPick {}
         | MutationOperation::ForgetSequence {}
-        | MutationOperation::HistoryEdit { .. }
         | MutationOperation::PurgeHistory { .. }
         | MutationOperation::UndoHistoryPurge { .. }
         | MutationOperation::FinalizeHistoryPurge { .. }
@@ -147,7 +171,6 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
         | MutationOperation::StageHunk { .. }
         | MutationOperation::UnstageHunk { .. }
         | MutationOperation::SetBranchUpstream { .. }
-        | MutationOperation::FastForwardBranch { .. }
         | MutationOperation::AddRemote { .. }
         | MutationOperation::RemoveRemote { .. }
         | MutationOperation::RenameRemote { .. }
@@ -157,9 +180,7 @@ pub(crate) fn undo_scope(operation: &MutationOperation) -> Option<UndoScope> {
         | MutationOperation::RemoveSubmodule { .. }
         | MutationOperation::CheckoutSubmoduleCommit { .. }
         | MutationOperation::AddSubtree { .. }
-        | MutationOperation::PullSubtree { .. }
-        | MutationOperation::MergeLocalPullRequest { .. }
-        | MutationOperation::SwitchWithChanges { .. } => None,
+        | MutationOperation::PullSubtree { .. } => None,
     }
 }
 

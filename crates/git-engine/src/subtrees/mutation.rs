@@ -534,6 +534,9 @@ fn foreign_upstream_history(
     let mut starts = vec![head];
     for reference in repo.references().map_err(|err| git_err(operation, err))? {
         let reference = reference.map_err(|err| git_err(operation, err))?;
+        if crate::ref_ledger::is_recovery_ref_bytes(reference.name_bytes()) {
+            continue;
+        }
         match reference.peel_to_commit() {
             Ok(tip) => starts.push(tip.id()),
             Err(err)

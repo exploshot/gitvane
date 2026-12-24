@@ -125,7 +125,7 @@ pub fn commit_labeled_tree(repo: &Repository, parents: &[Oid], label: &str) -> O
 
 pub fn set_branch(repo: &Repository, name: &str, tip: Oid) {
     let commit = repo.find_commit(tip).unwrap();
-    repo.branch(name, &commit, true).unwrap();
+    repo.reference(&format!("refs/heads/{name}"), commit.id(), true, "test set_branch").unwrap();
 }
 
 pub fn checkout_branch(scratch: &ScratchRepo, branch_name: &str) {

@@ -126,8 +126,8 @@ fn mark(repo: &Repository, id: &str) -> Result<(), Error> {
     crate::ref_ledger::mark(OPERATION, repo, DISCARD_FAMILY, id)
 }
 
-fn sync_with_parents(repo: &Repository, path: &Path) -> Result<(), Error> {
-    crate::ref_ledger::sync_with_parents(OPERATION, repo, path)
+fn sync_with_parents(repo: &Repository, paths: &[&Path]) -> Result<(), Error> {
+    crate::ref_ledger::sync_with_parents(OPERATION, repo, paths)
 }
 
 fn sync_objects(repo: &Repository, commit: Oid, tree: &Tree<'_>) -> Result<(), Error> {
@@ -140,7 +140,7 @@ fn remove_entry(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let id = entry_id(reference)?;
-    crate::ref_transaction::delete_reference(repo, reference, environment)?;
+    crate::ref_transaction::delete_reference_no_hook(repo, reference, environment)?;
     crate::ref_ledger::remove_marker(OPERATION, repo, DISCARD_FAMILY, &id)
 }
 
@@ -570,8 +570,9 @@ fn write_entry(
         Err(error) if error.code() != ErrorCode::Exists => return Err(git_error(error)),
         _ => {}
     }
-    sync_with_parents(repo, &marker_path(repo, &id))?;
-    sync_with_parents(repo, &repo.commondir().join(name))?;
+    let marker = marker_path(repo, &id);
+    let ref_path = repo.commondir().join(&name);
+    sync_with_parents(repo, &[&marker, &ref_path])?;
     Ok(id)
 }
 
@@ -786,7 +787,11 @@ fn cleanup(
             Err(error) => unreadable = Err(error),
         }
     }
-    entries.sort_by_key(|(created_at, entry)| (entry.id != kept, Reverse(*created_at)));
+    crate::ref_ledger::recency_order(
+        &mut entries,
+        |entry: &DiscardEntry| entry.id.as_str(),
+        &BTreeSet::from([kept.to_owned()]),
+    );
     let mut blobs: BTreeMap<Oid, u64> = BTreeMap::new();
     let mut full = false;
     for (created_at, entry) in entries {

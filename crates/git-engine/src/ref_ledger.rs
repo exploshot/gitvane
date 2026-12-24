@@ -15,7 +15,9 @@ use crate::validation::is_absent;
 
 pub(crate) const DISCARD_REF_PREFIX: &str = "refs/ngg/discard/";
 pub(crate) const UNDO_REF_PREFIX: &str = "refs/ngg/undo/";
-pub(crate) const RECOVERY_REF_PREFIXES: [&str; 2] = [DISCARD_REF_PREFIX, UNDO_REF_PREFIX];
+pub(crate) const UNDO_TAG_REF_PREFIX: &str = "refs/ngg/undo-tag/";
+pub(crate) const RECOVERY_REF_PREFIXES: [&str; 3] =
+    [DISCARD_REF_PREFIX, UNDO_REF_PREFIX, UNDO_TAG_REF_PREFIX];
 pub(crate) const RECOVERY_MARKER_ROOT: &str = "gitvane";
 const OBJECTS_DIRECTORY: &str = "objects";
 const OBJECT_FOLDER_LENGTH: usize = 2;
@@ -104,11 +106,17 @@ fn sync(operation: &'static str, path: &Path) -> Result<(), Error> {
 pub(crate) fn sync_with_parents(
     operation: &'static str,
     repo: &Repository,
-    path: &Path,
+    paths: &[&Path],
 ) -> Result<(), Error> {
-    path.ancestors()
-        .take_while(|path| path.starts_with(repo.commondir()))
-        .try_for_each(|path| sync(operation, path))
+    let mut visited = BTreeSet::new();
+    for path in paths {
+        for ancestor in path.ancestors().take_while(|path| path.starts_with(repo.commondir())) {
+            if visited.insert(ancestor.to_path_buf()) {
+                sync(operation, ancestor)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn sync_objects(
@@ -148,6 +156,18 @@ pub(crate) fn refs_glob<'repo>(
         .map_err(|error| git_err(operation, error))
 }
 
+pub(crate) fn recency_order<T>(
+    entries: &mut [(i64, T)],
+    identity: impl Fn(&T) -> &str,
+    kept_always: &BTreeSet<String>,
+) {
+    entries.sort_by(|left, right| {
+        let left_kept = kept_always.contains(identity(&left.1));
+        let right_kept = kept_always.contains(identity(&right.1));
+        right_kept.cmp(&left_kept).then(right.0.cmp(&left.0))
+    });
+}
+
 // NGG-4364: returns what a step/day budgeted ledger evicts, oldest first;
 // kept_always ids are never evicted regardless of age or count.
 pub(crate) fn recency_budget<T>(
@@ -158,11 +178,7 @@ pub(crate) fn recency_budget<T>(
     identity: impl Fn(&T) -> &str,
     kept_always: &BTreeSet<String>,
 ) -> Vec<T> {
-    entries.sort_by(|left, right| {
-        let left_kept = kept_always.contains(identity(&left.1));
-        let right_kept = kept_always.contains(identity(&right.1));
-        right_kept.cmp(&left_kept).then(right.0.cmp(&left.0))
-    });
+    recency_order(&mut entries, &identity, kept_always);
     let mut evicted = Vec::new();
     for (index, (created_at, entry)) in entries.into_iter().enumerate() {
         let kept = kept_always.contains(identity(&entry));

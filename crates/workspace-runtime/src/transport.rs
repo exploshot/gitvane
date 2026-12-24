@@ -229,6 +229,7 @@ where
             let publication = LazyPublication::new(gate.as_ref(), publication_admission)
                 .for_transport(&operation)
                 .try_only(unattended);
+            let pending = std::cell::RefCell::new(None);
             let checkpoint = |phase| {
                 scope.validate_repository_admission(&admission)?;
                 context.checkpoint()?;
@@ -241,11 +242,14 @@ where
                 }
                 publication.enter_for(phase)?;
                 external_checkpoint(phase)?;
-                publication.checkpoint()
-            };
-            let pending = match crate::undo::transport_undo_scope(&operation) {
-                Some(scope) => git_engine::begin_undo(path, scope, environment)?,
-                None => None,
+                publication.checkpoint()?;
+                if phase == git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate
+                    && pending.borrow().is_none()
+                    && let Some(scope) = crate::undo::transport_undo_scope(&operation)
+                {
+                    *pending.borrow_mut() = git_engine::begin_undo(path, scope, environment)?;
+                }
+                Ok(())
             };
             let dispatched = git_engine::with_process_limit(process_limit, || {
                 git_engine::with_repository_binding(
@@ -264,7 +268,7 @@ where
                     },
                 )
             });
-            if let Some(pending) = pending
+            if let Some(pending) = pending.into_inner()
                 && let Err(error) = git_engine::finish_undo(path, pending, environment)
             {
                 tracing::warn!(%error, "undo journal finish failed");

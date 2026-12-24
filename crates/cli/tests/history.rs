@@ -32,7 +32,7 @@ fn purge_finalize_prompt_escapes_terminal_control_in_id() {
 
     assert_eq!(
         prompt,
-        "Finalize purge ab\\u{1b}[2Jcd? This cannot be undone and removes every saved discard in this repository.\n"
+        "Finalize purge ab\\u{1b}[2Jcd? This cannot be undone and removes every saved discard and undo step in this repository, including anything they were keeping reachable.\n"
     );
     assert!(!prompt.contains('\u{1b}'));
 }

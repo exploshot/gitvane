@@ -594,7 +594,7 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         if let Error::CredentialStoreUnavailable { reason } = error
-            && reason.is_waiting()
+            && reason.is_unanswered()
         {
             self.push_keychain(*reason, cx);
         } else if !is_superseded(error) {

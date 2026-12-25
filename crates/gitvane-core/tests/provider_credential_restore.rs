@@ -48,7 +48,7 @@ impl ApiCredentialStore for CountingCredentials {
         self.reads.fetch_add(1, Ordering::SeqCst);
         if self.pending.load(Ordering::SeqCst) {
             return Err(Error::CredentialStoreUnavailable {
-                reason: CredentialStoreUnavailableReason::PromptPending,
+                reason: CredentialStoreUnavailableReason::Slow,
             });
         }
         if self.refused.load(Ordering::SeqCst) {
@@ -226,15 +226,11 @@ async fn pending_credential_is_typed_and_connected_session_survives_pr_head_chan
     assert_eq!(unavailable.unavailable.len(), 1);
     assert!(matches!(
         service.review_capture_connection(CONNECTION_ID).await,
-        Err(Error::CredentialStoreUnavailable {
-            reason: CredentialStoreUnavailableReason::PromptPending
-        })
+        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Slow })
     ));
     assert!(matches!(
         service.connection(CONNECTION_ID).await,
-        Err(Error::CredentialStoreUnavailable {
-            reason: CredentialStoreUnavailableReason::PromptPending
-        })
+        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Slow })
     ));
     let review = WorkspaceReview {
         connection_id: CONNECTION_ID.to_owned(),
@@ -244,9 +240,7 @@ async fn pending_credential_is_typed_and_connected_session_survives_pr_head_chan
     };
     assert!(matches!(
         get_review_analysis_manifest(&review, &sql, &service).await,
-        Err(Error::CredentialStoreUnavailable {
-            reason: CredentialStoreUnavailableReason::PromptPending
-        })
+        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Slow })
     ));
     assert_eq!(credentials.reads.load(Ordering::SeqCst), REREADS_BY_ONE_CONNECTION);
 
@@ -330,9 +324,7 @@ async fn an_answer_after_the_deadline_is_read_by_the_same_service() {
     let service = waiting_service(&sql, credentials.clone());
     assert!(matches!(
         service.connection(CONNECTION_ID).await,
-        Err(Error::CredentialStoreUnavailable {
-            reason: CredentialStoreUnavailableReason::PromptPending
-        })
+        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Slow })
     ));
 
     credentials.pending.store(false, Ordering::SeqCst);
@@ -379,7 +371,7 @@ struct HeldSecondRead {
 impl ApiCredentialStore for HeldSecondRead {
     fn load(&self, _: &AccountScope) -> Result<ApiToken> {
         let waiting = Err(Error::CredentialStoreUnavailable {
-            reason: CredentialStoreUnavailableReason::PromptPending,
+            reason: CredentialStoreUnavailableReason::Slow,
         });
         match self.reads.fetch_add(1, Ordering::SeqCst) {
             0 => waiting,

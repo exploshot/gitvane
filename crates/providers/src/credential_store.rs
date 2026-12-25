@@ -115,7 +115,7 @@ pub fn still_waiting() -> Result<bool> {
 
 fn unfinished(error: Error) -> Error {
     match error {
-        Error::CredentialStoreUnavailable { reason } if reason.is_waiting() => {
+        Error::CredentialStoreUnavailable { reason } if reason.is_unanswered() => {
             unavailable(CredentialStoreUnavailableReason::Unfinished)
         }
         other => other,

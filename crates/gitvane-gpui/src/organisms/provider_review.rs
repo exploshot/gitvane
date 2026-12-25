@@ -778,8 +778,8 @@ fn signed_out_body(
         action_button(
             REVIEW_SIGN_IN_RETRY_ID,
             IconName::RefreshCw,
-            copy::RETRY,
-            (true, copy::RETRY),
+            copy::KEYCHAIN_ASK_AGAIN,
+            (true, copy::KEYCHAIN_ASK_AGAIN),
             action_click(on_action, ReviewAction::RetrySignIn),
         )
     });

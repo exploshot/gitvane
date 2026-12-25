@@ -16,6 +16,15 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn set_sign_ins_aside(&self) -> RuntimeFuture<()> {
+        self.on_providers(|providers| async move {
+            set_unopened_sign_ins_aside().await?;
+            providers?.environment.provider().restore().await?;
+            announce_keychain_answer();
+            Ok(())
+        })
+    }
+
     pub fn forge_repositories(
         &self,
         connection_id: String,

@@ -1,9 +1,18 @@
+mod sealed;
+
 use std::collections::HashMap;
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-use CredentialStoreUnavailableReason::{Slow, Unrecognised};
+use CredentialStoreUnavailableReason::{Slow, Unopenable, Unrecognised};
+pub use sealed::{
+    DEVICE_KEY_SERVICE, LEGACY_DEVICE_KEY_SERVICE, SIGN_IN_KEY_ACCOUNT, SIGN_IN_KEY_SERVICE,
+    SealedKeychain,
+};
 use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 use tokio::sync::watch;
 
@@ -12,6 +21,8 @@ pub const CREDENTIAL_STORE_COOLDOWN: Duration = Duration::from_secs(30);
 pub const INITIAL_CREDENTIAL_MUTATION_REVISION: u64 = 0;
 const MUTATION_REVISION_ADVANCES: u64 = 2;
 const MAX_KEYRING_WORKERS_PER_KEY: usize = 2;
+#[cfg(target_os = "macos")]
+const MACOS_ITEM_NOT_FOUND: i32 = -25300;
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
 const DBUS_SERVICE_MISSING: [&str; 5] = [
     "org.freedesktop.DBus.Error.ServiceUnknown",
@@ -65,9 +76,16 @@ pub trait Keychain: Send + Sync {
     fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error>;
 }
 
-pub struct SystemKeychain;
+static SYSTEM_KEYCHAIN: LazyLock<Arc<SealedKeychain>> =
+    LazyLock::new(|| Arc::new(SealedKeychain::in_user_data_dir(Arc::new(OsKeychain))));
 
-impl Keychain for SystemKeychain {
+pub fn system() -> Arc<dyn Keychain> {
+    SYSTEM_KEYCHAIN.clone()
+}
+
+struct OsKeychain;
+
+impl Keychain for OsKeychain {
     fn read(
         &self,
         service: &str,
@@ -90,12 +108,39 @@ impl Keychain for SystemKeychain {
         keyring::Entry::new(service, account)?.set_secret(bytes)
     }
 
+    #[cfg(target_os = "macos")]
+    fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error> {
+        match delete_from_user_keychain(service, account) {
+            Ok(()) => Ok(()),
+            Err(error) if error.code() == MACOS_ITEM_NOT_FOUND => Ok(()),
+            Err(error) => Err(keyring::Error::PlatformFailure(Box::new(error))),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
     fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error> {
         match keyring::Entry::new(service, account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(error),
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn delete_from_user_keychain(
+    service: &str,
+    account: &str,
+) -> std::result::Result<(), security_framework::base::Error> {
+    use security_framework::item::{ItemClass, ItemSearchOptions};
+    use security_framework::os::macos::keychain::{SecKeychain, SecPreferencesDomain};
+
+    let keychain = SecKeychain::default_for_domain(SecPreferencesDomain::User)?;
+    ItemSearchOptions::new()
+        .keychains(&[keychain])
+        .class(ItemClass::generic_password())
+        .service(service)
+        .account(account)
+        .delete()
 }
 
 static ANSWERS: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::Sender::new(0));
@@ -130,6 +175,7 @@ pub fn ask_again() -> Result<()> {
     let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
     let now = Instant::now();
     state.values_mut().for_each(|gate| gate.retry_at = now);
+    sealed::ask_again();
     Ok(())
 }
 
@@ -143,7 +189,7 @@ fn unavailable(reason: CredentialStoreUnavailableReason) -> Error {
 
 fn cooldown(reason: CredentialStoreUnavailableReason) -> Duration {
     match reason {
-        Slow => Duration::ZERO,
+        Slow | Unopenable => Duration::ZERO,
         _ => CREDENTIAL_STORE_COOLDOWN,
     }
 }
@@ -175,15 +221,20 @@ fn finish_mutation(gate: &mut Gate, kind: AccessKind) -> Result<()> {
 fn platform_reason(error: &keyring::Error) -> CredentialStoreUnavailableReason {
     use CredentialStoreUnavailableReason::*;
 
-    match std::error::Error::source(error) {
+    let cause = std::error::Error::source(error);
+    if let Some(sealed) = cause.and_then(|cause| cause.downcast_ref::<sealed::SealedFailure>()) {
+        return sealed.0;
+    }
+    match cause {
         #[cfg(target_os = "macos")]
         Some(cause) => {
             const USER_CANCELED: i32 = -128;
+            const AUTHORIZATION_FAILED: i32 = -25293;
             const INTERACTION_NOT_ALLOWED: i32 = -25308;
             const INTERACTION_REQUIRED: i32 = -25315;
             match cause.downcast_ref::<security_framework::base::Error>().map(|error| error.code())
             {
-                Some(USER_CANCELED) => Denied,
+                Some(USER_CANCELED | AUTHORIZATION_FAILED) => Denied,
                 Some(INTERACTION_NOT_ALLOWED) => Locked,
                 Some(INTERACTION_REQUIRED) => PromptPending,
                 _ => Unrecognised,
@@ -206,11 +257,25 @@ fn platform_reason(error: &keyring::Error) -> CredentialStoreUnavailableReason {
 }
 
 pub fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>> {
-    read_kind(service, account, AccessKind::Read, Arc::new(SystemKeychain))
+    read_kind(service, account, AccessKind::Read, system())
+}
+
+pub fn sign_in_file_path() -> Result<PathBuf> {
+    Ok(store::SignInFile::in_user_data_dir()?.path().to_path_buf())
+}
+
+pub fn set_unopened_aside() -> Result<Option<PathBuf>> {
+    let sealed = Arc::clone(&SYSTEM_KEYCHAIN);
+    let kind = AccessKind::Mutation;
+    let moved = access(SIGN_IN_KEY_SERVICE, "", kind, CREDENTIAL_STORE_DEADLINE, move || {
+        Ok(sealed.set_unopened_aside()?.map(|path| path.into_os_string().into_vec()))
+    })
+    .map_err(unfinished)?;
+    Ok(moved.map(|bytes| PathBuf::from(OsString::from_vec(bytes))))
 }
 
 pub fn read_fresh(service: &str, account: &str) -> Result<Option<Vec<u8>>> {
-    read_fresh_with(service, account, Arc::new(SystemKeychain))
+    read_fresh_with(service, account, system())
 }
 
 pub fn read_fresh_with(
@@ -237,7 +302,7 @@ fn read_kind(
 }
 
 pub fn write(service: &str, account: &str, bytes: &[u8]) -> Result<()> {
-    write_with(service, account, bytes, Arc::new(SystemKeychain))
+    write_with(service, account, bytes, system())
 }
 
 pub fn write_with(
@@ -255,7 +320,7 @@ pub fn write_guarded(
     bytes: &[u8],
     guard: CredentialMutationGuard,
 ) -> Result<()> {
-    write_guarded_with(service, account, bytes, Arc::new(SystemKeychain), guard)
+    write_guarded_with(service, account, bytes, system(), guard)
 }
 
 pub fn write_guarded_with(
@@ -300,7 +365,7 @@ fn write_kind(
 }
 
 pub fn delete(service: &str, account: &str) -> Result<()> {
-    delete_with(service, account, Arc::new(SystemKeychain))
+    delete_with(service, account, system())
 }
 
 pub fn delete_with(service: &str, account: &str, keychain: Arc<dyn Keychain>) -> Result<()> {
@@ -308,7 +373,7 @@ pub fn delete_with(service: &str, account: &str, keychain: Arc<dyn Keychain>) ->
 }
 
 pub fn delete_guarded(service: &str, account: &str, guard: CredentialMutationGuard) -> Result<()> {
-    delete_guarded_with(service, account, Arc::new(SystemKeychain), guard)
+    delete_guarded_with(service, account, system(), guard)
 }
 
 pub fn delete_guarded_with(

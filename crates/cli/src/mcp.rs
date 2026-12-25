@@ -326,9 +326,10 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 10] = [
     "repo.settings.show",
     "repo.settings.set",
 ];
-const EXCLUDED_OPERATOR_TOOLS: [&str; 12] = [
+const EXCLUDED_OPERATOR_TOOLS: [&str; 13] = [
     "account.model",
     "account.gitvane",
+    "account.set-aside-sign-ins",
     "agent.run.attach",
     "remote-host.connect",
     "remote-host.reopen",

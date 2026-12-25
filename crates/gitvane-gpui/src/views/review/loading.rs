@@ -478,7 +478,8 @@ impl ReviewView {
     }
 
     pub(super) fn repository_unlinked(&self) -> bool {
-        self.linked.is_none() && self.stack == ReviewStackNav::Unlinked
+        self.linked.is_none()
+            && matches!(self.stack, ReviewStackNav::Unlinked | ReviewStackNav::Found { .. })
     }
 
     pub(super) fn notice_once(
@@ -627,7 +628,7 @@ impl ReviewView {
                         }
                         view.linked = Some(linked);
                         view.load_review_hotspots(path.clone(), cx);
-                        view.load_review_stack(path.clone(), cx);
+                        view.load_review_stack(Some(path.clone()), cx);
                         view.load_agent_runs(path.clone(), cx);
                         view.load_ownership_gaps(path, cx);
                         view.load_dependencies(cx);
@@ -637,7 +638,10 @@ impl ReviewView {
                         view.reset_blame();
                         view.linked = None;
                         view.notes = None;
-                        view.stack = ReviewStackNav::Unlinked;
+                        if !matches!(view.stack, ReviewStackNav::Found { .. }) {
+                            view.stack = ReviewStackNav::Unlinked;
+                        }
+                        view.load_review_stack(None, cx);
                         view.agent_runs.clear();
                         view.ownership.reset();
                     }
@@ -720,18 +724,34 @@ impl ReviewView {
         }
     }
 
-    fn load_review_stack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    fn load_review_stack(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         let generation = self.model.generation();
-        let loading = self.runtime.read_stack_listing(path);
+        let local = path.map(|path| self.runtime.read_stack_listing(path));
+        let remote = self.runtime.review_stacks(self.model.target().workspace_review());
+        let loading = async move {
+            let local = match local {
+                Some(listing) => Some(listing.await?),
+                None => None,
+            };
+            Ok((local, remote.await))
+        };
         self.spawn_model_tracked(
             copy::JOB_LOADING_REVIEW_STACK,
             generation,
             loading,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(listing) => {
-                    view.stack = ReviewStackNav::from_stacks(
-                        &listing.stacks,
+                Ok((local, remote)) => {
+                    let remote = match remote {
+                        Ok(stacks) => stacks,
+                        Err(error) => {
+                            view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
+                            Vec::new()
+                        }
+                    };
+                    view.stack = ReviewStackNav::from_sources(
+                        local.as_ref().map(|listing| listing.stacks.as_slice()),
+                        &remote,
                         view.model.target(),
                         &view.stack,
                     );

@@ -17,7 +17,9 @@ use tokio::sync::broadcast;
 
 use crate::atoms::{ScrollRegion, press_if, text_action};
 use crate::copy;
-use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, TOAST_SCROLL_ID, toast_action_selector};
+use crate::element_ids::{
+    TOAST_ACTION_ID, TOAST_BESIDE_ACTION_ID, TOAST_HOST_ID, TOAST_SCROLL_ID, toast_action_selector,
+};
 use crate::jobs::{BackgroundJobs, is_endpoint_unsupported, is_superseded};
 use crate::model::{SyntaxFailure, WorktreeFailure, companion_action_line, take_syntax_failures};
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
@@ -334,11 +336,20 @@ pub struct ToastAction {
     handler: ToastHandler,
     dismissed: Option<DismissHandler>,
     job: Option<(Entity<BackgroundJobs>, &'static str)>,
+    beside: Option<Box<ToastAction>>,
 }
 
 impl ToastAction {
     pub fn new(label: &'static str, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { label, handler: Rc::new(handler), dismissed: None, job: None }
+        Self { label, handler: Rc::new(handler), dismissed: None, job: None, beside: None }
+    }
+
+    pub fn beside(self, other: Self) -> Self {
+        Self { beside: Some(Box::new(other)), ..self }
+    }
+
+    pub fn each(&self) -> impl Iterator<Item = &Self> {
+        std::iter::successors(Some(self), |action| action.beside.as_deref())
     }
 
     pub fn when_dismissed(self, handler: impl Fn(&mut App) + 'static) -> Self {
@@ -444,6 +455,7 @@ pub struct MessageCentre {
     open_requested: bool,
     acknowledged: Vec<MessageKey>,
     ask_again: Option<ToastAction>,
+    set_aside: Option<ToastAction>,
 }
 
 impl MessageCentre {
@@ -454,6 +466,7 @@ impl MessageCentre {
             next_id: 0,
             open_requested: false,
             ask_again: None,
+            set_aside: None,
             acknowledged: Vec::new(),
         }
     }
@@ -608,8 +621,9 @@ impl MessageCentre {
         }
     }
 
-    pub fn offer_ask_again(&mut self, action: ToastAction) {
-        self.ask_again = Some(action);
+    pub fn offer_keychain_actions(&mut self, ask_again: ToastAction, set_aside: ToastAction) {
+        self.set_aside = Some(set_aside.beside(ask_again.clone()));
+        self.ask_again = Some(ask_again);
     }
 
     pub fn push_keychain(
@@ -631,6 +645,8 @@ impl MessageCentre {
         };
         let (severity, action) = if reason.is_waiting() {
             (MessageSeverity::Warning, None)
+        } else if reason == CredentialStoreUnavailableReason::Unopenable {
+            (MessageSeverity::Error, self.set_aside.clone())
         } else {
             (MessageSeverity::Error, self.ask_again.clone())
         };
@@ -1194,20 +1210,29 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = toast.id;
-        let action = toast.action.map(|action| {
-            let (label, busy) = (action.shown_label(cx), action.busy(cx));
-            text_action(
-                (TOAST_ACTION_ID, id as usize),
-                label,
-                press_if(
-                    !busy,
-                    cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.run_toast_action(id, &action, window, cx);
-                    }),
-                ),
-            )
-            .debug_selector(move || toast_action_selector(id))
-        });
+        let actions = toast
+            .action
+            .iter()
+            .flat_map(ToastAction::each)
+            .cloned()
+            .zip([TOAST_ACTION_ID, TOAST_BESIDE_ACTION_ID])
+            .map(|(action, element)| {
+                let (label, busy) = (action.shown_label(cx), action.busy(cx));
+                text_action(
+                    (element, id as usize),
+                    label,
+                    press_if(
+                        !busy,
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.run_toast_action(id, &action, window, cx);
+                        }),
+                    ),
+                )
+                .when(element == TOAST_ACTION_ID, |button| {
+                    button.debug_selector(move || toast_action_selector(id))
+                })
+            })
+            .collect();
         let props = ToastCardProps {
             id,
             kind: toast.kind,
@@ -1216,7 +1241,7 @@ impl MessageCentre {
             details_open: toast.details_open,
             details_max_height_px,
             count: toast.entries.len(),
-            action,
+            actions,
         };
         toast_card(
             props,

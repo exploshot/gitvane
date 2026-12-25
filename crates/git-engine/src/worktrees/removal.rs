@@ -797,6 +797,7 @@ pub fn preview_worktree_removal_with_branch(
         removed_worktree_paths: vec![worktree_path],
         truncated,
         blockers,
+        loss: None,
     })
 }
 

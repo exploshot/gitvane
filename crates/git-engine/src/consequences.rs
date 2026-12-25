@@ -22,17 +22,7 @@ pub fn preview_destructive_operation(
 ) -> Result<OperationConsequence> {
     let mut preview = match operation {
         DestructiveOperation::HistoryEdit { .. } | DestructiveOperation::RewriteRange { .. } => {
-            Ok(OperationConsequence {
-                operation: operation.clone(),
-                remote_rewrite: None,
-                discarded_commits: Vec::new(),
-                deleted_refs: Vec::new(),
-                discarded_paths: Vec::new(),
-                changed_paths: Vec::new(),
-                removed_worktree_paths: Vec::new(),
-                truncated: false,
-                blockers: Vec::new(),
-            })
+            Ok(OperationConsequence::unchanged(operation.clone()))
         }
         DestructiveOperation::ResetHard { branch_name, target_oid } => {
             reset_hard_consequence(repo_path, branch_name, target_oid)
@@ -51,6 +41,12 @@ pub fn preview_destructive_operation(
                     branch_name: branch_name.clone(),
                 },
             )
+        }
+        DestructiveOperation::DeleteBranches { .. }
+        | DestructiveOperation::DeleteTag { .. }
+        | DestructiveOperation::DropStash { .. }
+        | DestructiveOperation::DiscardFiles { .. } => {
+            crate::deletion_loss::preview(repo_path, operation, checkpoint)
         }
     }?;
     let repo = crate::repository::open_repository(repo_path)?;

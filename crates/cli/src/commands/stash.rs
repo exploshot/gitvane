@@ -1,3 +1,4 @@
+use super::git::loss_text;
 use crate::reply::{
     Failure, OperationResult, Output, expect_mutation, expect_read, result_mismatch,
 };
@@ -8,8 +9,8 @@ use git_engine::{MAX_STATUS_SNAPSHOT_PATHS, StatusIdentity, StatusSnapshot};
 use serde::Serialize;
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
-    DiffFile, DiffFileStats, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
-    StashSaveRequest, StatusEntry,
+    DestructiveOperation, DiffFile, DiffFileStats, StashApplyRequest, StashDropRequest, StashEntry,
+    StashPopRequest, StashSaveRequest, StatusEntry,
 };
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -344,10 +345,13 @@ fn same_status(before: &StatusEntry, after: &StatusEntry) -> bool {
 
 async fn drop_stash(target: &Target, reference: Option<&str>) -> Result<Output, Failure> {
     let entry = resolve_entry(target, reference, DROP_OPERATION).await?;
+    let operation = DestructiveOperation::DropStash { oid: entry.oid.clone() };
+    let loss = loss_text(target, operation).await;
     let request = StashDropRequest { index: entry.index, oid: entry.oid };
     let result = target.mutate(MutationOperation::DropStash { request }).await?;
     expect_mutation!(&result, DropStash(listing), DROP_COMMAND);
-    Output::new(DROP_COMMAND, &result, views::stashes(listing))
+    let output = Output::new(DROP_COMMAND, &result, views::stashes(listing))?;
+    Ok(output.with_warning(Some(loss)))
 }
 
 async fn resolve_entry(

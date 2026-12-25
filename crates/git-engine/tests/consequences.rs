@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, path::PathBuf};
 use common::{commit_all, scratch_repo_path, write_file};
 use git_engine::preview_destructive_operation;
 use git2::{Oid, Repository};
-use shared_types::DestructiveOperation;
+use shared_types::{DeletionLoss, DestructiveOperation};
 use test_support::stage;
 
 const TYPES_SOURCE: &str = include_str!("../../shared-types/src/lib.rs");
@@ -118,6 +118,63 @@ fn remove_worktree_with_branch(worktree_path: &str) -> DestructiveOperation {
     }
 }
 
+const ORPHAN_BRANCH: &str = "orphan";
+const HELD_TAG: &str = "held";
+const UNTRACKED_FILE: &str = "gamma.txt";
+const CHANGED_CONTENT: &str = "changed\n";
+
+fn deletion_operations(fixture: &Fixture) -> [DestructiveOperation; 4] {
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let tip = fixture.repo.find_commit(fixture.tip).unwrap();
+    let orphan = fixture
+        .repo
+        .commit(None, &signature, &signature, ORPHAN_BRANCH, &tip.tree().unwrap(), &[&tip])
+        .unwrap();
+    let orphan = fixture.repo.find_commit(orphan).unwrap();
+    fixture.repo.branch(ORPHAN_BRANCH, &orphan, false).unwrap();
+    fixture.repo.tag_lightweight(HELD_TAG, orphan.as_object(), false).unwrap();
+    write_file(&fixture.path, FILE_A, CHANGED_CONTENT);
+    write_file(&fixture.path, UNTRACKED_FILE, CHANGED_CONTENT);
+    let stash = Repository::open(&fixture.path)
+        .unwrap()
+        .stash_save(&signature, "wip", Some(git2::StashFlags::INCLUDE_UNTRACKED))
+        .unwrap();
+    write_file(&fixture.path, FILE_B, CHANGED_CONTENT);
+    [
+        DestructiveOperation::DeleteBranches { branch_names: vec![ORPHAN_BRANCH.to_string()] },
+        DestructiveOperation::DeleteTag { name: HELD_TAG.to_string() },
+        DestructiveOperation::DropStash { oid: stash.to_string() },
+        DestructiveOperation::DiscardFiles { paths: vec![FILE_B.to_string()] },
+    ]
+}
+
+#[test]
+fn deletion_previews_say_what_would_be_lost() {
+    let fixture = Fixture::new("consequences-deletion");
+    let previews = deletion_operations(&fixture).map(|operation| {
+        preview_destructive_operation(fixture.repo_path(), &operation, &|| Ok(())).unwrap()
+    });
+    let lost = previews.each_ref().map(|preview| preview.discarded_commits.len());
+    assert_eq!(lost, [0, 0, 0, 0], "the tag still holds the orphan commit");
+    assert_eq!(
+        previews.map(|preview| preview.loss.unwrap()),
+        [
+            DeletionLoss::Branches { merged: Some(false), published: false },
+            DeletionLoss::Tag { commit_reachable: Some(true) },
+            DeletionLoss::Stash { files: 2, only_copy: true },
+            DeletionLoss::Files { files: 1, bytes: CHANGED_CONTENT.len() as u64, kept: true },
+        ]
+    );
+    fixture.repo.find_reference(&format!("refs/tags/{HELD_TAG}")).unwrap().delete().unwrap();
+    let alone = preview_destructive_operation(
+        fixture.repo_path(),
+        &DestructiveOperation::DeleteBranches { branch_names: vec![ORPHAN_BRANCH.to_string()] },
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(alone.discarded_commits.len(), 1);
+}
+
 #[test]
 fn every_destructive_operation_variant_reaches_a_preview() {
     let fixture = Fixture::new("consequences-coverage");
@@ -135,6 +192,12 @@ fn every_destructive_operation_variant_reaches_a_preview() {
 
     let mut exercised = BTreeSet::new();
     for operation in &operations {
+        preview_destructive_operation(fixture.repo_path(), operation, &|| Ok(()))
+            .expect("every variant must dispatch to a preview");
+        let value = serde_json::to_value(operation).unwrap();
+        exercised.insert(value["kind"].as_str().unwrap().to_owned());
+    }
+    for operation in &deletion_operations(&fixture) {
         preview_destructive_operation(fixture.repo_path(), operation, &|| Ok(()))
             .expect("every variant must dispatch to a preview");
         let value = serde_json::to_value(operation).unwrap();

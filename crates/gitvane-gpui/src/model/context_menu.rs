@@ -1655,13 +1655,47 @@ impl ContextMenu {
                 commit_oid: tip(&open.target)?.sha.to_owned(),
                 mainline_parent_index: open.confirm?.mainline,
             },
+            C::Delete => DestructiveOperation::DeleteBranches {
+                branch_names: match &open.target {
+                    ContextTarget::Branch(branch, _) => vec![branch.name.clone()],
+                    _ => return None,
+                },
+            },
+            C::DeleteFolderBranches => DestructiveOperation::DeleteBranches {
+                branch_names: match &open.target {
+                    ContextTarget::Folder { deletion: Some(deletion), .. } => {
+                        deletion.branches.iter().map(|branch| branch.name.clone()).collect()
+                    }
+                    _ => return None,
+                },
+            },
+            C::DeleteTag => match &open.target {
+                ContextTarget::Tag(name) => DestructiveOperation::DeleteTag { name: name.clone() },
+                _ => return None,
+            },
+            C::DropStash => match &open.target {
+                ContextTarget::Stash(entry) => {
+                    DestructiveOperation::DropStash { oid: entry.oid.clone() }
+                }
+                _ => return None,
+            },
+            C::RestoreFile => match &open.target {
+                ContextTarget::WorkingFile { path, .. } => {
+                    DestructiveOperation::DiscardFiles { paths: vec![path.clone()] }
+                }
+                _ => return None,
+            },
             _ => return None,
         };
         let checks_remote = matches!(command, C::EditMessage | C::DropCommit);
-        open.preview = Some(Preview {
-            head: head_tip(head),
-            read: ConsequenceRead::Pending { checks_remote },
-        });
+        let read = match operation {
+            DestructiveOperation::DeleteBranches { .. }
+            | DestructiveOperation::DeleteTag { .. }
+            | DestructiveOperation::DropStash { .. }
+            | DestructiveOperation::DiscardFiles { .. } => ConsequenceRead::Checking,
+            _ => ConsequenceRead::Pending { checks_remote },
+        };
+        open.preview = Some(Preview { head: head_tip(head), read });
         Some((self.generation, operation, checks_remote))
     }
 
@@ -1669,7 +1703,12 @@ impl ContextMenu {
         let current = self.generation;
         let open = self.open.as_mut().filter(|_| generation == current);
         if let Some(preview) = open.and_then(|open| open.preview.as_mut()) {
-            preview.read = read;
+            preview.read = match (&preview.read, read) {
+                (ConsequenceRead::Checking, ConsequenceRead::Failed { .. }) => {
+                    ConsequenceRead::Unchecked
+                }
+                (_, read) => read,
+            };
         }
     }
 

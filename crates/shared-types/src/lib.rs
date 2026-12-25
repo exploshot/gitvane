@@ -2139,6 +2139,28 @@ pub enum DestructiveOperation {
         #[serde(rename = "branchName")]
         branch_name: String,
     },
+    DeleteBranches {
+        #[serde(rename = "branchNames")]
+        branch_names: Vec<String>,
+    },
+    DeleteTag {
+        name: String,
+    },
+    DropStash {
+        oid: String,
+    },
+    DiscardFiles {
+        paths: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum DeletionLoss {
+    Branches { merged: Option<bool>, published: bool },
+    Tag { commit_reachable: Option<bool> },
+    Stash { files: usize, only_copy: bool },
+    Files { files: usize, bytes: u64, kept: bool },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -2188,6 +2210,75 @@ pub struct OperationConsequence {
     pub blockers: Vec<ConsequenceBlocker>,
     #[serde(default)]
     pub remote_rewrite: Option<RemoteRewrite>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss: Option<DeletionLoss>,
+}
+
+impl OperationConsequence {
+    pub fn unchanged(operation: DestructiveOperation) -> Self {
+        Self {
+            operation,
+            discarded_commits: Vec::new(),
+            deleted_refs: Vec::new(),
+            discarded_paths: Vec::new(),
+            changed_paths: Vec::new(),
+            removed_worktree_paths: Vec::new(),
+            truncated: false,
+            blockers: Vec::new(),
+            remote_rewrite: None,
+            loss: None,
+        }
+    }
+
+    pub fn loss_sentences(&self) -> Vec<String> {
+        let Some(loss) = &self.loss else {
+            return Vec::new();
+        };
+        let at_least = if self.truncated { "At least " } else { "" };
+        match loss {
+            DeletionLoss::Branches { merged, published } => vec![
+                match self.discarded_commits.len() {
+                    0 => "No commits are lost: another branch, tag or HEAD keeps them.".to_owned(),
+                    lost => {
+                        format!("{at_least}{lost} commit(s) would be reachable from nowhere else.")
+                    }
+                },
+                match merged {
+                    Some(true) => "Merged: yes.",
+                    Some(false) => "Merged: no.",
+                    None => "Merged: not known.",
+                }
+                .to_owned(),
+                if *published { "Published: yes." } else { "Published: no." }.to_owned(),
+            ],
+            DeletionLoss::Tag { commit_reachable } => vec![
+                match commit_reachable {
+                    Some(true) => "The tagged commit stays reachable without this tag.",
+                    Some(false) => "Nothing else reaches the tagged commit.",
+                    None => "Whether the tagged object stays reachable is not known.",
+                }
+                .to_owned(),
+            ],
+            DeletionLoss::Stash { files, only_copy } => vec![
+                format!("{at_least}{files} file(s) are in this stash."),
+                if *only_copy {
+                    "No branch or tag holds these changes: this is the only copy."
+                } else {
+                    "A branch or tag also holds this commit."
+                }
+                .to_owned(),
+            ],
+            DeletionLoss::Files { files, bytes, kept } => vec![
+                format!("{at_least}{files} file(s), {bytes} bytes on disk."),
+                if *kept {
+                    "A copy is kept under Discarded changes."
+                } else {
+                    "Too large to keep a copy under Discarded changes."
+                }
+                .to_owned(),
+            ],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

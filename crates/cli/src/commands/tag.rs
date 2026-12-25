@@ -1,9 +1,10 @@
+use super::git::loss_text;
 use crate::commands::revision::resolve_revision;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
-use shared_types::{TagAnnotation, TagCreateRequest};
+use shared_types::{DestructiveOperation, TagAnnotation, TagCreateRequest};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
@@ -45,9 +46,12 @@ pub async fn run(command: TagCommand, target: &Target) -> Result<Output, Failure
             Output::new(LIST_COMMAND, &result, views::tags(tags))
         }
         TagCommand::Delete { name } => {
+            let operation = DestructiveOperation::DeleteTag { name: name.clone() };
+            let loss = loss_text(target, operation).await;
             let result = target.mutate(MutationOperation::DeleteTag { name: name.clone() }).await?;
             expect_mutation!(&result, DeleteTag(()), DELETE_COMMAND);
-            Output::new(DELETE_COMMAND, &result, views::tag_deleted(&name))
+            let output = Output::new(DELETE_COMMAND, &result, views::tag_deleted(&name))?;
+            Ok(output.with_warning(Some(loss)))
         }
         TagCommand::Create { name, target: revision, message, sign } => {
             create(target, name, revision, message, sign).await

@@ -12,6 +12,8 @@ pub enum ConsequenceRead {
     Pending { checks_remote: bool },
     Ready(Box<OperationConsequence>),
     Failed { checks_remote: bool },
+    Checking,
+    Unchecked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +42,10 @@ impl ConsequenceView {
         Self { confirmable: false, reserves_space: true, ..Self::none() }
     }
 
+    fn pending_line(line: &'static str) -> Self {
+        Self { lines: vec![line.into()], reserves_space: true, ..Self::none() }
+    }
+
     pub fn with_branch_protection(mut self, protected: Option<bool>) -> Self {
         self.prefer_revert |= self.rewrites_published && protected == Some(true);
         self
@@ -59,6 +65,8 @@ impl ConsequenceView {
                 reserves_space: true,
                 ..Self::none()
             },
+            ConsequenceRead::Checking => Self::pending_line(copy::LOSS_CHECK_PENDING),
+            ConsequenceRead::Unchecked => Self::pending_line(copy::LOSS_CHECK_UNKNOWN),
             ConsequenceRead::Ready(consequence) => Self {
                 prefer_revert: consequence.remote_rewrite.as_ref().is_some_and(|warning| {
                     warning.touches_default_branch == Some(true) && warning.published_commits > 0
@@ -100,6 +108,7 @@ fn consequence_lines(consequence: &OperationConsequence) -> Vec<SharedString> {
         .map(|warning| warning.warning_text(current_fetch_note(warning).as_deref()))
         .into_iter()
         .filter(|line| !line.is_empty())
+        .chain(consequence.loss_sentences())
         .chain(sections.into_iter().filter(|(_, entries)| !entries.is_empty()).flat_map(
             |(label, entries)| {
                 std::iter::once(copy::consequence_heading(label, entries.len())).chain(entries)
@@ -124,7 +133,9 @@ impl RemoteRewriteNote {
     pub fn of(read: &ConsequenceRead) -> Option<Self> {
         match read {
             ConsequenceRead::Pending { checks_remote: false }
-            | ConsequenceRead::Failed { checks_remote: false } => None,
+            | ConsequenceRead::Failed { checks_remote: false }
+            | ConsequenceRead::Checking
+            | ConsequenceRead::Unchecked => None,
             ConsequenceRead::Pending { checks_remote: true } => {
                 Some(Self::same(copy::REMOTE_CHECK_PENDING))
             }

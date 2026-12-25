@@ -36,6 +36,7 @@ mod conflicts;
 mod consequences;
 mod credential_config;
 mod credentials;
+mod deletion_loss;
 mod diff;
 mod diff_context;
 mod diff_stats;

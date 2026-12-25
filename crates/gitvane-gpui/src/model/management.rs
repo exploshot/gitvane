@@ -923,6 +923,12 @@ impl ManagementModel {
     }
 
     pub fn set_consequence(&mut self, worktree_path: &str, generation: u64, read: ConsequenceRead) {
+        let read = match (self.pending, read) {
+            (Some(Pending::DropStash), ConsequenceRead::Failed { .. }) => {
+                ConsequenceRead::Unchecked
+            }
+            (_, read) => read,
+        };
         match self.consequence.as_mut() {
             Some(tracked)
                 if tracked.generation == generation && tracked.worktree_path == worktree_path =>
@@ -939,6 +945,13 @@ impl ManagementModel {
     }
 
     fn consequence_view_for(&self, pending: Pending) -> ConsequenceView {
+        if matches!(pending, Pending::DropStash) {
+            return self
+                .consequence
+                .as_ref()
+                .filter(|tracked| self.pending_subject.as_ref() == Some(&tracked.worktree_path))
+                .map_or_else(ConsequenceView::none, |tracked| tracked.view.clone());
+        }
         let Pending::RemoveWorktreeWithBranch(index) = pending else {
             return ConsequenceView::none();
         };
@@ -1036,9 +1049,24 @@ impl ManagementModel {
             .collect()
     }
 
-    pub fn request_drop(&mut self, index: usize, stashes: &[StashEntry]) {
+    pub fn request_drop(
+        &mut self,
+        index: usize,
+        stashes: &[StashEntry],
+    ) -> Option<ConsequenceRequest> {
         self.pending_subject = stashes.get(index).map(|stash| stash.oid.clone());
         self.pending = Some(Pending::DropStash);
+        self.consequence = None;
+        let oid = self.pending_subject.clone()?;
+        self.consequence_generation = self.consequence_generation.saturating_add(1);
+        let generation = self.consequence_generation;
+        self.consequence = Some(TrackedConsequence {
+            worktree_path: oid.clone(),
+            generation,
+            view: ConsequenceView::of(&ConsequenceRead::Checking),
+        });
+        let operation = DestructiveOperation::DropStash { oid: oid.clone() };
+        Some(ConsequenceRequest { operation, worktree_path: oid, generation })
     }
 
     pub fn request_submodule_removal(&mut self, index: usize) {

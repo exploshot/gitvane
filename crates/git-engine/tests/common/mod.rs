@@ -1,6 +1,8 @@
 use test_support::{commit_blob_tree, commit_child_tree};
 pub mod bare_remote;
 #[cfg(unix)]
+pub mod git_twin;
+#[cfg(unix)]
 pub mod script_fixture;
 #[cfg(unix)]
 pub mod terminal_sync;

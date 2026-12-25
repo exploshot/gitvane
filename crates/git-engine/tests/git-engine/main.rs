@@ -10,6 +10,9 @@ mod agent_worktrees;
 mod anchor_source;
 #[path = "../bisect.rs"]
 mod bisect;
+#[cfg(unix)]
+#[path = "../bisect_twin.rs"]
+mod bisect_twin;
 #[path = "../branch_fast_forward.rs"]
 mod branch_fast_forward;
 #[path = "../branch_hygiene.rs"]
@@ -66,6 +69,9 @@ mod commit_row_actions;
 mod commit_subprocess_environment;
 #[path = "../commit_timezone.rs"]
 mod commit_timezone;
+#[cfg(unix)]
+#[path = "../commit_twin.rs"]
+mod commit_twin;
 #[path = "../common/mod.rs"]
 pub mod common;
 #[path = "../conflicted_index_paths.rs"]

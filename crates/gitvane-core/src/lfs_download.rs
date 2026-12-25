@@ -21,8 +21,8 @@ const LFS_BLOCKING_TASK_FAILED: &str = "a Git LFS download's blocking work could
 const DOWNLOAD_CANCEL_REASON: &str = "the Git LFS object download was cancelled";
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-const MAX_CONCURRENT_LFS_DOWNLOADS: usize = 4;
-const BATCH_CREDENTIAL_KINDS: AllowedCredentialKinds = AllowedCredentialKinds {
+pub(crate) const MAX_CONCURRENT_LFS_DOWNLOADS: usize = 4;
+pub(crate) const BATCH_CREDENTIAL_KINDS: AllowedCredentialKinds = AllowedCredentialKinds {
     default_helper: true,
     username: false,
     ssh_agent: false,
@@ -97,17 +97,17 @@ fn lock_poisoned() -> Error {
     Error::Ipc { detail: LFS_DOWNLOADS_LOCK_POISONED.to_owned() }
 }
 
-fn blocking_task_failed() -> Error {
+pub(crate) fn blocking_task_failed() -> Error {
     Error::Ipc { detail: LFS_BLOCKING_TASK_FAILED.to_owned() }
 }
 
-async fn run_blocking<T: Send + 'static>(
+pub(crate) async fn run_blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
     tokio::task::spawn_blocking(work).await.map_err(|_| blocking_task_failed())?
 }
 
-fn cancelled(query_key: &str) -> Error {
+pub(crate) fn cancelled(query_key: &str) -> Error {
     Error::JobCancelled {
         query_key: query_key.to_owned(),
         sequence: 0,
@@ -122,7 +122,7 @@ async fn watch_for_cancel(progress: &dyn LfsProgress) {
     }
 }
 
-async fn racing_cancel<T>(
+pub(crate) async fn racing_cancel<T>(
     progress: &dyn LfsProgress,
     query_key: &str,
     future: impl Future<Output = Result<T>>,

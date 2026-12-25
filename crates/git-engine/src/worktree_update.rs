@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use git2::{
     Delta, Diff, Index, IndexEntry, IndexEntryExtendedFlag, IndexEntryFlag, IndexTime, Oid,
@@ -18,6 +18,7 @@ use crate::checkout_filters::{recovery_path, restoring_on_failure, write_filtere
 use crate::discard::{GITLINK_MODE, LINK_MODE, index_entry};
 use crate::external_filter::{FilterUse, commit_index, with_filter_session};
 use crate::git_environment::optional_config;
+use crate::lfs_fetch::LfsFetches;
 use crate::open_change::IndexLock;
 use crate::path_identity::encode;
 use crate::repository::git_err;
@@ -58,13 +59,62 @@ pub(crate) fn update_worktree(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let diff = repo.diff_tree_to_tree(previous, Some(tree), None).map_err(failed)?;
+    let fetches = fetch_before_lock(repo, &diff, tree, environment)?;
     let (mut index, lock) = IndexLock::take(repo, OPERATION)?;
     let mut changes = changes(&diff)?;
     retain_unapplied(&index, &mut changes)?;
     let sparse = SparsePatterns::read(repo, &index)?;
     refuse_lost_work(repo, &changes, &sparse)?;
     let update = Update { repo, previous, tree, changes: &changes, sparse: &sparse };
-    restoring_on_failure(repo, &diff, environment, || update.apply(&mut index, lock, environment))
+    restoring_on_failure(repo, &diff, environment, || {
+        update.apply(&mut index, lock, environment, fetches)
+    })
+}
+
+fn fetch_before_lock(
+    repo: &Repository,
+    diff: &Diff<'_>,
+    tree: &Tree<'_>,
+    environment: GitEnvironmentPolicy,
+) -> Result<LfsFetches, Error> {
+    let mut index = repo.index().map_err(failed)?;
+    index.read(false).map_err(failed)?;
+    let mut changes = changes(diff)?;
+    let sparse = SparsePatterns::read(repo, &index)?;
+    let targets = filtered_files(written(&changes, &sparse).iter());
+    let (fetches, missing) =
+        with_filter_session(repo, environment, FilterUse::Checkout, &|| Ok(()), |session| {
+            session.missing_ahead(tree, &targets)
+        })
+        .map_err(filter_failure)?;
+    if missing.is_empty() {
+        return Ok(fetches);
+    }
+    retain_unapplied(&index, &mut changes)?;
+    refuse_lost_work(repo, &changes, &sparse)?;
+    with_filter_session(repo, environment, FilterUse::Checkout, &|| Ok(()), |session| {
+        session.fetch_ahead(fetches, missing)
+    })
+    .map_err(filter_failure)
+}
+
+fn written<'a>(changes: &'a Changes, sparse: &SparsePatterns) -> Vec<(&'a Path, &'a Change)> {
+    changes
+        .iter()
+        .filter(|(path, change)| change.is_written(path, sparse))
+        .map(|(path, change)| (bytes_path(path), change))
+        .collect()
+}
+
+fn filtered_files<'a>(
+    files: impl Iterator<Item = &'a (&'a Path, &'a Change)>,
+) -> Vec<(PathBuf, Oid)> {
+    files
+        .filter_map(|(path, change)| {
+            let (id, mode) = change.new?;
+            (!matches!(mode, LINK_MODE | GITLINK_MODE)).then(|| (path.to_path_buf(), id))
+        })
+        .collect()
 }
 
 pub(crate) fn fill_new_worktree(
@@ -72,13 +122,16 @@ pub(crate) fn fill_new_worktree(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let tree = repo.head().and_then(|head| head.peel_to_tree()).map_err(failed)?;
+    let diff = repo.diff_tree_to_tree(None, Some(&tree), None).map_err(failed)?;
+    let fetches = fetch_before_lock(repo, &diff, &tree, environment)?;
     let (mut index, lock) = IndexLock::take(repo, OPERATION)?;
-    let changes = changes(&repo.diff_tree_to_tree(None, Some(&tree), None).map_err(failed)?)?;
+    let changes = changes(&diff)?;
     let sparse = SparsePatterns::read(repo, &index)?;
     Update { repo, previous: None, tree: &tree, changes: &changes, sparse: &sparse }.apply(
         &mut index,
         lock,
         environment,
+        fetches,
     )
 }
 
@@ -96,29 +149,20 @@ impl Update<'_> {
         index: &mut Index,
         lock: IndexLock,
         environment: GitEnvironmentPolicy,
+        fetches: LfsFetches,
     ) -> Result<(), Error> {
         let Self { repo, previous, tree, changes, sparse } = *self;
-        let written: Vec<_> = changes
-            .iter()
-            .filter(|(path, change)| change.is_written(path, sparse))
-            .map(|(path, change)| (bytes_path(path), change))
-            .collect();
+        let written = written(changes, sparse);
         clear_replaced(repo, &written)?;
         with_filter_session(repo, environment, FilterUse::Checkout, &|| Ok(()), |session| {
+            session.resume(fetches);
             let (attributes, files): (Vec<_>, Vec<_>) = written
                 .iter()
                 .filter(|(_, change)| !is_gitlink(change.new.or(change.old)))
                 .partition(|(path, _)| path.ends_with(ATTRIBUTES_FILE));
             write_files(repo, previous, tree, &attributes)?;
             record(index, &unwritten_attributes(changes, sparse), sparse)?;
-            let targets: Vec<_> = files
-                .iter()
-                .filter_map(|(path, change)| {
-                    let (id, mode) = change.new?;
-                    (mode != LINK_MODE).then(|| (path.to_path_buf(), id))
-                })
-                .collect();
-            session.request_early(repo, &targets)?;
+            session.request_early(repo, &filtered_files(files.iter().copied()))?;
             write_files(repo, previous, tree, &files)
         })
         .map_err(filter_failure)?;

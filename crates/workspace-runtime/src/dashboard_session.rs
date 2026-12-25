@@ -457,7 +457,9 @@ impl DashboardSession {
         job: Option<JobId>,
     ) -> Result<MutationResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
-            return self.reopen.mutate(endpoint, operation).await;
+            let outcome = self.reopen.mutate(endpoint.clone(), operation).await;
+            crate::lfs_files::ask_for_left_files(&self.reopen, endpoint);
+            return outcome;
         }
         execute_guarded_mutation(
             Arc::clone(&self.scope),
@@ -654,12 +656,13 @@ impl DashboardSession {
     ) -> CredentialSettlement<TransportResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
             let early = job.clone();
-            let pending = self.reopen.transport(endpoint, operation, job);
+            let pending = self.reopen.transport(endpoint.clone(), operation, job);
             let result =
                 match early.map_or(Ok(()), |job| self.scheduler.reject_if_cancelled_early(&job)) {
                     Ok(()) => pending.await,
                     Err(error) => Err(error),
                 };
+            crate::lfs_files::ask_for_left_files(&self.reopen, endpoint);
             return CredentialSettlement { result, warning: None };
         }
         let data_dir = match crate::app_data::app_data_dir() {

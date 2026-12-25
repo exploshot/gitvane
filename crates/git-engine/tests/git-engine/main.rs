@@ -132,6 +132,8 @@ mod index_empty_pathspec_callback;
 mod index_lock_retry;
 #[path = "../initial_commit_graph.rs"]
 mod initial_commit_graph;
+#[path = "../lfs_fetch.rs"]
+mod lfs_fetch;
 #[path = "../line_staging.rs"]
 mod line_staging;
 #[path = "../local_check_git_cache.rs"]

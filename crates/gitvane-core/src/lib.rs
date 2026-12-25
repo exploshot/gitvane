@@ -37,6 +37,7 @@ pub mod issue_intake;
 pub mod issue_previews;
 pub mod issue_references;
 pub mod issue_trackers;
+pub mod lfs_checkout;
 pub mod lfs_download;
 pub mod live_jobs;
 pub mod model_providers;

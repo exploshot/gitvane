@@ -108,7 +108,7 @@ fn add_entries(
     Ok(())
 }
 
-fn applies_to(pattern: &str, remote: &Url) -> bool {
+pub(crate) fn applies_to(pattern: &str, remote: &Url) -> bool {
     let parsed = if pattern.contains(SCHEME_SEPARATOR) {
         Url::parse(pattern)
     } else {

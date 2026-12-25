@@ -135,6 +135,7 @@ pub fn retry_automatic_refresh<T>(
     deny_unknown_fields
 )]
 pub enum ReadOperation {
+    LfsFilesLeft {},
     LfsDownloadInfo {
         blob_oid: String,
         preview: shared_types::LfsPreviewUse,
@@ -521,6 +522,7 @@ pub struct RevealRead {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
+    LfsFilesLeft(Vec<String>),
     LfsDownloadInfo(shared_types::RemoteLfsDownloadInfo),
     OwnershipGaps(shared_types::repository_insights::OwnershipGaps),
     MessageInsights(MessageInsights),
@@ -737,6 +739,7 @@ impl ReadOperation {
             Self::DiffFiles { .. } => "list_diff_files",
             Self::DiffStats { .. } => "get_diff_file_stats",
             Self::DiffFile { .. } => "get_diff_file",
+            Self::LfsFilesLeft {} => "read_lfs_files_left",
             Self::LfsDownloadInfo { .. } => "read_lfs_download_info",
             Self::ImageBlob { .. } => "read_image_blob",
             Self::UassetSummary { .. } => "read_uasset_summary",
@@ -866,6 +869,7 @@ impl ReadOperation {
             Self::DiffFiles { .. } => GitOperationKind::DiffFiles,
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFile { .. } => GitOperationKind::Read,
+            Self::LfsFilesLeft {} => GitOperationKind::Read,
             Self::LfsDownloadInfo { .. } => GitOperationKind::Read,
             Self::ImageBlob { .. } => GitOperationKind::Read,
             Self::UassetSummary { .. } => GitOperationKind::Read,
@@ -983,6 +987,7 @@ impl ReadResult {
         into_diff_files => DiffFiles: Vec<DiffFileSummary>,
         into_diff_stats => DiffStats: Vec<DiffFileStats>,
         into_diff_file => DiffFile: DiffFile,
+        into_lfs_files_left => LfsFilesLeft: Vec<String>,
         into_lfs_download_info => LfsDownloadInfo: shared_types::RemoteLfsDownloadInfo,
         into_image_blob => ImageBlob: ImageBlobRead,
         into_uasset_summary => UassetSummary: UassetSummaryRead,
@@ -1139,6 +1144,7 @@ impl ReadResult {
                 | (Self::DiffFiles(_), ReadOperation::DiffFiles { .. })
                 | (Self::DiffStats(_), ReadOperation::DiffStats { .. })
                 | (Self::DiffFile(_), ReadOperation::DiffFile { .. })
+                | (Self::LfsFilesLeft(_), ReadOperation::LfsFilesLeft {})
                 | (Self::LfsDownloadInfo(_), ReadOperation::LfsDownloadInfo { .. })
                 | (Self::ImageBlob(_), ReadOperation::ImageBlob { .. })
                 | (Self::UassetSummary(_), ReadOperation::UassetSummary { .. })
@@ -2233,6 +2239,9 @@ fn dispatch_read(
         ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
             git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
         )),
+        ReadOperation::LfsFilesLeft {} => {
+            crate::lfs_files::take_left_files(Path::new(path)).map(ReadResult::LfsFilesLeft)
+        }
         ReadOperation::LfsDownloadInfo { blob_oid, preview, remote_name } => {
             let object = git_engine::lfs_object_to_download(path, &blob_oid, preview)?;
             let remotes = git_engine::list_remotes(path)?;

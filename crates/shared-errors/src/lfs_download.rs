@@ -14,7 +14,7 @@ pub enum LfsDownloadRefusal {
     NoRemote,
     #[error("this is not a Git LFS pointer")]
     NotAPointer,
-    #[error("the file is larger than the preview limit")]
+    #[error("the file is larger than the limit for this download")]
     TooLarge,
     #[error("the server does not have this file")]
     NotOnServer,

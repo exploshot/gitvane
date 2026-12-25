@@ -8,8 +8,10 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+use gitvane_core::lfs_checkout::LfsTransfer;
 use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
 use shared_errors::{Error, JobCancellationCause, Result};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::copy;
 use crate::messages::{MessageCentre, deliver_from_task};
@@ -635,6 +637,40 @@ pub async fn retry_superseded<T>(mut read: impl FnMut() -> RuntimeFuture<T>) -> 
             result => return result,
         }
     }
+}
+
+pub fn follow_lfs_checkouts(
+    mut transfers: UnboundedReceiver<Arc<LfsTransfer>>,
+    jobs: Entity<BackgroundJobs>,
+    messages: Entity<MessageCentre>,
+    cx: &mut App,
+) {
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while let Some(transfer) = transfers.recv().await {
+            let (jobs, messages) = (jobs.clone(), messages.clone());
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                let canceller: JobCanceller = {
+                    let transfer = Arc::clone(&transfer);
+                    Rc::new(move |_id: u64, _cx: &mut App| transfer.cancel())
+                };
+                let timer = cx.background_executor().clone();
+                let progress = (Arc::clone(transfer.received()), transfer.bytes);
+                let finished = async move {
+                    while !transfer.is_finished() {
+                        timer.timer(BYTE_PROGRESS_INTERVAL).await;
+                    }
+                    transfer.outcome()
+                };
+                let tracked =
+                    track_lfs_download(&jobs, &messages, canceller, finished, progress, cx).await;
+                if let Err(error) = tracked {
+                    tracing::debug!(%error, "a Git LFS download ended early");
+                }
+            })
+            .detach();
+        }
+    })
+    .detach();
 }
 
 pub async fn track_lfs_download<T>(

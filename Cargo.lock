@@ -3218,6 +3218,7 @@ dependencies = [
  "jiff 0.2.37",
  "libc",
  "openssl",
+ "percent-encoding",
  "redb",
  "regex",
  "rusqlite",

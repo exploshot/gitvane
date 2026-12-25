@@ -126,7 +126,7 @@ fn resolve_lfs_endpoint(
     Ok(candidate)
 }
 
-fn https_url_of_ssh_remote(fetch_url: &str, host: &str) -> Result<String, Error> {
+pub(crate) fn https_url_of_ssh_remote(fetch_url: &str, host: &str) -> Result<String, Error> {
     let path = match fetch_url.split_once(SCHEME_SEPARATOR) {
         Some((_, remainder)) => remainder.split_once('/').map(|(_, path)| path),
         None => fetch_url.split_once(':').map(|(_, path)| path),
@@ -175,7 +175,7 @@ fn tracked_lfs_url(
     }
 }
 
-fn remote_lfs_url_key(remote_name: &str) -> String {
+pub(crate) fn remote_lfs_url_key(remote_name: &str) -> String {
     format!("remote.{remote_name}{LFS_REMOTE_URL_CONFIG_SUFFIX}")
 }
 
@@ -194,7 +194,7 @@ fn config_string(config: &git2::Config, key: &str) -> Result<Option<String>, Err
     }
 }
 
-fn lfs_info_url(fetch_url: &str) -> String {
+pub(crate) fn lfs_info_url(fetch_url: &str) -> String {
     let base = match fetch_url.strip_suffix('/') {
         Some(trimmed) => trimmed,
         None => fetch_url,

@@ -1,11 +1,16 @@
 use std::cell::RefCell;
-use std::ffi::{CString, OsString};
+use std::ffi::{CString, OsStr, OsString};
+use std::io::{Read, Seek};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::process::Command;
-use std::time::Duration;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use git2::{Config, Repository, SshExec, SshExecMonitor};
-use rustix::process::Pid;
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, kill_process_group};
 use shared_errors::{AutomaticFetchRefusal, Error, TransportCause};
 use shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT;
 
@@ -15,9 +20,10 @@ use super::ssh_identity::{
     SshConfig, command_timeout, prepare, repository_directory, ssh_config, ssh_url_options,
 };
 use crate::GitEnvironmentPolicy;
+use crate::capped_output::read_capped_output;
 use crate::credentials::{
-    AllowedCredentialKinds, CredentialRequest, CredentialSource, RemoteIdentity, RemoteIntent,
-    SshTransport,
+    AllowedCredentialKinds, CredentialRequest, CredentialSource, PORT_SEPARATOR, RemoteIdentity,
+    RemoteIntent, SCHEME_SEPARATOR, SshTransport, up_to,
 };
 use crate::git_environment::{inherited_config_variables, optional_config};
 
@@ -48,6 +54,11 @@ const REMOTE_CONFIG_PREFIX: &str = "remote.";
 const UPLOAD_PACK_CONFIG_SUFFIX: &str = ".uploadpack";
 const RECEIVE_PACK_CONFIG_SUFFIX: &str = ".receivepack";
 const STDERR_LIMIT: usize = 8192;
+const PORT_FLAG: &str = "-p";
+const PATH_SEPARATOR: char = '/';
+const OPTION_PREFIX: char = '-';
+const POLL_INTERVAL: Duration = Duration::from_millis(20);
+const OUTPUT_DRAIN: Duration = Duration::from_secs(5);
 const COMMAND_NOT_FOUND_EXIT: i32 = 127;
 const SSH_TRANSPORT_FAILED: &str = "SSH transport command failed";
 const TRANSPORT_PROGRAM_MISSING: &str = "SSH transport program was not found";
@@ -210,6 +221,105 @@ impl<'a> SshSession<'a> {
         }
     }
 
+    fn run(&self, url: &str, remote_command: &str, limit: usize) -> Result<Vec<u8>, Error> {
+        let failed = |_| transport_failed();
+        let mut errors = tempfile::tempfile().map_err(failed)?;
+        let mut command = self.remote_command(url, remote_command)?;
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(errors.try_clone().map_err(failed)?)
+            .spawn()
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => {
+                    Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING }
+                }
+                _ => transport_failed(),
+            })?;
+        let output = child.stdout.take().ok_or_else(transport_failed)?;
+        let (delivery, delivered) = mpsc::channel();
+        thread::spawn(move || delivery.send(read_capped_output(output, limit)));
+        let status = self.wait(&mut child)?;
+        let mut diagnostics = Vec::new();
+        errors.rewind().map_err(failed)?;
+        errors.take(STDERR_LIMIT as u64).read_to_end(&mut diagnostics).map_err(failed)?;
+        self.error_output(&diagnostics);
+        self.record_exit(status);
+        let (content, exceeded) = delivered
+            .recv_timeout(OUTPUT_DRAIN)
+            .map_err(|_| transport_failed())?
+            .map_err(|_| transport_failed())?;
+        if exceeded { Err(transport_failed()) } else { Ok(content) }
+    }
+
+    fn remote_command(&self, url: &str, remote_command: &str) -> Result<Command, Error> {
+        let destination = destination(url);
+        if destination.starts_with(OPTION_PREFIX) {
+            return Err(transport_failed());
+        }
+        let line = OsStr::from_bytes(self.command.as_bytes());
+        let mut command = if self.command_is_shell {
+            let mut script = line.to_os_string();
+            script.push(SHELL_ARGUMENTS);
+            let mut command = Command::new(SHELL);
+            command.arg(SHELL_COMMAND_FLAG).arg(script).arg(SSH);
+            command
+        } else {
+            Command::new(line)
+        };
+        if let (_, Some(port)) = ssh_url_options(url) {
+            command.arg(PORT_FLAG).arg(port);
+        }
+        command.arg(destination).arg(remote_command).env_clear();
+        for entry in &self.env {
+            let entry = entry.as_bytes();
+            if let Some(end) = entry.iter().position(|byte| *byte == b'=') {
+                command.env(OsStr::from_bytes(&entry[..end]), OsStr::from_bytes(&entry[end + 1..]));
+            }
+        }
+        if let Some(cwd) = &self.cwd {
+            command.current_dir(OsStr::from_bytes(cwd.as_bytes()));
+        }
+        if self.interactive {
+            command.process_group(0);
+        } else {
+            unsafe {
+                command.pre_exec(|| {
+                    rustix::process::setsid().map(|_| ()).map_err(std::io::Error::from)
+                });
+            }
+        }
+        Ok(command)
+    }
+
+    fn wait(&self, child: &mut Child) -> Result<ExitStatus, Error> {
+        let raw_pid = i32::try_from(child.id()).map_err(|_| transport_failed())?;
+        let group = Pid::from_raw(raw_pid).ok_or_else(transport_failed)?;
+        let started = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().map_err(|_| transport_failed())? {
+                return Ok(status);
+            }
+            if !self.keep_running(raw_pid, started.elapsed()) {
+                match kill_process_group(group, Signal::KILL) {
+                    Ok(()) | Err(Errno::SRCH) => {}
+                    Err(_) => return Err(transport_failed()),
+                }
+                return child.wait().map_err(|_| transport_failed());
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
+    }
+
+    fn record_exit(&self, status: ExitStatus) {
+        let exit = match (status.code(), status.signal()) {
+            (Some(code), _) => (code, 0),
+            (None, Some(signal)) => (0, signal),
+            (None, None) => return,
+        };
+        self.supervision.borrow_mut().exit = Some(exit);
+    }
+
     fn launch_checkpoint(&self) -> Result<(), Error> {
         match self.checkpoint {
             Some(checkpoint) => checkpoint(TransportCheckpointPhase::BeforeDispatch),
@@ -295,6 +405,35 @@ impl SshExecMonitor for SshSession<'_> {
 
     fn exited(&self, exit_code: i32, signal: i32) {
         self.supervision.borrow_mut().exit = Some((exit_code, signal));
+    }
+}
+
+pub(crate) fn run_over_ssh(
+    url: &str,
+    source: &dyn CredentialSource,
+    context: SshContext<'_, '_>,
+    remote_command: &str,
+    limit: usize,
+) -> Result<Vec<u8>, Error> {
+    let session = SshSession::open(url, source, RemoteIntent::Fetch, context)?;
+    let answered = session.run(url, remote_command, limit);
+    session.release()?;
+    match session.failure(SSH, url) {
+        Some(failure) => Err(failure),
+        None => answered,
+    }
+}
+
+fn destination(url: &str) -> &str {
+    match url.split_once(SCHEME_SEPARATOR) {
+        Some((_, remainder)) => {
+            let authority = up_to(remainder, PATH_SEPARATOR);
+            match authority.rsplit_once(PORT_SEPARATOR) {
+                Some((destination, _)) => destination,
+                None => authority,
+            }
+        }
+        None => up_to(url, PORT_SEPARATOR),
     }
 }
 

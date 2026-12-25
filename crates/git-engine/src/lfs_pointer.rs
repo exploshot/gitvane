@@ -175,21 +175,46 @@ impl LfsObject {
     pub fn size(&self) -> u64 {
         self.size
     }
+
+    pub(crate) fn named_by(pointer: &LfsPointer) -> Self {
+        Self { oid: LfsOid(pointer.oid.clone()), size: pointer.size }
+    }
+
+    fn pointer(&self, extensions: &str) -> Vec<u8> {
+        let named = format!("oid {LFS_OID_PREFIX}{}\nsize {}\n", self.oid(), self.size);
+        [LFS_POINTER_PREFIX, extensions.as_bytes(), named.as_bytes()].concat()
+    }
 }
 
 pub(crate) fn pointer_of(repo: &Repository, content: &[u8], store: bool) -> Result<Vec<u8>, Error> {
     if content.is_empty() || parse_lfs_pointer(content).is_some() {
         return Ok(content.to_vec());
     }
-    let object = LfsObject {
-        oid: LfsOid(format!("{:x}", Sha256::digest(content))),
-        size: content.len() as u64,
-    };
+    new_pointer(repo, content, "", store)
+}
+
+pub(crate) fn new_pointer(
+    repo: &Repository,
+    content: &[u8],
+    extensions: &str,
+    store: bool,
+) -> Result<Vec<u8>, Error> {
+    let object = LfsObject { oid: LfsOid(content_hash(content)), size: content.len() as u64 };
     if store {
         store_object(repo, &object, content)?;
     }
-    let pointer = format!("oid {LFS_OID_PREFIX}{}\nsize {}\n", object.oid(), object.size());
-    Ok([LFS_POINTER_PREFIX, pointer.as_bytes()].concat())
+    Ok(object.pointer(extensions))
+}
+
+pub(crate) fn content_hash(content: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(content))
+}
+
+pub(crate) fn stored_object(
+    repo: &Repository,
+    object: &LfsObject,
+) -> Result<Option<Vec<u8>>, Error> {
+    stored_content(repo, &object.pointer(""))
 }
 
 pub(crate) fn stored_content(repo: &Repository, blob: &[u8]) -> Result<Option<Vec<u8>>, Error> {
@@ -286,7 +311,11 @@ pub fn store_lfs_object(repo_path: &str, object: &LfsObject, bytes: &[u8]) -> Re
     store_object(&open_repository(repo_path)?, object, bytes)
 }
 
-fn store_object(repo: &Repository, object: &LfsObject, bytes: &[u8]) -> Result<(), Error> {
+pub(crate) fn store_object(
+    repo: &Repository,
+    object: &LfsObject,
+    bytes: &[u8],
+) -> Result<(), Error> {
     let storage_root = lfs_storage_root(repo)?;
     let path = lfs_object_path(repo, object.oid.as_str())?;
     if object_matches(&path, object)? {
@@ -402,7 +431,7 @@ fn locate_lfs_object(path: &Path) -> Result<LocatedObject, Error> {
     Ok(LocatedObject::Found(file))
 }
 
-fn lfs_storage_root(repo: &Repository) -> Result<PathBuf, Error> {
+pub(crate) fn lfs_storage_root(repo: &Repository) -> Result<PathBuf, Error> {
     let common = repo.commondir();
     Ok(match lfs_storage_override(repo)? {
         Some(configured) if configured.is_absolute() => configured,

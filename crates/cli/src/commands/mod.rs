@@ -86,6 +86,7 @@ pub mod version;
 pub mod worktree;
 
 use crate::GlobalArgs;
+use crate::lfs_checkout::naming_left_files;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
@@ -880,14 +881,14 @@ where
     Close: FnOnce(Target) -> Closed,
     Closed: Future<Output = Result<(), shared_errors::Error>>,
 {
-    Box::pin(run_with_placement_and_close(
+    Box::pin(naming_left_files(run_with_placement_and_close(
         command,
         global,
         git_engine::WorktreePlacement::UserChosenPath,
         None,
         false,
         close,
-    ))
+    )))
 }
 
 pub(crate) fn run_with_placement(
@@ -897,7 +898,14 @@ pub(crate) fn run_with_placement(
     lease: Option<Arc<RepositoryLeaseHandoff>>,
     mcp: bool,
 ) -> Pin<Box<impl Future<Output = Result<Output, Failure>>>> {
-    Box::pin(run_with_placement_and_close(command, global, placement, lease, mcp, Target::close))
+    Box::pin(naming_left_files(run_with_placement_and_close(
+        command,
+        global,
+        placement,
+        lease,
+        mcp,
+        Target::close,
+    )))
 }
 
 async fn run_with_placement_and_close<Close, Closed>(

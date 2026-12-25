@@ -22,6 +22,7 @@ pub(crate) use value_enum;
 pub mod commands;
 pub mod data_dir;
 pub mod legacy_state;
+pub mod lfs_checkout;
 mod live_client;
 pub mod mcp;
 mod mcp_model_keys;

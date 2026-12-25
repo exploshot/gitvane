@@ -32,6 +32,41 @@ pub const MINIMIZE_CLASSIFIERS: [ProviderMinimizeClassifier; 7] = [
     ProviderMinimizeClassifier::Spam,
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ThreadFilter {
+    Open,
+    Outdated,
+    Resolved,
+    Mine,
+    Bots,
+}
+
+impl ThreadFilter {
+    pub const ORDERED: [Self; 5] =
+        [Self::Open, Self::Outdated, Self::Resolved, Self::Mine, Self::Bots];
+
+    pub fn keeps(self, thread: &ReviewThread) -> bool {
+        match self {
+            Self::Open => thread.state == ReviewThreadState::Unresolved,
+            Self::Outdated => thread.outdated,
+            Self::Resolved => thread.state == ReviewThreadState::Resolved,
+            Self::Mine => thread
+                .comments
+                .first()
+                .and_then(|comment| comment.permissions.as_ref())
+                .is_some_and(|permissions| permissions.did_author),
+            Self::Bots => thread.started_by_bot(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadListIntent {
+    Filter(ThreadFilter),
+    ClearFilters,
+    SetOpen(bool),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommentRef {
     pub thread: usize,
@@ -64,6 +99,7 @@ pub struct ThreadUi {
     flipped: BTreeSet<usize>,
     expanded: BTreeSet<(usize, usize)>,
     prompt: Option<(usize, CommentPrompt)>,
+    filters: BTreeSet<ThreadFilter>,
 }
 
 impl ThreadDisplay {
@@ -77,12 +113,15 @@ pub struct StateGroup<'a> {
     pub members: Vec<(usize, &'a ReviewThread)>,
 }
 
-pub fn grouped_threads(threads: &[Arc<ReviewThread>]) -> impl Iterator<Item = StateGroup<'_>> {
+pub fn grouped_threads<'a>(
+    threads: &'a [Arc<ReviewThread>],
+    ui: &'a ThreadUi,
+) -> impl Iterator<Item = StateGroup<'a>> {
     ReviewThreadState::ORDERED.into_iter().filter_map(move |state| {
         let members: Vec<(usize, &ReviewThread)> = threads
             .iter()
             .enumerate()
-            .filter(|(_, thread)| thread.state == state)
+            .filter(|(_, thread)| thread.state == state && ui.shows(thread))
             .map(|(index, thread)| (index, thread.as_ref()))
             .collect();
         (!members.is_empty()).then_some(StateGroup { state, members })
@@ -105,11 +144,12 @@ fn opens_by_default(thread: &ReviewThread) -> bool {
 
 pub fn thread_slot(
     threads: &[Arc<ReviewThread>],
+    ui: &ThreadUi,
     index: usize,
     has_pending_review: bool,
 ) -> Option<usize> {
     let mut slot = usize::from(has_pending_review);
-    for group in grouped_threads(threads) {
+    for group in grouped_threads(threads, ui) {
         if let Some(position) = group.members.iter().position(|(member, _)| *member == index) {
             return Some(slot + 1 + position);
         }
@@ -149,7 +189,13 @@ impl ThreadUi {
             let (thread, comment) = comment_at(thread, prompt.comment)?;
             Some((thread, CommentPrompt { comment, ..prompt }))
         });
-        Self { flipped, expanded, prompt, agent_threads: self.agent_threads.clone() }
+        Self {
+            flipped,
+            expanded,
+            prompt,
+            agent_threads: self.agent_threads.clone(),
+            filters: self.filters.clone(),
+        }
     }
 
     pub fn bridge_comment(&mut self, id: String, bridge: BusReviewBridge) {
@@ -162,6 +208,28 @@ impl ThreadUi {
 
     pub fn is_open(&self, thread: &ReviewThread, id: usize) -> bool {
         opens_by_default(thread) != self.flipped.contains(&id)
+    }
+
+    pub fn filtered_by(&self, filter: ThreadFilter) -> bool {
+        self.filters.contains(&filter)
+    }
+
+    pub fn shows(&self, thread: &ReviewThread) -> bool {
+        self.filters.iter().all(|filter| filter.keeps(thread))
+    }
+
+    pub fn apply(&mut self, intent: ThreadListIntent, threads: &[Arc<ReviewThread>]) {
+        match intent {
+            ThreadListIntent::Filter(filter) => toggle(&mut self.filters, filter),
+            ThreadListIntent::ClearFilters => self.filters.clear(),
+            ThreadListIntent::SetOpen(open) => {
+                for (index, thread) in threads.iter().enumerate() {
+                    if self.shows(thread) && self.is_open(thread, index) != open {
+                        self.flip(index);
+                    }
+                }
+            }
+        }
     }
 
     pub fn flip(&mut self, thread: usize) {

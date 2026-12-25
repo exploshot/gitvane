@@ -7,7 +7,8 @@ use gitvane_gpui::element_ids::review_thread_id;
 use gitvane_gpui::model::{
     AnalysisState, DiffLayout, DraftPhase, OwnershipRows, PendingControls, ReviewRuns,
     ReviewSideTab, ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadAnchor, ThreadBlock,
-    ThreadColumn, ThreadDisplay, ThreadSlot, ThreadUi,
+    ThreadColumn, ThreadDisplay, ThreadFilter, ThreadListIntent, ThreadSlot, ThreadUi,
+    grouped_threads, thread_slot,
 };
 use gitvane_gpui::organisms::{ReviewSide, review_side_pane};
 use gitvane_gpui::theme;
@@ -58,6 +59,44 @@ fn split_threads_stay_in_their_own_column() {
     assert_eq!(block(Some(ThreadSlot::File)).column(DiffLayout::Split), ThreadColumn::Full);
     assert_eq!(block(line(DiffSide::Old)).column(DiffLayout::Unified), ThreadColumn::Full);
     assert_eq!(block(line(DiffSide::New)).column(DiffLayout::Unified), ThreadColumn::Full);
+}
+
+fn listed_thread(state: ReviewThreadState, outdated: bool) -> Arc<ReviewThread> {
+    let mut thread = Arc::unwrap_or_clone(block(None).thread);
+    thread.state = state;
+    thread.outdated = outdated;
+    Arc::new(thread)
+}
+
+fn listed(threads: &[Arc<ReviewThread>], ui: &ThreadUi) -> Vec<usize> {
+    grouped_threads(threads, ui)
+        .flat_map(|group| group.members.into_iter().map(|(index, _)| index))
+        .collect()
+}
+
+#[test]
+fn thread_filters_combine_and_expand_all_reaches_only_listed_threads() {
+    let threads = [
+        listed_thread(ReviewThreadState::Unresolved, false),
+        listed_thread(ReviewThreadState::Resolved, true),
+        listed_thread(ReviewThreadState::Resolved, false),
+    ];
+    let mut ui = ThreadUi::default();
+
+    ui.apply(ThreadListIntent::Filter(ThreadFilter::Resolved), &threads);
+    ui.apply(ThreadListIntent::Filter(ThreadFilter::Outdated), &threads);
+    ui.apply(ThreadListIntent::SetOpen(true), &threads);
+
+    assert_eq!(listed(&threads, &ui), [1]);
+    assert!(ui.is_open(&threads[1], 1));
+    assert!(!ui.is_open(&threads[2], 2));
+    assert_eq!(thread_slot(&threads, &ui, 2, false), None);
+
+    ui.apply(ThreadListIntent::ClearFilters, &threads);
+    ui.apply(ThreadListIntent::SetOpen(false), &threads);
+
+    assert_eq!(listed(&threads, &ui), [0, 1, 2]);
+    assert!(threads.iter().enumerate().all(|(index, thread)| !ui.is_open(thread, index)));
 }
 
 struct ThreadsHost {

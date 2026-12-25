@@ -5,11 +5,21 @@ use shared_types::provider::{
 
 use gpui::SharedString;
 
-use crate::model::ReviewThreadState;
+use crate::model::{ReviewThreadState, ThreadFilter};
 
 pub const REVIEW_SIDE_TAB_THREADS: &str = "Threads";
 pub const REVIEW_SIDE_TAB_CHECKS: &str = "Checks";
 pub const REVIEW_THREADS_EMPTY: &str = "No one has commented on this pull request yet";
+pub const REVIEW_THREADS_NO_MATCH: &str = "No threads match";
+pub fn thread_filter_title(filter: ThreadFilter) -> &'static str {
+    match filter {
+        ThreadFilter::Open => "Open",
+        ThreadFilter::Outdated => "Outdated",
+        ThreadFilter::Resolved => "Resolved",
+        ThreadFilter::Mine => "Mine",
+        ThreadFilter::Bots => "Bots",
+    }
+}
 pub const REVIEW_CHECKS_EMPTY: &str = "No checks were reported for this pull request";
 pub fn review_count_loading_more(count: usize) -> String {
     format!("{count}+")
@@ -180,8 +190,8 @@ pub const REVIEW_CHECK_LOG_COPY_UNAVAILABLE: &str = "There is no log text to cop
 pub const REVIEW_CHECK_LOG_COPY_FAILED: &str = "Could not copy the check log";
 pub const REVIEW_CHECK_LOG_HINTS: &str =
     "Passing steps start folded \u{b7} Esc closes \u{b7} F8 next error";
-pub const REVIEW_CHECK_LOG_COLLAPSE_ALL: &str = "Collapse all";
-pub const REVIEW_CHECK_LOG_EXPAND_ALL: &str = "Expand all";
+pub const REVIEW_COLLAPSE_ALL: &str = "Collapse all";
+pub const REVIEW_EXPAND_ALL: &str = "Expand all";
 pub const REVIEW_CHECK_DURATION_UNAVAILABLE: &str = "Duration unavailable";
 const NO_CURRENT_ERROR: &str = "\u{2013}";
 pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {

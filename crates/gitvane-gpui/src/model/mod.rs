@@ -725,8 +725,8 @@ pub use thread_anchor::{
 };
 pub use thread_ui::{
     CommentPrompt, CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, StateGroup,
-    ThreadCompose, ThreadComposeKind, ThreadDisplay, ThreadUi, ThreadWrite, WriteKey,
-    grouped_threads, thread_slot,
+    ThreadCompose, ThreadComposeKind, ThreadDisplay, ThreadFilter, ThreadListIntent, ThreadUi,
+    ThreadWrite, WriteKey, grouped_threads, thread_slot,
 };
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use working_tree::{

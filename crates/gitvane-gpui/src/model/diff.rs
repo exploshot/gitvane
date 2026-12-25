@@ -32,8 +32,8 @@ use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::recency_cache::RecencyCache;
 use crate::model::{
     CommentPrompt, ConsequenceView, HunkLine, LoadGate, ManagementConfirmation, ReviewThread,
-    RowHeights, TextFlow, ThreadAnchor, ThreadBlock, ThreadComposeKind, ThreadSlot, ThreadUi,
-    anchored_lines, char_count,
+    RowHeights, TextFlow, ThreadAnchor, ThreadBlock, ThreadComposeKind, ThreadListIntent,
+    ThreadSlot, ThreadUi, anchored_lines, char_count,
 };
 use crate::theme;
 
@@ -1845,6 +1845,11 @@ impl DiffModel {
 
     pub fn toggle_thread(&mut self, thread: usize) {
         self.thread_ui.flip(thread);
+        self.reflow();
+    }
+
+    pub fn list_threads(&mut self, intent: ThreadListIntent) {
+        self.thread_ui.apply(intent, &self.threads);
         self.reflow();
     }
 

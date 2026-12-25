@@ -280,6 +280,10 @@ pub fn pr_hidden_by_filter(count: usize) -> String {
     format!("{count} hidden by filter")
 }
 
+pub fn counted_filter_chip(label: &str, count: usize) -> String {
+    format!("{label} {count}")
+}
+
 pub fn pr_filter_chip(label: &str) -> String {
     format!("{label} ×")
 }

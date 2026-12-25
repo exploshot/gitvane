@@ -421,7 +421,7 @@ fn pull_branch_with_conflict_policy(
             let filtered = requires_filters(&repo, target.as_object())?;
             if filtered || has_local_changes {
                 if filtered {
-                    if switch_would_overwrite(&repo, previous, target.id(), environment)? {
+                    if switch_would_overwrite(&repo, previous, target.id())? {
                         if prompt {
                             crate::switch::check_integration_changes(&repo, target.id(), mode)?;
                         }

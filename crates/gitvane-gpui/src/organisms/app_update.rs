@@ -1,0 +1,132 @@
+use std::rc::Rc;
+
+use gitvane_core::app_update::{AvailableUpdate, NIX_UPDATE_COMMAND, UpdateWay};
+use gpui::prelude::*;
+use gpui::{AnyElement, App, Div, FocusHandle, SharedString, Stateful, div};
+
+use super::modal_overlay::{FormDialog, form_dialog};
+use crate::atoms::{
+    ActionHandler, ButtonKind, OpenMarkdownLink, action_press, action_press_if, button, mono_text,
+    muted_text, offline_markdown, section_title, text_action, toggle,
+};
+use crate::copy;
+use crate::element_ids::{
+    UPDATE_AUTOMATIC_ID, UPDATE_CHECK_ID, UPDATE_CHECK_ROW_SELECTOR, UPDATE_CLOSE_ID,
+    UPDATE_DIALOG_SELECTOR, UPDATE_NOTES_ID, UPDATE_PRIMARY_ID, UPDATE_SKIP_ID,
+};
+use crate::molecules::{compact_toggle_row, settings_group, settings_row_frame};
+use crate::theme;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateAction {
+    SetAutomatic(bool),
+    CheckNow,
+    Open(String),
+    CopyCommand,
+    Skip,
+    Close,
+}
+
+pub struct UpdateSettings {
+    pub automatic: bool,
+    pub checking: bool,
+    pub status: SharedString,
+}
+
+pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAction>) -> Div {
+    let switch = toggle(
+        UPDATE_AUTOMATIC_ID,
+        state.automatic,
+        action_press(on_action, UpdateAction::SetAutomatic(!state.automatic)),
+    );
+    let automatic = compact_toggle_row(
+        UPDATE_AUTOMATIC_ID.to_owned(),
+        copy::UPDATE_AUTOMATIC_LABEL.into(),
+        copy::UPDATE_AUTOMATIC_HELP.into(),
+        switch.into_any_element(),
+    );
+    let check = button(
+        ButtonKind::Secondary,
+        UPDATE_CHECK_ID,
+        copy::UPDATE_CHECK_NOW,
+        action_press_if(!state.checking, on_action, UpdateAction::CheckNow),
+    );
+    let check_row = settings_row_frame(
+        UPDATE_CHECK_ROW_SELECTOR.to_owned(),
+        [
+            section_title(copy::UPDATE_CHECK_LABEL).into_any_element(),
+            muted_text(state.status).into_any_element(),
+        ],
+        [check.into_any_element()],
+    );
+    settings_group(
+        copy::UPDATE_SECTION,
+        None,
+        None,
+        [automatic.into_any_element(), check_row.into_any_element()],
+    )
+}
+
+fn primary_action(way: &UpdateWay, on_action: &ActionHandler<UpdateAction>) -> Stateful<Div> {
+    let (label, action) = match way {
+        UpdateWay::DiskImage(address) => {
+            (copy::UPDATE_DOWNLOAD_DISK_IMAGE, UpdateAction::Open(address.clone()))
+        }
+        UpdateWay::DebianPackage(address) => {
+            (copy::UPDATE_DOWNLOAD_PACKAGE, UpdateAction::Open(address.clone()))
+        }
+        UpdateWay::ReleasePage(address) => {
+            (copy::UPDATE_OPEN_RELEASE, UpdateAction::Open(address.clone()))
+        }
+        UpdateWay::NixStore => (copy::UPDATE_COPY_COMMAND, UpdateAction::CopyCommand),
+    };
+    button(ButtonKind::Primary, UPDATE_PRIMARY_ID, label, action_press(on_action, action))
+}
+
+pub fn update_dialog(
+    update: &AvailableUpdate,
+    focus: &FocusHandle,
+    on_action: &ActionHandler<UpdateAction>,
+) -> AnyElement {
+    let how = match update.way {
+        UpdateWay::DiskImage(_) => copy::UPDATE_HOW_DISK_IMAGE,
+        UpdateWay::DebianPackage(_) => copy::UPDATE_HOW_PACKAGE,
+        UpdateWay::ReleasePage(_) => copy::UPDATE_HOW_RELEASE,
+        UpdateWay::NixStore => copy::UPDATE_HOW_NIX,
+    };
+    let command = matches!(update.way, UpdateWay::NixStore)
+        .then(|| mono_text(NIX_UPDATE_COMMAND, theme::palette().text));
+    let body = div()
+        .flex()
+        .flex_col()
+        .child(section_title(copy::update_available(&update.version)))
+        .child(offline_markdown(UPDATE_NOTES_ID, update.notes.clone()))
+        .child(muted_text(how))
+        .children(command)
+        .child(text_action(
+            UPDATE_SKIP_ID,
+            copy::UPDATE_SKIP,
+            action_press(on_action, UpdateAction::Skip),
+        ));
+    let dialog = FormDialog {
+        selector: UPDATE_DIALOG_SELECTOR,
+        title: copy::UPDATE_TITLE,
+        body,
+        cancel: button(
+            ButtonKind::Secondary,
+            UPDATE_CLOSE_ID,
+            copy::UPDATE_CLOSE,
+            action_press(on_action, UpdateAction::Close),
+        ),
+        submit: primary_action(&update.way, on_action),
+    };
+    let follow = Rc::clone(on_action);
+    div()
+        .absolute()
+        .inset_0()
+        .on_action(move |link: &OpenMarkdownLink, _, cx: &mut App| {
+            follow(UpdateAction::Open(link.0.clone()), cx)
+        })
+        .child(form_dialog(dialog, focus, on_action, UpdateAction::Close))
+        .into_any_element()
+}

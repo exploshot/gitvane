@@ -1,13 +1,14 @@
 use std::io::Write;
 
-use git2::{Index, ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult};
+use git2::{FileMode, Index, ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult};
 use shared_errors::Error;
 
 use super::SUBMODULE_HEAD_TREE_OPERATION;
 use super::limits::{CANCEL_CHECK_INTERVAL, MAX_CHILD_INDEX_BYTES, MAX_HEAD_TREE_DEPTH};
 use super::safe_read::PATH_SEPARATOR;
 use super::safe_read::{BoundedRead, Located, OpenMode, Resolver, read_bounded};
-use crate::repository::git_err;
+use crate::repository::{git_err, open_repository_path};
+use crate::status::shared_index_name;
 
 const INDEX_FILE: &str = "index";
 const MAX_COMMIT_BYTES: usize = 1_048_576;
@@ -70,11 +71,34 @@ pub(super) fn read_index(
     if output.write_all(&bytes).is_err() {
         return Ok(IndexRead::Unavailable);
     }
+    let format = repository.object_format();
+    let Ok(shared) = shared_index_name(&bytes, format) else {
+        return Ok(IndexRead::Unavailable);
+    };
+    if let Some(shared) = shared {
+        let Located::Opened(file) = resolver.locate(&shared, OpenMode::Read) else {
+            return Ok(IndexRead::Unavailable);
+        };
+        let bytes = match read_bounded(&file, MAX_CHILD_INDEX_BYTES, checkpoint)? {
+            BoundedRead::Complete(bytes) => bytes,
+            BoundedRead::TooLarge => return Ok(IndexRead::TooLarge),
+            BoundedRead::Unreadable => return Ok(IndexRead::Unavailable),
+        };
+        if std::fs::write(directory.path().join(&shared), bytes).is_err() {
+            return Ok(IndexRead::Unavailable);
+        }
+    }
     checkpoint()?;
-    Ok(match Index::open(&snapshot) {
-        Ok(index) => IndexRead::Available { index, modified_seconds: modified_seconds(&metadata) },
-        Err(_) => IndexRead::Unavailable,
-    })
+    let Ok(mut index) = Index::open_ext(&snapshot, format) else {
+        return Ok(IndexRead::Unavailable);
+    };
+    if index.iter().any(|entry| entry.mode == u32::from(FileMode::Tree)) {
+        let expanded = open_repository_path(repository.path())?.set_index(&mut index);
+        if expanded.is_err() {
+            return Ok(IndexRead::Unavailable);
+        }
+    }
+    Ok(IndexRead::Available { index, modified_seconds: modified_seconds(&metadata) })
 }
 
 #[cfg(unix)]

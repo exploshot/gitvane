@@ -14,6 +14,7 @@ mod agent_task_dialog;
 mod agent_tooling_panel;
 mod agents_header;
 mod ai_help;
+mod app_update;
 mod background_jobs;
 mod bisect;
 mod branch_review;
@@ -138,6 +139,7 @@ pub use agent_task_dialog::agent_task_dialog;
 pub use agent_tooling_panel::agent_tooling_panel;
 pub use agents_header::agent_mode_header;
 pub use ai_help::{AiHelpView, ai_help_consent_revoke, ai_help_section};
+pub use app_update::{UpdateAction, UpdateSettings, update_dialog, update_settings};
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use bisect::{
     BisectResultProps, bisect_bar, bisect_preview_modal, bisect_result_modal, bisect_run_modal,
@@ -303,7 +305,7 @@ pub use shortcuts_modal::shortcuts_modal;
 pub use source_dialog::source_dialog;
 pub use source_editor::{SourceAction, SourceActions, SourceEditor, source_editor};
 pub use space_dialog::space_dialog;
-pub use space_settings::{space_link_group, space_page};
+pub use space_settings::{space_link_group, space_link_offer, space_page};
 pub use stack::{
     PlanHandler, StackCards, StackFormView, StackHandler, StackPlanSurface, StackSide, StackTree,
     stack_panel,

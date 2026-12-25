@@ -20,6 +20,7 @@ use shared_types::{
 use crate::{
     conflicts::{ConflictPathsError, conflicted_index_paths},
     discard::{changed_from, has_content, index_entry, marked_changes, standing},
+    open_change::OpenChange,
     path_identity::encode,
     repository::{git_err, open_repository},
 };
@@ -65,6 +66,7 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
         })?;
         return Err(refused(SAVE_OPERATION, StashMutationRefusal::IntentToAddEntry { path }));
     }
+    let _change = OpenChange::begin(SAVE_OPERATION)?;
     mark_same_second_index_entries_for_content_check(&repository)?;
     require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)?;
     require_marked_files_unchanged(&repository, &index)?;
@@ -331,6 +333,7 @@ pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<Stash
         &request.oid,
         crate::GitEnvironmentPolicy::ScrubInherited,
     )?;
+    let _change = OpenChange::begin(APPLY_OPERATION)?;
     apply_without_conflict(
         APPLY_OPERATION,
         &mut repository,
@@ -367,6 +370,7 @@ pub(crate) fn pop_stash_reporting_removal(
         &request.oid,
         environment,
     )?;
+    let _change = OpenChange::begin(POP_OPERATION)?;
     apply_without_conflict(
         POP_OPERATION,
         &mut repository,

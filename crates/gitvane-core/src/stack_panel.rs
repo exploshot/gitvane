@@ -715,7 +715,7 @@ pub async fn recover_submission(
         (credentials, Some(provider))
     } else {
         let lookup = linked_account_lookup(session, path.clone()).await?;
-        (recovery_credentials(lookup, &store, &path).await?, None)
+        (recovery_credentials(lookup, &store, &path)?, None)
     };
     let source = credentials.for_repository(&path, Arc::default());
     session

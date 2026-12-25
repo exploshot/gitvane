@@ -4,7 +4,7 @@ use crate::data_dir;
 use crate::live_client;
 use crate::reply::{Failure, Output, expect_variant};
 use clap::Subcommand;
-use providers::git_config_credentials::GitConfigCredentials;
+use gitvane_core::stack_submission_session::clone_credentials;
 use shared_errors::Error;
 use shared_types::remote_clone::{
     CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneJobUpdate,
@@ -14,6 +14,7 @@ use shared_types::remote_protocol::RemoteCloneJobId;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
+use workspace_runtime::interrupt::Signals;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -159,20 +160,13 @@ pub async fn run_foreground_local(
     if !yes {
         return Err(Error::Validation { reason: CONSENT_REQUIRED.to_owned() }.into());
     }
-    let mut signal = Box::pin(tokio::signal::ctrl_c());
-    tokio::select! {
-        biased;
-        result = &mut signal => {
-            result.map_err(|error| Error::Ipc { detail: error.to_string() })?;
-            return Err(Failure::CloneCancelled);
-        }
-        _ = async {} => {}
-    }
+    let mut signals = Signals::listen()?;
     let request = clone_request(url, destination, depth)?;
     let sql_store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
+    let accounts = Arc::clone(&sql_store);
     let registry = LocalCloneRegistry::new(
         Arc::new(RepositoryScope::default()),
-        Arc::new(GitConfigCredentials),
+        clone_credentials(Box::new(move || Ok(Arc::clone(&accounts)))),
     );
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let start = registry.start_with_store(
@@ -194,11 +188,7 @@ pub async fn run_foreground_local(
     loop {
         tokio::select! {
             biased;
-            result = &mut signal => {
-                if let Err(error) = result {
-                    cancel_and_await(&registry, &mut receiver).await?;
-                    return Err(Error::Ipc { detail: error.to_string() }.into());
-                }
+            _ = signals.received() => {
                 return completion_output(cancel_and_await(&registry, &mut receiver).await?);
             }
             update = receiver.recv() => {

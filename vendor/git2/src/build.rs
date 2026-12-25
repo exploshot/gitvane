@@ -54,7 +54,14 @@ pub struct RepoBuilder<'cb> {
     fetch_opts: Option<FetchOptions<'cb>>,
     clone_local: Option<CloneLocal>,
     remote_create: Option<Box<RemoteCreate<'cb>>>,
+    repository_create: Option<Box<RepositoryCreate<'cb>>>,
 }
+
+/// Type of callback passed to `RepoBuilder::repository_create`.
+///
+/// The argument is the path of the new repository. The callback returns a
+/// repository without references; it may already hold objects.
+pub type RepositoryCreate<'cb> = dyn FnMut(&Path) -> Result<Repository, Error> + 'cb;
 
 /// Type of callback passed to `RepoBuilder::remote_create`.
 ///
@@ -98,7 +105,10 @@ pub struct CheckoutBuilder<'cb> {
 ///
 /// The first argument is the path for the notification, the next is the number
 /// of completed steps so far, and the final is the total number of steps.
-pub type Progress<'a> = dyn FnMut(Option<&Path>, usize, usize) + 'a;
+///
+/// The callback must return a bool specifying whether the checkout should
+/// continue.
+pub type Progress<'a> = dyn FnMut(Option<&Path>, usize, usize) -> bool + 'a;
 
 /// Checkout notifications callback.
 ///
@@ -156,6 +166,7 @@ impl<'cb> RepoBuilder<'cb> {
             checkout: None,
             fetch_opts: None,
             remote_create: None,
+            repository_create: None,
         }
     }
 
@@ -210,6 +221,17 @@ impl<'cb> RepoBuilder<'cb> {
         self
     }
 
+    /// Configures the callback which creates the repository to clone into.
+    ///
+    /// It cannot be combined with `remote_create`, whose payload it shares.
+    pub fn repository_create<F>(&mut self, f: F) -> &mut RepoBuilder<'cb>
+    where
+        F: FnMut(&Path) -> Result<Repository, Error> + 'cb,
+    {
+        self.repository_create = Some(Box::new(f));
+        self
+    }
+
     /// Clone a remote repository.
     ///
     /// This will use the options configured so far to clone the specified URL
@@ -247,6 +269,9 @@ impl<'cb> RepoBuilder<'cb> {
         if let Some(ref mut callback) = self.remote_create {
             opts.remote_cb = Some(remote_create_cb);
             opts.payload = callback as *mut _ as *mut _;
+        } else if let Some(ref mut callback) = self.repository_create {
+            opts.repository_cb = Some(repository_create_cb);
+            opts.payload = callback as *mut _ as *mut _;
         }
 
         let url = CString::new(url)?;
@@ -258,6 +283,27 @@ impl<'cb> RepoBuilder<'cb> {
             Ok(Binding::from_raw(raw))
         }
     }
+}
+
+extern "C" fn repository_create_cb(
+    out: *mut *mut raw::git_repository,
+    path: *const c_char,
+    _bare: c_int,
+    payload: *mut c_void,
+) -> c_int {
+    panic::wrap(|| {
+        let path = util::bytes2path(unsafe { CStr::from_ptr(path) }.to_bytes());
+        let f = payload as *mut Box<RepositoryCreate<'_>>;
+        match unsafe { (*f)(path) } {
+            Ok(repository) => {
+                unsafe { *out = repository.raw() };
+                mem::forget(repository);
+                0
+            }
+            Err(e) => unsafe { e.raw_set_git_error() },
+        }
+    })
+    .unwrap_or(-1)
 }
 
 extern "C" fn remote_create_cb(
@@ -392,6 +438,13 @@ impl<'cb> CheckoutBuilder<'cb> {
     /// Defaults to true.
     pub fn update_index(&mut self, update: bool) -> &mut CheckoutBuilder<'cb> {
         self.flag(raw::GIT_CHECKOUT_DONT_UPDATE_INDEX, !update)
+    }
+
+    /// Indicate whether the updated index is written to its file.
+    ///
+    /// Defaults to true.
+    pub fn write_index(&mut self, write: bool) -> &mut CheckoutBuilder<'cb> {
+        self.flag(raw::GIT_CHECKOUT_DONT_WRITE_INDEX, !write)
     }
 
     /// Indicate whether the index and git attributes should be refreshed from
@@ -535,9 +588,20 @@ impl<'cb> CheckoutBuilder<'cb> {
     }
 
     /// Set a callback to receive notifications of checkout progress.
-    pub fn progress<F>(&mut self, cb: F) -> &mut CheckoutBuilder<'cb>
+    pub fn progress<F>(&mut self, mut cb: F) -> &mut CheckoutBuilder<'cb>
     where
         F: FnMut(Option<&Path>, usize, usize) + 'cb,
+    {
+        self.cancellable_progress(move |path, completed, total| {
+            cb(path, completed, total);
+            true
+        })
+    }
+
+    /// Set a progress callback that cancels the checkout by returning `false`.
+    pub fn cancellable_progress<F>(&mut self, cb: F) -> &mut CheckoutBuilder<'cb>
+    where
+        F: FnMut(Option<&Path>, usize, usize) -> bool + 'cb,
     {
         self.progress = Some(Box::new(cb) as Box<Progress<'cb>>);
         self
@@ -659,8 +723,11 @@ extern "C" fn progress_cb(
         } else {
             Some(util::bytes2path(unsafe { CStr::from_ptr(path) }.to_bytes()))
         };
-        callback(path, completed as usize, total as usize);
-        0
+        if callback(path, completed as usize, total as usize) {
+            0
+        } else {
+            raw::GIT_EUSER
+        }
     })
     .unwrap_or(-1)
 }

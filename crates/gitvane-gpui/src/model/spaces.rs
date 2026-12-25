@@ -91,6 +91,12 @@ pub enum SpaceStep {
     Unlink { path: String, allow_git: bool },
 }
 
+impl SpaceStep {
+    pub fn link(path: &str, spaces: Vec<SpaceId>) -> Self {
+        Self::Link { path: path.to_owned(), spaces, moves_from: None, clones: Vec::new() }
+    }
+}
+
 #[derive(Clone)]
 pub enum SpaceAction {
     Open(SpaceStep),
@@ -163,6 +169,7 @@ pub struct SpacesModel {
     pub loading: bool,
     pub states: HashMap<SpaceId, SpaceState>,
     pub links: HashMap<String, RepositoryLink>,
+    pub open: Option<String>,
 }
 
 impl SpacesModel {
@@ -172,6 +179,17 @@ impl SpacesModel {
 
     pub fn spaces(&self) -> &[SpaceRow] {
         self.overview.as_ref().map_or(&[], |overview| overview.spaces.as_slice())
+    }
+
+    pub fn space_ids(&self) -> Vec<SpaceId> {
+        self.spaces().iter().map(|space| space.space).collect()
+    }
+
+    pub fn link_offer(&self) -> Option<SpaceStep> {
+        let path = self.open.as_ref()?;
+        let spaces = self.space_ids();
+        let linked = matches!(self.links.get(path)?, RepositoryLink::Linked { .. });
+        (!linked && !spaces.is_empty()).then(|| SpaceStep::link(path, spaces))
     }
 
     pub fn device_name(&self, device: DeviceId) -> String {

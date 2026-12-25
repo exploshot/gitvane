@@ -1,9 +1,19 @@
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
-use git_engine::{GitCredential, RemoteIdentity, RemoteIntent};
-use providers::token_credentials::{EnvFileCredentialSource, RedactedToken};
-use shared_errors::Error;
+use git_engine::{
+    AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIdentity,
+    RemoteIntent,
+};
+use providers::contract::auth::ApiToken;
+use providers::token_credentials::{
+    EnvFileCredentialSource, RedactedToken, StoredAccount, StoredProviderCredentialSource,
+};
+use shared_errors::{AccessRefusal, Error, HelperAnswer};
+use shared_types::provider::{
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+};
 
 const SECRET: &str = "credential-canary-never-print-505";
 const REMOTE: &str = "https://git.example.test/repo.git";
@@ -147,4 +157,90 @@ fn private_token_file_refuses_empty_and_multiline_content() {
         EnvFileCredentialSource::from_file(identity(REMOTE), RemoteIntent::Fetch, &path),
         Err(Error::CredentialFile { .. })
     ));
+}
+
+struct Helper;
+
+impl CredentialSource for Helper {
+    fn credential(&self, _: &CredentialRequest) -> shared_errors::Result<GitCredential> {
+        Ok(GitCredential::UserPassPlaintext {
+            username: "helper".to_owned(),
+            secret: SECRET.as_bytes().to_vec().into(),
+        })
+    }
+}
+
+fn account(login: &str) -> StoredAccount {
+    let origin = "https://git.example.test:443".to_owned();
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: format!("{}|{origin}|{login}", ProviderKind::Forgejo.label()),
+            kind: ProviderKind::Forgejo,
+            deployment: ProviderDeployment::SelfHosted,
+            account_id: login.to_owned(),
+            login: login.to_owned(),
+            api_origin: origin.clone(),
+            web_origin: origin,
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    };
+    StoredAccount { profile, token: Box::new(|| ApiToken::new(SECRET)) }
+}
+
+fn username(credential: GitCredential) -> String {
+    match credential {
+        GitCredential::UserPassPlaintext { username, .. } => username,
+        _ => panic!("expected a password"),
+    }
+}
+
+#[test]
+fn every_account_and_then_the_helper_is_tried_once_after_a_refusal() {
+    let mut intents = 0;
+    for (intent, expected) in [
+        (RemoteIntent::Fetch, ["first", "second", "helper"]),
+        (RemoteIntent::Push, ["helper", "first", "second"]),
+    ] {
+        let source = StoredProviderCredentialSource::new(
+            identity(REMOTE),
+            vec![account("first"), account("second")],
+            Arc::new(Helper),
+        );
+        let allowed = AllowedCredentialKinds {
+            default_helper: false,
+            username: false,
+            ssh_agent: false,
+            user_pass_plaintext: true,
+        };
+        let request = CredentialRequest::for_remote_url(REMOTE, None, allowed, intent).unwrap();
+        let mut tried = vec![username(source.credential(&request).unwrap())];
+        for refusal in [AccessRefusal::NotFound, AccessRefusal::Denied] {
+            let next = source.credential_after_refusal(&request, refusal).unwrap().unwrap();
+            tried.push(username(next));
+        }
+        assert_eq!(tried, expected);
+        let refused = match source.credential_after_refusal(&request, AccessRefusal::Denied) {
+            Err(error) => error,
+            Ok(_) => panic!("a fourth credential was offered"),
+        };
+        assert!(
+            matches!(
+                &refused,
+                Error::AccountRefused {
+                    accounts,
+                    refusal: AccessRefusal::Denied,
+                    helper: HelperAnswer::Refused,
+                    ..
+                } if *accounts == ["first", "second"]
+            ),
+            "{refused}"
+        );
+        assert!(!format!("{refused:?} {refused}").contains(SECRET));
+        intents += 1;
+    }
+    assert_eq!(intents, 2);
 }

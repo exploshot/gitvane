@@ -32,6 +32,7 @@ pub use conflict_agent::{
 };
 pub use relay_space::{OperationSpan, QuotaClaim, SpaceDevice, SpaceRole, SpaceStatus};
 pub mod agent_tooling;
+pub mod app_update;
 pub mod flow;
 pub mod gitvane_account;
 pub mod guest_artifact;

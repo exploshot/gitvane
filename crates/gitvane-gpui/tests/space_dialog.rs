@@ -18,7 +18,7 @@ use gpui::{AppContext, ClipboardItem, Entity, TestAppContext, VisualTestContext}
 use providers::gitvane_account::{OsGitVaneAccountStore, RelayClient, RelayOrigin};
 use providers::transport::{ReqwestTransport, TransportConfig};
 use shared_errors::PasswordManagerError;
-use team_docs::{SpaceId, Zeroizing};
+use team_docs::{AdmissionCode, RecordId, SpaceId, Zeroizing};
 use test_support::FakeOp;
 use tokio::runtime::Runtime;
 use workspace_runtime::team_identity::local_device;
@@ -173,6 +173,23 @@ fn copying_the_hidden_code_marks_the_clipboard_and_clears_it_after_the_delay() {
     assert_eq!(mounted.clipboard_text(), code);
     mounted.cx.executor().advance_clock(SECRET_FIELD_CLIPBOARD_CLEAR_DELAY);
     mounted.cx.run_until_parked();
+    assert_eq!(mounted.clipboard_text(), None);
+}
+
+#[test]
+fn a_pasted_admission_code_leaves_the_clipboard_once_it_is_used() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount_with_own_code(&mut cx, &tokio);
+    let space = SpaceId::from_bytes([7; 16]);
+    let record = RecordId::from_bytes([1; 32]);
+    let code = AdmissionCode::new("https://relay.example", space, record, None)
+        .expect("code")
+        .encode()
+        .expect("encoded");
+    mounted.cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
+    mounted.act(SpaceAction::Edit(code));
+    mounted.click(SPACE_DIALOG_SUBMIT_ID);
     assert_eq!(mounted.clipboard_text(), None);
 }
 

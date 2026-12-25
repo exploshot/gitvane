@@ -83,6 +83,7 @@ pub mod tag;
 pub mod team_document;
 pub mod transport;
 pub mod undo;
+pub mod version;
 pub mod worktree;
 
 use crate::GlobalArgs;
@@ -96,6 +97,8 @@ use std::sync::Arc;
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
 const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
+const VERSION_ABOUT: &str = "Show this version and ask for a newer one";
+const VERSION_CHECK_HELP: &str = "Read the public release list and report a newer version";
 const STATUS_ABOUT: &str = "Show the working tree status";
 const STATUS_SHORT_HELP: &str = "Print one XY line per changed path, untracked included";
 const STORE_ABOUT: &str = "Inspect, verify, compact, export and import the storage engine";
@@ -249,6 +252,11 @@ const INIT_ABOUT: &str = "Create a local repository";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = VERSION_ABOUT)]
+    Version {
+        #[arg(long, help = VERSION_CHECK_HELP)]
+        check: bool,
+    },
     #[command(about = "Find the commit that introduced a regression")]
     Bisect {
         #[command(subcommand)]
@@ -851,6 +859,18 @@ pub async fn stream_log_json(
     Failure::settle(result, closed)
 }
 
+pub fn handles_signals(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Bisect { command: bisect::BisectCommand::Run { .. } }
+            | Command::Account { .. }
+            | Command::Companion { .. }
+            | Command::Layer { .. }
+            | Command::Preview { .. }
+            | Command::TeamDocument { .. }
+    )
+}
+
 pub fn run(
     command: Command,
     global: &GlobalArgs,
@@ -921,6 +941,7 @@ where
         Command::Space { command } => return Box::pin(space::run(command, global)).await,
         Command::Issue { command } => return Box::pin(issue::run(command, global)).await,
         Command::Feedback { command } => return Box::pin(feedback::run(command)).await,
+        Command::Version { check } => return Box::pin(version::run(check)).await,
         Command::Store { command } => return storage::run(command),
         Command::Insights { command: insights::InsightsCommand::Prs } => {
             return Box::pin(insights::prs(global)).await;
@@ -1103,6 +1124,7 @@ async fn dispatch(
         Command::Space { command } => Box::pin(space::run(command, global)).await,
         Command::Issue { command } => Box::pin(issue::run(command, global)).await,
         Command::Feedback { command } => Box::pin(feedback::run(command)).await,
+        Command::Version { check } => Box::pin(version::run(check)).await,
         Command::Store { command } => storage::run(command),
         Command::Mcp { .. } => {
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())

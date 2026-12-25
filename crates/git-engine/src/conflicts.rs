@@ -45,6 +45,7 @@ pub(crate) fn conflict_paths(operation: &'static str, index: &Index) -> Result<V
     Ok(paths.into_iter().collect())
 }
 
+const RESOLVE_OPERATION: &str = "resolve_merge_conflicts";
 const HEAD_REF: &str = "HEAD";
 const MERGE_HEAD_REF: &str = "MERGE_HEAD";
 const REBASE_HEAD_REF: &str = "REBASE_HEAD";
@@ -205,7 +206,7 @@ fn resolve_merge_conflicts_with_root(
     worktree_pin: Option<&std::fs::File>,
 ) -> Result<(), Error> {
     validate_conflict_resolutions(resolutions)?;
-    with_admitted_worktree(Path::new(repo_path), "resolve_merge_conflicts", || {
+    with_admitted_worktree(Path::new(repo_path), RESOLVE_OPERATION, || {
         resolve_merge_conflicts_bound(repo_path, resolutions, worktree_pin)
     })
 }
@@ -266,6 +267,7 @@ fn resolve_merge_conflicts_bound(
         prepared.push(prepare_resolution(&repo, conflict, resolution)?);
     }
 
+    let _change = crate::open_change::OpenChange::begin(RESOLVE_OPERATION)?;
     for resolution in &prepared {
         guard.verify()?;
         index

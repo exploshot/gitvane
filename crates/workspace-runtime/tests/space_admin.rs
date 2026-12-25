@@ -6,7 +6,9 @@ use git_engine::{CredentialRequest, CredentialSource, GitCredential};
 use git_fixtures::commit_blobs;
 use shared_errors::{Error, RelaySpaceError, Result};
 use shared_types::{QuotaClaim, SpaceRole};
-use store::{SpaceRejection, SqlStore, StoredSpace, StoredSpaceChange, StoredSpaceEntryState};
+use store::{
+    DurableGrantee, SpaceRejection, SqlStore, StoredSpace, StoredSpaceChange, StoredSpaceEntryState,
+};
 use team_docs::{
     AdmissionCode, DeviceCode, DeviceId, DeviceKey, DocumentIdentity, RecordId, RecoveryKey, Seat,
     SpaceChange, SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, TeamDocument, TeamDocumentKind,
@@ -364,6 +366,18 @@ async fn a_peer_gets_a_linked_document_and_git_does_not() {
     let converged = replica.converge(linked.document(), requester, None).await.expect("converged");
     assert!(!converged.snapshot.is_empty());
     linked.assert_not_in_git();
+}
+
+#[tokio::test]
+async fn linking_does_not_ask_about_a_checkout_whose_folder_is_gone() {
+    let linked = Linked::new().await;
+    let gone = linked.root.path().join("removed-worktree");
+    let gone = gone.to_str().expect("path");
+    store::record_authorized_repository(&linked.store, DurableGrantee::Gui, "removed", gone)
+        .expect("grant");
+    let path = linked.path.to_str().expect("path");
+    let outcome = link(&linked.store, path, space(), false, None).expect("link");
+    assert_eq!((outcome.linked, outcome.unknown_root), (true, Vec::new()));
 }
 
 #[tokio::test]

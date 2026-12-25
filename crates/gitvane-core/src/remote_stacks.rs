@@ -17,7 +17,6 @@ use workspace_runtime::transport::TransportOperation;
 
 use git_engine::RepositoryCredentials;
 use providers::contract::auth::ApiToken;
-use providers::git_config_credentials::GitConfigCredentials;
 
 use crate::pull_requests::normalize_pull_request;
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
@@ -29,7 +28,9 @@ use crate::stack_convert::stored_provider_kind_to_dto;
 use crate::stack_panel::{adopt_candidate, find_submission_provider, read_stack_listing};
 use crate::stack_provider_binding::bind_best_effort;
 use crate::stack_submission::SubmissionProvider;
-use crate::stack_submission_session::CredentialWarningSink;
+use crate::stack_submission_session::{
+    CredentialWarningSink, SingleSourceCredentials, session_credentials,
+};
 use crate::team_document_endpoint::local_key_vault;
 
 pub const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
@@ -324,12 +325,13 @@ pub async fn adopt_remote_stack(
     branches: Vec<String>,
     warnings: CredentialWarningSink,
 ) -> Result<Stack> {
+    let credentials = SingleSourceCredentials(session_credentials(session, &path, false)?);
     adopt_remote_stack_with(
         session,
         path,
         remote_name,
         branches,
-        Arc::new(GitConfigCredentials),
+        Arc::new(credentials),
         stored_provider_token(),
         warnings,
     )
@@ -405,7 +407,8 @@ pub async fn checkout_remote_tip(
     warnings: CredentialWarningSink,
 ) -> Result<()> {
     let branches = [branch_name];
-    let credentials = Arc::new(GitConfigCredentials);
+    let credentials =
+        Arc::new(SingleSourceCredentials(session_credentials(session, &path, false)?));
     let repo_path =
         refresh_member_heads(session, &path, &remote_name, &branches, credentials, &warnings)
             .await?;

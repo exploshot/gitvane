@@ -28,6 +28,7 @@ team-docs = { workspace = true }
 store = { workspace = true }
 keyring = { workspace = true }
 rustix = { workspace = true, features = ["fs", "process"] }
+libc = { workspace = true }
 rustls = { workspace = true }
 shared-types = { workspace = true }
 serde = { workspace = true }

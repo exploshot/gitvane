@@ -596,6 +596,17 @@ impl RepositoryPullRequestsModel {
         self.visible_order.len()
     }
 
+    pub fn listed_count(&self) -> usize {
+        match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => {
+                let local = view.local.iter().filter(|row| self.filter.state.admits_local(row));
+                self.visible_order.len() + local.count()
+            }
+            Some(RepositoryPullRequestsBody::Local(rows)) => rows.len(),
+            _ => 0,
+        }
+    }
+
     pub fn visible_rows(&self) -> Vec<&PullRequestRowView> {
         match &self.body {
             Some(RepositoryPullRequestsBody::Linked(view)) => {

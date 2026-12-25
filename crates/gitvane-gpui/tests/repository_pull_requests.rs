@@ -1269,6 +1269,7 @@ fn linked_repository_keeps_local_pull_requests() {
     let mut model = RepositoryPullRequestsModel::default();
     load(&mut model, &RepositoryPullRequests::Linked(Box::new(listing)));
     assert_eq!(model.visible_rows().len(), 1);
+    assert_eq!(model.listed_count(), 2);
     let mut cx = TestAppContext::single();
     cx.update(gpui_component::init);
     let (host, window) = cx.add_window_view(move |_, cx| LinkedLocalHost {

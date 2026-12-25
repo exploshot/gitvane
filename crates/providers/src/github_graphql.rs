@@ -248,6 +248,13 @@ pub(crate) struct PullRequestMergeOptions;
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/pull_request_queue_standing.graphql"
+)]
+pub(crate) struct PullRequestQueueStanding;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
     query_path = "graphql/github/repository_collaborators.graphql"
 )]
 pub(crate) struct RepositoryCollaborators;

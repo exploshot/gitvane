@@ -537,17 +537,17 @@ pub fn land_receipt(receipt: &StackLandReceipt, recovery_token: Option<&str>) ->
         .iter()
         .map(|result| {
             let state = match result.state {
-                StackLandState::Merged => "merged",
-                StackLandState::Closed => "closed",
-                StackLandState::NotMerged => "not merged",
-                StackLandState::Uncertain => "uncertain",
-                StackLandState::Pending => "not attempted",
+                StackLandState::Merged => "merged".to_owned(),
+                StackLandState::Closed => "closed".to_owned(),
+                StackLandState::NotMerged => "not merged".to_owned(),
+                StackLandState::Uncertain => "uncertain".to_owned(),
+                StackLandState::Pending => "not attempted".to_owned(),
+                StackLandState::Queued => match result.queue_position {
+                    Some(position) => format!("in merge queue at {position}"),
+                    None => "added to merge queue".to_owned(),
+                },
             };
-            [
-                sanitize(&result.branch_name),
-                result.change_request_number.to_string(),
-                state.to_owned(),
-            ]
+            [sanitize(&result.branch_name), result.change_request_number.to_string(), state]
         })
         .collect();
     let mut text = render_table(LAND_RESULT_TITLE, LAND_RESULT_HEADERS, rows);

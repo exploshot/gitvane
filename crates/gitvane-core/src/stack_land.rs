@@ -2,9 +2,11 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use providers::contract::dto::{ChangeRequest, ChangeRequestState, ProviderStack, WriteOutcome};
+use providers::contract::dto::{
+    ChangeRequest, ChangeRequestState, MergeQueueStanding, ProviderStack, WriteOutcome,
+};
 use shared_errors::{Error, Result, StackRejection};
-use shared_types::provider::{ProviderKind, ProviderRequestState};
+use shared_types::provider::{ProviderKind, ProviderPullRequestAction, ProviderRequestState};
 use shared_types::{Stack, StackId, StackProviderBinding};
 
 use crate::stack_convert::stack_with_import_to_dto;
@@ -18,6 +20,9 @@ const CONFIRM_COMMAND: &str = "confirm_stack_land";
 const RECOVER_COMMAND: &str = "recover_stack_land";
 const REQUEST_CHANGED: &str = "stack land pull request changed since its binding was recorded";
 const REQUEST_NOT_OPEN: &str = "stack land pull request is neither open nor merged";
+const QUEUE_NOT_REQUIRED: &str =
+    "the trunk no longer requires a merge queue; preview the stack land again";
+const QUEUE_REMOVED: &str = "GitHub removed the pull request from the merge queue";
 const NON_UTF8_PATH: &str = "stack land repository path is not UTF-8";
 const CHECK_REPOSITORY_PATH: &str = "check_stack_land_repository_path";
 
@@ -41,6 +46,7 @@ pub struct StackLandPreview {
     pub trunk_branch: String,
     pub trunk_tip_oid: String,
     pub store_revision: Option<i64>,
+    pub merge_queue: bool,
     pub requests_bottom_to_top: Vec<StackLandRequest>,
 }
 
@@ -52,6 +58,7 @@ pub enum StackLandState {
     NotMerged,
     Uncertain,
     Pending,
+    Queued,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -62,6 +69,7 @@ pub struct StackLandResult {
     pub state: StackLandState,
     pub unstacked: bool,
     pub retargeted: bool,
+    pub queue_position: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -87,6 +95,13 @@ pub trait StackLandProvider: Send + Sync {
         head_oid: &str,
         expected_base: &str,
     ) -> Result<WriteOutcome<ChangeRequest>>;
+    fn queue_standing(&self, binding: &StackProviderBinding) -> Result<MergeQueueStanding>;
+    fn retarget(
+        &self,
+        binding: &StackProviderBinding,
+        target_branch: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>>;
+    fn enqueue(&self, binding: &StackProviderBinding) -> Result<WriteOutcome<()>>;
 }
 
 pub struct ConnectedStackLandProvider {
@@ -135,6 +150,39 @@ impl StackLandProvider for ConnectedStackLandProvider {
             binding.change_request_number,
             head_oid,
             expected_base,
+        ))
+    }
+
+    fn queue_standing(&self, binding: &StackProviderBinding) -> Result<MergeQueueStanding> {
+        let bound = bound_for(&self.repositories, binding)?;
+        block_on(bound.connection.adapter().github_merge_queue_standing(
+            &bound.identity,
+            binding.change_request_number,
+            &binding.last_seen_head_oid,
+        ))
+    }
+
+    fn retarget(
+        &self,
+        binding: &StackProviderBinding,
+        target_branch: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        let bound = bound_for(&self.repositories, binding)?;
+        block_on(bound.connection.adapter().retarget_change_request_base(
+            &bound.identity,
+            binding.change_request_number,
+            &binding.last_seen_head_oid,
+            target_branch,
+        ))
+    }
+
+    fn enqueue(&self, binding: &StackProviderBinding) -> Result<WriteOutcome<()>> {
+        let bound = bound_for(&self.repositories, binding)?;
+        block_on(bound.connection.adapter().pull_request_action(
+            &bound.identity,
+            binding.change_request_number,
+            &binding.last_seen_head_oid,
+            &ProviderPullRequestAction::Enqueue,
         ))
     }
 }
@@ -267,7 +315,6 @@ pub fn preview_with_provider(
     let repository =
         git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)
             .map_err(|error| missing_worktree_error(repo_path, error))?;
-    let trunk_tip_oid = repository.land_containment(stack, remote_name)?;
     let ordered = git_engine::validate_stack(stack, &repository)?;
     let mut requests_bottom_to_top = Vec::with_capacity(stack.nodes.len());
     for node in ordered.ordered_nodes() {
@@ -314,6 +361,18 @@ pub fn preview_with_provider(
             state,
         });
     }
+    let merge_queue = match requests_bottom_to_top
+        .iter()
+        .find(|plan| plan.current_base == stack.trunk_branch)
+    {
+        Some(plan) => provider.queue_standing(&plan.binding)? != MergeQueueStanding::NotRequired,
+        None => false,
+    };
+    let trunk_tip_oid = if merge_queue {
+        repository.remote_trunk_tip(remote_name, &stack.trunk_branch)?
+    } else {
+        repository.land_containment(stack, remote_name)?
+    };
     Ok(StackLandPreview {
         stack_id: stack.id.clone(),
         repository_identity: stack.repository_identity.clone(),
@@ -321,6 +380,7 @@ pub fn preview_with_provider(
         trunk_branch: stack.trunk_branch.clone(),
         trunk_tip_oid,
         store_revision: None,
+        merge_queue,
         requests_bottom_to_top,
     })
 }
@@ -332,6 +392,7 @@ fn result(plan: &StackLandRequest, state: StackLandState) -> StackLandResult {
         state,
         unstacked: false,
         retargeted: false,
+        queue_position: None,
     }
 }
 
@@ -469,6 +530,59 @@ fn land_step(
     Ok(())
 }
 
+fn queue_step(
+    preview: &StackLandPreview,
+    plan: &StackLandRequest,
+    provider: &dyn StackLandProvider,
+    completed: &mut StackLandResult,
+) -> Result<()> {
+    let changed = || Error::Validation { reason: REQUEST_CHANGED.to_owned() };
+    let request = provider.request(&plan.binding)?;
+    if !request_matches(plan, &request) {
+        return Err(changed());
+    }
+    match request.state {
+        ChangeRequestState::Merged => {
+            completed.state = StackLandState::Merged;
+            return Ok(());
+        }
+        ChangeRequestState::Open => {}
+        ChangeRequestState::Closed | ChangeRequestState::Locked => {
+            return Err(Error::Validation { reason: REQUEST_NOT_OPEN.to_owned() });
+        }
+    }
+    if request.target.ref_name != preview.trunk_branch {
+        if request.target.ref_name != plan.current_base {
+            return Err(changed());
+        }
+        if let Some(error) = write_failure(provider.retarget(&plan.binding, &preview.trunk_branch))
+        {
+            return Err(error);
+        }
+    }
+    completed.retargeted = plan.current_base != preview.trunk_branch;
+    match provider.queue_standing(&plan.binding)? {
+        MergeQueueStanding::NotRequired => {
+            return Err(Error::Validation { reason: QUEUE_NOT_REQUIRED.to_owned() });
+        }
+        MergeQueueStanding::Removed { reason } => {
+            let reason = match reason {
+                Some(reason) => format!("{QUEUE_REMOVED}: {reason}"),
+                None => QUEUE_REMOVED.to_owned(),
+            };
+            return Err(Error::Validation { reason });
+        }
+        MergeQueueStanding::Queued { position } => completed.queue_position = Some(position),
+        MergeQueueStanding::Absent => {
+            if let Some(error) = write_failure(provider.enqueue(&plan.binding)) {
+                return Err(error);
+            }
+        }
+    }
+    completed.state = StackLandState::Queued;
+    Ok(())
+}
+
 fn run_land(
     repo_path: &str,
     preview: &StackLandPreview,
@@ -479,7 +593,9 @@ fn run_land(
     let first = preview.requests_bottom_to_top.first().ok_or_else(|| {
         rejection(StackRejection::LandEmpty { stack_id: preview.stack_id.as_str().to_owned() })
     })?;
-    ensure_live_trunk(repo_path, preview, &first.binding, provider)?;
+    if !preview.merge_queue {
+        ensure_live_trunk(repo_path, preview, &first.binding, provider)?;
+    }
     let mut results_bottom_to_top = Vec::with_capacity(preview.requests_bottom_to_top.len());
     let mut recoverable = false;
     let mut failure = None;
@@ -489,10 +605,19 @@ fn run_land(
             continue;
         }
         let mut completed = result(plan, StackLandState::Uncertain);
-        match land_step(repo_path, preview, plan, provider, recovering, &mut completed) {
+        let step = if preview.merge_queue {
+            queue_step(preview, plan, provider, &mut completed)
+        } else {
+            land_step(repo_path, preview, plan, provider, recovering, &mut completed)
+        };
+        match step {
             Ok(()) => {
-                recoverable |= completed.state == StackLandState::NotMerged;
+                let waiting = completed.state == StackLandState::Queued;
+                recoverable |= waiting || completed.state == StackLandState::NotMerged;
                 results_bottom_to_top.push(completed);
+                if waiting {
+                    break;
+                }
             }
             Err(error) if error.is_repository_unavailable() => {
                 return Err(error);
@@ -685,6 +810,7 @@ fn landed_receipt(preview: &StackLandPreview) -> StackLandReceipt {
                 state: StackLandState::Merged,
                 unstacked: plan.native_stack_number.is_some(),
                 retargeted: false,
+                queue_position: None,
             })
             .collect(),
         recoverable: false,

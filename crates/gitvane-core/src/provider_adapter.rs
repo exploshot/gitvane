@@ -343,6 +343,20 @@ impl Adapter {
         }
     }
 
+    pub async fn github_merge_queue_standing(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+    ) -> Result<domain::MergeQueueStanding, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                adapter.merge_queue_standing(repository, number, expected_head).await
+            }
+            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
+        }
+    }
+
     pub async fn github_branch_tip(
         &self,
         repository: &identity::RepositoryIdentity,

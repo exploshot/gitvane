@@ -6,8 +6,8 @@ use gitvane_core::stack_land::{
 };
 use gitvane_core::stack_submission::{SubmissionConnection, SubmissionProvider};
 use providers::contract::dto::{
-    BranchAnchor, ChangeRequest, ChangeRequestState, NativeStackMembership, ProviderStack,
-    WriteOutcome,
+    BranchAnchor, ChangeRequest, ChangeRequestState, MergeQueueStanding, NativeStackMembership,
+    ProviderStack, WriteOutcome,
 };
 use providers::contract::identity::RemoteRepositoryId;
 use providers::contract::time::Timestamp;
@@ -169,6 +169,7 @@ struct FakeProvider {
     live_trunk_tip: String,
     trunk_tip_after_writes: Option<(usize, String)>,
     store_after_write: Option<(Arc<store::SqlStore>, String, String)>,
+    queue: Mutex<BTreeMap<u64, MergeQueueStanding>>,
 }
 
 impl FakeProvider {
@@ -185,6 +186,7 @@ impl FakeProvider {
             live_trunk_tip: stack.nodes.get(1).unwrap().tip_oid.clone(),
             trunk_tip_after_writes: None,
             store_after_write: None,
+            queue: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -256,6 +258,37 @@ impl StackLandProvider for FakeProvider {
             gitvane_core::stack_journal::block_on(store.write_stack(stored))?;
         }
         Ok(WriteOutcome::Confirmed(request.clone()))
+    }
+
+    fn queue_standing(
+        &self,
+        binding: &StackProviderBinding,
+    ) -> shared_errors::Result<MergeQueueStanding> {
+        Ok(match self.queue.lock().unwrap().get(&binding.change_request_number) {
+            Some(standing) => standing.clone(),
+            None => MergeQueueStanding::NotRequired,
+        })
+    }
+
+    fn retarget(
+        &self,
+        binding: &StackProviderBinding,
+        target_branch: &str,
+    ) -> shared_errors::Result<WriteOutcome<ChangeRequest>> {
+        self.writes.lock().unwrap().push(format!("retarget:{}", binding.change_request_number));
+        let mut requests = self.requests.lock().unwrap();
+        let request = requests.get_mut(&binding.change_request_number).unwrap();
+        request.target.ref_name = target_branch.to_owned();
+        Ok(WriteOutcome::Confirmed(request.clone()))
+    }
+
+    fn enqueue(&self, binding: &StackProviderBinding) -> shared_errors::Result<WriteOutcome<()>> {
+        self.writes.lock().unwrap().push(format!("enqueue:{}", binding.change_request_number));
+        self.queue
+            .lock()
+            .unwrap()
+            .insert(binding.change_request_number, MergeQueueStanding::Queued { position: 1 });
+        Ok(WriteOutcome::Confirmed(()))
     }
 }
 
@@ -847,4 +880,130 @@ fn fork_source_repository_is_refused_in_preview_land_and_recovery() {
     let recovered = recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
     assert_eq!(recovered.results_bottom_to_top[0].state, StackLandState::Uncertain);
     assert!(provider.writes().is_empty());
+}
+
+const THIRD: &str = "feature/third";
+const THIRD_NUMBER: u64 = 13;
+const FOREIGN_AHEAD_POSITION: i64 = 2;
+const REMOVAL_REASON: &str = "failing checks";
+
+fn queued_stack() -> (Fixture, FakeProvider) {
+    let mut fixture = fixture();
+    let signature = test_support::signature("fixture", "fixture@example.invalid");
+    let second_oid = git2::Oid::from_str(&fixture.stack.nodes[1].tip_oid).unwrap();
+    let third_oid = commit_blob_tree(
+        &fixture.repository,
+        Some("refs/heads/feature/third"),
+        &[second_oid],
+        &[],
+        "third",
+        &signature,
+    );
+    let root_oid = fixture.repository.refname_to_id("refs/heads/main").unwrap();
+    fixture
+        .repository
+        .reference("refs/remotes/origin/main", root_oid, true, "queued trunk")
+        .unwrap();
+    fixture.stack.nodes[0].provider_binding = Some(binding(FIRST_NUMBER, fixture.first_oid, TRUNK));
+    fixture.stack.nodes.push(StackNode {
+        branch_name: THIRD.to_owned(),
+        tip_oid: third_oid.to_string(),
+        provider_binding: Some(binding(THIRD_NUMBER, third_oid, SECOND)),
+    });
+    fixture.stack.edges.push(StackEdge {
+        child_branch: THIRD.to_owned(),
+        parent_branch: SECOND.to_owned(),
+        fork_oid: second_oid.to_string(),
+        primary: true,
+    });
+    let provider = FakeProvider::new(&fixture.stack, None);
+    {
+        let mut requests = provider.requests.lock().unwrap();
+        requests.insert(THIRD_NUMBER, request(THIRD_NUMBER, THIRD, &third_oid.to_string(), SECOND));
+        for request in requests.values_mut() {
+            request.native_stack = None;
+        }
+        requests.get_mut(&FIRST_NUMBER).unwrap().target.ref_name = TRUNK.to_owned();
+        let mut queue = provider.queue.lock().unwrap();
+        for number in [FIRST_NUMBER, SECOND_NUMBER, THIRD_NUMBER] {
+            queue.insert(number, MergeQueueStanding::Absent);
+        }
+    }
+    (fixture, provider)
+}
+
+fn merged_by_queue(provider: &FakeProvider, number: u64) {
+    provider.requests.lock().unwrap().get_mut(&number).unwrap().state = ChangeRequestState::Merged;
+    provider.queue.lock().unwrap().insert(number, MergeQueueStanding::Absent);
+}
+
+#[test]
+fn queued_layers_land_one_after_another() {
+    let (fixture, provider) = queued_stack();
+    let plan = preview(&fixture, &provider);
+    assert!(plan.merge_queue);
+    assert_eq!(plan.requests_bottom_to_top.len(), 3);
+    land_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    assert_eq!(provider.writes(), ["enqueue:11"]);
+    for number in [FIRST_NUMBER, SECOND_NUMBER] {
+        merged_by_queue(&provider, number);
+        recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    }
+    merged_by_queue(&provider, THIRD_NUMBER);
+    let receipt = recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    assert!(!receipt.recoverable);
+    assert!(
+        receipt.results_bottom_to_top.iter().all(|result| result.state == StackLandState::Merged)
+    );
+    assert_eq!(
+        provider.writes(),
+        ["enqueue:11", "retarget:12", "enqueue:12", "retarget:13", "enqueue:13"]
+    );
+}
+
+#[test]
+fn layer_thrown_out_of_the_queue_stops_the_rest() {
+    let (fixture, provider) = queued_stack();
+    let plan = preview(&fixture, &provider);
+    land_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    merged_by_queue(&provider, FIRST_NUMBER);
+    recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    provider.queue.lock().unwrap().insert(
+        SECOND_NUMBER,
+        MergeQueueStanding::Removed { reason: Some(REMOVAL_REASON.to_owned()) },
+    );
+    let receipt = recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    assert!(receipt.failure.unwrap().contains(REMOVAL_REASON));
+    assert_eq!(receipt.results_bottom_to_top[2].state, StackLandState::Pending);
+    assert_eq!(provider.writes(), ["enqueue:11", "retarget:12", "enqueue:12"]);
+}
+
+#[test]
+fn foreign_pull_request_ahead_only_changes_the_reported_place() {
+    let (fixture, provider) = queued_stack();
+    let plan = preview(&fixture, &provider);
+    land_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    provider
+        .queue
+        .lock()
+        .unwrap()
+        .insert(FIRST_NUMBER, MergeQueueStanding::Queued { position: FOREIGN_AHEAD_POSITION });
+    let receipt = recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    assert_eq!(receipt.results_bottom_to_top[0].queue_position, Some(FOREIGN_AHEAD_POSITION));
+    assert_eq!(receipt.results_bottom_to_top[1].state, StackLandState::Pending);
+    assert_eq!(provider.writes(), ["enqueue:11"]);
+}
+
+#[test]
+fn protection_removed_while_waiting_queues_nothing_further() {
+    let (fixture, provider) = queued_stack();
+    let plan = preview(&fixture, &provider);
+    land_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    merged_by_queue(&provider, FIRST_NUMBER);
+    provider.queue.lock().unwrap().insert(SECOND_NUMBER, MergeQueueStanding::NotRequired);
+    let receipt = recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    assert!(receipt.recoverable);
+    assert!(receipt.failure.is_some());
+    assert_eq!(provider.writes(), ["enqueue:11", "retarget:12"]);
 }

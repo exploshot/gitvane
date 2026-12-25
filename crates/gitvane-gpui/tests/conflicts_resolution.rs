@@ -15,7 +15,7 @@ use gitvane_gpui::views::AppShell;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use shared_types::{
     ConflictBlob, ConflictEditor, ConflictEditorHunk, ConflictHunk, ConflictOutsideLine,
-    ConflictResolutionChoice, MergeConflict,
+    ConflictResolutionChoice, DiffLineOrigin, MergeConflict,
 };
 use tokio::runtime::Runtime;
 
@@ -266,6 +266,60 @@ fn unverified_hunks_show_the_whole_side_files() {
     assert_eq!(texts(file.shown(ConflictSide::Ours)), ["a", "ours", "old"]);
     assert_eq!(texts(file.shown(ConflictSide::Theirs)), ["a", "theirs", "from-theirs"]);
     assert_eq!(texts(file.shown_ancestor()), ["a", "base", "old"]);
+    for side in [ConflictSide::Ours, ConflictSide::Theirs] {
+        assert!(matches!(
+            file.shown(side),
+            PaneText::Lines(lines)
+                if lines.iter().all(|line| line.origin == DiffLineOrigin::Context)
+        ));
+    }
+}
+
+fn last_hunk_merge(line_end: &str, ours_end: &str, theirs_end: &str) -> MergeConflict {
+    let merged = format!("a{line_end}ours{line_end}");
+    let ours = format!("ours{line_end}");
+    let theirs = format!("theirs{line_end}");
+    let mut conflict = fixture_conflict(
+        vec![hunk(ours.as_bytes(), theirs.as_bytes())],
+        merged.as_bytes(),
+        vec![(1, 2)],
+    );
+    conflict.ours = Some(blob(format!("a\nours{ours_end}").as_bytes()));
+    conflict.theirs = Some(blob(format!("a\ntheirs{theirs_end}").as_bytes()));
+    conflict
+}
+
+#[test]
+fn a_hunk_take_at_the_file_end_writes_the_final_newline_of_the_side_written_last() {
+    for line_end in ["\n", "\r\n"] {
+        for (ours_end, theirs_end) in [("\n", "\n"), ("\n", ""), ("", "\n"), ("", "")] {
+            let last = |end: &str| if end.is_empty() { "" } else { line_end };
+            let (ours_last, theirs_last) = (last(ours_end), last(theirs_end));
+            for (choice, expected) in [
+                (HunkChoice::Side(ConflictSide::Ours), format!("ours{ours_last}")),
+                (HunkChoice::Side(ConflictSide::Theirs), format!("theirs{theirs_last}")),
+                (
+                    HunkChoice::Both(ConflictSide::Ours),
+                    format!("ours{line_end}theirs{theirs_last}"),
+                ),
+                (
+                    HunkChoice::Both(ConflictSide::Theirs),
+                    format!("theirs{line_end}ours{ours_last}"),
+                ),
+            ] {
+                let mut model = model_of(last_hunk_merge(line_end, ours_end, theirs_end));
+                assert!(model.choose_hunk(0, choice.clone()));
+                let expected = format!("a{line_end}{expected}").into_bytes();
+                assert!(
+                    matches!(
+                        written(&model),
+                        ConflictResolutionChoice::Merged { content } if content == expected
+                    ),
+                    "{choice:?} {line_end:?} ours {ours_end:?} theirs {theirs_end:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

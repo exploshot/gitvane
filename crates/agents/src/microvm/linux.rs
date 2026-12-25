@@ -1717,7 +1717,7 @@ impl BackendDriver for LinuxDriver {
                     descriptor.map_err(|_| failure())?
                 };
                 let descriptor =
-                    tokio::io::unix::AsyncFd::new(descriptor).map_err(|_| failure())?;
+                    unsafe { tokio::io::unix::AsyncFd::register(descriptor) }.map_err(|_| failure())?;
                 let _ready = descriptor.readable().await.map_err(|_| failure())?;
             }
         })

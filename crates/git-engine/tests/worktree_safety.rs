@@ -174,3 +174,27 @@ fn folders_nested_without_end_are_an_error() {
     repo.commit(Some("HEAD"), &author, &author, "deep", &tree, &[&parent]).unwrap();
     assert!(get_repository_status(root.to_str().unwrap()).is_err());
 }
+
+#[test]
+fn attributes_outside_the_sparse_patterns_apply_to_the_files_that_are_written() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    with_branches(root, "");
+    git(root, &["checkout", "-q", "-b", "with-rule"]);
+    write(root, ".gitattributes", "*.txt eol=crlf\n");
+    write(root, "file.txt", "with a rule\n");
+    git(root, &["commit", "-q", "-a", "-m", "with a rule"]);
+    git(root, &["checkout", "-q", "-b", "without-rule"]);
+    git(root, &["rm", "-q", ".gitattributes"]);
+    write(root, "file.txt", "without a rule\n");
+    git(root, &["commit", "-q", "-a", "-m", "without a rule"]);
+    git(root, &["checkout", "-q", "main"]);
+    git(root, &["config", "core.sparseCheckout", "true"]);
+    write(root, ".git/info/sparse-checkout", "/*\n!/.gitattributes\n");
+    for (target, content) in
+        [("with-rule", "with a rule\r\n"), ("without-rule", "without a rule\n")]
+    {
+        checkout(root, target).unwrap();
+        assert_eq!(fs::read_to_string(root.join("file.txt")).unwrap(), content, "{target}");
+    }
+}

@@ -105,8 +105,11 @@ fn intent_to_add_gives_the_index_git_gives() {
     write(&own, "planned.txt", "planned\n");
     write(&own, "folder/deep.txt", "deep\n");
     symlink("a.txt", own.join("second-link")).unwrap();
+    write(&own, "dir/planned.txt", "planned\n");
+    write(&own, "dir/two.txt", "edited\n");
+    fs::remove_file(own.join("dir/one.txt")).unwrap();
     copy(&own, &stock);
-    let paths = ["planned.txt", "folder", "second-link"];
+    let paths = ["planned.txt", "folder", "second-link", "dir"];
     let marked = git_engine::intent_to_add_paths_with_retry(
         own.to_str().unwrap(),
         &paths.map(str::to_owned),
@@ -114,8 +117,8 @@ fn intent_to_add_gives_the_index_git_gives() {
         || Ok(()),
     )
     .unwrap();
-    assert_eq!(marked, ["folder/deep.txt", "planned.txt", "second-link"]);
-    git(&stock, &["add", "--intent-to-add", "--", "planned.txt", "folder", "second-link"]);
+    assert_eq!(marked, ["dir/planned.txt", "folder/deep.txt", "planned.txt", "second-link"]);
+    git(&stock, &["add", "--intent-to-add", "--", "planned.txt", "folder", "second-link", "dir"]);
     assert_eq!(index_of(&own), index_of(&stock));
     let status = |root: &Path| test_support::git(root, &["status", "--porcelain=v2"]);
     assert_eq!(status(&own), status(&stock));

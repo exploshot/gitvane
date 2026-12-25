@@ -36,6 +36,7 @@ const CONFLICT_STAGES: [i32; 3] = [1, 2, 3];
 
 type Version = (Oid, u32);
 
+#[derive(Clone, Copy)]
 struct Change {
     old: Option<Version>,
     new: Option<Version>,
@@ -120,6 +121,7 @@ impl Update<'_> {
                 .filter(|(_, change)| !is_gitlink(change.new.or(change.old)))
                 .partition(|(path, _)| path.ends_with(ATTRIBUTES_FILE));
             write_files(repo, previous, tree, &attributes)?;
+            record(index, &unwritten_attributes(changes, sparse), sparse)?;
             let targets: Vec<_> = files
                 .iter()
                 .filter_map(|(path, change)| {
@@ -135,6 +137,17 @@ impl Update<'_> {
         record(index, changes, sparse)?;
         commit_index(repo, environment, lock)
     }
+}
+
+fn unwritten_attributes(changes: &Changes, sparse: &SparsePatterns) -> Changes {
+    changes
+        .iter()
+        .filter(|(path, change)| {
+            bytes_path(path).ends_with(ATTRIBUTES_FILE)
+                && (change.new.is_none() || !change.is_written(path, sparse))
+        })
+        .map(|(path, change)| (path.clone(), *change))
+        .collect()
 }
 
 fn failed(error: git2::Error) -> Error {

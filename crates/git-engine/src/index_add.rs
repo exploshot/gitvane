@@ -343,9 +343,6 @@ impl Addition<'_> {
     }
 
     fn update(&self, index: &mut Index, path: &[u8]) -> Result<(), Error> {
-        if self.options.intent_to_add {
-            return Ok(());
-        }
         let file = relative(path);
         let mut metadata = self.metadata(path)?;
         for ancestor in file.ancestors().skip(1) {
@@ -357,10 +354,12 @@ impl Addition<'_> {
         let Some(metadata) = metadata else {
             return index.remove_path(file).map_err(staging_failed);
         };
+        let only_removes = self.options.intent_to_add;
         if !metadata.is_dir() {
-            return self.add_file(index, path, &metadata);
+            return if only_removes { Ok(()) } else { self.add_file(index, path, &metadata) };
         }
         match (repository_head(&self.root.join(file))?, recorded) {
+            (Some(_), _) if only_removes => Ok(()),
             (Some((_, head)), _) => self.add_repository(index, path, head, &metadata),
             (None, Some((_, GITLINK_MODE))) => Ok(()),
             (None, _) => index.remove_path(file).map_err(staging_failed),

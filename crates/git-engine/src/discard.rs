@@ -31,7 +31,7 @@ use crate::repository::{git_err, open_repository};
 use crate::reset::diff_paths;
 use crate::sequence_state::{pending_sequence, repository_operation_in_progress};
 use crate::validation::is_absent;
-use crate::worktree_file::{Standing, replace};
+use crate::worktree_file::{Durability, Standing, replace};
 
 pub(crate) const DISCARD_MAX_REPO_BYTES: u64 = 500 * 1024 * 1024;
 pub(crate) const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
@@ -1124,7 +1124,8 @@ fn restore_file(
         }
         Some(_) => Standing::Anything,
     };
-    match replace(&target, blob.content(), *mode, standing).map_err(failed)? {
+    let replaced = replace(&target, blob.content(), *mode, standing, Durability::Synced);
+    match replaced.map_err(failed)? {
         true => Ok(()),
         false => Err(unsavable(CHANGED_SINCE)),
     }

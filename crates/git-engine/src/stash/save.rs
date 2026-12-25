@@ -22,8 +22,7 @@ use crate::{
     repository::{git_err, open_repository},
     status::Conventions,
     validation::validated_diff_path,
-    worktree_file::{Standing, replace},
-    worktree_update::read_stat,
+    worktree_file::{Durability, Standing, replace},
 };
 
 use super::STASH_REF;
@@ -249,15 +248,15 @@ fn files_below_folders(
     let conventions = Conventions::read(repository)?;
     let mut files = BTreeSet::new();
     for path in requested {
-        let path = conventions.repository_name(path)?;
+        let path = match changed.iter().any(|file| is_within(file, &path)) {
+            true => path,
+            false => conventions.repository_name(path)?,
+        };
         let is_folder = path.is_empty()
             || metadata(&root.join(relative(&path)))?.is_some_and(|found| found.is_dir());
         let below: Vec<_> = changed
             .iter()
-            .filter(|file| {
-                path.is_empty()
-                    || file.strip_prefix(path.as_slice()).is_some_and(|rest| rest.starts_with(b"/"))
-            })
+            .filter(|file| **file != path && is_within(file, &path))
             .cloned()
             .collect();
         match !changed.contains(&path) && (is_folder || !below.is_empty()) {
@@ -268,6 +267,11 @@ fn files_below_folders(
         }
     }
     Ok(files)
+}
+
+fn is_within(file: &[u8], path: &[u8]) -> bool {
+    path.is_empty()
+        || file.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
 }
 
 fn refuse_conflicted(index: &Index, paths: &BTreeSet<Vec<u8>>) -> Result<(), Error> {
@@ -540,7 +544,9 @@ fn restore(
             }
             match content {
                 Some((content, mode)) => {
-                    replace(&root.join(file), &content, mode, standing).map_err(unreadable)?;
+                    let target = root.join(file);
+                    replace(&target, &content, mode, standing, Durability::Cached)
+                        .map_err(unreadable)?;
                 }
                 None => remove(root, file)?,
             }
@@ -561,7 +567,6 @@ fn restore(
     if !keep_index {
         reset_entries(index, &done)?;
     }
-    refresh_stats(index, root, &done)?;
     Ok((left, written))
 }
 
@@ -580,19 +585,6 @@ fn reset_entries(index: &mut Index, done: &[&Selected]) -> Result<(), Error> {
             None => index_entry(entry.path.clone(), id, mode),
         };
         index.add(&reset).map_err(failed)?;
-    }
-    Ok(())
-}
-
-fn refresh_stats(index: &mut Index, root: &Path, done: &[&Selected]) -> Result<(), Error> {
-    for entry in done.iter().filter(|entry| !entry.sparse && !entry.submodule) {
-        let Some(mut current) = staged_entry(index, &entry.path) else {
-            continue;
-        };
-        if let Some(found) = metadata(&root.join(entry.relative()))? {
-            read_stat(&mut current, &found);
-            index.add(&current).map_err(failed)?;
-        }
     }
     Ok(())
 }

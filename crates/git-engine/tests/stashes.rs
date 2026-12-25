@@ -984,3 +984,23 @@ fn saving_takes_an_untracked_file_whose_name_is_stored_decomposed() {
     assert_eq!(saved_in(&untracked, &fixture.repository, "\u{dc}.txt").unwrap(), "mine\n");
     assert!(!root.join("\u{dc}.txt").exists());
 }
+
+#[test]
+fn a_file_edited_after_it_was_written_shows_as_changed() {
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    let mut config = fixture.repository.config().unwrap();
+    config.set_str("filter.late.smudge", "printf 'EDIT\\n' > a.txt; cat").unwrap();
+    test_support::write_and_stage(&fixture.repository, ".gitattributes", "*.late filter=late\n");
+    test_support::write_and_stage(&fixture.repository, "a.txt", "base\n");
+    test_support::write_and_stage(&fixture.repository, "b.late", "base\n");
+    commit(&fixture.repository, "two files");
+    write_file(root, "a.txt", "mine\n");
+    write_file(root, "b.late", "mine\n");
+
+    git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    assert_eq!(disk(&fixture, "a.txt"), "EDIT\n");
+    let status = Repository::open(root).unwrap().status_file(Path::new("a.txt")).unwrap();
+    assert!(status.contains(git2::Status::WT_MODIFIED), "{status:?}");
+}

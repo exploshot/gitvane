@@ -219,9 +219,6 @@ pub fn continue_revert(
     crate::promisor::attach(&repo, environment)?;
     require_revert(&repo)?;
     require_no_conflicts(&repo)?;
-    // Sibling of cherry_pick.rs continue_with_resolution_commit: -n never
-    // commits, so continuing past a conflict needs the index, not HEAD, as
-    // the base; real git refuses the same way (NGG-4248).
     if crate::sequencer::read_sequencer_options(&repo)?.no_commit {
         return Err(Error::Validation { reason: NO_COMMIT_CONTINUE_UNSUPPORTED.to_owned() });
     }

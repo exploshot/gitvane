@@ -30,9 +30,10 @@ const UPLOAD_POLL: Duration = Duration::from_millis(10);
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
 async fn connect(root: &Path) -> Client {
+    let secret = AuthSecret::from_bytes(TOKEN);
     let connecting = Client::connect_private_stream(
         UnixStream::connect(root.join("gitvane.sock")).await.unwrap(),
-        &AuthSecret::from_bytes(TOKEN),
+        &secret,
         hello(),
         TransportLimits::default(),
     );

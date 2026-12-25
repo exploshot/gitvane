@@ -262,6 +262,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::AutomaticFetchStatus(_)
             | ReadResult::MessageInsights(_)
             | ReadResult::MessageInsightsSample(_)
+            | ReadResult::CommitMessageRules(_)
             | ReadResult::Remotes(_)
             | ReadResult::ResolveRepositoryProviderLink(_)
             | ReadResult::BuildRebase(_)

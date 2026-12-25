@@ -14,13 +14,14 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     WORKING_LIST_ID, WORKING_TITLE_SELECTOR, working_action_id, working_bulk_id, working_group_id,
-    working_row_id, working_row_selector,
+    working_group_selector, working_row_id, working_row_selector,
 };
 use crate::model::{
     OwnershipGapsModel, WorkingGroup, WorkingRow, WorkingSection, WorkingStatus, WorkingTreeModel,
 };
 use crate::molecules::{RowReveal, changed_file_row, ownership_panel, panel_header};
 use crate::theme::{self, ThemeStyle};
+use gpui_base::v_flex;
 
 pub type WorkingRowAction = Rc<dyn Fn(usize, &mut App)>;
 pub type WorkingRowHover = Rc<dyn Fn(usize, bool, &mut App)>;
@@ -90,6 +91,7 @@ fn header_row(
         .px(px(theme::SPACE_16_PX))
         .border_b_1()
         .border_color(rgb(palette.border))
+        .debug_selector(move || working_group_selector(group.label()))
         .child(pressable(
             layout::inline(px(theme::SPACE_4_PX))
                 .flex_1()
@@ -235,5 +237,5 @@ pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) 
                 .and_then(|ownership| ownership_panel(ownership.rows())),
         )
         .child(div().px(px(theme::SPACE_16_PX)).pb_2().child(filter))
-        .child(body)
+        .child(v_flex().flex_1().min_h(px(theme::WORKING_LIST_MIN_HEIGHT_PX)).child(body))
 }

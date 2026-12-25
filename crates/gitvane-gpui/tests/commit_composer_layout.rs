@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
+use gitvane_gpui::copy::GROUP_UNTRACKED;
 use gitvane_gpui::element_ids::{
     COMPOSER_AMEND_ID, COMPOSER_COMMIT_ID, COMPOSER_SELECTOR, WORKING_LIST_SELECTOR,
-    WORKING_PANEL_SELECTOR, working_row_selector,
+    WORKING_PANEL_SELECTOR, working_group_selector, working_row_selector,
 };
 use gpui::{ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 use tokio::runtime::Runtime;
@@ -94,7 +95,7 @@ fn every_changed_file_of_a_small_window_can_be_scrolled_into_the_list() {
 }
 
 #[test]
-fn every_untracked_file_of_a_small_window_can_be_scrolled_into_the_list() {
+fn wheeling_over_the_untracked_heading_scrolls_the_list_to_its_last_file() {
     let (root, repository) = fixture();
     for index in 0..UNTRACKED_ONLY_FILES {
         std::fs::write(repository.join(format!("file{index}.txt")), "new\n").expect("new file");
@@ -107,6 +108,8 @@ fn every_untracked_file_of_a_small_window_can_be_scrolled_into_the_list() {
         support::bounds(window, working_row_selector(0)).is_some()
     });
 
+    let heading = support::bounds(window, working_group_selector(GROUP_UNTRACKED))
+        .expect("untracked heading never rendered");
     let last = UNTRACKED_ONLY_FILES - 1;
     let mut reached_last = false;
     for _ in 0..WHEEL_STEPS {
@@ -119,12 +122,16 @@ fn every_untracked_file_of_a_small_window_can_be_scrolled_into_the_list() {
             break;
         }
         window.simulate_event(ScrollEvent {
-            position: list.center(),
+            position: heading.center(),
             delta: ScrollDelta::Lines(point(0.0, -1.0)),
             ..Default::default()
         });
     }
-    assert!(reached_last, "file{last}.txt never scrolled into the list's visible bounds");
+    assert!(
+        reached_last,
+        "file{last}.txt never scrolled into the list's visible bounds while wheeling over \
+         the \"{GROUP_UNTRACKED}\" heading"
+    );
 
     let button = support::bounds(window, COMPOSER_COMMIT_ID.to_owned())
         .expect("commit button never rendered");

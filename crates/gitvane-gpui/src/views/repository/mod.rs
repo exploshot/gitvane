@@ -61,8 +61,8 @@ use crate::element_ids::{
     REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID,
     SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
     WORKING_DISCARDS_OPEN_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id,
-    hunk_discard_id, hunk_stage_id, hunk_unstage_id, is_destructive_dialog_cancel_key,
-    view_menu_item_id,
+    hunk_clear_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    is_destructive_dialog_cancel_key, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,

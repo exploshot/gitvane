@@ -69,6 +69,7 @@ pub fn revert_hunk_action<V: 'static>(
                 if hunk.is_some() { copy::HUNK_REVERT } else { copy::FILE_REVERT },
                 move |_, _, cx| entity.update(cx, |view, cx| revert(view, file, hunk, cx)),
                 None,
+                None,
             )
             .into_any_element(),
         )

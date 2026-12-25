@@ -1273,6 +1273,9 @@ impl RepositoryView {
                 self.reload(cx);
                 self.load_attached_tracker_bindings(true, cx);
                 self.resolve_picture_origin(cx);
+                if self.subview == RepositorySubview::Ci {
+                    self.ci_action(CiViewAction::Reload, cx);
+                }
             }
             ToolbarAction::Commit => self.focus_commit(cx),
             ToolbarAction::Branch => self.toggle_branch_form(cx),

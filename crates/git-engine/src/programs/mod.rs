@@ -82,7 +82,7 @@ fn direct_words(script: &str) -> (&str, Vec<&str>) {
 fn program_label(invocation: &Invocation<'_>) -> String {
     match invocation {
         Invocation::Direct { program, .. } => program.to_string_lossy().into_owned(),
-        Invocation::Shell { script, .. } => script.to_owned(),
+        Invocation::Shell { script, .. } => (*script).to_owned(),
     }
 }
 

@@ -108,16 +108,6 @@ mod revision;
 mod scan_checkpoint;
 mod sequence_state;
 mod sequencer;
-pub use autostash::{AutostashEnd, AutostashFile, apply_autostash, create_autostash};
-pub use operation_state::{
-    MergeState, SequencerFiles, StateDirectory, WorktreeRef, quote_shell, remove_branch_state,
-    remove_worktree_ref, unquote_shell, write_worktree_ref,
-};
-pub use programs::hooks::{HookCall, HookName, HookOutcome, hook_installed, run_hook};
-pub use programs::merge_driver::{DriverOutcome, DriverRequest, run_driver};
-pub use programs::signer::{SignedObject, Signer, signing_wanted};
-pub use programs::{Invocation, Program, ProgramLimits, ProgramOutput};
-pub use sequencer::{StepAction, StepOptions, StepResult, run_step};
 pub mod signing;
 mod stack_push;
 mod stack_submission;

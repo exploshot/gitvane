@@ -411,17 +411,16 @@ const SKIP_WORKTREE_FLAG: u16 = 0x4000;
 
 fn head_reference_name(repo: &Repository) -> Result<String, Error> {
     match repo.head() {
-        Ok(head) => head
-            .name()
-            .map(ToOwned::to_owned)
-            .ok_or_else(|| Error::Validation { reason: UNBORN_HEAD_UNSUPPORTED.to_owned() }),
+        Ok(head) => head.name().map(ToOwned::to_owned).map_err(|error| git_err(OPERATION, error)),
         Err(error) if matches!(error.code(), ErrorCode::UnbornBranch) => {
             match repo.find_reference(DETACHED_HEAD_NAME) {
-                Ok(reference) => {
-                    reference.symbolic_target().map(ToOwned::to_owned).ok_or_else(|| {
-                        Error::Validation { reason: UNBORN_HEAD_UNSUPPORTED.to_owned() }
-                    })
-                }
+                Ok(reference) => reference
+                    .symbolic_target()
+                    .map_err(|error| git_err(OPERATION, error))?
+                    .map(ToOwned::to_owned)
+                    .ok_or_else(|| Error::Validation {
+                        reason: UNBORN_HEAD_UNSUPPORTED.to_owned(),
+                    }),
                 Err(error) => Err(git_err(OPERATION, error)),
             }
         }

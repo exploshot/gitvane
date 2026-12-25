@@ -121,7 +121,8 @@ fn split_segments(path: &[u8]) -> Vec<&[u8]> {
 
 fn pattern_matches(pattern: &Pattern, path_segments: &[&[u8]]) -> bool {
     if pattern.anchored {
-        segments_match(&pattern.segments, path_segments)
+        let segments: Vec<&[u8]> = pattern.segments.iter().map(Vec::as_slice).collect();
+        segments_match(&segments, path_segments)
     } else {
         let mut prefixed: Vec<&[u8]> = vec![DOUBLE_STAR];
         prefixed.extend(pattern.segments.iter().map(Vec::as_slice));

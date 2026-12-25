@@ -278,7 +278,7 @@ fn mutate_remote(
     let others = other_remotes
         .iter()
         .map(|name| {
-            let name = name.ok_or_else(|| remote_mutation_error("remote name is not UTF-8"))?;
+            let name = name.map_err(remote_mutation_fault)?;
             if name == *old {
                 Ok(None)
             } else {

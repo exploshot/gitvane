@@ -164,10 +164,9 @@ impl MergeState {
 
 fn current_branch_label(repo: &Repository) -> Result<String, Error> {
     match repo.head() {
-        Ok(head) => match head.shorthand() {
-            Some(name) => Ok(name.to_owned()),
-            None => Ok(DETACHED_HEAD_LABEL.to_owned()),
-        },
+        Ok(head) => {
+            head.shorthand().map(ToOwned::to_owned).map_err(|error| git_err(OPERATION, error))
+        }
         Err(error) if error.code() == ErrorCode::UnbornBranch => Ok(DETACHED_HEAD_LABEL.to_owned()),
         Err(error) => Err(git_err(OPERATION, error)),
     }

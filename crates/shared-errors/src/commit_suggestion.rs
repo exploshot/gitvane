@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 pub enum CommitSuggestionRefusal {
     #[error("a merge is in progress; suggest a message once it is resolved")]
     MergeInProgress,
+    #[error(
+        "every changed file was left out because it is secret, ignored, binary or too large, so nothing was sent"
+    )]
+    EverythingLeftOut,
     #[error("the repository has no commit to amend")]
     NoCommitToAmend,
     #[error(

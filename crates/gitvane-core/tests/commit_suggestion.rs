@@ -177,6 +177,26 @@ async fn a_file_whose_old_or_new_path_is_ignored_is_left_out() {
 }
 
 #[tokio::test]
+async fn nothing_is_sent_when_every_changed_file_is_left_out() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let (store, root) = local_service(scratch.path(), "http://127.0.0.1:9/v1").await;
+    let lines = vec![(DiffLineOrigin::Addition, "GREETING=walnut")];
+    let image = diff_file(None, Some("logo.png"), DiffFileStatus::Added, Vec::new());
+    let repository = Repository {
+        files: vec![
+            diff_file(None, Some(".env"), DiffFileStatus::Added, vec![hunk(lines)]),
+            DiffFile { binary: true, ..image },
+        ],
+        ..Repository::staged(DiffTarget::IndexToHead)
+    };
+    let hint = CommitSuggestionHint { typed_text: Some("my wish".to_owned()), ..new_hint() };
+    let mut gathered = repository.gather(false, hint).await.expect("material");
+    gathered.basis.repository = root;
+    let refusal = prepare_commit_suggestion(store, gathered).await.expect_err("refused");
+    expect_refusal(refusal, CommitSuggestionRefusal::EverythingLeftOut);
+}
+
+#[tokio::test]
 async fn a_staged_file_named_like_a_note_stays_a_changed_file() {
     let names = [
         "commit message/typed by the person",
@@ -252,7 +272,11 @@ async fn answered(raw: &str) -> Result<SuggestedCommitMessage, Error> {
             staged: Vec::new(),
         },
         instruction: "suggest".to_owned(),
-        material: Vec::new(),
+        material: vec![MaterialCandidate {
+            path: "src/lib.rs".to_owned(),
+            content: b"+fn added() {}".to_vec(),
+            omission: None,
+        }],
         former_paths: HashMap::new(),
     };
     let prepared =

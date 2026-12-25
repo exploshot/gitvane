@@ -395,11 +395,13 @@ pub async fn prepare_commit_suggestion(
     })
     .await?;
     let repository = RepositoryEndpoint::Local { path: basis.repository };
-    prepare(
-        store,
-        AiHelpAskRequest { repository, function: AiHelpFunction::Message, instruction, material },
-    )
-    .await
+    let function = AiHelpFunction::Message;
+    let request = AiHelpAskRequest { repository, function, instruction, material };
+    let prepared = prepare(store, request).await?;
+    if prepared.details().included.iter().all(|path| path.starts_with(NOTE_MARK)) {
+        return Err(refused(CommitSuggestionRefusal::EverythingLeftOut));
+    }
+    Ok(prepared)
 }
 
 pub async fn send_commit_suggestion(

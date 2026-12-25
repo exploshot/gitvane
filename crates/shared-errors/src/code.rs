@@ -954,6 +954,7 @@ define_error_codes! {
     Error::AiHelp { .. } => "ai_help_refused", Refused,
     Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::RemoteWorkspaceUnsupported } => "commit_suggestion_remote_workspace_unsupported", Refused,
     Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::AnswerMalformed } => "commit_suggestion_answer_malformed", Refused,
+    Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::EverythingLeftOut } => "commit_suggestion_everything_left_out", Refused,
     Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::MergeInProgress } => "commit_suggestion_merge_in_progress", Refused,
     Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::NoCommitToAmend } => "commit_suggestion_no_commit_to_amend", Refused,
     Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::PreviousSuggestionMalformed } => "commit_suggestion_previous_malformed", InvalidInput,

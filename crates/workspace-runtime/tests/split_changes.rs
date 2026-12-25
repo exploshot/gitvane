@@ -130,8 +130,14 @@ fn split_remote_contract_rejects_non_sequential_or_unbounded_block_lists() {
     ReadResult::ListSplitBlocks(listing.clone()).validate_indexed_history(&operation).unwrap();
     let mut bad = listing.clone();
     bad.blocks[0].number = 2;
-    assert!(ReadResult::ListSplitBlocks(bad).validate_indexed_history(&operation).is_err());
+    assert!(matches!(
+        ReadResult::ListSplitBlocks(bad).validate_indexed_history(&operation),
+        Err(shared_errors::Error::Validation { reason }) if reason == "indexed history response is invalid"
+    ));
     let mut bad = listing;
     bad.blocks = vec![block; MAX_SPLIT_BLOCKS + 1];
-    assert!(ReadResult::ListSplitBlocks(bad).validate_indexed_history(&operation).is_err());
+    assert!(matches!(
+        ReadResult::ListSplitBlocks(bad).validate_indexed_history(&operation),
+        Err(shared_errors::Error::Validation { reason }) if reason == "indexed history response is invalid"
+    ));
 }

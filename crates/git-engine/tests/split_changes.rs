@@ -153,10 +153,19 @@ fn numbered(count: usize, changed: bool) -> Vec<u8> {
 fn split_one_file_into_three_commits_in_arbitrary_block_order() {
     let fixture = Fixture::new(&numbered(3, false));
     fixture.write(&numbered(3, true));
-    let before = files(fixture.root.path());
+    let ignored = fixture.root.path().join("ignored-output");
+    std::fs::write(fixture.repo.path().join("info/exclude"), b"ignored-output\n").unwrap();
+    std::fs::write(&ignored, b"ignored secret before listing").unwrap();
+    let ignored_oid =
+        Oid::hash_object(git2::ObjectType::Blob, b"ignored secret before listing").unwrap();
+    let changed_oid = Oid::hash_object(git2::ObjectType::Blob, &numbered(3, true)).unwrap();
     let listing = list_split_blocks(fixture.path()).unwrap();
     assert_eq!(listing.blocks.len(), 3);
+    assert!(!fixture.repo.odb().unwrap().exists(ignored_oid));
+    assert!(!fixture.repo.odb().unwrap().exists(changed_oid));
+    std::fs::write(&ignored, b"ignored output after listing").unwrap();
     assert_eq!(list_split_blocks(fixture.path()).unwrap(), listing);
+    let before = files(fixture.root.path());
     let result = fixture.create(&fixture.request(vec![vec![3], vec![1], vec![2]])).unwrap();
     assert_eq!(result.commits.len(), 3);
     assert!(result.stopped.is_none());
@@ -199,6 +208,12 @@ fn split_one_file_into_three_commits_in_arbitrary_block_order() {
         );
         assert_eq!(fixture.index_content(), numbered(3, true));
         assert_eq!(files(fixture.root.path()), before);
+        let mut refreshed = fixture.repo.index().unwrap();
+        refreshed.read(true).unwrap();
+        let mut entry = refreshed.get_path(Path::new("file"), 0).unwrap();
+        entry.mtime = git2::IndexTime::new(1, 0);
+        refreshed.add(&entry).unwrap();
+        refreshed.write().unwrap();
         git_engine::apply_undo(
             fixture.path(),
             &shared_types::UndoRequest {
@@ -400,7 +415,6 @@ fn split_reports_file_edits_by_a_failing_hook_and_keeps_completed_commits() {
     assert_eq!(outcome.stopped.as_ref().unwrap().commit_number, 2);
     assert!(outcome.hook_changed_files);
     assert_eq!(outcome.hook_changed_paths, vec!["file"]);
-    assert_recovery_content(&fixture, &outcome, &numbered(3, true));
     assert_eq!(fixture.index_content(), numbered(3, true));
     assert_eq!(files(fixture.root.path()), expected);
 }
@@ -426,7 +440,6 @@ fn split_keeps_finished_commits_when_hooks_change_the_tree_and_reports_file_edit
         assert_eq!(outcome.hook_changed_files, edit);
         assert_eq!(outcome.hook_changed_paths, if edit { vec!["file"] } else { vec![] });
         assert_eq!(fixture.index_content(), original);
-        assert_recovery_content(&fixture, &outcome, &original);
         assert_eq!(files(fixture.root.path()), expected);
     }
 }
@@ -541,7 +554,6 @@ fn split_keeps_finished_commits_when_a_successful_hook_changes_working_files() {
     assert_eq!(fixture.head().to_string(), outcome.commits[0].commit_oid);
     assert!(outcome.stopped.as_ref().unwrap().detail.contains("hook changed working files"));
     assert_eq!(outcome.hook_changed_paths, vec!["file"]);
-    assert_recovery_content(&fixture, &outcome, &numbered(3, true));
     assert_eq!(files(fixture.root.path()), expected);
 }
 
@@ -598,18 +610,6 @@ fn split_checkpoint_failure_keeps_finished_commits_and_a_recoverable_original_in
         .unwrap();
     assert_eq!(fixture.head().to_string(), outcome.commits[0].commit_oid);
     assert_eq!(files(fixture.root.path()), before);
-}
-
-fn assert_recovery_content(fixture: &Fixture, outcome: &SplitOutcome, expected: &[u8]) {
-    let recovery = fixture
-        .repo
-        .find_reference(&format!("refs/ngg/undo/{}", outcome.recovery_entry_id))
-        .unwrap()
-        .peel_to_commit()
-        .unwrap();
-    let tree = recovery.tree().unwrap();
-    let saved = tree.get_path(Path::new("working-before/file")).unwrap();
-    assert_eq!(fixture.repo.find_blob(saved.id()).unwrap().content(), expected);
 }
 
 fn git(fixture: &Fixture, arguments: &[&str]) {

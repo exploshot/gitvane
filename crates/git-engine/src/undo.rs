@@ -135,90 +135,10 @@ pub struct PendingUndo {
     branch_config_before: Option<Vec<BranchConfig>>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SplitState {
-    index_before: Option<String>,
-    index_after: Option<String>,
-    staged_before: String,
-    staged_after: Option<String>,
-    working_tree: String,
-}
-
-fn index_image(repo: &Repository) -> Result<Option<String>, Error> {
-    let index = repo.index().map_err(git_error)?;
-    let path = index.path().ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
-    match std::fs::read(path) {
-        Ok(bytes) => repo.blob(&bytes).map(|oid| Some(oid.to_string())).map_err(git_error),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(crate::ref_ledger::io_error(OPERATION, path, error)),
-    }
-}
-
-fn staged_image(repo: &Repository) -> Result<String, Error> {
-    let original = repo.index().map_err(git_error)?;
-    let mut index = git2::Index::new_ext(repo.object_format()).map_err(git_error)?;
-    for entry in original.iter().filter(|entry| !crate::commit::is_intent_to_add(entry)) {
-        index.add(&entry).map_err(git_error)?;
-    }
-    index.write_tree_to(repo).map(|oid| oid.to_string()).map_err(git_error)
-}
-
-fn entry_tree<'repo>(
-    repo: &'repo Repository,
-    message: &UndoMessage,
-) -> Result<git2::Tree<'repo>, Error> {
-    let Some(split) = &message.split else {
-        return empty_tree(repo);
-    };
-    let mut tree = repo.treebuilder(None).map_err(git_error)?;
-    for (name, oid, mode) in [
-        ("index-before", split.index_before.as_deref(), 0o100644),
-        ("index-after", split.index_after.as_deref(), 0o100644),
-        ("staged-before", Some(split.staged_before.as_str()), 0o040000),
-        ("staged-after", split.staged_after.as_deref(), 0o040000),
-        ("working-before", Some(split.working_tree.as_str()), 0o040000),
-    ] {
-        if let Some(oid) = oid {
-            tree.insert(name, Oid::from_str(oid).map_err(git_error)?, mode).map_err(git_error)?;
-        }
-    }
-    repo.find_tree(tree.write().map_err(git_error)?).map_err(git_error)
-}
-
-pub(crate) fn begin_split_undo(
-    path: &str,
-    working_tree: Oid,
-    environment: GitEnvironmentPolicy,
-) -> Result<PendingUndo, Error> {
-    let repo = open_repository(path)?;
-    let split = SplitState {
-        index_before: index_image(&repo)?,
-        index_after: None,
-        staged_before: staged_image(&repo)?,
-        staged_after: None,
-        working_tree: working_tree.to_string(),
-    };
-    begin_undo_with_split(
-        path,
-        UndoScope {
-            kind: UndoKind::Commit,
-            label: "Split changes".to_owned(),
-            head: true,
-            branches: Vec::new(),
-            tags: Vec::new(),
-            stash: false,
-            continuation: false,
-        },
-        environment,
-        Some(split),
-    )?
-    .ok_or_else(|| invalid(MALFORMED_MANIFEST))
-}
-
-pub(crate) fn split_recovery_id(pending: &PendingUndo) -> String {
-    pending.entry_id.clone()
-}
+#[path = "split_undo.rs"]
+mod split;
+use split::{SplitState, entry_tree};
+pub(crate) use split::{begin_split_undo, split_recovery_id};
 
 impl PendingUndo {
     pub fn first_branch_tip(&self) -> Option<(String, String)> {
@@ -869,8 +789,7 @@ pub fn finish_undo(
         None
     };
     if let Some(split) = &mut pending.split {
-        split.index_after = index_image(&repo)?;
-        split.staged_after = Some(staged_image(&repo)?);
+        split.index_after = split::index_image(&repo)?;
     }
     let message = UndoMessage {
         split: pending.split.clone(),

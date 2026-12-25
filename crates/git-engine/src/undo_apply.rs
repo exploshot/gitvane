@@ -5,8 +5,8 @@ use shared_errors::{Error, UndoRejection};
 use shared_types::{UndoKind, UndoOutcome, UndoRequest, UndoStep, UndoStepStatus};
 
 use super::{
-    HEAD_REF, OPERATION, RefValueRecord, UndoEntry, UndoMessage, UndoMessageStatus, git_error,
-    paused, read_entry, read_ref_value,
+    HEAD_REF, OPERATION, RefValueRecord, UndoEntry, UndoMessage, UndoMessageStatus, empty_tree,
+    git_error, paused, read_entry, read_ref_value,
 };
 use crate::ref_ledger::{UNDO_REF_PREFIX, worktree_identity};
 use crate::ref_transaction::{RefTransaction, refuse_branch_use, transaction};

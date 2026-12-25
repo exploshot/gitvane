@@ -19,12 +19,13 @@ const LIMIT: &str = "split changes supports at most 500 blocks and 32 MiB of cha
 const ACTIVE: &str =
     "split changes requires no active merge, rebase, cherry-pick or bisect and no index conflicts";
 const STALE: &str = "split changes fingerprint differs; list blocks again";
-const INVARIANT: &str = "split changes tree verification failed; finished commits retained; recovery entry preserves original files and index";
+const INVARIANT: &str = "split changes tree verification failed; finished commits retained; recovery entry preserves original HEAD and index";
 const UNSUPPORTED: &str = "split changes requires regular files or symlinks, with safe paths";
 const HOOK_CHANGED_TREE: &str =
     "a commit hook changed the planned tree or HEAD; finished commits retained";
 const HOOK_CHANGED_FILES: &str =
     "a commit hook changed working files; finished commits retained; hook file edits remain";
+const MEMORY_OBJECT_PRIORITY: i32 = 10;
 const MAX_CHANGED_PATHS: usize = MAX_SPLIT_BLOCKS * 2;
 const HEAD_REF: &str = "HEAD";
 const BISECT_START: &str = "BISECT_START";
@@ -55,7 +56,6 @@ struct Snapshot {
     full: Oid,
     listing: SplitBlocks,
     changes: Vec<Change>,
-    working: crate::split_worktree::WorkingTree,
     index: IndexBackup,
     original: Index,
 }
@@ -95,18 +95,18 @@ pub fn create_split_commits(
         return Err(invalid(UNREPRESENTABLE));
     }
     checkpoint()?;
-    if !snapshot.working.changed_paths(&repo, checkpoint)?.is_empty()
-        || IndexBackup::read(&repo)?.bytes != snapshot.index.bytes
+    if !changed_paths(&repo, &snapshot, checkpoint)?.is_empty()
+        || IndexBackup::read(&repo)?.entries != snapshot.index.entries
         || !head_matches(&repo, &snapshot, snapshot.head)?
     {
         return Err(invalid(STALE));
     }
-    let pending = crate::undo::begin_split_undo(repo_path, snapshot.working.tree, environment)?;
+    let pending = crate::undo::begin_split_undo(repo_path, environment)?;
     let recovery = crate::undo::split_recovery_id(&pending);
     let result =
         run_commits(repo_path, &repo, &snapshot, request, environment, checkpoint, &recovery);
     let result = result.map_err(|error| {
-        let context = match snapshot.working.changed_paths(&repo, &|| Ok(())) {
+        let context = match changed_paths(&repo, &snapshot, &|| Ok(())) {
             Ok(paths) => invalid(&format!(
                 "finished commits retained; hook changed paths: {paths:?}; recovery entry: {recovery}"
             )),
@@ -183,7 +183,7 @@ fn run_commits(
                 }
                 Err(error) => Some(error),
             };
-            match snapshot.working.changed_paths(repo, &|| Ok(())) {
+            match changed_paths(repo, snapshot, &|| Ok(())) {
                 Ok(paths) => {
                     progress.outcome.hook_changed_files = !paths.is_empty();
                     progress.outcome.hook_changed_paths = paths;
@@ -251,7 +251,14 @@ fn run_commits(
     Ok(progress.outcome)
 }
 
-fn capture(repo: &Repository, checkpoint: &dyn Fn() -> Result<()>) -> Result<Snapshot> {
+fn capture(source: &Repository, checkpoint: &dyn Fn() -> Result<()>) -> Result<Snapshot> {
+    let repo = Repository::open(source.path()).map_err(failed)?;
+    let odb = repo.odb().map_err(failed)?;
+    let _memory = odb.add_new_mempack_backend(MEMORY_OBJECT_PRIORITY).map_err(failed)?;
+    capture_in_memory(&repo, checkpoint)
+}
+
+fn capture_in_memory(repo: &Repository, checkpoint: &dyn Fn() -> Result<()>) -> Result<Snapshot> {
     if crate::sequence_state::repository_operation_in_progress(repo)?
         || repo.index().map_err(failed)?.has_conflicts()
         || repo.path().join(BISECT_START).try_exists().map_err(io_error)?
@@ -272,22 +279,27 @@ fn capture(repo: &Repository, checkpoint: &dyn Fn() -> Result<()>) -> Result<Sna
     };
     let base = head.tree().map_err(failed)?;
     let index_backup = IndexBackup::read(repo)?;
-    let working = crate::split_worktree::WorkingTree::capture(repo, checkpoint)?;
-    let full = worktree_tree(repo, &base, checkpoint)?;
+    let paths = listed_paths(repo, &base)?;
+    let full = worktree_tree(repo, &base, &paths, checkpoint)?;
     let target = repo.find_tree(full).map_err(failed)?;
     let mut options = DiffOptions::new();
     options.context_lines(0).interhunk_lines(0).ignore_filemode(false).include_typechange(true);
     let mut diff =
         repo.diff_tree_to_tree(Some(&base), Some(&target), Some(&mut options)).map_err(failed)?;
     diff.find_similar(Some(DiffFindOptions::new().renames(true))).map_err(failed)?;
-    let index = repo.index().map_err(failed)?;
+    let mut index = repo.index().map_err(failed)?;
+    index.read(true).map_err(failed)?;
     refuse_partly_staged(repo, &base, &target, &index)?;
     let mut identity = Vec::new();
     identity.extend_from_slice(head.id().as_bytes());
     identity.extend_from_slice(full.as_bytes());
-    identity.extend_from_slice(working.tree.as_bytes());
-    if let Some(bytes) = &index_backup.bytes {
-        identity.extend_from_slice(bytes);
+    for (path, mode, id, flags, extended) in &index_backup.entries {
+        identity.extend_from_slice(path);
+        identity.push(0);
+        identity.extend_from_slice(&mode.to_be_bytes());
+        identity.extend_from_slice(id.as_bytes());
+        identity.extend_from_slice(&flags.to_be_bytes());
+        identity.extend_from_slice(&extended.to_be_bytes());
     }
     let fingerprint = Oid::hash_object_ext(git2::ObjectType::Blob, &identity, repo.object_format())
         .map_err(failed)?;
@@ -316,8 +328,8 @@ fn capture(repo: &Repository, checkpoint: &dyn Fn() -> Result<()>) -> Result<Sna
         add_blocks(&mut listing, &mut change, kind, patch.as_ref())?;
         changes.push(change);
     }
-    if !working.changed_paths(repo, checkpoint)?.is_empty()
-        || IndexBackup::read(repo)?.bytes != index_backup.bytes
+    if worktree_tree(repo, &base, &paths, checkpoint)? != full
+        || IndexBackup::read(repo)?.entries != index_backup.entries
         || repo.refname_to_id(HEAD_REF).map_err(failed)? != head.id()
     {
         return Err(invalid(STALE));
@@ -340,7 +352,6 @@ fn capture(repo: &Repository, checkpoint: &dyn Fn() -> Result<()>) -> Result<Sna
         full,
         listing,
         changes,
-        working,
         index: index_backup,
     })
 }
@@ -614,27 +625,86 @@ fn complete_hunks(change: &Change, selected: &BTreeSet<u32>, current: &[u8]) -> 
     Ok(completed)
 }
 
+fn listed_paths(repo: &Repository, base: &git2::Tree<'_>) -> Result<BTreeSet<PathBuf>> {
+    let mut options = DiffOptions::new();
+    options.include_untracked(true).recurse_untracked_dirs(true).include_typechange(true);
+    let diff = crate::external_filter::with_required_clean_filters(
+        repo,
+        GitEnvironmentPolicy::ScrubInherited,
+        || repo.diff_tree_to_workdir_with_index(Some(base), Some(&mut options)).map_err(failed),
+    )?;
+    let mut paths = BTreeSet::new();
+    for delta in diff.deltas() {
+        for file in [delta.old_file(), delta.new_file()] {
+            if let Some(path) = file.path() {
+                paths.insert(path.to_path_buf());
+            }
+        }
+    }
+    Ok(paths)
+}
+
+fn changed_paths(
+    source: &Repository,
+    snapshot: &Snapshot,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<Vec<String>> {
+    let repo = Repository::open(source.path()).map_err(failed)?;
+    let odb = repo.odb().map_err(failed)?;
+    let _memory = odb.add_new_mempack_backend(MEMORY_OBJECT_PRIORITY).map_err(failed)?;
+    let paths = snapshot
+        .changes
+        .iter()
+        .flat_map(|change| [&change.old_path, &change.new_path])
+        .flatten()
+        .cloned()
+        .collect();
+    let base = repo.find_tree(snapshot.base).map_err(failed)?;
+    let current = worktree_tree(&repo, &base, &paths, checkpoint)?;
+    let current = repo.find_tree(current).map_err(failed)?;
+    let mut changed = Vec::new();
+    for path in paths {
+        let expected =
+            snapshot.changes.iter().find(|change| change.new_path.as_ref() == Some(&path));
+        let expected = match expected {
+            Some(change) if change.mode != 0 => Some((
+                Oid::hash_object_ext(git2::ObjectType::Blob, &change.after, repo.object_format())
+                    .map_err(failed)?,
+                change.mode,
+            )),
+            _ => None,
+        };
+        let actual = match current.get_path(&path) {
+            Ok(entry) => Some((entry.id(), entry.filemode_raw() as u32)),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+            Err(error) => return Err(failed(error)),
+        };
+        if actual != expected {
+            changed.push(crate::path_identity::encode(path.as_os_str().as_bytes()));
+        }
+    }
+    Ok(changed)
+}
+
 fn worktree_tree(
     repo: &Repository,
     base: &git2::Tree<'_>,
+    paths: &BTreeSet<PathBuf>,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<Oid> {
-    let conversion = Repository::open(repo.path()).map_err(failed)?;
-    let mut index = conversion.index().map_err(failed)?;
+    let mut index = repo.index().map_err(failed)?;
     index.read_tree(base).map_err(failed)?;
-    let paths: BTreeSet<_> =
-        crate::status::dirty_workdir_paths(repo, true, true)?.into_iter().collect();
     if paths.len() > MAX_CHANGED_PATHS {
         return Err(invalid(LIMIT));
     }
     let mut bytes = 0usize;
     crate::external_filter::with_required_clean_filters(
-        &conversion,
+        repo,
         GitEnvironmentPolicy::ScrubInherited,
         || {
             for raw in paths {
                 checkpoint()?;
-                let encoded = crate::path_identity::encode(&raw);
+                let encoded = crate::path_identity::encode(raw.as_os_str().as_bytes());
                 let relative = crate::validation::validated_diff_path(&encoded)?;
                 let path = crate::validation::validated_diff_index_entry_path(repo, &encoded)?;
                 let metadata = match std::fs::symlink_metadata(&path) {
@@ -686,7 +756,7 @@ fn worktree_tree(
                     return Err(invalid(LIMIT));
                 }
             }
-            index.write_tree_to(&conversion).map_err(failed)
+            index.write_tree_to(repo).map_err(failed)
         },
     )
 }
@@ -797,20 +867,24 @@ fn restore_unselected_intents(
     index.write().map_err(failed)
 }
 
+type IndexEntries = Vec<(Vec<u8>, u32, Oid, u16, u16)>;
+
+pub(crate) fn index_entries(index: &Index) -> IndexEntries {
+    index
+        .iter()
+        .map(|entry| (entry.path, entry.mode, entry.id, entry.flags, entry.flags_extended))
+        .collect()
+}
+
 struct IndexBackup {
-    bytes: Option<Vec<u8>>,
+    entries: IndexEntries,
 }
 
 impl IndexBackup {
     fn read(repo: &Repository) -> Result<Self> {
-        let path =
-            repo.index().map_err(failed)?.path().ok_or_else(|| invalid(UNSUPPORTED))?.to_path_buf();
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(io_error(error)),
-        };
-        Ok(Self { bytes })
+        let mut index = repo.index().map_err(failed)?;
+        index.read(true).map_err(failed)?;
+        Ok(Self { entries: index_entries(&index) })
     }
 }
 

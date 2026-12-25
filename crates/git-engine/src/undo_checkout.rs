@@ -194,19 +194,22 @@ impl Checkout {
             Err(error) if error.kind() == ErrorKind::NotFound => None,
             Err(error) => return Err(io_error(path, error)),
         };
-        let expected = expected
-            .map(|oid| {
-                Oid::from_str(oid)
-                    .and_then(|oid| repo.find_blob(oid))
-                    .map(|blob| blob.content().to_vec())
-            })
-            .transpose()
-            .map_err(object_error)?;
-        if current != expected {
-            return Err(rejected(UndoRejection::EntryChanged));
-        }
         let parent = path.parent().ok_or_else(|| unsupported(INDEX_REQUIRED))?;
         let staging = tempfile::tempdir_in(parent).map_err(|error| io_error(parent, error))?;
+        let expected_path = staging.path().join(BASELINE_INDEX);
+        if let Some(expected) = expected {
+            let blob = repo
+                .find_blob(Oid::from_str(expected).map_err(object_error)?)
+                .map_err(object_error)?;
+            fs::write(&expected_path, blob.content())
+                .map_err(|error| io_error(&expected_path, error))?;
+        }
+        let saved = Index::open_ext(&expected_path, repo.object_format()).map_err(git_error)?;
+        if crate::split_changes::index_entries(&index)
+            != crate::split_changes::index_entries(&saved)
+        {
+            return Err(rejected(UndoRejection::EntryChanged));
+        }
         if let Some(target) = target {
             let blob = repo
                 .find_blob(Oid::from_str(target).map_err(object_error)?)

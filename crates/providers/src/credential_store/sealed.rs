@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -6,7 +7,9 @@ use std::time::Instant;
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use shared_errors::CredentialStoreUnavailableReason;
-use shared_errors::CredentialStoreUnavailableReason::{Unopenable, Unrecognised};
+use shared_errors::CredentialStoreUnavailableReason::{
+    Denied, PromptPending, Unopenable, Unrecognised,
+};
 use store::{MAX_SIGN_IN_FILE_BYTES, SignInFile};
 use zeroize::Zeroizing;
 
@@ -79,19 +82,33 @@ enum Established {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Purpose {
     Read,
-    Write,
+    SetAside,
 }
 
 struct Refusal {
     reason: CredentialStoreUnavailableReason,
-    until: Instant,
+    until: Option<Instant>,
     generation: u64,
+}
+
+impl Refusal {
+    fn of(reason: CredentialStoreUnavailableReason) -> Self {
+        let until = match reason {
+            Denied | PromptPending => None,
+            _ => Some(Instant::now() + cooldown(reason)),
+        };
+        Self { reason, until, generation: ASK_GENERATION.load(Ordering::Acquire) }
+    }
+
+    fn holds(&self) -> bool {
+        self.generation == ASK_GENERATION.load(Ordering::Acquire)
+            && self.until.is_none_or(|until| Instant::now() < until)
+    }
 }
 
 #[derive(Default)]
 struct State {
     key: Option<Key>,
-    refusal: Option<Refusal>,
     unopened: Option<(blake3::Hash, u64)>,
 }
 
@@ -99,19 +116,20 @@ pub struct SealedKeychain {
     inner: Arc<dyn Keychain>,
     path: Option<PathBuf>,
     state: Mutex<State>,
+    refused: Mutex<HashMap<(String, String), Refusal>>,
 }
 
 impl SealedKeychain {
     pub fn new(inner: Arc<dyn Keychain>, path: PathBuf) -> Self {
-        Self { inner, path: Some(path), state: Mutex::default() }
+        Self { inner, path: Some(path), state: Mutex::default(), refused: Mutex::default() }
     }
 
     pub(super) fn in_user_data_dir(inner: Arc<dyn Keychain>) -> Self {
-        Self { inner, path: None, state: Mutex::default() }
+        Self { inner, path: None, state: Mutex::default(), refused: Mutex::default() }
     }
 
     pub fn set_unopened_aside(&self) -> Result<(), keyring::Error> {
-        match self.establish(&self.file()?, Purpose::Write)? {
+        match self.establish(&self.file()?, Purpose::SetAside)? {
             Established::Open(..) => Ok(()),
             Established::Unstorable(error) => Err(error),
         }
@@ -139,12 +157,6 @@ impl SealedKeychain {
             }
         }
         let generation = ASK_GENERATION.load(Ordering::Acquire);
-        if let Some(refusal) = &state.refusal
-            && refusal.generation == generation
-            && Instant::now() < refusal.until
-        {
-            return Err(failure(refusal.reason));
-        }
         if purpose == Purpose::Read
             && let (Some((hash, seen)), Some(bytes)) = (&state.unopened, &snapshot)
             && *seen == generation
@@ -156,7 +168,6 @@ impl SealedKeychain {
             if let Some(established) = self.attempt(&mut state, file, purpose)? {
                 if let Established::Open(key, _) = &established {
                     state.key = Some(key.clone());
-                    state.refusal = None;
                     state.unopened = None;
                 }
                 return Ok(established);
@@ -172,7 +183,7 @@ impl SealedKeychain {
         purpose: Purpose,
     ) -> Result<Option<Established>, keyring::Error> {
         let snapshot = file.read().map_err(storage)?;
-        let key = self.stored_key(state)?;
+        let key = self.stored_key()?;
         match (key, snapshot) {
             (Some(key), Some(bytes)) => match open(&key, &bytes) {
                 Ok(records) => Ok(Some(Established::Open(key, records))),
@@ -194,35 +205,41 @@ impl SealedKeychain {
                     Err(error) => Ok(Some(Established::Unstorable(storage(error)))),
                 }
             }
-            (None, None) => self.create(state, file),
+            (None, None) => self.create(file),
         }
     }
 
-    fn stored_key(&self, state: &mut State) -> Result<Option<Key>, keyring::Error> {
-        match self.inner.read(SIGN_IN_KEY_SERVICE, SIGN_IN_KEY_ACCOUNT) {
-            Ok(stored) => Ok(stored.map(Zeroizing::new).and_then(|bytes| key_from(&bytes))),
+    fn read_entry(&self, service: &str, account: &str) -> Result<Value, keyring::Error> {
+        let entry = (service.to_owned(), account.to_owned());
+        if let Some(refusal) = self.refused.lock().map_err(|_| failure(Unrecognised))?.get(&entry)
+            && refusal.holds()
+        {
+            return Err(failure(refusal.reason));
+        }
+        match self.inner.read(service, account) {
+            Ok(value) => Ok(value),
             Err(error) => {
                 let reason = platform_reason(&error);
-                state.refusal = Some(Refusal {
-                    reason,
-                    until: Instant::now() + cooldown(reason),
-                    generation: ASK_GENERATION.load(Ordering::Acquire),
-                });
+                self.refused
+                    .lock()
+                    .map_err(|_| failure(Unrecognised))?
+                    .insert(entry, Refusal::of(reason));
                 Err(failure(reason))
             }
         }
     }
 
-    fn create(
-        &self,
-        state: &mut State,
-        file: &SignInFile,
-    ) -> Result<Option<Established>, keyring::Error> {
+    fn stored_key(&self) -> Result<Option<Key>, keyring::Error> {
+        let stored = self.read_entry(SIGN_IN_KEY_SERVICE, SIGN_IN_KEY_ACCOUNT)?;
+        Ok(stored.map(Zeroizing::new).and_then(|bytes| key_from(&bytes)))
+    }
+
+    fn create(&self, file: &SignInFile) -> Result<Option<Established>, keyring::Error> {
         let lock = match file.lock() {
             Ok(lock) => lock,
             Err(error) => return Ok(Some(Established::Unstorable(storage(error)))),
         };
-        if lock.read().map_err(storage)?.is_some() || self.stored_key(state)?.is_some() {
+        if lock.read().map_err(storage)?.is_some() || self.stored_key()?.is_some() {
             return Ok(None);
         }
         let key = Zeroizing::new(random::<KEY_BYTES>()?);
@@ -231,7 +248,7 @@ impl SealedKeychain {
         {
             return Ok(Some(Established::Unstorable(error)));
         }
-        match self.stored_key(state) {
+        match self.stored_key() {
             Ok(Some(stored)) if *stored == *key => {}
             Ok(_) => return Ok(Some(Established::Unstorable(failure(Unrecognised)))),
             Err(error) => return Ok(Some(Established::Unstorable(error))),
@@ -254,10 +271,8 @@ impl SealedKeychain {
             return Err(failure(Unrecognised));
         }
         let lock = file.lock().map_err(storage)?;
-        let mut records = match lock.read().map_err(storage)? {
-            Some(bytes) => open(key, &bytes).map_err(|_| failure(Unopenable))?,
-            None => Vec::new(),
-        };
+        let bytes = lock.read().map_err(storage)?.ok_or_else(|| failure(Unrecognised))?;
+        let mut records = open(key, &bytes).map_err(|_| failure(Unopenable))?;
         if only_if_missing && let Some(kept) = find(key, name, &records)? {
             return Ok(kept);
         }
@@ -282,7 +297,7 @@ impl SealedKeychain {
         service: &str,
         account: &str,
     ) -> Result<Value, keyring::Error> {
-        let old = self.inner.read(service, account)?;
+        let old = self.read_entry(service, account)?;
         let name = record_name(service, account);
         match self.put(file, key, &name, old.as_deref(), true) {
             Ok(kept) => {
@@ -301,21 +316,36 @@ impl SealedKeychain {
         }
     }
 
+    fn create_device_key(&self, account: &str, bytes: &[u8]) -> Result<(), keyring::Error> {
+        let file = self.file()?;
+        let _lock = file.lock().map_err(storage)?;
+        if self.read_entry(LEGACY_DEVICE_KEY_SERVICE, account)?.is_some()
+            || self.read_entry(DEVICE_KEY_SERVICE, account)?.is_some()
+        {
+            return Ok(());
+        }
+        self.inner.write(DEVICE_KEY_SERVICE, account, bytes)?;
+        match self.read_entry(DEVICE_KEY_SERVICE, account)? {
+            Some(stored) if stored == bytes => Ok(()),
+            _ => Err(failure(Unrecognised)),
+        }
+    }
+
     fn read_device_key(&self, account: &str) -> Result<Value, keyring::Error> {
-        if let Some(current) = self.inner.read(DEVICE_KEY_SERVICE, account)? {
+        if let Some(current) = self.read_entry(DEVICE_KEY_SERVICE, account)? {
             return Ok(Some(current));
         }
-        let Some(old) = self.inner.read(LEGACY_DEVICE_KEY_SERVICE, account)? else {
-            return self.inner.read(DEVICE_KEY_SERVICE, account);
+        let Some(old) = self.read_entry(LEGACY_DEVICE_KEY_SERVICE, account)? else {
+            return self.read_entry(DEVICE_KEY_SERVICE, account);
         };
-        if let Some(current) = self.inner.read(DEVICE_KEY_SERVICE, account)? {
+        if let Some(current) = self.read_entry(DEVICE_KEY_SERVICE, account)? {
             return Ok(Some(current));
         }
         if let Err(error) = self.inner.write(DEVICE_KEY_SERVICE, account, &old) {
             tracing::warn!(%error, "the device key stays in its old keychain entry");
             return Ok(Some(old));
         }
-        match self.inner.read(DEVICE_KEY_SERVICE, account) {
+        match self.read_entry(DEVICE_KEY_SERVICE, account) {
             Ok(Some(current)) if current == old => {
                 if let Err(error) = self.inner.delete(LEGACY_DEVICE_KEY_SERVICE, account) {
                     tracing::warn!(%error, "the moved device key kept its old keychain entry");
@@ -347,17 +377,17 @@ impl Keychain for SealedKeychain {
             }
             Established::Unstorable(error) => {
                 tracing::warn!(%error, "sign-ins cannot be sealed yet");
-                self.inner.read(service, account)
+                self.read_entry(service, account)
             }
         }
     }
 
     fn write(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), keyring::Error> {
         if service == DEVICE_KEY_SERVICE {
-            return self.inner.write(service, account, bytes);
+            return self.create_device_key(account, bytes);
         }
         let file = self.file()?;
-        match self.establish(&file, Purpose::Write)? {
+        match self.establish(&file, Purpose::Read)? {
             Established::Open(key, _) => {
                 self.put(&file, &key, &record_name(service, account), Some(bytes), false).map(drop)
             }

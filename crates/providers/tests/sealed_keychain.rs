@@ -33,6 +33,14 @@ struct Entries {
     key_reads: usize,
     refuse_key: bool,
     held_key: Option<mpsc::Receiver<()>>,
+    calls: Vec<(Call, String)>,
+    remove_on_read: Option<(String, PathBuf)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Call {
+    Read,
+    Delete,
 }
 
 #[derive(Default)]
@@ -72,6 +80,11 @@ impl StandIn {
         change(&mut self.0.lock().expect("entries"));
     }
 
+    fn calls(&self, call: Call, service: &str) -> usize {
+        let entries = self.0.lock().expect("entries");
+        entries.calls.iter().filter(|(made, to)| *made == call && to == service).count()
+    }
+
     fn key_reads(&self) -> usize {
         self.0.lock().expect("entries").key_reads
     }
@@ -81,6 +94,13 @@ impl Keychain for StandIn {
     fn read(&self, service: &str, account: &str) -> Outcome<Option<Vec<u8>>> {
         let held = {
             let mut entries = self.step()?;
+            entries.calls.push((Call::Read, service.to_owned()));
+            if let Some((watched, path)) = &entries.remove_on_read
+                && watched == service
+            {
+                std::fs::remove_file(path).expect("removed");
+                entries.remove_on_read = None;
+            }
             if service == SIGN_IN_KEY_SERVICE {
                 entries.key_reads += 1;
                 if entries.refuse_key {
@@ -105,6 +125,7 @@ impl Keychain for StandIn {
 
     fn delete(&self, service: &str, account: &str) -> Outcome<()> {
         let mut entries = self.step()?;
+        entries.calls.push((Call::Delete, service.to_owned()));
         entries.values.remove(&(service.to_owned(), account.to_owned()));
         Ok(())
     }
@@ -275,12 +296,15 @@ fn a_missing_key_leaves_the_file_until_it_is_set_aside() {
 }
 
 #[test]
-fn signing_in_again_keeps_the_unopened_file() {
+fn a_save_leaves_an_unopened_file_until_the_user_sets_it_aside() {
     let fixture = Fixture::new();
     fixture.program().write(SERVICE, "again", b"old").expect("saved");
     fixture.keychain.put(SIGN_IN_KEY_SERVICE, SIGN_IN_KEY_ACCOUNT, &[7; 32]);
     let sealed = fixture.file();
     let program = fixture.program();
+    assert!(program.write(SERVICE, "again", b"new").is_err());
+    assert_eq!(fixture.file(), sealed);
+    program.set_unopened_aside().expect("set aside");
     program.write(SERVICE, "again", b"new").expect("signed in");
     let aside = fixture.directory.path().join(format!("{FILE_NAME}.aside-1"));
     assert_eq!(std::fs::read(aside).expect("old file"), sealed);
@@ -360,4 +384,63 @@ fn the_device_key_survives_every_interruption() {
         assert_eq!(found.as_deref(), Some(b"device-key".as_slice()), "after {allowed}");
         assert!(!fixture.path().exists());
     }
+}
+
+#[test]
+fn a_move_reads_and_deletes_each_old_entry_once() {
+    let fixture = Fixture::new();
+    fixture.keychain.put(SERVICE, "counted", b"token");
+    fixture.keychain.put(LEGACY_DEVICE_KEY_SERVICE, "device", b"device-key");
+    let program = fixture.program();
+    assert!(value(&program, "counted").is_some());
+    assert!(value(&program, "counted").is_some());
+    for _ in 0..2 {
+        assert!(program.read(DEVICE_KEY_SERVICE, "device").expect("device key").is_some());
+    }
+    for service in [SERVICE, LEGACY_DEVICE_KEY_SERVICE] {
+        assert_eq!(fixture.keychain.calls(Call::Read, service), 1, "{service}");
+        assert_eq!(fixture.keychain.calls(Call::Delete, service), 1, "{service}");
+    }
+}
+
+#[test]
+fn a_file_set_aside_during_a_move_is_not_written_with_the_held_key() {
+    let fixture = Fixture::new();
+    let program = fixture.program();
+    program.write(SERVICE, "other", b"token").expect("saved");
+    fixture.keychain.put(SERVICE, "vanishing", b"token");
+    fixture.keychain.set(|entries| {
+        entries.remove_on_read = Some((SERVICE.to_owned(), fixture.path()));
+    });
+    assert_eq!(value(&program, "vanishing"), Some(b"token".to_vec()));
+    assert!(!fixture.path().exists());
+    assert_eq!(fixture.keychain.get(SERVICE, "vanishing"), Some(b"token".to_vec()));
+    assert_eq!(value(&program, "vanishing"), Some(b"token".to_vec()));
+    assert_eq!(fixture.keychain.get(SERVICE, "vanishing"), None);
+}
+
+#[test]
+fn two_programs_creating_the_device_key_end_with_one() {
+    let fixture = Fixture::new();
+    let barrier = std::sync::Barrier::new(2);
+    let programs = [(fixture.program(), b"first-key"), (fixture.program(), b"other-key")];
+    let held: Vec<_> = std::thread::scope(|scope| {
+        let running: Vec<_> = programs
+            .iter()
+            .map(|(program, own)| {
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    let found = program.read(DEVICE_KEY_SERVICE, "device").expect("device key");
+                    assert_eq!(found, None);
+                    barrier.wait();
+                    program.write(DEVICE_KEY_SERVICE, "device", *own).expect("created");
+                    program.read(DEVICE_KEY_SERVICE, "device").expect("read back")
+                })
+            })
+            .collect();
+        running.into_iter().map(|thread| thread.join().expect("program")).collect()
+    });
+    assert_eq!(held.len(), programs.len());
+    assert!(held[0].is_some());
+    assert_eq!(held[0], held[1]);
 }

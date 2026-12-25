@@ -18,6 +18,8 @@ pub const CREDENTIAL_STORE_COOLDOWN: Duration = Duration::from_secs(30);
 pub const INITIAL_CREDENTIAL_MUTATION_REVISION: u64 = 0;
 const MUTATION_REVISION_ADVANCES: u64 = 2;
 const MAX_KEYRING_WORKERS_PER_KEY: usize = 2;
+#[cfg(target_os = "macos")]
+const MACOS_ITEM_NOT_FOUND: i32 = -25300;
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
 const DBUS_SERVICE_MISSING: [&str; 5] = [
     "org.freedesktop.DBus.Error.ServiceUnknown",
@@ -103,6 +105,16 @@ impl Keychain for OsKeychain {
         keyring::Entry::new(service, account)?.set_secret(bytes)
     }
 
+    #[cfg(target_os = "macos")]
+    fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error> {
+        match security_framework::passwords::delete_generic_password(service, account) {
+            Ok(()) => Ok(()),
+            Err(error) if error.code() == MACOS_ITEM_NOT_FOUND => Ok(()),
+            Err(error) => Err(keyring::Error::PlatformFailure(Box::new(error))),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
     fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error> {
         match keyring::Entry::new(service, account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),

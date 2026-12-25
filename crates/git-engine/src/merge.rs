@@ -222,7 +222,7 @@ pub(crate) fn fast_forward_merge(
         let diff = repo
             .diff_tree_to_tree(Some(&tree(previous)?), Some(&tree(target)?), None)
             .map_err(|error| git_err(MERGE, error))?;
-        restoring_on_failure(&repo, &diff, environment, write)?;
+        restoring_on_failure(&repo, &diff, environment, &[], write)?;
     } else {
         write()?;
     }

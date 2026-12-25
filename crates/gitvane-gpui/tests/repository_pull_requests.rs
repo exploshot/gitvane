@@ -414,6 +414,114 @@ mod github_merge {
     }
 }
 
+mod stack_layers_detail {
+    use super::*;
+    use gitvane_gpui::element_ids::stack_layer_row_selector;
+    use gitvane_gpui::model::{PullRequestBarState, ReviewStackNav, ReviewTarget};
+    use gitvane_gpui::organisms::{
+        DetailPlacement, PullRequestDetail, RepositoryPullRequestsHandler, pull_request_detail,
+    };
+    use shared_types::provider::{ProviderKind, ProviderRequestState};
+    use shared_types::{Stack, StackNode, StackProviderBinding};
+    use std::rc::Rc;
+
+    const BASE_BRANCH: &str = crate::stack_order::TRUNK;
+    const MIDDLE_BRANCH: &str = "middle";
+    const FEATURE_BRANCH: &str = "feature";
+
+    fn selected_row() -> PullRequestRowView {
+        let mut model = RepositoryPullRequestsModel::default();
+        load(&mut model, &linked(false, false));
+        model.select(FIRST_KEY).expect("linked selection");
+        model.selected_row().expect("selected PR").clone()
+    }
+
+    fn current_node(row: &PullRequestRowView) -> StackNode {
+        StackNode {
+            branch_name: FEATURE_BRANCH.to_owned(),
+            tip_oid: "feature-oid".to_owned(),
+            provider_binding: Some(StackProviderBinding {
+                provider: ProviderKind::GitHub,
+                account_id: "account".to_owned(),
+                remote_repository_id: row.repository_remote_id.clone(),
+                source_repository_id: None,
+                change_request_number: row.number,
+                last_seen_head_oid: "feature-oid".to_owned(),
+                target_branch: MIDDLE_BRANCH.to_owned(),
+                state: ProviderRequestState::Open,
+            }),
+        }
+    }
+
+    fn stacked_nav(row: &PullRequestRowView) -> ReviewStackNav {
+        let nodes = vec![
+            crate::stack_order::node(BASE_BRANCH),
+            crate::stack_order::node(MIDDLE_BRANCH),
+            current_node(row),
+        ];
+        let edges = vec![
+            crate::stack_order::edge(MIDDLE_BRANCH, BASE_BRANCH),
+            crate::stack_order::edge(FEATURE_BRANCH, MIDDLE_BRANCH),
+        ];
+        let stack: Stack = crate::stack_order::stack(nodes, edges);
+        let target = ReviewTarget::from_row(row);
+        ReviewStackNav::from_stacks(&[stack], &target, &ReviewStackNav::Pending)
+    }
+
+    struct DetailHost {
+        row: PullRequestRowView,
+        stack: ReviewStackNav,
+        bar: PullRequestBarState,
+    }
+
+    impl DetailHost {
+        fn new(_: &mut Window, _: &mut Context<Self>) -> Self {
+            let row = selected_row();
+            let stack = stacked_nav(&row);
+            Self { row, stack, bar: PullRequestBarState::default() }
+        }
+    }
+
+    impl Render for DetailHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let on_action: RepositoryPullRequestsHandler = Rc::new(|_, _| {});
+            div().size_full().child(pull_request_detail(
+                &PullRequestDetail {
+                    placement: DetailPlacement::Pane,
+                    row: &self.row,
+                    stack: &self.stack,
+                    ci: None,
+                    preview_unavailable: None,
+                    preview: None,
+                    comparison: None,
+                    conversation: None,
+                    issues: &[],
+                    on_issue: None,
+                    bar: self.bar.view_for(&self.row, true),
+                    confirmation: self.bar.confirmation(&self.row),
+                    outbox: None,
+                },
+                &on_action,
+            ))
+        }
+    }
+
+    #[test]
+    fn the_stack_section_lists_layers_with_the_base_branch_at_the_bottom() {
+        let mut cx = TestAppContext::single();
+        let (_host, window) = cx.add_window_view(DetailHost::new);
+        support::redraw(window);
+        let base = support::bounds(window, stack_layer_row_selector(BASE_BRANCH))
+            .expect("base branch layer row never rendered");
+        let middle = support::bounds(window, stack_layer_row_selector(MIDDLE_BRANCH))
+            .expect("middle branch layer row never rendered");
+        let feature = support::bounds(window, stack_layer_row_selector(FEATURE_BRANCH))
+            .expect("current branch layer row never rendered");
+        assert!(feature.top() < middle.top(), "the current branch must render above its parent");
+        assert!(middle.top() < base.top(), "the base branch must render below its children");
+    }
+}
+
 fn repository_view(name: &str, repository: &str) -> SavedPrViewDto {
     SavedPrViewDto {
         id: name.to_owned(),

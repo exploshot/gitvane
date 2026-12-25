@@ -947,6 +947,7 @@ pub const CONFLICT_PANE_NEITHER_SLUG: &str = "neither";
 pub const CONFLICT_OVERVIEW_SELECTOR: &str = "conflict-overview";
 pub const CONFLICT_OVERVIEW_LIST_ID: &str = "conflict-overview-list";
 pub const CONFLICT_LINE_PICKER_ID: &str = "conflict-line-picker";
+pub const CONFLICT_LINE_PICKER_SECTION_SELECTOR: &str = "conflict-line-picker-section";
 pub const CONFLICT_UNDO_ID: &str = "conflict-undo";
 pub const CONFLICT_REDO_ID: &str = "conflict-redo";
 pub const CONFLICT_NEXT_OPEN_ID: &str = "conflict-next-open";
@@ -973,6 +974,7 @@ pub const INTEGRATION_MORE_ID: &str = "integration-more-commits";
 pub const INTEGRATION_COMMITS_ID: &str = "integration-moved-commits";
 const ACCOUNT_CHOICE_INFIX: &str = "-choice-";
 const CONFLICT_HUNK_PREFIX: &str = "conflict-hunk-";
+const CONFLICT_PICK_LINES_PREFIX: &str = "conflict-pick-lines-";
 const REBASE_ACTION_ITEM_PREFIX: &str = "rebase-action-item-";
 
 prefixed_id!(operation_button_id, OPERATION_BUTTON_PREFIX = "operation-", &str);
@@ -983,6 +985,7 @@ prefixed_id!(recovery_close_id, RECOVERY_CLOSE_PREFIX = "recovery-close-", usize
 prefixed_id!(session_resume_id, SESSION_RESUME_PREFIX = "session-resume-", usize);
 prefixed_id!(conflict_file_id, CONFLICT_FILE_PREFIX = "conflict-file-", usize);
 formatted_id!(conflict_hunk_id(index: usize, slug: &str) -> SharedString, "{CONFLICT_HUNK_PREFIX}{index}-{slug}");
+formatted_id!(conflict_pick_lines_selector(side: &str) -> String, "{CONFLICT_PICK_LINES_PREFIX}{side}");
 formatted_id!(conflict_hunk_line_id(hunk: usize, slug: &str, line: usize) -> SharedString, "{CONFLICT_HUNK_PREFIX}{hunk}-{slug}{CONFLICT_HUNK_LINE_INFIX}{line}");
 prefixed_id!(conflict_overview_tick_id, CONFLICT_OVERVIEW_PREFIX, usize);
 prefixed_id!(conflict_pane_id, CONFLICT_PANE_PREFIX = "conflict-pane-", &str);
@@ -1586,6 +1589,8 @@ pub const DEPENDENCIES_PART_TREE: &str = "tree";
 pub const DEPENDENCIES_PART_LOCATION: &str = "location";
 pub const DEPENDENCIES_PART_USAGE: &str = "usage";
 pub const DEPENDENCIES_PART_FIX: &str = "fix";
+pub const DEPENDENCY_STATUS_COLUMN_SELECTOR: &str = "dependency-status-column";
+pub const DEPENDENCY_STATUS_NOTE_CHIP_SELECTOR: &str = "dependency-status-note-chip";
 
 formatted_id!(dependencies_part_id(part: &str, index: impl std::fmt::Display) -> SharedString, "dependencies-{part}-{index}");
 
@@ -1964,6 +1969,7 @@ prefixed_id!(review_group_file_id, REVIEW_GROUP_FILE_PREFIX = "review-group-file
 prefixed_id!(review_group_notes_id, REVIEW_GROUP_NOTES_PREFIX = "review-group-notes-", usize);
 formatted_id!(review_group_section_id(file: usize, section: usize) -> SharedString, "{REVIEW_GROUP_SECTION_PREFIX}{file}-{section}");
 prefixed_id!(review_stack_layer_id, REVIEW_STACK_LAYER_PREFIX = "review-stack-layer-", usize);
+formatted_id!(stack_layer_row_selector(branch: &str) -> String, "stack-layer-row-{branch}");
 prefixed_id!(review_run_id, REVIEW_RUN_PREFIX = "review-run-", usize);
 prefixed_id!(review_check_bar_id, REVIEW_CHECK_BAR_PREFIX = "review-check-bar-", usize);
 prefixed_id!(

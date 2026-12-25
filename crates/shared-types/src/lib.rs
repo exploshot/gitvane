@@ -2198,25 +2198,16 @@ pub const MAX_CONSEQUENCE_ENTRIES: usize = 5_000;
 const MAX_NAMED_BRANCHES: usize = 3;
 
 impl RemoteRewrite {
-    pub fn warning_text(&self) -> String {
-        if self.published_commits == 0 {
-            return match (self.capped, self.incomplete) {
-                (true, _) => format!(
-                    "Only the newest {MAX_CONSEQUENCE_ENTRIES} commits were checked; none were found on a remote. Older commits might already be published."
-                ),
-                (false, true) => INCOMPLETE_CHECK_TEXT.to_owned(),
-                (false, false) => String::new(),
-            };
-        }
-        let consequence = match (self.touches_default_branch, self.own_branch) {
-            (Some(true), _) => "Default branch: revert is safer, others may have this.",
-            (_, true) => "These are your commits.",
-            _ => "Others may have this work.",
-        };
+    fn sorted_branches(&self) -> Vec<(&String, &usize)> {
         let mut branches = self.branches.iter().collect::<Vec<_>>();
         branches.sort_by_key(|(name, _)| {
             self.rewritten_branch.as_deref() != name.split_once('/').map(|(_, local)| local)
         });
+        branches
+    }
+
+    fn places_text(&self) -> String {
+        let branches = self.sorted_branches();
         let mut places = branches
             .into_iter()
             .take(MAX_NAMED_BRANCHES)
@@ -2228,19 +2219,65 @@ impl RemoteRewrite {
         if self.branches.len() > MAX_NAMED_BRANCHES {
             places.push(format!("{} more", self.branches.len() - MAX_NAMED_BRANCHES));
         }
-        let places = places.join(", ");
-        let published = match (self.published_commits, self.capped) {
+        places.join(", ")
+    }
+
+    fn places_text_short(&self) -> String {
+        let mut branches = self.sorted_branches().into_iter();
+        match branches.next() {
+            None => String::new(),
+            Some((name, _)) => match branches.count() {
+                0 => name.clone(),
+                rest => format!("{name} and {rest} more"),
+            },
+        }
+    }
+
+    fn consequence_sentence(&self) -> &'static str {
+        match (self.touches_default_branch, self.own_branch) {
+            (Some(true), _) => "Default branch: revert is safer, others may have this.",
+            (_, true) => "These are your commits.",
+            _ => "Others may have this work.",
+        }
+    }
+
+    fn published_sentence(&self, places: String) -> String {
+        match (self.published_commits, self.capped) {
             (1, false) => format!("1 commit is already on {places}"),
             (count, false) => format!("{count} commits are already on a remote ({places})"),
             (count, true) => {
                 format!("At least {count} commits are already on a remote ({places})")
             }
-        };
-        let warning = format!("{published}. {consequence} Rewriting needs a remote overwrite.");
+        }
+    }
+
+    pub fn warning_text(&self) -> String {
+        if self.published_commits == 0 {
+            return match (self.capped, self.incomplete) {
+                (true, _) => format!(
+                    "Only the newest {MAX_CONSEQUENCE_ENTRIES} commits were checked; none were found on a remote. Older commits might already be published."
+                ),
+                (false, true) => INCOMPLETE_CHECK_TEXT.to_owned(),
+                (false, false) => String::new(),
+            };
+        }
+        let published = self.published_sentence(self.places_text());
+        let warning = format!(
+            "{published}. {} Rewriting needs a remote overwrite.",
+            self.consequence_sentence()
+        );
         match self.last_fetched_at.as_deref() {
             Some(at) => format!("{warning} Last fetch: {at}."),
             None => format!("{warning} The time of the last fetch is not known."),
         }
+    }
+
+    pub fn summary_text(&self) -> String {
+        if self.published_commits == 0 {
+            return self.warning_text();
+        }
+        let published = self.published_sentence(self.places_text_short());
+        format!("{published}. {}", self.consequence_sentence())
     }
 }
 

@@ -107,6 +107,37 @@ fn consequence_lines(consequence: &OperationConsequence) -> Vec<SharedString> {
         .collect()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteRewriteNote {
+    pub summary: SharedString,
+    pub full: SharedString,
+}
+
+impl RemoteRewriteNote {
+    fn same(text: &'static str) -> Self {
+        Self { summary: text.into(), full: text.into() }
+    }
+
+    pub fn of(read: &ConsequenceRead) -> Option<Self> {
+        match read {
+            ConsequenceRead::Pending { checks_remote: false }
+            | ConsequenceRead::Failed { checks_remote: false } => None,
+            ConsequenceRead::Pending { checks_remote: true } => {
+                Some(Self::same(copy::REMOTE_CHECK_PENDING))
+            }
+            ConsequenceRead::Failed { checks_remote: true } => {
+                Some(Self::same(copy::REMOTE_CHECK_UNKNOWN))
+            }
+            ConsequenceRead::Ready(consequence) => {
+                let warning = consequence.remote_rewrite.as_ref()?;
+                let full = warning.warning_text();
+                (!full.is_empty())
+                    .then(|| Self { summary: warning.summary_text().into(), full: full.into() })
+            }
+        }
+    }
+}
+
 fn blocker_sentence(blocker: &ConsequenceBlocker) -> String {
     match blocker {
         ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path } => {

@@ -19,12 +19,12 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     CONFLICT_ANCESTOR_TOGGLE_ID, CONFLICT_CASE_SELECTOR, CONFLICT_HUNK_LIST_ID,
-    CONFLICT_LINE_PICKER_ID, CONFLICT_NEXT_HUNK_ID, CONFLICT_NEXT_OPEN_ID, CONFLICT_OURS_ID,
-    CONFLICT_OVERVIEW_LIST_ID, CONFLICT_OVERVIEW_SELECTOR, CONFLICT_PANE_ANCESTOR_SLUG,
-    CONFLICT_PANE_BOTH_OURS_SLUG, CONFLICT_PANE_BOTH_THEIRS_SLUG, CONFLICT_PANE_NEITHER_SLUG,
-    CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG, CONFLICT_PANE_THEIRS_SLUG,
-    CONFLICT_PREVIOUS_HUNK_ID, CONFLICT_REDO_ID, CONFLICT_THEIRS_ID, CONFLICT_UNDO_ID,
-    CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR, CONFLICTS_LEAVE_MODAL_SELECTOR,
+    CONFLICT_LINE_PICKER_ID, CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_NEXT_HUNK_ID,
+    CONFLICT_NEXT_OPEN_ID, CONFLICT_OURS_ID, CONFLICT_OVERVIEW_LIST_ID, CONFLICT_OVERVIEW_SELECTOR,
+    CONFLICT_PANE_ANCESTOR_SLUG, CONFLICT_PANE_BOTH_OURS_SLUG, CONFLICT_PANE_BOTH_THEIRS_SLUG,
+    CONFLICT_PANE_NEITHER_SLUG, CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG,
+    CONFLICT_PANE_THEIRS_SLUG, CONFLICT_PREVIOUS_HUNK_ID, CONFLICT_REDO_ID, CONFLICT_THEIRS_ID,
+    CONFLICT_UNDO_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR, CONFLICTS_LEAVE_MODAL_SELECTOR,
     CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, INTEGRATION_BODY_ID, INTEGRATION_CANCEL_ID,
     INTEGRATION_COMMITS_ID, INTEGRATION_CONFIRM_ID, INTEGRATION_DIALOG_SELECTOR,
     INTEGRATION_MORE_ID, OPERATION_ABORT_SLUG, OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG,
@@ -34,8 +34,8 @@ use crate::element_ids::{
     REBASE_REPLACE_ID, REBASE_REPLACEMENT_SELECTOR, REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR,
     SCROLL_FRAME_SUFFIX, SEQUENCE_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR, conflict_file_id,
     conflict_hunk_id, conflict_hunk_line_id, conflict_overview_tick_id, conflict_pane_id,
-    integration_choice_id, operation_button_id, recovery_abort_id, recovery_close_id,
-    recovery_continue_id, session_resume_id,
+    conflict_pick_lines_selector, integration_choice_id, operation_button_id, recovery_abort_id,
+    recovery_close_id, recovery_continue_id, session_resume_id,
 };
 use crate::model::{
     BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, ConsequenceView,
@@ -775,11 +775,19 @@ pub fn conflicts_panel(
                 )
                 .child(
                     conflict_section(theme::CONFLICT_LINE_PICKER_MIN_WIDTH_PX)
-                        .child(layout::row(layout::COMPACT).children(
+                        .debug_selector(|| CONFLICT_LINE_PICKER_SECTION_SELECTOR.to_owned())
+                        .child(layout::row(layout::COMPACT).min_w_0().children(
                             [ConflictSide::Ours, ConflictSide::Theirs].map(|side| {
-                                layout::flexible().truncate().child(section_title(
-                                    copy::conflict_pick_lines(selected.title(side)),
-                                ))
+                                let slug = match side {
+                                    ConflictSide::Ours => CONFLICT_PANE_OURS_SLUG,
+                                    ConflictSide::Theirs => CONFLICT_PANE_THEIRS_SLUG,
+                                };
+                                layout::flexible()
+                                    .truncate()
+                                    .debug_selector(move || conflict_pick_lines_selector(slug))
+                                    .child(section_title(copy::conflict_pick_lines(
+                                        selected.title(side),
+                                    )))
                             }),
                         ))
                         .child(div().flex_1().min_h_0().children(

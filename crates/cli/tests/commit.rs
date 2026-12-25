@@ -1,7 +1,7 @@
 use crate::common;
 
 use crate::common::configure_identity;
-use common::{json_in, repository};
+use common::{gv_in, json_in, repository};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
@@ -133,4 +133,27 @@ fn commit_amend_replaces_head_message_and_tree() {
     assert_eq!(commit.parent_count(), 0);
     let tree = commit.tree().unwrap();
     assert!(tree.get_path(Path::new(NEW_FILE)).is_ok());
+}
+
+#[test]
+fn commit_amend_warns_on_stderr_when_head_is_already_on_a_remote() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    fixture.repo.remote("origin", "https://example.test/repo").unwrap();
+    fixture.repo.reference("refs/remotes/origin/main", fixture.head, true, "fixture").unwrap();
+    let output = gv_in(&fixture.path, ["commit", "-m", AMENDED_MESSAGE, "--amend", "--yes"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("already on"), "{stderr}");
+    assert!(stderr.contains("origin/main"), "{stderr}");
+}
+
+#[test]
+fn commit_amend_prints_no_warning_for_an_unpublished_commit() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    let output = gv_in(&fixture.path, ["commit", "-m", AMENDED_MESSAGE, "--amend", "--yes"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.is_empty(), "{stderr}");
 }

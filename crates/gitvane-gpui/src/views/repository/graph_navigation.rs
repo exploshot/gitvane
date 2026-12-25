@@ -303,6 +303,35 @@ impl RepositoryView {
         );
     }
 
+    pub(super) fn view_run(entity: &Entity<Self>) -> RunOpen {
+        let entity = entity.clone();
+        Rc::new(move |run, cx| {
+            entity.update(cx, |_, cx| cx.emit(RepositoryEvent::OpenAgentRun(run)))
+        })
+    }
+
+    pub fn agent_runs_changed(&mut self, cx: &mut Context<Self>) {
+        if self.agent_marks.recheck() {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn sync_agent_marks(&mut self, cx: &mut Context<Self>) {
+        let enabled = theme::palette().mark_agent_commits && self.remote_host.is_none();
+        let load = match self.agent_marks.plan(enabled, self.graph.snapshot()) {
+            MarkPlan::Idle => return,
+            MarkPlan::Cleared => return cx.notify(),
+            MarkPlan::Load(load) => load,
+        };
+        let loading = self.runtime.agent_commit_marks(self.path.clone(), load.known_clock);
+        self.spawn_loading(copy::AGENT_MARKS_JOB, loading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(loaded) => view.agent_marks.apply(&load.snapshot, loaded),
+                Err(error) => view.report_read_error(copy::AGENT_MARKS_LOAD_FAILED, &error, cx),
+            }
+        });
+    }
+
     pub(super) fn pick_insight_bin(&mut self, bin: usize, cx: &mut Context<Self>) {
         let Some(range) = self.graph_insights.click_bin(bin) else {
             cx.notify();

@@ -10,6 +10,7 @@ pub const JOBS_IDLE: &str = "No background jobs.";
 pub const JOBS_DONE_MARK: &str = "Jobs done";
 pub const JOBS_RUNNING: &str = "Running";
 pub const JOBS_QUEUED: &str = "Queued";
+pub const JOBS_WAITING: &str = "Waiting for you";
 pub const JOBS_RECENT: &str = "Recent";
 pub const JOB_FINISHED: &str = "Finished";
 pub const JOB_FAILED: &str = "Failed";

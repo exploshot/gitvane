@@ -1373,3 +1373,11 @@ fn a_caret_move_lists_the_suggestions_of_the_token_it_lands_in() {
     assert!(!moved.is_empty());
     assert_ne!(moved, at_end);
 }
+
+#[test]
+fn an_opening_quote_alone_filters_nothing() {
+    use gitvane_gpui::model::PrListQuery;
+
+    assert!(PrListQuery::parse("label:bug").narrows_beyond_state());
+    assert!(!PrListQuery::parse("label:\"").narrows_beyond_state());
+}

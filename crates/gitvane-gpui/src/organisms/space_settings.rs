@@ -263,9 +263,8 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
 
 pub fn space_link_offer(model: &SpacesModel, on_action: &Handler) -> AnyElement {
     let label = copy::SPACE_LINK_OPEN;
-    let press = model
-        .link_offer()
-        .and_then(|step| press_if(true, action_click(on_action, SpaceAction::Open(step))));
+    let press =
+        model.link_offer().and_then(|step| press(action_click(on_action, SpaceAction::Open(step))));
     text_action(space_control_id(label, label), label, press).into_any_element()
 }
 

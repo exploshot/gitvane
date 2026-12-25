@@ -27,4 +27,4 @@ test-support = { workspace = true }
 
 [[test]]
 name = "gitvane_terminal_integration"
-path = "tests/main.rs"
+path = "tests/gitvane-terminal/main.rs"

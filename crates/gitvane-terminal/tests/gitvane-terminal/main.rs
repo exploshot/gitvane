@@ -1,34 +1,37 @@
-#[path = "../src/environment.rs"]
+#[path = "../../src/environment.rs"]
 mod environment;
-#[path = "../src/foreground.rs"]
+#[path = "../../src/foreground.rs"]
 mod foreground;
-#[path = "../src/guard.rs"]
+#[path = "../../src/guard.rs"]
 mod guard;
-#[path = "../src/input.rs"]
+#[path = "../../src/input.rs"]
 mod input;
-#[path = "../src/keys.rs"]
+#[path = "../../src/keys.rs"]
 mod keys;
-#[path = "../src/limits.rs"]
+#[path = "../../src/limits.rs"]
 mod limits;
-#[path = "../src/links.rs"]
+#[path = "../../src/links.rs"]
 mod links;
-#[path = "../src/paste.rs"]
+#[path = "../../src/paste.rs"]
 mod paste;
-#[path = "../src/pty.rs"]
+#[path = "../../src/pty.rs"]
 mod pty;
-#[path = "../src/screen.rs"]
+#[path = "../../src/screen.rs"]
 mod screen;
 mod session {
-    include!("../src/session.rs");
+    include!("../../src/session.rs");
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/session.rs"));
 }
-#[path = "../src/shell.rs"]
+#[path = "../../src/shell.rs"]
 mod shell;
-#[path = "../src/snapshot.rs"]
+#[path = "../../src/snapshot.rs"]
 mod snapshot;
 
+#[path = "../guard_cases.rs"]
 mod guard_cases;
+#[path = "../input_tables.rs"]
 mod input_tables;
+#[path = "../screen_cases.rs"]
 mod screen_cases;
 
 fn size() -> session::GridSize {

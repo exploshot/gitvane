@@ -32,6 +32,13 @@ impl DisplayRail {
         self
     }
 
+    pub fn widest_lane(&self) -> usize {
+        let segments = self.rail.segments.iter();
+        segments
+            .flat_map(|segment| [segment.from_lane, segment.to_lane])
+            .fold(self.rail.node_lane, usize::max)
+    }
+
     pub fn node_color(&self) -> u32 {
         lane_color(self.node_color)
     }

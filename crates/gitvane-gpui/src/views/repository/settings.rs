@@ -3,6 +3,7 @@ use std::rc::Rc;
 use gpui::{AsyncApp, Context, Div, SharedString, WeakEntity};
 use shared_errors::Result;
 use shared_types::RepositoryAgentChoice;
+use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
 
 use super::operations::push_note;
 use super::{RepositoryState, RepositoryView};
@@ -91,6 +92,9 @@ impl RepositoryView {
             }
             RepositorySettingsAction::SetAgentChoice(choice) => self.set_agent_choice(choice, cx),
             RepositorySettingsAction::Reviews(action) => self.review_settings_action(action, cx),
+            RepositorySettingsAction::SetToolPermission(group, permission) => {
+                self.set_tool_permission(group, permission, cx);
+            }
         }
         cx.notify();
     }
@@ -191,6 +195,7 @@ impl RepositoryView {
             }
             cx.notify();
         });
+        self.load_tool_permissions(cx);
         let active = self.runtime.repository_active_agent_runs(path);
         self.spawn_tracked(copy::JOB_LOADING_SETTINGS, active, cx, |view, outcome, cx| {
             match outcome {
@@ -198,6 +203,45 @@ impl RepositoryView {
                 Err(error) if is_endpoint_unsupported(&error) => {}
                 Err(error) => {
                     view.report_operation_error(copy::AGENT_ACCESS_LOAD_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn load_tool_permissions(&mut self, cx: &mut Context<Self>) {
+        let revision = self.settings.tool_permissions_revision();
+        let reading = self.runtime.repository_tool_permissions(self.path.clone());
+        self.spawn_tracked(copy::JOB_LOADING_SETTINGS, reading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(permissions) => view.settings.load_tool_permissions(revision, permissions),
+                Err(error) if is_endpoint_unsupported(&error) => {}
+                Err(error) => {
+                    view.report_operation_error(copy::AGENT_TOOLS_LOAD_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn set_tool_permission(
+        &mut self,
+        group: ToolGroup,
+        permission: ToolPermission,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings.begin_tool_permission_save() {
+            return;
+        }
+        let saving =
+            self.runtime.set_repository_tool_permission(self.path.clone(), group, permission);
+        self.spawn_tracked(copy::JOB_SAVING_AGENT_ACCESS, saving, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(permissions) => view.settings.finish_tool_permission_save(Some(permissions)),
+                Err(error) => {
+                    view.settings.finish_tool_permission_save(None);
+                    view.report_operation_error(copy::AGENT_TOOLS_SAVE_FAILED, &error, cx);
+                    view.load_tool_permissions(cx);
                 }
             }
             cx.notify();

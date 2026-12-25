@@ -1,4 +1,7 @@
 use super::*;
+use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
+use crate::repository_configuration::REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES;
+use crate::sql::DURABLE_RECORD_LIST_LIMIT;
 
 impl SqlStore {
     pub async fn seed_default_presets_once(
@@ -158,10 +161,13 @@ impl SqlStore {
     ) -> Result<Vec<RepositoryConfiguration>> {
         let identity = repository_identity.to_owned();
         self.read_snapshot(move |snapshot| {
-            durable_blob::list_plain(
+            durable_blob::list(
                 snapshot,
                 &REPOSITORY_CONFIGURATION,
                 &RecordKey::new().text(&identity),
+                DURABLE_RECORD_LIST_LIMIT,
+                DURABLE_RECORD_BUDGET_BYTES,
+                REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES,
             )?
             .into_iter()
             .map(|row| crate::repository_configuration::decode(&identity, &row.key, &row.payload))

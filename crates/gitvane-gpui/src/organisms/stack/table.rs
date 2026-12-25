@@ -8,15 +8,15 @@ use gpui::{AnyElement, Div, FontWeight, MouseButton, SharedString, div, px};
 use super::common::{ci_word, pill, pull_request_trigger, status_word};
 use super::{StackCards, StackHandler, StackTree};
 use crate::atoms::{
-    BadgeTone, IconButtonKind, IconName, ScrollRegion, action_click, badge, focus_ring,
-    icon_button, lane_canvas, meta_text, muted_text, press, pressable, text_action,
+    BadgeTone, IconButtonKind, IconName, action_click, badge, focus_ring, icon_button, lane_canvas,
+    meta_text, muted_text, press, pressable, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_TABLE_SCROLL_ID, STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, stack_lane_toggle_id,
-    stack_open_pr_id, stack_table_cell_id, stack_table_row_id,
+    STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, stack_lane_toggle_id, stack_open_pr_id,
+    stack_table_cell_id, stack_table_row_id,
 };
-use crate::model::{StackFold, StackTableRow, StackTrunkRow};
+use crate::model::{DisplayRail, StackFold, StackTableRow, StackTrunkRow};
 use crate::molecules::grow_cell;
 use crate::theme::{self, ThemeStyle};
 
@@ -27,23 +27,47 @@ fn cell(width_px: f32) -> Div {
 fn row_frame() -> Div {
     layout::inline(layout::NORMAL)
         .px_2()
-        .h(px(theme::COMMIT_ROW_HEIGHT_PX))
+        .min_h(px(theme::COMMIT_ROW_HEIGHT_PX))
         .flex_none()
         .type_primary()
 }
 
-fn table_header() -> Div {
+fn wrapping_columns(layer: Div, states: [Div; 3]) -> Div {
+    layout::inline(layout::NORMAL)
+        .flex_1()
+        .min_w_0()
+        .flex_wrap()
+        .child(layer.min_w(px(theme::STACK_LAYER_COLUMN_MIN_PX)))
+        .child(layout::inline(layout::NORMAL).flex_wrap().children(states))
+}
+
+fn lane_cell(width_px: f32, rail: DisplayRail, row: usize) -> Div {
+    gpui_base::v_flex()
+        .flex_none()
+        .self_stretch()
+        .w(px(width_px))
+        .child(lane_canvas(rail, width_px, row, None).h_auto().flex_1())
+}
+
+fn lane_width_px(rows: &[StackTableRow]) -> f32 {
+    let widest = rows.iter().map(|row| row.rail.widest_lane()).fold(0, usize::max);
+    theme::GRAPH_LANE_WIDTH_PX * (widest + theme::STACK_LANE_SPARE) as f32
+}
+
+fn table_header(lane_px: f32) -> Div {
     layout::inline(layout::NORMAL)
         .px_2()
         .child(cell(theme::STACK_NUMBER_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_NUMBER)))
-        .child(cell(theme::GRAPH_RAIL_WIDTH_PX).child(muted_text(copy::STACK_COLUMN_LANE)))
-        .child(grow_cell().child(muted_text(copy::STACK_COLUMN_LAYER)))
-        .child(
-            cell(theme::STACK_PULL_REQUEST_COLUMN_PX)
-                .child(muted_text(copy::STACK_COLUMN_PULL_REQUEST)),
-        )
-        .child(cell(theme::STACK_CI_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_CI)))
-        .child(cell(theme::STACK_SYNC_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_SYNC)))
+        .child(cell(lane_px).child(muted_text(copy::STACK_COLUMN_LANE)))
+        .child(wrapping_columns(
+            grow_cell().child(muted_text(copy::STACK_COLUMN_LAYER)),
+            [
+                cell(theme::STACK_PULL_REQUEST_COLUMN_PX)
+                    .child(muted_text(copy::STACK_COLUMN_PULL_REQUEST)),
+                cell(theme::STACK_CI_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_CI)),
+                cell(theme::STACK_SYNC_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_SYNC)),
+            ],
+        ))
 }
 
 fn fold_toggle(index: usize, fold: &StackFold, on_action: &StackHandler) -> impl IntoElement {
@@ -109,6 +133,7 @@ fn pull_request_cell(
 
 fn table_row(
     index: usize,
+    lane_px: f32,
     row: &StackTableRow,
     cards: &StackCards<'_>,
     on_action: &StackHandler,
@@ -122,19 +147,16 @@ fn table_row(
         .when(row.paused, |element| element.bg(palette.running_bg.rgba()))
         .when(row.focused, |element| element.bg(palette.accent_bg.rgba()))
         .child(marked("number", cell(theme::STACK_NUMBER_COLUMN_PX)).child(row.number.clone()))
-        .child(marked("lane", cell(theme::GRAPH_RAIL_WIDTH_PX)).child(lane_canvas(
-            row.rail.clone(),
-            theme::GRAPH_RAIL_WIDTH_PX,
-            index,
-            None,
-        )))
-        .child(marked("layer", layer_cell(index, row, on_action)))
-        .child(
-            marked("pull-request", cell(theme::STACK_PULL_REQUEST_COLUMN_PX))
-                .child(pull_request_cell(index, row, cards, on_action)),
-        )
-        .child(marked("ci", cell(theme::STACK_CI_COLUMN_PX)).child(ci_word(&row.ci)))
-        .child(marked("sync", cell(theme::STACK_SYNC_COLUMN_PX)).child(status_word(&row.sync)));
+        .child(marked("lane", lane_cell(lane_px, row.rail.clone(), index)))
+        .child(wrapping_columns(
+            marked("layer", layer_cell(index, row, on_action)),
+            [
+                marked("pull-request", cell(theme::STACK_PULL_REQUEST_COLUMN_PX))
+                    .child(pull_request_cell(index, row, cards, on_action)),
+                marked("ci", cell(theme::STACK_CI_COLUMN_PX)).child(ci_word(&row.ci)),
+                marked("sync", cell(theme::STACK_SYNC_COLUMN_PX)).child(status_word(&row.sync)),
+            ],
+        ));
     let row_id = stack_table_row_id(index);
     let row_focus = cards.row_focus(&row_id);
     let selector = row_id.clone();
@@ -142,16 +164,11 @@ fn table_row(
     div().debug_selector(move || selector).child(focus_ring(pressed, &row_focus))
 }
 
-fn trunk_row(trunk: &StackTrunkRow, index: usize) -> Div {
+fn trunk_row(trunk: &StackTrunkRow, index: usize, lane_px: f32) -> Div {
     row_frame()
         .debug_selector(|| STACK_TRUNK_ROW_SELECTOR.to_owned())
         .child(cell(theme::STACK_NUMBER_COLUMN_PX))
-        .child(cell(theme::GRAPH_RAIL_WIDTH_PX).child(lane_canvas(
-            trunk.rail.clone(),
-            theme::GRAPH_RAIL_WIDTH_PX,
-            index,
-            None,
-        )))
+        .child(lane_cell(lane_px, trunk.rail.clone(), index))
         .child(grow_cell().child(meta_text(trunk.branch.clone())))
 }
 
@@ -167,28 +184,23 @@ pub fn branch_table(
     if rows.is_empty() {
         return None;
     }
+    let lane_px = lane_width_px(rows);
     Some(
         div()
             .debug_selector(|| STACK_TABLE_SELECTOR.to_owned())
             .track_focus(&tree.handle)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
             .on_key_down(move |event, _, cx| on_key(event, cx))
+            .flex()
+            .flex_col()
             .flex_none()
-            .h_auto()
-            .scroll_x(STACK_TABLE_SCROLL_ID)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w(px(theme::STACK_TABLE_MIN_WIDTH_PX))
-                    .child(table_header())
-                    .children(
-                        rows.iter()
-                            .enumerate()
-                            .map(|(index, row)| table_row(index, row, cards, on_action)),
-                    )
-                    .children(trunk.map(|trunk| trunk_row(trunk, rows.len()))),
+            .child(table_header(lane_px))
+            .children(
+                rows.iter()
+                    .enumerate()
+                    .map(|(index, row)| table_row(index, lane_px, row, cards, on_action)),
             )
+            .children(trunk.map(|trunk| trunk_row(trunk, rows.len(), lane_px)))
             .into_any_element(),
     )
 }

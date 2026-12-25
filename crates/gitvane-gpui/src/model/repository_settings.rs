@@ -14,6 +14,7 @@ use shared_types::{
     TrackerProjectLookupFailure, TrackerSource,
 };
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
+use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission, ToolPermissions};
 
 use crate::copy;
 use crate::element_ids;
@@ -93,6 +94,7 @@ pub enum RepositorySettingsAction {
     EditTracker(String),
     SetAgentChoice(RepositoryAgentChoice),
     Reviews(ReviewSettingsAction),
+    SetToolPermission(ToolGroup, ToolPermission),
 }
 
 super::enum_metadata! {
@@ -143,11 +145,13 @@ pub struct RepositoryAccessBody {
     pub grants: Option<Rc<[RepositoryGrantRow]>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentAccessSettingsBody {
     pub current: Option<RepositoryAgentChoice>,
     pub loaded: bool,
     pub active_runs: usize,
+    pub tools: Option<ToolPermissions>,
+    pub tools_saving: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,6 +227,9 @@ pub struct RepositorySettingsModel {
     agent_choice_loaded: bool,
     active_agent_runs: usize,
     pub reviews: ReviewSettingsForm,
+    tool_permissions: Option<ToolPermissions>,
+    tool_permissions_saving: bool,
+    tool_permissions_revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -441,6 +448,32 @@ impl RepositorySettingsModel {
         self.agent_choice = None;
     }
 
+    pub fn tool_permissions_revision(&self) -> u64 {
+        self.tool_permissions_revision
+    }
+
+    pub fn load_tool_permissions(&mut self, revision: u64, permissions: ToolPermissions) {
+        if !self.tool_permissions_saving && self.tool_permissions_revision == revision {
+            self.tool_permissions = Some(permissions);
+        }
+    }
+
+    pub fn begin_tool_permission_save(&mut self) -> bool {
+        if self.tool_permissions_saving {
+            return false;
+        }
+        self.tool_permissions_saving = true;
+        true
+    }
+
+    pub fn finish_tool_permission_save(&mut self, permissions: Option<ToolPermissions>) {
+        self.tool_permissions_saving = false;
+        self.tool_permissions_revision += 1;
+        if permissions.is_some() {
+            self.tool_permissions = permissions;
+        }
+    }
+
     pub fn set_active_agent_runs(&mut self, count: usize) {
         self.active_agent_runs = count;
     }
@@ -595,6 +628,8 @@ impl RepositorySettingsModel {
             current: self.agent_choice,
             loaded: self.agent_choice_loaded,
             active_runs: self.active_agent_runs,
+            tools: self.tool_permissions.clone(),
+            tools_saving: self.tool_permissions_saving,
         })
     }
 

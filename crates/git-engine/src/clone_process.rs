@@ -559,7 +559,10 @@ fn supported_credential_mode(mode: CloneCredentialMode) -> Result<()> {
 }
 
 fn open_destination_parent(destination: &CloneDestination) -> Result<OwnedFd> {
-    open(destination.parent(), DIRECTORY_FLAGS, Mode::empty()).map_err(|_| invalid_destination())
+    open(destination.parent(), DIRECTORY_FLAGS, Mode::empty()).map_err(|errno| match errno {
+        Errno::NOENT => Error::CloneFolderMissing { folder: destination.parent().to_owned() },
+        _ => invalid_destination(),
+    })
 }
 
 fn destination_segment(destination: &CloneDestination) -> Result<CString> {

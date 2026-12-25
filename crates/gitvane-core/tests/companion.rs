@@ -22,7 +22,7 @@ use gitvane_core::review_drafts::{
     AnchorBase, DraftChange, DraftPlace, change_review_draft_impl, load_review_draft_impl,
     remove_review_draft_comment_impl,
 };
-use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, create_stack_impl};
+use gitvane_core::stack_commands::{STACK_SERVICES, create_stack_impl};
 use providers::companion_iroh::{CompanionAdmission, CompanionService};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
@@ -2925,18 +2925,6 @@ async fn a_rebase_over_a_merge_is_left_to_the_computer() {
     worked.refuses_to_show(rewrite, CompanionRejection::RebaseOverMerge).await;
 }
 
-struct Running;
-
-impl StackJobContext for Running {
-    fn cancellation_requested(&self) -> Result<bool> {
-        Ok(false)
-    }
-
-    fn complete_safe_point_cancellation(&self) -> Result<()> {
-        Ok(())
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restack_that_would_conflict_is_not_offered_and_moves_nothing() {
     let worked = rewriting().await;
@@ -2971,12 +2959,10 @@ async fn a_restack_that_would_conflict_is_not_offered_and_moves_nothing() {
     };
     let store = Arc::clone(&worked.browsed.desktop.store);
     let repository = path.to_str().unwrap().to_owned();
-    tokio::task::spawn_blocking(move || {
-        create_stack_impl(&STACK_SERVICES, store, repository, stack, path, &Running)
-    })
-    .await
-    .unwrap()
-    .unwrap();
+    tokio::task::spawn_blocking(move || create_stack_impl(&STACK_SERVICES, store, stack, path))
+        .await
+        .unwrap()
+        .unwrap();
 
     worked.refuses_to_show(CompanionRewrite::Restack, CompanionRejection::RebaseConflicts).await;
 

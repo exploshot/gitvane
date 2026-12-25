@@ -1084,10 +1084,8 @@ async fn reconcile(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let store = open_store().await?;
     let stack =
         stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
-    let reconciliations = blocking(move || {
-        stack_commands::reconcile_stack_impl(&STACK_SERVICES, repo_path, stack, identity)
-    })
-    .await?;
+    let reconciliations =
+        blocking(move || stack_commands::reconcile_stack_impl(repo_path, stack, identity)).await?;
     let text = format!("{reconciliations:#?}");
     let result = StackResult::Reconcile(reconciliations);
     Output::new(RECONCILE_COMMAND, &result, text)

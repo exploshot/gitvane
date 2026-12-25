@@ -560,12 +560,7 @@ pub async fn projection(local: &Local, stack_id: String) -> Result<Output, Failu
         stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity_path.clone(), stack_id)
             .await?;
     let projection = blocking(move || {
-        stack_commands::get_stack_provider_projection_impl(
-            &STACK_SERVICES,
-            path,
-            stack,
-            identity_path,
-        )
+        stack_commands::get_stack_provider_projection_impl(path, stack, identity_path)
     })
     .await?;
     let text = format!(
@@ -588,13 +583,7 @@ pub async fn navigation(
         stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity_path.clone(), stack_id)
             .await?;
     let view = blocking(move || {
-        stack_commands::get_stack_navigation_view_impl(
-            &STACK_SERVICES,
-            path,
-            stack,
-            branch_name,
-            identity_path,
-        )
+        stack_commands::get_stack_navigation_view_impl(path, stack, branch_name, identity_path)
     })
     .await?;
     let text = format!(
@@ -615,16 +604,13 @@ pub async fn detect_merge(
     provider_hint: MergeHintArg,
 ) -> Result<Output, Failure> {
     let path = repo_path_string(local)?;
-    let identity_path = identity_path(local)?;
     let detection = blocking(move || {
         stack_commands::detect_stack_merge_impl(
-            &STACK_SERVICES,
             path,
             parent_tip_oid,
             fork_oid,
             upstream_tip_oid,
             provider_hint.into(),
-            identity_path,
         )
     })
     .await?;
@@ -636,20 +622,17 @@ pub async fn reparent(local: &Local, args: ReparentArgs) -> Result<Output, Failu
     let edge: StackEdge = serde_json::from_str(&args.edge)
         .map_err(|error| Error::Validation { reason: format!("{INVALID_EDGE}: {error}") })?;
     let path = repo_path_string(local)?;
-    let identity_path = identity_path(local)?;
     let parent_tip_oid = args.recorded_parent_tip_oid.clone();
     let fork_oid = args.fork_oid.clone();
     let upstream_tip_oid = args.upstream_tip_oid.clone();
     let provider_hint = StackMergeProviderHint::from(args.provider_hint);
     let detection = blocking(move || {
         stack_commands::detect_stack_merge_impl(
-            &STACK_SERVICES,
             path,
             parent_tip_oid,
             fork_oid,
             upstream_tip_oid,
             provider_hint,
-            identity_path,
         )
     })
     .await?;

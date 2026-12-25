@@ -486,7 +486,7 @@ async fn sync_refuses_a_stack_changed_after_its_snapshot_was_loaded() {
     let repo_path = stacked.fixture.path.to_str().unwrap().to_owned();
     let canonical = stacked.fixture.path.canonicalize().unwrap();
     let error = tokio::task::spawn_blocking(move || {
-        sync_stack_impl(&STACK_SERVICES, store, repo_path, stale, &[], canonical, &NoCancellation)
+        sync_stack_impl(&STACK_SERVICES, store, repo_path, stale, &[], canonical)
     })
     .await
     .unwrap()

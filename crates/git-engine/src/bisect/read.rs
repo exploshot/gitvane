@@ -12,7 +12,6 @@ use shared_types::bisect::{
 };
 
 use crate::GitEnvironmentPolicy;
-use crate::git_environment::{capture_capped_output_cancellable, git_command};
 use crate::validation::{canonical_oid, is_canonical_oid};
 
 pub(super) const READ_OPERATION: &str = "read_bisect_state";
@@ -28,12 +27,8 @@ const BISECT_HEAD_FILE: &str = "BISECT_HEAD";
 const BISECT_FIRST_PARENT_FILE: &str = "BISECT_FIRST_PARENT";
 const BISECT_EXPECTED_REV_FILE: &str = "BISECT_EXPECTED_REV";
 
-const BISECT_SMALL_FILE_MAX_BYTES: u64 = 4096;
-const BISECT_LOG_MAX_BYTES: u64 = 1024 * 1024;
-const MAX_REV_LIST_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
-const BISECT_OID_LINE_BYTES: usize = 65;
-const MAX_BISECT_STDERR_BYTES: usize = 64 * 1024;
-const MAX_ERROR_CHARS: usize = 4096;
+pub(super) const BISECT_SMALL_FILE_MAX_BYTES: u64 = 4096;
+pub(super) const BISECT_LOG_MAX_BYTES: u64 = 1024 * 1024;
 const SKIP_TERM: &str = "skip";
 const POSSIBLE_COMMIT_INVALID: &str = "a bisect range takes full commit ids only";
 const PATH_SEPARATOR_TOKEN: &str = "--";
@@ -44,21 +39,6 @@ pub struct BisectRangeQuery<'a> {
     pub good: &'a [String],
     pub first_parent: bool,
     pub paths: &'a [String],
-}
-
-impl BisectRangeQuery<'_> {
-    fn apply(&self, command: &mut std::process::Command) {
-        if self.first_parent {
-            command.arg("--first-parent");
-        }
-        command.arg(self.bad);
-        if !self.good.is_empty() {
-            command.arg("--not").args(self.good);
-        }
-        if !self.paths.is_empty() {
-            command.arg(PATH_SEPARATOR_TOKEN).args(self.paths);
-        }
-    }
 }
 
 pub(super) struct BisectVars {
@@ -153,7 +133,7 @@ pub(super) fn worktree_bisect_interesting(
     Ok(exists(BISECT_START_FILE)? || exists(BISECT_MARKER_FILE)?)
 }
 
-fn read_bounded_bisect_file(
+pub(super) fn read_bounded_bisect_file(
     repo: &Repository,
     name: &str,
     max_bytes: u64,
@@ -262,40 +242,7 @@ pub(super) fn read_bisect_paths(repo: &Repository) -> Result<Option<Vec<String>>
 }
 
 pub(super) fn tokenize_sq_quoted(text: &str) -> Option<Vec<String>> {
-    let mut chars = text.chars().peekable();
-    let mut tokens = Vec::new();
-    loop {
-        while matches!(chars.peek(), Some(next) if next.is_whitespace()) {
-            chars.next();
-        }
-        if chars.peek().is_none() {
-            break;
-        }
-        if chars.next() != Some('\'') {
-            return None;
-        }
-        let mut token = String::new();
-        loop {
-            match chars.next() {
-                None => return None,
-                Some('\'') => {
-                    let mut lookahead = chars.clone();
-                    let escaped = match (lookahead.next(), lookahead.next(), lookahead.next()) {
-                        (Some('\\'), Some(escaped @ ('\'' | '!')), Some('\'')) => Some(escaped),
-                        _ => None,
-                    };
-                    let Some(escaped) = escaped else { break };
-                    chars.next();
-                    chars.next();
-                    chars.next();
-                    token.push(escaped);
-                }
-                Some(other) => token.push(other),
-            }
-        }
-        tokens.push(token);
-    }
-    Some(tokens)
+    crate::operation_state::unquote_shell(text)
 }
 
 #[derive(Default)]
@@ -336,15 +283,20 @@ fn parse_mark_comment_bytes(line: &[u8], terms: &BisectTerms) -> Option<BisectMa
 
 fn parse_bisect_log(raw: &[u8], terms: &BisectTerms) -> ParsedLog {
     let mut parsed = ParsedLog::default();
-    let first_marker = format!("# first {} commit: [", terms.bad);
-    let possible_marker = format!("# possible first {} commit: [", terms.bad);
+    let first_marker = format!("# first '{}' commit: [", terms.bad);
+    let old_first_marker = format!("# first {} commit: [", terms.bad);
+    let possible_marker = format!("# possible first '{}' commit: [", terms.bad);
+    let old_possible_marker = format!("# possible first {} commit: [", terms.bad);
     for line in raw.split(|&byte| byte == b'\n') {
         if line == SKIPPED_WALL_LINE.as_bytes() {
             parsed.candidates.clear();
             parsed.more_candidates = false;
             continue;
         }
-        if let Some(rest) = line.strip_prefix(possible_marker.as_bytes()) {
+        if let Some(rest) = line
+            .strip_prefix(possible_marker.as_bytes())
+            .or_else(|| line.strip_prefix(old_possible_marker.as_bytes()))
+        {
             if let Some(oid) = extract_bracketed_oid_bytes(rest) {
                 if parsed.candidates.len() >= MAX_BISECT_CANDIDATES {
                     parsed.more_candidates = true;
@@ -354,7 +306,10 @@ fn parse_bisect_log(raw: &[u8], terms: &BisectTerms) -> ParsedLog {
             }
             continue;
         }
-        if let Some(rest) = line.strip_prefix(first_marker.as_bytes()) {
+        if let Some(rest) = line
+            .strip_prefix(first_marker.as_bytes())
+            .or_else(|| line.strip_prefix(old_first_marker.as_bytes()))
+        {
             if let Some(oid) = extract_bracketed_oid_bytes(rest) {
                 parsed.found = Some(oid);
             }
@@ -367,47 +322,22 @@ fn parse_bisect_log(raw: &[u8], terms: &BisectTerms) -> ParsedLog {
     parsed
 }
 
-fn run_git_bisect_query(
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-    subcommand: &[&str],
-    query: &BisectRangeQuery<'_>,
-    stdout_limit: usize,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<Vec<u8>, Error> {
-    let mut command = git_command(repo, environment)?;
-    command.args(subcommand);
-    query.apply(&mut command);
-    let output = capture_capped_output_cancellable(
-        &mut command,
-        READ_OPERATION,
-        Some(stdout_limit),
-        MAX_BISECT_STDERR_BYTES,
-        checkpoint,
-    )?;
-    if !output.status.success() {
-        let detail: String =
-            String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
-        return Err(Error::Bisect { reason: BisectRejection::Git { detail } });
-    }
-    Ok(output.stdout)
-}
-
 pub(super) fn bisect_vars(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
     query: &BisectRangeQuery<'_>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<BisectVars, Error> {
-    let stdout = run_git_bisect_query(
-        repo,
-        environment,
-        &["rev-list", "--bisect-vars"],
-        query,
-        MAX_REV_LIST_OUTPUT_BYTES,
-        checkpoint,
-    )?;
-    parse_bisect_vars(&stdout)
+    crate::caller_config::apply(repo, environment)?;
+    let choice = super::choose::choose(repo, query, &[], checkpoint)?;
+    if choice.reaches > choice.all {
+        return Err(malformed_bisect_data("bisect reachability"));
+    }
+    Ok(BisectVars {
+        next_commit: choice.next.map(|oid| oid.to_string()),
+        remaining: Some(choice.all),
+        steps: Some(choice.steps),
+    })
 }
 
 pub(super) fn possible_commits(
@@ -417,65 +347,23 @@ pub(super) fn possible_commits(
     skipped: &[String],
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
-    canonical_oid(query.bad, POSSIBLE_COMMIT_INVALID)?;
-    for commit in query.good {
+    crate::caller_config::apply(repo, environment)?;
+    for commit in skipped {
         canonical_oid(commit, POSSIBLE_COMMIT_INVALID)?;
     }
-    let max_lines = MAX_BISECT_CANDIDATES.saturating_add(skipped.len()).saturating_add(1);
-    let stdout = run_git_bisect_query(
-        repo,
-        environment,
-        &["rev-list", &format!("--max-count={max_lines}")],
-        query,
-        max_lines.saturating_mul(BISECT_OID_LINE_BYTES),
-        checkpoint,
-    )?;
     let skip: HashSet<&str> = skipped.iter().map(String::as_str).collect();
-    let text = String::from_utf8_lossy(&stdout);
     let mut commits = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if !is_canonical_oid(line) {
-            return Err(malformed_bisect_data("rev-list output"));
-        }
-        if skip.contains(line) {
+    for oid in super::choose::commits(repo, query, checkpoint)? {
+        let oid = oid.to_string();
+        if skip.contains(oid.as_str()) {
             continue;
         }
         if commits.len() >= MAX_BISECT_CANDIDATES {
             return Err(Error::Bisect { reason: BisectRejection::TooManyPossibleCommits });
         }
-        commits.push(line.to_owned());
+        commits.push(oid);
     }
     Ok(commits)
-}
-
-fn parse_bisect_number(value: &str, field: &str) -> Result<u32, Error> {
-    value.parse::<i64>().ok().and_then(non_negative_u32).ok_or_else(|| malformed_bisect_data(field))
-}
-
-fn parse_bisect_vars(raw: &[u8]) -> Result<BisectVars, Error> {
-    let text = String::from_utf8_lossy(raw);
-    let mut next_commit = None;
-    let mut remaining = None;
-    let mut steps = None;
-    for line in text.lines() {
-        let Some((key, value)) = line.split_once('=') else { continue };
-        let value = value.trim().trim_matches('\'');
-        match key {
-            "bisect_rev" if is_canonical_oid(value) => next_commit = Some(value.to_owned()),
-            "bisect_all" => remaining = Some(parse_bisect_number(value, "bisect_all")?),
-            "bisect_steps" => steps = Some(parse_bisect_number(value, "bisect_steps")?),
-            _ => {}
-        }
-    }
-    Ok(BisectVars { next_commit, remaining, steps })
-}
-
-fn non_negative_u32(value: i64) -> Option<u32> {
-    u32::try_from(value).ok()
 }
 
 pub(super) struct CurrentMarks {
@@ -486,7 +374,12 @@ pub(super) struct CurrentMarks {
 
 fn bisect_ref_target(repo: &Repository, name: &str) -> Result<Option<Oid>, Error> {
     match repo.find_reference(name) {
-        Ok(reference) => Ok(reference.target()),
+        Ok(reference) => reference
+            .resolve()
+            .map_err(|error| crate::repository::git_err(READ_OPERATION, error))?
+            .target()
+            .map(Some)
+            .ok_or_else(|| malformed_bisect_data(name)),
         Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
         Err(error) => Err(crate::repository::git_err(READ_OPERATION, error)),
     }
@@ -500,9 +393,10 @@ fn bisect_ref_set(repo: &Repository, glob: &str) -> Result<Vec<Oid>, Error> {
     for reference in references {
         let reference =
             reference.map_err(|error| crate::repository::git_err(READ_OPERATION, error))?;
-        if let Some(oid) = reference.target() {
-            oids.push(oid);
-        }
+        let reference = reference
+            .resolve()
+            .map_err(|error| crate::repository::git_err(READ_OPERATION, error))?;
+        oids.push(reference.target().ok_or_else(|| malformed_bisect_data(glob))?);
     }
     oids.sort();
     Ok(oids)

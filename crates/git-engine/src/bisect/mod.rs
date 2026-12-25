@@ -1,5 +1,8 @@
+mod choose;
+mod paths;
 mod preview;
 mod read;
+mod session;
 
 use std::path::Path;
 
@@ -8,7 +11,6 @@ use shared_errors::{BisectRejection, Error};
 use shared_types::bisect::{BisectRequest, BisectState, BisectVerdict};
 
 use crate::GitEnvironmentPolicy;
-use crate::git_environment::{capture_capped_output, git_command};
 use crate::validation::validated_oid;
 use crate::worktrees::WorktreePlacement;
 
@@ -30,15 +32,9 @@ const START_OPERATION: &str = "start_bisect";
 const STEP_OPERATION: &str = "step_bisect";
 const STOP_OPERATION: &str = "stop_bisect";
 const OWNERSHIP_OPERATION: &str = "bisect_worktree_ownership";
-const MAX_BISECT_OUTPUT_BYTES: usize = 256 * 1024;
-const MAX_BISECT_STDERR_BYTES: usize = 64 * 1024;
-const MAX_ERROR_CHARS: usize = 4096;
 const BISECT_SHORT_OID_CHARS: usize = 12;
-const BISECT_SUBCOMMAND: &str = "bisect";
-const SKIP_TERM: &str = "skip";
 const STOP_FORCE_DIRTY: u8 = 1;
 const STOP_FORCE_LOCKED: u8 = 2;
-const ACCEPTABLE_BISECT_STEP_EXIT_CODES: [i32; 3] = [0, 2, 3];
 
 pub struct BisectStopOptions<'a> {
     pub force: bool,
@@ -79,6 +75,14 @@ pub(crate) fn classify_pair(
 
 fn short_oid(oid: Oid) -> String {
     oid.to_string().chars().take(BISECT_SHORT_OID_CHARS).collect()
+}
+
+fn initial_merge_base(repo: &Repository, bad: Oid, good: Oid) -> Result<Oid, Error> {
+    repo.merge_bases_many(&[bad, good])
+        .map_err(|error| crate::repository::git_err(START_OPERATION, error))?
+        .first()
+        .copied()
+        .ok_or(Error::Bisect { reason: BisectRejection::Unrelated })
 }
 
 fn bisect_worktree_names(repo: &Repository, bad_id: Oid) -> Result<(String, String), Error> {
@@ -174,28 +178,6 @@ fn existing_own_bisect(repo_path: &str) -> Result<bool, Error> {
     Ok(false)
 }
 
-fn git_bisect_output(
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-    args: &[&str],
-    operation: &'static str,
-) -> Result<std::process::Output, Error> {
-    let mut command = git_command(repo, environment)?;
-    command.arg(BISECT_SUBCOMMAND).args(args);
-    capture_capped_output(
-        &mut command,
-        operation,
-        Some(MAX_BISECT_OUTPUT_BYTES),
-        MAX_BISECT_STDERR_BYTES,
-    )
-}
-
-fn bisect_git_error(output: &std::process::Output) -> Error {
-    let detail: String =
-        String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
-    Error::Bisect { reason: BisectRejection::Git { detail } }
-}
-
 fn cleanup_failure_note<T>(result: Result<T, Error>) -> Option<String> {
     result.err().map(|error| error.to_string())
 }
@@ -242,12 +224,7 @@ fn reset_bisect(
     operation: &'static str,
     target_head: bool,
 ) -> Result<(), Error> {
-    let args: &[&str] = if target_head { &["reset", "HEAD"] } else { &["reset"] };
-    let output = git_bisect_output(repo, environment, args, operation)?;
-    if !output.status.success() {
-        return Err(bisect_git_error(&output));
-    }
-    Ok(())
+    session::reset(repo, environment, operation, target_head)
 }
 
 pub fn start_bisect(
@@ -255,7 +232,7 @@ pub fn start_bisect(
     request: &BisectRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<BisectState, Error> {
-    let repo = crate::repository::open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     validate_bisect_paths(&request.paths)?;
     let good_id = crate::revision::revparse_peeled(&repo, &request.good, ObjectType::Commit)?.id();
     let bad_id = crate::revision::revparse_peeled(&repo, &request.bad, ObjectType::Commit)?.id();
@@ -264,8 +241,7 @@ pub fn start_bisect(
         return Err(Error::Bisect { reason: BisectRejection::AlreadyRunning });
     }
     let first_commit = if merge_base_first {
-        repo.merge_base(good_id, bad_id)
-            .map_err(|error| crate::repository::git_err(START_OPERATION, error))?
+        initial_merge_base(&repo, bad_id, good_id)?
     } else {
         let bad_text = bad_id.to_string();
         let good_text = vec![good_id.to_string()];
@@ -296,23 +272,9 @@ pub fn start_bisect(
         .map_err(|error| with_removal_cleanup(error, repo_path, &worktree_path))?;
     read::write_bisect_marker(&linked, START_OPERATION)
         .map_err(|error| with_removal_cleanup(error, repo_path, &worktree_path))?;
-    let bad_text = bad_id.to_string();
-    let good_text = good_id.to_string();
-    let mut args: Vec<&str> = vec!["start"];
-    if request.first_parent {
-        args.push("--first-parent");
-    }
-    args.push(&bad_text);
-    args.push(&good_text);
-    if !request.paths.is_empty() {
-        args.push("--");
-        args.extend(request.paths.iter().map(String::as_str));
-    }
     let outcome = (|| -> Result<BisectState, Error> {
-        let output = git_bisect_output(&linked, environment, &args, START_OPERATION)?;
-        if !output.status.success() {
-            return Err(bisect_git_error(&output));
-        }
+        let end = session::start(&linked, request, bad_id, good_id, environment)?;
+        tracing::debug!(commit = ?end.commit(), "bisect started");
         read::read_one_worktree_bisect_state(
             &linked,
             &worktree_path,
@@ -368,23 +330,8 @@ pub fn step_bisect(
             return Err(Error::Bisect { reason: BisectRejection::LocalChanges { paths, total } });
         }
     }
-    let terms = read::read_bisect_terms(&linked)?;
-    let expected_text = expected.to_string();
-    let good_term = terms.good.as_str();
-    let bad_term = terms.bad.as_str();
-    let expected_arg = expected_text.as_str();
-    let args: Vec<&str> = match verdict {
-        BisectVerdict::Good => vec![good_term, expected_arg],
-        BisectVerdict::Bad => vec![bad_term, expected_arg],
-        BisectVerdict::Skip => vec![SKIP_TERM, expected_arg],
-        BisectVerdict::Next => vec!["next"],
-    };
-    let output = git_bisect_output(&linked, environment, &args, STEP_OPERATION)?;
-    let exit_ok =
-        output.status.code().is_some_and(|code| ACCEPTABLE_BISECT_STEP_EXIT_CODES.contains(&code));
-    if !exit_ok {
-        return Err(bisect_git_error(&output));
-    }
+    let end = session::step(&linked, expected, verdict, environment)?;
+    tracing::debug!(commit = ?end.commit(), "bisect advanced");
     read::read_one_worktree_bisect_state(&linked, worktree_path, is_ours, environment, &|| Ok(()))?
         .ok_or(Error::Bisect { reason: BisectRejection::NotRunning })
 }

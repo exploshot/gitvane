@@ -122,6 +122,7 @@ pub(crate) struct LogWalker<'a> {
     replace: ReplaceMap,
     cached_history: Option<Arc<Vec<Oid>>>,
     cached_cursor: usize,
+    first_parent: bool,
     order: LogOrder,
     skip: usize,
     count: Option<usize>,
@@ -152,6 +153,18 @@ impl<'a> LogWalker<'a> {
     where
         F: FnMut() -> Result<(), Error>,
     {
+        Self::new_first_parent(repo, range, false, checkpoint)
+    }
+
+    pub(crate) fn new_first_parent<F>(
+        repo: &'a Repository,
+        range: &LogRange<'a>,
+        first_parent: bool,
+        checkpoint: &mut F,
+    ) -> Result<Self, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
         validate_log_filter(range.filter)?;
         let bottom = resolve_commits(repo, range.hidden)?;
         let positive = if range.positive.is_empty() && range.hidden.is_empty() {
@@ -168,6 +181,7 @@ impl<'a> LogWalker<'a> {
             replace,
             cached_history: None,
             cached_cursor: 0,
+            first_parent,
             order: range.order,
             skip: range.skip,
             count: range.count,
@@ -188,7 +202,18 @@ impl<'a> LogWalker<'a> {
             expanded: 0,
             emitted: Vec::new(),
         };
-        if walker.graph.is_none()
+        if first_parent && !bottom.is_empty() {
+            let mut hidden = repo.revwalk().map_err(|error| git_err(LOG_OPERATION, error))?;
+            for oid in &bottom {
+                hidden.push(*oid).map_err(|error| git_err(LOG_OPERATION, error))?;
+            }
+            for oid in hidden {
+                checkpoint()?;
+                walker.excluded.insert(oid.map_err(|error| git_err(LOG_OPERATION, error))?);
+            }
+        }
+        if !first_parent
+            && walker.graph.is_none()
             && walker.is_lazy()
             && range.order == LogOrder::Topological
             && walker.paths.is_empty()
@@ -365,7 +390,11 @@ impl<'a> LogWalker<'a> {
             WalkedCommit {
                 time: loaded.timestamp,
                 generation: UNRANKED,
-                parents: loaded.parents,
+                parents: if self.first_parent {
+                    loaded.parents.into_iter().take(1).collect()
+                } else {
+                    loaded.parents
+                },
                 waiting: 0,
                 queued: false,
                 settled: true,
@@ -481,7 +510,11 @@ impl<'a> LogWalker<'a> {
             WalkedCommit {
                 time,
                 generation,
-                parents: loaded.parents,
+                parents: if self.first_parent {
+                    loaded.parents.into_iter().take(1).collect()
+                } else {
+                    loaded.parents
+                },
                 waiting: 0,
                 queued: true,
                 settled: false,

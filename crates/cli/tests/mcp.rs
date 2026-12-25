@@ -1232,6 +1232,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "flow.reject",
         "flow.run.approve",
         "flow.run.reject",
+        "review.auto.on",
+        "review.auto.off",
         "multiplan.approve",
         "multiplan.answer",
         "multiplan.reopen",

@@ -1417,7 +1417,7 @@ fn a_click_on_the_check_mark_asks_for_the_checks_and_nothing_else() {
         *actions.borrow(),
         vec![
             RepositoryPullRequestsAction::Select(number),
-            RepositoryPullRequestsAction::Bar(PullRequestBarAction::OpenChecks),
+            RepositoryPullRequestsAction::Bar(Box::new(PullRequestBarAction::OpenChecks)),
         ]
     );
 }

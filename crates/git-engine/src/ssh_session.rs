@@ -450,9 +450,10 @@ fn authorize(
     url: &str,
     intent: RemoteIntent,
 ) -> Result<SshTransport, Error> {
-    let request = CredentialRequest::for_remote_url(
-        url,
-        ssh_url_options(url).0,
+    let request = CredentialRequest::new(
+        RemoteIdentity::of_ssh_remote(url)?,
+        url.to_owned(),
+        ssh_url_options(url).0.map(str::to_owned),
         AllowedCredentialKinds {
             default_helper: false,
             username: true,
@@ -460,7 +461,7 @@ fn authorize(
             user_pass_plaintext: false,
         },
         intent,
-    )?;
+    );
     source.ssh_transport(&request)
 }
 
@@ -635,7 +636,7 @@ fn classify_network_error(error: Error, url: &str) -> Error {
         }
         _ => return error,
     };
-    let identity = match RemoteIdentity::parse(url) {
+    let identity = match RemoteIdentity::of_ssh_remote(url) {
         Ok(identity) => identity,
         Err(validation) => return validation,
     };

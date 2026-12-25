@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::net::SocketAddr;
@@ -35,6 +36,8 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_CERTIFICATE_FILES: usize = 512;
 const EXPIRY_MARGIN: Duration = Duration::from_secs(5);
 const LONGEST_ACCESS: Duration = Duration::from_secs(24 * 60 * 60);
+const KEY_HAS_PASSPHRASE: &str =
+    "the key has a passphrase; GitVane can only use a client key without one";
 const CLIENTS_POISONED: &str = "the Git LFS connections are unavailable";
 const TRANSPORT_HEADERS: [&str; 11] = [
     "host",
@@ -460,9 +463,18 @@ fn cookie_path_matches(path: &str, cookie: &str) -> bool {
 }
 
 fn identity(certificate: &ClientCertificate) -> Result<Identity> {
-    let key = PKey::private_key_from_pem_callback(&bounded(&certificate.key)?, |_| Ok(0))
+    let is_locked = Cell::new(false);
+    let without_passphrase = |_: &mut [u8]| {
+        is_locked.set(true);
+        Ok(0)
+    };
+    let key = PKey::private_key_from_pem_callback(&bounded(&certificate.key)?, without_passphrase)
         .and_then(|key| key.private_key_to_pem_pkcs8())
-        .map_err(|error| unreadable(&certificate.key, &error))?;
+        .map_err(|error| {
+            let reason: &dyn std::fmt::Display =
+                if is_locked.get() { &KEY_HAS_PASSPHRASE } else { &error };
+            unreadable(&certificate.key, reason)
+        })?;
     Identity::from_pkcs8_pem(&bounded(&certificate.certificate)?, &key)
         .map_err(|error| unreadable(&certificate.certificate, &error))
 }
@@ -511,7 +523,7 @@ fn unreadable(path: &Path, error: &dyn std::fmt::Display) -> Error {
     Error::Repo {
         operation: "lfs_certificates",
         path: Some(path.to_path_buf()),
-        detail: error.to_string(),
+        detail: format!("{}: {error}", path.display()),
     }
 }
 

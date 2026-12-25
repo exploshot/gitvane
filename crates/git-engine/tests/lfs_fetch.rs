@@ -190,6 +190,31 @@ impl Fixture {
     fn configure(&self, key: &str, value: &str) {
         self.repository.config().unwrap().set_str(key, value).unwrap();
     }
+
+    fn filter_with(&self, process: Option<&str>, smudge: &str) {
+        self.configure("filter.lfs.smudge", smudge);
+        match process {
+            Some(process) => self.configure("filter.lfs.process", process),
+            None => self.repository.config().unwrap().remove("filter.lfs.process").unwrap(),
+        }
+    }
+
+    fn assert_skips(&self, is_stored: bool, skips: bool, case: &str) {
+        let oid = hash(CONTENT);
+        let object =
+            self.root().join(".git/lfs/objects").join(&oid[..2]).join(&oid[2..4]).join(&oid);
+        if is_stored {
+            fs::create_dir_all(object.parent().unwrap()).unwrap();
+            fs::write(&object, CONTENT).unwrap();
+        }
+        self.serve(&oid, CONTENT);
+        self.checkout(&[(".gitattributes", ATTRIBUTES), ("a.bin", &pointer_to(CONTENT))]);
+        let expected = if skips { pointer_to(CONTENT) } else { CONTENT.to_vec() };
+        assert_eq!(self.read("a.bin"), expected, "{case}");
+        assert_eq!(self.requests().is_empty(), skips || is_stored, "{case}");
+        assert_eq!(object.exists(), is_stored || !skips, "{case}");
+        assert!(self.left().is_empty(), "{case}");
+    }
 }
 
 #[test]
@@ -632,41 +657,36 @@ fn extensions_run_in_the_order_git_lfs_runs_them() {
     }
 }
 
+// see NGG-4248
 #[test]
-fn a_filter_that_skips_the_download_leaves_even_stored_objects_as_pointers() {
-    let commands = [("git lfs filter-process", false), ("git-lfs filter-process --skip", true)];
-    for (command, skips) in commands {
-        let fixture = Fixture::new();
-        fixture.configure("filter.lfs.process", command);
-        fixture.serve(&hash(CONTENT), CONTENT);
-        fixture.checkout(&[(".gitattributes", ATTRIBUTES), ("a.bin", &pointer_to(CONTENT))]);
-        let expected = if skips { pointer_to(CONTENT) } else { CONTENT.to_vec() };
-        assert_eq!(fixture.read("a.bin"), expected, "{command}");
-        assert_eq!(fixture.requests().is_empty(), skips, "{command}");
-        assert!(fixture.left().is_empty(), "{command}");
+fn a_skipped_download_leaves_even_stored_objects_as_pointers() {
+    const PROCESS: &str = "git-lfs filter-process";
+    const SMUDGE: &str = "git-lfs smudge -- %f";
+    let cases = [
+        (Some(PROCESS), SMUDGE, None, false),
+        (Some("git lfs filter-process"), SMUDGE, None, false),
+        (Some(PROCESS), "git-lfs smudge --skip -- %f", None, false),
+        (Some("git-lfs filter-process --skip"), SMUDGE, None, true),
+        (Some("git-lfs filter-process -s"), SMUDGE, None, true),
+        (Some(PROCESS), SMUDGE, Some(("lfs.fetchexclude", "a.bin")), true),
+        (Some(PROCESS), SMUDGE, Some(("lfs.fetchinclude", "b.bin")), true),
+        (None, SMUDGE, None, false),
+        (None, "git-lfs smudge --skip -- %f", None, true),
+        (None, "git-lfs smudge -s -- %f", None, true),
+        (None, SMUDGE, Some(("lfs.fetchexclude", "a.bin")), true),
+        (None, SMUDGE, Some(("lfs.fetchinclude", "b.bin")), true),
+    ];
+    for (process, smudge, rule, skips) in cases {
+        for is_stored in [true, false] {
+            let case = format!("{process:?} {smudge} {rule:?} stored: {is_stored}");
+            let fixture = Fixture::new();
+            fixture.filter_with(process, smudge);
+            if let Some((key, value)) = rule {
+                fixture.configure(key, value);
+            }
+            fixture.assert_skips(is_stored, skips, &case);
+        }
     }
-    let fixture = Fixture::new();
-    let root = fixture.root().to_str().unwrap();
-    test_support::write_file(fixture.root(), ".gitattributes", ATTRIBUTES);
-    test_support::write_file(fixture.root(), "stored.bin", CONTENT);
-    stage_file(root, ".gitattributes").unwrap();
-    stage_file(root, "stored.bin").unwrap();
-    let mut index = fixture.repository.index().unwrap();
-    index.read(true).unwrap();
-    index.clear().unwrap();
-    index.write().unwrap();
-    for name in [".gitattributes", "stored.bin"] {
-        fs::remove_file(fixture.root().join(name)).unwrap();
-    }
-    fixture.configure("lfs.fetchexclude", "a.bin");
-    let pointer = pointer_to(CONTENT);
-    fixture.checkout(&[
-        (".gitattributes", ATTRIBUTES),
-        ("stored.bin", &pointer),
-        ("a.bin", &pointer),
-    ]);
-    assert_eq!(fixture.read("stored.bin"), CONTENT);
-    assert_eq!(fixture.read("a.bin"), pointer_to(CONTENT));
 }
 
 #[test]
@@ -683,10 +703,11 @@ fn the_skip_variable_leaves_the_pointers() {
         assert!(report.contains("1 passed"));
         return;
     }
-    let fixture = Fixture::new();
-    fixture.serve(&hash(CONTENT), CONTENT);
-    fixture.checkout(&[(".gitattributes", ATTRIBUTES), ("a.bin", &pointer_to(CONTENT))]);
-    assert_eq!(fixture.read("a.bin"), pointer_to(CONTENT));
-    assert!(fixture.requests().is_empty());
-    assert!(fixture.left().is_empty());
+    for process in [Some("git-lfs filter-process"), None] {
+        for is_stored in [true, false] {
+            let fixture = Fixture::new();
+            fixture.filter_with(process, "git-lfs smudge -- %f");
+            fixture.assert_skips(is_stored, true, &format!("{process:?} stored: {is_stored}"));
+        }
+    }
 }

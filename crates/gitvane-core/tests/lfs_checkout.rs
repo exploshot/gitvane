@@ -20,6 +20,7 @@ use openssl::hash::MessageDigest;
 use openssl::pkey::{PKey, Private};
 use openssl::rsa::Rsa;
 use openssl::ssl::{SslAcceptor, SslAcceptorBuilder, SslMethod, SslVerifyMode};
+use openssl::symm::Cipher;
 use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
 use openssl::x509::{X509, X509NameBuilder};
 use serde_json::{Value, json};
@@ -752,6 +753,32 @@ fn a_client_certificate_opens_the_server_it_is_configured_for() {
 }
 
 #[test]
+fn a_client_key_with_a_passphrase_is_refused_by_name() {
+    for is_pkcs8 in [true, false] {
+        let fixture = Fixture::new();
+        let forge = fixture.secure_server();
+        let address = format!("https://127.0.0.1:{}/team/files.git", forge.port);
+        fixture.remote(&address);
+        serve_objects(&forge, &address);
+        let cipher = Cipher::aes_256_cbc();
+        let key = &fixture.identity.key;
+        let locked = if is_pkcs8 {
+            key.private_key_to_pem_pkcs8_passphrase(cipher, b"open sesame").unwrap()
+        } else {
+            key.rsa().unwrap().private_key_to_pem_passphrase(cipher, b"open sesame").unwrap()
+        };
+        let file = fixture.outside.path().join("client.key");
+        let certificate = fixture.outside.path().join("trusted.pem");
+        std::fs::write(&file, locked).unwrap();
+        fixture.configure("http.sslCert", certificate.to_str().unwrap());
+        fixture.configure("http.sslKey", file.to_str().unwrap());
+        fixture.checkout(None, &[("a.bin", CONTENT)]);
+        assert_left(&fixture, "client.key: the key has a passphrase");
+        assert!(forge.requests().is_empty());
+    }
+}
+
+#[test]
 fn a_server_that_only_offers_negotiate_is_named() {
     let fixture = Fixture::new();
     let forge = fixture.secure_server();
@@ -805,6 +832,11 @@ fn the_ssh_command_keeps_the_path_and_the_port() {
         (
             "ssh://git@127.0.0.1:2222/my%20team/files.git",
             "-p 2222 git@127.0.0.1 git-lfs-authenticate '/my team/files.git' download",
+        ),
+        ("git@[::1]:team/files.git", "git@::1 git-lfs-authenticate team/files.git download"),
+        (
+            "ssh://git@[::1]:2222/team/files.git",
+            "-p 2222 git@::1 git-lfs-authenticate /team/files.git download",
         ),
     ];
     for (remote, expected) in remotes {
@@ -1030,6 +1062,32 @@ fn a_transfer_program_that_fails_leaves_the_pointer_and_the_reason() {
         assert_left(&fixture, reason);
         assert!(!fixture.left()[0].contains('\u{1b}'), "{on_download}");
         assert_eq!(std::fs::read(place.join("content")).unwrap(), CONTENT, "{on_download}");
+    }
+}
+
+#[test]
+fn a_refused_file_is_removed_from_the_temporary_folder_only() {
+    let cases = [
+        ("$temporary/wrong", false),
+        ("$place/link/wrong", false),
+        ("$temporary/../tmp/wrong", false),
+        ("$place/wrong", true),
+        ("$temporary/../wrong", true),
+    ];
+    for (answer, is_kept) in cases {
+        let fixture = Fixture::new();
+        let temporary = fixture.root().join(".git/lfs/tmp");
+        let on_download = format!(
+            "temporary='{}'\nln -s \"$temporary\" \"$place/link\"\nfile=\"{answer}\"\n\
+             echo wrong > \"$file\"\ncomplete \"\\\"path\\\":\\\"$file\\\"\"",
+            temporary.display()
+        );
+        let place = fixture.standalone_agent(&on_download);
+        fixture.checkout(None, &[("a.bin", CONTENT)]);
+        assert_left(&fixture, "does not match");
+        let folders = [temporary.clone(), temporary.join(".."), place];
+        let kept = folders.iter().filter(|folder| folder.join("wrong").exists()).count();
+        assert_eq!(kept, usize::from(is_kept), "{answer}");
     }
 }
 

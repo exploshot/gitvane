@@ -17,6 +17,7 @@ const LFS_OID_HEX_LEN: usize = 64;
 const LFS_OID_PREFIX: &str = "sha256:";
 const LFS_DEFAULT_DIR_NAME: &str = "lfs";
 const LFS_OBJECTS_DIR_NAME: &str = "objects";
+const TEMPORARY_DIRECTORY: &str = "tmp";
 const LFS_STORAGE_CONFIG_KEY: &str = "lfs.storage";
 const LFS_CONFIG_OPERATION: &str = "lfs_storage_config";
 const LFS_OBJECT_READ_OPERATION: &str = "lfs_object_read";
@@ -328,9 +329,23 @@ pub fn take_lfs_file(repo_path: &str, object: &LfsObject, file: &Path) -> Result
     }
     let mut bytes = Vec::new();
     received.take(object.size() + 1).read_to_end(&mut bytes).map_err(refused)?;
-    object.verify(&bytes)?;
+    let repo = open_repository(repo_path)?;
+    if let Err(mismatch) = object.verify(&bytes) {
+        if let Err(error) = remove_temporary_file(&lfs_temporary_directory(&repo)?, &file) {
+            tracing::warn!(%error, file = %file.display(), "a refused Git LFS file was left");
+        }
+        return Err(mismatch);
+    }
     std::fs::remove_file(&file).map_err(refused)?;
-    store_lfs_object(repo_path, object, &bytes)
+    store_object(&repo, object, &bytes)
+}
+
+fn remove_temporary_file(temporary: &Path, file: &Path) -> std::io::Result<()> {
+    let Some(folder) = file.parent() else { return Ok(()) };
+    if std::fs::canonicalize(folder)?.starts_with(std::fs::canonicalize(temporary)?) {
+        std::fs::remove_file(file)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn store_object(
@@ -451,6 +466,10 @@ fn locate_lfs_object(path: &Path) -> Result<LocatedObject, Error> {
         return Ok(LocatedObject::NotRegular);
     }
     Ok(LocatedObject::Found(file))
+}
+
+pub(crate) fn lfs_temporary_directory(repo: &Repository) -> Result<PathBuf, Error> {
+    Ok(lfs_storage_root(repo)?.join(TEMPORARY_DIRECTORY))
 }
 
 pub(crate) fn lfs_storage_root(repo: &Repository) -> Result<PathBuf, Error> {

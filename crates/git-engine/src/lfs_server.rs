@@ -12,12 +12,15 @@ use url::Url;
 use crate::GitEnvironmentPolicy;
 use crate::checkout_filters::filter_command;
 use crate::credential_config::{Specificity, specificity};
-use crate::credentials::{CredentialSource, RemoteIdentity, RemoteIntent, SecretBytes};
+use crate::credentials::{
+    CredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme, SecretBytes, split_scp_address,
+    up_to,
+};
 use crate::external_filter::quoted;
 use crate::git_environment::optional_config;
 use crate::http_settings::{Audience, HttpConfig, HttpSettings};
 use crate::lfs_endpoint::{https_url_of_ssh_remote, lfs_info_url, remote_lfs_url_key};
-use crate::lfs_pointer::lfs_storage_root;
+use crate::lfs_pointer::lfs_temporary_directory;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::remotes::{
     SshContext, effective_remote_url, fetch_url, is_filesystem_url, is_ssh,
@@ -40,7 +43,6 @@ const BASIC_TRANSFERS_ONLY: &str = "basictransfersonly";
 const PARALLEL_TRANSFERS: &str = "concurrenttransfers";
 const DEFAULT_PARALLEL_TRANSFERS: u32 = 8;
 const ARGUMENT_SEPARATOR: &str = " ";
-const TEMPORARY_DIRECTORY: &str = "tmp";
 const SSH_TRANSFER: &str = "sshtransfer";
 const ONLY_SSH_TRANSFER: &str = "always";
 const DEFAULT_REMOTE: &str = "remote.lfsdefault";
@@ -132,7 +134,7 @@ impl SshRemote {
                     _ => path,
                 }
             }
-            None => url.split_once(':').ok_or_else(invalid)?.1.to_owned(),
+            None => split_scp_address(url).ok_or_else(invalid)?.1.to_owned(),
         };
         if path.is_empty() || path.starts_with(OPTION_PREFIX) || path.chars().any(char::is_control)
         {
@@ -164,14 +166,14 @@ impl Place {
         if is_filesystem_url(url) {
             return Err(refused(None, LfsDownloadRefusal::NotOnServer));
         }
-        if is_ssh(url).is_ok_and(|ssh| ssh) {
+        if is_ssh_remote(url) {
             return Self::over_ssh(url);
         }
         Ok(Self { address: Some(LfsAddress::parse(url)?), ssh: None })
     }
 
     fn from_remote(url: &str) -> Result<Self, Error> {
-        if is_filesystem_url(url) || is_ssh(url).is_ok_and(|ssh| ssh) {
+        if is_filesystem_url(url) || is_ssh_remote(url) {
             return Self::from_user(url);
         }
         let url = match url.strip_prefix(GIT_PREFIX) {
@@ -190,14 +192,10 @@ impl Place {
     }
 
     fn over_ssh(url: &str) -> Result<Self, Error> {
-        let identity = RemoteIdentity::parse(url)?;
-        let address = match https_url_of_ssh_remote(url, identity.host()) {
-            Ok(url) => Some(LfsAddress::parse(&lfs_info_url(&url))?),
-            Err(error) => {
-                tracing::debug!(%error, "the SSH remote has no https address");
-                None
-            }
-        };
+        let identity = RemoteIdentity::of_ssh_remote(url)?;
+        let address = https_url_of_ssh_remote(url, identity.host())
+            .map(|url| LfsAddress::parse(&lfs_info_url(&url)))
+            .transpose()?;
         Ok(Self { address, ssh: Some(SshRemote::parse(url)?) })
     }
 
@@ -205,8 +203,8 @@ impl Place {
         if is_filesystem_url(url) {
             return Err(refused(None, LfsDownloadRefusal::RepositoryNamesOtherServer));
         }
-        if is_ssh(url).is_ok_and(|ssh| ssh) {
-            let host = RemoteIdentity::parse(url)?.host().to_owned();
+        if is_ssh_remote(url) {
+            let host = RemoteIdentity::of_ssh_remote(url)?.host().to_owned();
             let of_remote = remote.as_ref().and_then(|place| place.ssh.as_ref());
             if !of_remote.is_some_and(|ssh| ssh_login(&ssh.url) == ssh_login(url)) {
                 return Err(refused(Some(&host), LfsDownloadRefusal::RepositoryNamesOtherServer));
@@ -226,15 +224,16 @@ impl Place {
     }
 }
 
-fn ssh_login(url: &str) -> &str {
-    let (start, separator) = match url.find(SCHEME_SEPARATOR) {
-        Some(index) => (index + SCHEME_SEPARATOR.len(), PATH_SEPARATOR),
-        None => (0, ':'),
-    };
-    let login = &url[start..];
-    match login.find(separator) {
-        Some(end) => &login[..end],
-        None => login,
+fn is_ssh_remote(url: &str) -> bool {
+    !is_filesystem_url(url)
+        && RemoteIdentity::of_ssh_remote(url)
+            .is_ok_and(|identity| identity.scheme() == RemoteScheme::Ssh)
+}
+
+fn ssh_login(url: &str) -> Option<&str> {
+    match url.split_once(SCHEME_SEPARATOR) {
+        Some((_, remainder)) => Some(up_to(remainder, PATH_SEPARATOR)),
+        None => split_scp_address(url).map(|(login, _)| login),
     }
 }
 
@@ -337,7 +336,7 @@ impl LfsServer {
 
     pub fn agent_command(&self, agent: &TransferAgent) -> Result<Command, Error> {
         let repo = crate::caller_config::open(&self.repo_path, self.environment)?;
-        let temporary = lfs_storage_root(&repo)?.join(TEMPORARY_DIRECTORY);
+        let temporary = lfs_temporary_directory(&repo)?;
         std::fs::create_dir_all(&temporary).map_err(|error| Error::Repo {
             operation: OPERATION,
             path: Some(temporary),
@@ -382,7 +381,7 @@ impl LfsServer {
         let Some(name) = &self.remote_name else { return Ok(hosts) };
         let repo = crate::caller_config::open(&self.repo_path, self.environment)?;
         let url = remote_url(&repo, &self.repo_path, name, self.environment)?;
-        if is_ssh(&url).is_ok_and(|ssh| ssh) {
+        if is_ssh_remote(&url) {
             hosts.push(ssh_host_name(&url)?);
         } else if let Ok(url) = Url::parse(&url) {
             hosts.extend(url.host_str().map(str::to_owned));

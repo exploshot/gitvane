@@ -79,7 +79,7 @@ pub(super) fn prepare(repo: &Repository, config: &Config, url: &str) -> Result<(
     {
         return Ok(());
     }
-    let identity = RemoteIdentity::parse(url)?;
+    let identity = RemoteIdentity::of_ssh_remote(url)?;
     let configured = ssh_config(&mut Command::new(SSH), url)?;
     let defaults =
         ssh_config(Command::new(SSH).args([SSH_CONFIG_FILE_FLAG, SSH_EMPTY_CONFIG]), url)?;
@@ -147,7 +147,7 @@ pub(crate) fn ssh_host_name(url: &str) -> Result<String, Error> {
     match ssh_config(&mut Command::new(SSH), url) {
         Ok(config) => Ok(config.value(SSH_HOSTNAME_KEY)?.to_owned()),
         Err(Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING }) => {
-            Ok(RemoteIdentity::parse(url)?.host().to_owned())
+            Ok(RemoteIdentity::of_ssh_remote(url)?.host().to_owned())
         }
         Err(error) => Err(error),
     }
@@ -194,7 +194,7 @@ impl SshConfig {
         url: &str,
         directory: &Path,
     ) -> Result<Option<String>, Error> {
-        let identity = RemoteIdentity::parse(url)?;
+        let identity = RemoteIdentity::of_ssh_remote(url)?;
         let socket = match self.0.lines().find_map(|line| line.strip_prefix(SSH_IDENTITY_AGENT_KEY))
         {
             Some(SSH_NONE) => None,
@@ -247,7 +247,7 @@ fn named_interactive_agent(path: &Path) -> bool {
 }
 
 pub(super) fn ssh_config(command: &mut Command, url: &str) -> Result<SshConfig, Error> {
-    let identity = RemoteIdentity::parse(url)?;
+    let identity = RemoteIdentity::of_ssh_remote(url)?;
     let (user, port) = ssh_url_options(url);
     if let Some(user) = user {
         command.arg(SSH_CONFIG_USER_FLAG).arg(user);

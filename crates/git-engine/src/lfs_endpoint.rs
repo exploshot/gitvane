@@ -1,7 +1,10 @@
 use git2::{ErrorCode, ObjectType, Repository};
 use shared_errors::{Error, LfsDownloadRefusal};
 
-use crate::credentials::{RemoteIdentity, RemoteIntent, RemoteScheme, SCHEME_SEPARATOR};
+use crate::credentials::{
+    IPV6_LITERAL_CLOSE, IPV6_LITERAL_OPEN, PORT_SEPARATOR, RemoteIdentity, RemoteIntent,
+    RemoteScheme, SCHEME_SEPARATOR, split_scp_address,
+};
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::repository::git_err;
 
@@ -108,7 +111,12 @@ fn resolve_lfs_endpoint(
     })?;
     let needs_account = identity.scheme() == RemoteScheme::Ssh;
     let default_url = if needs_account {
-        lfs_info_url(&https_url_of_ssh_remote(&fetch_url, identity.host())?)
+        let url =
+            https_url_of_ssh_remote(&fetch_url, identity.host()).ok_or(Error::LfsDownload {
+                host: None,
+                reason: LfsDownloadRefusal::EndpointInvalid,
+            })?;
+        lfs_info_url(&url)
     } else {
         lfs_info_url(&fetch_url)
     };
@@ -126,20 +134,22 @@ fn resolve_lfs_endpoint(
     Ok(candidate)
 }
 
-pub(crate) fn https_url_of_ssh_remote(fetch_url: &str, host: &str) -> Result<String, Error> {
+pub(crate) fn https_url_of_ssh_remote(fetch_url: &str, host: &str) -> Option<String> {
     let path = match fetch_url.split_once(SCHEME_SEPARATOR) {
         Some((_, remainder)) => remainder.split_once('/').map(|(_, path)| path),
-        None => fetch_url.split_once(':').map(|(_, path)| path),
+        None => split_scp_address(fetch_url).map(|(_, path)| path),
     };
     let path = path.map(|path| path.trim_start_matches('/')).filter(|path| {
         let mut segments = path.trim_end_matches('/').split('/');
         !path.contains(['?', '#', '%', '\\', '~'])
             && segments.all(|segment| !matches!(segment, "" | "." | ".."))
     });
-    match path {
-        Some(path) => Ok(format!("{HTTPS_PREFIX}{host}/{path}")),
-        None => Err(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::EndpointInvalid }),
-    }
+    let host = if host.contains(PORT_SEPARATOR) {
+        format!("{IPV6_LITERAL_OPEN}{host}{IPV6_LITERAL_CLOSE}")
+    } else {
+        host.to_owned()
+    };
+    path.map(|path| format!("{HTTPS_PREFIX}{host}/{path}"))
 }
 
 fn tracked_lfs_url(

@@ -7,17 +7,15 @@ mod safe_read;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    AttrCheckFlags, Config, ConfigLevel, ErrorCode, FetchOptions, Index, ObjectType, Oid, Remote,
-    RemoteCallbacks, Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore,
-    SubmoduleUpdateOptions, Tree, TreeWalkResult,
+    Config, ConfigLevel, ErrorCode, FetchOptions, Index, ObjectType, Oid, Remote, RemoteCallbacks,
+    Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree,
+    TreeWalkResult,
 };
 use shared_errors::{CheckoutFilterRefusal, Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 use shared_types::{
@@ -28,6 +26,7 @@ use shared_types::{
 };
 
 use crate::GitEnvironmentPolicy;
+use crate::checkout_filters::require_unfiltered_checkout;
 use crate::credentials::{CredentialSource, MissingCredentialSource, RemoteIntent};
 use crate::remotes::{
     RemoteEndpoint, RemoteSession, SshContext, TransportCheckpointPhase, classify_remote_url,
@@ -426,7 +425,6 @@ where
             update_submodule_from_bound_source(
                 &repository,
                 &mut submodule,
-                &workdir,
                 &exact,
                 source,
                 missing_checkout || status.is_wd_uninitialized(),
@@ -456,7 +454,6 @@ where
                 return update_submodule_from_bound_source(
                     &repository,
                     &mut submodule,
-                    &workdir,
                     &exact,
                     source,
                     missing_checkout || status.is_wd_uninitialized(),
@@ -616,7 +613,7 @@ fn require_no_agent_git_directory(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
         Err(error) => return Err(repository_directory_error(&folder, error)),
     }
-    let child = Repository::open(&folder).map_err(failed)?;
+    let child = open_repository_path(&folder)?;
     let modules = repository.path().join(SUBMODULE_MODULES_DIR);
     let modules = match modules.canonicalize() {
         Ok(modules) => modules,
@@ -635,33 +632,23 @@ fn require_no_agent_git_directory(
 
 fn check_out_without_filters(child: &Repository, commit: &git2::Commit<'_>) -> Result<(), Error> {
     let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
-    let tree = commit.tree().map_err(failed)?;
-    let config = child.config().map_err(failed)?;
-    let mut attributes = Index::new_ext(child.object_format()).map_err(failed)?;
-    attributes.read_tree(&tree).map_err(failed)?;
-    let paths: Vec<_> =
-        attributes.iter().map(|entry| PathBuf::from(OsString::from_vec(entry.path))).collect();
-    let target = open_repository_path(child.path())?;
-    target.set_config(&config).map_err(failed)?;
-    target.set_index(&mut attributes).map_err(failed)?;
-    for path in paths {
-        let flags = AttrCheckFlags::INDEX_ONLY;
-        if let Some(driver) =
-            crate::agent_worktrees::active_checkout_filter(&target, &config, &path, flags)?
-        {
-            return Err(Error::CheckoutFilterUnavailable {
-                driver,
-                reason: CheckoutFilterRefusal::IsolatedWorktree,
-            });
-        }
-    }
     let folder = child
         .workdir()
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() })?;
     let recreate = child.index().map_err(failed)?.is_empty() || !holds_files(folder)?;
     let mut checkout = CheckoutBuilder::new();
     checkout.safe().overwrite_ignored(false).recreate_missing(recreate);
-    child.checkout_tree(commit.as_object(), Some(&mut checkout)).map_err(failed)
+    match require_unfiltered_checkout(child, Some(commit.as_object()), None, &checkout) {
+        Err(Error::CheckoutFilterUnavailable { driver, .. }) => {
+            return Err(Error::CheckoutFilterUnavailable {
+                driver,
+                reason: CheckoutFilterRefusal::IsolatedWorktree,
+            });
+        }
+        gated => gated?,
+    }
+    .checkout_tree(commit.as_object(), Some(&mut checkout))
+    .map_err(failed)
 }
 
 fn check_out_recorded(submodule: &Submodule<'_>, isolated: bool) -> Result<(), Error> {
@@ -762,13 +749,13 @@ fn require_owned_child_gitdir(
 fn update_submodule_from_bound_source(
     repository: &Repository,
     submodule: &mut Submodule<'_>,
-    workdir: &Path,
     path: &str,
     source: &str,
     uninitialized: bool,
     isolated: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
+    let workdir = canonical_workdir(repository)?;
     let source_path = Path::new(source);
     let canonical = source_path
         .canonicalize()

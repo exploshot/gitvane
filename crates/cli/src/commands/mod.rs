@@ -3,6 +3,7 @@ pub mod agent;
 pub mod agent_bus;
 pub mod agent_conflict;
 pub mod agent_tool;
+pub mod ai;
 pub mod archive;
 pub mod bisect;
 pub mod branch;
@@ -223,6 +224,7 @@ const PREVIEW_ABOUT: &str =
     "Inspect and manage pull request previews, configuration and source mapping";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const ACCOUNT_ABOUT: &str = "Manage provider accounts and OAuth availability";
+const AI_ABOUT: &str = "Show AI help status and test the configured service";
 const AGENT_ABOUT: &str = "Inspect agent runs, messaging, tooling, conflicts and worktree leases";
 const ISSUE_ABOUT: &str = "Inspect provider and issue tracker issues";
 const FEEDBACK_ABOUT: &str = "Inspect feedback kinds and submit feedback";
@@ -315,6 +317,11 @@ pub enum Command {
     Account {
         #[command(subcommand)]
         command: account::AccountCommand,
+    },
+    #[command(about = AI_ABOUT)]
+    Ai {
+        #[command(subcommand)]
+        command: ai::AiCommand,
     },
     #[command(about = DEPENDENCY_ABOUT)]
     Dependency {
@@ -931,6 +938,7 @@ where
         Command::Device { command } => return device::run(command, global).await,
         Command::Companion { command } => return Box::pin(companion::run(command, global)).await,
         Command::Account { command } => return Box::pin(account::run(command)).await,
+        Command::Ai { command } => return Box::pin(ai::run(command)).await,
         Command::Space { command } => return Box::pin(space::run(command, global)).await,
         Command::Issue { command } => return Box::pin(issue::run(command, global)).await,
         Command::Feedback { command } => return Box::pin(feedback::run(command)).await,
@@ -1113,6 +1121,7 @@ async fn dispatch(
         Command::Dependency { command } => Box::pin(dependency::run(command, target)).await,
         Command::Lfs { command } => Box::pin(lfs::run(command, target)).await,
         Command::Account { command } => Box::pin(account::run(command)).await,
+        Command::Ai { command } => Box::pin(ai::run(command)).await,
         Command::Space { command } => Box::pin(space::run(command, global)).await,
         Command::Issue { command } => Box::pin(issue::run(command, global)).await,
         Command::Feedback { command } => Box::pin(feedback::run(command)).await,

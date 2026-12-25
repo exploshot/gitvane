@@ -4,6 +4,7 @@ pub mod agent_run_egress;
 pub mod agent_run_host_key;
 pub mod agent_run_setup;
 pub mod agent_tooling;
+pub mod ai_help;
 pub mod antigravity;
 pub mod app_update;
 pub mod automatic_reviews;

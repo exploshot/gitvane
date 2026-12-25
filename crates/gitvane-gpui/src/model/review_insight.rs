@@ -223,7 +223,8 @@ impl ReviewStack {
             .iter()
             .skip_while(|layer| !layer.is_current())
             .skip(1)
-            .any(|layer| layer.state.as_ref() != Some(&state_pill(&PrQueryState::Open)))
+            .filter_map(|layer| layer.state.as_ref())
+            .any(|state| *state != state_pill(&PrQueryState::Open))
     }
 
     pub fn entry(&self, index: usize) -> Option<&ReviewStackLayer> {

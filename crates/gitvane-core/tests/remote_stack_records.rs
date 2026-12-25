@@ -84,8 +84,21 @@ fn a_middle_layer_knows_its_place_the_fork_above_it_and_ignores_a_foreign_fork()
     let below_the_fork = pull_request_stacks(&all, 2).expect("stack reads");
 
     assert_eq!(above_the_fork.len(), 1);
-    assert_eq!(numbers(&above_the_fork[0].path), [1, 2, 3, 4]);
+    assert_eq!(numbers(&above_the_fork[0].path), [2, 3, 4]);
     assert_eq!(numbers(&above_the_fork[0].others), [5]);
     assert_eq!(below_the_fork.len(), 2);
     assert!(pull_request_stacks(&all, 9).expect("stack reads").is_empty());
+}
+
+#[test]
+fn a_merged_integration_branch_pull_request_is_never_a_layer() {
+    let mut integration = synced_record(10, Some("release/1.0"), TRUNK);
+    integration.state = store::PullRequestState::Merged;
+    let all: Vec<NormalizedPullRequest> =
+        [integration, synced_record(20, Some("hotfix"), "release/1.0")]
+            .into_iter()
+            .map(normalize_pull_request)
+            .collect();
+
+    assert!(pull_request_stacks(&all, 20).expect("stack reads").is_empty());
 }

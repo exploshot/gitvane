@@ -21,7 +21,7 @@ use providers::contract::auth::ApiToken;
 use crate::provider_service::ProviderService;
 
 use crate::guarded_pull_request::preferred_remote;
-use crate::pull_requests::{cached_pull_requests, normalize_pull_request};
+use crate::pull_requests::{cached_open_pull_requests, normalize_pull_request};
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::repository_pull_requests::{LinkPlan, NotLinkedReason, link_discovery, plan_link};
 use crate::review_analysis::resolve_review_repository_record;
@@ -152,39 +152,8 @@ fn open_chains(all: &[NormalizedPullRequest]) -> Vec<Vec<&NormalizedPullRequest>
         .collect()
 }
 
-fn targeting(all: &[NormalizedPullRequest], branch: Option<&str>) -> usize {
-    all.iter().filter(|other| other.display.base_branch.as_deref() == branch).count()
-}
-
-fn with_settled_layers<'a>(
-    mut chain: Vec<&'a NormalizedPullRequest>,
-    all: &'a [NormalizedPullRequest],
-) -> Vec<&'a NormalizedPullRequest> {
-    while let Some(base) = chain.first().and_then(|root| root.display.base_branch.as_deref()) {
-        let mut below =
-            all.iter().filter(|other| other.display.head_branch.as_deref() == Some(base));
-        let (Some(parent), None) = (below.next(), below.next()) else {
-            break;
-        };
-        let merges_a_trunk =
-            targeting(all, Some(base)) > targeting(all, parent.display.base_branch.as_deref());
-        if parent.state == PrQueryState::Open
-            || merges_a_trunk
-            || chain.iter().any(|seen| seen.id == parent.id)
-        {
-            break;
-        }
-        chain.insert(0, parent);
-    }
-    chain
-}
-
-fn stack_paths(all: &[NormalizedPullRequest]) -> Vec<Vec<&NormalizedPullRequest>> {
-    open_chains(all)
-        .into_iter()
-        .map(|chain| with_settled_layers(chain, all))
-        .filter(|chain| chain.len() > 1)
-        .collect()
+fn stack_paths(open: &[NormalizedPullRequest]) -> Vec<Vec<&NormalizedPullRequest>> {
+    open_chains(open).into_iter().filter(|chain| chain.len() > 1).collect()
 }
 
 fn member(pull_request: &NormalizedPullRequest) -> Result<StackMember> {
@@ -257,7 +226,7 @@ pub async fn review_stacks(
         provider_account_id: account.id,
         provider_repository_id: repository.id,
     };
-    pull_request_stacks(&cached_pull_requests(store, scope).await?, review.number)
+    pull_request_stacks(&cached_open_pull_requests(store, scope).await?, review.number)
 }
 
 fn remote_stack(chain: &[&NormalizedPullRequest]) -> Result<RemoteStack> {
@@ -279,11 +248,7 @@ fn remote_stack(chain: &[&NormalizedPullRequest]) -> Result<RemoteStack> {
 }
 
 pub fn chain_remote_stacks(all_open: &[NormalizedPullRequest]) -> Result<Vec<RemoteStack>> {
-    open_chains(all_open)
-        .into_iter()
-        .filter(|chain| chain.len() > 1)
-        .map(|chain| remote_stack(&chain))
-        .collect()
+    stack_paths(all_open).into_iter().map(|chain| remote_stack(&chain)).collect()
 }
 
 pub fn remote_only_stacks(
@@ -434,7 +399,7 @@ fn cached_remote_stacks(
     })
 }
 
-pub fn bind_cached_pull_requests(stack: &mut Stack, cached: &CachedOpenPullRequests) {
+pub fn bind_cached_open_pull_requests(stack: &mut Stack, cached: &CachedOpenPullRequests) {
     let CachedOpenPullRequests::Ready { provider, repository, open, .. } = cached else {
         return;
     };

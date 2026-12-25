@@ -504,6 +504,16 @@ mod stack_layers_detail {
         assert_eq!(nav.sibling(3, &target).map(|sibling| sibling.number), Some(row.number + 3));
     }
 
+    #[test]
+    fn layers_without_a_pull_request_are_not_reported_as_merged_or_closed() {
+        let nav = stacked_nav(&selected_row());
+
+        let stack = nav.chosen().expect("local stack");
+
+        assert!(stack.layers.iter().any(|layer| layer.state.is_none()));
+        assert!(!stack.lower_layers_settled());
+    }
+
     struct DetailHost {
         row: PullRequestRowView,
         stack: ReviewStackNav,

@@ -25,7 +25,7 @@ use crate::provider_commands::{
 use crate::provider_environment::ProviderEnvironment;
 use crate::pull_request_sync::SyncProgressSender;
 use crate::pull_requests::{
-    cached_pull_requests, list_cached_pull_requests_for_scope, normalize_pull_request,
+    cached_open_pull_requests, list_cached_pull_requests_for_scope, normalize_pull_request,
     process_cache_snapshot,
 };
 use crate::remote_stacks::mark_stacks;
@@ -227,7 +227,7 @@ async fn list_first_page_with_open(
             SystemClock.unix_seconds()?,
             scope.provider_account_id.as_str().to_owned(),
         )?;
-        mark_stacks(&mut page.items, &cached_pull_requests(environment.store(), scope).await?);
+        mark_stacks(&mut page.items, &cached_open_pull_requests(environment.store(), scope).await?);
         page
     } else {
         list_linked(environment, scope, state, FIRST_PAGE).await?

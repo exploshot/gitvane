@@ -232,11 +232,12 @@ pub fn is_gitlab_change_size_too_large(
         && facts.change_size_base_oid.as_ref() == base_oid
 }
 
-pub async fn cached_pull_requests(
+pub async fn cached_open_pull_requests(
     store: &store::SqlStore,
     scope: store::PullRequestSyncScope,
 ) -> Result<Vec<NormalizedPullRequest>, Error> {
-    let snapshot = store.read_pull_request_cache_filtered(scope, None, None).await?;
+    let open = Some(store::PullRequestState::Open);
+    let snapshot = store.read_pull_request_cache_filtered(scope, open, None).await?;
     Ok(snapshot.items.into_iter().map(normalize_pull_request).collect())
 }
 
@@ -265,7 +266,7 @@ pub async fn list_cached_pull_requests_for_scope(
     let now = clock.unix_seconds()?;
     let mut response =
         process_cache_snapshot(snapshot, state_filter, page, limit, now, provider_account_id)?;
-    mark_stacks(&mut response.items, &cached_pull_requests(store, scope).await?);
+    mark_stacks(&mut response.items, &cached_open_pull_requests(store, scope).await?);
     Ok(response)
 }
 
@@ -315,7 +316,7 @@ pub async fn get_pull_request_details_impl(
                 provider_repository_id: record.provider_repository_id.clone(),
             };
             let mut found = normalize_pull_request(record);
-            mark_stacks([&mut found], &cached_pull_requests(store, scope).await?);
+            mark_stacks([&mut found], &cached_open_pull_requests(store, scope).await?);
             Ok(found)
         }
         None => Err(Error::RecordNotFound {

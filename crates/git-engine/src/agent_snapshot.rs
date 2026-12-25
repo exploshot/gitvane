@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 
 use crate::repository::{open_admitted_linked_worktree, open_admitted_linked_worktree_for_write};
+use crate::status::is_plain_index;
 
 pub const MICROVM_WORKTREE_GIT_DIRECTORY: &str = ".gitvane-guest-git";
 const MICROVM_WORKTREE_PATH: &str = "/worktree";
@@ -295,6 +296,17 @@ fn remove_unstarted_guest_directory(directory: &Path) -> Result<()> {
     sync_directory(worktree).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))
 }
 
+fn require_plain_guest_index(
+    host: &Repository,
+    directory: &Path,
+    stage: MicroVmStage,
+) -> Result<()> {
+    match is_plain_index(&directory.join(INDEX_FILE), host.object_format()) {
+        Ok(true) => Ok(()),
+        _ => Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+    }
+}
+
 fn verify_unstarted_gitdir(source: &Repository, directory: &Path, head: Oid) -> Result<()> {
     let invalid = || refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree);
     inspect_guest_tree(directory).map_err(|_| invalid())?;
@@ -312,6 +324,7 @@ fn verify_unstarted_gitdir(source: &Repository, directory: &Path, head: Oid) -> 
         return Err(invalid());
     }
     let host_index = source.index().map_err(|_| invalid())?;
+    require_plain_guest_index(source, directory, MicroVmStage::Artifact).map_err(|_| invalid())?;
     let guest_index = Index::open(&directory.join(INDEX_FILE)).map_err(|_| invalid())?;
     if !indexes_match(&host_index, &guest_index) {
         return Err(invalid());
@@ -361,6 +374,7 @@ pub fn reconcile_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
             return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused));
         }
         copy_graph(&guest, &host, guest_head.id(), MicroVmStage::Reconcile)?;
+        require_plain_guest_index(&host, &directory, MicroVmStage::Reconcile)?;
         let mut imported_index = prepare_index(&guest, &host, MicroVmStage::Reconcile)?;
         host.set_head_detached(guest_head.id())
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;

@@ -3,7 +3,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use git2::{
-    Index, IndexEntry, IndexEntryExtendedFlag, IndexEntryFlag, ObjectFormat, Oid, Repository,
+    FileMode, Index, IndexEntry, IndexEntryExtendedFlag, IndexEntryFlag, ObjectFormat, Oid,
+    Repository,
 };
 use shared_errors::Error;
 
@@ -144,7 +145,8 @@ impl IndexFile {
         let named = self.entries.first().is_none_or(|entry| !entry.path.is_empty());
         let ascends =
             |pair: &[Entry]| (&pair[0].path, pair[0].stage) < (&pair[1].path, pair[1].stage);
-        if named && self.entries.windows(2).all(ascends) {
+        let is_folder = |entry: &Entry| entry.mode == u32::from(FileMode::Tree);
+        if named && self.entries.windows(2).all(ascends) && !self.entries.iter().any(is_folder) {
             return Ok(());
         }
         Err(damaged(UNSORTED))

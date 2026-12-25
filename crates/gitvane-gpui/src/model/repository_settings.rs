@@ -21,7 +21,9 @@ use crate::element_ids;
 use super::issues::lookup_failure_detail;
 use super::managed::tracker_detail;
 use super::times::grant_time_label;
-use super::{CardTarget, ManagementConfirmation, is_browsable};
+use super::{
+    CardTarget, ManagementConfirmation, ReviewSettingsAction, ReviewSettingsForm, is_browsable,
+};
 
 const ISSUE_PATH: &str = "issues";
 const COMMIT_PATH: &str = "commit";
@@ -90,6 +92,7 @@ pub enum RepositorySettingsAction {
     RemoveTracker(String),
     EditTracker(String),
     SetAgentChoice(RepositoryAgentChoice),
+    Reviews(ReviewSettingsAction),
 }
 
 super::enum_metadata! {
@@ -219,6 +222,7 @@ pub struct RepositorySettingsModel {
     agent_choice_remote: bool,
     agent_choice_loaded: bool,
     active_agent_runs: usize,
+    pub reviews: ReviewSettingsForm,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

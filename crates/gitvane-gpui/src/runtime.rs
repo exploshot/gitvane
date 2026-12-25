@@ -1,3 +1,4 @@
+mod automatic_reviews;
 mod ci_runs;
 mod dependency_insights;
 mod issue_intake;
@@ -11,6 +12,8 @@ mod stacks;
 pub mod account_watch;
 pub mod dashboard_startup;
 pub mod index_ready;
+
+pub use automatic_reviews::{load_review_settings, save_review_settings};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::{Future, ready};

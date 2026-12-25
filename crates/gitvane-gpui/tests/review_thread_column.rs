@@ -70,6 +70,7 @@ struct ThreadsHost {
 impl Render for ThreadsHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let side = ReviewSide {
+            notes: None,
             tab: ReviewSideTab::Threads,
             threads: &self.threads,
             thread_ui: &self.thread_ui,

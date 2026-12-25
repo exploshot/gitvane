@@ -37,6 +37,7 @@ mod agent_runs;
 mod agent_setup;
 mod agent_start_question;
 mod agent_task_draft;
+mod automatic_review;
 mod bisect;
 mod blame;
 mod branch_contains;
@@ -254,6 +255,12 @@ pub use agent_start_question::{
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
     TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
+};
+pub use automatic_review::{
+    LoadedReview, NoteAction, NoteGroups, NoticeScope, ReviewFeed, ReviewNotice,
+    ReviewSettingsAction, ReviewSettingsForm, ReviewSettingsLoad, ReviewSettingsSave,
+    ReviewSettingsScope, SharedReviewFeed, announce_review_change, note_groups, note_markers,
+    note_status, review_notice,
 };
 pub use bisect::{
     BisectBarAction, BisectBarView, BisectCommitRef, BisectMarkKind, BisectMarks, BisectModel,

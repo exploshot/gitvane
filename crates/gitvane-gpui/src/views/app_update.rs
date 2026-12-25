@@ -74,7 +74,8 @@ impl AppUpdates {
             focus: DialogFocus::new(cx),
         };
         match get_app_update_preferences(&updates.store) {
-            Ok(preferences) => updates.preferences = Some(preferences),
+            Ok(Some(saved)) => updates.preferences = Some(saved),
+            Ok(None) => updates.preferences = Some(AppUpdatePreferences::default()),
             Err(error) => updates.report_store(error.to_string(), cx),
         }
         updates.read_automatic(cx);

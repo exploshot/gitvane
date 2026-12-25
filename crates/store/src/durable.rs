@@ -53,11 +53,8 @@ pub fn put_window_bounds(store: &SqlStore, bounds: &SavedWindowBounds) -> Result
     write_record(store, &APP_SETTINGS, WINDOW_BOUNDS_KEY, bounds)
 }
 
-pub fn get_app_update_preferences(store: &SqlStore) -> Result<AppUpdatePreferences, Error> {
-    Ok(match read_record(store, &APP_SETTINGS, APP_UPDATES_KEY)? {
-        Some(saved) => saved,
-        None => AppUpdatePreferences::default(),
-    })
+pub fn get_app_update_preferences(store: &SqlStore) -> Result<Option<AppUpdatePreferences>, Error> {
+    read_record(store, &APP_SETTINGS, APP_UPDATES_KEY)
 }
 
 pub fn put_app_update_preferences(

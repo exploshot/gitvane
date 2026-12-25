@@ -26,7 +26,6 @@ use crate::StoreHandle;
 use crate::durable_blob;
 use crate::durable_engine::DurableEngine;
 use crate::engine::{Engine, REPOSITORY_CONFIGURATION, RecordKey, Snapshot, WriteSet};
-use crate::local_pull_request_projection;
 use crate::pr_inbox_filters::{self, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord};
 use crate::secure_fs::create_private_directory;
 use crate::settings_file::{self, SettingsMigrationReport};
@@ -64,10 +63,9 @@ use crate::sql::pull_request_sync::{
     PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
 };
 use crate::sql::records::{
-    DraftCommentRecord, LocalPullRequestProjectionRecord, ProviderAccountRecord,
-    ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestRecord,
-    RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord, RepositoryRecord,
-    ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
+    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
+    PullRequestRecord, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
+    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;

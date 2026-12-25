@@ -390,19 +390,18 @@ impl RepositoryRuntime {
         record: LocalPullRequestRecord,
         head: String,
     ) -> RuntimeFuture<Option<String>> {
-        self.review_mutation(path, move |canonical, _, store| {
+        self.review_mutation(path, move |canonical, _, _| {
             let request = AdvanceLocalPullRequestHeadRequest {
                 repository_path: repository_text(canonical)?.to_owned(),
                 id: record.id,
                 expected_revision_oid: record.revision_oid,
                 head: LocalPullRequestSource::Branch { name: head },
             };
-            let outcome = block_on(local_review_quality::advance(
+            let outcome = local_review_quality::advance(
                 canonical,
-                store,
                 request,
                 GitEnvironmentPolicy::ScrubInherited,
-            ))?;
+            )?;
             match outcome {
                 LocalPullRequestAdvanceOutcome::Advanced { .. } => Ok(None),
                 LocalPullRequestAdvanceOutcome::Refused { reason } => {

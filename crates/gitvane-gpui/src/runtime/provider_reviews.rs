@@ -836,7 +836,6 @@ impl RepositoryRuntime {
         draft: LocalPullRequestDraft,
     ) -> RuntimeFuture<()> {
         self.on_session(move |session| async move {
-            let store = session.store();
             let id = LocalPullRequestId::new(format!(
                 "{LOCAL_PR_ID_PREFIX}{}",
                 store::RecordId::generate()?.as_str()
@@ -850,12 +849,11 @@ impl RepositoryRuntime {
             };
             let outcome = session
                 .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
-                    block_on(local_review_quality::create(
+                    local_review_quality::create(
                         &canonical,
-                        &store,
                         request,
                         GitEnvironmentPolicy::ScrubInherited,
-                    ))
+                    )
                 })
                 .await?;
             match outcome {

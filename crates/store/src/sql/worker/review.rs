@@ -175,69 +175,6 @@ impl SqlStore {
         .await
     }
 
-    pub async fn upsert_local_pull_request_projection(
-        &self,
-        projection: LocalPullRequestProjectionRecord,
-    ) -> Result<()> {
-        local_pull_request_projection::upsert_local_pull_request_projection(self, &projection)
-    }
-
-    pub async fn upsert_local_pull_request_projection_if_unchanged(
-        &self,
-        projection: LocalPullRequestProjectionRecord,
-        expected: Option<LocalPullRequestProjectionRecord>,
-    ) -> Result<bool> {
-        local_pull_request_projection::upsert_local_pull_request_projection_if_unchanged(
-            self,
-            &projection,
-            expected.as_ref(),
-        )
-    }
-
-    pub async fn get_local_pull_request_projection(
-        &self,
-        repository_identity: LocalRepositoryIdentity,
-        id: LocalPullRequestId,
-    ) -> Result<Option<LocalPullRequestProjectionRecord>> {
-        local_pull_request_projection::get_local_pull_request_projection(
-            self,
-            &repository_identity,
-            &id,
-        )
-    }
-
-    pub async fn list_local_pull_request_projections(
-        &self,
-        repository_identity: LocalRepositoryIdentity,
-    ) -> Result<Vec<LocalPullRequestProjectionRecord>> {
-        local_pull_request_projection::list_local_pull_request_projections(
-            self,
-            &repository_identity,
-        )
-    }
-
-    pub async fn delete_local_pull_request_projection(
-        &self,
-        repository_identity: LocalRepositoryIdentity,
-        id: LocalPullRequestId,
-    ) -> Result<bool> {
-        local_pull_request_projection::delete_local_pull_request_projection(
-            self,
-            &repository_identity,
-            &id,
-        )
-    }
-
-    pub async fn delete_local_pull_request_projection_if_unchanged(
-        &self,
-        projection: LocalPullRequestProjectionRecord,
-    ) -> Result<bool> {
-        local_pull_request_projection::delete_local_pull_request_projection_if_unchanged(
-            self,
-            &projection,
-        )
-    }
-
     pub async fn snapshot_review_publication(
         &self,
         selector: ReviewPublicationSelector,

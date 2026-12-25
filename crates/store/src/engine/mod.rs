@@ -1,5 +1,6 @@
 mod agent_records_migration;
 mod agent_run_choice_migration;
+mod ai_help_migration;
 mod bus_thread_index_migration;
 mod committer;
 mod compaction;

@@ -1,6 +1,6 @@
 use shared_types::{
-    AiHelpSettings, DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions,
-    RepositorySettings, StoredAiHelpConsent,
+    DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
+    StoredAiHelpConsent,
     agent_tooling::ToolApprovalScope,
     companion::{CompanionActionRecord, CompanionDevice},
     pull_request_snapshot::PullRequestSnapshotManifest,
@@ -114,8 +114,8 @@ pub const AGENT_RUN_FORK_CONFIRMATIONS: Keyspace<StoredForkRunConfirmation> = Ke
     DurabilityClass::Synced,
 );
 
-pub const AI_HELP_SETTINGS: Keyspace<AiHelpSettings> =
-    Keyspace::new("durable.ai_help_settings", &[0x30, 0x07], 1, DurabilityClass::Synced);
+pub const AI_HELP_SETTINGS: Keyspace<String> =
+    Keyspace::new("durable.ai_help_settings", &[0x30, 0x07], 2, DurabilityClass::Synced);
 
 pub const AI_HELP_CONSENT: Keyspace<StoredAiHelpConsent> =
     Keyspace::new("durable.ai_help_consent", &[0x30, 0x08], 1, DurabilityClass::Synced);

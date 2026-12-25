@@ -2,13 +2,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use providers::ai_help_client::{
-    AiHelpAnswer, address_allowed, ai_help_key_handle, ask_question, discover_local_service,
-    is_loopback_address, list_models,
+    AiHelpAnswer, address_allowed, ai_help_key_handle, ask_question, is_loopback_address,
+    list_models, may_cost_money,
 };
 use providers::model_keys::{
-    ModelKeychain, ModelSecret, OsModelKeychain, delete_model_key, model_key_stored,
-    store_model_key,
+    ModelKeychain, ModelSecret, OsModelKeychain, model_key_stored, store_model_key,
 };
 use serde::Serialize;
 use shared_errors::{AiHelpRefusal, Error, Result};
@@ -21,14 +21,15 @@ use shared_types::ai_help::{
 use store::SqlStore;
 use tokio::sync::watch;
 use workspace_runtime::blocking::run_blocking;
-use workspace_runtime::code_index::is_secret_path;
+use workspace_runtime::code_index::{is_secret_path, secret_lines};
 use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const AI_HELP_BLOCKING_OPERATION: &str = "ai_help";
-const UNTRUSTED_MATERIAL_OPEN: &str = "<repository-material untrusted-data=\"true\">\n";
-const UNTRUSTED_MATERIAL_CLOSE: &str = "\n</repository-material>";
-const FILE_HEADER_PREFIX: &str = "--- ";
-const FILE_HEADER_SUFFIX: &str = " ---\n";
+const MATERIAL_BOUNDARY_BYTES: usize = 32;
+const PROMPT_SEPARATOR: &str = "\n\n";
+const INVALID_MODEL: &str = "choose a nonempty model for every AI help function";
+const INVALID_ACCOUNT: &str = "choose an enabled OpenRouter model account";
+const BOUNDARY_UNAVAILABLE: &str = "AI help material boundary unavailable";
 const GENERATED_SUFFIXES: [&str; 2] = [".min.js", ".min.css"];
 const GENERATED_MARKERS: [&str; 2] = ["@generated", "DO NOT EDIT"];
 const GENERATED_MARKER_SCAN_LINES: usize = 5;
@@ -65,15 +66,49 @@ fn service_address(service: &AiHelpService) -> Option<&str> {
         AiHelpService::Local { address } | AiHelpService::Compatible { address } => {
             Some(address.as_str())
         }
-        AiHelpService::OpenRouter => Some(OPENROUTER_SERVICE_URL),
-        AiHelpService::Off | AiHelpService::ConnectedAccount { .. } => None,
+        AiHelpService::OpenRouter { .. } => Some(OPENROUTER_SERVICE_URL),
+        AiHelpService::Off => None,
     }
 }
 
-async fn load_ai_help_key() -> Result<Option<ModelSecret>> {
-    blocking(|| {
-        let handle = ai_help_key_handle();
-        if model_key_stored(&handle)? { Ok(Some(OsModelKeychain.read(&handle)?)) } else { Ok(None) }
+fn key_handle(store: &SqlStore, service: &AiHelpService) -> Result<Option<String>> {
+    match service {
+        AiHelpService::Off => Ok(None),
+        AiHelpService::OpenRouter { account } => {
+            let registry = store.load_configured_account_registry()?;
+            let profile = registry
+                .accounts()
+                .iter()
+                .find(|profile| &profile.id == account && profile.enabled)
+                .ok_or_else(|| Error::Validation { reason: INVALID_ACCOUNT.to_owned() })?;
+            if profile.credential.service_url(profile.tool) != Some(OPENROUTER_SERVICE_URL) {
+                return Err(Error::Validation { reason: INVALID_ACCOUNT.to_owned() });
+            }
+            let handle = profile
+                .credential
+                .key_handle()
+                .ok_or_else(|| Error::Validation { reason: INVALID_ACCOUNT.to_owned() })?;
+            Ok(Some(handle.to_owned()))
+        }
+        AiHelpService::Local { address } | AiHelpService::Compatible { address } => {
+            ai_help_key_handle(address).map(Some)
+        }
+    }
+}
+
+async fn load_ai_help_key(
+    store: Arc<SqlStore>,
+    service: AiHelpService,
+) -> Result<Option<ModelSecret>> {
+    blocking(move || {
+        let Some(handle) = key_handle(&store, &service)? else { return Ok(None) };
+        if model_key_stored(&handle)? {
+            Ok(Some(OsModelKeychain.read(&handle)?))
+        } else if matches!(service, AiHelpService::OpenRouter { .. }) {
+            Err(Error::ModelKeyMissing)
+        } else {
+            Ok(None)
+        }
     })
     .await
 }
@@ -82,25 +117,37 @@ pub async fn ai_help_settings(store: Arc<SqlStore>) -> Result<AiHelpSettings> {
     blocking(move || store::get_ai_help_settings(&store)).await
 }
 
-pub async fn set_ai_help_settings(store: Arc<SqlStore>, settings: AiHelpSettings) -> Result<()> {
+pub async fn set_ai_help_settings(
+    store: Arc<SqlStore>,
+    settings: AiHelpSettings,
+    secret: Option<ModelSecret>,
+) -> Result<()> {
     if let Some(address) = service_address(&settings.service) {
         if !address_allowed(address) {
             return Err(refused(AiHelpRefusal::AddressNotAllowed));
         }
+        if matches!(settings.service, AiHelpService::Local { .. }) && !is_loopback_address(address)?
+        {
+            return Err(refused(AiHelpRefusal::AddressNotAllowed));
+        }
+        if AiHelpFunction::ALL
+            .iter()
+            .any(|function| settings.models.model_for(*function).trim().is_empty())
+        {
+            return Err(Error::Validation { reason: INVALID_MODEL.to_owned() });
+        }
     }
-    blocking(move || store::set_ai_help_settings(&store, &settings)).await
-}
-
-pub async fn set_ai_help_key(secret: ModelSecret) -> Result<()> {
-    blocking(move || store_model_key(&ai_help_key_handle(), &secret)).await
-}
-
-pub async fn clear_ai_help_key() -> Result<()> {
-    blocking(|| delete_model_key(&ai_help_key_handle())).await
-}
-
-pub async fn ai_help_key_present() -> Result<bool> {
-    blocking(|| model_key_stored(&ai_help_key_handle())).await
+    blocking(move || {
+        let handle = key_handle(&store, &settings.service)?;
+        if let Some(secret) = secret {
+            if matches!(settings.service, AiHelpService::Off | AiHelpService::OpenRouter { .. }) {
+                return Err(Error::Validation { reason: INVALID_ACCOUNT.to_owned() });
+            }
+            store_model_key(&handle.ok_or(Error::ModelKeyMissing)?, &secret)?;
+        }
+        store::set_ai_help_settings(&store, &settings)
+    })
+    .await
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -110,30 +157,36 @@ pub struct AiHelpStatus {
 }
 
 pub async fn ai_help_status(store: Arc<SqlStore>) -> Result<AiHelpStatus> {
-    let settings = ai_help_settings(store).await?;
-    let key_present = ai_help_key_present().await?;
+    let settings = ai_help_settings(Arc::clone(&store)).await?;
+    let service = settings.service.clone();
+    let key_present = blocking(move || match key_handle(&store, &service)? {
+        Some(handle) => model_key_stored(&handle),
+        None => Ok(false),
+    })
+    .await?;
     Ok(AiHelpStatus { settings, key_present })
 }
 
-pub async fn discover_local_ai_service(mut cancel: watch::Receiver<bool>) -> Option<String> {
-    discover_local_service(&mut cancel).await
-}
-
 pub async fn list_ai_help_models(
-    address: String,
+    store: Arc<SqlStore>,
     mut cancel: watch::Receiver<bool>,
 ) -> Result<Vec<String>> {
-    if !address_allowed(&address) {
-        return Err(refused(AiHelpRefusal::AddressNotAllowed));
-    }
-    let key = load_ai_help_key().await?;
+    let settings = ai_help_settings(Arc::clone(&store)).await?;
+    let address = active_address(&settings.service)?;
+    let key = load_ai_help_key(store, settings.service).await?;
     list_models(&address, key.as_ref(), &mut cancel).await
+}
+
+fn consent_identity(service: &AiHelpService, model: &str) -> Result<String> {
+    serde_json::to_string(&(service, service_address(service), model))
+        .map_err(|error| Error::Validation { reason: error.to_string() })
 }
 
 pub async fn ai_help_consent_state(
     store: Arc<SqlStore>,
     repository_directory: String,
     service: AiHelpService,
+    model: String,
 ) -> Result<AiHelpConsentState> {
     let Some(address) = service_address(&service).map(str::to_owned) else {
         return Ok(AiHelpConsentState::NotRequired);
@@ -141,9 +194,15 @@ pub async fn ai_help_consent_state(
     if is_loopback_address(&address)? {
         return Ok(AiHelpConsentState::NotRequired);
     }
+    let service_identity = consent_identity(&service, &model)?;
     blocking(move || {
         let identity = repository_identity_from_directory(Path::new(&repository_directory))?;
-        match store::get_ai_help_consent(&store, &repository_directory, &identity, &address)? {
+        match store::get_ai_help_consent(
+            &store,
+            &repository_directory,
+            &identity,
+            &service_identity,
+        )? {
             Some(true) => Ok(AiHelpConsentState::Granted),
             Some(false) => Ok(AiHelpConsentState::Declined),
             None => Ok(AiHelpConsentState::NeedsConsent),
@@ -156,16 +215,20 @@ pub async fn set_ai_help_consent(
     store: Arc<SqlStore>,
     repository_directory: String,
     service: AiHelpService,
+    model: String,
     granted: bool,
 ) -> Result<()> {
-    let Some(address) = service_address(&service).map(str::to_owned) else { return Ok(()) };
+    if service_address(&service).is_none() {
+        return Ok(());
+    }
+    let service_identity = consent_identity(&service, &model)?;
     blocking(move || {
         let identity = repository_identity_from_directory(Path::new(&repository_directory))?;
         store::set_ai_help_consent(
             &store,
             &repository_directory,
             &identity,
-            &address,
+            &service_identity,
             granted,
             now_ms()?,
         )
@@ -198,7 +261,6 @@ pub struct CollectedMaterial {
     pub text: String,
     pub omitted: Vec<OmittedMaterial>,
     pub shortened: Vec<ShortenedMaterial>,
-    pub total_bytes: usize,
 }
 
 fn is_lock_file(path: &str) -> bool {
@@ -233,23 +295,11 @@ fn shorten_reason(tier: &MaterialTier) -> MaterialShortenReason {
     }
 }
 
-fn record_shortening(
-    shortened: &mut Vec<ShortenedMaterial>,
-    item: &MaterialItem,
-    original_bytes: usize,
-) {
-    match shortened.iter_mut().find(|entry| entry.path == item.path) {
-        Some(entry) => entry.kept_bytes = item.text.len(),
-        None => shortened.push(ShortenedMaterial {
-            path: item.path.clone(),
-            reason: shorten_reason(&item.tier),
-            kept_bytes: item.text.len(),
-            original_bytes,
-        }),
-    }
-}
-
-pub fn collect_material(candidates: Vec<MaterialCandidate>) -> CollectedMaterial {
+pub fn collect_material(
+    candidates: Vec<MaterialCandidate>,
+    budget: usize,
+) -> Result<CollectedMaterial> {
+    let budget = budget.min(AI_HELP_MAX_MATERIAL_BYTES);
     let mut omitted = Vec::new();
     let mut items = Vec::new();
     for candidate in candidates {
@@ -270,7 +320,15 @@ pub fn collect_material(candidates: Vec<MaterialCandidate>) -> CollectedMaterial
                 .push(OmittedMaterial { path: candidate.path, reason: MaterialOmission::Binary });
             continue;
         }
-        let text = String::from_utf8_lossy(&candidate.content).into_owned();
+        let text = String::from_utf8(candidate.content)
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        if secret_lines(&text.lines().collect::<Vec<_>>()).into_iter().any(|secret| secret) {
+            omitted.push(OmittedMaterial {
+                path: candidate.path,
+                reason: MaterialOmission::SecretLooking,
+            });
+            continue;
+        }
         let tier = if is_lock_file(&candidate.path) {
             MaterialTier::LockFile
         } else if looks_generated(&candidate.path, &text) {
@@ -287,42 +345,65 @@ pub fn collect_material(candidates: Vec<MaterialCandidate>) -> CollectedMaterial
         if item.text.len() > AI_HELP_MAX_PER_FILE_BYTES {
             let original = item.text.len();
             item.text = truncate_to(&item.text, AI_HELP_MAX_PER_FILE_BYTES);
-            record_shortening(&mut shortened, item, original);
+            shortened.push(ShortenedMaterial {
+                path: item.path.clone(),
+                reason: shorten_reason(&item.tier),
+                kept_bytes: item.text.len(),
+                original_bytes: original,
+            });
         }
     }
 
-    let mut total: usize = items.iter().map(|item| item.text.len()).sum();
-    let mut index = 0;
-    while total > AI_HELP_MAX_MATERIAL_BYTES && index < items.len() {
-        let original = items[index].text.len();
-        if original > 0 {
-            let over = total - AI_HELP_MAX_MATERIAL_BYTES;
-            let cut = over.min(original);
-            let new_len = original - cut;
-            items[index].text = truncate_to(&items[index].text, new_len);
-            total -= cut;
-            let item = &items[index];
-            record_shortening(&mut shortened, item, original.max(item.text.len()));
+    let mut boundary_bytes = [0; MATERIAL_BOUNDARY_BYTES];
+    let boundary = loop {
+        getrandom::fill(&mut boundary_bytes)
+            .map_err(|_| Error::Validation { reason: BOUNDARY_UNAVAILABLE.to_owned() })?;
+        let boundary = URL_SAFE_NO_PAD.encode(boundary_bytes);
+        if items.iter().all(|item| !item.path.contains(&boundary) && !item.text.contains(&boundary))
+        {
+            break boundary;
         }
-        index += 1;
+    };
+    let open = format!("<repository-material-{boundary} untrusted-data=\"true\">\n");
+    let close = format!("</repository-material-{boundary}>");
+    let mut encoded = items.iter().map(encode_item).collect::<Result<Vec<_>>>()?;
+    let mut total = open.len() + close.len() + encoded.iter().map(String::len).sum::<usize>();
+    for (item, encoded) in items.iter().zip(encoded.iter_mut()) {
+        if total <= budget {
+            break;
+        }
+        total -= encoded.len();
+        encoded.clear();
+        shortened.retain(|entry| entry.path != item.path);
+        omitted.push(OmittedMaterial { path: item.path.clone(), reason: MaterialOmission::Budget });
     }
-
-    let text = items
-        .iter()
-        .map(|item| {
-            format!("{FILE_HEADER_PREFIX}{}{FILE_HEADER_SUFFIX}{}\n\n", item.path, item.text)
-        })
-        .collect::<String>();
-    let total_bytes = text.len();
-    CollectedMaterial { text, omitted, shortened, total_bytes }
+    if total > budget {
+        return Err(refused(AiHelpRefusal::MaterialTooLarge));
+    }
+    let text = if encoded.iter().all(String::is_empty) {
+        String::new()
+    } else {
+        format!("{open}{}{close}", encoded.concat())
+    };
+    Ok(CollectedMaterial { text, omitted, shortened })
 }
 
-fn compose_prompt(instruction: &str, material: &str) -> String {
-    if material.is_empty() {
+fn encode_item(item: &MaterialItem) -> Result<String> {
+    serde_json::to_string(&(&item.path, &item.text))
+        .map(|encoded| format!("{encoded}\n"))
+        .map_err(|error| Error::Validation { reason: error.to_string() })
+}
+
+fn compose_prompt(instruction: &str, material: &str) -> Result<String> {
+    let prompt = if material.is_empty() {
         instruction.to_owned()
     } else {
-        format!("{instruction}\n\n{UNTRUSTED_MATERIAL_OPEN}{material}{UNTRUSTED_MATERIAL_CLOSE}")
+        format!("{instruction}{PROMPT_SEPARATOR}{material}")
+    };
+    if prompt.len() > AI_HELP_MAX_MATERIAL_BYTES {
+        return Err(refused(AiHelpRefusal::MaterialTooLarge));
     }
+    Ok(prompt)
 }
 
 fn millis_of(duration: Duration) -> u64 {
@@ -346,19 +427,11 @@ pub struct AiHelpAskResponse {
     pub shortened: Vec<ShortenedMaterial>,
     pub request_bytes: usize,
     pub paid: bool,
+    pub cut_off: bool,
 }
 
 fn active_address(service: &AiHelpService) -> Result<String> {
-    match service {
-        AiHelpService::Off => Err(refused(AiHelpRefusal::Off)),
-        AiHelpService::ConnectedAccount { .. } => {
-            Err(refused(AiHelpRefusal::ConnectedAccountNotSupported))
-        }
-        _ => match service_address(service) {
-            Some(address) => Ok(address.to_owned()),
-            None => Err(refused(AiHelpRefusal::Off)),
-        },
-    }
+    service_address(service).map(str::to_owned).ok_or_else(|| refused(AiHelpRefusal::Off))
 }
 
 pub async fn ask(
@@ -367,29 +440,31 @@ pub async fn ask(
     mut cancel: watch::Receiver<bool>,
 ) -> Result<AiHelpAskResponse> {
     if request.instruction.len() > AI_HELP_MAX_QUESTION_BYTES {
-        return Err(refused(AiHelpRefusal::MaterialTooLarge));
+        return Err(refused(AiHelpRefusal::InstructionTooLarge));
     }
     let settings = ai_help_settings(Arc::clone(&store)).await?;
     let address = active_address(&settings.service)?;
-    let paid = !is_loopback_address(&address)?;
-    if paid {
-        let repository_directory = request.repository_directory.clone();
-        let identity_address = address.clone();
-        let consent = blocking(move || {
-            let identity = repository_identity_from_directory(Path::new(&repository_directory))?;
-            store::get_ai_help_consent(&store, &repository_directory, &identity, &identity_address)
-        })
-        .await?;
-        match consent {
-            Some(true) => {}
-            Some(false) => return Err(refused(AiHelpRefusal::ConsentDeclined)),
-            None => return Err(refused(AiHelpRefusal::ConsentRequired)),
-        }
-    }
-    let key = load_ai_help_key().await?;
+    let paid = may_cost_money(&address)?;
     let model = settings.models.model_for(request.function).to_owned();
-    let collected = collect_material(request.material);
-    let prompt = compose_prompt(&request.instruction, &collected.text);
+    match ai_help_consent_state(
+        Arc::clone(&store),
+        request.repository_directory.clone(),
+        settings.service.clone(),
+        model.clone(),
+    )
+    .await?
+    {
+        AiHelpConsentState::Granted | AiHelpConsentState::NotRequired => {}
+        AiHelpConsentState::Declined => return Err(refused(AiHelpRefusal::ConsentDeclined)),
+        AiHelpConsentState::NeedsConsent => return Err(refused(AiHelpRefusal::ConsentRequired)),
+    }
+    let key = load_ai_help_key(store, settings.service).await?;
+    let collected = collect_material(
+        request.material,
+        AI_HELP_MAX_MATERIAL_BYTES
+            .saturating_sub(request.instruction.len() + PROMPT_SEPARATOR.len()),
+    )?;
+    let prompt = compose_prompt(&request.instruction, &collected.text)?;
     let request_bytes = prompt.len();
     let answer: AiHelpAnswer =
         ask_question(&address, key.as_ref(), &model, &prompt, &mut cancel).await?;
@@ -401,6 +476,7 @@ pub async fn ask(
         shortened: collected.shortened,
         request_bytes,
         paid,
+        cut_off: answer.cut_off,
     })
 }
 
@@ -408,10 +484,10 @@ pub async fn test_ai_help_connection(
     store: Arc<SqlStore>,
     mut cancel: watch::Receiver<bool>,
 ) -> Result<AiHelpAskResponse> {
-    let settings = ai_help_settings(store).await?;
+    let settings = ai_help_settings(Arc::clone(&store)).await?;
     let address = active_address(&settings.service)?;
-    let paid = !is_loopback_address(&address)?;
-    let key = load_ai_help_key().await?;
+    let paid = may_cost_money(&address)?;
+    let key = load_ai_help_key(store, settings.service.clone()).await?;
     let model = settings.models.model_for(AiHelpFunction::Message).to_owned();
     let answer =
         ask_question(&address, key.as_ref(), &model, AI_HELP_TEST_QUESTION, &mut cancel).await?;
@@ -423,5 +499,6 @@ pub async fn test_ai_help_connection(
         shortened: Vec::new(),
         request_bytes: AI_HELP_TEST_QUESTION.len(),
         paid,
+        cut_off: answer.cut_off,
     })
 }

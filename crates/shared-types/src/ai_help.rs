@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::account_registry::AccountToolKind;
+use crate::account_registry::AccountId;
 
 pub const AI_HELP_MAX_QUESTION_BYTES: usize = 4_096;
 pub const AI_HELP_MAX_ANSWER_BYTES: usize = 16_384;
@@ -27,30 +27,28 @@ impl AiHelpFunction {
 pub enum AiHelpService {
     #[default]
     Off,
-    ConnectedAccount {
-        tool: AccountToolKind,
-    },
     Local {
         address: String,
     },
-    OpenRouter,
+    OpenRouter {
+        account: AccountId,
+    },
     Compatible {
         address: String,
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "camelCase")]
 pub enum AiHelpModelAssignment {
-    #[default]
-    Shared {
-        model: String,
-    },
-    PerFunction {
-        message: String,
-        explain: String,
-        split: String,
-    },
+    Shared { model: String },
+    PerFunction { message: String, explain: String, split: String },
+}
+
+impl Default for AiHelpModelAssignment {
+    fn default() -> Self {
+        Self::Shared { model: String::new() }
+    }
 }
 
 impl AiHelpModelAssignment {
@@ -96,6 +94,7 @@ pub enum MaterialOmission {
     SecretLooking,
     Ignored,
     Binary,
+    Budget,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

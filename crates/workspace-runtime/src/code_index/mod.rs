@@ -4,7 +4,7 @@ mod search;
 mod secrets;
 mod text;
 
-pub use secrets::is_secret_path;
+pub use secrets::{is_secret_path, secret_lines};
 
 use std::collections::HashSet;
 use std::path::Path;

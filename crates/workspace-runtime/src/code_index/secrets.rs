@@ -1,7 +1,7 @@
 const PATH_SEPARATOR: char = '/';
 const ENVIRONMENT_FILE_PREFIX: &str = ".env";
 const ENVIRONMENT_TEMPLATE_SUFFIXES: [&str; 4] = [".example", ".sample", ".template", ".dist"];
-const SECRET_FILE_SUFFIXES: [&str; 15] = [
+const SECRET_FILE_SUFFIXES: [&str; 18] = [
     ".pem",
     ".key",
     ".p12",
@@ -17,6 +17,9 @@ const SECRET_FILE_SUFFIXES: [&str; 15] = [
     ".crt",
     ".cer",
     ".cert",
+    ".env",
+    ".p8",
+    ".der",
 ];
 const SECRET_FILE_NAMES: [&str; 20] = [
     "kubeconfig",
@@ -91,7 +94,7 @@ pub fn is_secret_path(path: &str) -> bool {
     })
 }
 
-pub(super) fn secret_lines(lines: &[&str]) -> Vec<bool> {
+pub fn secret_lines(lines: &[&str]) -> Vec<bool> {
     let mut in_key_block = false;
     lines
         .iter()

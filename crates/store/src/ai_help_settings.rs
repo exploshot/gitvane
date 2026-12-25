@@ -1,4 +1,4 @@
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{AiHelpSettings, RepositoryIdentity, StoredAiHelpConsent};
 
 use crate::SqlStore;
@@ -14,13 +14,16 @@ fn consent_key(repository_directory: &str, service_identity: &str) -> RecordKey 
 
 pub fn get_ai_help_settings(store: &SqlStore) -> Result<AiHelpSettings> {
     match store.durable().get(&AI_HELP_SETTINGS, &settings_key())? {
-        Some(record) => Ok(record.value),
+        Some(record) => serde_json::from_str(&record.value)
+            .map_err(|error| Error::Validation { reason: error.to_string() }),
         None => Ok(AiHelpSettings::default()),
     }
 }
 
 pub fn set_ai_help_settings(store: &SqlStore, settings: &AiHelpSettings) -> Result<()> {
-    store.durable().put(&AI_HELP_SETTINGS, &settings_key(), settings)
+    let encoded = serde_json::to_string(settings)
+        .map_err(|error| Error::Validation { reason: error.to_string() })?;
+    store.durable().put(&AI_HELP_SETTINGS, &settings_key(), &encoded)
 }
 
 pub fn get_ai_help_consent(

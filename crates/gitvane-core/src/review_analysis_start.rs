@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::provider_service::{Connection, ProviderService};
 use crate::review_analysis::{
-    admitted_linked_review_repository, ensure_stored_review_link_available,
+    admitted_linked_review_repository, admitted_path, ensure_stored_review_link_available,
     managed_review_identity, resolve_review_record,
 };
 use providers::contract::{
@@ -830,10 +830,7 @@ pub(crate) async fn probe_linked_commits(
     tokio::task::spawn_blocking(move || {
         scope.validate_repository_admission(&admission)?;
         admission.with_binding(|| {
-            let path = admission
-                .canonical()
-                .to_str()
-                .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
+            let path = admitted_path(&admission, REVIEW_REPOSITORY_PATH_UNAVAILABLE)?;
             let probe = match git_engine::missing_review_commits(path, &commit_oids) {
                 Ok(missing) if missing.is_empty() => LinkedCommitsProbe::Present,
                 Ok(_) => LinkedCommitsProbe::Missing,
@@ -877,10 +874,7 @@ pub(crate) async fn fetch_linked_commits(
     tokio::task::spawn_blocking(move || {
         scope.validate_repository_admission(&admission)?;
         admission.with_binding(|| {
-            let path = admission
-                .canonical()
-                .to_str()
-                .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
+            let path = admitted_path(&admission, REVIEW_REPOSITORY_PATH_UNAVAILABLE)?;
             let credentials =
                 crate::stack_submission_session::provider_first_credentials_for_account(
                     &store,
@@ -981,10 +975,7 @@ pub async fn start_review_analysis(
             tokio::task::spawn_blocking(move || {
                 scope.validate_repository_admission(&admission)?;
                 admission.with_binding(|| {
-                    let path = admission
-                        .canonical()
-                        .to_str()
-                        .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
+                    let path = admitted_path(&admission, REVIEW_REPOSITORY_PATH_UNAVAILABLE)?;
                     let selection = select_review_inventory(&fence, Some(path))?;
                     scope.validate_repository_admission(&admission)?;
                     Ok(selection)

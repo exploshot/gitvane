@@ -35,6 +35,7 @@ use gpui_base::v_flex;
 
 const CLAUSE_MENU_WIDTH_PX: f32 = 220.0;
 const SAVED_NAMING_IDS: NamePromptIds = NamePromptIds {
+    title: copy::SAVED_FILTER_TITLE,
     selector: SAVED_NAMING_SELECTOR,
     input: SAVED_FILTER_NAME_ID,
     submit: SAVED_NAMING_SUBMIT_ID,

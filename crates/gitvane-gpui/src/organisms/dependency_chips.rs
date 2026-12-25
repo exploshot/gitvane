@@ -45,6 +45,7 @@ pub fn dependency_chips(
 ) -> Div {
     layout::inline(layout::COMPACT)
         .debug_selector(|| DEPENDENCIES_CHIPS_SELECTOR.to_owned())
+        .min_h(px(theme::BUTTON_H_PX))
         .flex_wrap()
         .children(CHIP_FACETS.into_iter().filter_map(|(value, label)| {
             let row =

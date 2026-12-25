@@ -325,7 +325,7 @@ pub enum ProviderReferenceOutcome {
         issue: ProviderIssue,
     },
     PullRequest {
-        request: ProviderChangeRequest,
+        request: Box<ProviderChangeRequest>,
         checks: Option<ProviderCheckPage>,
         statuses: Option<ProviderCheckPage>,
         #[serde(rename = "reviewDecision")]

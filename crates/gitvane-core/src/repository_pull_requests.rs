@@ -659,7 +659,7 @@ pub fn cached_pull_request_outcome(
         updated_at: record.provider_updated_at?.to_string(),
     };
     Some(ProviderReferenceOutcome::PullRequest {
-        request,
+        request: Box::new(request),
         checks: None,
         statuses: None,
         review_decision,

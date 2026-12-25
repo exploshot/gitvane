@@ -823,7 +823,7 @@ pub async fn get_provider_reference_impl(
         &mut diagnostics,
     );
     Ok(ProviderReferenceOutcome::PullRequest {
-        request: request_dto(request),
+        request: Box::new(request_dto(request)),
         checks,
         statuses,
         review_decision,

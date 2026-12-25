@@ -17,7 +17,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
 
 pub const MAX_SHOWN_ARGUMENT_CHARACTERS: usize = 2000;
-pub const DESKTOP_LISTING_LIFETIME: Duration = Duration::from_secs(45);
+pub const DESKTOP_LISTING_LIFETIME: Duration = Duration::from_secs(5 * 60);
 const MAX_WAITING_CALLS_PER_RUN: usize = 8;
 const CALL_ID_BYTES: usize = 16;
 const ARGUMENTS_FIELD: &str = "arguments";
@@ -170,7 +170,9 @@ impl WaitingToolCalls {
                     held.phone_dependent = true;
                 }
                 if held.phone_dependent && !held.on_desktop() && !available {
-                    let _ = held.reply.send(CallAnswer::Unavailable);
+                    if held.reply.send(CallAnswer::Unavailable).is_err() {
+                        tracing::debug!(call_id = %id, "the agent no longer waits for this call");
+                    }
                 } else {
                     retained.insert(id, held);
                 }
@@ -319,6 +321,10 @@ impl WaitingToolCalls {
     }
 }
 
+fn report_unread_rights(error: &Error) {
+    tracing::warn!(%error, "phone rights could not be read; the call keeps waiting");
+}
+
 struct PhoneRights {
     store: Arc<store::SqlStore>,
     changes: store::ProfileChangeFeed,
@@ -334,23 +340,32 @@ pub struct CallWait {
 }
 
 impl CallWait {
-    async fn receive(&mut self) -> Result<Option<CallAnswer>> {
+    async fn receive(&mut self) -> Option<CallAnswer> {
         loop {
             tokio::select! {
-                answered = &mut self.answer => return Ok(answered.ok()),
-                changed = async {
-                    self.rights.changes.changed_within(ANSWERER_CHECK_INTERVAL).await?;
-                    self.calls.phones_refreshed(&self.rights.store).await
-                } => changed?,
+                answered = &mut self.answer => return answered.ok(),
+                () = async {
+                    if let Err(error) =
+                        self.rights.changes.changed_within(ANSWERER_CHECK_INTERVAL).await
+                    {
+                        report_unread_rights(&error);
+                        tokio::time::sleep(ANSWERER_CHECK_INTERVAL).await;
+                    }
+                    if let Err(error) = self.calls.phones_refreshed(&self.rights.store).await {
+                        report_unread_rights(&error);
+                    }
+                } => {}
             }
         }
     }
 
     pub async fn answer_within(&mut self, limit: Duration) -> Result<CallAnswer> {
-        self.calls.phones_refreshed(&self.rights.store).await?;
+        if let Err(error) = self.calls.phones_refreshed(&self.rights.store).await {
+            report_unread_rights(&error);
+        }
         let limit = limit.min(self.ends.saturating_duration_since(Instant::now()));
         let answered = match tokio::time::timeout(limit, self.receive()).await {
-            Ok(answered) => answered?,
+            Ok(answered) => answered,
             Err(_) if Instant::now() < self.ends && now_ms()? < self.deadline_ms => {
                 return Ok(CallAnswer::Pending);
             }

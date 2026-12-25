@@ -562,7 +562,7 @@ async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_s
 
     let hiding = json!({"name": "commit_diff", "arguments": {"path": "token=hidden"}});
     let hiding: ToolCallInput = serde_json::from_value(hiding).unwrap();
-    let mut next = waiting.register(&grant, 2, &hiding).unwrap();
+    let mut next = waiting.register(&grant, 2, &hiding).await.unwrap();
     let call = shown_calls(&host, phone).await.remove(0);
     assert!(call.hidden_characters > 0 && !call.arguments.contains("hidden"));
     allow_companion(store, &device, CompanionCapability::DecideToolCalls, false).unwrap();

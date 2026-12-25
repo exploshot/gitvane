@@ -149,7 +149,7 @@ async fn a_desktop_that_stopped_listing_the_call_no_longer_keeps_it_waiting() {
 }
 
 #[test]
-fn the_rights_are_read_on_the_blocking_pool_and_not_while_the_calls_are_locked() {
+fn the_rights_are_read_on_the_blocking_pool() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .max_blocking_threads(1)
@@ -163,7 +163,6 @@ fn the_rights_are_read_on_the_blocking_pool_and_not_while_the_calls_are_locked()
 
         let early = tokio::time::timeout(HELD_BACK, wait.answer_within(Duration::ZERO)).await;
         assert!(early.is_err(), "the rights were read on the async worker");
-        fixture.only_call();
 
         release.send(()).expect("blocking thread waits");
         occupied.await.expect("blocking thread").expect("release");

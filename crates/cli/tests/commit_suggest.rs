@@ -98,7 +98,7 @@ fn with_yes_it_commits_the_suggested_message() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     assert_ne!(head.id(), fixture.head);
-    assert_eq!(head.summary(), Some(ANSWER_TITLE));
+    assert_eq!(head.summary(), Ok(Some(ANSWER_TITLE)));
 }
 
 #[test]

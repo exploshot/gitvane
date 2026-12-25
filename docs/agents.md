@@ -89,7 +89,7 @@ Agents use the model accounts from **Settings, Model providers**. When an accoun
 - **Subscription only:** at the limit of the subscription, a run waits or ends with the reason. The key is used only when you choose it for a run.
 - **API key first:** at the spending limit of the key, the run ends with the reason. It does not move to the subscription.
 
-If you have only an API key account, the question is whether agents may use it at all. Without an answer the key is not used, unless you choose it for a run.
+If you have only an API key account, the question is whether agents may use it at all: **Agents may use it** or **Only when I choose it for a run**. Without an answer the key is not used, unless you choose it for a run.
 
 You can change the answer in the account settings or with:
 

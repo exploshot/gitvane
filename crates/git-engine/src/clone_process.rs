@@ -45,6 +45,7 @@ const UNREACHABLE_HOOK: [ErrorKind; 3] =
     [ErrorKind::NotFound, ErrorKind::NotADirectory, ErrorKind::PermissionDenied];
 const GIT_DIRECTORY: &str = ".git";
 const SOURCE_NOT_COPIED: &str = "the objects of the source were not copied";
+const ADDRESS_REPLACED: &str = "the clone address was replaced with another one";
 const CLONE_CANCELLED: &str = "the clone was cancelled";
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_REMOVAL_DEPTH: usize = 64;
@@ -292,6 +293,12 @@ impl CloneProcess {
             .fetch_options(options)
             .clone_local(CloneLocal::None)
             .with_checkout(checkout)
+            .remote_create(|clone, name, address| {
+                if address != url {
+                    return Err(git2::Error::from_str(ADDRESS_REPLACED));
+                }
+                clone.remote(name, address)
+            })
             .repository_create(|path| {
                 let clone = Repository::init_opts(path, &RepositoryInitOptions::new())?;
                 if let Some(local) = local {

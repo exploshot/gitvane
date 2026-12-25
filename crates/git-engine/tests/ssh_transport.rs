@@ -1573,6 +1573,36 @@ fn an_ssh_clone_uses_the_ssh_program_and_keeps_the_typed_url_as_origin() {
     assert_eq!(origin, typed);
 }
 
+#[test]
+fn an_ssh_address_is_not_cloned_from_a_folder_of_that_name() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(root.path());
+    let fixture = BareRemoteFixture::new("ssh-clone-folder");
+    local_transport(&fixture);
+    fixture.remote.set_head(MAIN_REF).unwrap();
+    git2::Repository::init_bare(root.path().join(REMOTE_URL)).unwrap();
+    std::env::set_current_dir(root.path()).unwrap();
+    let destination = root.path().join("cloned");
+    let process = CloneProcess::new(
+        CloneUrl::try_from(REMOTE_URL.to_owned()).unwrap(),
+        CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+        Arc::new(NoCredential),
+    );
+
+    let completion = process.run(|_| {}).unwrap();
+
+    let expected = fixture.remote.refname_to_id(MAIN_REF).unwrap().to_string();
+    assert!(
+        matches!(&completion, CloneCompletion::Succeeded { head_oid: Some(head), .. } if *head == expected),
+        "the folder was cloned instead of the ssh address"
+    );
+}
+
 struct Unattended;
 
 impl CredentialSource for Unattended {

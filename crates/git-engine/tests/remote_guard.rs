@@ -328,7 +328,7 @@ fn push_refspec_accepts_only_unforced_single_branch_deletion() {
 
 const ADDRESS_CASE_CHILD: &str = "GITVANE_ADDRESS_CASE_CHILD";
 const SSH_REACHED: &str = "the ssh transport was chosen";
-const ADDRESS_CASES: [(&str, bool); 7] = [
+const ADDRESS_CASES: [(&str, bool); 8] = [
     ("d/a@evil.example:r", false),
     ("{root}/p/x@evil.example:repo", false),
     ("1:/srv/repo.git", true),
@@ -336,6 +336,7 @@ const ADDRESS_CASES: [(&str, bool); 7] = [
     ("[::1]:path", true),
     ("host:path", true),
     ("./a:b", false),
+    (r"a\b@evil.example:r", true),
 ];
 
 fn refuse_ssh<'remote>(

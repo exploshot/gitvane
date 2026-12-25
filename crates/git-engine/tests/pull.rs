@@ -1068,3 +1068,27 @@ fn a_blocked_pull_merge_fetches_before_stashing_and_reports_the_kept_stash() {
         REMOTE_CONTENT
     );
 }
+
+#[test]
+fn a_branch_with_two_upstream_branches_is_not_pulled() {
+    let fixture = BareRemoteFixture::new("pull-two-upstreams");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    fixture.local.config().unwrap().set_multivar(LOCAL_MERGE_KEY, "^$", "refs/heads/side").unwrap();
+    fixture.advance_remote();
+
+    let error = git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { target: None, expected_branch: None, policy: PullPolicy::FastForwardOnly },
+        &Credentials::default(),
+        &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(&error, Error::Validation { reason } if reason.contains("multiple upstream")),
+        "{error:?}"
+    );
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+}

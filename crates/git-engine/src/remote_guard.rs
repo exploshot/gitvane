@@ -322,7 +322,9 @@ pub fn is_scp_like_remote_url(url: &str) -> bool {
     if authority.is_empty() || path.is_empty() {
         return false;
     }
-    if authority.contains(PATH_SEPARATOR) || authority.contains(WINDOWS_PATH_SEPARATOR) {
+    if authority.contains(PATH_SEPARATOR)
+        || cfg!(windows) && authority.contains(WINDOWS_PATH_SEPARATOR)
+    {
         return false;
     }
     !is_windows_drive_authority(authority)

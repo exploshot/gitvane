@@ -182,6 +182,28 @@ fn deletion_previews_say_what_would_be_lost() {
 }
 
 #[test]
+fn a_symbolic_ref_holds_nothing_and_an_unsavable_file_is_announced() {
+    let fixture = Fixture::new("consequences-holders");
+    deletion_operations(&fixture);
+    fixture.repo.find_reference(&format!("refs/tags/{HELD_TAG}")).unwrap().delete().unwrap();
+    let branch_ref = format!("refs/heads/{ORPHAN_BRANCH}");
+    fixture.repo.reference_symbolic(ORIGIN_HEAD, &branch_ref, false, "stale").unwrap();
+    std::fs::remove_file(fixture.path.join(FILE_B)).unwrap();
+    std::os::unix::fs::symlink("/", fixture.path.join(FILE_B)).unwrap();
+    let preview = |operation| {
+        preview_destructive_operation(fixture.repo_path(), &operation, &|| Ok(())).unwrap()
+    };
+    let branch = preview(DestructiveOperation::DeleteBranches {
+        branch_names: vec![ORPHAN_BRANCH.to_string()],
+        remote: None,
+    });
+    assert_eq!(branch.discarded_commits.len(), 1);
+    assert_eq!(branch.loss, Some(DeletionLoss::Branches { merged: Some(false), published: false }));
+    let files = preview(DestructiveOperation::DiscardFiles { paths: vec![FILE_B.to_string()] });
+    assert!(matches!(files.loss, Some(DeletionLoss::Files { files: 1, unsaved: 1, .. })));
+}
+
+#[test]
 fn every_destructive_operation_variant_reaches_a_preview() {
     let fixture = Fixture::new("consequences-coverage");
     let worktree_path = fixture.add_feature_worktree();

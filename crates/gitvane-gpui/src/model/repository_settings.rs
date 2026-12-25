@@ -14,6 +14,7 @@ use shared_types::{
     TrackerProjectLookupFailure, TrackerSource,
 };
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
+use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission, ToolPermissions};
 
 use crate::copy;
 use crate::element_ids;
@@ -90,6 +91,7 @@ pub enum RepositorySettingsAction {
     RemoveTracker(String),
     EditTracker(String),
     SetAgentChoice(RepositoryAgentChoice),
+    SetToolPermission(ToolGroup, ToolPermission),
 }
 
 super::enum_metadata! {
@@ -140,11 +142,12 @@ pub struct RepositoryAccessBody {
     pub grants: Option<Rc<[RepositoryGrantRow]>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentAccessSettingsBody {
     pub current: Option<RepositoryAgentChoice>,
     pub loaded: bool,
     pub active_runs: usize,
+    pub tools: Option<ToolPermissions>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +222,7 @@ pub struct RepositorySettingsModel {
     agent_choice_remote: bool,
     agent_choice_loaded: bool,
     active_agent_runs: usize,
+    tool_permissions: Option<ToolPermissions>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -437,6 +441,10 @@ impl RepositorySettingsModel {
         self.agent_choice = None;
     }
 
+    pub fn set_tool_permissions(&mut self, permissions: ToolPermissions) {
+        self.tool_permissions = Some(permissions);
+    }
+
     pub fn set_active_agent_runs(&mut self, count: usize) {
         self.active_agent_runs = count;
     }
@@ -591,6 +599,7 @@ impl RepositorySettingsModel {
             current: self.agent_choice,
             loaded: self.agent_choice_loaded,
             active_runs: self.active_agent_runs,
+            tools: self.tool_permissions.clone(),
         })
     }
 

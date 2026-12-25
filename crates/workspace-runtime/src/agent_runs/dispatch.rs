@@ -1186,18 +1186,16 @@ impl RunServices {
             WorktreeBranch::Named(name) => Some(name),
             WorktreeBranch::Detached => None,
         };
-        let layers = self.store.list_repository_configurations(repository_identity).await?;
         let worktree_identity = repository_identity_from_directory(Path::new(repository_path))?;
-        let effective = resolve_configuration(
-            &layers,
+        let effective = effective_configuration(
+            self.store.as_ref(),
+            self.scope.admit(Path::new(repository_path))?.common(),
             &ResolutionContext {
                 branch_name,
                 worktree_identity: Some(worktree_identity.as_str().to_owned()),
             },
         )
-        .map_err(|_| Error::AgentTooling {
-            reason: AgentToolingRejection::ServerActivationRejected,
-        })?;
+        .await?;
         validate_active_server_definitions(&effective, &activations, run_worktree_path)?;
         let configuration_digest = effective_configuration_digest(&effective)?;
         let mut approved_tools = matching_tool_approvals(
@@ -1207,6 +1205,15 @@ impl RunServices {
             &configuration_digest,
         )
         .await?;
+        if self.mcp_host.is_some() {
+            approved_tools.extend(
+                GitVaneTool::ALL
+                    .into_iter()
+                    .filter(|tool| tool_permission(&effective, *tool) == ToolPermission::Allowed),
+            );
+            approved_tools.sort_unstable_by_key(|tool| tool.wire_name());
+            approved_tools.dedup();
+        }
         let template = RoleToolTemplate::new(role);
         approved_tools.retain(|tool| template.tools().contains(tool));
         if approved_tools.is_empty() && self.mcp_host.is_none() {

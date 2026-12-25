@@ -1220,6 +1220,8 @@ pub const AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER: &str =
     "agent-access-settings-on-this-computer";
 pub const AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM: &str = "agent-access-settings-in-microvm";
 const REPO_SETTINGS_ROW_PREFIX: &str = "repo-settings-row-";
+formatted_id!(agent_tool_group_id(group: &str) -> String, "agent-tools-{group}");
+formatted_id!(agent_tool_permission_id(group: &str, permission: &str) -> SharedString, "agent-tools-{group}-{permission}");
 prefixed_id!(repo_settings_tab_id, REPO_SETTINGS_TAB_PREFIX = "repo-settings-tab-", &str);
 formatted_id!(repo_settings_row_id(index: usize) -> String, "{REPO_SETTINGS_ROW_PREFIX}{index}");
 formatted_id!(repo_settings_action_id(index: usize, slug: &str) -> SharedString, "{REPO_SETTINGS_ROW_PREFIX}{index}-{slug}");

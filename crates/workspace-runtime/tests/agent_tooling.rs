@@ -5,6 +5,7 @@ use agents::{
 };
 use git_fixtures::commit_blob_tree;
 use shared_errors::{AgentToolingRejection, Error, Result};
+use shared_types::RepositoryAgentChoice;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
     WorktreeDisposition, WorktreeId,
@@ -14,19 +15,24 @@ use shared_types::agent_tooling::{
     ToolDecision, ToolDecisionSource,
 };
 use shared_types::repository_configuration::{
-    EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry, McpServerDefinition,
-    McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+    ConfigurationScope, EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry,
+    McpServerDefinition, McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+    RepositoryConfiguration,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use workspace_runtime::agent_runs::set_repository_choice;
 use workspace_runtime::agent_tooling::{
-    AgentToolingService, HOST_TOOL_SERVER, RunTooling, TakeBack, ToolConfigurationSource,
-    ToolingContext, ToolingSource, WorkspaceToolingSource,
+    AgentToolingService, HOST_TOOL_SERVER, RunTooling, StoreToolConfiguration, TakeBack,
+    ToolConfigurationSource, ToolingContext, ToolingSource, WorkspaceToolingSource,
 };
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
+};
+use workspace_runtime::tool_permissions::{
+    ToolGroup, ToolPermission, set_tool_permission, show_tool_permissions,
 };
 
 const RUN_SEED: u8 = 42;
@@ -969,4 +975,135 @@ async fn ended_live_lease_refuses_running_record_grants_and_calls() {
             .await,
         Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
     ));
+}
+
+const REPOSITORY_POLICY_DENIAL: ToolDecision =
+    ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy };
+const ASKS_THE_USER: ToolDecision =
+    ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
+
+fn common_directory(fixture: &WorkspaceFixture) -> PathBuf {
+    fixture.scope.admit(&fixture.main).expect("repository admission").common().to_path_buf()
+}
+
+fn choose(fixture: &WorkspaceFixture, choice: RepositoryAgentChoice) {
+    set_repository_choice(&fixture.store, &common_directory(fixture), choice)
+        .expect("repository choice");
+}
+
+fn permit(fixture: &WorkspaceFixture, group: ToolGroup, permission: ToolPermission) {
+    set_tool_permission(&fixture.store, &common_directory(fixture), group, permission)
+        .expect("tool permission");
+}
+
+async fn stored_decision(fixture: &WorkspaceFixture, tool: GitVaneTool) -> ToolDecision {
+    let tooling = RunTooling::new(WorkspaceToolingSource::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        Arc::new(StoreToolConfiguration::new(Arc::clone(&fixture.store))),
+    ));
+    let grant = tooling.approve_run_tool_grant(run_id(), &[]).await.expect("run grant");
+    let context = tooling.context(run_id()).await.expect("run context");
+    tooling
+        .authorize_tool_name(
+            &grant,
+            context.fence,
+            &context.effective,
+            tool,
+            grant.expires_at_ms() - 1,
+        )
+        .await
+        .expect("tool decision")
+}
+
+#[tokio::test]
+async fn allowed_agents_read_without_a_stored_entry_and_ask_for_the_rest() {
+    let fixture = workspace_fixture().await;
+    choose(&fixture, RepositoryAgentChoice::InMicroVm);
+    for tool in [GitVaneTool::RepositoryStatus, GitVaneTool::CommitDiff] {
+        assert_eq!(stored_decision(&fixture, tool).await, ToolDecision::Allowed);
+    }
+    for tool in [GitVaneTool::CommitProposal, GitVaneTool::TeamDocumentEdge] {
+        assert_eq!(stored_decision(&fixture, tool).await, ASKS_THE_USER);
+    }
+}
+
+#[tokio::test]
+async fn a_refused_group_is_refused_and_an_allowed_group_needs_no_answer() {
+    let fixture = workspace_fixture().await;
+    choose(&fixture, RepositoryAgentChoice::OnThisComputer);
+    permit(&fixture, ToolGroup::Read, ToolPermission::NotAllowed);
+    permit(&fixture, ToolGroup::Delivery, ToolPermission::Allowed);
+    assert_eq!(
+        stored_decision(&fixture, GitVaneTool::RepositoryStatus).await,
+        REPOSITORY_POLICY_DENIAL
+    );
+    assert_eq!(stored_decision(&fixture, GitVaneTool::CommitProposal).await, ToolDecision::Allowed);
+    assert_eq!(
+        show_tool_permissions(&fixture.store, &common_directory(&fixture))
+            .await
+            .expect("permissions"),
+        vec![
+            (ToolGroup::Read, Some(ToolPermission::NotAllowed)),
+            (ToolGroup::Worktree, Some(ToolPermission::AskMe)),
+            (ToolGroup::Reviews, Some(ToolPermission::AskMe)),
+            (ToolGroup::Tickets, Some(ToolPermission::AskMe)),
+            (ToolGroup::Delivery, Some(ToolPermission::Allowed)),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn agents_without_permission_for_the_repository_get_no_tool() {
+    let fixture = workspace_fixture().await;
+    permit(&fixture, ToolGroup::Tickets, ToolPermission::AskMe);
+    assert_eq!(
+        stored_decision(&fixture, GitVaneTool::RepositoryStatus).await,
+        REPOSITORY_POLICY_DENIAL
+    );
+    permit(&fixture, ToolGroup::Read, ToolPermission::Allowed);
+    choose(&fixture, RepositoryAgentChoice::NotAllowed);
+    for tool in [
+        GitVaneTool::RepositoryStatus,
+        GitVaneTool::CommitDiff,
+        GitVaneTool::CommitProposal,
+        GitVaneTool::TeamDocumentEdge,
+    ] {
+        assert_eq!(stored_decision(&fixture, tool).await, REPOSITORY_POLICY_DENIAL);
+    }
+}
+
+#[tokio::test]
+async fn an_explicit_entry_keeps_asking_and_survives_a_change_of_another_group() {
+    let fixture = workspace_fixture().await;
+    choose(&fixture, RepositoryAgentChoice::InMicroVm);
+    let common = common_directory(&fixture);
+    let identity = repository_identity_from_directory(&common).expect("repository identity");
+    let entry = |server: &str| McpPolicyEntry {
+        server: server.to_owned(),
+        tool: STATUS_NAME.to_owned(),
+        decision: McpDecision::Allow,
+    };
+    let entries = vec![entry(HOST_TOOL_SERVER), entry(SERVER_EXECUTABLE)];
+    store::update_repository_configuration(&fixture.store, identity.as_str(), |_| {
+        RepositoryConfiguration::new(
+            ConfigurationScope::Repository,
+            Vec::new(),
+            Vec::new(),
+            McpPolicy { default_decision: McpDecision::Deny, entries: entries.clone() },
+        )
+        .map_err(|reason| Error::RepositoryConfiguration { reason })
+    })
+    .expect("explicit entries");
+    permit(&fixture, ToolGroup::Delivery, ToolPermission::NotAllowed);
+    assert_eq!(stored_decision(&fixture, GitVaneTool::RepositoryStatus).await, ASKS_THE_USER);
+    let layers = fixture
+        .store
+        .list_repository_configurations(identity.as_str())
+        .await
+        .expect("configuration layers");
+    assert_eq!(layers.len(), 1);
+    for kept in &entries {
+        assert!(layers[0].mcp_policy().entries.contains(kept));
+    }
 }

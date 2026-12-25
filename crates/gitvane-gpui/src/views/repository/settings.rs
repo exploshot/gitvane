@@ -1,6 +1,7 @@
 use gpui::{AsyncApp, Context, Div, SharedString, WeakEntity};
 use shared_errors::Result;
 use shared_types::RepositoryAgentChoice;
+use workspace_runtime::tool_permissions::ToolPermissions;
 
 use super::operations::push_note;
 use super::{RepositoryState, RepositoryView};
@@ -84,6 +85,19 @@ impl RepositoryView {
                 self.settings.request_tracker_removal(&id)
             }
             RepositorySettingsAction::SetAgentChoice(choice) => self.set_agent_choice(choice, cx),
+            RepositorySettingsAction::SetToolPermission(group, permission) => {
+                let saving = self.runtime.set_repository_tool_permission(
+                    self.path.clone(),
+                    group,
+                    permission,
+                );
+                self.spawn_tool_permissions(
+                    copy::JOB_SAVING_AGENT_ACCESS,
+                    copy::AGENT_TOOLS_SAVE_FAILED,
+                    saving,
+                    cx,
+                );
+            }
         }
         cx.notify();
     }
@@ -144,6 +158,13 @@ impl RepositoryView {
             }
             cx.notify();
         });
+        let tools = self.runtime.repository_tool_permissions(path.clone());
+        self.spawn_tool_permissions(
+            copy::JOB_LOADING_SETTINGS,
+            copy::AGENT_TOOLS_LOAD_FAILED,
+            tools,
+            cx,
+        );
         let active = self.runtime.repository_active_agent_runs(path);
         self.spawn_tracked(copy::JOB_LOADING_SETTINGS, active, cx, |view, outcome, cx| {
             match outcome {
@@ -152,6 +173,23 @@ impl RepositoryView {
                 Err(error) => {
                     view.report_operation_error(copy::AGENT_ACCESS_LOAD_FAILED, &error, cx)
                 }
+            }
+            cx.notify();
+        });
+    }
+
+    fn spawn_tool_permissions(
+        &mut self,
+        job: &'static str,
+        failure: &'static str,
+        work: RuntimeFuture<ToolPermissions>,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_tracked(job, work, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(permissions) => view.settings.set_tool_permissions(permissions),
+                Err(error) if is_endpoint_unsupported(&error) => {}
+                Err(error) => view.report_operation_error(failure, &error, cx),
             }
             cx.notify();
         });

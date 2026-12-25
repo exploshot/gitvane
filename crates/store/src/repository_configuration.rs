@@ -1,11 +1,14 @@
 use shared_errors::{Error, RepositoryConfigurationRejection as Rejection, Result};
 use shared_types::repository_configuration::{
-    ConfigurationScope, REPOSITORY_CONFIGURATION_SCHEMA_VERSION, RepositoryConfiguration,
-    SCOPE_KEY_SEPARATOR,
+    ConfigurationScope, McpPolicy, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+    RepositoryConfiguration, SCOPE_KEY_SEPARATOR,
 };
 
-use crate::engine::REPOSITORY_CONFIGURATION;
-use crate::error::store_failure;
+use crate::SqlStore;
+use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
+use crate::durable_blob;
+use crate::engine::{REPOSITORY_CONFIGURATION, RecordKey};
+use crate::error::{store_err, store_failure};
 
 const SUBJECT: &str = REPOSITORY_CONFIGURATION.name();
 
@@ -22,6 +25,7 @@ const UNSUPPORTED_ENCODING: &str = "repository configuration record has an unsup
 const KEY_MISMATCH: &str = "repository configuration record key does not match its scope";
 const IDENTITY_INVALID: &str = "repository identity is not a valid store key";
 const VALIDATION_OPERATION: &str = "repository_configuration_validation";
+const ENCODE_OPERATION: &str = "repository_configuration_encode";
 
 fn validate_identity(repository_identity: &str) -> Result<()> {
     if repository_identity.is_empty()
@@ -39,6 +43,35 @@ fn record_key(repository_identity: &str, scope: &ConfigurationScope) -> Result<S
     let separator = SCOPE_KEY_SEPARATOR;
     let scope_key = scope.scope_key();
     Ok(format!("{repository_identity}{separator}{scope_key}"))
+}
+
+pub fn update_repository_configuration(
+    store: &SqlStore,
+    repository_identity: &str,
+    change: impl Fn(RepositoryConfiguration) -> Result<RepositoryConfiguration>,
+) -> Result<()> {
+    let name = record_key(repository_identity, &ConfigurationScope::Repository)?;
+    let key = RecordKey::new().text(repository_identity).text(&name);
+    let budget = DURABLE_RECORD_BUDGET_BYTES;
+    store.durable().update(|snapshot, writes| {
+        let current = match durable_blob::get(snapshot, &REPOSITORY_CONFIGURATION, &key, budget)? {
+            Some(payload) => decode(repository_identity, &name, &payload)?,
+            None => RepositoryConfiguration::new(
+                ConfigurationScope::Repository,
+                Vec::new(),
+                Vec::new(),
+                McpPolicy::default(),
+            )
+            .map_err(refusal)?,
+        };
+        let next = change(current)?;
+        if record_key(repository_identity, next.scope())? != name {
+            return Err(store_failure(VALIDATION_OPERATION, SUBJECT, KEY_MISMATCH));
+        }
+        let mut payload = vec![REPOSITORY_CONFIGURATION_ENCODING_VERSION];
+        serde_json::to_writer(&mut payload, &next).map_err(store_err(ENCODE_OPERATION, SUBJECT))?;
+        durable_blob::put(writes, &REPOSITORY_CONFIGURATION, &key, &name, &payload, budget)
+    })
 }
 
 pub(crate) fn decode(

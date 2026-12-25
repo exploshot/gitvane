@@ -39,6 +39,7 @@ sha1 = { workspace = true }
 rusqlite = { workspace = true }
 diesel = { workspace = true }
 regex = { workspace = true }
+glob = { workspace = true }
 unicode-width = { workspace = true }
 url = { workspace = true }
 tree-sitter = { workspace = true }

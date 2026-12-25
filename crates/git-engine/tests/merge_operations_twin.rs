@@ -1,0 +1,625 @@
+#![cfg(unix)]
+
+use std::fs;
+use std::path::Path;
+
+use git_engine::{
+    GitEnvironmentPolicy, LocalCheckVerdict, LocalMergeGate, LocalMergeStrategy,
+    LocalPullRequestId, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, MergeStatus,
+    StructuralPolicy, abort_cherry_pick, abort_merge, abort_revert, cherry_pick_commits,
+    continue_cherry_pick, continue_merge, continue_revert, create_local_pull_request,
+    merge_local_pull_request_with_rendezvous, revert_commit, skip_cherry_pick,
+    start_fast_forward_merge, start_merge,
+};
+use git2::Repository;
+use shared_types::{CreateLocalPullRequestRequest, RevertRequest};
+
+use crate::common::git_twin::{
+    TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_commits_match,
+    assert_index_matches, assert_refs_match, assert_state_files_match, assert_worktree_matches,
+    real_git, real_git_output, spawn_gitvane_child,
+};
+use crate::common::script_fixture::write_executable;
+
+fn prepare_repository(path: &Path) {
+    real_git(path, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    real_git(path, &["config", "core.logAllRefUpdates", "true"]);
+    real_git(path, &["config", "core.editor", "true"]);
+}
+
+fn commit_file(path: &Path, name: &str, content: &str, message: &str) {
+    fs::write(path.join(name), content).expect("write fixture file");
+    real_git(path, &["add", "--", name]);
+    real_git(path, &["commit", "-qm", message]);
+}
+
+fn assert_complete(twin: &TwinRepos) {
+    assert_refs_match(twin);
+    assert_index_matches(twin);
+    assert_worktree_matches(twin);
+    assert_state_files_match(twin);
+    let left = Repository::open(&twin.gitvane_path).expect("open gitvane twin");
+    let right = Repository::open(&twin.git_path).expect("open git twin");
+    assert_eq!(
+        left.head().expect("gitvane head").target(),
+        right.head().expect("git head").target()
+    );
+}
+
+const MERGE_CHILD: &str = "GITVANE_MERGE_OPS_TWIN_CASE";
+const MERGE_TEST: &str = "merge_operations_twin::merge_lifecycle_matches_stock_git";
+const MERGE_CASES: &[&str] = &[
+    "fast-forward",
+    "no-ff",
+    "ff-only-diverged",
+    "up-to-date",
+    "true-merge",
+    "with-message",
+    "local-changes-block",
+    "hook-refuses-pre-merge",
+];
+
+fn merge_fixture(path: &Path, case: &str) {
+    prepare_repository(path);
+    commit_file(path, "file", "base\n", "base");
+    real_git(path, &["branch", "topic"]);
+    if case == "up-to-date" {
+        return;
+    }
+    real_git(path, &["checkout", "-q", "topic"]);
+    commit_file(path, "feature", "topic\n", "topic change");
+    real_git(path, &["checkout", "-q", "main"]);
+    if case != "fast-forward" {
+        commit_file(path, "other", "main\n", "main change");
+    }
+    if case == "local-changes-block" {
+        fs::write(path.join("feature"), "untracked\n").expect("untracked blocker");
+    }
+    if case == "hook-refuses-pre-merge" {
+        real_git(path, &["config", "core.hooksPath", ".git/hooks"]);
+        write_executable(&path.join(".git/hooks/pre-merge-commit"), "#!/bin/sh\nexit 1\n");
+    }
+}
+
+#[test]
+fn merge_lifecycle_matches_stock_git() {
+    let Ok(case) = std::env::var(MERGE_CHILD) else {
+        for case in MERGE_CASES {
+            assert_child_succeeded(&spawn_gitvane_child(MERGE_CHILD, case, MERGE_TEST));
+        }
+        return;
+    };
+    assert!(MERGE_CASES.contains(&case.as_str()));
+    let twin = TwinRepos::init(&format!("merge-ops-{case}"));
+    merge_fixture(&twin.gitvane_path, &case);
+    merge_fixture(&twin.git_path, &case);
+    let before = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
+    let message = if case == "with-message" { Some("custom merge message\n") } else { None };
+    let control_args: Vec<&str> = match case.as_str() {
+        "ff-only-diverged" => vec!["merge", "--ff-only", "topic"],
+        "no-ff" => vec!["merge", "--no-ff", "-m", "Merge branch 'topic'", "topic"],
+        "with-message" => vec!["merge", "-m", "custom merge message", "topic"],
+        _ => vec!["merge", "topic"],
+    };
+    let control = real_git_output(&twin.git_path, &control_args);
+    let path = twin.gitvane_path.to_str().expect("utf8 path");
+    let result = match case.as_str() {
+        "ff-only-diverged" => start_fast_forward_merge(
+            path,
+            "topic",
+            None,
+            GitEnvironmentPolicy::HonourCaller,
+            StructuralPolicy::Disabled,
+        ),
+        "no-ff" => start_merge(
+            path,
+            "topic",
+            true,
+            None,
+            GitEnvironmentPolicy::HonourCaller,
+            StructuralPolicy::Disabled,
+        ),
+        _ => start_merge(
+            path,
+            "topic",
+            false,
+            message,
+            GitEnvironmentPolicy::HonourCaller,
+            StructuralPolicy::Disabled,
+        ),
+    };
+    assert_eq!(
+        result.is_ok() && control.status.success(),
+        control.status.success(),
+        "{case}: gitvane={result:?} control succeeded={}",
+        control.status.success()
+    );
+    match case.as_str() {
+        "up-to-date" => {
+            assert_eq!(result.expect("up to date merge").status, MergeStatus::UpToDate);
+            assert_eq!(before, real_git(&twin.git_path, &["rev-parse", "HEAD"]));
+        }
+        "ff-only-diverged" | "local-changes-block" | "hook-refuses-pre-merge" => {
+            assert!(result.is_err(), "{case} must refuse");
+            assert_eq!(before, real_git(&twin.git_path, &["rev-parse", "HEAD"]));
+        }
+        _ => {
+            let outcome = result.expect("merge succeeds");
+            assert_ne!(before, outcome.head_oid);
+            let git_head = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
+            assert_eq!(outcome.head_oid, git_head);
+            if case != "fast-forward" {
+                assert_commits_match(
+                    &twin,
+                    git2::Oid::from_str(&outcome.head_oid).expect("parse gitvane head"),
+                    git2::Oid::from_str(&git_head).expect("parse git head"),
+                );
+            }
+        }
+    }
+    assert_complete(&twin);
+}
+
+const MERGE_CONFLICT_CHILD: &str = "GITVANE_MERGE_CONFLICT_TWIN_CASE";
+const MERGE_CONFLICT_TEST: &str = "merge_operations_twin::merge_conflict_both_ways_match_stock_git";
+const MERGE_CONFLICT_CASES: &[&str] =
+    &["continue-us-git", "continue-git-us", "abort-us-git", "abort-git-us"];
+
+fn conflict_fixture(path: &Path) {
+    prepare_repository(path);
+    commit_file(path, "file", "base\n", "base");
+    real_git(path, &["branch", "topic"]);
+    commit_file(path, "file", "main\n", "main change");
+    real_git(path, &["checkout", "-q", "topic"]);
+    commit_file(path, "file", "topic\n", "topic change");
+    real_git(path, &["checkout", "-q", "main"]);
+}
+
+#[test]
+fn merge_conflict_both_ways_match_stock_git() {
+    let Ok(case) = std::env::var(MERGE_CONFLICT_CHILD) else {
+        for case in MERGE_CONFLICT_CASES {
+            assert_child_succeeded(&spawn_gitvane_child(
+                MERGE_CONFLICT_CHILD,
+                case,
+                MERGE_CONFLICT_TEST,
+            ));
+        }
+        return;
+    };
+    assert!(MERGE_CONFLICT_CASES.contains(&case.as_str()));
+    let twin = TwinRepos::init(&format!("merge-conflict-{case}"));
+    conflict_fixture(&twin.gitvane_path);
+    conflict_fixture(&twin.git_path);
+    let start_gitvane = !case.ends_with("git-us");
+    assert!(!real_git_output(&twin.git_path, &["merge", "topic"]).status.success());
+    if start_gitvane {
+        let path = twin.gitvane_path.to_str().expect("utf8 path");
+        let result = start_merge(
+            path,
+            "topic",
+            false,
+            None,
+            GitEnvironmentPolicy::HonourCaller,
+            StructuralPolicy::Disabled,
+        )
+        .expect("conflicted merge still returns an outcome");
+        assert_eq!(result.status, MergeStatus::Conflicted);
+    } else {
+        assert!(!real_git_output(&twin.gitvane_path, &["merge", "topic"]).status.success());
+    }
+    assert_complete(&twin);
+    if case.contains("continue") {
+        for path in [&twin.gitvane_path, &twin.git_path] {
+            fs::write(path.join("file"), "resolved\n").expect("resolve conflict");
+            real_git(path, &["add", "file"]);
+        }
+        real_git(&twin.git_path, &["commit", "--no-edit"]);
+        if start_gitvane {
+            continue_merge(
+                twin.gitvane_path.to_str().expect("utf8 path"),
+                None,
+                GitEnvironmentPolicy::HonourCaller,
+                StructuralPolicy::Disabled,
+            )
+            .expect("continue merge");
+        } else {
+            real_git(&twin.gitvane_path, &["commit", "--no-edit"]);
+        }
+        let gitvane_head = real_git(&twin.gitvane_path, &["rev-parse", "HEAD"]);
+        let git_head = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
+        assert_commits_match(
+            &twin,
+            git2::Oid::from_str(&gitvane_head).expect("parse gitvane head"),
+            git2::Oid::from_str(&git_head).expect("parse git head"),
+        );
+    } else {
+        real_git(&twin.git_path, &["merge", "--abort"]);
+        if start_gitvane {
+            abort_merge(
+                twin.gitvane_path.to_str().expect("utf8 path"),
+                GitEnvironmentPolicy::HonourCaller,
+            )
+            .expect("abort merge");
+        } else {
+            real_git(&twin.gitvane_path, &["merge", "--abort"]);
+        }
+    }
+    assert_complete(&twin);
+}
+
+const PICK_CHILD: &str = "GITVANE_PICK_TWIN_CASE";
+const PICK_TEST: &str = "merge_operations_twin::cherry_pick_lifecycle_matches_stock_git";
+const PICK_CASES: &[&str] = &["one", "three", "empty-stops", "author-kept"];
+
+fn pick_fixture(path: &Path, case: &str) {
+    prepare_repository(path);
+    commit_file(path, "base", "base\n", "base");
+    real_git(path, &["branch", "topic"]);
+    real_git(path, &["checkout", "-q", "topic"]);
+    match case {
+        "three" => {
+            commit_file(path, "a", "a\n", "a");
+            commit_file(path, "b", "b\n", "b");
+            commit_file(path, "c", "c\n", "c");
+        }
+        "empty-stops" => {
+            commit_file(path, "repeat", "repeat\n", "repeat");
+        }
+        "author-kept" => {
+            let mut command = std::process::Command::new("git");
+            command.arg("-C").arg(path);
+            command.args(["commit", "--allow-empty", "-qm", "authored"]);
+            apply_fixed_environment(&mut command);
+            command
+                .env("GIT_AUTHOR_NAME", "Someone Else")
+                .env("GIT_AUTHOR_EMAIL", "someone-else@example.test")
+                .output()
+                .expect("authored commit");
+        }
+        _ => commit_file(path, "one", "one\n", "one"),
+    }
+    real_git(path, &["checkout", "-q", "main"]);
+    if case == "empty-stops" {
+        commit_file(path, "repeat", "repeat\n", "repeat already applied");
+    }
+}
+
+#[test]
+fn cherry_pick_lifecycle_matches_stock_git() {
+    let Ok(case) = std::env::var(PICK_CHILD) else {
+        for case in PICK_CASES {
+            assert_child_succeeded(&spawn_gitvane_child(PICK_CHILD, case, PICK_TEST));
+        }
+        return;
+    };
+    assert!(PICK_CASES.contains(&case.as_str()));
+    let twin = TwinRepos::init(&format!("pick-{case}"));
+    pick_fixture(&twin.gitvane_path, &case);
+    pick_fixture(&twin.git_path, &case);
+    let topic_commits: Vec<String> =
+        real_git(&twin.git_path, &["rev-list", "--reverse", "main..topic"])
+            .lines()
+            .map(str::to_owned)
+            .collect();
+    let picks: Vec<String> =
+        if case == "three" { topic_commits.clone() } else { vec![topic_commits[0].clone()] };
+    let before = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
+    let mut control_args = vec!["cherry-pick".to_owned()];
+    control_args.extend(picks.iter().cloned());
+    let control = real_git_output(
+        &twin.git_path,
+        &control_args.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    let path = twin.gitvane_path.to_str().expect("utf8 path");
+    let result = cherry_pick_commits(path, &picks, GitEnvironmentPolicy::HonourCaller);
+    match case.as_str() {
+        "empty-stops" => {
+            assert!(result.is_err(), "an already-applied pick must stop, not silently succeed");
+            assert!(!control.status.success());
+            assert_eq!(before, real_git(&twin.git_path, &["rev-parse", "HEAD"]));
+        }
+        _ => {
+            assert_eq!(result.is_ok(), control.status.success());
+            let outcome = result.expect("cherry-pick succeeds");
+            assert!(outcome.conflict.is_none());
+            assert_ne!(before, outcome.commit.commit_oid);
+            if case == "author-kept" {
+                let gitvane_author =
+                    real_git(&twin.gitvane_path, &["log", "-1", "--format=%an <%ae>"]);
+                assert_eq!(gitvane_author, "Someone Else <someone-else@example.test>");
+            }
+        }
+    }
+    assert_complete(&twin);
+}
+
+const PICK_CONFLICT_CHILD: &str = "GITVANE_PICK_CONFLICT_TWIN_CASE";
+const PICK_CONFLICT_TEST: &str =
+    "merge_operations_twin::cherry_pick_conflict_both_ways_match_stock_git";
+const PICK_CONFLICT_CASES: &[&str] = &[
+    "continue-us-git",
+    "continue-git-us",
+    "abort-us-git",
+    "abort-git-us",
+    "skip-us-git",
+    "skip-git-us",
+];
+
+fn pick_conflict_fixture(path: &Path) {
+    prepare_repository(path);
+    commit_file(path, "file", "base\n", "base");
+    real_git(path, &["branch", "topic"]);
+    commit_file(path, "file", "main\n", "main change");
+    real_git(path, &["checkout", "-q", "topic"]);
+    commit_file(path, "file", "topic\n", "topic change");
+    real_git(path, &["checkout", "-q", "main"]);
+}
+
+#[test]
+fn cherry_pick_conflict_both_ways_match_stock_git() {
+    let Ok(case) = std::env::var(PICK_CONFLICT_CHILD) else {
+        for case in PICK_CONFLICT_CASES {
+            assert_child_succeeded(&spawn_gitvane_child(
+                PICK_CONFLICT_CHILD,
+                case,
+                PICK_CONFLICT_TEST,
+            ));
+        }
+        return;
+    };
+    assert!(PICK_CONFLICT_CASES.contains(&case.as_str()));
+    let twin = TwinRepos::init(&format!("pick-conflict-{case}"));
+    pick_conflict_fixture(&twin.gitvane_path);
+    pick_conflict_fixture(&twin.git_path);
+    let topic = real_git(&twin.git_path, &["rev-parse", "topic"]);
+    let start_gitvane = !case.ends_with("git-us");
+    assert!(!real_git_output(&twin.git_path, &["cherry-pick", &topic]).status.success());
+    if start_gitvane {
+        let path = twin.gitvane_path.to_str().expect("utf8 path");
+        let result =
+            cherry_pick_commits(path, &[topic.clone()], GitEnvironmentPolicy::HonourCaller);
+        assert!(result.is_ok(), "a conflicted pick returns an outcome, not an error: {result:?}");
+        assert!(result.expect("outcome").conflict.is_some());
+    } else {
+        assert!(!real_git_output(&twin.gitvane_path, &["cherry-pick", &topic]).status.success());
+    }
+    assert_complete(&twin);
+    let path = twin.gitvane_path.to_str().expect("utf8 path");
+    if case.contains("continue") {
+        for path in [&twin.gitvane_path, &twin.git_path] {
+            fs::write(path.join("file"), "resolved\n").expect("resolve conflict");
+            real_git(path, &["add", "file"]);
+        }
+        real_git(&twin.git_path, &["cherry-pick", "--continue"]);
+        if start_gitvane {
+            continue_cherry_pick(path, GitEnvironmentPolicy::HonourCaller).expect("continue pick");
+        } else {
+            real_git(&twin.gitvane_path, &["cherry-pick", "--continue"]);
+        }
+    } else if case.contains("skip") {
+        real_git(&twin.git_path, &["cherry-pick", "--skip"]);
+        if start_gitvane {
+            skip_cherry_pick(path, GitEnvironmentPolicy::HonourCaller).expect("skip pick");
+        } else {
+            real_git(&twin.gitvane_path, &["cherry-pick", "--skip"]);
+        }
+    } else {
+        real_git(&twin.git_path, &["cherry-pick", "--abort"]);
+        if start_gitvane {
+            abort_cherry_pick(path, GitEnvironmentPolicy::HonourCaller).expect("abort pick");
+        } else {
+            real_git(&twin.gitvane_path, &["cherry-pick", "--abort"]);
+        }
+    }
+    assert_complete(&twin);
+}
+
+const REVERT_CHILD: &str = "GITVANE_REVERT_TWIN_CASE";
+const REVERT_TEST: &str = "merge_operations_twin::revert_lifecycle_matches_stock_git";
+const REVERT_CASES: &[&str] = &["one", "merge-with-mainline"];
+
+fn revert_fixture(path: &Path, case: &str) {
+    prepare_repository(path);
+    commit_file(path, "file", "base\n", "base");
+    if case == "merge-with-mainline" {
+        real_git(path, &["branch", "side"]);
+        real_git(path, &["checkout", "-q", "side"]);
+        commit_file(path, "side", "side\n", "side change");
+        real_git(path, &["checkout", "-q", "main"]);
+        real_git(path, &["merge", "--no-ff", "-m", "Merge branch 'side'", "side"]);
+    } else {
+        commit_file(path, "file", "one\n", "one");
+    }
+}
+
+#[test]
+fn revert_lifecycle_matches_stock_git() {
+    let Ok(case) = std::env::var(REVERT_CHILD) else {
+        for case in REVERT_CASES {
+            assert_child_succeeded(&spawn_gitvane_child(REVERT_CHILD, case, REVERT_TEST));
+        }
+        return;
+    };
+    assert!(REVERT_CASES.contains(&case.as_str()));
+    let twin = TwinRepos::init(&format!("revert-{case}"));
+    revert_fixture(&twin.gitvane_path, &case);
+    revert_fixture(&twin.git_path, &case);
+    let target = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
+    let before = target.clone();
+    let mainline = if case == "merge-with-mainline" { Some(1) } else { None };
+    let mut control_args = vec!["revert".to_owned(), "--no-edit".to_owned()];
+    if let Some(index) = mainline {
+        control_args.push("-m".to_owned());
+        control_args.push(index.to_string());
+    }
+    control_args.push(target.clone());
+    let control = real_git_output(
+        &twin.git_path,
+        &control_args.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    let path = twin.gitvane_path.to_str().expect("utf8 path");
+    let request = RevertRequest { commit_oid: target.clone(), mainline_parent_index: mainline };
+    let result = revert_commit(path, &request, GitEnvironmentPolicy::HonourCaller);
+    assert_eq!(result.is_ok(), control.status.success(), "{case}: {result:?}");
+    let outcome = result.expect("revert succeeds");
+    assert_ne!(before, outcome.commit_oid);
+    assert_eq!(outcome.commit_oid, real_git(&twin.git_path, &["rev-parse", "HEAD"]));
+    assert_complete(&twin);
+}
+
+const REVERT_CONFLICT_CHILD: &str = "GITVANE_REVERT_CONFLICT_TWIN_CASE";
+const REVERT_CONFLICT_TEST: &str =
+    "merge_operations_twin::revert_conflict_both_ways_match_stock_git";
+const REVERT_CONFLICT_CASES: &[&str] =
+    &["continue-us-git", "continue-git-us", "abort-us-git", "abort-git-us"];
+
+fn revert_conflict_fixture(path: &Path) {
+    prepare_repository(path);
+    commit_file(path, "file", "base\n", "base");
+    commit_file(path, "file", "changed\n", "changed");
+    commit_file(path, "file", "changed again\n", "changed again");
+}
+
+#[test]
+fn revert_conflict_both_ways_match_stock_git() {
+    let Ok(case) = std::env::var(REVERT_CONFLICT_CHILD) else {
+        for case in REVERT_CONFLICT_CASES {
+            assert_child_succeeded(&spawn_gitvane_child(
+                REVERT_CONFLICT_CHILD,
+                case,
+                REVERT_CONFLICT_TEST,
+            ));
+        }
+        return;
+    };
+    assert!(REVERT_CONFLICT_CASES.contains(&case.as_str()));
+    let twin = TwinRepos::init(&format!("revert-conflict-{case}"));
+    revert_conflict_fixture(&twin.gitvane_path);
+    revert_conflict_fixture(&twin.git_path);
+    let target = real_git(&twin.git_path, &["rev-parse", "HEAD~1"]);
+    let start_gitvane = !case.ends_with("git-us");
+    assert!(!real_git_output(&twin.git_path, &["revert", "--no-edit", &target]).status.success());
+    if start_gitvane {
+        let path = twin.gitvane_path.to_str().expect("utf8 path");
+        let request = RevertRequest { commit_oid: target.clone(), mainline_parent_index: None };
+        let result = revert_commit(path, &request, GitEnvironmentPolicy::HonourCaller);
+        assert!(result.is_err(), "a conflicted revert must be reported as unresolved");
+    } else {
+        assert!(
+            !real_git_output(&twin.gitvane_path, &["revert", "--no-edit", &target])
+                .status
+                .success()
+        );
+    }
+    assert_complete(&twin);
+    let path = twin.gitvane_path.to_str().expect("utf8 path");
+    if case.contains("continue") {
+        for path in [&twin.gitvane_path, &twin.git_path] {
+            fs::write(path.join("file"), "resolved\n").expect("resolve conflict");
+            real_git(path, &["add", "file"]);
+        }
+        real_git(&twin.git_path, &["revert", "--continue"]);
+        if start_gitvane {
+            continue_revert(path, GitEnvironmentPolicy::HonourCaller).expect("continue revert");
+        } else {
+            real_git(&twin.gitvane_path, &["revert", "--continue"]);
+        }
+    } else {
+        real_git(&twin.git_path, &["revert", "--abort"]);
+        if start_gitvane {
+            abort_revert(path, GitEnvironmentPolicy::HonourCaller).expect("abort revert");
+        } else {
+            real_git(&twin.gitvane_path, &["revert", "--abort"]);
+        }
+    }
+    assert_complete(&twin);
+}
+
+#[test]
+fn local_pull_request_merge_matches_stock_git() {
+    for strategy in [LocalMergeStrategy::Merge, LocalMergeStrategy::Squash] {
+        let name = match strategy {
+            LocalMergeStrategy::Merge => "local-pr-merge",
+            LocalMergeStrategy::Squash => "local-pr-squash",
+        };
+        let twin = TwinRepos::init(name);
+        for path in [&twin.gitvane_path, &twin.git_path] {
+            prepare_repository(path);
+            commit_file(path, "file", "base\n", "base");
+            real_git(path, &["branch", "feature"]);
+            real_git(path, &["checkout", "-q", "feature"]);
+            commit_file(path, "file", "feature\n", "feature change");
+            real_git(path, &["checkout", "-q", "main"]);
+        }
+        let base = real_git(&twin.git_path, &["rev-parse", "main"]);
+        let head = real_git(&twin.git_path, &["rev-parse", "feature"]);
+        let message = "Merge local pull request NGG-LP-1: feature";
+        let control_args: Vec<&str> = match strategy {
+            LocalMergeStrategy::Merge => vec!["merge", "--no-ff", "-m", message, "feature"],
+            LocalMergeStrategy::Squash => vec!["merge", "--squash", "feature"],
+        };
+        let control = real_git_output(&twin.git_path, &control_args);
+        assert!(control.status.success(), "{}", String::from_utf8_lossy(&control.stderr));
+        if strategy == LocalMergeStrategy::Squash {
+            let commit =
+                real_git_output(&twin.git_path, &["commit", "--allow-empty", "-m", message]);
+            assert!(commit.status.success());
+        }
+        let path = twin.gitvane_path.to_str().expect("utf8 path");
+        let id = LocalPullRequestId::parse("ngg-lp-1").expect("valid id");
+        create_local_pull_request(
+            path,
+            &CreateLocalPullRequestRequest {
+                id: id.clone(),
+                title: "feature".to_owned(),
+                base: base.clone(),
+                head: head.clone(),
+            },
+            GitEnvironmentPolicy::HonourCaller,
+        )
+        .expect("create local pull request");
+        let request = MergeLocalPullRequestRequest {
+            id,
+            strategy,
+            expected_head_oid: head.clone(),
+            expected_base_oid: base.clone(),
+            target_branch: "refs/heads/main".to_owned(),
+            squash_message: match strategy {
+                LocalMergeStrategy::Squash => Some(message.to_owned()),
+                LocalMergeStrategy::Merge => None,
+            },
+        };
+        let gate = LocalMergeGate { checks: LocalCheckVerdict::Green };
+        let outcome = merge_local_pull_request_with_rendezvous(
+            path,
+            &request,
+            &gate,
+            GitEnvironmentPolicy::HonourCaller,
+            || Ok(0),
+            StructuralPolicy::Disabled,
+        )
+        .expect("local pull request merge");
+        let merge_oid = match outcome {
+            MergeLocalPullRequestOutcome::Merged { merge_oid, .. } => merge_oid,
+            other => panic!("expected a merged outcome, got {other:?}"),
+        };
+        let gitvane_commit = twin
+            .gitvane
+            .find_commit(git2::Oid::from_str(&merge_oid).expect("parse merge oid"))
+            .expect("gitvane merge commit");
+        let git_commit = twin
+            .git
+            .find_commit(
+                git2::Oid::from_str(&real_git(&twin.git_path, &["rev-parse", "HEAD"]))
+                    .expect("parse control oid"),
+            )
+            .expect("git merge commit");
+        assert_eq!(gitvane_commit.tree_id(), git_commit.tree_id(), "{name}: tree diverged");
+        assert_eq!(
+            gitvane_commit.parent_ids().collect::<Vec<_>>(),
+            git_commit.parent_ids().collect::<Vec<_>>(),
+            "{name}: parents diverged"
+        );
+    }
+}

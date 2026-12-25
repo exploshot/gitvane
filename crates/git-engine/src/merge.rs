@@ -229,9 +229,8 @@ fn true_merge(
     if !merged.conflicts.is_empty() && policy.is_enabled() {
         let mut index = index_from_tree_merge(repo, &merged)?;
         let resolved = structural_replay::resolve_merge_conflicts_in_memory(repo, &mut index)?;
-        if !index.has_conflicts() {
-            let new_tree = index.write_tree_to(repo).map_err(|error| git_err(MERGE, error))?;
-            merged = TreeMerge { tree: new_tree, conflicts: Vec::new(), messages: merged.messages };
+        if !resolved.is_empty() {
+            merged = tree_merge_from_index(repo, &index, merged.messages)?;
             structurally_resolved_paths = resolved;
         }
     }
@@ -326,6 +325,40 @@ pub(crate) fn index_from_tree_merge(
         }
     }
     Ok(index)
+}
+
+pub(crate) fn tree_merge_from_index(
+    repo: &Repository,
+    index: &git2::Index,
+    messages: Vec<String>,
+) -> Result<TreeMerge, Error> {
+    let mut clean = git2::Index::new().map_err(|error| git_err(MERGE, error))?;
+    for entry in index.iter() {
+        if entry.flags & INDEX_STAGE_MASK == 0 {
+            clean.add(&entry).map_err(|error| git_err(MERGE, error))?;
+        }
+    }
+    let tree = clean.write_tree_to(repo).map_err(|error| git_err(MERGE, error))?;
+    let mut conflicts = Vec::new();
+    for conflict in index.conflicts().map_err(|error| git_err(MERGE, error))? {
+        let conflict = conflict.map_err(|error| git_err(MERGE, error))?;
+        let path = conflict
+            .ancestor
+            .as_ref()
+            .or(conflict.our.as_ref())
+            .or(conflict.their.as_ref())
+            .map(|entry| entry.path.clone())
+            .ok_or_else(|| Error::Validation {
+                reason: "merge conflict has no path-bearing entry".to_owned(),
+            })?;
+        let entries = [
+            conflict.ancestor.as_ref().map(|entry| (entry.mode, entry.id)),
+            conflict.our.as_ref().map(|entry| (entry.mode, entry.id)),
+            conflict.their.as_ref().map(|entry| (entry.mode, entry.id)),
+        ];
+        conflicts.push(crate::tree_merge::ConflictStages { path, entries });
+    }
+    Ok(TreeMerge { tree, conflicts, messages })
 }
 
 pub fn continue_merge(
@@ -550,12 +583,40 @@ fn current_branch_shorthand(repo: &Repository) -> Result<Option<String>, Error> 
 
 fn suppressed_destination(repo: &Repository, branch: &str) -> Result<bool, Error> {
     let config = repo.config().map_err(|error| git_err(MERGE, error))?;
-    match config.get_string(SUPPRESS_DEST_KEY) {
-        Ok(value) => Ok(value.split_whitespace().any(|candidate| candidate == branch)),
+    let mut entries = match config.multivar(SUPPRESS_DEST_KEY, None) {
+        Ok(entries) => entries,
         Err(error) if error.code() == ErrorCode::NotFound => {
-            Ok(DEFAULT_SUPPRESSED_BRANCHES.contains(&branch))
+            return Ok(DEFAULT_SUPPRESSED_BRANCHES.contains(&branch));
         }
-        Err(error) => Err(git_err(MERGE, error)),
+        Err(error) => return Err(git_err(MERGE, error)),
+    };
+    let mut configured = false;
+    loop {
+        let entry = match entries.next() {
+            Some(entry) => entry.map_err(|error| git_err(MERGE, error))?,
+            None => break,
+        };
+        if !entry.has_value() {
+            continue;
+        }
+        let pattern = entry.value().map_err(|error| git_err(MERGE, error))?;
+        configured = true;
+        if glob_matches(pattern, branch) {
+            return Ok(true);
+        }
+    }
+    if configured { Ok(false) } else { Ok(DEFAULT_SUPPRESSED_BRANCHES.contains(&branch)) }
+}
+
+fn glob_matches(pattern: &str, branch: &str) -> bool {
+    let options = glob::MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: false,
+        require_literal_leading_dot: false,
+    };
+    match glob::Pattern::new(pattern) {
+        Ok(compiled) => compiled.matches_with(branch, options),
+        Err(_) => pattern == branch,
     }
 }
 

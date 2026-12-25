@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use gitvane_core::agent_run_egress::install_gateways;
@@ -195,8 +196,9 @@ pub async fn file_routes(
     revision: String,
     source_prefix: String,
     file: String,
+    cancel: Arc<AtomicBool>,
 ) -> Result<Vec<PreviewFileRoute>> {
-    service.file_routes(repository_text(&path)?, revision, source_prefix, file).await
+    service.file_routes(repository_text(&path)?, revision, source_prefix, file, cancel).await
 }
 
 pub async fn export(

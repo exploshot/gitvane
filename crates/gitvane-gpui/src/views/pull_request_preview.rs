@@ -1,3 +1,7 @@
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui::{
     AnyElement, App, AsyncApp, Context, EntityId, WeakEntity, WebViewDocument, WebViewEvent,
     WebViewHandle, WebViewMessage, WebViewScript, WebViewUnavailable,
@@ -17,7 +21,9 @@ use super::RepositoryView;
 use super::external_browser::open_external;
 use super::repository::operations::{push_failure, push_note};
 use crate::copy;
-use crate::jobs::{JobOutcome, settle, track};
+use crate::jobs::{
+    JobCanceller, JobOutcome, JobTracking, is_cancelled, settle, spawn_tracked_with, track,
+};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     ComparisonAction, ComparisonView, PreviewAction, PreviewComparison, PreviewComponents,
@@ -40,6 +46,13 @@ struct PreviewPage {
     components: PreviewComponents,
     loaded: bool,
     routes: Option<(String, Vec<PreviewFileRoute>)>,
+    indexing: Arc<AtomicBool>,
+}
+
+impl Drop for PreviewPage {
+    fn drop(&mut self) {
+        self.indexing.store(true, Ordering::Release);
+    }
 }
 
 impl PreviewPage {
@@ -198,21 +211,37 @@ impl PullRequestPreviewHost {
         let key = page.key.clone();
         let prefix = page.components.source_prefix().to_owned();
         let revision = key.0.revision.clone();
-        let loading =
-            self.runtime.preview_file_routes(self.path.clone(), revision, prefix, path.clone());
-        self.spawn_tracked(
-            copy::JOB_FINDING_PREVIEW_PAGES,
+        let cancel = Arc::clone(&page.indexing);
+        let loading = self.runtime.preview_file_routes(
+            self.path.clone(),
+            revision,
+            prefix,
+            path.clone(),
+            Arc::clone(&cancel),
+        );
+        let canceller: JobCanceller = Rc::new(move |_, _| cancel.store(true, Ordering::Release));
+        spawn_tracked_with(
+            self.jobs.clone(),
+            self.messages.clone(),
+            Some(copy::JOB_FINDING_PREVIEW_PAGES),
+            JobTracking { canceller: Some(canceller), ..JobTracking::finished() },
             loading,
             cx,
             move |view, outcome, cx| {
-                let page = view.preview_pages.current(side, &key);
-                let Some((_, routes)) =
-                    page.and_then(|page| page.routes.as_mut()).filter(|(asked, _)| *asked == path)
+                let Some(page) = view.preview_pages.current(side, &key) else {
+                    return;
+                };
+                let Some((asked, routes)) =
+                    page.routes.as_mut().filter(|(asked, _)| *asked == path)
                 else {
                     return;
                 };
                 match outcome {
                     Ok(found) => *routes = found,
+                    Err(error) if is_cancelled(&error) => {
+                        asked.clear();
+                        page.indexing = Arc::default();
+                    }
                     Err(error) => {
                         view.report_operation_error(copy::PREVIEW_ROUTES_FAILED, &error, cx)
                     }
@@ -578,6 +607,7 @@ impl PullRequestPreviewHost {
             components: PreviewComponents::new(String::new()),
             loaded: false,
             routes: None,
+            indexing: Arc::default(),
         });
         self.sync_preview_line(copy::PREVIEW_COMPONENTS_GROUP, side, None, cx);
         let Some(key) = live else {
@@ -1066,7 +1096,7 @@ impl PullRequestPreviewHost {
 
     pub(crate) fn handler(entity: &gpui::Entity<Self>) -> RepositoryPullRequestsHandler {
         let entity = entity.clone();
-        std::rc::Rc::new(move |action, cx| {
+        Rc::new(move |action, cx| {
             entity.update(cx, |view, cx| match action {
                 crate::model::RepositoryPullRequestsAction::Preview(side, action) => {
                     view.preview_action(side, action, cx)

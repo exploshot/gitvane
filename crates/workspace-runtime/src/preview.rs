@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -31,11 +32,13 @@ use crate::blocking::run_blocking;
 use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_scope};
 use crate::preview_guest_layers::{PreviewGuestLayers, UnavailableGuestLayers};
 use crate::preview_preflight::{PreviewHostPaths, preview_preflight};
-use crate::preview_routes::PreviewFileRoute;
+use crate::preview_routes::{PreviewFileRoute, RouteIndex};
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 
 const INVALID_REQUEST: &str = "invalid preview request";
 const PREVIEW_REPOSITORY_JOB: &str = "preview-repository";
+const PREVIEW_ROUTE_JOB: &str = "preview-route-index";
+const MAX_CACHED_ROUTE_INDEXES: usize = 4;
 pub const PREVIEW_LIVENESS_UNKNOWN: &str =
     "preview guest liveness cannot be proven; resources were retained";
 const PREVIEW_STATE_POISONED: &str = "preview state is unavailable";
@@ -283,6 +286,7 @@ pub struct PreviewService {
     store: Arc<SqlStore>,
     live: Arc<Mutex<BTreeMap<PreviewIdentity, PreviewWorkspace>>>,
     stops: Arc<watch::Sender<()>>,
+    route_indexes: Arc<tokio::sync::Mutex<BTreeMap<RouteIndexKey, Arc<RouteIndex>>>>,
     recovery: Result<BTreeMap<PreviewIdentity, PreviewUnavailable>>,
     launcher: Arc<dyn PreviewGuestLauncher>,
     clock: Arc<dyn PreviewClock>,
@@ -292,6 +296,13 @@ pub struct PreviewService {
     repository_scope: Option<Arc<RepositoryScope>>,
     scheduler: Option<GitScheduler>,
     guest_layers: Arc<dyn PreviewGuestLayers>,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct RouteIndexKey {
+    repository_path: String,
+    revision: String,
+    source_prefix: String,
 }
 
 enum PreviewWorkspace {
@@ -800,6 +811,7 @@ impl PreviewService {
             store,
             live: Arc::new(Mutex::new(BTreeMap::new())),
             stops: Arc::new(watch::Sender::new(())),
+            route_indexes: Arc::default(),
             recovery: Ok(BTreeMap::new()),
             launcher: Arc::new(UnavailablePreviewLauncher),
             clock: Arc::new(SystemPreviewClock),
@@ -829,6 +841,7 @@ impl PreviewService {
             store,
             live: Arc::new(Mutex::new(BTreeMap::new())),
             stops: Arc::new(watch::Sender::new(())),
+            route_indexes: Arc::default(),
             recovery,
             launcher,
             clock,
@@ -1008,17 +1021,56 @@ impl PreviewService {
         revision: String,
         source_prefix: String,
         path: String,
+        cancel: Arc<AtomicBool>,
     ) -> Result<Vec<PreviewFileRoute>> {
-        let repository = repository_path.to_owned();
-        self.scheduled_repository(repository_path, move || {
-            crate::preview_routes::preview_file_routes(
-                &repository,
-                &revision,
-                &source_prefix,
-                &path,
+        if let Some(scope) = &self.repository_scope {
+            scope.require_granted_repository_path(Path::new(repository_path))?;
+        }
+        let repository_path = repository_path.to_owned();
+        let key = RouteIndexKey { repository_path, revision, source_prefix };
+        let mut indexes = self.route_indexes.lock().await;
+        let index = match indexes.get(&key) {
+            Some(index) => Arc::clone(index),
+            None => {
+                let index = Arc::new(self.route_index(key.clone(), &cancel).await?);
+                if indexes.len() >= MAX_CACHED_ROUTE_INDEXES {
+                    indexes.pop_first();
+                }
+                indexes.insert(key, Arc::clone(&index));
+                index
+            }
+        };
+        Ok(index.showing(&path))
+    }
+
+    async fn route_index(&self, key: RouteIndexKey, cancel: &AtomicBool) -> Result<RouteIndex> {
+        let RouteIndexKey { repository_path, revision, source_prefix } = key;
+        let read = {
+            let repository_path = repository_path.clone();
+            move |checkpoint: &dyn Fn() -> Result<()>| {
+                RouteIndex::read(&repository_path, &revision, &source_prefix, checkpoint)
+            }
+        };
+        let (Some(scope), Some(scheduler)) = (&self.repository_scope, &self.scheduler) else {
+            return self.with_repository(&repository_path, || read(&|| Ok(())));
+        };
+        let path = PathBuf::from(&repository_path);
+        let job = mutation_submission_job(named_job_for_scope(PREVIEW_ROUTE_JOB, &path)?)?;
+        let scope = Arc::clone(scope);
+        scheduler
+            .run_owned_cancellable(
+                GitOperationKind::BackgroundRead,
+                Some(path.clone()),
+                Some(job),
+                cancel,
+                move |context| {
+                    let admission = scope.admit(&path)?;
+                    scope.with_valid_admission(&admission, || {
+                        admission.with_binding(|| read(&|| context.checkpoint()))
+                    })
+                },
             )
-        })
-        .await
+            .await
     }
 
     pub async fn configuration_context(

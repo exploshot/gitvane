@@ -7,6 +7,7 @@ use shared_types::preview::validate_preview_route;
 
 pub const MAX_PREVIEW_FILE_ROUTES: usize = 8;
 const MAX_ROUTE_SOURCE_FILES: usize = 5000;
+const MAX_ROUTE_SOURCE_BYTES: usize = 32 * 1024 * 1024;
 const INTERNAL_ROUTE_PREFIX: &str = "/__gitvane";
 const MANIFEST: &str = "package.json";
 const DEPENDENCY_GROUPS: [&str; 2] = ["dependencies", "devDependencies"];
@@ -41,31 +42,75 @@ pub fn shared_route(route: &str) -> bool {
     validate_preview_route(route).is_ok() && !route.starts_with(INTERNAL_ROUTE_PREFIX)
 }
 
-pub fn preview_file_routes(
-    repository_path: &str,
-    revision: &str,
-    source_prefix: &str,
-    path: &str,
-) -> Result<Vec<PreviewFileRoute>> {
-    let Some(target) = path.strip_prefix(source_prefix) else {
-        return Ok(Vec::new());
-    };
-    let mut sources = Sources::new();
-    git_engine::scan_tree(
-        repository_path,
-        Some(revision),
-        &[],
-        &mut git_engine::TreeScan::default(),
-        &|file| file.strip_prefix(source_prefix).is_some_and(read_for_routes),
-        &|| Ok(()),
-        &mut |file, bytes| {
-            if let Some(file) = file.strip_prefix(source_prefix) {
-                sources.insert(file.to_owned(), String::from_utf8_lossy(bytes).into_owned());
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct RouteIndex {
+    source_prefix: String,
+    importers: BTreeMap<String, BTreeSet<String>>,
+    routes: BTreeMap<String, String>,
+}
+
+impl RouteIndex {
+    pub fn read(
+        repository_path: &str,
+        revision: &str,
+        source_prefix: &str,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<Self> {
+        let mut sources = Sources::new();
+        let mut bytes_read = 0;
+        git_engine::scan_tree(
+            repository_path,
+            Some(revision),
+            &[],
+            &mut git_engine::TreeScan::default(),
+            &|file| file.strip_prefix(source_prefix).is_some_and(read_for_routes),
+            checkpoint,
+            &mut |file, bytes| {
+                bytes_read += bytes.len();
+                if let Some(file) = file.strip_prefix(source_prefix) {
+                    sources.insert(file.to_owned(), String::from_utf8_lossy(bytes).into_owned());
+                }
+                sources.len() < MAX_ROUTE_SOURCE_FILES && bytes_read < MAX_ROUTE_SOURCE_BYTES
+            },
+        )?;
+        let Some(framework) = framework(&sources) else {
+            return Ok(Self { source_prefix: source_prefix.to_owned(), ..Self::default() });
+        };
+        let routes = sources
+            .keys()
+            .filter_map(|file| Some((file.clone(), route_of(framework, file, &sources)?)))
+            .collect();
+        let importers = importers(&sources, framework, checkpoint)?;
+        Ok(Self { source_prefix: source_prefix.to_owned(), importers, routes })
+    }
+
+    pub fn showing(&self, path: &str) -> Vec<PreviewFileRoute> {
+        let Some(target) = path.strip_prefix(self.source_prefix.as_str()) else {
+            return Vec::new();
+        };
+        let mut found = BTreeSet::new();
+        let mut seen = BTreeSet::from([target]);
+        let mut waiting = VecDeque::from([target]);
+        while let Some(file) = waiting.pop_front() {
+            if let Some(route) = self.routes.get(file) {
+                found.insert(route);
+                continue;
             }
-            sources.len() < MAX_ROUTE_SOURCE_FILES
-        },
-    )?;
-    Ok(routes_showing(&sources, target))
+            for importer in self.importers.get(file).into_iter().flatten() {
+                if seen.insert(importer) {
+                    waiting.push_back(importer);
+                }
+            }
+        }
+        found
+            .into_iter()
+            .take(MAX_PREVIEW_FILE_ROUTES)
+            .map(|route| PreviewFileRoute {
+                openable: !route.contains('[') && shared_route(route),
+                route: route.clone(),
+            })
+            .collect()
+    }
 }
 
 fn read_for_routes(file: &str) -> bool {
@@ -84,35 +129,6 @@ fn framework(sources: &Sources) -> Option<Framework> {
     [("nuxt", Framework::Nuxt), ("@sveltejs/kit", Framework::SvelteKit), ("next", Framework::Next)]
         .into_iter()
         .find_map(|(name, framework)| uses(name).then_some(framework))
-}
-
-fn routes_showing(sources: &Sources, target: &str) -> Vec<PreviewFileRoute> {
-    let Some(framework) = framework(sources) else {
-        return Vec::new();
-    };
-    let importers = importers(sources, framework);
-    let mut routes = BTreeSet::new();
-    let mut seen = BTreeSet::from([target]);
-    let mut waiting = VecDeque::from([target]);
-    while let Some(file) = waiting.pop_front() {
-        if let Some(route) = route_of(framework, file, sources) {
-            routes.insert(route);
-            continue;
-        }
-        for &importer in importers.get(file).into_iter().flatten() {
-            if seen.insert(importer) {
-                waiting.push_back(importer);
-            }
-        }
-    }
-    routes
-        .into_iter()
-        .take(MAX_PREVIEW_FILE_ROUTES)
-        .map(|route| PreviewFileRoute {
-            openable: !route.contains('[') && shared_route(&route),
-            route,
-        })
-        .collect()
 }
 
 fn specifiers(source: &str) -> impl Iterator<Item = &str> {
@@ -181,36 +197,41 @@ fn kebab_case(name: &str) -> String {
     kebab
 }
 
-fn uses_tag(source: &str, tag: &str) -> bool {
-    source.match_indices(&format!("<{tag}")).any(|(start, found)| {
-        source[start + found.len()..]
+fn tags(source: &str) -> impl Iterator<Item = &str> {
+    source.split('<').skip(1).filter_map(|rest| {
+        let end = rest.find(|next: char| !(next.is_ascii_alphanumeric() || next == '-'))?;
+        let (tag, after) = rest.split_at(end);
+        after
             .starts_with(|next: char| next.is_whitespace() || next == '/' || next == '>')
+            .then_some(tag)
     })
 }
 
-fn importers(sources: &Sources, framework: Framework) -> BTreeMap<&str, Vec<&str>> {
-    let mut importers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    let tagged: Vec<(&str, [String; 2])> = sources
+fn importers(
+    sources: &Sources,
+    framework: Framework,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<BTreeMap<String, BTreeSet<String>>> {
+    let components: BTreeMap<String, &str> = sources
         .keys()
         .filter(|_| matches!(framework, Framework::Nuxt))
         .filter_map(|file| {
             let name = NUXT_COMPONENTS.iter().find_map(|root| file.strip_prefix(root))?;
             let name = pascal_case(split_extension(name)?.0);
-            let kebab = kebab_case(&name);
-            Some((file.as_str(), [name, kebab]))
+            Some([(kebab_case(&name), file.as_str()), (name, file.as_str())])
         })
+        .flatten()
         .collect();
+    let mut importers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (file, source) in sources {
+        checkpoint()?;
         let imported = specifiers(source).filter_map(|found| resolve(sources, file, found));
-        let used = tagged
-            .iter()
-            .filter(|(_, tags)| tags.iter().any(|tag| uses_tag(source, tag)))
-            .map(|(component, _)| *component);
+        let used = tags(source).filter_map(|tag| components.get(tag).copied());
         for target in imported.chain(used) {
-            importers.entry(target).or_default().push(file);
+            importers.entry(target.to_owned()).or_default().insert(file.clone());
         }
     }
-    importers
+    Ok(importers)
 }
 
 fn joined<'a>(segments: impl Iterator<Item = &'a str>) -> String {

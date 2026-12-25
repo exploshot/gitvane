@@ -11,7 +11,7 @@ use workspace_runtime::preview_configuration::{
     parse_preview_yaml, preview_configuration, write_preview_configuration,
 };
 use workspace_runtime::preview_guest_layers::required_layers;
-use workspace_runtime::preview_routes::preview_file_routes;
+use workspace_runtime::preview_routes::RouteIndex;
 
 const GUEST_COMMANDS: &str = include_str!("../../../nix/guest-commands.json");
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -168,8 +168,9 @@ fn routes(files: &[(&str, &str)], changed: &str) -> Vec<(String, bool)> {
     let (directory, repository) = fixture();
     let revision = commit(&repository, files);
     let path = directory.path().to_str().expect("path");
-    preview_file_routes(path, &revision, "web/", changed)
+    RouteIndex::read(path, &revision, "web/", &|| Ok(()))
         .expect("routes")
+        .showing(changed)
         .into_iter()
         .map(|found| (found.route, found.openable))
         .collect()
@@ -204,4 +205,9 @@ fn a_changed_file_leads_to_the_route_files_that_import_it() {
     ];
     assert_eq!(routes(&nuxt, "web/components/shop/Card.vue"), [("/".to_owned(), true)]);
     assert!(routes(&nuxt, "server/main.rs").is_empty());
+    let (directory, repository) = fixture();
+    let revision = commit(&repository, &nuxt);
+    let path = directory.path().to_str().expect("path");
+    let cancelled = || Err(shared_errors::Error::ReviewAnalysisCancelled);
+    RouteIndex::read(path, &revision, "web/", &cancelled).expect_err("a cancelled read ends");
 }

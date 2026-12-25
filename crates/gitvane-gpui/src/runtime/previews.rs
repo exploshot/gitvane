@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::AtomicBool;
 use workspace_runtime::preview_routes::PreviewFileRoute;
 
 impl RepositoryRuntime {
@@ -99,9 +100,10 @@ impl RepositoryRuntime {
         revision: String,
         source_prefix: String,
         file: String,
+        cancel: Arc<AtomicBool>,
     ) -> RuntimeFuture<Vec<PreviewFileRoute>> {
         self.preview_operation(move |service, _| {
-            preview_host::file_routes(service, path, revision, source_prefix, file)
+            preview_host::file_routes(service, path, revision, source_prefix, file, cancel)
         })
     }
 

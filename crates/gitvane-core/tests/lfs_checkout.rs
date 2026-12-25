@@ -1539,8 +1539,10 @@ fn runs_as_child(test: &str) -> bool {
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     command.args(["--exact", test]).env(REMOTE_CHILD, "1");
     command.env(GLOBAL_CONFIG, directory.path().join("gitconfig"));
+    let trusted = directory.path().join("trusted.pem");
+    std::fs::write(&trusted, b"").unwrap();
     for variable in CERTIFICATE_VARIABLES {
-        command.env(variable, directory.path().join("trusted.pem"));
+        command.env(variable, &trusted);
     }
     let output = command.output().unwrap();
     let report = String::from_utf8_lossy(&output.stdout);

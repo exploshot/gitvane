@@ -50,6 +50,30 @@ pub fn line_rows(chars: usize, columns: Option<usize>) -> usize {
     }
 }
 
+pub fn wrapped_rows(
+    source: &str,
+    columns: Option<usize>,
+    char_width: impl Fn(char) -> usize,
+) -> Vec<String> {
+    let Some(columns) = columns.filter(|columns| *columns > 0) else {
+        return vec![source.to_owned()];
+    };
+    let mut rows = Vec::new();
+    let mut current = String::new();
+    let mut used = 0_usize;
+    for character in source.chars() {
+        let width = char_width(character);
+        if used > 0 && used + width > columns {
+            rows.push(std::mem::take(&mut current));
+            used = 0;
+        }
+        current.push(character);
+        used += width;
+    }
+    rows.push(current);
+    rows
+}
+
 pub fn char_count(text: &str) -> usize {
     text.chars().count()
 }

@@ -276,9 +276,8 @@ impl AppShell {
         let Some(session) = tab.session().cloned() else {
             return;
         };
-        let directory = tab.directory().to_path_buf();
         let font_size_px = theme::palette().font_size_px;
-        let view = cx.new(|cx| TerminalView::new(id, session, directory, font_size_px, cx));
+        let view = cx.new(|cx| TerminalView::new(id, session, font_size_px, cx));
         self.apply_terminal_palette(&view, cx);
         cx.subscribe(&view, move |this, _, event: &TerminalViewEvent, cx| {
             this.handle_terminal_event(id, event, cx)
@@ -408,7 +407,7 @@ impl AppShell {
                 );
                 let detail = match error.validation_reason() {
                     Some(reason) => reason.to_owned(),
-                    None => error.to_string(),
+                    None => copy::terminal_error_message(error).to_owned(),
                 };
                 self.messages.update(cx, |messages, cx| {
                     messages.push_keyed(key, copy::TERMINAL_INPUT_REJECTED, Some(detail), cx)

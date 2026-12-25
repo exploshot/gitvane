@@ -69,34 +69,61 @@ pub struct PastePreview {
     pub lines: Vec<PastePreviewLine>,
 }
 
-fn push_space_run(text: &mut String, count: usize) {
+fn is_run_whitespace(character: char) -> bool {
+    matches!(
+        character,
+        ' ' | '\t' | '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+    )
+}
+
+fn whitespace_run_label(character: char) -> String {
+    match character {
+        ' ' => "spaces".to_owned(),
+        '\t' => "tabs".to_owned(),
+        other => format!("U+{:04X}", u32::from(other)),
+    }
+}
+
+fn push_whitespace_run(text: &mut String, character: char, count: usize) {
     if count == 0 {
         return;
     }
-    if count >= crate::limits::PASTE_PREVIEW_SPACE_RUN_THRESHOLD {
-        text.push_str(&format!("[{count} spaces]"));
-    } else {
-        text.push_str(&" ".repeat(count));
+    if count >= crate::limits::PASTE_PREVIEW_RUN_THRESHOLD {
+        text.push_str(&format!("[{count} {}]", whitespace_run_label(character)));
+        return;
+    }
+    for _ in 0..count {
+        text.push(character);
     }
 }
 
 fn render_preview_line(line: &str) -> PastePreviewLine {
     let mut text = String::with_capacity(line.len());
-    let mut space_run = 0_usize;
+    let mut run: Option<(char, usize)> = None;
     for character in line.chars() {
-        if character == ' ' {
-            space_run += 1;
+        if is_run_whitespace(character) {
+            run = match run {
+                Some((previous, count)) if previous == character => Some((previous, count + 1)),
+                Some((previous, count)) => {
+                    push_whitespace_run(&mut text, previous, count);
+                    Some((character, 1))
+                }
+                None => Some((character, 1)),
+            };
             continue;
         }
-        push_space_run(&mut text, space_run);
-        space_run = 0;
+        if let Some((previous, count)) = run.take() {
+            push_whitespace_run(&mut text, previous, count);
+        }
         if is_direction_or_invisible(character) {
             text.push_str(&format!("U+{:04X}", u32::from(character)));
         } else {
             text.push(character);
         }
     }
-    push_space_run(&mut text, space_run);
+    if let Some((previous, count)) = run {
+        push_whitespace_run(&mut text, previous, count);
+    }
     PastePreviewLine { text }
 }
 

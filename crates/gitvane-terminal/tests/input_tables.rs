@@ -235,15 +235,28 @@ fn paste_table_preserves_lines_and_blocks_embedded_terminators() {
     let preview = crate::paste::needs_confirmation(&confirmable_long_line).unwrap();
     assert_eq!(preview.lines.len(), 2);
     assert_eq!(preview.lines[0].text.chars().count(), long_line.chars().count());
-    let run = crate::limits::PASTE_PREVIEW_SPACE_RUN_THRESHOLD + 5;
+    let run = crate::limits::PASTE_PREVIEW_RUN_THRESHOLD + 5;
     let long_spaces = " ".repeat(run);
     let space_preview = crate::paste::needs_confirmation(&format!("{long_spaces}tail\ra")).unwrap();
     assert_eq!(space_preview.lines[0].text, format!("[{run} spaces]tail"));
-    let short = crate::limits::PASTE_PREVIEW_SPACE_RUN_THRESHOLD - 1;
+    let short = crate::limits::PASTE_PREVIEW_RUN_THRESHOLD - 1;
     let short_spaces = " ".repeat(short);
     let short_preview =
         crate::paste::needs_confirmation(&format!("{short_spaces}tail\ra")).unwrap();
     assert_eq!(short_preview.lines[0].text, format!("{short_spaces}tail"));
+    let long_tabs = "\t".repeat(run);
+    let tab_preview = crate::paste::needs_confirmation(&format!("{long_tabs}tail\ra")).unwrap();
+    assert_eq!(tab_preview.lines[0].text, format!("[{run} tabs]tail"));
+    let long_nbsp = "\u{00A0}".repeat(run);
+    let nbsp_preview = crate::paste::needs_confirmation(&format!("{long_nbsp}tail\ra")).unwrap();
+    assert_eq!(nbsp_preview.lines[0].text, format!("[{run} U+00A0]tail"));
+    let long_ideographic_space = "\u{3000}".repeat(run);
+    let ideographic_preview =
+        crate::paste::needs_confirmation(&format!("{long_ideographic_space}tail\ra")).unwrap();
+    assert_eq!(ideographic_preview.lines[0].text, format!("[{run} U+3000]tail"));
+    let mixed = format!("{}x{}", " ".repeat(run), "\t".repeat(run));
+    let mixed_preview = crate::paste::needs_confirmation(&format!("{mixed}tail\ra")).unwrap();
+    assert_eq!(mixed_preview.lines[0].text, format!("[{run} spaces]x[{run} tabs]tail"));
 }
 
 #[test]

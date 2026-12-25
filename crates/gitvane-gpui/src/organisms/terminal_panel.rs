@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString,
     Window, div, px, rgb,
 };
-use unicode_width::UnicodeWidthChar;
+use unicode_width::UnicodeWidthStr;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, action_press,
@@ -23,7 +23,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     ConsequenceView, ManagementConfirmation, RowHeights, TerminalPanelAction, TerminalTab,
-    TerminalTabId, TerminalTabStatus, TerminalTabs, columns_for,
+    TerminalTabId, TerminalTabStatus, TerminalTabs, columns_for, wrapped_rows,
 };
 use crate::organisms::{ModalSections, ModalShell, labelled_confirmation, modal_bar, modal_shell};
 use crate::theme;
@@ -325,41 +325,25 @@ fn paste_preview_columns() -> Option<usize> {
     )
 }
 
+const PASTE_TAB_DISPLAY_WIDTH: usize = 8;
+
 fn cell_width(character: char) -> usize {
-    UnicodeWidthChar::width(character).unwrap_or(0)
+    if character == '\t' {
+        return PASTE_TAB_DISPLAY_WIDTH;
+    }
+    UnicodeWidthStr::width(character.encode_utf8(&mut [0; 4]) as &str)
 }
 
-fn display_width(text: &str) -> usize {
-    text.chars().map(cell_width).sum()
+fn wrapped_paste_line_rows(source: &str, columns: Option<usize>) -> Vec<String> {
+    wrapped_rows(source, columns, cell_width)
 }
 
 fn paste_line_rows(text: &str, columns: Option<usize>) -> usize {
-    match columns {
-        Some(columns) if columns > 0 => display_width(text).div_ceil(columns).max(1),
-        _ => 1,
-    }
-}
-
-fn wrap_paste_line(source: &str, columns: Option<usize>) -> String {
-    let Some(columns) = columns.filter(|columns| *columns > 0) else {
-        return source.to_owned();
-    };
-    let mut text = String::with_capacity(source.len());
-    let mut used = 0_usize;
-    for character in source.chars() {
-        let width = cell_width(character);
-        if used > 0 && used + width > columns {
-            text.push('\n');
-            used = 0;
-        }
-        text.push(character);
-        used += width;
-    }
-    text
+    wrapped_paste_line_rows(text, columns).len()
 }
 
 fn paste_preview_row(line: &PastePreviewLine, columns: Option<usize>) -> AnyElement {
-    let text = wrap_paste_line(&line.text, columns);
+    let rows = wrapped_paste_line_rows(&line.text, columns);
     div()
         .flex()
         .flex_col()
@@ -367,9 +351,10 @@ fn paste_preview_row(line: &PastePreviewLine, columns: Option<usize>) -> AnyElem
         .px(px(theme::SPACE_12_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
-        .children(text.split('\n').map(|segment| {
-            div().h(px(theme::TERMINAL_PASTE_LINE_HEIGHT_PX)).child(segment.to_owned())
-        }))
+        .children(
+            rows.into_iter()
+                .map(|segment| div().h(px(theme::TERMINAL_PASTE_LINE_HEIGHT_PX)).child(segment)),
+        )
         .into_any_element()
 }
 

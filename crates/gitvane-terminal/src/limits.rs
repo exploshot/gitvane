@@ -26,5 +26,5 @@ pub const SYNC_UPDATE_HOLD: Duration = Duration::from_millis(150);
 pub const MAX_FOREGROUND_NAME_CHARS: usize = 32;
 pub const SEARCH_BATCH_LINES: usize = 500;
 pub const MAX_PASTE_PREVIEW_CHARS: usize = 200_000;
-pub const PASTE_PREVIEW_SPACE_RUN_THRESHOLD: usize = 8;
+pub const PASTE_PREVIEW_RUN_THRESHOLD: usize = 8;
 pub const READ_BYTES: usize = 65_536;

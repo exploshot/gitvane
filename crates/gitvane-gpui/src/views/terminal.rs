@@ -41,7 +41,6 @@ pub enum TerminalViewEvent {
 pub struct TerminalView {
     id: TerminalTabId,
     session: Session,
-    directory: PathBuf,
     snapshot: Rc<gitvane_terminal::ScreenSnapshot>,
     size: GridSize,
     glyph_size_px: (f32, f32),
@@ -88,7 +87,6 @@ impl TerminalView {
     pub fn new(
         id: TerminalTabId,
         session: Session,
-        directory: PathBuf,
         font_size_px: f32,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -106,7 +104,6 @@ impl TerminalView {
         Self {
             id,
             session,
-            directory,
             snapshot: Rc::new(gitvane_terminal::ScreenSnapshot::default()),
             size: GridSize { columns: 0, rows: 0, cell_width: 0, cell_height: 0 },
             glyph_size_px: (0.0, 0.0),

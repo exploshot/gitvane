@@ -5,15 +5,15 @@ use gitvane_gpui::shortcuts::{
     APP_SHELL_CONTEXT, CANCEL_DIALOG_ID, CLOSE_TAB_ID, COMMIT_STAGED_ID, CONFIRM_DIALOG_ID, Chord,
     DIFF_NEXT_HUNK_ID, DIFF_PREVIOUS_HUNK_ID, FOCUS_SEARCH_ID, ISSUE_OPEN_IN_PROVIDER_ID,
     ISSUE_START_WORK_ID, MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, MOVE_TAB_LEFT_ID,
-    MOVE_TAB_RIGHT_ID, NEW_TAB_ID, OPEN_COMMAND_PALETTE_ID, OPEN_SHORTCUTS_ID,
+    MOVE_TAB_RIGHT_ID, NEW_TAB_ID, OPEN_COMMAND_PALETTE_ID, OPEN_SETTINGS_ID, OPEN_SHORTCUTS_ID,
     PULL_REQUEST_APPROVE_ID, Platform, REFRESH_REPOSITORY_ID, REVIEW_APPROVE_ID,
     REVIEW_AUTO_MERGE_ID, REVIEW_COMMENT_ID, REVIEW_FIT_ID, REVIEW_MERGE_ID, REVIEW_NEXT_FILE_ID,
     REVIEW_NEXT_PULL_REQUEST_ID, REVIEW_NEXT_STACK_ID, REVIEW_PREVIOUS_FILE_ID,
     REVIEW_PREVIOUS_PULL_REQUEST_ID, REVIEW_PREVIOUS_STACK_ID, REVIEW_REQUEST_CHANGES_ID,
     REVIEW_SHORTCUT_SHEET_ID, REVIEW_SHOW_CONSTELLATION_ID, REVIEW_SHOW_FILES_ID, REVIEW_SUBMIT_ID,
     REVIEW_TOGGLE_NODE_ID, REVIEW_TOGGLE_REVIEWED_ID, REVIEW_TOGGLE_TREE_ID, STAGE_SELECTED_ID,
-    ShortcutEntry, ShortcutRegistry, TOGGLE_BLAME_ID, TOGGLE_TERMINAL_ID, UNSTAGE_SELECTED_ID,
-    capture_component_bindings, rebind_keys,
+    ShortcutRegistry, TOGGLE_BLAME_ID, TOGGLE_TERMINAL_ID, UNSTAGE_SELECTED_ID, ZOOM_IN_ID,
+    ZOOM_OUT_ID, ZOOM_RESET_ID, capture_component_bindings, rebind_keys,
 };
 use gpui::{App, KeyContext, Keystroke, OperatingSystem, TestAppContext};
 use pull_request_support::pull_request;
@@ -245,22 +245,30 @@ fn bound_in_context(cx: &App, keystroke: &str, stack: &[KeyContext]) -> bool {
     !bindings.is_empty()
 }
 
-fn claimed_by_terminal(chord: &Chord) -> bool {
-    chord.primary && !chord.alt && !chord.shift && matches!(chord.key.as_str(), "w" | "t" | "f")
-}
+const OTHER_TERMINAL_EXEMPT_IDS: &[&str] = &[TOGGLE_TERMINAL_ID, OPEN_COMMAND_PALETTE_ID];
 
-fn terminal_exempt(platform: Platform, entry: &ShortcutEntry, chord: &Chord) -> bool {
-    entry.id == TOGGLE_TERMINAL_ID
-        || (entry.id == OPEN_COMMAND_PALETTE_ID && chord.shift)
-        || (platform == Platform::Mac
-            && chord.primary
-            && entry.group != copy::SHORTCUT_GROUP_REPO_ACTIONS
-            && !claimed_by_terminal(chord))
+const MAC_TERMINAL_EXEMPT_IDS: &[&str] = &[
+    TOGGLE_TERMINAL_ID,
+    OPEN_COMMAND_PALETTE_ID,
+    OPEN_SETTINGS_ID,
+    OPEN_SHORTCUTS_ID,
+    ZOOM_IN_ID,
+    ZOOM_OUT_ID,
+    ZOOM_RESET_ID,
+    CONFIRM_DIALOG_ID,
+];
+
+fn hand_written_exempt_ids(platform: Platform) -> &'static [&'static str] {
+    match platform {
+        Platform::Other => OTHER_TERMINAL_EXEMPT_IDS,
+        Platform::Mac => MAC_TERMINAL_EXEMPT_IDS,
+    }
 }
 
 fn assert_every_binding_matches_terminal_exemption(platform: Platform) -> usize {
     let cx = TestAppContext::single();
     let mut checked = 0;
+    let exempt_ids = hand_written_exempt_ids(platform);
     cx.update(|cx| {
         gpui_component::init(cx);
         capture_component_bindings(cx);
@@ -274,15 +282,19 @@ fn assert_every_binding_matches_terminal_exemption(platform: Platform) -> usize 
             let Some(chord) = entry.chord.clone() else { continue };
             checked += 1;
             let keystroke = chord.keystroke(platform);
-            let exempt = terminal_exempt(platform, entry, &chord);
+            let exempt = exempt_ids.contains(&entry.id);
             let bound = bound_in_context(cx, &keystroke, &terminal_stack);
             assert!(
                 !bound || exempt,
-                "{} is bound inside the terminal without a terminal exemption",
+                "{} is bound inside the terminal but is not on the hand-written exempt list",
                 entry.id
             );
             if exempt && entry.context.is_none() {
-                assert!(bound, "{} is exempt but was not bound inside the terminal", entry.id);
+                assert!(
+                    bound,
+                    "{} is on the hand-written exempt list but was not bound inside the terminal",
+                    entry.id
+                );
             }
         }
     });

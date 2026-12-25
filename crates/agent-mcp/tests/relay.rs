@@ -245,6 +245,8 @@ struct AskingRun {
     waiting: Arc<WaitingToolCalls>,
     channel: FakeChannel,
     guest: mpsc::Sender<Vec<u8>>,
+    _store: Arc<store::SqlStore>,
+    _profile: tempfile::TempDir,
 }
 
 impl AskingRun {
@@ -255,6 +257,7 @@ impl AskingRun {
     async fn resume(audit: FakeAudit) -> Self {
         let asks = ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
         let (guest, incoming) = mpsc::channel(1);
+        let (profile, store) = open_store();
         let run = Self {
             authority: AskingAuthority {
                 decision: Arc::new(Mutex::new(asks)),
@@ -262,7 +265,9 @@ impl AskingRun {
             },
             executor: FakeExecutor::default(),
             audit,
-            waiting: Arc::default(),
+            waiting: waiting_calls(&store),
+            _store: store,
+            _profile: profile,
             channel: FakeChannel::new(run(), vm(), Vec::new()),
             guest,
         };
@@ -531,12 +536,23 @@ impl ToolAudit for FakeAudit {
     }
 }
 
+fn open_store() -> (tempfile::TempDir, Arc<store::SqlStore>) {
+    let profile = tempfile::tempdir().expect("profile");
+    let store = Arc::new(store::open_app_sql_store(profile.path()).expect("store"));
+    (profile, store)
+}
+
+fn waiting_calls(store: &Arc<store::SqlStore>) -> Arc<WaitingToolCalls> {
+    WaitingToolCalls::observing(store).expect("waiting calls")
+}
+
 fn server(
     authority: FakeAuthority,
     executor: FakeExecutor,
     audit: FakeAudit,
 ) -> GitVaneToolServer<FakeAuthority, FakeExecutor, FakeAudit> {
-    GitVaneToolServer::new(authority, executor, audit, Arc::default())
+    let (_profile, store) = open_store();
+    GitVaneToolServer::new(authority, executor, audit, waiting_calls(&store))
 }
 
 trait BoundedServer {
@@ -1096,7 +1112,7 @@ async fn bus_inbox_refuses_other_run_and_audits_denial() {
         FakeAuthority::new(ToolDecision::Allowed),
         executor.clone(),
         audit.clone(),
-        Arc::default(),
+        waiting_calls(&open_store().1),
     )
     .serve_bounded_channel(
         channel,
@@ -1128,7 +1144,7 @@ async fn executed_call_error_is_audited_after_persisted_attempt() {
         FakeAuthority::new(ToolDecision::Allowed),
         FailingExecutor(audit.clone()),
         audit.clone(),
-        Arc::default(),
+        waiting_calls(&open_store().1),
     )
     .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
     .await;
@@ -1193,7 +1209,7 @@ async fn escape_heavy_output_is_rejected_and_audited_with_bounded_reply() {
         FakeAuthority::new(ToolDecision::Allowed),
         LargeExecutor,
         audit.clone(),
-        Arc::default(),
+        waiting_calls(&open_store().1),
     )
     .serve_bounded_channel(channel, grant(vec![GitVaneTool::CommitDiff]))
     .await

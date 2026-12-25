@@ -1,4 +1,5 @@
 mod content;
+mod renames;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -9,8 +10,8 @@ use git2::{ErrorCode, FileFavor, ObjectType, Oid, Repository, Tree, TreeWalkMode
 use shared_errors::Error;
 
 use content::{
-    ConflictStyle, ContentMergeRequest, ContentSide, MODE_BLOB, MODE_EXECUTABLE, MODE_TREE,
-    MergeAttribute, blob_bytes, conflict_style_from_config, driver_command, is_binary,
+    ConflictStyle, ContentMergeRequest, ContentSide, MODE_BLOB, MODE_COMMIT, MODE_EXECUTABLE,
+    MODE_TREE, MergeAttribute, blob_bytes, conflict_style_from_config, driver_command, is_binary,
     marker_size_for, merge_attribute_for, merge_blob_content,
 };
 
@@ -28,6 +29,9 @@ const INDEX_STAGE_MASK: u16 = 0x3000;
 const EMPTY_BASE_LABEL: &str = "merged common ancestors";
 const NO_MERGE_BASE_COMMITS: &str = "merge base commit list is empty";
 const SHORT_LABEL_LEN: usize = 7;
+const MARKER_SIZE_DEPTH_STEP: u16 = 2;
+const MAX_VIRTUAL_BASE_DEPTH: u16 = 64;
+const VIRTUAL_BASE_DEPTH_EXCEEDED: &str = "merge base recursion exceeded the depth limit";
 
 pub(crate) struct MergeSide {
     pub(crate) tree: Oid,
@@ -66,6 +70,13 @@ struct MergeContext<'a> {
     their_label: &'a str,
     base_label: &'a str,
     checkpoint: &'a dyn Fn() -> Result<(), Error>,
+    depth: u16,
+}
+
+impl MergeContext<'_> {
+    fn recording(&self) -> bool {
+        self.depth == 0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,13 +98,24 @@ pub(crate) fn merge_trees(
     request: &MergeRequest,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<TreeMerge, Error> {
-    let (base_tree, base_label) = resolve_base(repo, policy, &request.base, checkpoint)?;
+    merge_trees_at_depth(repo, policy, request, 0, checkpoint)
+}
+
+fn merge_trees_at_depth(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    request: &MergeRequest,
+    depth: u16,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<TreeMerge, Error> {
+    let (base_tree, base_label) = resolve_base(repo, policy, &request.base, depth, checkpoint)?;
     let ours_tree = find_tree(repo, request.ours.tree)?;
     let theirs_tree = find_tree(repo, request.theirs.tree)?;
     let style = conflict_style_from_config(repo)?;
     let base_entries = flatten_tree(&base_tree)?;
     let ours_entries = flatten_tree(&ours_tree)?;
     let theirs_entries = flatten_tree(&theirs_tree)?;
+    let mut renamed = renames::detect(repo, &base_entries, &ours_entries, &theirs_entries)?;
     let mut paths: BTreeSet<Vec<u8>> = BTreeSet::new();
     paths.extend(base_entries.keys().cloned());
     paths.extend(ours_entries.keys().cloned());
@@ -109,14 +131,27 @@ pub(crate) fn merge_trees(
         their_label: &request.theirs.label,
         base_label: &base_label,
         checkpoint,
+        depth,
     };
     let mut acc = MergeAccumulator {
         result: &mut result,
         conflicts: &mut conflicts,
         messages: &mut messages,
     };
+    renames::apply(
+        &ctx,
+        &mut renamed,
+        &base_entries,
+        &ours_entries,
+        &theirs_entries,
+        &mut paths,
+        &mut acc,
+    )?;
     for path in &paths {
         checkpoint()?;
+        if renamed.handled.contains(path.as_slice()) {
+            continue;
+        }
         let entries = PathEntries {
             base: base_entries.get(path).copied(),
             ours: ours_entries.get(path).copied(),
@@ -124,6 +159,7 @@ pub(crate) fn merge_trees(
         };
         classify_path(&ctx, path, entries, &mut acc)?;
     }
+    resolve_type_clashes(&ctx, &base_entries, &ours_entries, &theirs_entries, &mut acc);
     let tree = build_tree(repo, &result)?;
     Ok(TreeMerge { tree, conflicts, messages })
 }
@@ -167,28 +203,70 @@ pub(crate) fn apply_merge(
             Err(error) => Err(git_err(OPERATION, error)),
         }
     })?;
+    crate::operation_state::write_worktree_ref(
+        repo,
+        policy,
+        crate::operation_state::WorktreeRef::AutoMerge,
+        merge.tree,
+    )?;
     worktree_update::notify_index_changed(repo, policy, true, false)?;
     Ok(())
+}
+
+pub(crate) fn conflicts_message_block(merge: &TreeMerge) -> Vec<u8> {
+    if merge.conflicts.is_empty() {
+        return Vec::new();
+    }
+    let mut block = Vec::new();
+    block.extend_from_slice(b"Conflicts:\n");
+    for conflict in &merge.conflicts {
+        block.extend_from_slice(b"\t");
+        block.extend_from_slice(&conflict.path);
+        block.push(b'\n');
+    }
+    block
 }
 
 fn resolve_base<'repo>(
     repo: &'repo Repository,
     policy: GitEnvironmentPolicy,
     base: &MergeBase,
+    depth: u16,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(Tree<'repo>, String), Error> {
     match base {
         MergeBase::Tree { tree, label } => Ok((find_tree(repo, *tree)?, label.clone())),
-        MergeBase::Commits(commits) => resolve_commit_base(repo, policy, commits, checkpoint),
+        MergeBase::Commits(commits) => {
+            let (tree_oid, label) = virtual_base(repo, policy, commits, depth, checkpoint)?;
+            Ok((find_tree(repo, tree_oid)?, label))
+        }
     }
 }
 
-fn resolve_commit_base<'repo>(
-    repo: &'repo Repository,
+fn virtual_base(
+    repo: &Repository,
     policy: GitEnvironmentPolicy,
     commits: &[Oid],
+    depth: u16,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<(Tree<'repo>, String), Error> {
+) -> Result<(Oid, String), Error> {
+    if depth > MAX_VIRTUAL_BASE_DEPTH {
+        return Err(Error::Validation { reason: VIRTUAL_BASE_DEPTH_EXCEEDED.to_owned() });
+    }
+    if commits.is_empty() {
+        return Ok((write_empty_tree(repo)?, String::new()));
+    }
+    if commits.len() == 1 {
+        return Ok((commit_tree_oid(repo, commits[0])?, short_label(commits[0])));
+    }
+    checkpoint()?;
+    let inner_bases = repo.merge_bases_many(commits).map_err(|error| git_err(OPERATION, error))?;
+    let inner: Vec<Oid> = inner_bases.to_vec();
+    let (inner_tree_oid, inner_label) = if inner.len() >= commits.len() {
+        (write_empty_tree(repo)?, String::new())
+    } else {
+        virtual_base(repo, policy, &inner, depth + 1, checkpoint)?
+    };
     let mut remaining = commits.iter();
     let Some(&first) = remaining.next() else {
         return Err(Error::Validation { reason: NO_MERGE_BASE_COMMITS.to_owned() });
@@ -201,17 +279,16 @@ fn resolve_commit_base<'repo>(
         if next_tree_oid == tree_oid {
             continue;
         }
-        let empty_tree_oid = write_empty_tree(repo)?;
         let request = MergeRequest {
-            base: MergeBase::Tree { tree: empty_tree_oid, label: String::new() },
+            base: MergeBase::Tree { tree: inner_tree_oid, label: inner_label.clone() },
             ours: MergeSide { tree: tree_oid, label: label.clone() },
             theirs: MergeSide { tree: next_tree_oid, label: short_label(next) },
         };
-        let synthesized = merge_trees(repo, policy, &request, checkpoint)?;
+        let synthesized = merge_trees_at_depth(repo, policy, &request, depth + 1, checkpoint)?;
         tree_oid = synthesized.tree;
         label = EMPTY_BASE_LABEL.to_owned();
     }
-    Ok((find_tree(repo, tree_oid)?, label))
+    Ok((tree_oid, label))
 }
 
 fn commit_tree_oid(repo: &Repository, commit: Oid) -> Result<Oid, Error> {
@@ -288,30 +365,79 @@ fn classify_path(
     handle_conflict(ctx, path, entries, acc)
 }
 
+fn record_conflict(
+    ctx: &MergeContext<'_>,
+    path: &[u8],
+    entries: PathEntries,
+    kept: Option<(Oid, i32)>,
+    message: String,
+    acc: &mut MergeAccumulator<'_>,
+) {
+    if ctx.recording() {
+        acc.messages.push(message);
+        acc.conflicts.push(ConflictStages {
+            path: path.to_vec(),
+            entries: [
+                stage_entry(entries.base),
+                stage_entry(entries.ours),
+                stage_entry(entries.theirs),
+            ],
+        });
+    }
+    match kept {
+        Some(entry) => {
+            acc.result.insert(path.to_vec(), entry);
+        }
+        None => {
+            acc.result.remove(path);
+        }
+    }
+}
+
+fn record_clean(
+    ctx: &MergeContext<'_>,
+    path: &[u8],
+    entry: (Oid, i32),
+    acc: &mut MergeAccumulator<'_>,
+) {
+    acc.result.insert(path.to_vec(), entry);
+    if ctx.recording() {
+        acc.messages.push(format!("Auto-merging {}", path_text(path)));
+    }
+}
+
 fn handle_conflict(
     ctx: &MergeContext<'_>,
     path: &[u8],
     entries: PathEntries,
     acc: &mut MergeAccumulator<'_>,
 ) -> Result<(), Error> {
-    let PathEntries { ours, theirs, .. } = entries;
+    let PathEntries { base, ours, theirs } = entries;
     if let Some(theirs_entry) = theirs {
         if ours.is_none() {
-            acc.messages.push(format!(
+            let message = format!(
                 "CONFLICT (modify/delete): {} deleted in {} and modified in {}. Version {} of {} left in tree.",
-                path_text(path), ctx.our_label, ctx.their_label, ctx.their_label, path_text(path),
-            ));
-            push_conflict(path, entries, Some(theirs_entry), acc);
+                path_text(path),
+                ctx.our_label,
+                ctx.their_label,
+                ctx.their_label,
+                path_text(path),
+            );
+            record_conflict(ctx, path, entries, Some(theirs_entry), message, acc);
             return Ok(());
         }
     }
     if let Some(ours_entry) = ours {
         if theirs.is_none() {
-            acc.messages.push(format!(
+            let message = format!(
                 "CONFLICT (modify/delete): {} deleted in {} and modified in {}. Version {} of {} left in tree.",
-                path_text(path), ctx.their_label, ctx.our_label, ctx.our_label, path_text(path),
-            ));
-            push_conflict(path, entries, Some(ours_entry), acc);
+                path_text(path),
+                ctx.their_label,
+                ctx.our_label,
+                ctx.our_label,
+                path_text(path),
+            );
+            record_conflict(ctx, path, entries, Some(ours_entry), message, acc);
             return Ok(());
         }
     }
@@ -319,16 +445,12 @@ fn handle_conflict(
         return Ok(());
     };
     if ours_mode != theirs_mode || !is_regular_mode(ours_mode) || !is_regular_mode(theirs_mode) {
-        acc.messages.push(format!("CONFLICT (file mode or type): {}", path_text(path)));
-        push_conflict(path, entries, Some((ours_oid, ours_mode)), acc);
-        return Ok(());
+        return handle_mode_or_type_conflict(ctx, path, entries, acc);
     }
     let attribute = merge_attribute_for(ctx.repo, path)?;
     let (driver_name, favor) = match attribute {
         MergeAttribute::Binary => {
-            acc.messages.push(format!("CONFLICT (binary): Merge conflict in {}", path_text(path)));
-            push_conflict(path, entries, Some((ours_oid, ours_mode)), acc);
-            return Ok(());
+            return handle_binary_conflict(ctx, path, entries, ours_oid, ours_mode, acc);
         }
         MergeAttribute::Driver(name) => (Some(name), FileFavor::Normal),
         MergeAttribute::Text => (None, FileFavor::Normal),
@@ -342,12 +464,105 @@ fn handle_conflict(
         let ours_bytes = blob_bytes(ctx.repo, ours_oid)?;
         let theirs_bytes = blob_bytes(ctx.repo, theirs_oid)?;
         if is_binary(&ours_bytes) || is_binary(&theirs_bytes) {
-            acc.messages.push(format!("CONFLICT (binary): Merge conflict in {}", path_text(path)));
-            push_conflict(path, entries, Some((ours_oid, ours_mode)), acc);
-            return Ok(());
+            return handle_binary_conflict(ctx, path, entries, ours_oid, ours_mode, acc);
         }
     }
     content_merge_and_record(ctx, path, entries, favor, acc)
+}
+
+fn handle_binary_conflict(
+    ctx: &MergeContext<'_>,
+    path: &[u8],
+    entries: PathEntries,
+    ours_oid: Oid,
+    ours_mode: i32,
+    acc: &mut MergeAccumulator<'_>,
+) -> Result<(), Error> {
+    if !ctx.recording() {
+        acc.result.insert(path.to_vec(), (ours_oid, ours_mode));
+        return Ok(());
+    }
+    let message = format!("CONFLICT (binary): Merge conflict in {}", path_text(path));
+    record_conflict(ctx, path, entries, Some((ours_oid, ours_mode)), message, acc);
+    Ok(())
+}
+
+fn handle_mode_or_type_conflict(
+    ctx: &MergeContext<'_>,
+    path: &[u8],
+    entries: PathEntries,
+    acc: &mut MergeAccumulator<'_>,
+) -> Result<(), Error> {
+    let (Some((ours_oid, ours_mode)), Some((theirs_oid, theirs_mode))) =
+        (entries.ours, entries.theirs)
+    else {
+        return Ok(());
+    };
+    if ours_mode == theirs_mode && ours_mode == MODE_COMMIT {
+        return handle_submodule_conflict(ctx, path, entries, ours_oid, theirs_oid, acc);
+    }
+    if ours_oid == theirs_oid && ours_mode != theirs_mode {
+        let message = format!("CONFLICT (mode): Merge conflict in {}", path_text(path));
+        record_conflict(ctx, path, entries, Some((ours_oid, ours_mode)), message, acc);
+        return Ok(());
+    }
+    let message = format!("CONFLICT (content): Merge conflict in {}", path_text(path));
+    record_conflict(ctx, path, entries, Some((ours_oid, ours_mode)), message, acc);
+    Ok(())
+}
+
+fn handle_submodule_conflict(
+    ctx: &MergeContext<'_>,
+    path: &[u8],
+    entries: PathEntries,
+    ours_oid: Oid,
+    theirs_oid: Oid,
+    acc: &mut MergeAccumulator<'_>,
+) -> Result<(), Error> {
+    if let Some(resolved) = submodule_descendant(ctx.repo, path, ours_oid, theirs_oid)? {
+        record_clean(ctx, path, (resolved, MODE_COMMIT), acc);
+        return Ok(());
+    }
+    let message = format!("CONFLICT (submodule): Merge conflict in {}", path_text(path));
+    record_conflict(ctx, path, entries, Some((ours_oid, MODE_COMMIT)), message, acc);
+    Ok(())
+}
+
+fn submodule_descendant(
+    repo: &Repository,
+    path: &[u8],
+    ours: Oid,
+    theirs: Oid,
+) -> Result<Option<Oid>, Error> {
+    let Ok(name) = std::str::from_utf8(path) else {
+        return Ok(None);
+    };
+    let submodule = match repo.find_submodule(name) {
+        Ok(submodule) => submodule,
+        Err(_) => return Ok(None),
+    };
+    let sub_repo = match submodule.open() {
+        Ok(sub_repo) => sub_repo,
+        Err(_) => return Ok(None),
+    };
+    if commit_is_descendant(&sub_repo, theirs, ours)? {
+        return Ok(Some(theirs));
+    }
+    if commit_is_descendant(&sub_repo, ours, theirs)? {
+        return Ok(Some(ours));
+    }
+    Ok(None)
+}
+
+fn commit_is_descendant(repo: &Repository, descendant: Oid, ancestor: Oid) -> Result<bool, Error> {
+    if repo.find_commit(descendant).is_err() || repo.find_commit(ancestor).is_err() {
+        return Ok(false);
+    }
+    match repo.graph_descendant_of(descendant, ancestor) {
+        Ok(value) => Ok(value),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
 }
 
 fn handle_driver_conflict(
@@ -365,9 +580,7 @@ fn handle_driver_conflict(
         let ours_bytes = blob_bytes(ctx.repo, ours_oid)?;
         let theirs_bytes = blob_bytes(ctx.repo, theirs_oid)?;
         if is_binary(&ours_bytes) || is_binary(&theirs_bytes) {
-            acc.messages.push(format!("CONFLICT (binary): Merge conflict in {}", path_text(path)));
-            push_conflict(path, entries, Some((ours_oid, ours_mode)), acc);
-            return Ok(());
+            return handle_binary_conflict(ctx, path, entries, ours_oid, ours_mode, acc);
         }
         return content_merge_and_record(ctx, path, entries, FileFavor::Normal, acc);
     };
@@ -377,7 +590,7 @@ fn handle_driver_conflict(
         Some((oid, _)) => blob_bytes(ctx.repo, oid)?,
         None => Vec::new(),
     };
-    let marker_size = marker_size_for(ctx.repo, path)?;
+    let marker_size = effective_marker_size(ctx, path)?;
     let request = DriverRequest {
         name: driver_name,
         command: &command,
@@ -387,23 +600,31 @@ fn handle_driver_conflict(
         theirs: &theirs_bytes,
         marker_size,
         labels: [ctx.base_label, ctx.our_label, ctx.their_label],
-        recursive: false,
+        recursive: !ctx.recording(),
     };
     let outcome = run_driver(ctx.repo, ctx.policy, request, Some(ctx.checkpoint))?;
     match outcome {
         DriverOutcome::Clean(content) => {
             let blob_oid = ctx.repo.blob(&content).map_err(|error| git_err(OPERATION, error))?;
-            acc.result.insert(path.to_vec(), (blob_oid, ours_mode));
-            acc.messages.push(format!("Auto-merging {}", path_text(path)));
+            record_clean(ctx, path, (blob_oid, ours_mode), acc);
             Ok(())
         }
         DriverOutcome::Conflict(content) => {
             let blob_oid = ctx.repo.blob(&content).map_err(|error| git_err(OPERATION, error))?;
-            acc.messages.push(format!("CONFLICT (content): Merge conflict in {}", path_text(path)));
-            push_conflict(path, entries, Some((blob_oid, ours_mode)), acc);
+            if !ctx.recording() {
+                acc.result.insert(path.to_vec(), (blob_oid, ours_mode));
+                return Ok(());
+            }
+            let message = format!("CONFLICT (content): Merge conflict in {}", path_text(path));
+            record_conflict(ctx, path, entries, Some((blob_oid, ours_mode)), message, acc);
             Ok(())
         }
     }
+}
+
+fn effective_marker_size(ctx: &MergeContext<'_>, path: &[u8]) -> Result<u16, Error> {
+    let base = marker_size_for(ctx.repo, path)?;
+    Ok(base + MARKER_SIZE_DEPTH_STEP * ctx.depth)
 }
 
 fn content_merge_and_record(
@@ -423,7 +644,7 @@ fn content_merge_and_record(
         Some((oid, _)) => Some(blob_bytes(ctx.repo, oid)?),
         None => None,
     };
-    let marker_size = marker_size_for(ctx.repo, path)?;
+    let marker_size = effective_marker_size(ctx, path)?;
     let merged = merge_blob_content(&ContentMergeRequest {
         path,
         base: ContentSide { bytes: base_bytes.as_deref(), label: ctx.base_label },
@@ -435,37 +656,16 @@ fn content_merge_and_record(
     })?;
     let blob_oid = ctx.repo.blob(&merged.content).map_err(|error| git_err(OPERATION, error))?;
     if merged.clean {
+        record_clean(ctx, path, (blob_oid, ours_mode), acc);
+    } else if !ctx.recording() {
         acc.result.insert(path.to_vec(), (blob_oid, ours_mode));
-        acc.messages.push(format!("Auto-merging {}", path_text(path)));
     } else {
-        acc.messages.push(format!("CONFLICT (content): Merge conflict in {}", path_text(path)));
-        push_conflict(path, entries, Some((blob_oid, ours_mode)), acc);
+        let base_absent = entries.base.is_none();
+        let tag = if base_absent { "add/add" } else { "content" };
+        let message = format!("CONFLICT ({tag}): Merge conflict in {}", path_text(path));
+        record_conflict(ctx, path, entries, Some((blob_oid, ours_mode)), message, acc);
     }
     Ok(())
-}
-
-fn push_conflict(
-    path: &[u8],
-    entries: PathEntries,
-    kept: Option<(Oid, i32)>,
-    acc: &mut MergeAccumulator<'_>,
-) {
-    acc.conflicts.push(ConflictStages {
-        path: path.to_vec(),
-        entries: [
-            stage_entry(entries.base),
-            stage_entry(entries.ours),
-            stage_entry(entries.theirs),
-        ],
-    });
-    match kept {
-        Some(entry) => {
-            acc.result.insert(path.to_vec(), entry);
-        }
-        None => {
-            acc.result.remove(path);
-        }
-    }
 }
 
 fn stage_entry(entry: Option<(Oid, i32)>) -> Option<(u32, Oid)> {
@@ -478,6 +678,80 @@ fn is_regular_mode(mode: i32) -> bool {
 
 fn path_text(path: &[u8]) -> String {
     String::from_utf8_lossy(path).into_owned()
+}
+
+fn resolve_type_clashes(
+    ctx: &MergeContext<'_>,
+    base_entries: &FlatEntries,
+    ours_entries: &FlatEntries,
+    theirs_entries: &FlatEntries,
+    acc: &mut MergeAccumulator<'_>,
+) {
+    let mut directory_paths: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for path in acc.result.keys() {
+        for prefix in directory_prefixes(path) {
+            directory_paths.insert(prefix);
+        }
+    }
+    let clashing: Vec<Vec<u8>> =
+        acc.result.keys().filter(|path| directory_paths.contains(*path)).cloned().collect();
+    for path in clashing {
+        let Some(entry) = acc.result.remove(&path) else {
+            continue;
+        };
+        let label = if ours_entries.get(&path).copied() == Some(entry) {
+            ctx.our_label
+        } else {
+            ctx.their_label
+        };
+        let aside = aside_path(&path, label, acc.result);
+        if ctx.recording() {
+            acc.messages.push(format!(
+                "CONFLICT (file/directory): {} in the way of a directory; adding as {}",
+                path_text(&path),
+                path_text(&aside),
+            ));
+            acc.conflicts.push(ConflictStages {
+                path: path.clone(),
+                entries: [
+                    stage_entry(base_entries.get(&path).copied()),
+                    stage_entry(ours_entries.get(&path).copied()),
+                    stage_entry(theirs_entries.get(&path).copied()),
+                ],
+            });
+        }
+        acc.result.insert(aside, entry);
+    }
+}
+
+fn directory_prefixes(path: &[u8]) -> Vec<Vec<u8>> {
+    let mut prefixes = Vec::new();
+    for (index, &byte) in path.iter().enumerate() {
+        if byte == b'/' {
+            prefixes.push(path[..index].to_vec());
+        }
+    }
+    prefixes
+}
+
+fn aside_path(path: &[u8], label: &str, result: &FlatEntries) -> Vec<u8> {
+    let sanitized = sanitize_label(label);
+    let mut candidate = format!("{}~{sanitized}", path_text(path)).into_bytes();
+    let mut suffix = 2u32;
+    while result.contains_key(&candidate) {
+        candidate = format!("{}~{sanitized}_{suffix}", path_text(path)).into_bytes();
+        suffix += 1;
+    }
+    candidate
+}
+
+fn sanitize_label(label: &str) -> String {
+    label
+        .chars()
+        .map(
+            |character| if character.is_whitespace() || character == '/' { '_' } else { character },
+        )
+        .collect()
 }
 
 fn build_tree(repo: &Repository, entries: &FlatEntries) -> Result<Oid, Error> {

@@ -224,6 +224,11 @@ impl ReadOperation {
 
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
+            Self::ReleasePlan { .. } => {
+                return Err(shared_errors::Error::Flow {
+                    reason: shared_errors::FlowRejection::ReleaseNotAvailableHere,
+                });
+            }
             Self::ConfiguredPullPolicy {} => true,
             Self::RejectedPush { request, list_limit } => {
                 (git_engine::PUSH_LOSS_LIST_LIMIT..=git_engine::PUSH_LOSS_EXPANDED_LIMIT)

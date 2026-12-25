@@ -386,7 +386,14 @@ fn apply_edit(definition: &mut FlowDefinition, command: FlowEditCommand) -> Resu
         } => flow_edit::set_settings(
             definition,
             &node,
-            FlowNodeSettings { role, provider, concurrency, workspace, max_attempts },
+            FlowNodeSettings {
+                role,
+                provider,
+                concurrency,
+                workspace,
+                max_attempts,
+                release: None,
+            },
         ),
         FlowEditCommand::Limits { max_parallel_agents, max_steps } => {
             flow_edit::set_limits(definition, FlowLimits { max_parallel_agents, max_steps })

@@ -348,6 +348,7 @@ fn refspec_push_refuses_a_non_fast_forward_destination() {
         source_branch: MAIN_BRANCH.to_string(),
         destination_branch: MAIN_BRANCH.to_string(),
         expected_remote_oid: None,
+        expected_address_digest: None,
         skip_lfs_push: false,
         no_verify: false,
     };
@@ -378,6 +379,7 @@ fn push_refspec_accepts_a_full_ref_destination_outside_heads_and_tags() {
         source_branch: MAIN_BRANCH.to_string(),
         destination_branch: STUDIO_TRACKING_REF.to_string(),
         expected_remote_oid: None,
+        expected_address_digest: None,
         skip_lfs_push: false,
         no_verify: false,
     };
@@ -407,6 +409,7 @@ fn push_refspec_refuses_a_non_fast_forward_full_ref_destination() {
         source_branch: MAIN_BRANCH.to_string(),
         destination_branch: STUDIO_TRACKING_REF.to_string(),
         expected_remote_oid: None,
+        expected_address_digest: None,
         skip_lfs_push: false,
         no_verify: false,
     };
@@ -435,6 +438,7 @@ fn push_refspec_full_ref_heads_destination_matches_short_branch_name_protection(
         destination_branch: format!("refs/heads/{MAIN_BRANCH}"),
         expected_local_oid: None,
         expected_remote_oid: None,
+        expected_address_digest: None,
         skip_lfs_push: false,
         no_verify: false,
     };
@@ -466,6 +470,7 @@ fn push_refspec_refuses_an_existing_tag_and_case_variants_of_guarded_refs() {
             source_branch: MAIN_BRANCH.to_string(),
             destination_branch: destination.to_string(),
             expected_remote_oid: None,
+            expected_address_digest: None,
             skip_lfs_push: false,
             no_verify: false,
         };
@@ -496,6 +501,7 @@ fn push_refspec_refuses_an_empty_source_against_a_full_ref_destination() {
         source_branch: String::new(),
         destination_branch: STUDIO_TRACKING_REF.to_string(),
         expected_remote_oid: None,
+        expected_address_digest: None,
         skip_lfs_push: false,
         no_verify: false,
     };
@@ -693,6 +699,7 @@ fn rejected_push_preserves_tracking_ref() {
         source_branch: MAIN_BRANCH.to_string(),
         destination_branch: MAIN_BRANCH.to_string(),
         expected_remote_oid: None,
+        expected_address_digest: None,
         skip_lfs_push: false,
         no_verify: false,
     };
@@ -837,6 +844,7 @@ fn tag_push_refspec(tag_name: &str) -> PushRefspecRequest {
         source_branch: tag_name.to_string(),
         destination_branch: tag_name.to_string(),
         expected_remote_oid: None,
+        expected_address_digest: None,
         skip_lfs_push: false,
         no_verify: false,
     }
@@ -1099,6 +1107,7 @@ fn overwrite_request(tip: Oid) -> PushRefspecRequest {
         source_branch: MAIN_BRANCH.into(),
         destination_branch: MAIN_BRANCH.into(),
         expected_remote_oid: Some(tip.to_string()),
+        expected_address_digest: None,
         skip_lfs_push: false,
         no_verify: false,
     }

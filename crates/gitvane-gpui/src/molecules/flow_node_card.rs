@@ -12,6 +12,11 @@ use shared_types::flow::FlowNodeType;
 fn kind_accent(palette: &theme::Palette, kind: FlowNodeType) -> u32 {
     match kind {
         FlowNodeType::PackageReceived | FlowNodeType::DeliveryIntegrate => palette.blue,
+        FlowNodeType::ReleaseFetch
+        | FlowNodeType::ReleasePromote
+        | FlowNodeType::ReleaseTag
+        | FlowNodeType::ReleasePush
+        | FlowNodeType::ReleaseCommand => palette.teal,
         FlowNodeType::AgentsPlan => palette.teal,
         FlowNodeType::AgentsRun => palette.accent,
         FlowNodeType::AgentsReview => palette.pink,

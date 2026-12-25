@@ -208,6 +208,7 @@ pub async fn push(
                 .into());
             }
             let request = PushRefspecRequest {
+                expected_address_digest: None,
                 skip_lfs_push: false,
                 expected_local_oid: None,
                 remote_name,
@@ -228,6 +229,7 @@ pub async fn push(
             let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
             expect_read!(configured, ConfiguredPushTarget(configured), PUSH_COMMAND);
             let request = PushRefspecRequest {
+                expected_address_digest: None,
                 skip_lfs_push: false,
                 expected_local_oid: None,
                 remote_name: configured.remote_name,
@@ -251,6 +253,7 @@ async fn publish_request(
     let published = target.read(ReadOperation::PublishPushTarget { remote_name }).await?;
     expect_read!(published, PublishPushTarget(published), PUSH_COMMAND);
     let request = PushRefspecRequest {
+        expected_address_digest: None,
         skip_lfs_push: false,
         expected_local_oid: None,
         expected_remote_oid,
@@ -288,6 +291,7 @@ pub async fn push_all_remotes(
             configured.source_branch.clone()
         };
         let request = PushRefspecRequest {
+            expected_address_digest: None,
             skip_lfs_push: false,
             expected_local_oid: None,
             remote_name: remote.name.clone(),

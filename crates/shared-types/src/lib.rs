@@ -33,6 +33,7 @@ pub mod model_pool_history;
 pub mod multiplan;
 pub mod preview;
 pub mod profile_writer;
+pub mod release_flow;
 pub mod user_guest_layer;
 pub use agent_bus::{BusMessageId, BusMessageKind, BusProvenance, BusThreadId};
 pub use agent_runtime::{
@@ -1729,6 +1730,8 @@ pub fn branch_push_ref(branch_name: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PushRefspecRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_address_digest: Option<String>,
     #[serde(default)]
     pub skip_lfs_push: bool,
     #[serde(default)]

@@ -246,6 +246,11 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
             &request.branch_name,
             vec![request.branch_name.clone()],
         )),
+        MutationOperation::PromoteBranch { .. } => {
+            return Err(Error::Flow {
+                reason: shared_errors::FlowRejection::ReleaseNotAvailableHere,
+            });
+        }
         MutationOperation::FastForwardBranch { request } => Some(branch_scope(
             UndoKind::Merge,
             &request.branch_name,

@@ -272,3 +272,6 @@ mod worker_control;
 mod worktree_registry;
 #[path = "../worktree_settings.rs"]
 mod worktree_settings;
+
+#[path = "../release_contract.rs"]
+mod release_contract;

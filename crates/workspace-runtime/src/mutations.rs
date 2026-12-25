@@ -63,6 +63,9 @@ const REVERT_TARGET_UNSUPPORTED: &str = "changes can be reverted only from a com
     deny_unknown_fields
 )]
 pub enum MutationOperation {
+    PromoteBranch {
+        request: shared_types::release_flow::PromoteBranchRequest,
+    },
     StoreLfsObject {
         blob_oid: String,
         bytes_base64: String,
@@ -446,6 +449,7 @@ pub enum MutationOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum MutationResult {
+    PromoteBranch(Box<shared_types::release_flow::PromoteBranchOutcome>),
     StoreLfsObject(()),
     Undo(shared_types::UndoOutcome),
     Redo(shared_types::UndoOutcome),
@@ -686,6 +690,7 @@ impl MutationOperation {
             Self::DeleteBranch { .. } => "delete_branch",
             Self::RenameBranch { .. } => "rename_branch",
             Self::SetBranchUpstream { .. } => "set_branch_upstream",
+            Self::PromoteBranch { .. } => "promote_branch",
             Self::FastForwardBranch { .. } => "fast_forward_branch",
             Self::AddRemote { .. } => "add_remote",
             Self::RemoveRemote { .. } => "remove_remote",
@@ -807,6 +812,7 @@ impl MutationResult {
         into_create_branch => CreateBranch: (),
         into_delete_branch => DeleteBranch: (),
         into_set_branch_upstream => SetBranchUpstream: (),
+        into_promote_branch => PromoteBranch: Box<shared_types::release_flow::PromoteBranchOutcome>,
         into_fast_forward_branch => FastForwardBranch: BranchFastForwardOutcome,
         into_rename_branch => RenameBranch: (),
         into_add_remote => AddRemote: git_engine::RemoteMutationOutcome,
@@ -941,6 +947,7 @@ impl MutationResult {
                 | (Self::DeleteBranch(_), MutationOperation::DeleteBranch { .. })
                 | (Self::RenameBranch(_), MutationOperation::RenameBranch { .. })
                 | (Self::SetBranchUpstream(_), MutationOperation::SetBranchUpstream { .. })
+                | (Self::PromoteBranch(_), MutationOperation::PromoteBranch { .. })
                 | (Self::FastForwardBranch(_), MutationOperation::FastForwardBranch { .. })
                 | (Self::AddRemote(_), MutationOperation::AddRemote { .. })
                 | (Self::RemoveRemote(_), MutationOperation::RemoveRemote { .. })
@@ -1869,6 +1876,9 @@ fn dispatch_mutation(
         }
         MutationOperation::SetBranchUpstream { request } => {
             git_engine::set_branch_upstream(path, &request).map(MutationResult::SetBranchUpstream)
+        }
+        MutationOperation::PromoteBranch { .. } => {
+            Err(Error::Flow { reason: shared_errors::FlowRejection::ReleaseNotAvailableHere })
         }
         MutationOperation::FastForwardBranch { request } => {
             git_engine::fast_forward_branch(path, &request).map(MutationResult::FastForwardBranch)

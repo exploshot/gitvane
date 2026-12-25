@@ -216,6 +216,9 @@ pub fn start(
     now_ms: i64,
 ) -> Result<FlowExecution> {
     flows::validate(&definition)?;
+    if definition.nodes.iter().any(|node| node.kind.is_release()) {
+        return Err(rejected(FlowRejection::ReleaseNotAvailableHere));
+    }
     if id.is_empty()
         || version == 0
         || validate_agent_run_repository_path(&package.repository_path).is_err()
@@ -278,6 +281,7 @@ pub fn start(
         version,
         definition,
         package,
+        release: None,
         multiplan_build_local_pr_id,
         plan,
         state: FlowExecutionState::Running,

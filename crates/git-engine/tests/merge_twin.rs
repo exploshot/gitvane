@@ -8,10 +8,33 @@ use git_engine::{GitEnvironmentPolicy, MergeStatus, StructuralPolicy, start_merg
 use git2::Oid;
 
 use crate::common::git_twin::{
-    TwinRepos, assert_child_succeeded, assert_commits_match, assert_index_matches,
-    assert_refs_match, assert_state_files_match, assert_worktree_matches, real_git,
-    real_git_output, spawn_gitvane_child,
+    TwinRepos, assert_commits_match, assert_index_matches, assert_refs_match,
+    assert_state_files_match, assert_worktree_matches, real_git, real_git_output,
+    spawn_gitvane_child,
 };
+
+fn assert_all_cases_succeed(marker_env: &str, cases: &[&str], exact_test_path: &str) {
+    let failures: Vec<String> = cases
+        .iter()
+        .filter_map(|case| {
+            let output = spawn_gitvane_child(marker_env, case, exact_test_path);
+            (!output.status.success()).then(|| {
+                format!(
+                    "{case}:\nstdout:\n{}\nstderr:\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            })
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cases failed:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n---\n")
+    );
+}
 
 fn prepare_repository(path: &Path) {
     real_git(path, &["symbolic-ref", "HEAD", "refs/heads/main"]);
@@ -244,9 +267,7 @@ const CASES: &[&str] = &[
 #[test]
 fn merge_table_matches_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
-        for case in CASES {
-            assert_child_succeeded(&spawn_gitvane_child(CHILD, case, TEST));
-        }
+        assert_all_cases_succeed(CHILD, CASES, TEST);
         return;
     };
     assert!(CASES.contains(&case.as_str()), "unregistered merge table case {case}");
@@ -363,10 +384,9 @@ const RANDOM_TEST: &str = "merge_twin::random_histories_match_git";
 fn random_histories_match_git() {
     println!("random_histories_match_git seed = {RANDOM_SEED:#x} pairs = {RANDOM_PAIR_COUNT}");
     let Ok(index) = std::env::var(RANDOM_CHILD) else {
-        for index in 0..RANDOM_PAIR_COUNT {
-            let case = index.to_string();
-            assert_child_succeeded(&spawn_gitvane_child(RANDOM_CHILD, &case, RANDOM_TEST));
-        }
+        let cases: Vec<String> = (0..RANDOM_PAIR_COUNT).map(|index| index.to_string()).collect();
+        let case_refs: Vec<&str> = cases.iter().map(String::as_str).collect();
+        assert_all_cases_succeed(RANDOM_CHILD, &case_refs, RANDOM_TEST);
         return;
     };
     let index: u64 = index.parse().expect("numeric random pair index");

@@ -466,7 +466,10 @@ pub(crate) fn update(
         });
     }
     match new {
-        Some(oid) => transaction.set_target(name, oid, None, message),
+        Some(oid) => {
+            let signature = crate::operation_state::reflog_identity(repo, environment)?;
+            transaction.set_target(name, oid, Some(&signature), message)
+        }
         None => transaction.remove(name),
     }?;
     transaction.finish()

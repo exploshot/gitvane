@@ -5,7 +5,7 @@ use git2::Oid;
 use shared_types::{ResetMode, ResetRequest};
 
 use crate::{
-    common::git_twin::{TwinRepos, assert_child_succeeded, real_git, spawn_gitvane_child},
+    common::git_twin::{TwinRepos, child_failure, real_git, spawn_gitvane_child},
     rebase_twin::{assert_complete_snapshot, commit_file, prepare_repository},
 };
 
@@ -17,9 +17,13 @@ const CASES: &[&str] =
 #[test]
 fn reset_matches_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
+        let mut failures = Vec::new();
         for case in CASES {
-            assert_child_succeeded(&spawn_gitvane_child(CHILD, case, TEST));
+            if let Some(failure) = child_failure(&spawn_gitvane_child(CHILD, case, TEST)) {
+                failures.push(format!("case={case}:\n{failure}"));
+            }
         }
+        assert!(failures.is_empty(), "{} case(s) failed:\n{}", failures.len(), failures.join("\n"));
         return;
     };
     assert!(CASES.contains(&case.as_str()));

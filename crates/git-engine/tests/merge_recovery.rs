@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use git_engine::{GitEnvironmentPolicy, StructuralPolicy};
 use git2::{Oid, Repository, RepositoryState, WorktreeAddOptions, build::CheckoutBuilder};
-use shared_errors::{DiscardRejection, Error, MergeRecoveryRejection};
+use shared_errors::{CommitCause, DiscardRejection, Error, MergeRecoveryRejection};
 use shared_types::{
     ConflictResolution, ConflictResolutionChoice, DiscardOperation, DiscardRestoreStatus,
     MergeRecoveryState, MergeRecoveryToken, MergeStatus,
@@ -224,7 +224,7 @@ fn lane_merge_resume_restores_the_merge_message_when_a_commit_hook_rejects() {
         ENVIRONMENT,
         POLICY,
     );
-    assert!(matches!(result, Err(Error::Git { .. })));
+    assert!(matches!(result, Err(Error::Commit { cause: CommitCause::HookRejected, .. })));
     assert_eq!(fixture.repo.state(), RepositoryState::Merge);
     assert_eq!(std::fs::read(&message_path).unwrap(), before);
 }

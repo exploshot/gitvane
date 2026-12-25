@@ -97,7 +97,9 @@ fn continue_with_resolution_commit(
         author: Some(original_author(repo, current)?),
         committer_date: None,
         message,
-        clean_up: CleanUp::Whitespace,
+        // cherry-pick --continue has no -m escape hatch: it always goes
+        // through the editor path, so git strips "# Conflicts:" (NGG-4248).
+        clean_up: CleanUp::Strip,
         hooks: HookPolicy {
             pre: None,
             prepare: Some(PrepareSource::Message),

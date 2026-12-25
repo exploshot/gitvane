@@ -6,9 +6,30 @@ use git_engine::{
 };
 use git2::Repository;
 
-use crate::common::git_twin::{
-    TwinRepos, assert_child_succeeded, real_git, real_git_output, spawn_gitvane_child,
-};
+use crate::common::git_twin::{TwinRepos, real_git, real_git_output, spawn_gitvane_child};
+
+fn assert_all_cases_succeeded(marker_env: &str, exact_test_path: &str, labels: &[String]) {
+    let failures: Vec<String> = labels
+        .iter()
+        .filter_map(|label| {
+            let output = spawn_gitvane_child(marker_env, label, exact_test_path);
+            (!output.status.success()).then(|| {
+                format!(
+                    "case {label}:\nstdout:\n{}\nstderr:\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            })
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cases failed:\n{}",
+        failures.len(),
+        labels.len(),
+        failures.join("\n---\n")
+    );
+}
 
 const CHILD: &str = "GITVANE_REBASE_TWIN_CASE";
 const TEST: &str = "rebase_twin::rebase_matches_stock_git";
@@ -99,9 +120,8 @@ fn fixture(path: &Path, case: &str) {
 #[test]
 fn rebase_matches_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
-        for case in CASES {
-            assert_child_succeeded(&spawn_gitvane_child(CHILD, case, TEST));
-        }
+        let labels: Vec<String> = CASES.iter().map(|case| case.to_string()).collect();
+        assert_all_cases_succeeded(CHILD, TEST, &labels);
         return;
     };
     assert!(CASES.contains(&case.as_str()));
@@ -220,9 +240,8 @@ fn interactive_todos_started_by_git_continue_without_git() {
     const TEST_PATH: &str = "rebase_twin::interactive_todos_started_by_git_continue_without_git";
     const COMMANDS: &[&str] = &["edit", "reword", "squash", "fixup", "exec", "break", "labels"];
     let Ok(command) = std::env::var(MARKER) else {
-        for command in COMMANDS {
-            assert_child_succeeded(&spawn_gitvane_child(MARKER, command, TEST_PATH));
-        }
+        let labels: Vec<String> = COMMANDS.iter().map(|command| command.to_string()).collect();
+        assert_all_cases_succeeded(MARKER, TEST_PATH, &labels);
         return;
     };
     assert!(COMMANDS.contains(&command.as_str()));
@@ -294,15 +313,11 @@ fn abort_after_each_of_three_conflicts_restores_the_original_tip() {
     const TEST_PATH: &str =
         "rebase_twin::abort_after_each_of_three_conflicts_restores_the_original_tip";
     let Ok(case) = std::env::var(MARKER) else {
-        for origin in ["git", "gitvane"] {
-            for stop in 1..=3 {
-                assert_child_succeeded(&spawn_gitvane_child(
-                    MARKER,
-                    &format!("{origin}-{stop}"),
-                    TEST_PATH,
-                ));
-            }
-        }
+        let labels: Vec<String> = ["git", "gitvane"]
+            .into_iter()
+            .flat_map(|origin| (1..=3).map(move |stop| format!("{origin}-{stop}")))
+            .collect();
+        assert_all_cases_succeeded(MARKER, TEST_PATH, &labels);
         return;
     };
     let (origin, stop) = case.split_once('-').unwrap();

@@ -590,12 +590,8 @@ pub(crate) fn run_post_checkout_hook(
     select_repository_location_without_selection(&mut command, environment);
     command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);
     command.stdout(Stdio::null());
-    let captured =
+    let output =
         capture_drained_output(&mut command, ADD_OPERATION, None, MAX_GIT_DIAGNOSTIC_CHARS)?;
-    git_command_output(captured.output)
-}
-
-fn git_command_output(output: std::process::Output) -> Result<(), Error> {
     if output.status.success() {
         return Ok(());
     }

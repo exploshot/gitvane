@@ -1,5 +1,12 @@
 use git2::build::CheckoutBuilder;
+use git2::Repository;
 use shared_errors::Error;
+
+fn switch_to(repo: &Repository, refname: &str) {
+    let target = repo.find_reference(refname).unwrap().peel_to_tree().unwrap();
+    repo.checkout_tree(target.as_object(), Some(CheckoutBuilder::new().force())).unwrap();
+    repo.set_head(refname).unwrap();
+}
 
 #[test]
 fn abort_merge_allows_a_genuine_case_only_rename_with_ignorecase() {
@@ -13,14 +20,12 @@ fn abort_merge_allows_a_genuine_case_only_rename_with_ignorecase() {
     repo.branch("theirs", &base, false).unwrap();
     drop(base);
 
-    repo.set_head("refs/heads/theirs").unwrap();
-    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    switch_to(&repo, "refs/heads/theirs");
     test_support::git(temp.path(), &["mv", "README.md", "readme.md"]);
     std::fs::write(temp.path().join("readme.md"), "theirs\n").unwrap();
     test_support::git(temp.path(), &["commit", "-qam", "rename"]);
 
-    repo.set_head(&original_head).unwrap();
-    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    switch_to(&repo, &original_head);
     std::fs::write(temp.path().join("README.md"), "ours\n").unwrap();
     test_support::git(temp.path(), &["commit", "-qam", "edit"]);
 

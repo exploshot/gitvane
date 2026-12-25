@@ -113,23 +113,31 @@ fn blockers(repo: &Repository, from: Option<Oid>, to: Oid) -> Result<Blockers, E
     let statuses = with_clean_filters(repo, crate::GitEnvironmentPolicy::ScrubInherited, || {
         repo.statuses(Some(&mut options)).map_err(|error| git_err(SWITCH, error))
     })?;
+    let index = repo.index().map_err(|error| git_err(SWITCH, error))?;
+    let exactly_tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
     let mut blockers = Blockers::default();
     let mut mergeable = true;
     for entry in statuses.iter() {
         let path = std::str::from_utf8(entry.path_bytes())
             .map_err(|error| Error::Validation { reason: format!("{NON_UTF8_PATH}: {error}") })?;
+        let mut status = entry.status();
+        if status.contains(Status::WT_NEW) && exactly_tracked.contains(entry.path_bytes()) {
+            status.remove(Status::WT_NEW);
+        }
+        if status.is_empty() {
+            continue;
+        }
         if changed.iter().any(|target| {
             target == path
                 || target.starts_with(&format!("{path}/"))
                 || path.starts_with(&format!("{target}/"))
         }) {
-            let paths = if entry.status().contains(Status::IGNORED) {
+            let paths = if status.contains(Status::IGNORED) {
                 &mut blockers.ignored
-            } else if entry.status().contains(Status::WT_NEW) {
+            } else if status.contains(Status::WT_NEW) {
                 &mut blockers.untracked
             } else {
-                mergeable &=
-                    (entry.status() & !(Status::INDEX_MODIFIED | Status::WT_MODIFIED)).is_empty();
+                mergeable &= (status & !(Status::INDEX_MODIFIED | Status::WT_MODIFIED)).is_empty();
                 &mut blockers.tracked
             };
             paths.push(path.to_owned());

@@ -334,7 +334,7 @@ impl Pair {
             .phase
     }
 
-    fn finish(&self, culprit: Oid, skip: bool, swapped: bool) {
+    fn finish(&self, culprit: Oid, skip: bool, swapped: bool) -> Result<(), String> {
         for index in 0..MAX_STEPS {
             let repo = Repository::open(&self.ours_path).unwrap();
             let current = repo.head().unwrap().target().unwrap();
@@ -346,15 +346,16 @@ impl Pair {
                 BisectVerdict::Good
             };
             match self.advance(verdict, swapped && index.is_multiple_of(2)) {
+                BisectPhase::Found { commit } if commit == culprit.to_string() => return Ok(()),
                 BisectPhase::Found { commit } => {
-                    assert_eq!(commit, culprit.to_string());
-                    return;
+                    return Err(format!("culprit={culprit}: bisect found {commit} instead"));
                 }
-                BisectPhase::Ambiguous if skip => return,
-                phase => assert!(matches!(phase, BisectPhase::Testing), "{phase:?}"),
+                BisectPhase::Ambiguous if skip => return Ok(()),
+                BisectPhase::Testing => {}
+                phase => return Err(format!("culprit={culprit}: unexpected phase {phase:?}")),
             }
         }
-        panic!("seed={SEED:x}: bisect did not finish");
+        Err(format!("seed={SEED:x} culprit={culprit}: bisect did not finish"))
     }
 }
 
@@ -393,6 +394,7 @@ fn every_culprit_in_40_random_graphs() {
     }
     eprintln!("seed={SEED:x}");
     let mut population = 0;
+    let mut failures = Vec::new();
     for graph in 0..GRAPHS {
         let seed = SEED.wrapping_add(graph as u64);
         let probe = Pair::new(seed, false, Vec::new());
@@ -400,11 +402,19 @@ fn every_culprit_in_40_random_graphs() {
         drop(probe);
         for culprit in culprits {
             let pair = Pair::new(seed, false, Vec::new());
-            pair.finish(culprit, false, true);
+            if let Err(failure) = pair.finish(culprit, false, true) {
+                failures.push(format!("graph={graph}: {failure}"));
+            }
             population += 1;
         }
     }
     assert!(population >= GRAPHS * (COMMITS - 1));
+    assert!(
+        failures.is_empty(),
+        "{} of {population} cases failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -412,6 +422,7 @@ fn first_parent_paths_and_skip_match_git() {
     if child("first_parent_paths_and_skip_match_git") {
         return;
     }
+    let mut failures = Vec::new();
     for (first_parent, paths, skip) in [
         (true, Vec::new(), false),
         (false, vec!["tracked.txt".to_owned()], false),
@@ -427,8 +438,11 @@ fn first_parent_paths_and_skip_match_git() {
         } else {
             pair.commits[10]
         };
-        pair.finish(culprit, skip, true);
+        if let Err(failure) = pair.finish(culprit, skip, true) {
+            failures.push(format!("first_parent={first_parent} skip={skip}: {failure}"));
+        }
     }
+    assert!(failures.is_empty(), "{} case(s) failed:\n{}", failures.len(), failures.join("\n"));
 }
 
 #[test]
@@ -474,7 +488,7 @@ fn renamed_terms_and_reset_continue_both_ways() {
         &pair.commits.last().unwrap().to_string(),
         &pair.commits[0].to_string(),
     ]);
-    pair.finish(pair.commits[10], false, true);
+    pair.finish(pair.commits[10], false, true).unwrap();
     pair.reset_foreign();
 }
 
@@ -483,6 +497,7 @@ fn merge_base_first_and_bad_match_git() {
     if child("merge_base_first_and_bad_match_git") {
         return;
     }
+    let mut failures = Vec::new();
     for bad_base in [false, true] {
         let pair = Pair::new(SEED, false, vec!["tracked.txt".to_owned()]);
         let base = pair.commits[6];
@@ -494,15 +509,18 @@ fn merge_base_first_and_bad_match_git() {
         let verdict = if bad_base { BisectVerdict::Bad } else { BisectVerdict::Good };
         let phase = pair.advance(verdict, false);
         if bad_base {
-            assert!(
-                matches!(phase, BisectPhase::FixedSince { merge_base } if merge_base == base.to_string())
-            );
-        } else {
-            assert!(matches!(phase, BisectPhase::Testing));
-            pair.finish(pair.commits[10], false, true);
+            if !matches!(&phase, BisectPhase::FixedSince { merge_base } if *merge_base == base.to_string())
+            {
+                failures.push(format!("bad_base={bad_base}: unexpected phase {phase:?}"));
+            }
+        } else if !matches!(&phase, BisectPhase::Testing) {
+            failures.push(format!("bad_base={bad_base}: unexpected phase {phase:?}"));
+        } else if let Err(failure) = pair.finish(pair.commits[10], false, true) {
+            failures.push(format!("bad_base={bad_base}: {failure}"));
         }
         pair.reset_foreign();
     }
+    assert!(failures.is_empty(), "{} case(s) failed:\n{}", failures.len(), failures.join("\n"));
 }
 
 #[test]

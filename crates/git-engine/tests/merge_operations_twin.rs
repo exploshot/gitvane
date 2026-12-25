@@ -15,11 +15,34 @@ use git2::Repository;
 use shared_types::RevertRequest;
 
 use crate::common::git_twin::{
-    TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_commits_match,
-    assert_index_matches, assert_refs_match, assert_state_files_match, assert_worktree_matches,
-    real_git, real_git_output, spawn_gitvane_child,
+    TwinRepos, apply_fixed_environment, assert_commits_match, assert_index_matches,
+    assert_refs_match, assert_state_files_match, assert_worktree_matches, real_git,
+    real_git_output, spawn_gitvane_child,
 };
 use crate::common::script_fixture::write_executable;
+
+fn assert_all_cases_succeed(marker_env: &str, cases: &[&str], exact_test_path: &str) {
+    let failures: Vec<String> = cases
+        .iter()
+        .filter_map(|case| {
+            let output = spawn_gitvane_child(marker_env, case, exact_test_path);
+            (!output.status.success()).then(|| {
+                format!(
+                    "{case}:\nstdout:\n{}\nstderr:\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            })
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cases failed:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n---\n")
+    );
+}
 
 fn prepare_repository(path: &Path) {
     real_git(path, &["symbolic-ref", "HEAD", "refs/heads/main"]);
@@ -84,9 +107,7 @@ fn merge_fixture(path: &Path, case: &str) {
 #[test]
 fn merge_lifecycle_matches_stock_git() {
     let Ok(case) = std::env::var(MERGE_CHILD) else {
-        for case in MERGE_CASES {
-            assert_child_succeeded(&spawn_gitvane_child(MERGE_CHILD, case, MERGE_TEST));
-        }
+        assert_all_cases_succeed(MERGE_CHILD, MERGE_CASES, MERGE_TEST);
         return;
     };
     assert!(MERGE_CASES.contains(&case.as_str()));
@@ -178,13 +199,7 @@ fn conflict_fixture(path: &Path) {
 #[test]
 fn merge_conflict_both_ways_match_stock_git() {
     let Ok(case) = std::env::var(MERGE_CONFLICT_CHILD) else {
-        for case in MERGE_CONFLICT_CASES {
-            assert_child_succeeded(&spawn_gitvane_child(
-                MERGE_CONFLICT_CHILD,
-                case,
-                MERGE_CONFLICT_TEST,
-            ));
-        }
+        assert_all_cases_succeed(MERGE_CONFLICT_CHILD, MERGE_CONFLICT_CASES, MERGE_CONFLICT_TEST);
         return;
     };
     assert!(MERGE_CONFLICT_CASES.contains(&case.as_str()));
@@ -267,9 +282,11 @@ fn pick_fixture(path: &Path, case: &str) {
             commit_file(path, "repeat", "repeat\n", "repeat");
         }
         "author-kept" => {
+            fs::write(path.join("authored"), "authored\n").expect("write fixture file");
+            real_git(path, &["add", "--", "authored"]);
             let mut command = std::process::Command::new("git");
             command.arg("-C").arg(path);
-            command.args(["commit", "--allow-empty", "-qm", "authored"]);
+            command.args(["commit", "-qm", "authored"]);
             apply_fixed_environment(&mut command);
             command
                 .env("GIT_AUTHOR_NAME", "Someone Else")
@@ -288,9 +305,7 @@ fn pick_fixture(path: &Path, case: &str) {
 #[test]
 fn cherry_pick_lifecycle_matches_stock_git() {
     let Ok(case) = std::env::var(PICK_CHILD) else {
-        for case in PICK_CASES {
-            assert_child_succeeded(&spawn_gitvane_child(PICK_CHILD, case, PICK_TEST));
-        }
+        assert_all_cases_succeed(PICK_CHILD, PICK_CASES, PICK_TEST);
         return;
     };
     assert!(PICK_CASES.contains(&case.as_str()));
@@ -359,13 +374,7 @@ fn pick_conflict_fixture(path: &Path) {
 #[test]
 fn cherry_pick_conflict_both_ways_match_stock_git() {
     let Ok(case) = std::env::var(PICK_CONFLICT_CHILD) else {
-        for case in PICK_CONFLICT_CASES {
-            assert_child_succeeded(&spawn_gitvane_child(
-                PICK_CONFLICT_CHILD,
-                case,
-                PICK_CONFLICT_TEST,
-            ));
-        }
+        assert_all_cases_succeed(PICK_CONFLICT_CHILD, PICK_CONFLICT_CASES, PICK_CONFLICT_TEST);
         return;
     };
     assert!(PICK_CONFLICT_CASES.contains(&case.as_str()));
@@ -439,9 +448,7 @@ fn revert_fixture(path: &Path, case: &str) {
 #[test]
 fn revert_lifecycle_matches_stock_git() {
     let Ok(case) = std::env::var(REVERT_CHILD) else {
-        for case in REVERT_CASES {
-            assert_child_succeeded(&spawn_gitvane_child(REVERT_CHILD, case, REVERT_TEST));
-        }
+        assert_all_cases_succeed(REVERT_CHILD, REVERT_CASES, REVERT_TEST);
         return;
     };
     assert!(REVERT_CASES.contains(&case.as_str()));
@@ -487,13 +494,11 @@ fn revert_conflict_fixture(path: &Path) {
 #[test]
 fn revert_conflict_both_ways_match_stock_git() {
     let Ok(case) = std::env::var(REVERT_CONFLICT_CHILD) else {
-        for case in REVERT_CONFLICT_CASES {
-            assert_child_succeeded(&spawn_gitvane_child(
-                REVERT_CONFLICT_CHILD,
-                case,
-                REVERT_CONFLICT_TEST,
-            ));
-        }
+        assert_all_cases_succeed(
+            REVERT_CONFLICT_CHILD,
+            REVERT_CONFLICT_CASES,
+            REVERT_CONFLICT_TEST,
+        );
         return;
     };
     assert!(REVERT_CONFLICT_CASES.contains(&case.as_str()));

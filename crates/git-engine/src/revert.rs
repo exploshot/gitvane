@@ -225,7 +225,9 @@ pub fn continue_revert(
         author: None,
         committer_date: None,
         message,
-        clean_up: CleanUp::Whitespace,
+        // revert --continue has no -m escape hatch either; see cherry_pick.rs
+        // continue_with_resolution_commit and NGG-4248.
+        clean_up: CleanUp::Strip,
         hooks: HookPolicy {
             pre: None,
             prepare: Some(PrepareSource::Message),

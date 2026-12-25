@@ -425,7 +425,7 @@ fn explicit_subtree_shift(
 
 fn guessed_subtree_shift(ours: &FlatEntries, theirs: &FlatEntries) -> Option<SubtreeShift> {
     let mut best: Option<(usize, SubtreeShift)> = None;
-    let mut consider = |candidate: SubtreeShift, best: &mut Option<(usize, SubtreeShift)>| {
+    let consider = |candidate: SubtreeShift, best: &mut Option<(usize, SubtreeShift)>| {
         let score = shift_overlap_score(ours, theirs, &candidate);
         let better = match best {
             Some((best_score, _)) => score > *best_score,

@@ -820,7 +820,12 @@ pub(crate) fn require_no_decomposed_names_replaced(
         Err(err) if matches!(err.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
         Err(err) => return Err(failed(err)),
     };
-    let tree = object.peel_to_tree().map_err(failed)?;
+    let tree = match object.peel_to_tree() {
+        Ok(tree) => tree,
+        Err(err) => {
+            return Err(crate::promisor::object_lookup_error(repo, object.id(), CHECKOUT, err)?);
+        }
+    };
     let diff = repo.diff_tree_to_tree(head.as_ref(), Some(&tree), None).map_err(failed)?;
     let replaced = replaced_by_decomposed_name(repo, &diff)?;
     if replaced.is_empty() {
@@ -840,10 +845,21 @@ pub(crate) fn safe_checkout(
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     crate::promisor::attach(repo, environment)?;
-    let tree = object.peel_to_tree().map_err(|err| git_err(CHECKOUT, err))?;
+    let tree = match object.peel_to_tree() {
+        Ok(tree) => tree,
+        Err(err) => {
+            return Err(crate::promisor::object_lookup_error(repo, object.id(), CHECKOUT, err)?);
+        }
+    };
     crate::promisor::prepare_checkout(repo, environment, &tree)?;
     let _change = OpenChange::begin(CHECKOUT)?;
     require_no_decomposed_names_replaced(repo, object, target)?;
+    let index = repo.index().map_err(|err| git_err(CHECKOUT, err))?;
+    let sparse = crate::status::SparsePatterns::read(repo, &index)?;
+    drop(index);
+    if sparse.is_configured() && !crate::checkout_filters::requires_filters(repo, object)? {
+        return sparse_safe_checkout(repo, &sparse, &tree);
+    }
     let mut paths = Vec::new();
     let mut checkout = CheckoutBuilder::new();
     checkout.safe().overwrite_ignored(false).notify_on(CheckoutNotificationType::CONFLICT);
@@ -874,4 +890,31 @@ pub(crate) fn safe_checkout(
             git_err(CHECKOUT, err)
         }
     })
+}
+
+fn sparse_safe_checkout(
+    repo: &Repository,
+    sparse: &crate::status::SparsePatterns,
+    tree: &git2::Tree<'_>,
+) -> Result<(), Error> {
+    let from_tree = match repo.head() {
+        Ok(head) => Some(head.peel_to_tree().map_err(|err| git_err(CHECKOUT, err))?),
+        Err(err) if matches!(err.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
+        Err(err) => return Err(git_err(CHECKOUT, err)),
+    };
+    let diff = repo
+        .diff_tree_to_tree(from_tree.as_ref(), Some(tree), None)
+        .map_err(|err| git_err(CHECKOUT, err))?;
+    let touched = crate::reset::diff_paths(&diff);
+    let (included, excluded) = crate::tree_switch::sparse_split(sparse, tree, &touched)?;
+    crate::tree_switch::run_safe_checkout(
+        repo,
+        from_tree.as_ref(),
+        tree,
+        &included,
+        true,
+        crate::tree_switch::IgnoredFiles::Keep,
+    )?;
+    crate::tree_switch::apply_sparse_entries(repo, &excluded)?;
+    Ok(())
 }

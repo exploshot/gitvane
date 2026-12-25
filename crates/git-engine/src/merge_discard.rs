@@ -63,14 +63,13 @@ pub(crate) fn discard_merge(
         },
         || perform_hard_reset(&repo, environment),
     )?;
-    let after_repo = open_repository(repo_path)?;
-    if after_repo.state() != RepositoryState::Clean {
+    if repo.state() != RepositoryState::Clean {
         return Err(process_error(MERGE_STATE_REMAINS.to_owned()));
     }
     let outcome = MergeOutcome {
         local_changes: None,
         status: MergeStatus::Aborted,
-        head_oid: head_oid(&after_repo)?,
+        head_oid: head_oid(&repo)?,
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
         discard,

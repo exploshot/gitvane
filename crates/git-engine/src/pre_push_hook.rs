@@ -133,8 +133,7 @@ pub(crate) fn run_hook(
     .map_err(|error| match error {
         Error::OperationTimedOut { .. } => error,
         _ => hook_failed(name),
-    })?
-    .output;
+    })?;
     if !output.status.success() {
         let stderr = printable(&String::from_utf8_lossy(&output.stderr)).trim().to_owned();
         let stdout = printable(&String::from_utf8_lossy(&output.stdout)).trim().to_owned();

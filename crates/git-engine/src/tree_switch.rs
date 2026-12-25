@@ -472,7 +472,7 @@ fn refuse_if_any(paths: Vec<Vec<u8>>) -> Result<(), Error> {
     })
 }
 
-fn run_safe_checkout(
+pub(crate) fn run_safe_checkout(
     repo: &Repository,
     baseline: Option<&Tree<'_>>,
     target: &Tree<'_>,
@@ -529,10 +529,10 @@ fn run_forced_checkout(
     result.map_err(|error| git_err(OPERATION, error))
 }
 
-type SparseEntry = (Vec<u8>, Oid, u32);
-type SparseSplit = (Vec<Vec<u8>>, Vec<SparseEntry>);
+pub(crate) type SparseEntry = (Vec<u8>, Oid, u32);
+pub(crate) type SparseSplit = (Vec<Vec<u8>>, Vec<SparseEntry>);
 
-fn sparse_split(
+pub(crate) fn sparse_split(
     sparse: &SparsePatterns,
     target: &Tree<'_>,
     touched: &BTreeSet<Vec<u8>>,
@@ -559,7 +559,10 @@ fn sparse_split(
     Ok((included, excluded))
 }
 
-fn apply_sparse_entries(repo: &Repository, excluded: &[SparseEntry]) -> Result<bool, Error> {
+pub(crate) fn apply_sparse_entries(
+    repo: &Repository,
+    excluded: &[SparseEntry],
+) -> Result<bool, Error> {
     if excluded.is_empty() {
         return Ok(false);
     }
@@ -655,10 +658,14 @@ fn move_head_reference(
             actual: current.map(|oid| oid.to_string()),
         });
     }
+    if current == Some(target) {
+        // A same-value ref write is a silent no-op for the backend's own
+        // reflog append; git still logs it. See NGG-4248.
+        let mut log = repo.reflog(name).map_err(|error| git_err(OPERATION, error))?;
+        log.append(target, &signature, Some(message)).map_err(|error| git_err(OPERATION, error))?;
+        update.set_reflog(name, log)?;
+    }
     update.set_target(name, target, Some(&signature), message)?;
-    let mut log = repo.reflog(name).map_err(|error| git_err(OPERATION, error))?;
-    log.append(target, &signature, Some(message)).map_err(|error| git_err(OPERATION, error))?;
-    update.set_reflog(name, log)?;
     update.finish()
 }
 

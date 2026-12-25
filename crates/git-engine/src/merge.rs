@@ -46,6 +46,7 @@ const INDEX_STAGE_MASK: u16 = 0x3000;
 const STRUCTURAL_INDEX_ENTRY_MISSING: &str = "structurally resolved path is absent from index";
 const MERGE_AUTOSTASH_KEY: &str = "merge.autostash";
 const MERGE_STRATEGY_REFLOG: &str = "Merge made by the 'ort' strategy.";
+const DETACHED_HEAD_EXPRESSION: &str = "HEAD";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -113,6 +114,14 @@ fn run_merge(
     if before == target {
         return Ok(up_to_date_outcome(before));
     }
+    // git writes ORIG_HEAD before any later refusal (ff-only, unrelated
+    // histories, local changes, hooks); see NGG-4248.
+    crate::operation_state::write_worktree_ref(
+        &repo,
+        environment,
+        crate::operation_state::WorktreeRef::OrigHead,
+        before,
+    )?;
     let fast_forwardable =
         repo.graph_descendant_of(target, before).map_err(|error| git_err(MERGE, error))?;
     if flag == Some(FF_ONLY) && !fast_forwardable {
@@ -131,12 +140,6 @@ fn run_merge(
     prepare_merge_checkout(&repo, environment, target, &merge_bases)?;
     create_merge_autostash(&mut repo, environment)?;
     switch::check_integration_changes(&repo, target, IntegrationChangesMode::Merge { no_ff })?;
-    crate::operation_state::write_worktree_ref(
-        &repo,
-        environment,
-        crate::operation_state::WorktreeRef::OrigHead,
-        before,
-    )?;
     let outcome = if fast_forwardable && !no_ff {
         let head_ref = repo.head().map_err(|error| git_err(MERGE, error))?;
         fast_forward_to(&repo, environment, &head_ref, before, target, revision, message)?
@@ -496,13 +499,16 @@ pub fn continue_merge(
     if message.is_some() {
         write_merge_msg(&repo, &final_message)?;
     }
+    // Plain `merge --continue` is the editor path (strip comments); an
+    // explicit message is `commit --no-edit --cleanup=whitespace` (NGG-4248).
+    let clean_up = if message.is_some() { CleanUp::Whitespace } else { CleanUp::Strip };
     let draft = CommitRequestDraft {
         kind: CommitKind::MergeContinue,
         parents,
         author: None,
         committer_date: None,
         message: final_message,
-        clean_up: CleanUp::Whitespace,
+        clean_up,
         hooks: HookPolicy {
             pre: Some(HookName::PreCommit),
             prepare: Some(PrepareSource::Merge),
@@ -544,12 +550,21 @@ pub fn abort_merge(
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
     }
-    let head_tree = repo
+    let pre_abort_head = repo
         .head()
         .and_then(|head| head.peel_to_commit())
-        .map(|commit| commit.tree_id())
+        .map(|commit| commit.id())
         .map_err(|error| git_err(MERGE, error))?;
-    crate::tree_switch::reset_merge(&repo, environment, head_tree)?;
+    // git records "reset: moving to HEAD" (the literal word) for this abort,
+    // unlike cherry-pick/revert abort which log the oid; see NGG-4248.
+    crate::tree_switch::reset_to(
+        &repo,
+        environment,
+        crate::tree_switch::ResetKind::Merge,
+        pre_abort_head,
+        DETACHED_HEAD_EXPRESSION,
+        Some(pre_abort_head),
+    )?;
     apply_pending_merge_autostash(&mut repo, environment)?;
     crate::operation_state::remove_branch_state(&repo, environment)?;
     remove_structural_merge_record(&repo)?;

@@ -160,7 +160,7 @@ fn next(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<SessionE
             if !choice.tried.is_empty() {
                 return only_skipped(repo, &terms, &query);
             }
-            append(repo, &entry(repo, &format!("first '{}' commit", terms.bad), oid)?)?;
+            append(repo, &entry(repo, &format!("first {} commit", terms.bad), oid)?)?;
             Ok(SessionEnd::Found(oid))
         }
         Some(oid) => {
@@ -216,7 +216,7 @@ fn only_skipped(
         BisectRangeQuery { bad: query.bad, good: query.good, first_parent: false, paths: &[] };
     let mut log = b"# only skipped commits left to test\n".to_vec();
     for oid in choose::commits(repo, &query, &|| Ok(()))? {
-        log.extend(entry(repo, &format!("possible first '{}' commit", terms.bad), oid)?);
+        log.extend(entry(repo, &format!("possible first {} commit", terms.bad), oid)?);
     }
     append(repo, &log)?;
     Ok(SessionEnd::OnlySkipped)

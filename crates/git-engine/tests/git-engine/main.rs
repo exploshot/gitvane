@@ -163,6 +163,8 @@ mod merge_structural;
 #[cfg(unix)]
 #[path = "../merge_twin.rs"]
 mod merge_twin;
+#[path = "../no_git_subprocess_structure.rs"]
+mod no_git_subprocess_structure;
 #[path = "../overlap.rs"]
 mod overlap;
 #[path = "../partial_clone_fetch.rs"]

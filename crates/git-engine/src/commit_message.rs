@@ -32,21 +32,6 @@ pub(crate) fn clean_message(raw: &[u8], mode: CleanUp, comment: &str) -> Vec<u8>
     result
 }
 
-pub(crate) fn subject(message: &[u8]) -> Vec<u8> {
-    let mut result = Vec::new();
-    for line in message.split(|byte| *byte == b'\n').skip_while(|line| line.trim_ascii().is_empty())
-    {
-        if line.trim_ascii().is_empty() {
-            break;
-        }
-        if !result.is_empty() {
-            result.push(b' ');
-        }
-        result.extend_from_slice(line.trim_ascii());
-    }
-    result
-}
-
 pub(crate) fn reflog_subject(message: &[u8]) -> Vec<u8> {
     let end = match message.iter().position(|byte| *byte == b'\n') {
         Some(index) => index,

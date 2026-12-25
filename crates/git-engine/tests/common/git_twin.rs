@@ -121,12 +121,20 @@ pub fn spawn_gitvane_child(
 }
 
 pub fn assert_child_succeeded(output: &std::process::Output) {
-    assert!(
-        output.status.success(),
+    if let Some(failure) = child_failure(output) {
+        panic!("{failure}");
+    }
+}
+
+pub fn child_failure(output: &std::process::Output) -> Option<String> {
+    if output.status.success() {
+        return None;
+    }
+    Some(format!(
         "stdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
-    );
+    ))
 }
 
 fn shown(bytes: &[u8]) -> String {
@@ -159,11 +167,16 @@ struct RefTargets {
     symbolic: Option<String>,
 }
 
+const GITVANE_INTERNAL_REF_PREFIX: &[u8] = b"refs/ngg/";
+
 fn ref_listing(path: &Path) -> BTreeMap<String, RefTargets> {
     let repo = Repository::open(path).expect("twin repository");
     let mut listing = BTreeMap::new();
     for reference in repo.references().expect("twin references") {
         let reference = reference.expect("twin reference");
+        if reference.name_bytes().starts_with(GITVANE_INTERNAL_REF_PREFIX) {
+            continue;
+        }
         listing.insert(
             shown(reference.name_bytes()),
             RefTargets {
@@ -275,6 +288,7 @@ fn snapshot(
                     ]
                     .iter()
                     .any(|name| path == Path::new(name)))
+                || (admin && path.starts_with("refs/ngg"))
             {
                 continue;
             }

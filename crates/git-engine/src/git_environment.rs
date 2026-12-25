@@ -12,9 +12,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use crate::capped_output::read_capped_output;
-
-const GIT_PROGRAM: &str = "git";
 const OUTPUT_READ_BUFFER_BYTES: usize = 8 * 1024;
 const OUTPUT_READS_PER_POLL: usize = 128;
 const TERMINATION_GRACE: Duration = Duration::from_secs(3);
@@ -40,14 +37,8 @@ const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
 pub(crate) const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
-const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=false"];
-const GIT_EXECUTABLE_MISSING: &str = "git executable not found on PATH";
 const FETCH_CONFIG_OPERATION: &str = "read_fetch_config";
-const PROCESS_STDOUT_UNAVAILABLE: &str = "Git subprocess stdout pipe is unavailable";
-const PROCESS_STDERR_UNAVAILABLE: &str = "Git subprocess stderr pipe is unavailable";
 const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(10);
-const PROCESS_STDOUT_READER_FAILED: &str = "Git subprocess stdout reader failed";
-const PROCESS_STDERR_READER_FAILED: &str = "Git subprocess stderr reader failed";
 const COMMIT_IDENTITY_VARIABLES: [&str; 7] = [
     "GIT_AUTHOR_NAME",
     "GIT_AUTHOR_EMAIL",
@@ -69,12 +60,6 @@ const COMMAND_CONFIG_VARIABLES: [&str; 5] = [
 pub enum GitEnvironmentPolicy {
     ScrubInherited,
     HonourCaller,
-}
-
-pub(crate) fn worktree_git_command() -> Command {
-    let mut command = Command::new(GIT_PROGRAM);
-    command.args(FSMONITOR_DISABLED_ARGS);
-    command
 }
 
 pub(crate) fn select_repository_location(
@@ -187,77 +172,6 @@ fn ensure_config_readable(path: &Path) -> Result<(), Error> {
     }
 }
 
-pub(crate) fn spawn_error(operation: &'static str, error: &std::io::Error) -> Error {
-    match error.kind() {
-        std::io::ErrorKind::NotFound => {
-            Error::Git { operation, detail: GIT_EXECUTABLE_MISSING.to_owned() }
-        }
-        _ => Error::Git { operation, detail: error.to_string() },
-    }
-}
-
-pub(crate) fn capture_capped_output(
-    command: &mut Command,
-    operation: &'static str,
-    stdout_limit: Option<usize>,
-    stderr_limit: usize,
-) -> Result<Output, Error> {
-    if PROCESS_LIMIT.get().is_some() {
-        command.stdin(Stdio::null());
-        let captured = capture_drained_output(command, operation, stdout_limit, stderr_limit)?;
-        if let (true, Some(limit)) = (captured.stdout_exceeded, stdout_limit) {
-            return Err(Error::OutputLimitExceeded { operation, limit });
-        }
-        if captured.stderr_exceeded {
-            return Err(Error::OutputLimitExceeded { operation, limit: stderr_limit });
-        }
-        return Ok(captured.output);
-    }
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(if stdout_limit.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| spawn_error(operation, &error))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| Error::Git { operation, detail: PROCESS_STDERR_UNAVAILABLE.to_owned() })?;
-    let stderr_reader = thread::spawn(move || read_capped_output(stderr, stderr_limit));
-    let stdout_reader = match (child.stdout.take(), stdout_limit) {
-        (Some(stdout), Some(limit)) => {
-            Some(thread::spawn(move || read_capped_output(stdout, limit)))
-        }
-        (None, Some(_)) => {
-            return Err(Error::Git { operation, detail: PROCESS_STDOUT_UNAVAILABLE.to_owned() });
-        }
-        (_, None) => None,
-    };
-    let status =
-        child.wait().map_err(|error| Error::Git { operation, detail: error.to_string() })?;
-    let stdout_result = match stdout_reader {
-        Some(reader) => reader.join().map_err(|_| Error::Git {
-            operation,
-            detail: PROCESS_STDOUT_READER_FAILED.to_owned(),
-        })?,
-        None => Ok((Vec::new(), false)),
-    };
-    let stderr_result = stderr_reader
-        .join()
-        .map_err(|_| Error::Git { operation, detail: PROCESS_STDERR_READER_FAILED.to_owned() })?;
-    let (stdout, stdout_exceeded) =
-        stdout_result.map_err(|error| Error::Git { operation, detail: error.to_string() })?;
-    let (stderr, stderr_exceeded) =
-        stderr_result.map_err(|error| Error::Git { operation, detail: error.to_string() })?;
-    if let (true, Some(limit)) = (stdout_exceeded, stdout_limit) {
-        return Err(Error::OutputLimitExceeded { operation, limit });
-    }
-    if stderr_exceeded {
-        return Err(Error::OutputLimitExceeded { operation, limit: stderr_limit });
-    }
-    Ok(Output { status, stdout, stderr })
-}
-
 use crate::programs::PROCESS_LIMIT;
 
 thread_local! {
@@ -300,18 +214,12 @@ pub(crate) fn process_cancelled() -> bool {
     })
 }
 
-pub(crate) struct CapturedOutput {
-    pub(crate) output: Output,
-    stdout_exceeded: bool,
-    stderr_exceeded: bool,
-}
-
 pub(crate) fn capture_drained_output(
     command: &mut Command,
     operation: &'static str,
     stdout_limit: Option<usize>,
     stderr_limit: usize,
-) -> Result<CapturedOutput, Error> {
+) -> Result<Output, Error> {
     capture_drained_output_with_input(command, operation, stdout_limit, stderr_limit, None)
 }
 
@@ -321,7 +229,7 @@ pub(crate) fn capture_drained_output_with_input(
     stdout_limit: Option<usize>,
     stderr_limit: usize,
     mut input: Option<&[u8]>,
-) -> Result<CapturedOutput, Error> {
+) -> Result<Output, Error> {
     let failed = |error: std::io::Error| Error::Git { operation, detail: error.to_string() };
     let keep_tail = input.is_some();
     let mut stdout = stdout_limit
@@ -345,7 +253,7 @@ pub(crate) fn capture_drained_output_with_input(
         .transpose()
         .map_err(failed)?;
     isolate_limited_process(command);
-    let mut child = command.spawn().map_err(|error| spawn_error(operation, &error))?;
+    let mut child = command.spawn().map_err(failed)?;
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let mut drain = || {
         while let (Some(writer), Some(bytes)) = (&mut stdin, &mut input) {
@@ -388,13 +296,11 @@ pub(crate) fn capture_drained_output_with_input(
         }
         thread::sleep(CHILD_POLL_INTERVAL);
     };
-    let (stdout, stdout_exceeded) = match stdout {
+    let stdout = match stdout {
         Some(output) => output.finish(),
-        None => (Vec::new(), false),
+        None => Vec::new(),
     };
-    let (stderr, stderr_exceeded) = stderr.finish();
-    let output = Output { status, stdout, stderr };
-    Ok(CapturedOutput { output, stdout_exceeded, stderr_exceeded })
+    Ok(Output { status, stdout, stderr: stderr.finish() })
 }
 
 struct DrainedOutput {
@@ -415,11 +321,11 @@ impl DrainedOutput {
         ))
     }
 
-    fn finish(mut self) -> (Vec<u8>, bool) {
+    fn finish(mut self) -> Vec<u8> {
         if self.keep_tail && self.exceeded {
             self.bytes.insert(self.limit / 2, b'\n');
         }
-        (self.bytes, self.exceeded)
+        self.bytes
     }
 
     fn drain(&mut self) -> std::io::Result<()> {

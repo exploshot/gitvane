@@ -10,14 +10,13 @@ use crate::{
     autostash::{AutostashEnd, AutostashFile, apply_autostash, create_autostash},
     commit_writer::{
         CleanUp, CommitDraft, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource,
-        RawIdentity, commit_index, identity, set_date, write_commit_object,
+        RawIdentity, comment_string, commit_index, identity, set_date, write_commit_object,
     },
     merge_options::MergeOptions,
     open_change::OpenChange,
     operation_state::{
         MergeState, StateDirectory, WorktreeRef, quote_shell, remove_branch_state,
-        remove_branch_state_keeping_auto_merge, remove_worktree_ref, unquote_shell,
-        write_worktree_ref,
+        remove_worktree_ref, unquote_shell, write_worktree_ref,
     },
     programs::{
         self, Invocation, Program, ProgramLimits,
@@ -554,16 +553,15 @@ impl Session<'_> {
             let merged = merge_trees(self.repo, self.policy, &request, &|| Ok(()))?;
             apply_merge(self.repo, self.policy, current, &merged, IgnoredFiles::Keep)?;
             if !merged.conflicts.is_empty() {
+                let paths: Vec<Vec<u8>> =
+                    merged.conflicts.into_iter().map(|entry| entry.path).collect();
+                self.append_conflict_trailer(&paths)?;
                 let bytes = required(&self.files, TODO)?;
                 let lines = todo::parse(&bytes)?;
                 let line = lines.first().ok_or_else(|| failure("missing root instruction"))?;
                 self.consume(line, &bytes[line.raw.len()..])?;
                 self.files.remove_file(HEAD_BEFORE)?;
-                return Err(conflict(
-                    self.repo,
-                    oid,
-                    merged.conflicts.into_iter().map(|entry| entry.path).collect(),
-                )?);
+                return Err(conflict(self.repo, oid, paths)?);
             }
             let root =
                 self.files.read("squash-onto")?.map(|bytes| parse_oid(&bytes)).transpose()?
@@ -647,6 +645,7 @@ impl Session<'_> {
                 }
             }
             StepResult::Conflict { oid, paths } => {
+                self.append_conflict_trailer(&paths)?;
                 let todo = required(&self.files, TODO)?;
                 let parsed = todo::parse(&todo)?;
                 let first = parsed.first().ok_or_else(|| failure("missing conflicted step"))?;
@@ -656,6 +655,14 @@ impl Session<'_> {
             }
         }
         self.clear_stop()
+    }
+
+    fn append_conflict_trailer(&self, paths: &[Vec<u8>]) -> Result<(), Error> {
+        let config = self.repo.config().map_err(git_failure)?;
+        let mut message = required(&self.files, "message")?;
+        let comment = comment_string(&config, &message)?;
+        message.extend(crate::commit_message::conflict_comment(paths, &comment));
+        self.files.write("message", &message)
     }
 
     fn prepare_stop(&self, oid: Oid) -> Result<(), Error> {
@@ -775,7 +782,8 @@ impl Session<'_> {
             } else {
                 vec![current]
             };
-            self.commit(message, Some(author), parents, "continue", true)?
+            let clean_up = self.continuation_cleanup_mode()?;
+            self.commit_with_cleanup(message, Some(author), parents, "continue", true, clean_up)?
         } else {
             current
         };
@@ -851,6 +859,7 @@ impl Session<'_> {
             &|| Ok(()),
         )?;
         if let StepResult::Conflict { oid, paths } = result {
+            self.append_conflict_trailer(&paths)?;
             let bytes = required(&self.files, TODO)?;
             let lines = todo::parse(&bytes)?;
             let line = lines.first().ok_or_else(|| failure("missing fold step"))?;
@@ -878,6 +887,18 @@ impl Session<'_> {
         step: &str,
         allow_empty: bool,
     ) -> Result<Oid, Error> {
+        self.commit_with_cleanup(message, author, parents, step, allow_empty, CleanUp::Verbatim)
+    }
+
+    fn commit_with_cleanup(
+        &self,
+        message: Vec<u8>,
+        author: Option<RawIdentity>,
+        parents: Vec<Oid>,
+        step: &str,
+        allow_empty: bool,
+        clean_up: CleanUp,
+    ) -> Result<Oid, Error> {
         let mut reflog = format!("{} ({step}): ", self.action).into_bytes();
         reflog.extend_from_slice(&crate::commit_message::reflog_subject(&message));
         let result = commit_index(
@@ -889,7 +910,7 @@ impl Session<'_> {
                 author,
                 committer_date: None,
                 message,
-                clean_up: CleanUp::Verbatim,
+                clean_up,
                 hooks: HookPolicy {
                     pre: None,
                     prepare: Some(PrepareSource::Message),
@@ -901,6 +922,18 @@ impl Session<'_> {
             },
         )?;
         Ok(result.oid)
+    }
+
+    fn continuation_cleanup_mode(&self) -> Result<CleanUp, Error> {
+        let config = self.repo.config().map_err(git_failure)?;
+        match config_string(&config, "commit.cleanup")?.as_deref() {
+            None | Some("default") => Ok(CleanUp::Strip),
+            Some("whitespace") => Ok(CleanUp::Whitespace),
+            Some("strip") => Ok(CleanUp::Strip),
+            Some("verbatim") => Ok(CleanUp::Verbatim),
+            Some("scissors") => Ok(CleanUp::Scissors),
+            Some(_) => Err(failure("invalid commit.cleanup value")),
+        }
     }
 
     fn exec(&self, script: &str) -> Result<(), Error> {
@@ -1175,8 +1208,24 @@ impl Session<'_> {
             )?;
         }
         self.cleanup_labels()?;
-        remove_worktree_ref(self.repo, self.policy, WorktreeRef::RebaseHead)?;
+        if !self.trailing_fold_had_squash()? {
+            remove_worktree_ref(self.repo, self.policy, WorktreeRef::RebaseHead)?;
+        }
         self.clear_stop()
+    }
+
+    fn trailing_fold_had_squash(&self) -> Result<bool, Error> {
+        let Some(bytes) = self.files.read(DONE)? else { return Ok(false) };
+        let mut had_squash = false;
+        for line in todo::parse(&bytes)?.iter().rev() {
+            match &line.command {
+                Some(Command::Squash(_)) => had_squash = true,
+                Some(Command::Fixup { .. }) => {}
+                Some(_) => break,
+                None => {}
+            }
+        }
+        Ok(had_squash)
     }
 
     fn detach(&self, oid: Oid, message: &str) -> Result<(), Error> {
@@ -1189,36 +1238,40 @@ impl Session<'_> {
 
     fn restore_head(&self, oid: Oid, name: &str, message: &str, finish: bool) -> Result<(), Error> {
         let signature = crate::operation_state::reflog_identity(self.repo, self.policy)?;
-        let mut update = transaction(self.repo, self.policy, OPERATION)?;
-        update.lock_ref(HEAD)?;
         if name == DETACHED || name == "HEAD" {
+            let mut update = transaction(self.repo, self.policy, OPERATION)?;
+            update.lock_ref(HEAD)?;
             update.set_target(HEAD, oid, Some(&signature), message)?;
-        } else {
-            if !name.starts_with("refs/heads/") || !Reference::is_valid_name(name) {
-                return Err(failure("invalid rebase head-name"));
-            }
-            update.lock_ref(name)?;
-            let original = read_oid(&self.files, "orig-head")?;
-            let actual = self.repo.refname_to_id(name).map_err(git_failure)?;
-            if actual != original && actual != oid {
-                return Err(failure(
-                    "original branch moved during rebase; branch and recovery state were retained",
-                ));
-            }
-            if finish {
-                let onto = read_oid(&self.files, "onto")?;
-                update.set_target(
-                    name,
-                    oid,
-                    Some(&signature),
-                    &format!("{} (finish): {name} onto {onto}", self.action),
-                )?;
-            } else if actual != oid {
-                return Err(failure("original branch moved during rebase abort"));
-            }
-            update.set_symbolic_target(HEAD, name, Some(&signature), message)?;
+            return update.finish();
         }
-        update.finish()
+        if !name.starts_with("refs/heads/") || !Reference::is_valid_name(name) {
+            return Err(failure("invalid rebase head-name"));
+        }
+        let original = read_oid(&self.files, "orig-head")?;
+        let actual = self.repo.refname_to_id(name).map_err(git_failure)?;
+        if actual != original && actual != oid {
+            return Err(failure(
+                "original branch moved during rebase; branch and recovery state were retained",
+            ));
+        }
+        if finish {
+            let onto = read_oid(&self.files, "onto")?;
+            let mut branch_update = transaction(self.repo, self.policy, OPERATION)?;
+            branch_update.lock_ref(name)?;
+            branch_update.set_target(
+                name,
+                oid,
+                Some(&signature),
+                &format!("{} (finish): {name} onto {onto}", self.action),
+            )?;
+            branch_update.finish()?;
+        } else if actual != oid {
+            return Err(failure("original branch moved during rebase abort"));
+        }
+        let mut head_update = transaction(self.repo, self.policy, OPERATION)?;
+        head_update.lock_ref(HEAD)?;
+        head_update.set_symbolic_target(HEAD, name, Some(&signature), message)?;
+        head_update.finish()
     }
 
     fn cleanup_labels(&self) -> Result<(), Error> {
@@ -1350,6 +1403,14 @@ fn label_name(label: &str) -> Result<String, Error> {
 
 fn required(files: &StateDirectory, name: &str) -> Result<Vec<u8>, Error> {
     files.read(name)?.ok_or_else(|| failure(&format!("missing rebase state: {name}")))
+}
+
+fn config_string(config: &Config, key: &str) -> Result<Option<String>, Error> {
+    match config.get_string(key) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_failure(error)),
+    }
 }
 
 fn read_text(files: &StateDirectory, name: &str) -> Result<String, Error> {

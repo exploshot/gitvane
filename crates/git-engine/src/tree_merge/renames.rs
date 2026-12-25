@@ -300,6 +300,20 @@ fn process_one_rename(
                 path: old.to_vec(),
                 entries: [stage_entry(Some(base_entry)), None, None],
             });
+            // the two new names stay in the result tree for checkout, but
+            // each is a single-sided conflict stage, not a clean entry.
+            let (mover_entries, other_entries) = match side {
+                Side::Ours => (
+                    [None, stage_entry(Some(moved_entry)), None],
+                    [None, None, stage_entry(Some(other_entry))],
+                ),
+                Side::Theirs => (
+                    [None, None, stage_entry(Some(moved_entry))],
+                    [None, stage_entry(Some(other_entry)), None],
+                ),
+            };
+            acc.conflicts.push(ConflictStages { path: new.to_vec(), entries: mover_entries });
+            acc.conflicts.push(ConflictStages { path: other_new.clone(), entries: other_entries });
         }
         return Ok(());
     }

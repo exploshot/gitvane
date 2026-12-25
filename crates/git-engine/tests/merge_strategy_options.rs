@@ -6,9 +6,31 @@ use std::path::Path;
 use git_engine::{GitEnvironmentPolicy, StructuralPolicy, continue_native_rebase};
 
 use crate::common::git_twin::{
-    TwinRepos, assert_child_succeeded, assert_identical, real_git, real_git_output,
-    spawn_gitvane_child,
+    TwinRepos, assert_identical, real_git, real_git_output, spawn_gitvane_child,
 };
+
+fn assert_all_cases_succeed(marker_env: &str, cases: &[&str], exact_test_path: &str) {
+    let failures: Vec<String> = cases
+        .iter()
+        .filter_map(|case| {
+            let output = spawn_gitvane_child(marker_env, case, exact_test_path);
+            (!output.status.success()).then(|| {
+                format!(
+                    "{case}:\nstdout:\n{}\nstderr:\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            })
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cases failed:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n---\n")
+    );
+}
 
 const CHILD: &str = "GITVANE_STRATEGY_OPTIONS_TWIN_CASE";
 const TEST: &str = "merge_strategy_options::strategy_options_match_stock_git";
@@ -166,9 +188,7 @@ fn resolve(path: &Path, file: &str, content: &[u8]) {
 #[test]
 fn strategy_options_match_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
-        for case in CASES {
-            assert_child_succeeded(&spawn_gitvane_child(CHILD, case, TEST));
-        }
+        assert_all_cases_succeed(CHILD, CASES, TEST);
         return;
     };
     assert!(CASES.contains(&case.as_str()));

@@ -2193,6 +2193,7 @@ const INCOMPLETE_CHECK_TEXT: &str =
     "Could not check all remote branches. These commits might already be on a remote.";
 
 pub const MAX_CONSEQUENCE_ENTRIES: usize = 5_000;
+const MAX_NAMED_BRANCHES: usize = 3;
 
 impl RemoteRewrite {
     pub fn warning_text(&self) -> String {
@@ -2206,26 +2207,33 @@ impl RemoteRewrite {
             };
         }
         let consequence = match (self.touches_default_branch, self.own_branch) {
-            (Some(true), _) => "Default branch: revert is safer. Others may have them.",
+            (Some(true), _) => "Default branch: revert is safer, others may have this.",
             (_, true) => "These are your commits.",
-            _ => "Others may have these commits.",
+            _ => "Others may have this work.",
         };
-        let count = if self.capped {
-            format!("at least {}", self.published_commits)
-        } else {
-            self.published_commits.to_string()
-        };
-        let branches = self
+        let mut places = self
             .branches
             .iter()
-            .map(|(name, count)| format!("{count} on {name}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let warning = format!(
-            "{count} of these commits are already on a remote ({branches}). {consequence} Rewriting needs a remote overwrite.",
-        );
+            .take(MAX_NAMED_BRANCHES)
+            .map(|(name, count)| match self.published_commits {
+                1 => name.clone(),
+                _ => format!("{count} on {name}"),
+            })
+            .collect::<Vec<_>>();
+        if self.branches.len() > MAX_NAMED_BRANCHES {
+            places.push(format!("{} more", self.branches.len() - MAX_NAMED_BRANCHES));
+        }
+        let places = places.join(", ");
+        let published = match (self.published_commits, self.capped) {
+            (1, false) => format!("1 commit is already on {places}"),
+            (count, false) => format!("{count} commits are already on a remote ({places})"),
+            (count, true) => {
+                format!("At least {count} commits are already on a remote ({places})")
+            }
+        };
+        let warning = format!("{published}. {consequence} Rewriting needs a remote overwrite.");
         match self.last_fetched_at.as_deref() {
-            Some(at) => format!("{warning} Last recorded local fetch: {at}."),
+            Some(at) => format!("{warning} Last fetch: {at}."),
             None => format!("{warning} The time of the last fetch is not known."),
         }
     }

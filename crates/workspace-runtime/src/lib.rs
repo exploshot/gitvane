@@ -139,6 +139,7 @@ pub mod team_document_generations;
 pub mod team_document_sync;
 pub mod team_identity;
 pub mod team_thread_mirror;
+pub mod tool_permissions;
 pub mod transport;
 mod undo;
 pub mod unix_millis;

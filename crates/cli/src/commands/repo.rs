@@ -18,6 +18,7 @@ use shared_types::{
     AppSettings, CommitIdentity, RepositoryAgentChoice, RepositoryEndpoint, RepositorySettings,
     RepositoryUnavailableReason,
 };
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,6 +34,9 @@ use workspace_runtime::repository_registry::LabelPolicy;
 use workspace_runtime::repository_scope::{RepositoryScope, repository_identity_from_directory};
 use workspace_runtime::repository_watch::{
     RepositoryWatchEvent, RepositoryWatchService, RepositoryWatchSubscription,
+};
+use workspace_runtime::tool_permissions::{
+    ToolGroup, ToolPermission, ToolPermissions, set_tool_permission, show_tool_permissions,
 };
 
 const OPEN_COMMAND: &str = "repo.open";
@@ -65,7 +69,9 @@ const SETTINGS_RESET_ALL_VALUE: &str = "true";
 const SETTINGS_SHOW_ABOUT: &str = "Show application and repository settings";
 const SETTINGS_SET_ABOUT: &str = "Set one application or repository setting";
 const SETTINGS_GET_ABOUT: &str = "Get one application setting";
-const SETTINGS_KEY_HELP: &str = "Typed setting key with app. or repository. scope";
+const SETTINGS_KEY_HELP: &str = "Typed setting key with app. or repository. scope, agents.runs or \
+    agents.tools.<read|worktree|reviews|tickets|delivery>, which counts only once agents are \
+    allowed in the repository";
 const SETTINGS_VALUE_HELP: &str = "Value for the selected key";
 const SETTINGS_APP_LABEL: &str = "application";
 const SETTINGS_REPOSITORY_LABEL: &str = "repository";
@@ -94,7 +100,13 @@ const SETTINGS_KEYBOARD_PREFIX: &str = "keyboard.";
 const SETTINGS_REPOSITORY_PREFIX: &str = "repository.";
 const AGENTS_RUNS_KEY: &str = "agents.runs";
 const AGENTS_RUNS_REMOTE_UNSUPPORTED: &str =
-    "the agent run choice is local-only; set it with gv on this computer";
+    "the agent run choice and tool permissions are local-only; set them with gv on this computer";
+const AGENTS_TOOLS_PREFIX: &str = "agents.tools.";
+const AGENTS_TOOLS_CONDITION: &str =
+    " (agents.tools counts only once agents are allowed in this repository)";
+const AGENTS_TOOLS_MIXED: &str = "mixed";
+const AGENTS_TOOLS_NEED_TERMINAL: &str =
+    "agents cannot change what they may do; changing a tool permission needs a terminal";
 const AGENTS_RUNS_LABEL: &str = "agents.runs";
 const PATH_CANONICALIZE_COMMAND: &str = "repo.path.canonicalize";
 const PATH_PROBE_COMMAND: &str = "repo.path.probe";
@@ -134,6 +146,16 @@ fn remote_settings_refusal() -> Failure {
     Error::Validation { reason: SETTINGS_APP_REMOTE_UNSUPPORTED.to_owned() }.into()
 }
 
+fn is_agents_key(key: &str) -> bool {
+    key == AGENTS_RUNS_KEY || key.starts_with(AGENTS_TOOLS_PREFIX)
+}
+
+fn agents_tool_group(key: &str) -> Result<ToolGroup, Error> {
+    key.strip_prefix(AGENTS_TOOLS_PREFIX)
+        .and_then(ToolGroup::parse)
+        .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })
+}
+
 fn agents_runs_remote_refusal() -> Failure {
     Error::Validation { reason: AGENTS_RUNS_REMOTE_UNSUPPORTED.to_owned() }.into()
 }
@@ -159,7 +181,7 @@ pub fn validate_settings_target(
                 RepoCommand::Settings {
                     command: SettingsCommand::Get { key } | SettingsCommand::Set { key, .. },
                 },
-        } if key == AGENTS_RUNS_KEY => Err(agents_runs_remote_refusal()),
+        } if is_agents_key(key) => Err(agents_runs_remote_refusal()),
         super::Command::Repo {
             command:
                 RepoCommand::Settings {
@@ -346,6 +368,17 @@ struct SettingsScopes {
     #[serde(serialize_with = "serialize_resolved_repository")]
     repository: RepositorySettings,
     agents_runs: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    agents_tools: BTreeMap<&'static str, &'static str>,
+}
+
+fn agents_tools_display(permissions: ToolPermissions) -> BTreeMap<&'static str, &'static str> {
+    permissions
+        .into_iter()
+        .map(|(group, permission)| {
+            (group.key(), permission.map_or(AGENTS_TOOLS_MIXED, ToolPermission::key))
+        })
+        .collect()
 }
 
 fn agents_runs_display(choice: Option<RepositoryAgentChoice>) -> String {
@@ -466,6 +499,7 @@ pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
         )?,
         repository: RepositorySettings::default(),
         agents_runs: agents_runs_display(None),
+        agents_tools: BTreeMap::new(),
     };
     let command_name = match command {
         SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
@@ -1102,8 +1136,16 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
 }
 
 fn settings_text(settings: &SettingsScopes) -> String {
+    let mut tools: String = settings
+        .agents_tools
+        .iter()
+        .map(|(group, permission)| format!(", {AGENTS_TOOLS_PREFIX}{group} {permission}"))
+        .collect();
+    if !tools.is_empty() {
+        tools.push_str(AGENTS_TOOLS_CONDITION);
+    }
     format!(
-        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {AGENTS_RUNS_LABEL} {}\n",
+        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {AGENTS_RUNS_LABEL} {}{tools}\n",
         settings.app.review_order.version,
         if settings.app.dependency_insights.network_mode.is_online() {
             SETTINGS_ONLINE
@@ -1156,6 +1198,9 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                     &store,
                     metadata.common(),
                 )?),
+                agents_tools: agents_tools_display(
+                    show_tool_permissions(&store, metadata.common()).await?,
+                ),
             };
             let command_name = match command {
                 SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
@@ -1170,6 +1215,13 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                         settings.agents_runs.clone(),
                     ));
                 }
+                SettingsCommand::Get { key } if key.starts_with(AGENTS_TOOLS_PREFIX) => {
+                    let group = agents_tool_group(&key)?.key();
+                    let permission = settings.agents_tools.get(group).ok_or_else(|| {
+                        Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }
+                    })?;
+                    return setting_value_output(serde_json::Value::from(*permission));
+                }
                 SettingsCommand::Get { key } => {
                     return setting_output(SettingsKey::parse(&key)?, &settings);
                 }
@@ -1183,6 +1235,16 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                     settings.agents_runs =
                         gitvane_core::agent_run_choice_copy::agent_run_choice_key(choice)
                             .to_owned();
+                    SETTINGS_SET_COMMAND
+                }
+                SettingsCommand::Set { key, value } if key.starts_with(AGENTS_TOOLS_PREFIX) => {
+                    let group = agents_tool_group(&key)?;
+                    let permission = ToolPermission::parse(&value).ok_or_else(|| {
+                        Error::Validation { reason: SETTINGS_BAD_VALUE.to_owned() }
+                    })?;
+                    super::history::require_terminal(AGENTS_TOOLS_NEED_TERMINAL)?;
+                    set_tool_permission(&store, metadata.common(), group, permission)?;
+                    settings.agents_tools.insert(group.key(), permission.key());
                     SETTINGS_SET_COMMAND
                 }
                 SettingsCommand::Set { key, value } => {
@@ -1304,9 +1366,7 @@ async fn run_remote_settings(command: SettingsCommand, target: &Target) -> Resul
             let text = repository_settings_text(&repository);
             Output::new(SETTINGS_SHOW_COMMAND, &RepositorySettingsScope { repository }, text)
         }
-        SettingsCommand::Get { key } | SettingsCommand::Set { key, .. }
-            if key == AGENTS_RUNS_KEY =>
-        {
+        SettingsCommand::Get { key } | SettingsCommand::Set { key, .. } if is_agents_key(&key) => {
             Err(agents_runs_remote_refusal())
         }
         SettingsCommand::Get { key } => {

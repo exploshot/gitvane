@@ -1357,6 +1357,9 @@ pub enum Error {
     #[error("bundle fetch destination '{destination}' must stay under refs/remotes/bundle/")]
     BundleDestinationRefused { destination: String },
 
+    #[error("the folder '{folder}' does not exist; create it or choose another destination")]
+    CloneFolderMissing { folder: String },
+
     #[error("tag '{tag_name}' already exists")]
     TagExists { tag_name: String },
 

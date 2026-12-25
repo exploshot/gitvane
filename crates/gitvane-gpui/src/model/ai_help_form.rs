@@ -1,3 +1,4 @@
+use gitvane_core::ai_help::{AiHelpConsentRecord, LocalAiHelpProblem, LocalAiHelpSearch};
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::ai_help::{AiHelpModelAssignment, AiHelpService, AiHelpSettings};
 
@@ -52,7 +53,7 @@ pub enum AiHelpAction {
     Find,
     Test,
     Save,
-    BeginRevoke(String),
+    BeginRevoke(AiHelpConsentRecord),
     OpenModelProviders,
 }
 
@@ -78,8 +79,8 @@ impl AiHelpFormRefusal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AiHelpDiscovery {
     Ignored,
-    NotFound,
-    Found(Vec<String>),
+    NotFound { silent: Vec<String>, problems: Vec<LocalAiHelpProblem> },
+    Found { models: Vec<String>, problems: Vec<LocalAiHelpProblem> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +88,14 @@ pub enum AiHelpAccountState<'a> {
     Unchosen,
     Unavailable,
     Available(&'a AccountProfile),
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum AiHelpLoad {
+    #[default]
+    Loading,
+    Failed,
+    Loaded,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -266,7 +275,7 @@ impl AiHelpForm {
         &mut self,
         address: &str,
         cancelled: bool,
-        outcome: shared_errors::Result<Option<gitvane_core::ai_help::LocalAiHelpService>>,
+        outcome: shared_errors::Result<LocalAiHelpSearch>,
     ) -> shared_errors::Result<AiHelpDiscovery> {
         if cancelled || !self.matches_discovery(address) {
             return Ok(AiHelpDiscovery::Ignored);
@@ -276,10 +285,12 @@ impl AiHelpForm {
                 reason: shared_errors::AiHelpRefusal::Cancelled,
             }) => Ok(AiHelpDiscovery::Ignored),
             Err(error) => Err(error),
-            Ok(None) => Ok(AiHelpDiscovery::NotFound),
-            Ok(Some(found)) => {
+            Ok(LocalAiHelpSearch { service: None, silent, problems }) => {
+                Ok(AiHelpDiscovery::NotFound { silent, problems })
+            }
+            Ok(LocalAiHelpSearch { service: Some(found), problems, .. }) => {
                 if self.apply_local_discovery(address, found.address) {
-                    Ok(AiHelpDiscovery::Found(found.models))
+                    Ok(AiHelpDiscovery::Found { models: found.models, problems })
                 } else {
                     Ok(AiHelpDiscovery::Ignored)
                 }

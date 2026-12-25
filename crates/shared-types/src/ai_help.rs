@@ -59,6 +59,16 @@ impl AiHelpModelAssignment {
             },
         }
     }
+
+    pub fn distinct_models(&self) -> Vec<&str> {
+        AiHelpFunction::ALL.into_iter().fold(Vec::new(), |mut models, function| {
+            let model = self.model_for(function);
+            if !models.contains(&model) {
+                models.push(model);
+            }
+            models
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +76,31 @@ impl AiHelpModelAssignment {
 pub struct AiHelpSettings {
     pub service: AiHelpService,
     pub models: AiHelpModelAssignment,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiHelpAccountIdentity {
+    pub id: AccountId,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiHelpServiceIdentity {
+    pub address: String,
+    pub account: Option<AiHelpAccountIdentity>,
+    pub models: AiHelpModelAssignment,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AiHelpProblem {
+    AccountUnavailable,
+    AddressNotAllowed,
+    KeychainUnavailable,
+    KeyMissing,
+    OpenAiKeysDisabled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,7 +112,8 @@ pub struct StoredAiHelpConsent {
     pub set_at_ms: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum AiHelpConsentState {
     NotRequired,
     Granted,

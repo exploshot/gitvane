@@ -1,17 +1,18 @@
 use std::rc::Rc;
 
-use gpui::{AsyncApp, Context, Div, Task, WeakEntity};
+use gpui::{App, AsyncApp, Context, Div, Entity, Task, WeakEntity};
 use shared_types::account_registry::AccountProfile;
-use shared_types::ai_help::AiHelpSettings;
+use shared_types::ai_help::{AiHelpProblem, AiHelpSettings};
 use std::time::Duration;
 use tokio::sync::watch;
 
 use super::{SettingsView, report_to};
 use crate::copy;
 use crate::jobs::{JobCanceller, JobTracking, is_cancelled, spawn_tracked_with};
-use crate::messages::MessageKind;
+use crate::messages::{MessageCentre, MessageKind};
 use crate::model::{
-    AiHelpAction, AiHelpDiscovery, AiHelpForm, ManagedCommand, ManagedPage, ManagementConfirmation,
+    AiHelpAction, AiHelpDiscovery, AiHelpForm, AiHelpLoad, ManagedCommand, ManagedPage,
+    ManagementConfirmation,
 };
 use crate::organisms::{AiHelpView, ai_help_section};
 use gitvane_core::ai_help::AiHelpConsentRecord;
@@ -23,16 +24,33 @@ const AI_HELP_WATCH_RETRY: Duration = Duration::from_secs(5);
 pub(super) struct AiHelpState {
     form: AiHelpForm,
     saved: AiHelpSettings,
+    load: AiHelpLoad,
+    problem: Option<AiHelpProblem>,
     loading: bool,
     reload_pending: bool,
     watch: Option<Task<()>>,
     accounts: Vec<AccountProfile>,
-    accounts_loaded: bool,
-    consents: Vec<AiHelpConsentRecord>,
-    consents_loaded: bool,
+    consents: Option<Vec<AiHelpConsentRecord>>,
     discovered_models: Vec<String>,
     finding: bool,
     testing: bool,
+}
+
+fn report_search(
+    messages: &Entity<MessageCentre>,
+    summary: &'static str,
+    detail: String,
+    cx: &mut App,
+) {
+    report_to(
+        messages,
+        copy::AI_HELP_FIND_GROUP,
+        MessageKind::SettingsFailed,
+        None,
+        summary,
+        detail,
+        cx,
+    );
 }
 
 impl SettingsView {
@@ -124,19 +142,24 @@ impl SettingsView {
                     }
                     view.ai_help.saved = overview.status.settings;
                     view.ai_help.accounts = overview.accounts;
-                    view.ai_help.accounts_loaded = true;
-                    view.ai_help.consents = overview.consents;
-                    view.ai_help.consents_loaded = true;
+                    view.ai_help.consents = Some(overview.consents);
+                    view.ai_help.problem = overview.status.problem;
+                    view.ai_help.load = AiHelpLoad::Loaded;
                 }
-                Err(error) => report_to(
-                    &view.messages,
-                    copy::AI_HELP_LOAD_GROUP,
-                    MessageKind::SettingsFailed,
-                    None,
-                    copy::AI_HELP_LOAD_FAILED,
-                    error.to_string(),
-                    cx,
-                ),
+                Err(error) => {
+                    if view.ai_help.load == AiHelpLoad::Loading {
+                        view.ai_help.load = AiHelpLoad::Failed;
+                    }
+                    report_to(
+                        &view.messages,
+                        copy::AI_HELP_LOAD_GROUP,
+                        MessageKind::SettingsFailed,
+                        None,
+                        copy::AI_HELP_LOAD_FAILED,
+                        error.to_string(),
+                        cx,
+                    )
+                }
             }
             if std::mem::take(&mut view.ai_help.reload_pending) {
                 view.refresh_ai_help(cx);
@@ -147,6 +170,8 @@ impl SettingsView {
     pub(super) fn ai_help_saved(&mut self, settings: &AiHelpSettings) {
         self.ai_help.form.mark_saved();
         self.ai_help.saved = settings.clone();
+        self.ai_help.problem = None;
+        self.ai_help.load = AiHelpLoad::Loaded;
     }
 
     pub(super) fn ai_help_body(&self, cx: &mut Context<Self>) -> Div {
@@ -154,15 +179,15 @@ impl SettingsView {
         let view = AiHelpView {
             form: &state.form,
             accounts: &state.accounts,
-            accounts_loaded: state.accounts_loaded,
+            load: state.load,
+            problem: state.problem,
             discovered_models: &state.discovered_models,
             finding: state.finding,
             testing: state.testing,
             test_line: state.form.test_line.as_deref(),
             test_failed: state.form.test_failed,
-            consents: &state.consents,
-            consents_loaded: state.consents_loaded,
-            dirty: !state.form.matches_settings(&state.saved),
+            consents: state.consents.as_deref(),
+            dirty: state.load == AiHelpLoad::Failed || !state.form.matches_settings(&state.saved),
         };
         ai_help_section(&view, &Self::ai_help_handler(cx))
     }
@@ -201,10 +226,21 @@ impl SettingsView {
             AiHelpAction::CheckAddress | AiHelpAction::Find => return self.find_local_ai_help(cx),
             AiHelpAction::Test => return self.test_ai_help(cx),
             AiHelpAction::Save => return self.save_ai_help(cx),
-            AiHelpAction::BeginRevoke(directory) => {
+            AiHelpAction::BeginRevoke(record) => {
+                let service = copy::ai_help_consent_service(
+                    &record.address,
+                    &record.model,
+                    record.account_label.as_deref(),
+                );
                 self.engine.begin_revoke(
-                    ManagementConfirmation::revoke_ai_help_consent(directory.clone()),
-                    ManagedCommand::RevokeAiHelpConsent(directory),
+                    ManagementConfirmation::revoke_ai_help_consent(copy::ai_help_consent_subject(
+                        &record.repository_directory,
+                        &service,
+                    )),
+                    ManagedCommand::RevokeAiHelpConsent {
+                        directory: record.repository_directory,
+                        service_identity: record.service_identity,
+                    },
                 );
             }
             AiHelpAction::OpenModelProviders => {
@@ -270,31 +306,30 @@ impl SettingsView {
                     outcome,
                 ) {
                     Ok(AiHelpDiscovery::Ignored) => {}
-                    Ok(AiHelpDiscovery::Found(models)) => {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.dismiss_group(copy::AI_HELP_FIND_GROUP, cx)
-                        });
+                    Ok(AiHelpDiscovery::Found { models, problems }) => {
                         view.ai_help.discovered_models = models;
+                        if problems.is_empty() {
+                            messages.update(cx, |messages, cx| {
+                                messages.dismiss_group(copy::AI_HELP_FIND_GROUP, cx)
+                            });
+                        } else {
+                            let lines = copy::ai_help_search_lines(&[], &problems);
+                            report_search(&messages, copy::AI_HELP_FIND_FAILED, lines, cx);
+                        }
                     }
-                    Ok(AiHelpDiscovery::NotFound) => report_to(
-                        &messages,
-                        copy::AI_HELP_FIND_GROUP,
-                        MessageKind::SettingsFailed,
-                        None,
-                        copy::AI_HELP_FIND_FAILED,
-                        copy::AI_HELP_FIND_NONE_FOUND.to_owned(),
-                        cx,
-                    ),
+                    Ok(AiHelpDiscovery::NotFound { silent, problems }) => {
+                        let summary = if problems.is_empty() {
+                            copy::AI_HELP_FIND_NONE_FOUND
+                        } else {
+                            copy::AI_HELP_FIND_FAILED
+                        };
+                        let lines = copy::ai_help_search_lines(&silent, &problems);
+                        report_search(&messages, summary, lines, cx);
+                    }
                     Err(error) if is_cancelled(&error) => {}
-                    Err(error) => report_to(
-                        &messages,
-                        copy::AI_HELP_FIND_GROUP,
-                        MessageKind::SettingsFailed,
-                        None,
-                        copy::AI_HELP_FIND_FAILED,
-                        error.to_string(),
-                        cx,
-                    ),
+                    Err(error) => {
+                        report_search(&messages, copy::AI_HELP_FIND_FAILED, error.to_string(), cx)
+                    }
                 }
             },
         );
@@ -330,15 +365,10 @@ impl SettingsView {
                     return;
                 }
                 match outcome {
-                    Ok(answer) => {
+                    Ok(report) => {
                         if view.ai_help.form.accept_test(
                             &settings,
-                            Some(copy::ai_help_test_result(
-                                &answer.model,
-                                answer.elapsed_ms,
-                                answer.paid,
-                                answer.local,
-                            )),
+                            Some(copy::ai_help_test_result(&report)),
                             false,
                         ) {
                             view.messages.update(cx, |messages, cx| {

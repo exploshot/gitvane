@@ -1,22 +1,46 @@
 use std::sync::Arc;
 
 use gitvane_core::ai_help::{
-    AiHelpAskRequest, MaterialCandidate, ask, collect_material, list_ai_help_accounts,
-    list_ai_help_consents, revoke_ai_help_consent, set_ai_help_consent, set_ai_help_settings,
-    test_ai_help_connection,
+    AiHelpAskRequest, AiHelpAskResponse, AiHelpConsentClone, MaterialCandidate,
+    ai_help_consent_service, ai_help_overview, collect_material, list_ai_help_accounts,
+    list_ai_help_consents, prepare, revoke_ai_help_consent, send, set_ai_help_consent,
+    set_ai_help_settings, test_ai_help_connection,
 };
 use shared_errors::{AiHelpRefusal, Error};
 use shared_types::ai_help::{
-    AI_HELP_MAX_MATERIAL_BYTES, AiHelpFunction, AiHelpModelAssignment, AiHelpService,
-    AiHelpSettings, MaterialOmission, MaterialShortenReason,
+    AI_HELP_MAX_MATERIAL_BYTES, AiHelpConsentState, AiHelpFunction, AiHelpModelAssignment,
+    AiHelpProblem, AiHelpService, AiHelpSettings, MaterialOmission, MaterialShortenReason,
 };
+use shared_types::endpoint::RepositoryEndpoint;
 use store::open_app_sql_store;
 use tokio::sync::watch;
 
 fn repository(root: &std::path::Path) -> std::path::PathBuf {
     let path = root.join("repo");
-    std::fs::create_dir_all(&path).expect("create repository");
+    git2::Repository::init(&path).expect("create repository");
     path.canonicalize().expect("canonical repository")
+}
+
+fn local(directory: &str) -> RepositoryEndpoint {
+    RepositoryEndpoint::Local { path: directory.into() }
+}
+
+async fn ask(
+    store: Arc<store::SqlStore>,
+    request: AiHelpAskRequest,
+    cancel: watch::Receiver<bool>,
+) -> shared_errors::Result<AiHelpAskResponse> {
+    let prepared = prepare(Arc::clone(&store), request).await?;
+    send(store, prepared.size_shown(), cancel).await
+}
+
+async fn consent(
+    store: &Arc<store::SqlStore>,
+    directory: &str,
+    granted: bool,
+) -> shared_errors::Result<()> {
+    let shown = ai_help_consent_service(Arc::clone(store), local(directory)).await?;
+    set_ai_help_consent(Arc::clone(store), local(directory), shown, granted).await
 }
 
 fn never_cancelled() -> watch::Receiver<bool> {
@@ -71,9 +95,15 @@ const ACCOUNT_ID: &str = "12345678-1234-4234-8234-123456789abc";
 const OTHER_ACCOUNT_ID: &str = "22345678-1234-4234-8234-123456789abc";
 const ADDRESS: &str = "https://api.example.test/v1";
 
+fn clone_identity(directory: &str) -> String {
+    workspace_runtime::clone_identity::clone_identity(std::path::Path::new(directory))
+        .expect("identity")
+        .expect("creation time")
+}
+
 fn request(directory: &str) -> AiHelpAskRequest {
     AiHelpAskRequest {
-        repository_directory: directory.to_owned(),
+        repository: local(directory),
         function: AiHelpFunction::Message,
         instruction: "summarize".to_owned(),
         material: Vec::new(),
@@ -96,7 +126,9 @@ async fn settings_default_to_off_and_validate_the_address_on_set() {
     set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("set");
     assert_eq!(store::get_ai_help_settings(&store).expect("get"), settings);
     let (_sender, cancel) = watch::channel(true);
-    let error = ask(store, request(""), cancel).await.expect_err("local bypasses consent and keys");
+    let directory = repository(scratch.path()).to_str().expect("directory").to_owned();
+    let error =
+        ask(store, request(&directory), cancel).await.expect_err("local bypasses consent and keys");
     expect_refusal(error, AiHelpRefusal::Cancelled);
 }
 
@@ -116,11 +148,10 @@ async fn consent_covers_configured_models_and_is_bound_to_address_model_account_
     };
     set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("set");
     expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentRequired).await;
-    set_ai_help_consent(Arc::clone(&store), format!("{directory}/."), true).await.expect("allow");
-    let identity = workspace_runtime::repository_scope::repository_identity_from_directory(
-        std::path::Path::new(&directory),
-    )
-    .expect("identity");
+    let subfolder = format!("{directory}/src");
+    std::fs::create_dir(&subfolder).expect("subfolder");
+    consent(&store, &subfolder, true).await.expect("allow");
+    let identity = clone_identity(&directory);
     let AiHelpService::Account { account: id } = &service else { panic!("account") };
     for function in AiHelpFunction::ALL {
         let key = serde_json::to_string(&(ADDRESS, settings.models.model_for(function), Some(id)))
@@ -133,7 +164,7 @@ async fn consent_covers_configured_models_and_is_bound_to_address_model_account_
     let other_directory =
         repository(&scratch.path().join("other")).to_str().expect("directory").to_owned();
     expect_ask_refusal(&store, &other_directory, AiHelpRefusal::ConsentRequired).await;
-    set_ai_help_consent(Arc::clone(&store), directory.clone(), false).await.expect("decline");
+    consent(&store, &directory, false).await.expect("decline");
     expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentDeclined).await;
     settings.models = AiHelpModelAssignment::Shared { model: "other".to_owned() };
     set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("change model");
@@ -337,7 +368,7 @@ async fn an_instruction_over_the_byte_limit_has_its_own_error() {
     let error = ask(
         store,
         AiHelpAskRequest {
-            repository_directory: String::new(),
+            repository: local(""),
             function: AiHelpFunction::Message,
             instruction: "x".repeat(shared_types::AI_HELP_MAX_QUESTION_BYTES + 1),
             material: Vec::new(),
@@ -373,7 +404,7 @@ async fn account_requires_an_existing_enabled_registry_entry() {
         .await
         .expect_err("disabled account");
     assert!(error.to_string().contains("AI help account is missing, disabled or incompatible"));
-    assert!(set_ai_help_consent(Arc::clone(&store), String::new(), true).await.is_err());
+    assert!(consent(&store, "", true).await.is_err());
     store
         .mutate_configured_account_registry(
             revision,
@@ -425,7 +456,7 @@ async fn listed_accounts_exclude_disabled_and_ineligible_entries() {
 }
 
 #[tokio::test]
-async fn consents_are_listed_and_revoke_clears_every_function_for_the_repository() {
+async fn consents_are_listed_per_service_and_revoked_one_by_one() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let directory = repository(scratch.path()).to_str().expect("directory").to_owned();
@@ -440,25 +471,200 @@ async fn consents_are_listed_and_revoke_clears_every_function_for_the_repository
     set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
 
     assert_eq!(list_ai_help_consents(Arc::clone(&store)).await.expect("list before"), Vec::new());
-    revoke_ai_help_consent(Arc::clone(&store), directory.clone()).await.expect("already forgotten");
 
-    set_ai_help_consent(Arc::clone(&store), directory.clone(), true).await.expect("allow");
-    let listed = list_ai_help_consents(Arc::clone(&store)).await.expect("list after consent");
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].repository_directory, directory);
-    assert!(listed[0].granted);
-    set_ai_help_consent(Arc::clone(&store), directory.clone(), false).await.expect("decline");
-    let declined = list_ai_help_consents(Arc::clone(&store)).await.expect("list refusal");
-    assert_eq!(declined.len(), listed.len());
-    assert_eq!(declined[0].repository_directory, directory);
-    assert!(!declined[0].granted);
-
-    revoke_ai_help_consent(Arc::clone(&store), directory.clone()).await.expect("revoke");
+    consent(&store, &directory, true).await.expect("allow");
+    set_ai_help_settings(
+        Arc::clone(&store),
+        AiHelpSettings {
+            service: account(&store, "https://other.example.test/v1", OTHER_ACCOUNT_ID),
+            models: AiHelpModelAssignment::Shared { model: "message".to_owned() },
+        },
+    )
+    .await
+    .expect("other service");
+    consent(&store, &directory, false).await.expect("decline the other service");
+    let listed = list_ai_help_consents(Arc::clone(&store)).await.expect("list");
     assert_eq!(
-        list_ai_help_consents(Arc::clone(&store)).await.expect("list after revoke"),
-        Vec::new()
+        listed.iter().filter(|record| record.granted && record.address == ADDRESS).count(),
+        3
     );
+    let declined = listed.iter().filter(|record| !record.granted).collect::<Vec<_>>();
+    assert_eq!(declined.len(), 1);
+    assert_eq!(declined[0].made_for, AiHelpConsentClone::Current);
+    assert_eq!(declined[0].address, "https://other.example.test/v1");
+    assert_eq!(declined[0].account_label.as_deref(), Some("AI help account"));
+
+    revoke_ai_help_consent(
+        Arc::clone(&store),
+        directory.clone(),
+        declined[0].service_identity.clone(),
+    )
+    .await
+    .expect("revoke");
+    assert_eq!(list_ai_help_consents(Arc::clone(&store)).await.expect("list after").len(), 3);
     expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentRequired).await;
+}
+
+#[tokio::test]
+async fn consent_is_refused_when_another_service_was_saved_after_it_was_shown() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let directory = repository(scratch.path()).to_str().expect("directory").to_owned();
+    let mut settings = AiHelpSettings {
+        service: account(&store, ADDRESS, ACCOUNT_ID),
+        models: AiHelpModelAssignment::Shared { model: "shown".to_owned() },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("set");
+    let shown = ai_help_consent_service(Arc::clone(&store), local(&directory))
+        .await
+        .expect("shown service");
+    let prepared = prepare(Arc::clone(&store), request(&directory)).await.expect("prepared");
+    settings.models = AiHelpModelAssignment::Shared { model: "saved meanwhile".to_owned() };
+    set_ai_help_settings(Arc::clone(&store), settings).await.expect("change");
+
+    let error = set_ai_help_consent(Arc::clone(&store), local(&directory), shown, true)
+        .await
+        .expect_err("changed service");
+    expect_refusal(error, AiHelpRefusal::ServiceChanged);
+    assert_eq!(list_ai_help_consents(Arc::clone(&store)).await.expect("list"), Vec::new());
+    consent(&store, &directory, true).await.expect("allow the new service");
+    let error =
+        send(store, prepared.size_shown(), never_cancelled()).await.expect_err("changed service");
+    expect_refusal(error, AiHelpRefusal::ServiceChanged);
+}
+
+#[tokio::test]
+async fn a_new_clone_in_the_same_folder_and_a_record_without_a_creation_time_ask_again() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let path = repository(scratch.path());
+    let directory = path.to_str().expect("directory").to_owned();
+    let settings = AiHelpSettings {
+        service: account(&store, ADDRESS, ACCOUNT_ID),
+        models: AiHelpModelAssignment::Shared { model: "model".to_owned() },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
+    let state = async || {
+        let prepared = prepare(Arc::clone(&store), request(&directory)).await.expect("prepared");
+        prepared.details().consent
+    };
+    consent(&store, &directory, true).await.expect("allow");
+    assert_eq!(state().await, AiHelpConsentState::Granted);
+    let folder = workspace_runtime::repository_scope::repository_identity_from_directory(&path)
+        .expect("folder identity");
+
+    std::fs::remove_dir_all(path.join(".git")).expect("remove the clone");
+    git2::Repository::init(&path).expect("clone again");
+    assert_eq!(state().await, AiHelpConsentState::NeedsConsent);
+
+    let records = list_ai_help_consents(Arc::clone(&store)).await.expect("list");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].made_for, AiHelpConsentClone::Earlier);
+    store::set_ai_help_consent(
+        &store,
+        &directory,
+        folder.as_str(),
+        &records[0].service_identity,
+        true,
+        1,
+    )
+    .expect("record of an earlier version");
+    assert_eq!(state().await, AiHelpConsentState::NeedsConsent);
+}
+
+#[tokio::test]
+async fn a_paid_request_shows_what_would_be_sent_before_the_first_use() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let directory = repository(scratch.path()).to_str().expect("directory").to_owned();
+    let settings = AiHelpSettings {
+        service: account(&store, ADDRESS, ACCOUNT_ID),
+        models: AiHelpModelAssignment::Shared { model: "model".to_owned() },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
+    let candidate = |path: &str| MaterialCandidate {
+        path: path.to_owned(),
+        content: b"fn main() {}".to_vec(),
+        ignored: false,
+    };
+    let mut request = request(&directory);
+    request.material = vec![candidate("src/main.rs"), candidate(".env")];
+    let prepared = prepare(Arc::clone(&store), request.clone()).await.expect("prepared");
+    let details = prepared.details();
+    assert_eq!(details.included, ["src/main.rs"]);
+    assert_eq!(details.omitted.len(), 1);
+    assert_eq!(details.request_bytes, details.prompt.len());
+    assert!(details.estimated_tokens > 0 && details.estimated_tokens < details.request_bytes);
+    assert_eq!(details.consent, AiHelpConsentState::NeedsConsent);
+    assert!(details.may_cost_money && details.size_must_be_shown && !details.local);
+
+    consent(&store, &directory, true).await.expect("allow");
+    let allowed = prepare(Arc::clone(&store), request.clone()).await.expect("prepared");
+    assert!(allowed.details().size_must_be_shown);
+    let error = send(Arc::clone(&store), allowed, never_cancelled()).await.expect_err("not shown");
+    expect_refusal(error, AiHelpRefusal::SizeNotShown);
+    let records = list_ai_help_consents(Arc::clone(&store)).await.expect("list");
+    store::record_ai_help_paid_use(
+        &store,
+        &directory,
+        &clone_identity(&directory),
+        &records[0].service_identity,
+    )
+    .expect("paid use");
+    let used = prepare(store, request).await.expect("prepared");
+    assert!(used.details().may_cost_money && !used.details().size_must_be_shown);
+}
+
+#[tokio::test]
+async fn an_unusable_account_leaves_the_saved_choice_readable_and_off_can_be_saved() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let service = account(&store, ADDRESS, ACCOUNT_ID);
+    let settings = AiHelpSettings {
+        service: service.clone(),
+        models: AiHelpModelAssignment::Shared { model: "model".to_owned() },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("set");
+    let AiHelpService::Account { account } = service else { panic!("account") };
+    let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
+    store
+        .mutate_configured_account_registry(
+            revision,
+            store::AccountRegistryMutation::SetEnabled { account, enabled: false },
+        )
+        .expect("disable");
+
+    let overview = ai_help_overview(Arc::clone(&store)).await.expect("overview");
+    assert_eq!(overview.status.settings, settings);
+    assert_eq!(overview.status.problem, Some(AiHelpProblem::AccountUnavailable));
+    let off = AiHelpSettings { service: AiHelpService::Off, ..settings };
+    set_ai_help_settings(Arc::clone(&store), off.clone()).await.expect("off");
+    let overview = ai_help_overview(store).await.expect("overview");
+    assert_eq!(overview.status.settings, off);
+    assert_eq!(overview.status.problem, None);
+}
+
+#[tokio::test]
+async fn a_remote_repository_is_refused_even_when_its_path_exists_here() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let directory = repository(scratch.path()).to_str().expect("directory").to_owned();
+    let settings = AiHelpSettings {
+        service: account(&store, ADDRESS, ACCOUNT_ID),
+        models: AiHelpModelAssignment::Shared { model: "model".to_owned() },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
+    consent(&store, &directory, true).await.expect("allow");
+    let remote =
+        RepositoryEndpoint::Remote { host: "server".to_owned(), port: None, path: directory };
+    let error = ai_help_consent_service(Arc::clone(&store), remote.clone())
+        .await
+        .expect_err("remote consent");
+    expect_refusal(error, AiHelpRefusal::RemoteRepository);
+    let error = prepare(store, AiHelpAskRequest { repository: remote, ..request("") })
+        .await
+        .expect_err("remote");
+    expect_refusal(error, AiHelpRefusal::RemoteRepository);
 }
 
 #[tokio::test]
@@ -496,6 +702,7 @@ async fn finding_a_typed_local_address_lists_models_at_that_exact_address() {
     .await
     .expect("search completes")
     .expect("find")
+    .service
     .expect("typed service");
     assert_eq!(found.address, address);
     assert_eq!(found.models, vec!["typed-model".to_owned()]);
@@ -503,4 +710,91 @@ async fn finding_a_typed_local_address_lists_models_at_that_exact_address() {
         .await
         .expect("server finishes")
         .expect("server task");
+}
+
+#[tokio::test]
+async fn a_search_tells_a_silent_address_from_one_that_answers_wrongly() {
+    use gitvane_core::ai_help::find_local_ai_help_service;
+    use std::io::{BufRead, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+    let address = format!("http://{}/v1", listener.local_addr().expect("address"));
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("connection");
+        let mut lines = std::io::BufReader::new(socket.try_clone().expect("reader")).lines();
+        while !lines.next().expect("header").expect("line").is_empty() {}
+        socket
+            .write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .expect("response");
+    });
+    let search =
+        find_local_ai_help_service(Some(address.clone()), never_cancelled()).await.expect("search");
+    server.join().expect("server");
+    assert_eq!(search.service, None);
+    assert!(search.silent.is_empty());
+    assert_eq!(search.problems.len(), 1);
+    assert_eq!(search.problems[0].address, address);
+    assert_eq!(search.problems[0].reason, AiHelpRefusal::KeyRequired.to_string());
+
+    let search =
+        find_local_ai_help_service(Some(address.clone()), never_cancelled()).await.expect("search");
+    assert_eq!(search.silent, [address]);
+    assert!(search.problems.is_empty());
+}
+
+#[tokio::test]
+async fn a_local_service_receives_exactly_the_prepared_prompt() {
+    use std::io::{Read, Write};
+
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let directory = repository(scratch.path()).to_str().expect("directory").to_owned();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+    let address = format!("http://{}/v1", listener.local_addr().expect("address"));
+    let settings = AiHelpSettings {
+        service: AiHelpService::Local { address },
+        models: AiHelpModelAssignment::Shared { model: "local".to_owned() },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
+    let mut request = request(&directory);
+    request.material = vec![MaterialCandidate {
+        path: "src/main.rs".to_owned(),
+        content: b"fn main() {}".to_vec(),
+        ignored: false,
+    }];
+    let prepared = prepare(Arc::clone(&store), request).await.expect("prepared");
+    let details = prepared.details().clone();
+    assert_eq!(details.consent, AiHelpConsentState::NotRequired);
+    assert!(details.local && !details.may_cost_money && !details.size_must_be_shown);
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("connection");
+        socket.set_read_timeout(Some(std::time::Duration::from_secs(10))).expect("timeout");
+        let mut received = Vec::new();
+        let sent = loop {
+            let mut chunk = [0_u8; 4096];
+            let read = socket.read(&mut chunk).expect("request");
+            assert!(read > 0, "request ended early");
+            received.extend_from_slice(&chunk[..read]);
+            let text = String::from_utf8(received.clone()).expect("UTF-8");
+            if let Some((_, body)) = text.split_once("\r\n\r\n")
+                && let Ok(body) = serde_json::from_str::<serde_json::Value>(body)
+            {
+                break body;
+            }
+        };
+        let answer = r#"{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}]}"#;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+            answer.len()
+        );
+        socket.write_all(response.as_bytes()).expect("response");
+        sent
+    });
+    let answer = send(store, prepared, never_cancelled()).await.expect("answer");
+    assert_eq!(answer.text, "done");
+    let sent = server.join().expect("server");
+    assert_eq!(sent["messages"].as_array().expect("messages").len(), 1);
+    assert_eq!(sent["messages"][0]["content"], details.prompt);
 }

@@ -1,3 +1,5 @@
+use std::error::Error as _;
+use std::io::ErrorKind;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
@@ -6,7 +8,9 @@ use reqwest::{StatusCode, Url, redirect::Policy};
 use serde::Deserialize;
 use serde_json::json;
 use shared_errors::{AiHelpRefusal, Error, Result};
-use shared_types::ai_help::{AI_HELP_MAX_ANSWER_BYTES, AI_HELP_REQUEST_TIMEOUT_SECONDS};
+use shared_types::ai_help::{
+    AI_HELP_MAX_ANSWER_BYTES, AI_HELP_REQUEST_TIMEOUT_SECONDS, AI_HELP_TEST_QUESTION,
+};
 use tokio::sync::watch;
 
 use crate::model_keys::ModelSecret;
@@ -16,7 +20,10 @@ const HTTP_SCHEME: &str = "http";
 const LOOPBACK_HOST: &str = "localhost";
 const MODELS_RESOURCE: &str = "models";
 const CHAT_COMPLETIONS_RESOURCE: &str = "chat/completions";
-const MAX_RAW_RESPONSE_BYTES: usize = 64 * 1_024;
+const MAX_ANSWER_RESPONSE_BYTES: usize = 64 * 1_024;
+const MAX_MODEL_LIST_BYTES: usize = 8 * 1_024 * 1_024;
+const MAX_LISTED_MODELS: usize = 2_000;
+const MAX_MODEL_NAME_BYTES: usize = 256;
 const MAX_ADDRESS_BYTES: usize = 512;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(AI_HELP_REQUEST_TIMEOUT_SECONDS);
 const USER_ROLE: &str = "user";
@@ -74,7 +81,7 @@ pub fn is_loopback_address(address: &str) -> Result<bool> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiHelpAnswer {
     pub text: String,
-    pub model: String,
+    pub model: Option<String>,
     pub elapsed: Duration,
     pub cut_off: bool,
 }
@@ -98,7 +105,7 @@ struct ChatChoice {
 
 #[derive(Deserialize)]
 struct ChatMessage {
-    content: String,
+    content: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -114,15 +121,35 @@ fn authorization_header(key: Option<&ModelSecret>) -> Result<Option<reqwest::hea
 
 const MODEL_NOT_FOUND_CODE: &str = "model_not_found";
 const MAX_SERVICE_MESSAGE_BYTES: usize = 512;
+const MAX_SERVICE_CODE_BYTES: usize = 64;
 
-fn status_error(status: StatusCode, body: &[u8], key: Option<&ModelSecret>) -> Option<Error> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ServiceMessage {
+    Quoted,
+    CodeOnly,
+}
+
+fn is_error_code(code: &str) -> bool {
+    code.len() <= MAX_SERVICE_CODE_BYTES
+        && code.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn status_error(
+    status: StatusCode,
+    body: &[u8],
+    key: Option<&ModelSecret>,
+    service_message: ServiceMessage,
+) -> Option<Error> {
     if status.is_success() {
         return None;
     }
     if status.is_redirection() {
         return Some(refused(AiHelpRefusal::RedirectRefused));
     }
-    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+    if status == StatusCode::UNAUTHORIZED && key.is_none() {
+        return Some(refused(AiHelpRefusal::KeyRequired));
+    }
+    if key.is_some() && matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
         return Some(refused(AiHelpRefusal::WrongKey));
     }
     let parsed = serde_json::from_slice::<serde_json::Value>(body);
@@ -134,6 +161,18 @@ fn status_error(status: StatusCode, body: &[u8], key: Option<&ModelSecret>) -> O
     {
         return Some(refused(AiHelpRefusal::ModelMissing));
     }
+    let http = status.as_u16();
+    if service_message == ServiceMessage::CodeOnly {
+        let code = error
+            .and_then(|error| error.get("code"))
+            .and_then(serde_json::Value::as_str)
+            .filter(|code| is_error_code(code));
+        let reason = match code {
+            Some(code) => format!("service HTTP {http}: {}", clean_line(code, key)),
+            None => format!("service HTTP {http}"),
+        };
+        return Some(Error::Validation { reason });
+    }
     let raw = String::from_utf8_lossy(body);
     let message =
         match error.and_then(|error| error.get("message")).and_then(serde_json::Value::as_str) {
@@ -142,19 +181,23 @@ fn status_error(status: StatusCode, body: &[u8], key: Option<&ModelSecret>) -> O
         };
     let cleaned = clean_line(message, key);
     let message = truncate_bytes(&cleaned, MAX_SERVICE_MESSAGE_BYTES);
-    Some(Error::Validation { reason: format!("service HTTP {}: {message}", status.as_u16()) })
+    Some(Error::Validation { reason: format!("service HTTP {http}: {message}") })
 }
 
-async fn collect_bounded_body(response: reqwest::Response) -> Result<Vec<u8>> {
+async fn collect_bounded_body(
+    response: reqwest::Response,
+    limit: usize,
+    too_large: AiHelpRefusal,
+) -> Result<Vec<u8>> {
     let success = response.status().is_success();
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|_| refused(AiHelpRefusal::ServiceNotRunning))?;
-        let remaining = MAX_RAW_RESPONSE_BYTES - bytes.len();
+        let chunk = chunk.map_err(|_| refused(AiHelpRefusal::AnswerInterrupted))?;
+        let remaining = limit - bytes.len();
         if chunk.len() > remaining {
             if success {
-                return Err(refused(AiHelpRefusal::AnswerCutOff));
+                return Err(refused(too_large));
             }
             bytes.extend_from_slice(&chunk[..remaining]);
             return Ok(bytes);
@@ -204,7 +247,25 @@ fn client() -> Result<reqwest::Client> {
         .redirect(Policy::none())
         .https_only(false)
         .build()
-        .map_err(|_| refused(AiHelpRefusal::ServiceNotRunning))
+        .map_err(|_| refused(AiHelpRefusal::ServiceUnreachable))
+}
+
+fn nobody_listens(error: &reqwest::Error) -> bool {
+    std::iter::successors(error.source(), |&cause| cause.source())
+        .filter_map(|error| error.downcast_ref::<std::io::Error>())
+        .any(|error| {
+            matches!(error.kind(), ErrorKind::ConnectionRefused | ErrorKind::AddrNotAvailable)
+        })
+}
+
+fn send_refusal(error: &reqwest::Error) -> AiHelpRefusal {
+    if !error.is_connect() {
+        AiHelpRefusal::AnswerInterrupted
+    } else if nobody_listens(error) {
+        AiHelpRefusal::ServiceNotRunning
+    } else {
+        AiHelpRefusal::ServiceUnreachable
+    }
 }
 
 pub async fn list_models(
@@ -223,16 +284,25 @@ pub async fn list_models(
         if let Some(header) = authorization {
             builder = builder.header(reqwest::header::AUTHORIZATION, header);
         }
-        let response =
-            builder.send().await.map_err(|_| refused(AiHelpRefusal::ServiceNotRunning))?;
+        let response = builder.send().await.map_err(|error| refused(send_refusal(&error)))?;
         let status = response.status();
-        let body = collect_bounded_body(response).await?;
-        if let Some(error) = status_error(status, &body, key) {
+        let body =
+            collect_bounded_body(response, MAX_MODEL_LIST_BYTES, AiHelpRefusal::ModelListTooLarge)
+                .await?;
+        if let Some(error) = status_error(status, &body, key, ServiceMessage::Quoted) {
             return Err(error);
         }
         let parsed: ModelListBody = serde_json::from_slice(&body)
             .map_err(|_| refused(AiHelpRefusal::FormatNotUnderstood))?;
-        Ok(parsed.data.into_iter().map(|entry| clean_line(&entry.id, key)).collect())
+        if parsed.data.len() > MAX_LISTED_MODELS {
+            return Err(refused(AiHelpRefusal::ModelListTooLarge));
+        }
+        Ok(parsed
+            .data
+            .into_iter()
+            .filter(|entry| entry.id.len() <= MAX_MODEL_NAME_BYTES)
+            .map(|entry| clean_line(&entry.id, key))
+            .collect())
     })
     .await
 }
@@ -310,11 +380,17 @@ pub async fn ask_question(
         if let Some(header) = authorization {
             builder = builder.header(reqwest::header::AUTHORIZATION, header);
         }
-        let response =
-            builder.send().await.map_err(|_| refused(AiHelpRefusal::ServiceNotRunning))?;
+        let response = builder.send().await.map_err(|error| refused(send_refusal(&error)))?;
         let status = response.status();
-        let raw = collect_bounded_body(response).await?;
-        if let Some(error) = status_error(status, &raw, key) {
+        let raw =
+            collect_bounded_body(response, MAX_ANSWER_RESPONSE_BYTES, AiHelpRefusal::AnswerCutOff)
+                .await?;
+        let service_message = if question == AI_HELP_TEST_QUESTION {
+            ServiceMessage::Quoted
+        } else {
+            ServiceMessage::CodeOnly
+        };
+        if let Some(error) = status_error(status, &raw, key, service_message) {
             return Err(error);
         }
         let parsed: ChatCompletionBody = serde_json::from_slice(&raw)
@@ -327,14 +403,19 @@ pub async fn ask_question(
         if choice.finish_reason.as_deref() == Some(LENGTH_FINISH_REASON) {
             return Err(refused(AiHelpRefusal::AnswerCutOff));
         }
-        let answered_model = match parsed.model {
-            Some(served) if !served.is_empty() => served,
-            _ => model.to_owned(),
-        };
-        let text = clean_text(&choice.message.content, key);
+        let content = choice
+            .message
+            .content
+            .filter(|content| !content.trim().is_empty())
+            .ok_or_else(|| refused(AiHelpRefusal::EmptyAnswer))?;
+        let answered_model = parsed
+            .model
+            .map(|served| truncate_bytes(&clean_line(&served, key), MAX_MODEL_NAME_BYTES))
+            .filter(|served| !served.trim().is_empty());
+        let text = clean_text(&content, key);
         let cut_off = text.len() > AI_HELP_MAX_ANSWER_BYTES;
         let text = if cut_off { truncate_bytes(&text, AI_HELP_MAX_ANSWER_BYTES) } else { text };
-        Ok((clean_line(&answered_model, key), text, cut_off))
+        Ok((answered_model, text, cut_off))
     })
     .await?;
     Ok(AiHelpAnswer { text, model: answered_model, elapsed: started.elapsed(), cut_off })

@@ -1,13 +1,17 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gitvane_core::ai_help::AiHelpConsentRecord;
-use gitvane_gpui::atoms::ActionHandler;
-use gitvane_gpui::element_ids::{
-    AI_HELP_ADDRESS_ID, AI_HELP_FIND_ID, AI_HELP_SAVE_ID, AI_HELP_SHARED_MODEL_ID,
-    AI_HELP_SHARED_MODEL_MENU_ID, ai_help_consent_revoke_id, select_trigger_selector,
+use gitvane_core::ai_help::{
+    AiHelpConsentClone, AiHelpConsentRecord, AiHelpTestAnswer, AiHelpTestReport, LocalAiHelpProblem,
 };
-use gitvane_gpui::model::{AiHelpAction, AiHelpForm, AiHelpServiceChoice};
+use gitvane_gpui::atoms::ActionHandler;
+use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{
+    AI_HELP_ADDRESS_ID, AI_HELP_FIND_ID, AI_HELP_SAVE_ID, AI_HELP_SERVICE_MENU_ID,
+    AI_HELP_SHARED_MODEL_ID, AI_HELP_SHARED_MODEL_MENU_ID, ai_help_consent_revoke_id,
+    select_trigger_selector,
+};
+use gitvane_gpui::model::{AiHelpAction, AiHelpForm, AiHelpLoad, AiHelpServiceChoice};
 use gitvane_gpui::organisms::{AiHelpView, ai_help_consent_revoke, ai_help_section};
 use gpui::prelude::*;
 use gpui::{Context, Element, TestAppContext, Window, accesskit, div, px};
@@ -22,6 +26,7 @@ struct AiHelpHost {
     form: AiHelpForm,
     consents: Vec<AiHelpConsentRecord>,
     dirty: bool,
+    load: AiHelpLoad,
     discovered_models: Vec<String>,
     actions: Rc<RefCell<Vec<AiHelpAction>>>,
 }
@@ -34,11 +39,25 @@ impl AiHelpHost {
                 form,
                 consents: Vec::new(),
                 dirty,
+                load: AiHelpLoad::Loaded,
                 discovered_models: Vec::new(),
                 actions: Rc::clone(&actions),
             },
             actions,
         )
+    }
+}
+
+fn consent(model: &str, granted: bool) -> AiHelpConsentRecord {
+    AiHelpConsentRecord {
+        repository_directory: "/code/project".to_owned(),
+        address: "https://api.example.test/v1".to_owned(),
+        model: model.to_owned(),
+        account_label: Some("work".to_owned()),
+        service_identity: model.to_owned(),
+        set_at_ms: 1,
+        granted,
+        made_for: AiHelpConsentClone::Current,
     }
 }
 
@@ -50,14 +69,14 @@ impl Render for AiHelpHost {
         let view = AiHelpView {
             form: &self.form,
             accounts: &[] as &[AccountProfile],
-            accounts_loaded: true,
+            load: self.load,
+            problem: None,
             discovered_models: &self.discovered_models,
             finding: false,
             testing: false,
             test_line: None,
             test_failed: false,
-            consents: &self.consents,
-            consents_loaded: true,
+            consents: Some(&self.consents),
             dirty: self.dirty,
         };
         div().w(px(AI_HELP_HOST_WIDTH_PX)).child(ai_help_section(&view, &on_action))
@@ -137,22 +156,49 @@ fn the_save_button_dispatches_save_once_the_form_is_dirty() {
 }
 
 #[test]
-fn clicking_revoke_dispatches_begin_revoke_for_that_repository() {
+fn clicking_revoke_dispatches_begin_revoke_for_that_service() {
     let mut cx = TestAppContext::single();
     cx.update(gpui_component::init);
-    let repository = "/home/dev/code/gitvane".to_owned();
     let (mut host, actions) = AiHelpHost::new(AiHelpForm::default(), false);
-    host.consents = vec![AiHelpConsentRecord {
-        repository_directory: repository.clone(),
-        set_at_ms: 1,
-        granted: false,
-    }];
+    let allowed = consent("model-a", true);
+    let mut declined = consent("model-b", false);
+    declined.made_for = AiHelpConsentClone::Earlier;
+    host.consents = vec![allowed.clone(), declined.clone()];
     let (_, window) = cx.add_window_view(|_, _| host);
     support::redraw(window);
 
-    click(window, ai_help_consent_revoke_id(&repository).to_string());
+    for record in [&declined, &allowed] {
+        let id = ai_help_consent_revoke_id(&record.repository_directory, &record.service_identity);
+        click(window, id.to_string());
+    }
 
-    assert_eq!(actions.borrow().as_slice(), &[AiHelpAction::BeginRevoke(repository)]);
+    assert_eq!(
+        actions.borrow().as_slice(),
+        &[AiHelpAction::BeginRevoke(declined), AiHelpAction::BeginRevoke(allowed)]
+    );
+}
+
+#[test]
+fn an_unnamed_model_and_an_unusable_address_are_said_as_they_are() {
+    let report = |model: Option<&str>| AiHelpTestReport {
+        answers: vec![AiHelpTestAnswer {
+            asked: "asked".to_owned(),
+            model: model.map(str::to_owned),
+            elapsed_ms: 7,
+        }],
+        paid: false,
+        local: false,
+    };
+    assert_eq!(copy::ai_help_test_result(&report(Some("served"))), "served answered in 7 ms.");
+    assert_eq!(
+        copy::ai_help_test_result(&report(None)),
+        "Asked for asked: an answer came in 7 ms, but the service did not name its model."
+    );
+    let problem = LocalAiHelpProblem { address: "one".to_owned(), reason: "refused".to_owned() };
+    assert_eq!(
+        copy::ai_help_search_lines(&["two".to_owned()], &[problem]),
+        "one: refused.\ntwo: nothing is running there."
+    );
 }
 
 #[test]
@@ -219,12 +265,17 @@ fn account_models_have_no_discovery_menu() {
 #[test]
 fn consent_action_accessibility_name_identifies_the_repository() {
     let on_action: ActionHandler<AiHelpAction> = Rc::new(|_, _| {});
-    let action = ai_help_consent_revoke("/code/project", &on_action);
+    let action = ai_help_consent_revoke(&consent("model-a", true), &on_action);
     assert!(Element::id(&action).is_some());
     assert_eq!(action.a11y_role(), Some(accesskit::Role::Button));
     let mut node = accesskit::Node::new(accesskit::Role::Button);
     action.write_a11y_info(&mut node);
-    assert_eq!(node.label(), Some("Forget AI help consent for /code/project"));
+    assert_eq!(
+        node.label(),
+        Some(
+            "Forget AI help consent for /code/project with https://api.example.test/v1, model-a, work"
+        )
+    );
 }
 
 #[test]
@@ -241,6 +292,28 @@ fn external_changes_use_reserved_space_and_leave_save_available() {
     });
     support::redraw(window);
     assert_eq!(support::bounds(window, AI_HELP_SAVE_ID.to_owned()).expect("save button"), save);
+    click(window, AI_HELP_SAVE_ID.to_owned());
+    assert_eq!(actions.borrow().as_slice(), &[AiHelpAction::Save]);
+}
+
+#[test]
+fn off_can_be_saved_when_the_settings_could_not_be_read_but_not_while_they_load() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    let (mut host, actions) = AiHelpHost::new(AiHelpForm::default(), true);
+    host.load = AiHelpLoad::Loading;
+    let (host, window) = cx.add_window_view(|_, _| host);
+    support::redraw(window);
+    assert!(support::bounds(window, AI_HELP_SAVE_ID.to_owned()).is_none());
+    click(window, select_trigger_selector(AI_HELP_SERVICE_MENU_ID));
+    assert!(actions.borrow().is_empty());
+    let service = support::bounds(window, select_trigger_selector(AI_HELP_SERVICE_MENU_ID));
+    host.update(window, |host, cx| {
+        host.load = AiHelpLoad::Failed;
+        cx.notify();
+    });
+    support::redraw(window);
+    assert_eq!(support::bounds(window, select_trigger_selector(AI_HELP_SERVICE_MENU_ID)), service);
     click(window, AI_HELP_SAVE_ID.to_owned());
     assert_eq!(actions.borrow().as_slice(), &[AiHelpAction::Save]);
 }

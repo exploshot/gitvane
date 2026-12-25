@@ -18,6 +18,7 @@ use super::{
     issue_cache_migration::clear_retired_issue_caches,
     jira_progress_window_migration::append_default_jira_progress_window,
     keyspace::RecordKey,
+    late_review_delivery_migration::introduce_late_review_deliveries,
     mcp_approval_time_migration::append_absent_mcp_approval_time,
     multiplan_goal_migration::append_absent_multiplan_goal,
     pull_request_conflict_attempts_migration::append_zero_conflict_attempts,
@@ -36,7 +37,7 @@ use crate::{
     sql::{PullRequestFilterView, StoredPullRequest, network_mount::is_local_filesystem},
 };
 
-pub const ENGINE_FORMAT: u32 = 26;
+pub const ENGINE_FORMAT: u32 = 27;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -77,6 +78,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     clear_pull_request_checks,
     introduce_agent_run_choices,
     append_absent_mcp_approval_time,
+    introduce_late_review_deliveries,
 ];
 
 pub fn backup_path(path: &Path) -> PathBuf {

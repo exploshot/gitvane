@@ -219,7 +219,7 @@ fn submit_row(form: &SourceForm, extra: Option<Stateful<Div>>, on_action: &Handl
             action_click(on_action, SourceDialogAction::BrowseForge),
         )
     });
-    layout::row(layout::NORMAL)
+    layout::wrap(layout::NORMAL)
         .child(secondary_button(
             SOURCE_SUBMIT_ID,
             kind.submit_label(),
@@ -326,8 +326,10 @@ fn fields_body(
         .chain(form.fields().iter().flat_map(|field| match field {
             SourceField::Path if browsing => path_browser(form, on_action),
             SourceField::Url => vec![
-                source_field(form, *field, on_action).into_any_element(),
-                meta_text(form.url_hint()).into_any_element(),
+                layout::column(layout::COMPACT)
+                    .child(source_field(form, *field, on_action))
+                    .child(meta_text(form.url_hint()))
+                    .into_any_element(),
             ],
             SourceField::Name => vec![
                 source_field(form, *field, on_action).into_any_element(),

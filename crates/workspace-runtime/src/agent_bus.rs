@@ -279,7 +279,7 @@ impl BusService {
         let window_start_ms = now_ms.checked_sub(BUS_SEND_WINDOW_MS).ok_or_else(storage_error)?;
         let sender = BusPrincipalId(principal_id.clone());
         let human_id = human.0.clone();
-        let (outcome, receiving_run) = self
+        let (outcome, receiving_run, delivered_to_human) = self
             .store
             .send_review_validated(
                 human.0.clone(),
@@ -295,31 +295,45 @@ impl BusService {
                 runs.into_iter().map(|run| run.to_hex()).collect(),
                 move |mut context| {
                     let mut request = request.clone();
-                    if let Some(existing) = &context.existing {
+                    let existing = context.existing.take();
+                    if let Some(existing) = &existing {
+                        request.thread_id = BusThreadId(existing.thread_id.clone());
+                        request.body = existing.body.clone();
+                        request.kind = existing.kind;
+                        request.parent_message_id =
+                            existing.parent_message_id.clone().map(shared_types::BusMessageId);
                         request.recipients =
                             existing.recipient_ids.iter().cloned().map(BusPrincipalId).collect();
-                    } else {
-                        let mut recipient = None;
-                        for candidate in &context.recipients {
-                            if candidate.principal_id == human_id {
-                                continue;
-                            }
-                            let mode = mailbox_mode(
-                                candidate.mailbox_mode.as_deref().ok_or_else(storage_error)?,
-                            )?;
-                            let cap = candidate.pending_cap.ok_or_else(storage_error)?;
-                            if recipient.is_none()
-                                && mode != MailboxMode::Refuse
-                                && candidate.queued < cap
-                            {
-                                recipient = Some(candidate.principal_id.clone());
-                            }
+                        if request.recipients.iter().any(|id| id.0 != human_id) {
+                            return Ok(StoredBusSendDecision::Existing(existing.outcome.clone()));
                         }
-                        request.recipients.extend(recipient.map(BusPrincipalId));
-                        context.recipients.retain(|recipient| {
-                            request.recipients.iter().any(|id| id.0 == recipient.principal_id)
-                        });
                     }
+                    let mut recipient = None;
+                    for candidate in &context.recipients {
+                        if candidate.principal_id == human_id {
+                            continue;
+                        }
+                        let mode = mailbox_mode(
+                            candidate.mailbox_mode.as_deref().ok_or_else(storage_error)?,
+                        )?;
+                        let cap = candidate.pending_cap.ok_or_else(storage_error)?;
+                        if recipient.is_none()
+                            && mode != MailboxMode::Refuse
+                            && candidate.queued < cap
+                        {
+                            recipient = Some(candidate.principal_id.clone());
+                        }
+                    }
+                    if recipient.is_none()
+                        && let Some(existing) = &existing
+                    {
+                        return Ok(StoredBusSendDecision::Existing(existing.outcome.clone()));
+                    }
+                    request.recipients.extend(recipient.map(BusPrincipalId));
+                    context.recipients.retain(|recipient| {
+                        (existing.is_none() || recipient.principal_id != human_id)
+                            && request.recipients.iter().any(|id| id.0 == recipient.principal_id)
+                    });
                     prepare_send(context, sender.clone(), request, now_ms)
                 },
             )
@@ -328,12 +342,14 @@ impl BusService {
             Some((run, held)) => (Some(AgentRunId::try_from(run)?), held),
             None => (None, false),
         };
-        if !outcome.duplicate {
+        if delivered_to_human {
             self.notify(&human.0)?;
-            if let Some(run) = receiving_run {
-                for mailbox in self.run_mailboxes(run).await? {
-                    self.notify_with_run(&mailbox.principal_id.0).await?;
-                }
+        }
+        if !outcome.duplicate
+            && let Some(run) = receiving_run
+        {
+            for mailbox in self.run_mailboxes(run).await? {
+                self.notify_with_run(&mailbox.principal_id.0).await?;
             }
         }
         Ok((

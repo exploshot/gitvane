@@ -120,6 +120,9 @@ pub const AI_HELP_SETTINGS: Keyspace<String> =
 pub const AI_HELP_CONSENT: Keyspace<StoredAiHelpConsent> =
     Keyspace::new("durable.ai_help_consent", &[0x30, 0x08], 1, DurabilityClass::Synced);
 
+pub const AI_HELP_PAID_USE: Keyspace<String> =
+    Keyspace::new("durable.ai_help_paid_use", &[0x30, 0x09], 1, DurabilityClass::Synced);
+
 pub(crate) const JIRA_PROGRESS: Keyspace<crate::jira_triage::Progress> =
     Keyspace::new("durable.jira_progress", &[0x31, 0x05], 1, DurabilityClass::Synced);
 
@@ -862,6 +865,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         AGENT_RUN_FORK_CONFIRMATIONS.descriptor(),
         AI_HELP_SETTINGS.descriptor(),
         AI_HELP_CONSENT.descriptor(),
+        AI_HELP_PAID_USE.descriptor(),
         JIRA_PROGRESS.descriptor(),
         JIRA_QUEUE.descriptor(),
         ISSUE_MARKS.descriptor(),
@@ -1085,6 +1089,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     AGENT_RUN_FORK_CONFIRMATIONS.prefix(),
     AI_HELP_SETTINGS.prefix(),
     AI_HELP_CONSENT.prefix(),
+    AI_HELP_PAID_USE.prefix(),
     JIRA_PROGRESS.prefix(),
     JIRA_QUEUE.prefix(),
     ISSUE_MARKS.prefix(),

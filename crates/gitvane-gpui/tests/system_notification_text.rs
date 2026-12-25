@@ -1,5 +1,7 @@
 use gitvane_core::notifications::{NotificationEvent, NotificationKind, NotificationTarget};
 use gitvane_gpui::system_notifications::compose;
+use gitvane_gpui::theme;
+use workspace_runtime::waiting_tool_calls::DESKTOP_LISTING_LIFETIME;
 
 const TITLE: &str = "Secret title";
 
@@ -35,4 +37,11 @@ fn a_later_group_does_not_replace_the_earlier_one() {
     let first = compose(&[event(1)], false, 1).unwrap();
     let later = compose(&[event(1)], false, 2).unwrap();
     assert_ne!(first.tag, later.tag);
+}
+
+#[test]
+fn a_waiting_call_stays_listed_on_the_desktop_between_two_notification_scans() {
+    let longest_gap = theme::NOTIFICATION_RUN_INTERVAL + theme::NOTIFICATION_TICK;
+    assert!(longest_gap > theme::AGENT_RUN_CLOCK_INTERVAL);
+    assert!(DESKTOP_LISTING_LIFETIME > longest_gap);
 }

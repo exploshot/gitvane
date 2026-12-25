@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{CompanionRejection, Error, Result, RunHostUnavailableReason};
 use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
 use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
-use shared_types::agent_tooling::{ToolCallAnswerer, WaitingToolCall};
+use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::companion::{
     COMPANION_AGENT_START_TARGET, COMPANION_FILE_STAGING_TARGET, CompanionAction,
     CompanionActionRecord, CompanionAgentWork, CompanionAnchor, CompanionApproval,
@@ -68,7 +68,7 @@ use crate::repository_pull_requests::{RepositorySource, stored_repository};
 use crate::run_host::{self, RunOwner, RunOwners};
 use crate::team_document_endpoint::uses_account_relay;
 use crate::waiting_tool_calls::{
-    HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
+    HostedToolCall, calls_waiting_here_for_companion, companion_calls_waiting_elsewhere, shown_call,
 };
 
 mod agents;
@@ -853,14 +853,14 @@ impl CompanionHost {
 
     async fn waiting_tool_calls(&self) -> Result<Vec<(HostedToolCall, AgentRun)>> {
         let mut waiting = match self.live_services() {
-            Some(services) => calls_waiting_here(&services)?,
+            Some(services) => calls_waiting_here_for_companion(&services)?,
             None => Vec::new(),
         };
         let mut owners = Vec::new();
         for repository in self.repositories()? {
             owners.push(self.owners.shared(&repository.common).await);
         }
-        waiting.extend(calls_waiting_elsewhere(&owners).await);
+        waiting.extend(companion_calls_waiting_elsewhere(&owners).await);
         let mut open = Vec::new();
         for held in waiting {
             match self.require_run(held.call.run_id).await {
@@ -903,7 +903,7 @@ impl CompanionHost {
         let shown = shown_call(waiting, call_id, argument_sha256)?;
         Ok(Box::pin(async move {
             right.require()?;
-            shown.answer(approve, ToolCallAnswerer::Phone).await
+            shown.answer_from_phone(approve, right.device).await
         }))
     }
 

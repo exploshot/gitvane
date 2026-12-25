@@ -526,6 +526,23 @@ fn restoring_a_session_keeps_unopenable_paths_as_unavailable_tabs_with_one_messa
 }
 
 #[test]
+fn the_dashboard_of_an_app_start_lists_a_repository_recorded_afterwards() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    let mut cx = TestAppContext::single();
+    let mut mounted = restored(&mut cx, &fixture, store, data.path());
+    fixture.runtime.activate();
+    mounted.settle_launch_jobs();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    fixture.actions.recent.lock().expect("recent lock").push(local_entry(THIRD_PATH));
+    fixture.runtime.refresh();
+    mounted.wait_until("the recorded repository", |mounted| {
+        mounted.row_paths() == vec![PRESENT.to_owned(), THIRD_PATH.to_owned()]
+    });
+}
+
+#[test]
 fn dragging_the_first_repository_tab_uses_repository_indexes() {
     let fixture = fixture(vec![local_entry(PRESENT)]);
     let data = tempfile::tempdir().expect("data directory");

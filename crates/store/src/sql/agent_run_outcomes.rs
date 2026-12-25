@@ -26,6 +26,8 @@ struct RecordedInput {
 pub struct AgentRunTool {
     pub cli: Option<AgentCli>,
     pub provider: Option<String>,
+    pub display_name: Option<String>,
+    pub created_at_ms: i64,
 }
 
 fn delivery_key(delivery: &StoredAgentRunDelivery) -> RecordKey {
@@ -111,6 +113,8 @@ impl SqlStore {
                         provider: vendors
                             .remove(&run.run_id)
                             .or(without_phone_origin(run.provider)),
+                        display_name: run.display_name,
+                        created_at_ms: run.created_at_ms,
                     };
                     Ok((AgentRunId::try_from(run.run_id).map_err(|_| invalid_run())?, tool))
                 })

@@ -301,6 +301,27 @@ impl RepositoryView {
         );
     }
 
+    pub(super) fn view_run(entity: &Entity<Self>) -> RunOpen {
+        let entity = entity.clone();
+        Rc::new(move |run, cx| {
+            entity.update(cx, |_, cx| cx.emit(RepositoryEvent::OpenAgentRun(run)))
+        })
+    }
+
+    pub(super) fn sync_agent_marks(&mut self, cx: &mut Context<Self>) {
+        let enabled = theme::palette().mark_agent_commits && self.remote_host.is_none();
+        match self.agent_marks.plan(enabled, self.graph.snapshot()) {
+            MarkPlan::Idle => return,
+            MarkPlan::Cleared => return cx.notify(),
+            MarkPlan::Load => {}
+        }
+        let loading = self.runtime.agent_commit_marks(self.path.clone());
+        self.spawn_loading(copy::AGENT_MARKS_JOB, loading, cx, |view, outcome, cx| match outcome {
+            Ok(marks) => view.agent_marks.apply(marks),
+            Err(error) => view.report_read_error(copy::AGENT_MARKS_LOAD_FAILED, &error, cx),
+        });
+    }
+
     pub(super) fn pick_insight_bin(&mut self, bin: usize, cx: &mut Context<Self>) {
         let Some(range) = self.graph_insights.click_bin(bin) else {
             cx.notify();

@@ -8,15 +8,15 @@ use gpui::{Div, FontWeight, SharedString, div, px, relative, rgb};
 use super::commit_hash::{CommitHash, HashAction, commit_hash};
 use super::commit_identity::commit_identity;
 use super::issue_text::{IssueHover, IssueOpen, issue_links};
-use crate::atoms::markdown_text;
+use crate::atoms::{RunOpen, agent_mark, markdown_text};
 use crate::copy;
 use crate::element_ids::{
-    DETAIL_BODY_ID, DETAIL_BODY_SELECTOR, DETAIL_COMMIT_ROW_SELECTOR, DETAIL_HEADER_SELECTOR,
-    DETAIL_ISSUE_TEXT_ID, DETAIL_MERGE_NOTE_SELECTOR, DETAIL_PARENT_ROW_SELECTOR,
-    DETAIL_ROOT_NOTE_SELECTOR,
+    DETAIL_AGENT_MARK_ID, DETAIL_BODY_ID, DETAIL_BODY_SELECTOR, DETAIL_COMMIT_ROW_SELECTOR,
+    DETAIL_HEADER_SELECTOR, DETAIL_ISSUE_TEXT_ID, DETAIL_MERGE_NOTE_SELECTOR,
+    DETAIL_PARENT_ROW_SELECTOR, DETAIL_ROOT_NOTE_SELECTOR,
 };
-use crate::model::CommitHeader;
 use crate::model::times::relative_long;
+use crate::model::{AgentMarkView, CommitHeader};
 use crate::theme::{self, ThemeStyle};
 
 pub struct CommitHeaderProps<'a> {
@@ -28,6 +28,8 @@ pub struct CommitHeaderProps<'a> {
     pub issue_binding: ReferenceBinding<'a>,
     pub on_issue: &'a IssueOpen,
     pub on_issue_hover: &'a IssueHover,
+    pub agent_mark: Option<&'a AgentMarkView>,
+    pub on_open_run: &'a RunOpen,
 }
 
 fn label(text: &'static str) -> Div {
@@ -112,7 +114,13 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
                             label(copy::DETAIL_COMMIT_LABEL)
                                 .w(px(theme::DETAIL_HASH_LABEL_WIDTH_PX)),
                         )
-                        .child(hash(props, &header.sha, None)),
+                        .child(hash(props, &header.sha, None))
+                        .children(props.agent_mark.map(|mark| {
+                            let (run, open) = (mark.run, Rc::clone(props.on_open_run));
+                            agent_mark(DETAIL_AGENT_MARK_ID, mark.hint.clone(), move |cx| {
+                                open(run, cx)
+                            })
+                        })),
                 )
                 .children(
                     parents.iter().enumerate().map(|(index, sha)| parent_row(props, index, sha)),

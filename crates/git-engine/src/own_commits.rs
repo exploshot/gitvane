@@ -11,10 +11,21 @@ use crate::repository::{git_err, open_repository, open_repository_from_worktree}
 const OPERATION: &str = "is_own_commit";
 const HEAD_REF: &str = "HEAD";
 const MAX_UNPUBLISHED_COMMITS: usize = 10_000;
+const AMEND_MESSAGE: &[u8] = b"commit (amend):";
 const MADE_HERE_MESSAGES: [&[u8]; 4] =
-    [b"commit:", b"commit (amend):", b"commit (initial):", b"commit (merge):"];
+    [b"commit:", AMEND_MESSAGE, b"commit (initial):", b"commit (merge):"];
 
 type MadeHere = HashMap<Oid, HashSet<Oid>>;
+
+pub fn amended_commits(repo_path: &str) -> Result<Vec<(String, String)>, Error> {
+    let amended = commits_made_here(&open_repository(repo_path)?, &[AMEND_MESSAGE])?;
+    Ok(amended
+        .into_iter()
+        .flat_map(|(new, replaced)| {
+            replaced.into_iter().map(move |old| (old.to_string(), new.to_string()))
+        })
+        .collect())
+}
 
 pub fn is_own_commit(repo_path: &str, commit_oid: &str) -> Result<bool, Error> {
     let repo = open_repository(repo_path)?;
@@ -26,7 +37,7 @@ pub fn is_own_commit(repo_path: &str, commit_oid: &str) -> Result<bool, Error> {
     if unpublished.is_empty() {
         return Ok(true);
     }
-    let made_here = commits_made_here(&repo)?;
+    let made_here = commits_made_here(&repo, &MADE_HERE_MESSAGES)?;
     let objects = repo.odb().map_err(failed)?;
     let mut checked = 0;
     while !unpublished.is_empty() {
@@ -62,20 +73,20 @@ fn commits_beyond(repo: &Repository, starts: &[Oid], settled: &[Oid]) -> Result<
     walk.take(MAX_UNPUBLISHED_COMMITS + 1).collect::<Result<_, _>>().map_err(failed)
 }
 
-fn commits_made_here(repo: &Repository) -> Result<MadeHere, Error> {
+fn commits_made_here(repo: &Repository, messages: &[&[u8]]) -> Result<MadeHere, Error> {
     let main = Repository::open(repo.commondir()).map_err(failed)?;
     let mut made_here = MadeHere::new();
-    read_log(&main, HEAD_REF, &mut made_here)?;
+    read_log(&main, HEAD_REF, messages, &mut made_here)?;
     for branch in main.branches(Some(BranchType::Local)).map_err(failed)? {
         let (branch, _) = branch.map_err(failed)?;
-        read_log(&main, branch.get().name().map_err(failed)?, &mut made_here)?;
+        read_log(&main, branch.get().name().map_err(failed)?, messages, &mut made_here)?;
     }
     for name in main.worktrees().map_err(failed)?.iter() {
         let worktree = main.find_worktree(name.map_err(failed)?).map_err(failed)?;
         match worktree.path().symlink_metadata() {
             Ok(_) => {
                 let linked = open_repository_from_worktree(&worktree, OPERATION)?;
-                read_log(&linked, HEAD_REF, &mut made_here)?;
+                read_log(&linked, HEAD_REF, messages, &mut made_here)?;
             }
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => {
@@ -90,7 +101,12 @@ fn commits_made_here(repo: &Repository) -> Result<MadeHere, Error> {
     Ok(made_here)
 }
 
-fn read_log(repo: &Repository, reference: &str, made_here: &mut MadeHere) -> Result<(), Error> {
+fn read_log(
+    repo: &Repository,
+    reference: &str,
+    messages: &[&[u8]],
+    made_here: &mut MadeHere,
+) -> Result<(), Error> {
     if !repo.reference_has_log(reference).map_err(failed)? {
         return Ok(());
     }
@@ -98,7 +114,7 @@ fn read_log(repo: &Repository, reference: &str, made_here: &mut MadeHere) -> Res
         let Some(message) = entry.message_bytes() else {
             continue;
         };
-        if MADE_HERE_MESSAGES.iter().any(|made| message.starts_with(made)) {
+        if messages.iter().any(|made| message.starts_with(made)) {
             let previous = made_here.entry(entry.id_new()).or_default();
             if !entry.id_old().is_zero() {
                 previous.insert(entry.id_old());

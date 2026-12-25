@@ -252,6 +252,11 @@ pub fn reviews_started_today(store: &SqlStore, common: &Path, day: &str) -> Resu
     })
 }
 
+pub fn daily_limit_reached(store: &SqlStore, common: &Path, day: &str) -> Result<bool> {
+    let limit = automatic_review_settings(store, common)?.daily_limit;
+    Ok(reviews_started_today(store, common, day)? >= limit)
+}
+
 pub fn stored_review(
     store: &SqlStore,
     common: &Path,
@@ -924,8 +929,41 @@ pub async fn claim_review(
         cancel_running(store, services, &common, &subject.pull_request).await?;
         return Ok(ReviewClaim::Unchanged);
     }
-    let skip = services.automatic_review_skip(&common, subject, &settings)?;
+    let skip = known_skip(
+        services,
+        &common,
+        &subject.repository_path,
+        subject.from_fork,
+        Some(&subject.head_oid),
+        day,
+    )?;
     claim_with(store, services, &common, subject, day, skip).await
+}
+
+pub fn skip_before_fetch(
+    services: &RunServices,
+    path: &Path,
+    from_fork: bool,
+    day: &str,
+) -> Result<Option<ReviewSkip>> {
+    let common = services.review_repository(path)?;
+    known_skip(services, &common, path, from_fork, None, day)
+}
+
+fn known_skip(
+    services: &RunServices,
+    common: &Path,
+    path: &Path,
+    from_fork: bool,
+    head_oid: Option<&str>,
+    day: &str,
+) -> Result<Option<ReviewSkip>> {
+    let store = services.review_store();
+    let settings = automatic_review_settings(store, common)?;
+    if daily_limit_reached(store, common, day)? {
+        return Ok(Some(ReviewSkip::DailyLimitReached));
+    }
+    services.automatic_review_skip(common, path, from_fork, head_oid, &settings)
 }
 
 pub async fn claim_with(

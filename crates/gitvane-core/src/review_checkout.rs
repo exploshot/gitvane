@@ -8,10 +8,11 @@ use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::review_draft_ipc::{
     ReviewDraftDto, ReviewDraftVerdictDto, SubmitReviewDraftRequest,
 };
-use shared_types::{FetchOutcome, FetchRequest};
+use shared_types::{FetchOutcome, FetchRequest, RefDeleteRequest};
 use store::SqlStore;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::pull_request_checkout::{
     PullRequestCheckoutInput, PullRequestCheckoutPlan, plan_pull_request_checkout,
 };
@@ -30,7 +31,7 @@ use crate::stack_submission_session::session_credentials;
 pub const PR_CHECKOUT_NO_REMOTE: &str =
     "This repository has no remote to fetch the pull request from";
 const BRANCH_SOURCE_PREFIX: &str = "+refs/heads/";
-const TRACKING_PREFIX: &str = "refs/remotes/";
+const REVIEW_SIDES: [&str; 2] = ["source", "target"];
 
 pub async fn fetch_pull_request(
     session: &DashboardSession,
@@ -97,16 +98,22 @@ pub async fn ensure_pull_request_head(
     resolve_revision(session, path, plan.expected_head).await.map(drop)
 }
 
-pub async fn fetch_tracking_branches<'a>(
+fn review_branch_ref(remote: &str, number: u64, side: &str) -> String {
+    git_engine::review_branch_ref(remote, &format!("{number}-{side}"))
+}
+
+pub async fn fetch_review_branches(
     session: &DashboardSession,
     path: &Path,
     provider: ProviderKind,
     number: u64,
     head: &str,
-    branches: impl IntoIterator<Item = &'a str>,
+    source: Option<&str>,
+    target: Option<&str>,
 ) -> Result<()> {
     let mut fetch: Option<FetchRequest> = None;
-    for branch in branches {
+    for (branch, side) in [source, target].into_iter().zip(REVIEW_SIDES) {
+        let Some(branch) = branch else { continue };
         let plan = plan_pull_request_fetch(
             session,
             path,
@@ -117,8 +124,8 @@ pub async fn fetch_tracking_branches<'a>(
         )
         .await?;
         let remote = plan.fetch.remote_name;
-        let branch = plan.branch_name;
-        let refspec = format!("{BRANCH_SOURCE_PREFIX}{branch}:{TRACKING_PREFIX}{remote}/{branch}");
+        let destination = review_branch_ref(&remote, number, side);
+        let refspec = format!("{BRANCH_SOURCE_PREFIX}{}:{destination}", plan.branch_name);
         fetch
             .get_or_insert_with(|| FetchRequest {
                 remote_name: remote,
@@ -131,6 +138,30 @@ pub async fn fetch_tracking_branches<'a>(
     }
     if let Some(request) = fetch {
         fetch_pull_request(session, path.to_path_buf(), request).await?;
+    }
+    Ok(())
+}
+
+pub async fn forget_review_branches(
+    session: &DashboardSession,
+    path: &Path,
+    number: u64,
+) -> Result<()> {
+    let remotes =
+        session.read(path.to_path_buf(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
+    let Some(remote) = default_remote_name(&remotes, None) else {
+        return Ok(());
+    };
+    for side in REVIEW_SIDES {
+        let ref_name = review_branch_ref(remote, number, side);
+        let held = match resolve_revision(session, path.to_path_buf(), ref_name.clone()).await {
+            Ok(held) => held,
+            Err(Error::RevisionNotFound { .. }) => continue,
+            Err(error) => return Err(error),
+        };
+        let request =
+            RefDeleteRequest { ref_name, expected_old_oid: Some(held), allow_protected: false };
+        session.mutate(path.to_path_buf(), MutationOperation::DeleteRef { request }).await?;
     }
     Ok(())
 }

@@ -339,6 +339,7 @@ pub use rebase::{
 };
 pub use ref_write::{delete_ref, set_ref};
 pub use remote_guard::{is_scp_like_remote_url, validated_fetch_refspec};
+pub use ref_prefixes::review_branch_ref;
 pub use remotes::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision,
     PushOutcome, PushRefspecRequest, PushRequest, REMOTE_SHOW_CREDENTIALS_REQUIRED, RefUpdate,

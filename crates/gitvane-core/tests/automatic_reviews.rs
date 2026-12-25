@@ -1,11 +1,14 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gitvane_core::automatic_reviews::AutomaticReviews;
 use gitvane_core::notifications::{PullRequestFact, PullRequestScan};
 use gitvane_core::provider_environment::ProviderEnvironment;
 use providers::transport::SpendCaller;
+use shared_types::agent_runtime::AgentRunId;
 use shared_types::automatic_review::{
-    AutomaticReviewSettings, AutomaticReviewState, ReviewTrigger, StoredAutomaticReview,
+    AutomaticReviewSettings, AutomaticReviewState, ReviewPass, ReviewSkip, ReviewTrigger,
+    StoredAutomaticReview,
 };
 use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::provider::ProviderKind;
@@ -101,6 +104,40 @@ fn fact(account: &str, head: &str, requested: bool) -> PullRequestFact {
     }
 }
 
+fn numbered(account: &str, number: u64) -> PullRequestFact {
+    let mut fact = fact(account, FIRST_HEAD, true);
+    fact.identity.remote_pull_request_id = number.to_string();
+    fact.number = number;
+    fact
+}
+
+fn record(
+    fixture: &Fixture,
+    pull_request: &ProviderPrIdentity,
+    state: AutomaticReviewState,
+    day: &str,
+) -> PathBuf {
+    let common = fixture.directory.path().join("clone").join(".git");
+    let identity = repository_identity_from_directory(&common).unwrap();
+    let candidate = StoredAutomaticReview {
+        directory_identity: identity.as_str().to_owned(),
+        pull_request: pull_request.clone(),
+        number: 12,
+        trigger: ReviewTrigger::ReviewRequested,
+        base_oid: SECOND_HEAD.to_owned(),
+        head_oid: FIRST_HEAD.to_owned(),
+        reviewed_head: Some(FIRST_HEAD.to_owned()),
+        state,
+        findings: Vec::new(),
+        without_diff: Vec::new(),
+        updated_at_ms: 0,
+    };
+    let repository = ReviewRepository { directory: common.to_str().unwrap(), identity: &identity };
+    let budget = ReviewBudget { day, daily_limit: 1 };
+    start_automatic_review(fixture.environment.store(), repository, budget, &candidate).unwrap();
+    common
+}
+
 fn scan(facts: Vec<PullRequestFact>) -> PullRequestScan {
     PullRequestScan { facts, ..PullRequestScan::default() }
 }
@@ -156,26 +193,9 @@ async fn only_the_lock_holder_with_the_review_switched_on_gets_work() {
 #[tokio::test]
 async fn an_old_review_of_an_unlisted_pull_request_is_forgotten_after_a_complete_listing() {
     let fixture = fixture(true).await;
-    let common = fixture.directory.path().join("clone").join(".git");
-    let identity = repository_identity_from_directory(&common).unwrap();
     let pull_request = fact(&fixture.account, FIRST_HEAD, true).identity;
-    let candidate = StoredAutomaticReview {
-        directory_identity: identity.as_str().to_owned(),
-        pull_request: pull_request.clone(),
-        number: 12,
-        trigger: ReviewTrigger::ReviewRequested,
-        base_oid: SECOND_HEAD.to_owned(),
-        head_oid: FIRST_HEAD.to_owned(),
-        reviewed_head: Some(FIRST_HEAD.to_owned()),
-        state: AutomaticReviewState::Ready,
-        findings: Vec::new(),
-        without_diff: Vec::new(),
-        updated_at_ms: 0,
-    };
+    let common = record(&fixture, &pull_request, AutomaticReviewState::Ready, "monday");
     let store = fixture.environment.store();
-    let repository = ReviewRepository { directory: common.to_str().unwrap(), identity: &identity };
-    let budget = ReviewBudget { day: "monday", daily_limit: 1 };
-    start_automatic_review(store, repository, budget, &candidate).unwrap();
     let mut listing = scan(Vec::new());
     listing.synced_accounts.insert(fixture.account.clone());
     listing.truncated = true;
@@ -186,4 +206,61 @@ async fn an_old_review_of_an_unlisted_pull_request_is_forgotten_after_a_complete
     listing.truncated = false;
     reviews.due(&fixture.environment, &listing, long_after).await.unwrap();
     assert!(stored_review(store, &common, &pull_request).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn what_is_decided_at_a_head_is_not_offered_again() {
+    const NOON_MS: i64 = 1_766_664_000_000;
+    const TWO_DAYS_MS: i64 = 2 * 24 * 60 * 60 * 1000;
+    let fixture = fixture(true).await;
+    let settings = AutomaticReviewSettings {
+        prepare_requested: true,
+        daily_limit: 1,
+        ..AutomaticReviewSettings::off()
+    };
+    set_default_review_settings(fixture.environment.store(), &settings).unwrap();
+    let facts: Vec<_> = (1..=3).map(|number| numbered(&fixture.account, number)).collect();
+    let today = jiff::Timestamp::from_millisecond(NOON_MS)
+        .unwrap()
+        .to_zoned(jiff::tz::TimeZone::system())
+        .date()
+        .to_string();
+    let running = AutomaticReviewState::Running {
+        pass: ReviewPass::Find,
+        run_id: AgentRunId::generate().unwrap(),
+        candidates: Vec::new(),
+    };
+    record(&fixture, &facts[0].identity, running, &today);
+    let too_large = AutomaticReviewState::Skipped(ReviewSkip::ChangeTooLarge);
+    record(&fixture, &facts[1].identity, too_large, &today);
+    let limited = AutomaticReviewState::Skipped(ReviewSkip::DailyLimitReached);
+    record(&fixture, &facts[2].identity, limited, &today);
+    let listed = scan(facts[1..].to_vec());
+
+    let mut reviews = AutomaticReviews::new(fixture.directory.path());
+    reviews.due(&fixture.environment, &listed, NOON_MS - 60_000).await.unwrap();
+    assert!(reviews.due(&fixture.environment, &listed, NOON_MS).await.unwrap().is_empty());
+    let later = NOON_MS + TWO_DAYS_MS;
+    let due = reviews.due(&fixture.environment, &listed, later).await.unwrap();
+    assert_eq!(due.iter().map(|fact| fact.number).collect::<Vec<_>>(), [3]);
+}
+
+#[tokio::test]
+async fn a_low_number_that_is_offered_again_does_not_hold_back_the_others() {
+    const RETRY_MS: i64 = 10 * 60 * 1000;
+    let fixture = fixture(true).await;
+    let facts: Vec<_> = (1..=3).map(|number| numbered(&fixture.account, number)).collect();
+    let listed = scan(facts.clone());
+    let mut reviews = AutomaticReviews::new(fixture.directory.path());
+    reviews.due(&fixture.environment, &listed, 0).await.unwrap();
+    let mut offered = Vec::new();
+    for round in 1..=facts.len() {
+        let now = i64::try_from(round).unwrap() * RETRY_MS;
+        let due = reviews.due(&fixture.environment, &listed, now).await.unwrap();
+        assert_eq!(due.len(), 1);
+        offered.push(due[0].number);
+        assert!(reviews.due(&fixture.environment, &listed, now).await.unwrap().is_empty());
+        reviews.ended(&due[0].identity);
+    }
+    assert_eq!(offered, [1, 2, 3]);
 }

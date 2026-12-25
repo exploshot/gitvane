@@ -1254,3 +1254,26 @@ fn a_relative_remote_resolves_against_the_repository_like_git() {
         format!("{}\t{MAIN_REF}", pushed.local_oid)
     });
 }
+
+#[test]
+fn a_fetch_into_private_refs_leaves_the_tracking_branches_alone() {
+    let fixture = BareRemoteFixture::new("remotes-private-fetch");
+    let local = fixture.local.workdir().unwrap();
+    test_support::git(local, &["update-ref", TRACKING_REF, MAIN_REF]);
+    let before = test_support::git(local, &["rev-parse", TRACKING_REF]);
+    let tip = fixture.advance_remote().to_string();
+    assert_ne!(before, tip);
+    let destination = git_engine::review_branch_ref(ORIGIN, "7-source");
+    fetch_remote(
+        repo_path(&fixture),
+        &FetchRequest { refspecs: vec![format!("+{MAIN_REF}:{destination}")], ..fetch_request() },
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(test_support::git(local, &["rev-parse", &destination]), tip);
+    assert_eq!(test_support::git(local, &["rev-parse", TRACKING_REF]), before);
+    assert!(git_engine::is_own_commit(repo_path(&fixture), &tip).unwrap());
+    test_support::git(local, &["update-ref", "-d", &destination]);
+    assert!(!git_engine::is_own_commit(repo_path(&fixture), &tip).unwrap());
+}

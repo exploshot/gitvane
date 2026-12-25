@@ -2,7 +2,7 @@ use shared_types::automatic_review::{AutomaticReviewSettings, ReviewSkip};
 use shared_types::{RepositoryAgentChoice, RepositoryIdentity};
 
 use crate::agent_author::planned_run_commit;
-use crate::automatic_review::{ReviewRun, ReviewSubject, automatic_review_settings, path_text};
+use crate::automatic_review::{ReviewRun, automatic_review_settings, path_text};
 use crate::local_checks::{LocalCheckGuest, repository_check_guest};
 
 use super::*;
@@ -81,7 +81,9 @@ impl RunServices {
     pub(crate) fn automatic_review_skip(
         &self,
         common: &Path,
-        subject: &ReviewSubject,
+        path: &Path,
+        from_fork: bool,
+        head_oid: Option<&str>,
         settings: &AutomaticReviewSettings,
     ) -> Result<Option<ReviewSkip>> {
         let isolation = match self.resolve_isolation_choice(common) {
@@ -94,15 +96,14 @@ impl RunServices {
             other => other?,
         };
         let on_host = isolation == IsolationClass::Host;
-        if on_host
-            && (subject.from_fork
-                || !is_commit_confirmed_or_own(
-                    self.store.as_ref(),
-                    common,
-                    path_text(&subject.repository_path)?,
-                    &subject.head_oid,
-                )?)
-        {
+        let foreign = match head_oid {
+            _ if from_fork => true,
+            Some(head) if on_host => {
+                !is_commit_confirmed_or_own(self.store.as_ref(), common, path_text(path)?, head)?
+            }
+            _ => false,
+        };
+        if on_host && foreign {
             return Ok(Some(ReviewSkip::ForkNeedsIsolation));
         }
         let registry = self.store.load_configured_account_registry()?;
@@ -139,7 +140,14 @@ impl RunServices {
         let subject = run.subject;
         let common = self.review_repository(&subject.repository_path)?;
         let settings = automatic_review_settings(self.store.as_ref(), &common)?;
-        if let Some(skip) = self.automatic_review_skip(&common, subject, &settings)? {
+        let skip = self.automatic_review_skip(
+            &common,
+            &subject.repository_path,
+            subject.from_fork,
+            Some(&subject.head_oid),
+            &settings,
+        )?;
+        if let Some(skip) = skip {
             return Ok(Err(skip));
         }
         let mut input = AgentRunInput::new(BoundedText::new(run.prompt)?, Vec::new())?;

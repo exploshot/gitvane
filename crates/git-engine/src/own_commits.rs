@@ -7,7 +7,7 @@ use shared_errors::Error;
 
 use crate::agent_snapshot::GUEST_AGENT_EMAIL;
 use crate::push_target::DEFAULT_REMOTE;
-use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
+use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, remote_of_review_branch, review_branches_glob};
 use crate::repository::{
     git_err, open_admitted_linked_worktree, open_repository, open_repository_from_worktree,
 };
@@ -255,6 +255,13 @@ fn own_remote_tips(repo: &Repository) -> Result<Vec<Oid>, Error> {
         if reference.kind() == Some(ReferenceType::Direct)
             && is_own_remote_branch(&remotes, own_remote, reference.name().map_err(failed)?)?
         {
+            tips.push(reference.peel_to_commit().map_err(failed)?.id());
+        }
+    }
+    for reference in repo.references_glob(&review_branches_glob()).map_err(failed)? {
+        let reference = reference.map_err(failed)?;
+        let remote = remote_of_review_branch(reference.name().map_err(failed)?);
+        if remote.is_some() && remote.map(str::as_bytes) == own_remote {
             tips.push(reference.peel_to_commit().map_err(failed)?.id());
         }
     }

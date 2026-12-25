@@ -23,7 +23,7 @@ use crate::{
     git_environment::{config_values, optional_config, spawn_error},
     managed_review::{MAX_ADVERTISED_REFS, MAX_ADVERTISEMENT_BYTES},
     pre_push_hook,
-    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, PRIVATE_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     ref_write::strip_prefix_ignore_case,
     remote_guard::{
         CredentialAttempts, FirstSeen, bounded_push_rejections, certificate_pin,
@@ -1245,9 +1245,17 @@ fn fetch_remote_inner(
     {
         return Err(Error::AutomaticFetchRefused { remote_name, reason });
     }
+    let private = fetches_private_refs(&refspecs);
+    let proxied = match &configured_remote {
+        Some(_) if private => {
+            Some(repo.find_remote(&remote_name).map_err(|error| git_err(OP_FIND_REMOTE, error))?)
+        }
+        _ => None,
+    };
     let mut remote = match configured_remote {
         Some(remote)
-            if environment == GitEnvironmentPolicy::ScrubInherited
+            if !private
+                && environment == GitEnvironmentPolicy::ScrubInherited
                 && fetch_url(&remote)? == effective_url =>
         {
             remote
@@ -1277,7 +1285,11 @@ fn fetch_remote_inner(
         true
     };
     {
-        let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Fetch)?;
+        let named = match &proxied {
+            Some(configured) => configured,
+            None => &remote,
+        };
+        let (mut callbacks, proxy) = session.connection_options(named, RemoteIntent::Fetch)?;
         callbacks.transfer_progress(|_| continue_transfer());
         callbacks.sideband_progress(|_| continue_transfer());
         let mut options = FetchOptions::new();
@@ -1334,8 +1346,10 @@ fn fetch_remote_inner(
         AutotagOption::Auto => AutotagOption::None,
         policy => policy,
     };
+    let flags =
+        if private { RemoteUpdateFlags::empty() } else { RemoteUpdateFlags::UPDATE_FETCHHEAD };
     remote
-        .update_tips(Some(&mut observer), RemoteUpdateFlags::UPDATE_FETCHHEAD, tip_tag_policy, None)
+        .update_tips(Some(&mut observer), flags, tip_tag_policy, None)
         .map_err(|err| session.error(OP_FETCH, err))?;
     if prune {
         remote.prune(Some(observer)).map_err(|err| session.error(OP_FETCH, err))?;
@@ -1353,6 +1367,13 @@ fn fetch_remote_inner(
         });
     }
     Ok((FetchOutcome { remote_name, updates: recorded }, true))
+}
+
+fn fetches_private_refs(refspecs: &[String]) -> bool {
+    refspecs.iter().all(|spec| {
+        spec.split_once(REFSPEC_DESTINATION_SEPARATOR)
+            .is_some_and(|(_, destination)| destination.starts_with(PRIVATE_REF_PREFIX))
+    })
 }
 
 fn followed_tags(

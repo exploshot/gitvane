@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use providers::contract::dto::{ChangeRequest, ChangeRequestState};
 use shared_errors::{Error, Result};
-use shared_types::agent_runtime::AgentRunId;
 use shared_types::automatic_review::{
     AutomaticReviewState, ReviewSkip, ReviewTrigger, StoredAutomaticReview,
 };
@@ -14,7 +13,8 @@ use store::{PullRequestState, PullRequestSyncScope, RecordId, SqlStore};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::automatic_review::{
     ReviewClaim, ReviewStanding, ReviewSubject, automatic_review_settings, claim_review,
-    finish_review, forget_old_reviews, running_reviews, stored_review,
+    claim_with, daily_limit_reached, finish_review, forget_old_reviews, running_reviews,
+    skip_before_fetch, stored_review,
 };
 use workspace_runtime::dashboard_session::DashboardSession;
 
@@ -24,11 +24,14 @@ use crate::provider_environment::ProviderEnvironment;
 use crate::provider_pull_request_lookup::resolve_provider_repository;
 use crate::provider_service::change_standing_on_provider;
 use crate::review_analysis::admitted_linked_review_repository;
-use crate::review_checkout::{ensure_pull_request_head, fetch_tracking_branches};
+use crate::review_checkout::{
+    ensure_pull_request_head, fetch_review_branches, forget_review_branches,
+};
 
 const LOCK_FILE: &str = "automatic-reviews.lock";
 const SETTLE_MS: i64 = 60 * 1000;
 const RETRY_MS: i64 = 10 * 60 * 1000;
+const TIME_UNKNOWN: &str = "The time of the check is outside the calendar";
 const BASE_UNKNOWN: &str = "The provider did not name the base commit of the pull request";
 
 type Key = (String, String);
@@ -44,7 +47,7 @@ pub struct AutomaticReviews {
     lock: NotifierLock,
     seen: HashMap<Key, HeadSince>,
     offered: HashMap<Key, HeadSince>,
-    runs: HashSet<AgentRunId>,
+    active: HashSet<Key>,
 }
 
 pub enum ReviewOutcome {
@@ -54,7 +57,29 @@ pub enum ReviewOutcome {
 }
 
 pub fn review_day() -> String {
-    jiff::Zoned::now().date().to_string()
+    day_of(jiff::Timestamp::now())
+}
+
+fn day_of(at: jiff::Timestamp) -> String {
+    at.to_zoned(jiff::tz::TimeZone::system()).date().to_string()
+}
+
+fn is_decided(store: &SqlStore, common: &Path, fact: &PullRequestFact, day: &str) -> Result<bool> {
+    let Some(review) = stored_review(store, common, &fact.identity)? else {
+        return Ok(false);
+    };
+    if review.head_oid != fact.head_oid {
+        return Ok(false);
+    }
+    match review.state {
+        AutomaticReviewState::Ready
+        | AutomaticReviewState::Failed { .. }
+        | AutomaticReviewState::Skipped(ReviewSkip::ChangeTooLarge) => Ok(true),
+        AutomaticReviewState::Skipped(ReviewSkip::DailyLimitReached) => {
+            daily_limit_reached(store, common, day)
+        }
+        AutomaticReviewState::Skipped(_) | AutomaticReviewState::Running { .. } => Ok(false),
+    }
 }
 
 fn trigger_of(fact: &PullRequestFact) -> Option<ReviewTrigger> {
@@ -65,6 +90,10 @@ fn trigger_of(fact: &PullRequestFact) -> Option<ReviewTrigger> {
     } else {
         None
     }
+}
+
+fn repository_of(identity: &ProviderPrIdentity) -> Key {
+    (identity.provider_account_id.clone(), identity.repository_remote_id.clone())
 }
 
 fn key_of(identity: &ProviderPrIdentity) -> Key {
@@ -185,7 +214,7 @@ impl AutomaticReviews {
             lock: NotifierLock::named(profile_directory, LOCK_FILE),
             seen: HashMap::new(),
             offered: HashMap::new(),
-            runs: HashSet::new(),
+            active: HashSet::new(),
         }
     }
 
@@ -214,12 +243,11 @@ impl AutomaticReviews {
             forget_old_reviews(store, &synced, &listed, now_ms)?;
         }
         for (_, review) in running_reviews(store)? {
-            self.started(&review);
             let fact = match facts.get(&key_of(&review.pull_request)) {
                 Some(fact) => Some(fact.clone()),
                 None => resumed_fact(environment, scan, &review).await?,
             };
-            if let Some(fact) = fact.filter(|fact| !self.recently_offered(fact, now_ms)) {
+            if let Some(fact) = fact.filter(|fact| self.is_free(fact, now_ms)) {
                 return Ok(vec![self.offer(fact, now_ms)]);
             }
         }
@@ -231,12 +259,20 @@ impl AutomaticReviews {
                     .seen
                     .get(&key)
                     .is_some_and(|held| now_ms.saturating_sub(held.since_ms) >= SETTLE_MS);
-                (settled && !self.recently_offered(&fact, now_ms)).then_some((trigger, fact))
+                (settled && self.is_free(&fact, now_ms)).then_some((trigger, fact))
             })
             .collect();
         waiting.sort_by_key(|(trigger, fact)| {
-            (*trigger != ReviewTrigger::ReviewRequested, fact.number)
+            let offered = self
+                .offered
+                .get(&fact.key())
+                .filter(|held| held.head_oid == fact.head_oid)
+                .map(|held| held.since_ms);
+            (offered, *trigger != ReviewTrigger::ReviewRequested, fact.number)
         });
+        let now = jiff::Timestamp::from_millisecond(now_ms)
+            .map_err(|_| Error::Validation { reason: TIME_UNKNOWN.to_owned() })?;
+        let day = day_of(now);
         for (trigger, fact) in waiting {
             let Some(common) = local_clone(store, &fact.identity).await? else {
                 continue;
@@ -249,43 +285,32 @@ impl AutomaticReviews {
             if !enabled {
                 continue;
             }
-            let decided = stored_review(store, &common, &fact.identity)?.is_some_and(|review| {
-                review.head_oid == fact.head_oid
-                    && matches!(
-                        review.state,
-                        AutomaticReviewState::Ready | AutomaticReviewState::Failed { .. }
-                    )
-            });
-            if !decided {
+            if !is_decided(store, &common, &fact, &day)? {
                 return Ok(vec![self.offer(fact, now_ms)]);
             }
         }
         Ok(Vec::new())
     }
 
-    pub fn started(&mut self, review: &StoredAutomaticReview) {
-        if let AutomaticReviewState::Running { run_id, .. } = &review.state {
-            self.runs.insert(*run_id);
-        }
+    pub fn ended(&mut self, identity: &ProviderPrIdentity) {
+        self.active.remove(&repository_of(identity));
     }
 
     pub fn offer_again(&mut self, identity: &ProviderPrIdentity) {
         self.offered.remove(&key_of(identity));
     }
 
-    pub fn is_automatic_run(&self, run_id: AgentRunId) -> bool {
-        self.runs.contains(&run_id)
-    }
-
-    fn recently_offered(&self, fact: &PullRequestFact, now_ms: i64) -> bool {
-        self.offered.get(&fact.key()).is_some_and(|held| {
+    fn is_free(&self, fact: &PullRequestFact, now_ms: i64) -> bool {
+        let recent = self.offered.get(&fact.key()).is_some_and(|held| {
             held.head_oid == fact.head_oid && now_ms.saturating_sub(held.since_ms) < RETRY_MS
-        })
+        });
+        !recent && !self.active.contains(&repository_of(&fact.identity))
     }
 
     fn offer(&mut self, fact: PullRequestFact, now_ms: i64) -> PullRequestFact {
         let offered = HeadSince { head_oid: fact.head_oid.clone(), since_ms: now_ms };
         self.offered.insert(fact.key(), offered);
+        self.active.insert(repository_of(&fact.identity));
         fact
     }
 }
@@ -343,12 +368,20 @@ pub async fn prepare(
     };
     let path = admission.local().to_path_buf();
     let common = admission.common().to_path_buf();
+    let day = review_day();
+    let held = stored_review(store, &common, &fact.identity)?;
+    if let Some(StoredAutomaticReview { state: AutomaticReviewState::Skipped(skip), .. }) =
+        held.as_ref().filter(|review| review.head_oid == fact.head_oid)
+        && skip_before_fetch(services, &path, *skip == ReviewSkip::ForkNeedsIsolation, &day)?
+            == Some(*skip)
+    {
+        return Ok(ReviewOutcome::Skipped(*skip));
+    }
     let connection =
         environment.provider().review_capture_connection(&account.connection_id).await?;
     let repository =
         read_only_repository(&connection.account, record.remote_repository_id, record.full_path);
     let change = read_change(environment, &repository, fact.number).await?;
-    let held = stored_review(store, &common, &fact.identity)?;
     let resumed = held.filter(|review| {
         matches!(review.state, AutomaticReviewState::Running { .. })
             && (change.state != ChangeRequestState::Open || change.anchors_to(&review.head_oid))
@@ -364,60 +397,73 @@ pub async fn prepare(
         base_oid,
         head_oid,
     };
-    let (subject, review) = match resumed {
-        Some(review) => {
-            let subject = subject(review.trigger, review.base_oid.clone(), review.head_oid.clone());
-            (subject, review)
-        }
-        None => {
-            if change.state != ChangeRequestState::Open {
-                return Ok(ReviewOutcome::Skipped(ReviewSkip::PullRequestClosed));
+    let work = async {
+        let (subject, review) = match resumed {
+            Some(review) => {
+                let subject =
+                    subject(review.trigger, review.base_oid.clone(), review.head_oid.clone());
+                (subject, review)
             }
-            let skipped_draft = change.draft && trigger == ReviewTrigger::ReviewRequested;
-            if skipped_draft || !change.anchors_to(&fact.head_oid) {
-                return Ok(ReviewOutcome::NotApplicable);
+            None => {
+                if change.state != ChangeRequestState::Open {
+                    return Ok(ReviewOutcome::Skipped(ReviewSkip::PullRequestClosed));
+                }
+                let skipped_draft = change.draft && trigger == ReviewTrigger::ReviewRequested;
+                if skipped_draft || !change.anchors_to(&fact.head_oid) {
+                    return Ok(ReviewOutcome::NotApplicable);
+                }
+                let base_oid = change
+                    .base_oid
+                    .clone()
+                    .ok_or_else(|| Error::Validation { reason: BASE_UNKNOWN.to_owned() })?;
+                let subject = subject(trigger, base_oid, change.head_oid.clone());
+                let skip = skip_before_fetch(services, &path, change.from_fork, &day)?;
+                let claim = if skip.is_some() {
+                    claim_with(store, services, &common, &subject, &day, skip).await?
+                } else {
+                    ensure_pull_request_head(
+                        session,
+                        path.clone(),
+                        fact.number,
+                        subject.head_oid.clone(),
+                        ready(Ok(account.kind)),
+                    )
+                    .await?;
+                    fetch_review_branches(
+                        session,
+                        &path,
+                        account.kind,
+                        fact.number,
+                        &subject.head_oid,
+                        change.source.branch_name().filter(|_| !change.from_fork),
+                        change.target.branch_name(),
+                    )
+                    .await?;
+                    claim_review(services, &subject, &day).await?
+                };
+                match claim {
+                    ReviewClaim::Claimed(review) => (subject, review),
+                    ReviewClaim::Unchanged => return Ok(ReviewOutcome::NotApplicable),
+                    ReviewClaim::Skipped(skip) => return Ok(ReviewOutcome::Skipped(skip)),
+                }
             }
-            let base_oid = change
-                .base_oid
-                .clone()
-                .ok_or_else(|| Error::Validation { reason: BASE_UNKNOWN.to_owned() })?;
-            let head_oid = change.head_oid.clone();
-            ensure_pull_request_head(
-                session,
-                path.clone(),
-                fact.number,
-                head_oid.clone(),
-                ready(Ok(account.kind)),
-            )
-            .await?;
-            let source = change.source.branch_name().filter(|_| !change.from_fork);
-            fetch_tracking_branches(
-                session,
-                &path,
-                account.kind,
-                fact.number,
-                &head_oid,
-                source.into_iter().chain(change.target.branch_name()),
-            )
-            .await?;
-            let subject = subject(trigger, base_oid, head_oid);
-            match claim_review(services, &subject, &review_day()).await? {
-                ReviewClaim::Claimed(review) => (subject, review),
-                ReviewClaim::Unchanged => return Ok(ReviewOutcome::NotApplicable),
-                ReviewClaim::Skipped(skip) => return Ok(ReviewOutcome::Skipped(skip)),
+        };
+        on_start(&review);
+        let (repository, common, on_start) = (&repository, common.as_path(), &on_start);
+        let (identity, head_oid, number) = (&fact.identity, subject.head_oid.as_str(), fact.number);
+        let standing = move || async move {
+            if let Some(current) = stored_review(store, common, identity)? {
+                on_start(&current);
             }
-        }
+            let change = read_change(environment, repository, number).await?;
+            Ok(standing_of(&change, head_oid))
+        };
+        let finished = finish_review(services, &subject, standing).await?;
+        Ok::<_, Error>(ReviewOutcome::Finished(Box::new(finished)))
     };
-    on_start(&review);
-    let (repository, common, on_start) = (&repository, common.as_path(), &on_start);
-    let (identity, head_oid, number) = (&fact.identity, subject.head_oid.as_str(), fact.number);
-    let standing = move || async move {
-        if let Some(current) = stored_review(store, common, identity)? {
-            on_start(&current);
-        }
-        let change = read_change(environment, repository, number).await?;
-        Ok(standing_of(&change, head_oid))
-    };
-    let finished = finish_review(services, &subject, standing).await?;
-    Ok(ReviewOutcome::Finished(Box::new(finished)))
+    let outcome = work.await;
+    if let Err(error) = forget_review_branches(session, &path, fact.number).await {
+        tracing::warn!(%error, "the private branches of an automatic review were not removed");
+    }
+    outcome
 }

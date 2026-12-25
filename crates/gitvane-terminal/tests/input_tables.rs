@@ -228,11 +228,11 @@ fn paste_table_preserves_lines_and_blocks_embedded_terminators() {
     }
     assert_eq!(newly_flagged_checked, newly_flagged.len());
     let long_line = "x".repeat(crate::limits::MAX_PASTE_LINE_DISPLAY_CHARS + 10);
+    assert!(crate::paste::exceeds_line_limit(&format!("{long_line}\ra")));
+    assert!(!crate::paste::exceeds_line_limit("short\rline"));
     let preview = crate::paste::needs_confirmation(&format!("{long_line}\ra")).unwrap();
     assert_eq!(preview.lines.len(), 2);
-    assert!(preview.lines[0].cut);
-    assert_eq!(preview.lines[0].text.chars().count(), crate::limits::MAX_PASTE_LINE_DISPLAY_CHARS);
-    assert!(!preview.lines[1].cut);
+    assert_eq!(preview.lines[0].text.chars().count(), long_line.chars().count());
 }
 
 #[test]

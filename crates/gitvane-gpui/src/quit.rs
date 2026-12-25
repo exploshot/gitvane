@@ -177,6 +177,9 @@ pub fn exit_if_still_running_after(budget: Duration) {
     });
 }
 
+const TERMINALS_NOT_CLOSED: &str =
+    "a terminal session was not closed before the quit; the drain continues without it";
+
 pub fn drain(
     remote: &Arc<RemoteRuntime>,
     runtime: &DashboardRuntime,
@@ -187,16 +190,22 @@ pub fn drain(
 ) -> RuntimeFuture<()> {
     let (remote, dashboard) = (Arc::clone(remote), runtime.clone());
     run_on(runtime.handle(), async move {
-        let drained = bounded(budget, async move {
-            scheduler.mutations_finished().await;
+        let terminals = bounded(gitvane_terminal::TERMINAL_CLOSE_GRACE, async move {
             close_terminal_sessions(terminal_sessions).await;
+            Ok(())
+        });
+        let mutations = bounded(budget, async move {
+            scheduler.mutations_finished().await;
             remote.shutdown().await?;
             dashboard.deactivate().await.map_err(|error| Error::Ipc {
                 detail: format!("{}: {error}", copy::QUIT_DEACTIVATE_FAILED),
             })?;
             scheduler.shutdown_and_drain().await
-        })
-        .await;
+        });
+        let (terminals, drained) = tokio::join!(terminals, mutations);
+        if let Err(error) = terminals {
+            tracing::warn!(%error, "{TERMINALS_NOT_CLOSED}");
+        }
         cache.seal().await;
         drained
     })

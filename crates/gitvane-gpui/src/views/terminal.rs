@@ -16,7 +16,7 @@ use shared_errors::Error;
 
 use crate::atoms::{TerminalCanvasStyle, TerminalLinkHover, TooltipExt, terminal_canvas};
 use crate::copy;
-use crate::element_ids::{TERMINAL_KEY_CONTEXT, terminal_surface_id};
+use crate::element_ids::{TERMINAL_KEY_CONTEXT, terminal_surface_content_id, terminal_surface_id};
 use crate::model::{TerminalEndReason, TerminalPanelAction, TerminalTabId, terminal_row_for_line};
 use crate::theme;
 
@@ -44,6 +44,7 @@ pub struct TerminalView {
     directory: PathBuf,
     snapshot: Rc<gitvane_terminal::ScreenSnapshot>,
     size: GridSize,
+    glyph_size_px: (f32, f32),
     focus: FocusHandle,
     bounds_handle: ScrollHandle,
     composing: String,
@@ -55,6 +56,7 @@ pub struct TerminalView {
     hovered_link: Option<ArmedLink>,
     armed_link: Option<ArmedLink>,
     ended_emitted: bool,
+    ended_hint_shown: bool,
 }
 
 impl EventEmitter<TerminalViewEvent> for TerminalView {}
@@ -107,6 +109,7 @@ impl TerminalView {
             directory,
             snapshot: Rc::new(gitvane_terminal::ScreenSnapshot::default()),
             size: GridSize { columns: 0, rows: 0, cell_width: 0, cell_height: 0 },
+            glyph_size_px: (0.0, 0.0),
             focus: cx.focus_handle(),
             bounds_handle: ScrollHandle::new(),
             composing: String::new(),
@@ -118,7 +121,17 @@ impl TerminalView {
             hovered_link: None,
             armed_link: None,
             ended_emitted: false,
+            ended_hint_shown: false,
         }
+    }
+
+    pub fn set_font_size(&mut self, font_size_px: f32, cx: &mut Context<Self>) {
+        if self.font_size_px == font_size_px {
+            return;
+        }
+        self.font_size_px = font_size_px;
+        self.size = GridSize { columns: 0, rows: 0, cell_width: 0, cell_height: 0 };
+        cx.notify();
     }
 
     pub fn set_redacted(&mut self, redacted: bool, cx: &mut Context<Self>) {
@@ -230,6 +243,7 @@ impl TerminalView {
         if cell_width <= 0.0 || cell_height <= 0.0 {
             return;
         }
+        self.glyph_size_px = (cell_width, cell_height);
         let columns = ((f32::from(available.width) / cell_width).floor() as u16)
             .clamp(MIN_COLUMNS, MAX_COLUMNS);
         let rows =
@@ -258,8 +272,8 @@ impl Render for TerminalView {
         }
         let palette = theme::palette();
         let style = TerminalCanvasStyle {
-            cell_width_px: f32::from(self.size.cell_width).max(1.0),
-            cell_height_px: f32::from(self.size.cell_height).max(1.0),
+            cell_width_px: self.glyph_size_px.0.max(1.0),
+            cell_height_px: self.glyph_size_px.1.max(1.0),
             font_size_px: self.font_size_px,
             font: terminal_font(),
             background: Hsla::from(rgb(palette.diff_surface)),
@@ -301,11 +315,17 @@ impl Render for TerminalView {
             .on_mouse_move(cx.listener(Self::handle_mouse_move))
             .on_scroll(cx.listener(Self::handle_scroll_wheel))
             .when(!redacted, |element| {
-                element
-                    .child(terminal_canvas(
-                        snapshot, palette, style, search_hit, link_hover, composing,
-                    ))
-                    .child(input_overlay(entity))
+                element.child(
+                    div()
+                        .debug_selector(move || {
+                            terminal_surface_content_id(selector_id).to_string()
+                        })
+                        .size_full()
+                        .child(terminal_canvas(
+                            snapshot, palette, style, search_hit, link_hover, composing,
+                        ))
+                        .child(input_overlay(entity)),
+                )
             })
     }
 }

@@ -623,6 +623,9 @@ impl Session {
         self.ensure_running()?;
         validate_input_size(text)?;
         let sanitized = paste::sanitize_paste(text);
+        if paste::exceeds_line_limit(&sanitized) {
+            return Err(Error::Terminal { reason: TerminalError::PasteLineTooLong });
+        }
         if let Some(preview) = paste::needs_confirmation(&sanitized) {
             return Ok(Some(preview));
         }

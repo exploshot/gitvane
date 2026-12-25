@@ -2761,6 +2761,7 @@ formatted_id!(terminal_tab_rename_button_id(tab: TerminalTabId) -> SharedString,
 formatted_id!(terminal_tab_rename_commit_id(tab: TerminalTabId) -> SharedString, "terminal-tab-rename-commit-{tab}");
 formatted_id!(terminal_tab_rename_cancel_id(tab: TerminalTabId) -> SharedString, "terminal-tab-rename-cancel-{tab}");
 formatted_id!(terminal_surface_id(tab: TerminalTabId) -> SharedString, "terminal-surface-{tab}");
+formatted_id!(terminal_surface_content_id(tab: TerminalTabId) -> SharedString, "terminal-surface-content-{tab}");
 formatted_id!(terminal_restart_id(tab: TerminalTabId) -> SharedString, "terminal-restart-{tab}");
 
 pub const TERMINAL_PANEL_SELECTOR: &str = "terminal-panel";

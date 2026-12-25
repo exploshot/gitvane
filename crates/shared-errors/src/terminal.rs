@@ -20,4 +20,6 @@ pub enum TerminalError {
     InvalidGridSize,
     #[error("terminal text requires paste confirmation")]
     TextRequiresConfirmation,
+    #[error("terminal paste contains a line over the display limit")]
+    PasteLineTooLong,
 }

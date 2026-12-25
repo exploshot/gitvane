@@ -234,7 +234,9 @@ impl Screen {
         if history_size > SCROLLBACK_TRIM_THRESHOLD {
             self.term.grid_mut().update_history(SCROLLBACK_LINES);
             self.term.grid_mut().update_history(SCROLLBACK_HISTORY_CAPACITY);
-            self.last_history_size = self.term.grid().history_size();
+            let trimmed_size = self.term.grid().history_size();
+            self.scroll_generation += history_size.saturating_sub(trimmed_size) as u64;
+            self.last_history_size = trimmed_size;
         }
     }
 

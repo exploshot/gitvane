@@ -187,6 +187,13 @@ impl AppShell {
         }
     }
 
+    pub(super) fn refresh_terminal_font_size(&self, cx: &mut Context<Self>) {
+        let font_size_px = theme::palette().font_size_px;
+        for view in self.terminal.views.values() {
+            view.update(cx, |view, cx| view.set_font_size(font_size_px, cx));
+        }
+    }
+
     fn apply_terminal_palette(&self, view: &Entity<TerminalView>, cx: &App) {
         view.read(cx).session().set_palette(Self::engine_palette(&theme::palette()));
     }
@@ -240,6 +247,10 @@ impl AppShell {
         let Some((_, path)) = self.shown_repository() else {
             return;
         };
+        if let Some(reason) = self.terminal_unavailable_reason() {
+            self.report(reason, Error::Validation { reason: reason.to_owned() }, cx);
+            return;
+        }
         let request = TerminalOpenRequest {
             directory: path.to_path_buf(),
             size: GridSize {
@@ -309,7 +320,7 @@ impl AppShell {
     fn running_programs(&self, ids: &[TerminalTabId]) -> Vec<String> {
         ids.iter()
             .filter_map(|id| self.terminal.tabs.tab(*id))
-            .filter_map(TerminalTab::running_program_name)
+            .filter_map(TerminalTab::running_program_label)
             .collect()
     }
 
@@ -391,7 +402,17 @@ impl AppShell {
                 cx.notify();
             }
             TerminalViewEvent::InputRejected(error) => {
-                self.report(copy::TERMINAL_INPUT_REJECTED, error.clone(), cx);
+                let key = MessageKey::bare(
+                    format!("terminal-input-{id}"),
+                    MessageKind::TerminalInputRejected,
+                );
+                let detail = match error.validation_reason() {
+                    Some(reason) => reason.to_owned(),
+                    None => error.to_string(),
+                };
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_keyed(key, copy::TERMINAL_INPUT_REJECTED, Some(detail), cx)
+                });
             }
             TerminalViewEvent::PanelAction(action) => self.terminal_action(action.clone(), cx),
         }
@@ -740,28 +761,22 @@ impl AppShell {
                 ))
                 .child(
                     div()
-                        .relative()
+                        .flex()
+                        .flex_col()
                         .flex_1()
                         .min_h_0()
-                        .child(body)
-                        .children(search_bar.map(|bar| {
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .right_0()
-                                .child(bar)
-                                .into_any_element()
-                        }))
-                        .children(active_tab_end_message.map(|message| {
-                            div()
-                                .absolute()
-                                .bottom_0()
-                                .left_0()
-                                .right_0()
-                                .child(message)
-                                .into_any_element()
-                        })),
+                        .child(div().relative().flex_1().min_h_0().child(body).children(
+                            search_bar.map(|bar| {
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .right_0()
+                                    .child(bar)
+                                    .into_any_element()
+                            }),
+                        ))
+                        .children(active_tab_end_message),
                 )
                 .children(close_confirmation)
                 .children(paste_confirmation)
@@ -770,7 +785,7 @@ impl AppShell {
     }
 
     fn all_running_programs(&self) -> Vec<String> {
-        self.terminal.tabs.iter().filter_map(TerminalTab::running_program_name).collect()
+        self.terminal.tabs.iter().filter_map(TerminalTab::running_program_label).collect()
     }
 
     pub(super) fn terminal_quit_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

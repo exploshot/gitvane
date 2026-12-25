@@ -22,7 +22,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     ConsequenceView, ManagementConfirmation, RowHeights, TerminalPanelAction, TerminalTab,
-    TerminalTabId, TerminalTabStatus, TerminalTabs,
+    TerminalTabId, TerminalTabStatus, TerminalTabs, WrappedText, char_count, columns_for,
+    line_rows,
 };
 use crate::organisms::{ModalSections, ModalShell, labelled_confirmation, modal_bar, modal_shell};
 use crate::theme;
@@ -308,10 +309,7 @@ fn terminal_paste_header(preview: &PastePreview) -> Div {
         .border_color(rgb(palette.border))
         .child(section_title(copy::TERMINAL_PASTE_TITLE))
         .child(muted_text(copy::TERMINAL_PASTE_WARNING))
-        .child(muted_text(copy::terminal_paste_detail(preview.line_count)))
-        .child(muted_text(copy::terminal_paste_line_cut_note(
-            gitvane_terminal::MAX_PASTE_LINE_DISPLAY_CHARS,
-        )));
+        .child(muted_text(copy::terminal_paste_detail(preview.line_count)));
     if preview.invisible_char_count == 0 {
         return header;
     }
@@ -320,17 +318,29 @@ fn terminal_paste_header(preview: &PastePreview) -> Div {
         .child(muted_text(copy::terminal_paste_invisible_detail(preview.invisible_char_count)))
 }
 
-fn paste_preview_row(line: &PastePreviewLine) -> AnyElement {
+fn paste_preview_columns() -> Option<usize> {
+    columns_for(
+        theme::CONFIRM_MODAL_WIDTH_PX - theme::SPACE_12_PX * 2.0,
+        theme::TYPE_ROW_SECONDARY_PX,
+    )
+}
+
+fn paste_preview_row(line: &PastePreviewLine, columns: Option<usize>) -> AnyElement {
+    let mut wrapped = WrappedText::new(&line.text, columns);
+    let text = match wrapped.take_text() {
+        Some(text) => text,
+        None => line.text.clone(),
+    };
     div()
         .flex()
-        .items_center()
-        .gap(px(theme::SPACE_8_PX))
+        .flex_col()
         .size_full()
         .px(px(theme::SPACE_12_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
-        .child(div().flex_1().min_w_0().truncate().child(line.text.clone()))
-        .when(line.cut, |row| row.child(muted_text(copy::TERMINAL_PASTE_LINE_CUT_MARK)))
+        .children(text.split('\n').map(|segment| {
+            div().h(px(theme::TERMINAL_PASTE_LINE_HEIGHT_PX)).child(segment.to_owned())
+        }))
         .into_any_element()
 }
 
@@ -363,12 +373,16 @@ pub fn terminal_paste_confirmation(
     focus: &FocusHandle,
     on_action: &ActionHandler<TerminalPanelAction>,
 ) -> AnyElement {
-    let heights = RowHeights::uniform(preview.lines.len(), theme::TERMINAL_PASTE_LINE_HEIGHT_PX);
+    let columns = paste_preview_columns();
+    let heights = RowHeights::stacked(
+        theme::TERMINAL_PASTE_LINE_HEIGHT_PX,
+        preview.lines.iter().map(|line| line_rows(char_count(&line.text), columns)),
+    );
     let window = flow_window(scroll, &heights);
     let rows: Vec<AnyElement> = window
         .clone()
         .filter_map(|index| preview.lines.get(index))
-        .map(paste_preview_row)
+        .map(|line| paste_preview_row(line, columns))
         .collect();
     let list = flow_list(TERMINAL_PASTE_LIST_ID, scroll, &heights, window, rows, None);
     modal_shell(

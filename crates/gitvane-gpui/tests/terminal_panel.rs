@@ -1,17 +1,39 @@
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gitvane_gpui::element_ids::{
-    TERMINAL_CLOSE_TAB_SELECTOR, TERMINAL_FOOTER_TOGGLE_ID, TERMINAL_PANEL_SELECTOR, tab_close_id,
-    terminal_footer_tab_count_id, terminal_tab_close_id,
+    RAIL_FEEDBACK_ID, TERMINAL_CLOSE_TAB_CONFIRM_ID, TERMINAL_CLOSE_TAB_SELECTOR,
+    TERMINAL_FOOTER_TOGGLE_ID, TERMINAL_PANEL_SELECTOR, TERMINAL_PASTE_SELECTOR,
+    TERMINAL_QUIT_CONFIRMATION, tab_close_id, terminal_footer_tab_count_id,
+    terminal_surface_content_id, terminal_tab_close_id,
 };
 use gitvane_gpui::model::TerminalOpenRequest;
-use gitvane_terminal::GridSize;
-use gpui::TestAppContext;
+use gitvane_gpui::quit::QuitApplication;
+use gitvane_terminal::{GridSize, KeyCode, KeyModifiers, KeyPress, Session};
+use gpui::{ClipboardItem, TestAppContext};
 use tokio::runtime::Runtime;
 
 use crate::{click_support, repository_mount, support};
 
 const REPOSITORY_TAB_INDEX: usize = 0;
+const BUSY_POLL_BUDGET: Duration = Duration::from_secs(5);
+
+fn make_busy(session: &Session) {
+    session.send_text("sleep 5").expect("text is accepted as input");
+    session
+        .send_key(KeyPress { code: KeyCode::Enter, modifiers: KeyModifiers::default() })
+        .expect("enter is accepted as input");
+    let deadline = Instant::now() + BUSY_POLL_BUDGET;
+    while Instant::now() < deadline && !matches!(session.running_program(), Ok(Some(_))) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        matches!(session.running_program(), Ok(Some(_))),
+        "sleep never became the foreground program"
+    );
+}
 
 fn probe_request() -> TerminalOpenRequest {
     TerminalOpenRequest {
@@ -27,6 +49,12 @@ fn first_terminal_tab_close_selector() -> String {
     let mut probe = gitvane_gpui::model::TerminalTabs::new();
     let id = probe.open(probe_request()).expect("probe tab opens");
     terminal_tab_close_id(id).to_string()
+}
+
+fn first_terminal_surface_content_selector() -> String {
+    let mut probe = gitvane_gpui::model::TerminalTabs::new();
+    let id = probe.open(probe_request()).expect("probe tab opens");
+    terminal_surface_content_id(id).to_string()
 }
 
 fn fixture() -> (Runtime, tempfile::TempDir) {
@@ -114,4 +142,126 @@ fn closing_a_repository_tab_ends_its_terminal_tabs() {
         "the closed repository's terminal tab was never ended",
         |window| support::bounds(window, terminal_footer_tab_count_id(0)).is_some(),
     );
+}
+
+#[test]
+fn a_busy_terminal_tab_asks_before_it_closes() {
+    let (tokio, root) = fixture();
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    let tracker: Rc<RefCell<Vec<Session>>> = Rc::new(RefCell::new(Vec::new()));
+    let (_shell, _dashboard, window) = repository_mount::mount_with_terminal_sessions(
+        &mut cx,
+        &tokio,
+        root.path(),
+        Rc::clone(&tracker),
+    );
+
+    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
+        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
+    });
+    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
+    repository_mount::wait_until(window, "terminal panel never opened", |window| {
+        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
+    });
+    repository_mount::wait_until(window, "the terminal session was never tracked", |window| {
+        !tracker.borrow().is_empty()
+    });
+
+    let session = tracker.borrow()[0].clone();
+    make_busy(&session);
+
+    click_support::click(window, first_terminal_tab_close_selector());
+    repository_mount::wait_until(window, "the busy-tab question never appeared", |window| {
+        support::bounds(window, TERMINAL_CLOSE_TAB_SELECTOR.to_owned()).is_some()
+    });
+    assert!(support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some());
+
+    click_support::click(window, TERMINAL_CLOSE_TAB_CONFIRM_ID.to_owned());
+    repository_mount::wait_until(window, "the tab never closed after confirmation", |window| {
+        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_none()
+    });
+}
+
+#[test]
+fn quitting_with_a_busy_terminal_asks_first() {
+    let (tokio, root) = fixture();
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    let tracker: Rc<RefCell<Vec<Session>>> = Rc::new(RefCell::new(Vec::new()));
+    let (_shell, _dashboard, window) = repository_mount::mount_with_terminal_sessions(
+        &mut cx,
+        &tokio,
+        root.path(),
+        Rc::clone(&tracker),
+    );
+
+    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
+        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
+    });
+    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
+    repository_mount::wait_until(window, "terminal panel never opened", |window| {
+        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
+    });
+    repository_mount::wait_until(window, "the terminal session was never tracked", |window| {
+        !tracker.borrow().is_empty()
+    });
+
+    let session = tracker.borrow()[0].clone();
+    make_busy(&session);
+
+    window.dispatch_action(QuitApplication);
+    window.run_until_parked();
+    repository_mount::wait_until(window, "the quit question never appeared", |window| {
+        support::bounds(window, TERMINAL_QUIT_CONFIRMATION.selector.to_owned()).is_some()
+    });
+    assert!(support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some());
+}
+
+#[test]
+fn opening_feedback_blanks_the_terminal_picture() {
+    let (tokio, root) = fixture();
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+
+    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
+        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
+    });
+    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
+    repository_mount::wait_until(window, "terminal panel never opened", |window| {
+        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
+    });
+
+    repository_mount::wait_until(window, "the terminal content never appeared", |window| {
+        support::bounds(window, first_terminal_surface_content_selector()).is_some()
+    });
+
+    click_support::click(window, RAIL_FEEDBACK_ID.to_owned());
+    repository_mount::wait_until(window, "the terminal picture was never blanked", |window| {
+        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
+            && support::bounds(window, first_terminal_surface_content_selector()).is_none()
+    });
+}
+
+#[test]
+fn pasting_multiple_lines_asks_before_it_reaches_the_terminal() {
+    let (tokio, root) = fixture();
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+
+    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
+        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
+    });
+    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
+    repository_mount::wait_until(window, "terminal panel never opened", |window| {
+        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
+    });
+
+    window.write_to_clipboard(ClipboardItem::new_string("echo one\necho two\n".to_owned()));
+    window.simulate_keystrokes("secondary-v");
+    repository_mount::wait_until(window, "the paste question never appeared", |window| {
+        support::bounds(window, TERMINAL_PASTE_SELECTOR.to_owned()).is_some()
+    });
 }

@@ -3,7 +3,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use gitvane_terminal::{GridSize, Session, SessionChange, SessionEndReason, SpawnRequest};
-use shared_errors::Error;
 
 use crate::copy;
 
@@ -130,11 +129,16 @@ impl TerminalTab {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.session.as_ref().is_some_and(|session| !matches!(session.running_program(), Ok(None)))
+        self.running_program_label().is_some()
     }
 
-    pub fn running_program_name(&self) -> Option<String> {
-        self.session.as_ref().and_then(|session| session.running_program().ok().flatten())
+    pub fn running_program_label(&self) -> Option<String> {
+        let session = self.session.as_ref()?;
+        match session.running_program() {
+            Ok(Some(name)) => Some(name),
+            Ok(None) => None,
+            Err(_) => Some(copy::TERMINAL_RUNNING_PROGRAM_UNKNOWN.to_owned()),
+        }
     }
 
     pub fn poll(&mut self) -> Option<SessionChange> {
@@ -295,8 +299,4 @@ pub enum TerminalPanelAction {
     CloseSearch,
     ConfirmPaste,
     CancelPaste,
-}
-
-pub fn send_text(session: &Session, text: &str) -> Result<(), Error> {
-    session.send_text(text)
 }

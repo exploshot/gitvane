@@ -157,13 +157,17 @@ fn terminal_mouse_button(button: MouseButton) -> TerminalMouseButton {
     }
 }
 
+fn is_ended(error: &Error) -> bool {
+    matches!(error, Error::Terminal { reason: TerminalError::Ended })
+}
+
 impl TerminalView {
     fn cell_width_px(&self) -> f32 {
-        f32::from(self.size.cell_width).max(1.0)
+        self.glyph_size_px.0.max(1.0)
     }
 
     fn cell_height_px(&self) -> f32 {
-        f32::from(self.size.cell_height).max(1.0)
+        self.glyph_size_px.1.max(1.0)
     }
 
     fn cell_at(&self, position: Point<Pixels>, bounds: Bounds<Pixels>) -> (u16, u16) {
@@ -191,9 +195,19 @@ impl TerminalView {
             .map(|link| ArmedLink { line, link })
     }
 
+    fn report_terminal_error(&mut self, error: Error, cx: &mut Context<Self>) {
+        if is_ended(&error) {
+            if self.ended_hint_shown {
+                return;
+            }
+            self.ended_hint_shown = true;
+        }
+        cx.emit(TerminalViewEvent::InputRejected(error));
+    }
+
     fn send(&mut self, key: KeyPress, cx: &mut Context<Self>) {
         if let Err(error) = self.session().send_key(key) {
-            cx.emit(TerminalViewEvent::InputRejected(error));
+            self.report_terminal_error(error, cx);
         }
     }
 
@@ -208,7 +222,9 @@ impl TerminalView {
         let bounds = self.bounds_handle.bounds();
         let (column, row) = self.cell_at(position, bounds);
         let report = MouseReport { kind, button, column, row, modifiers: modifiers_of(modifiers) };
-        if let Err(error) = self.session().send_mouse(report) {
+        if let Err(error) = self.session().send_mouse(report)
+            && !is_ended(&error)
+        {
             cx.emit(TerminalViewEvent::InputRejected(error));
         }
     }
@@ -222,7 +238,7 @@ impl TerminalView {
                     preview,
                 }));
             }
-            Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
+            Err(error) => self.report_terminal_error(error, cx),
         }
     }
 
@@ -232,13 +248,13 @@ impl TerminalView {
             Err(Error::Terminal { reason: TerminalError::TextRequiresConfirmation }) => {
                 self.request_paste(text, cx);
             }
-            Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
+            Err(error) => self.report_terminal_error(error, cx),
         }
     }
 
     pub fn confirm_paste(&mut self, text: &str, cx: &mut Context<Self>) {
         if let Err(error) = self.session().paste_confirmed(text) {
-            cx.emit(TerminalViewEvent::InputRejected(error));
+            self.report_terminal_error(error, cx);
         }
     }
 

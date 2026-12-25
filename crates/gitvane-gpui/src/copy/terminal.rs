@@ -16,6 +16,9 @@ pub const TERMINAL_INPUT_QUEUE_FULL: &str = "Too much typed input is still being
 pub const TERMINAL_SEARCH_INVALID: &str = "That search could not be run";
 pub const TERMINAL_INVALID_GRID_SIZE: &str = "The terminal panel size is not usable";
 pub const TERMINAL_TEXT_REQUIRES_CONFIRMATION: &str = "That paste needs confirmation first";
+pub const TERMINAL_PASTE_LINE_TOO_LONG: &str =
+    "That paste has a line too long to show in full, so it was refused";
+pub const TERMINAL_RUNNING_PROGRAM_UNKNOWN: &str = "A running program (could not be checked)";
 
 pub fn terminal_exited_message(code: i32) -> String {
     format!("Ended with code {code}")
@@ -36,7 +39,6 @@ pub const TERMINAL_PASTE_WARNING: &str = "Review this paste before it reaches th
 pub const TERMINAL_PASTE_CONFIRM: &str = "Paste";
 pub const TERMINAL_PASTE_SUSPICIOUS_WARNING: &str =
     "This text contains a character that changes reading direction or is invisible.";
-pub const TERMINAL_PASTE_LINE_CUT_MARK: &str = "cut";
 
 pub fn terminal_paste_detail(line_count: usize) -> String {
     format!("This pastes {} into the terminal.", plural(line_count, "line", "lines"))
@@ -47,10 +49,6 @@ pub fn terminal_paste_invisible_detail(invisible_char_count: usize) -> String {
         "{} that change reading direction or are invisible.",
         plural(invisible_char_count, "character", "characters")
     )
-}
-
-pub fn terminal_paste_line_cut_note(limit: usize) -> String {
-    format!("Lines longer than {limit} characters are cut for display.")
 }
 
 pub const TERMINAL_SEARCH_PLACEHOLDER: &str = "Find in terminal";
@@ -94,5 +92,6 @@ pub fn terminal_error_message(error: &Error) -> &'static str {
         TerminalError::InvalidSearch => TERMINAL_SEARCH_INVALID,
         TerminalError::InvalidGridSize => TERMINAL_INVALID_GRID_SIZE,
         TerminalError::TextRequiresConfirmation => TERMINAL_TEXT_REQUIRES_CONFIRMATION,
+        TerminalError::PasteLineTooLong => TERMINAL_PASTE_LINE_TOO_LONG,
     }
 }

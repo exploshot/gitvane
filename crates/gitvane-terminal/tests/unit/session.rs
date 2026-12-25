@@ -669,7 +669,7 @@ mod lifecycle {
                     .is_none()
             );
             population += 1;
-            std::thread::yield_now();
+            std::thread::sleep(Duration::from_micros(200));
         }
         assert!(worker.join().unwrap() >= OUTPUT_BYTES);
         assert!(population > 0);

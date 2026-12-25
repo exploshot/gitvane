@@ -191,6 +191,7 @@ pub enum MessageKind {
     OwnershipUnavailable,
     StackRemoteNotice,
     LfsDownloadFailed,
+    TerminalInputRejected,
 }
 
 impl MessageKind {

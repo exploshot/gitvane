@@ -2,23 +2,26 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::TERMINAL_KEY_CONTEXT;
 use gitvane_gpui::model::ReviewTarget;
 use gitvane_gpui::shortcuts::{
-    CANCEL_DIALOG_ID, CLOSE_TAB_ID, COMMIT_STAGED_ID, CONFIRM_DIALOG_ID, Chord, DIFF_NEXT_HUNK_ID,
-    DIFF_PREVIOUS_HUNK_ID, FOCUS_SEARCH_ID, ISSUE_OPEN_IN_PROVIDER_ID, ISSUE_START_WORK_ID,
-    MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, MOVE_TAB_LEFT_ID, MOVE_TAB_RIGHT_ID, NEW_TAB_ID,
-    OPEN_SHORTCUTS_ID, PULL_REQUEST_APPROVE_ID, Platform, REFRESH_REPOSITORY_ID, REVIEW_APPROVE_ID,
-    REVIEW_AUTO_MERGE_ID, REVIEW_COMMENT_ID, REVIEW_FIT_ID, REVIEW_MERGE_ID, REVIEW_NEXT_FILE_ID,
-    REVIEW_NEXT_PULL_REQUEST_ID, REVIEW_NEXT_STACK_ID, REVIEW_PREVIOUS_FILE_ID,
-    REVIEW_PREVIOUS_PULL_REQUEST_ID, REVIEW_PREVIOUS_STACK_ID, REVIEW_REQUEST_CHANGES_ID,
-    REVIEW_SHORTCUT_SHEET_ID, REVIEW_SHOW_CONSTELLATION_ID, REVIEW_SHOW_FILES_ID, REVIEW_SUBMIT_ID,
-    REVIEW_TOGGLE_NODE_ID, REVIEW_TOGGLE_REVIEWED_ID, REVIEW_TOGGLE_TREE_ID, STAGE_SELECTED_ID,
-    ShortcutRegistry, TOGGLE_BLAME_ID, TOGGLE_TERMINAL_ID, UNSTAGE_SELECTED_ID,
-    capture_component_bindings, rebind_keys,
+    APP_SHELL_CONTEXT, CANCEL_DIALOG_ID, CLOSE_TAB_ID, COMMIT_STAGED_ID, CONFIRM_DIALOG_ID, Chord,
+    DIFF_NEXT_HUNK_ID, DIFF_PREVIOUS_HUNK_ID, FOCUS_SEARCH_ID, ISSUE_OPEN_IN_PROVIDER_ID,
+    ISSUE_START_WORK_ID, MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, MOVE_TAB_LEFT_ID,
+    MOVE_TAB_RIGHT_ID, NEW_TAB_ID, OPEN_SHORTCUTS_ID, PULL_REQUEST_APPROVE_ID, Platform,
+    REFRESH_REPOSITORY_ID, REVIEW_APPROVE_ID, REVIEW_AUTO_MERGE_ID, REVIEW_COMMENT_ID,
+    REVIEW_FIT_ID, REVIEW_MERGE_ID, REVIEW_NEXT_FILE_ID, REVIEW_NEXT_PULL_REQUEST_ID,
+    REVIEW_NEXT_STACK_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_PREVIOUS_PULL_REQUEST_ID,
+    REVIEW_PREVIOUS_STACK_ID, REVIEW_REQUEST_CHANGES_ID, REVIEW_SHORTCUT_SHEET_ID,
+    REVIEW_SHOW_CONSTELLATION_ID, REVIEW_SHOW_FILES_ID, REVIEW_SUBMIT_ID, REVIEW_TOGGLE_NODE_ID,
+    REVIEW_TOGGLE_REVIEWED_ID, REVIEW_TOGGLE_TREE_ID, STAGE_SELECTED_ID, ShortcutRegistry,
+    TOGGLE_BLAME_ID, TOGGLE_TERMINAL_ID, UNSTAGE_SELECTED_ID, capture_component_bindings,
+    rebind_keys,
 };
 use gpui::{App, KeyContext, Keystroke, OperatingSystem, TestAppContext};
 use pull_request_support::pull_request;
 use shared_types::durable::KeyboardSettings;
 
 use crate::pull_request_support;
+
+const MINIMUM_SHORTCUT_POPULATION: usize = 30;
 
 fn settings(bindings: &[(&str, &str)]) -> KeyboardSettings {
     KeyboardSettings {
@@ -268,10 +271,11 @@ fn terminal_focus_suppresses_an_ordinary_shortcut_but_not_its_own_toggle() {
             .keystroke(Platform::Other);
 
         let terminal_stack = [KeyContext::parse(TERMINAL_KEY_CONTEXT).expect("terminal context")];
-        let empty_stack: [KeyContext; 0] = [];
+        let outside_terminal_stack =
+            [KeyContext::parse(APP_SHELL_CONTEXT).expect("app shell context")];
 
         assert!(bound_in_context(cx, &toggle_keystroke, &terminal_stack));
-        assert!(bound_in_context(cx, &refresh_keystroke, &empty_stack));
+        assert!(bound_in_context(cx, &refresh_keystroke, &outside_terminal_stack));
         assert!(!bound_in_context(cx, &refresh_keystroke, &terminal_stack));
     });
 }
@@ -287,7 +291,8 @@ fn terminal_focus_claims_macos_close_new_tab_and_find() {
         rebind_keys(bindings, cx).expect("bound");
 
         let terminal_stack = [KeyContext::parse(TERMINAL_KEY_CONTEXT).expect("terminal context")];
-        let empty_stack: [KeyContext; 0] = [];
+        let outside_terminal_stack =
+            [KeyContext::parse(APP_SHELL_CONTEXT).expect("app shell context")];
         let claimed = [CLOSE_TAB_ID, NEW_TAB_ID, FOCUS_SEARCH_ID];
         let mut claimed_checked = 0;
         for id in claimed {
@@ -300,7 +305,7 @@ fn terminal_focus_claims_macos_close_new_tab_and_find() {
                 .unwrap_or_else(|| panic!("{id} is bound"))
                 .keystroke(Platform::Mac);
             assert!(
-                bound_in_context(cx, &keystroke, &empty_stack),
+                bound_in_context(cx, &keystroke, &outside_terminal_stack),
                 "{id} should bind outside the terminal"
             );
             assert!(
@@ -309,5 +314,10 @@ fn terminal_focus_claims_macos_close_new_tab_and_find() {
             );
         }
         assert_eq!(claimed_checked, claimed.len());
+        let population = registry.entries().len();
+        assert!(
+            population >= MINIMUM_SHORTCUT_POPULATION,
+            "the shortcut registry only reported {population} entries, below the floor of {MINIMUM_SHORTCUT_POPULATION}"
+        );
     });
 }

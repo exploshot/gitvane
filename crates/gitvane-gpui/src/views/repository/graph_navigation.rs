@@ -36,17 +36,24 @@ impl RepositoryView {
             });
             return;
         };
+        let canonical_repo = match std::fs::canonicalize(&self.path) {
+            Ok(canonical) => canonical,
+            Err(_) => self.path.clone(),
+        };
         let primary = if requested.is_absolute() {
             requested.to_path_buf()
         } else {
             shell_directory.join(requested)
         };
         let mut candidates = vec![primary.clone()];
-        if !requested.is_absolute() && shell_directory != self.path.as_path() {
+        if !requested.is_absolute() && shell_directory != canonical_repo.as_path() {
             candidates.push(self.path.join(requested));
         }
         for candidate in &candidates {
-            let Ok(relative) = candidate.strip_prefix(&self.path) else {
+            let Ok(relative) = candidate
+                .strip_prefix(&canonical_repo)
+                .or_else(|_| candidate.strip_prefix(&self.path))
+            else {
                 continue;
             };
             let relative = relative.to_string_lossy().into_owned();

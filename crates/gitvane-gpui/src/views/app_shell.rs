@@ -950,6 +950,7 @@ impl AppShell {
         };
         theme::apply(&settings.appearance, cx);
         self.refresh_terminal_palette(cx);
+        self.refresh_terminal_font_size(cx);
         self.apply_footer_settings(&settings, cx);
         let registry = ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard);
         let rebound = registry.and_then(|registry| {

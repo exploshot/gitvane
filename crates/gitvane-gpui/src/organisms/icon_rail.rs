@@ -125,6 +125,7 @@ pub fn icon_rail(
         rail_item(RAIL_FEEDBACK_ID, IconName::MessageSquarePlus, false)
             .mt_auto()
             .cursor_pointer()
+            .debug_selector(|| RAIL_FEEDBACK_ID.to_owned())
             .on_click(action_click(on_chrome, ChromeAction::OpenFeedback))
             .hint(copy::FEEDBACK_RAIL_TOOLTIP),
     )

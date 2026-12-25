@@ -60,7 +60,6 @@ pub(crate) fn encode_paste(sanitized: &str, bracketed_paste_mode: bool) -> Vec<u
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PastePreviewLine {
     pub text: String,
-    pub cut: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,16 +70,23 @@ pub struct PastePreview {
 }
 
 fn render_preview_line(line: &str) -> PastePreviewLine {
-    let mut text = String::new();
-    let mut characters = line.chars();
-    for character in characters.by_ref().take(crate::limits::MAX_PASTE_LINE_DISPLAY_CHARS) {
-        if is_direction_or_invisible(character) {
-            text.push_str(&format!("U+{:04X}", u32::from(character)));
-        } else {
-            text.push(character);
-        }
-    }
-    PastePreviewLine { text, cut: characters.next().is_some() }
+    let text = line
+        .chars()
+        .map(|character| {
+            if is_direction_or_invisible(character) {
+                format!("U+{:04X}", u32::from(character))
+            } else {
+                character.to_string()
+            }
+        })
+        .collect();
+    PastePreviewLine { text }
+}
+
+pub(crate) fn exceeds_line_limit(sanitized: &str) -> bool {
+    sanitized
+        .split('\r')
+        .any(|line| line.chars().count() > crate::limits::MAX_PASTE_LINE_DISPLAY_CHARS)
 }
 
 pub(crate) fn needs_confirmation(sanitized: &str) -> Option<PastePreview> {

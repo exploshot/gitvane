@@ -18,6 +18,7 @@ pub use keys::{
 };
 pub use limits::{
     MAX_COLUMNS, MAX_PASTE_LINE_DISPLAY_CHARS, MAX_ROWS, MAX_TABS, MIN_COLUMNS, MIN_ROWS,
+    TERMINAL_CLOSE_GRACE,
 };
 pub use links::{TerminalLink, TerminalLinkKind};
 pub use paste::{PastePreview, PastePreviewLine};

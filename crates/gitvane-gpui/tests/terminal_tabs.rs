@@ -17,7 +17,7 @@ fn request() -> TerminalOpenRequest {
 }
 
 fn send_line(session: &Session, text: &str) {
-    gitvane_gpui::model::terminal_send_text(session, text).expect("text is accepted as input");
+    session.send_text(text).expect("text is accepted as input");
     session
         .send_key(KeyPress { code: KeyCode::Enter, modifiers: KeyModifiers::default() })
         .expect("enter is accepted as input");

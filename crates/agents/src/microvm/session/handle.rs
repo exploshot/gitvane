@@ -129,20 +129,8 @@ impl MicroVmSession {
             let Ok(backend_identity) = current_process_identity_json() else {
                 return guard.abort(failed(MicroVmStage::Boot, &spec.description.session_id)).await;
             };
-            let Ok(identity) = serde_json::to_string(&PersistedRecoveryIdentity {
-                session_id: spec.description.session_id.as_str().to_owned(),
-                run_fence: spec.fence.get(),
-                backend: backend_identity,
-                backend_exited: false,
-            }) else {
-                return guard.abort(failed(MicroVmStage::Boot, &spec.description.session_id)).await;
-            };
             if let Err(error) = guard
-                .persist(
-                    services
-                        .records
-                        .process_identity(spec.description.session_id.clone(), identity),
-                )
+                .persist_identity(&spec.description.session_id, spec.fence.get(), backend_identity)
                 .await
             {
                 return guard.abort(error).await;
@@ -182,20 +170,8 @@ impl MicroVmSession {
                 Err(error) => return guard.abort(error).await,
             };
         if let Some(identity) = identity {
-            let Ok(identity) = serde_json::to_string(&PersistedRecoveryIdentity {
-                session_id: spec.description.session_id.as_str().to_owned(),
-                run_fence: spec.fence.get(),
-                backend: identity,
-                backend_exited: false,
-            }) else {
-                return guard.abort(failed(MicroVmStage::Boot, &spec.description.session_id)).await;
-            };
             if let Err(error) = guard
-                .persist(
-                    services
-                        .records
-                        .process_identity(spec.description.session_id.clone(), identity),
-                )
+                .persist_identity(&spec.description.session_id, spec.fence.get(), identity)
                 .await
             {
                 return guard.abort(error).await;

@@ -1,29 +1,38 @@
-use std::os::fd::BorrowedFd;
+use std::os::fd::{AsRawFd, BorrowedFd};
 use std::path::PathBuf;
 
 use rustix::process::Pid;
-use rustix::termios::tcgetpgrp;
 use shared_errors::{Error, TerminalError};
 
 use crate::limits::MAX_FOREGROUND_NAME_BYTES;
 
 const TCGETPGRP: &str = "tcgetpgrp";
 
-fn pty_error(operation: &'static str, error: rustix::io::Errno) -> Error {
-    Error::Terminal {
-        reason: TerminalError::Pty { operation, kind: std::io::Error::from(error).kind() },
+pub(crate) fn foreground_group(controller: BorrowedFd<'_>) -> Result<Option<Pid>, Error> {
+    let raw = unsafe { libc::tcgetpgrp(controller.as_raw_fd()) };
+    if raw < 0 {
+        let error = std::io::Error::last_os_error();
+        if matches!(error.raw_os_error(), Some(libc::EIO | libc::ENOTTY | libc::ESRCH)) {
+            return Ok(None);
+        }
+        return Err(Error::Terminal {
+            reason: TerminalError::Pty { operation: TCGETPGRP, kind: error.kind() },
+        });
     }
+    Ok(Pid::from_raw(raw))
 }
 
 pub(crate) fn foreground_pid(controller: BorrowedFd<'_>) -> Result<Pid, Error> {
-    tcgetpgrp(controller).map_err(|error| pty_error(TCGETPGRP, error))
+    foreground_group(controller)?.ok_or(Error::Terminal {
+        reason: TerminalError::Pty { operation: TCGETPGRP, kind: std::io::ErrorKind::NotFound },
+    })
 }
 
 fn sanitize_name(raw: &[u8]) -> String {
     let text = String::from_utf8_lossy(raw);
     let sanitized: String = text
         .chars()
-        .filter(|character| !character.is_control() && *character != '\u{202e}')
+        .filter(|character| !character.is_control() && !matches!(*character, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'))
         .take(MAX_FOREGROUND_NAME_BYTES)
         .collect();
     sanitized

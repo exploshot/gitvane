@@ -1,6 +1,7 @@
 mod environment;
 mod foreground;
 mod guard;
+mod input;
 mod keys;
 mod limits;
 mod links;
@@ -12,12 +13,13 @@ mod shell;
 mod snapshot;
 
 pub use keys::{
-    KeyCode, KeyModifiers, KeyOutcome, KeyPress, MouseButton, MouseEventKind, MouseReport,
-    ScrollBy, SelectionChange, SelectionKind,
+    KeyCode, KeyModifiers, KeyOutcome, KeyPress, KeypadKey, MouseButton, MouseEventKind,
+    MouseReport, ScrollBy, SelectionChange, SelectionKind,
 };
+pub use limits::MAX_TABS;
 pub use links::{TerminalLink, TerminalLinkKind};
 pub use paste::PastePreview;
-pub use screen::{FindDirection, FindHit};
+pub use screen::{FindDirection, FindHit, PaletteColor, TerminalPalette};
 pub use session::{
     ClosingSession, GridSize, Session, SessionChange, SessionEndReason, SpawnRequest,
 };

@@ -35,7 +35,7 @@ jobs:
             lanes: rust,ciTests,licenseAudit
           - name: app
             lanes: rust
-            packages: gitvane-gpui
+            packages: gitvane-gpui gitvane-terminal
           - name: command line and daemon
             lanes: rust
             packages: gitvane-cli gitvane-daemon daemon-binding agent-mcp

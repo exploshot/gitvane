@@ -19,6 +19,19 @@ impl KeyModifiers {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeypadKey {
+    Digit(u8),
+    Enter,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Decimal,
+    Separator,
+    Equal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyCode {
     Char(char),
     Enter,
@@ -36,6 +49,7 @@ pub enum KeyCode {
     Insert,
     Delete,
     Function(u8),
+    Keypad(KeypadKey),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,13 +119,13 @@ fn control_byte(character: char) -> Option<u8> {
     let upper = character.to_ascii_uppercase();
     match upper {
         'A'..='Z' => Some(upper as u8 - b'A' + 1),
-        '@' => Some(0x00),
-        '[' => Some(0x1B),
-        '\\' => Some(0x1C),
-        ']' => Some(0x1D),
-        '^' => Some(0x1E),
-        '_' => Some(0x1F),
-        '?' => Some(0x7F),
+        '@' | ' ' | '2' => Some(0x00),
+        '[' | '3' => Some(0x1B),
+        '\\' | '4' => Some(0x1C),
+        ']' | '5' => Some(0x1D),
+        '^' | '6' => Some(0x1E),
+        '_' | '/' | '7' => Some(0x1F),
+        '?' | '8' => Some(0x7F),
         _ => None,
     }
 }
@@ -175,22 +189,56 @@ fn encode_tilde_sequence(code: u8, modifiers: KeyModifiers) -> Vec<u8> {
     }
 }
 
+fn encode_keypad(key: KeypadKey, modifiers: KeyModifiers, application: bool) -> Option<Vec<u8>> {
+    let (normal, letter) = match key {
+        KeypadKey::Digit(digit @ 0..=9) => (b'0' + digit, b'p' + digit),
+        KeypadKey::Digit(_) => return None,
+        KeypadKey::Enter => (b'\r', b'M'),
+        KeypadKey::Add => (b'+', b'k'),
+        KeypadKey::Subtract => (b'-', b'm'),
+        KeypadKey::Multiply => (b'*', b'j'),
+        KeypadKey::Divide => (b'/', b'o'),
+        KeypadKey::Decimal => (b'.', b'n'),
+        KeypadKey::Separator => (b',', b'l'),
+        KeypadKey::Equal => (b'=', b'X'),
+    };
+    if application {
+        if modifiers.is_empty() {
+            Some(vec![0x1b, b'O', letter])
+        } else {
+            Some(format!("\x1bO{}{}", modifiers.xterm_code(), letter as char).into_bytes())
+        }
+    } else {
+        let mut bytes = vec![normal];
+        if modifiers.alt {
+            bytes.insert(0, 0x1b);
+        }
+        Some(bytes)
+    }
+}
+
 fn base_encoding(key: &KeyPress, mode: &TermMode) -> Option<Vec<u8>> {
     match key.code {
+        KeyCode::Keypad(keypad) => {
+            encode_keypad(keypad, key.modifiers, mode.contains(TermMode::APP_KEYPAD))
+        }
         KeyCode::Char(character) if key.modifiers.control => {
             control_byte(character).map(|byte| vec![byte])
         }
         KeyCode::Char(character) => Some(character.to_string().into_bytes()),
+        KeyCode::Enter if mode.contains(TermMode::LINE_FEED_NEW_LINE) => Some(b"\r\n".to_vec()),
         KeyCode::Enter => Some(vec![b'\r']),
         KeyCode::Tab if key.modifiers.shift => Some(b"\x1b[Z".to_vec()),
         KeyCode::Tab => Some(vec![b'\t']),
+        KeyCode::Backspace if key.modifiers.control => Some(vec![0x08]),
         KeyCode::Backspace => Some(vec![0x7F]),
         KeyCode::Escape => Some(vec![0x1B]),
-        KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right => {
-            let letter = cursor_letter(key.code)?;
-            Some(encode_cursor_sequence(letter, key.modifiers, mode.contains(TermMode::APP_CURSOR)))
-        }
-        KeyCode::Home | KeyCode::End => {
+        KeyCode::Up
+        | KeyCode::Down
+        | KeyCode::Left
+        | KeyCode::Right
+        | KeyCode::Home
+        | KeyCode::End => {
             let letter = cursor_letter(key.code)?;
             Some(encode_cursor_sequence(letter, key.modifiers, mode.contains(TermMode::APP_CURSOR)))
         }
@@ -200,7 +248,7 @@ fn base_encoding(key: &KeyPress, mode: &TermMode) -> Option<Vec<u8>> {
         }
         KeyCode::Function(number @ 1..=4) => {
             let letter = function_ss3_letter(number)?;
-            Some(encode_cursor_sequence(letter, key.modifiers, false))
+            Some(encode_cursor_sequence(letter, key.modifiers, true))
         }
         KeyCode::Function(_) => {
             let code = tilde_code(key.code)?;
@@ -210,8 +258,24 @@ fn base_encoding(key: &KeyPress, mode: &TermMode) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn encode_key(key: &KeyPress, mode: &TermMode) -> Option<Vec<u8>> {
-    let mut bytes = base_encoding(key, mode)?;
-    if key.modifiers.alt && !bytes.is_empty() {
+    if key.modifiers.command {
+        return None;
+    }
+    let mut key = *key;
+    if let KeyCode::Function(number @ 13..=63) = key.code {
+        let group = (number - 1) / 12;
+        key.modifiers.shift |= matches!(group, 1 | 3 | 5);
+        key.modifiers.control |= matches!(group, 2 | 3);
+        key.modifiers.alt |= matches!(group, 4 | 5);
+        key.code = KeyCode::Function((number - 1) % 12 + 1);
+    }
+    let mut bytes = base_encoding(&key, mode)?;
+    if key.modifiers.alt
+        && matches!(
+            key.code,
+            KeyCode::Char(_) | KeyCode::Enter | KeyCode::Tab | KeyCode::Backspace | KeyCode::Escape
+        )
+    {
         bytes.insert(0, 0x1B);
     }
     Some(bytes)
@@ -249,12 +313,15 @@ fn reporting_mode_active(mode: &TermMode, kind: MouseEventKind) -> bool {
 }
 
 pub(crate) fn encode_mouse(report: MouseReport, mode: &TermMode) -> Option<Vec<u8>> {
-    if !reporting_mode_active(mode, report.kind) {
+    if report.modifiers.shift
+        || report.modifiers.command
+        || !reporting_mode_active(mode, report.kind)
+    {
         return None;
     }
     let mut code =
         mouse_button_code(report.button, report.kind) + mouse_modifier_bits(report.modifiers);
-    if matches!(report.kind, MouseEventKind::Drag) {
+    if matches!(report.kind, MouseEventKind::Drag | MouseEventKind::Move) {
         code += 32;
     }
     let column = report.column.saturating_add(1);
@@ -264,8 +331,22 @@ pub(crate) fn encode_mouse(report: MouseReport, mode: &TermMode) -> Option<Vec<u
         return Some(format!("\x1b[<{code};{column};{row}{final_byte}").into_bytes());
     }
     if matches!(report.kind, MouseEventKind::Up) {
-        code = 3;
+        code = 3 + mouse_modifier_bits(report.modifiers);
     }
-    let clamp = |value: u16| -> u8 { value.saturating_add(32).min(255) as u8 };
-    Some(vec![0x1B, b'[', b'M', code + 32, clamp(column), clamp(row)])
+    if mode.contains(TermMode::UTF8_MOUSE) {
+        if column > 2015 || row > 2015 {
+            return None;
+        }
+        let mut bytes = vec![0x1b, b'[', b'M', code + 32];
+        for value in [column, row] {
+            let character = char::from_u32(u32::from(value) + 32)?;
+            let mut buffer = [0; 4];
+            bytes.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
+        }
+        return Some(bytes);
+    }
+    if column > 223 || row > 223 {
+        return None;
+    }
+    Some(vec![0x1B, b'[', b'M', code + 32, (column + 32) as u8, (row + 32) as u8])
 }

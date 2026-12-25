@@ -27,7 +27,9 @@ pub(crate) fn normalize_line_endings(text: &str) -> String {
 }
 
 pub(crate) fn strip_unsafe_control_characters(text: &str) -> String {
-    text.chars().filter(|character| !character.is_control() || *character == '\t').collect()
+    text.chars()
+        .filter(|character| !character.is_control() || matches!(*character, '\t' | '\r'))
+        .collect()
 }
 
 pub(crate) fn sanitize_paste(text: &str) -> String {

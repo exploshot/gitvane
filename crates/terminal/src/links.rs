@@ -23,27 +23,32 @@ pub struct TerminalLink {
 
 pub(crate) struct ColumnText {
     text: String,
-    byte_offsets: Vec<usize>,
+    byte_offsets: Vec<u16>,
 }
 
 impl ColumnText {
     pub(crate) fn build(row: &[char]) -> Self {
-        let bounded = &row[..row.len().min(MAX_LINK_BYTES)];
         let mut text = String::new();
-        let mut byte_offsets = Vec::with_capacity(bounded.len() + 1);
-        for character in bounded {
-            byte_offsets.push(text.len());
+        let mut byte_offsets = Vec::new();
+        let mut end_column = 0;
+        for (column, character) in row.iter().enumerate() {
+            if *character == '\0' {
+                end_column = (column + 1) as u16;
+                continue;
+            }
+            if text.len() + character.len_utf8() > MAX_LINK_BYTES {
+                break;
+            }
+            byte_offsets.extend(std::iter::repeat_n(column as u16, character.len_utf8()));
             text.push(*character);
+            end_column = (column + 1) as u16;
         }
-        byte_offsets.push(text.len());
+        byte_offsets.push(end_column);
         Self { text, byte_offsets }
     }
 
     fn column_for_byte(&self, byte: usize) -> u16 {
-        match self.byte_offsets.binary_search(&byte) {
-            Ok(index) => index as u16,
-            Err(index) => index.saturating_sub(1) as u16,
-        }
+        self.byte_offsets[byte]
     }
 
     pub(crate) fn find_substring(&self, query: &str) -> Option<(u16, u16)> {
@@ -57,7 +62,7 @@ impl ColumnText {
 }
 
 fn is_web_address_byte(byte: u8) -> bool {
-    byte.is_ascii_graphic() && byte != b'@'
+    byte.is_ascii_graphic()
 }
 
 fn find_web_addresses(source: &ColumnText, found: &mut Vec<TerminalLink>) {
@@ -71,12 +76,19 @@ fn find_web_addresses(source: &ColumnText, found: &mut Vec<TerminalLink>) {
             while end < bytes.len() && is_web_address_byte(bytes[end]) {
                 end += 1;
             }
-            let authority_text = &line[start + scheme.len()..end];
-            let has_unsafe_userinfo = match authority_text.find(PATH_SEPARATOR) {
-                Some(authority_end) => authority_text[..authority_end].contains('@'),
-                None => authority_text.contains('@'),
-            };
-            if !has_unsafe_userinfo && end > start + scheme.len() {
+            let token_end =
+                line[end..].find(char::is_whitespace).map_or(line.len(), |offset| end + offset);
+            let complete_ascii = end == token_end;
+            let address = &line[start + scheme.len()..end];
+            let authority = address.split(['/', '?', '#']).next();
+            let safe_authority =
+                authority.is_some_and(|host| !host.is_empty() && !host.contains('@'));
+            let boundary = start == 0
+                || line[..start].chars().next_back().is_some_and(|character| {
+                    character.is_whitespace()
+                        || matches!(character, '(' | '[' | '{' | '<' | '\'' | '"')
+                });
+            if boundary && complete_ascii && safe_authority && end > start + scheme.len() {
                 found.push(TerminalLink {
                     start_column: source.column_for_byte(start),
                     end_column: source.column_for_byte(end),
@@ -89,7 +101,7 @@ fn find_web_addresses(source: &ColumnText, found: &mut Vec<TerminalLink>) {
 }
 
 fn is_hex_digit(character: char) -> bool {
-    character.is_ascii_hexdigit() && !character.is_ascii_uppercase()
+    character.is_ascii_hexdigit()
 }
 
 fn find_commit_ids(source: &ColumnText, found: &mut Vec<TerminalLink>) {
@@ -160,7 +172,7 @@ fn find_file_paths(source: &ColumnText, found: &mut Vec<TerminalLink>) {
                 && character != '/'
                 && character != ':'
         });
-        if !looks_like_path(trimmed) {
+        if trimmed.contains("://") || !looks_like_path(trimmed) {
             continue;
         }
         let (path, line_number, column_number) = split_line_column(trimmed);

@@ -22,7 +22,9 @@ use crate::model::{
     ConsequenceView, ContextAction, ContextCommand, ContextItem, ContextMenu, ContextTarget,
     HighlightStep, ManagementConfirmation, Picker,
 };
-use crate::molecules::{FocusTrap, menu_highlight, menu_row, menu_separator, reason_menu_row};
+use crate::molecules::{
+    FocusTrap, menu_highlight, menu_row, menu_separator, reason_menu_row, window_layer,
+};
 use crate::organisms::{labelled_confirmation, modal_frame};
 use crate::shortcuts::{CancelDialog, DIALOG_CONTEXT};
 use crate::theme;
@@ -264,7 +266,7 @@ pub fn reword_modal(
         .child(warning)
         .child(actions);
     let panel = surface(SurfaceVariant::Menu).gap_2().child(section_title(title)).child(form);
-    deferred(modal_frame(panel)).with_priority(1).into_any_element()
+    window_layer(modal_frame(panel), 1)
 }
 
 pub fn confirmation_modal(
@@ -288,12 +290,11 @@ pub fn confirmation_modal(
         Box::new(move |_, _, cx| confirm(ContextAction::Confirm, cx)),
         Box::new(move |_, _, cx| cancel(ContextAction::Cancel, cx)),
     );
-    deferred(
+    window_layer(
         modal_frame(panel)
             .trap_focus(focus)
             .key_context(DIALOG_CONTEXT)
             .on_action(move |_: &CancelDialog, _, cx| escape(ContextAction::Dismiss, cx)),
+        1,
     )
-    .with_priority(1)
-    .into_any_element()
 }

@@ -217,10 +217,10 @@ use workspace_runtime::dashboard::{DashboardFailure, DashboardSnapshot};
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_recents};
 
 pub use account_form::{
-    AccountAction, AccountField, AccountForm, AccountMenu, AccountRequest, DEPLOYMENTS,
-    IntegrationKind, SCOPES, SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, TrackerRequest,
-    deployment_text, scope_text, sign_in_descriptor, sign_in_failure_detail, sign_in_finished,
-    sign_in_line, token_kind_text,
+    ACCOUNT_TABS, AccountAction, AccountField, AccountForm, AccountMenu, AccountRequest,
+    AccountTab, DEPLOYMENTS, IntegrationKind, SCOPES, SIGN_IN_KINDS, SignInAvailability,
+    TOKEN_KINDS, TrackerRequest, account_tab_text, deployment_text, scope_text, sign_in_descriptor,
+    sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
 };
 pub use agent_channels::{
     APPROVAL_SCOPES, AgentChannelsModel, BusList, ChannelAction, ConversationThread,

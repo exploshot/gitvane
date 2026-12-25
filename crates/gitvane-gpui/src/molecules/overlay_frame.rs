@@ -1,12 +1,29 @@
 use gpui::prelude::*;
 use gpui::{
-    App, Div, FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Window, div,
+    AnyElement, App, Div, FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    Point, RenderOnce, Window, anchored, deferred, div,
 };
 
 use crate::atoms::FocusRing;
 use crate::element_ids::KEY_ESCAPE;
 use crate::shortcuts::{FocusNext, FocusPrev, MODAL_CONTEXT, RedoRepository, UndoRepository};
 use crate::theme;
+
+#[derive(IntoElement)]
+struct WindowCover(AnyElement);
+
+impl RenderOnce for WindowCover {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let size = window.viewport_size();
+        anchored()
+            .position(Point::default())
+            .child(div().relative().w(size.width).h(size.height).child(self.0))
+    }
+}
+
+pub fn window_layer(overlay: impl IntoElement, priority: usize) -> AnyElement {
+    deferred(WindowCover(overlay.into_any_element())).with_priority(priority).into_any_element()
+}
 
 pub fn backdrop() -> Div {
     div()

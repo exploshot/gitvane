@@ -23,6 +23,8 @@ pub enum ForgeAction {
     Toggle(usize),
     CloneRow(usize),
     Connect,
+    StartClone,
+    OpenFolder,
     Browse,
     Next,
     Back,
@@ -41,9 +43,8 @@ pub enum FirstRun {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum WizardStep {
-        Welcome => (Some(Self::Connect), None),
-        Connect => (Some(Self::Choose), Some(Self::Welcome)),
-        Choose => (Some(Self::Destination), Some(Self::Connect)),
+        Welcome => (None, None),
+        Choose => (Some(Self::Destination), Some(Self::Welcome)),
         Destination => (None, Some(Self::Choose)),
     }
     next: Option<Self> = 0;

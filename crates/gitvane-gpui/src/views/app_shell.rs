@@ -18,7 +18,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Entity, EntityId, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, Point, Render, ScrollHandle, SharedString,
-    StyleRefinement, Subscription, WeakEntity, Window, deferred, div, px, rgb,
+    StyleRefinement, Subscription, WeakEntity, Window, div, px, rgb,
 };
 use providers::avatar::AvatarFetcher;
 
@@ -48,7 +48,7 @@ use crate::model::{
 };
 use crate::molecules::{
     FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
-    perform_window_control, window_resize_edges,
+    perform_window_control, window_layer, window_resize_edges,
 };
 use crate::organisms::{
     PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabPressHandler,

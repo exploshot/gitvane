@@ -9,10 +9,7 @@ use gitvane_gpui::copy::{
     ISSUE_CACHE_RECONCILE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
     RUN_HOST_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
 };
-use gitvane_gpui::copy::{
-    REMOTE_KNOWN_HOSTS_UNAVAILABLE, REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED,
-    WINDOW_TITLE,
-};
+use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED, WINDOW_TITLE};
 use gitvane_gpui::due_builds::follow_due_builds;
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::managed::ManagedBackend;
@@ -352,12 +349,6 @@ fn main() {
                 let detail = failure.to_owned();
                 messages.update(cx, |messages, cx| {
                     messages.push(REMOTE_RESOURCES_UNAVAILABLE, Some(detail), cx)
-                });
-            }
-            if let Some(failure) = remote.known_hosts_failure() {
-                let detail = failure.to_owned();
-                messages.update(cx, |messages, cx| {
-                    messages.push(REMOTE_KNOWN_HOSTS_UNAVAILABLE, Some(detail), cx)
                 });
             }
             if let Some(failure) = cache_failure {

@@ -133,7 +133,7 @@ impl SettingsView {
                 .map(|kind| (kind, SignInAvailability::of(kind, self.accounts.beginning)));
             account_dialog(
                 &self.accounts.form,
-                Some((status, choices)),
+                Some((status, choices, &self.account_scroll)),
                 false,
                 &self.account_focus.trap,
                 &Self::account_handler(cx),
@@ -252,6 +252,7 @@ impl SettingsView {
                 }
             }
             AccountAction::SetMenu(menu) => self.accounts.form.set_menu(menu),
+            AccountAction::PickTab(tab) => self.accounts.form.pick_tab(tab),
             AccountAction::PickKind(kind) => self.accounts.form.select_kind(kind),
             AccountAction::PickDeployment(deployment) => {
                 self.accounts.form.pick_deployment(deployment)

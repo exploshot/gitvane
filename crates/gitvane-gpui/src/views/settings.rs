@@ -15,8 +15,8 @@ use gitvane_core::companion::PairingStage;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, Render, SharedString, Subscription, Task,
-    WeakEntity, Window, div,
+    KeyDownEvent, MouseButton, MouseDownEvent, Render, ScrollHandle, SharedString, Subscription,
+    Task, WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_id::{SettingChoice, SettingId};
@@ -186,6 +186,7 @@ pub struct SettingsView {
     saved_tabs: Option<SavedSession>,
     accounts: accounts::AccountsState,
     account_focus: DialogFocus,
+    account_scroll: ScrollHandle,
     gitvane_focus: DialogFocus,
     question_focus: DialogFocus,
     companion_focus: DialogFocus,
@@ -242,6 +243,7 @@ impl SettingsView {
             saved_tabs: None,
             accounts: accounts::AccountsState::default(),
             account_focus: DialogFocus::new(cx),
+            account_scroll: ScrollHandle::new(),
             gitvane_focus: DialogFocus::new(cx),
             question_focus: DialogFocus::new(cx),
             companion_focus: DialogFocus::new(cx),

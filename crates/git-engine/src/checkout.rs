@@ -61,6 +61,15 @@ pub fn checkout_commit(
     commit_oid: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<CheckoutOutcome, Error> {
+    checkout_commit_with_checkpoint(repo_path, commit_oid, environment, &|| Ok(()))
+}
+
+pub fn checkout_commit_with_checkpoint(
+    repo_path: &str,
+    commit_oid: &str,
+    environment: crate::GitEnvironmentPolicy,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<CheckoutOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
     if repo.workdir().is_none() {
@@ -72,7 +81,7 @@ pub fn checkout_commit(
     let oid = validated_oid(commit_oid)?;
     let commit = repo.find_commit(oid).map_err(|err| git_err(CHECKOUT, err))?;
     let old_oid = checkout_head_oid(&repo)?;
-    safe_checkout(&repo, commit.as_object(), commit_oid, environment)?;
+    safe_checkout(&repo, commit.as_object(), commit_oid, environment, checkpoint)?;
     repo.set_head_detached(oid).map_err(|err| git_err(CHECKOUT, err))?;
     run_post_checkout_hook(&repo, old_oid, oid, environment)?;
     Ok(CheckoutOutcome { head_oid: Some(oid.to_string()), branch_name: None, refusal_reason: None })
@@ -82,6 +91,15 @@ pub fn checkout_branch(
     repo_path: &str,
     request: &CheckoutRequest,
     environment: crate::GitEnvironmentPolicy,
+) -> Result<CheckoutOutcome, Error> {
+    checkout_branch_with_checkpoint(repo_path, request, environment, &|| Ok(()))
+}
+
+pub fn checkout_branch_with_checkpoint(
+    repo_path: &str,
+    request: &CheckoutRequest,
+    environment: crate::GitEnvironmentPolicy,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<CheckoutOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
@@ -102,7 +120,7 @@ pub fn checkout_branch(
         let commit =
             repo.find_commit(validated_oid(&oid)?).map_err(|err| git_err(CHECKOUT, err))?;
         let old_oid = checkout_head_oid(&repo)?;
-        safe_checkout(&repo, commit.as_object(), &request.target, environment)?;
+        safe_checkout(&repo, commit.as_object(), &request.target, environment, checkpoint)?;
         repo.set_head_detached(commit.id()).map_err(|err| git_err(CHECKOUT, err))?;
         run_post_checkout_hook(&repo, old_oid, commit.id(), environment)?;
         return Ok(CheckoutOutcome {
@@ -138,7 +156,9 @@ pub fn checkout_branch(
         }
         None => None,
     };
-    if let Err(error) = safe_checkout(&repo, commit.as_object(), &request.target, environment) {
+    if let Err(error) =
+        safe_checkout(&repo, commit.as_object(), &request.target, environment, checkpoint)
+    {
         return Err(rollback_created_branch(&repo, created.as_ref(), environment, error));
     }
     if let Err(error) = repo.set_head(&full_name) {
@@ -831,6 +851,7 @@ pub(crate) fn safe_checkout(
     object: &git2::Object<'_>,
     target: &str,
     environment: crate::GitEnvironmentPolicy,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     require_no_decomposed_names_replaced(repo, object, target)?;
     let mut paths = Vec::new();
@@ -844,14 +865,14 @@ pub(crate) fn safe_checkout(
     });
     let result = match require_unfiltered_checkout(repo, Some(object), None, &checkout) {
         Err(Error::CheckoutFilterUnavailable { reason: Libgit2Checkout, .. }) => {
-            return crate::checkout_filters::materialize(repo, object, environment);
+            return crate::checkout_filters::materialize(repo, object, environment, checkpoint);
         }
         result => result?,
     }
     .checkout_tree(object, Some(&mut checkout));
     drop(checkout);
     if result.is_err() && crate::checkout_filters::conflicts_are_unmodified(repo, &paths)? {
-        return crate::checkout_filters::materialize(repo, object, environment);
+        return crate::checkout_filters::materialize(repo, object, environment, checkpoint);
     }
     result.map_err(|err| {
         if err.code() == ErrorCode::Conflict || !paths.is_empty() {

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufReader, Read, Write};
@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use git2::{AttrCheckFlags, Config, FilterDirection, Oid, Repository};
+use git2::{AttrCheckFlags, Config, FilterDirection, IndexTransaction, Oid, Repository};
 use rustix::io::{Errno, retry_on_intr};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use shared_errors::Error;
@@ -24,11 +24,14 @@ use crate::repository::git_err;
 use crate::worktree_encoding::{decode, encode, is_default};
 
 const OPERATION: &str = "clean_filter";
+const INDEX_OPERATION: &str = "index_write";
 const FILTER_SECTION: &str = "filter";
 const CLEAN: &str = "clean";
 const SMUDGE: &str = "smudge";
 const LFS_PROGRAM: &str = "git-lfs";
-const LFS_EXTENSIONS: &str = "^lfs\\.extension\\.";
+const LFS_WORDS: [&str; 5] = [CLEAN, SMUDGE, "filter-process", "--", PATH_PLACEHOLDER];
+const LFS_CONFIG_FILE: &str = ".lfsconfig";
+const LFS_OWN_RULES: &str = "^lfs\\.(extension\\.|fetchinclude$|fetchexclude$)";
 const PROCESS: &str = "process";
 const REQUIRED: &str = "required";
 const MAX_FILTERED_BYTES: usize = 1024 * 1024 * 1024;
@@ -104,34 +107,66 @@ pub(crate) enum FilterUse {
     Checkout,
 }
 
+pub(crate) type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;
+
+pub(crate) fn cancelled_by(flag: &AtomicBool) -> impl Fn() -> Result<(), Error> {
+    move || {
+        if flag.load(Ordering::Relaxed) {
+            return Err(Error::Git { operation: OPERATION, detail: CANCELLED.to_owned() });
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn commit_index(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    lock: IndexTransaction,
+) -> Result<(), Error> {
+    let mut written = false;
+    let committed = with_clean_filters(repo, environment, || {
+        lock.commit().map_err(|error| git_err(INDEX_OPERATION, error))?;
+        written = true;
+        Ok(())
+    });
+    match committed {
+        Err(error) if written => {
+            tracing::warn!(%error, "a filter failed after the index was written");
+            Ok(())
+        }
+        committed => committed,
+    }
+}
+
 pub(crate) fn with_clean_filters<T>(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
     run: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
-    with_filters(repo, environment, FilterUse::Compare, &AtomicBool::new(false), run)
+    with_filters(repo, environment, FilterUse::Compare, &|| Ok(()), run)
 }
 
 pub(crate) fn with_filters<T>(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
     filter_use: FilterUse,
-    cancelled: &AtomicBool,
+    checkpoint: Checkpoint<'_>,
     run: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
-    with_filter_session(repo, environment, filter_use, cancelled, |_| run())
+    with_filter_session(repo, environment, filter_use, checkpoint, |_| run())
 }
 
 pub(crate) fn with_filter_session<T>(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
     filter_use: FilterUse,
-    cancelled: &AtomicBool,
+    checkpoint: Checkpoint<'_>,
     run: impl FnOnce(&FilterSession<'_>) -> Result<T, Error>,
 ) -> Result<T, Error> {
     let config = crate::git_environment::readable_repo_config(repo, OPERATION)?;
     let limits = Limits {
-        cancelled,
+        checkpoint,
+        stopped: Cell::new(None),
         progress: Arc::default(),
         idle: match filter_use {
             FilterUse::Compare => COMPARE_IDLE_LIMIT,
@@ -146,6 +181,7 @@ pub(crate) fn with_filter_session<T>(
         config,
         processes: BTreeMap::new(),
         early: Early::default(),
+        own_lfs_rules: Cell::new(None),
     }));
     let outcome = git2::with_external_filter(
         &mut |direction: FilterDirection,
@@ -160,6 +196,9 @@ pub(crate) fn with_filter_session<T>(
     .map_err(|error| git_err(OPERATION, error))?;
     let Filters { processes, limits, .. } = session.0.into_inner();
     let finished: Vec<_> = processes.into_values().map(|process| process.finish(&limits)).collect();
+    if let Some(stopped) = limits.stopped.take() {
+        return Err(stopped);
+    }
     for exit in finished {
         exit.map_err(|failure| Error::Git {
             operation: OPERATION,
@@ -170,9 +209,42 @@ pub(crate) fn with_filter_session<T>(
 }
 
 struct Limits<'a> {
-    cancelled: &'a AtomicBool,
+    checkpoint: Checkpoint<'a>,
+    stopped: Cell<Option<Error>>,
     progress: Arc<AtomicU64>,
     idle: Duration,
+}
+
+impl Limits<'_> {
+    fn is_cancelled(&self) -> bool {
+        let stopped = match self.stopped.take() {
+            Some(stopped) => Some(stopped),
+            None => (self.checkpoint)().err(),
+        };
+        let cancelled = stopped.is_some();
+        self.stopped.set(stopped);
+        cancelled
+    }
+
+    fn watch(&self, group: Pid, ended: &Receiver<()>) -> io::Result<Option<Failure>> {
+        let mut seen = self.progress.load(Ordering::Relaxed);
+        let mut moved = Instant::now();
+        while matches!(ended.recv_timeout(WAIT_STEP), Err(RecvTimeoutError::Timeout)) {
+            let progress = self.progress.load(Ordering::Relaxed);
+            if progress != seen {
+                (seen, moved) = (progress, Instant::now());
+            }
+            let stopped = if self.is_cancelled() {
+                Failure::Cancelled
+            } else if moved.elapsed() >= self.idle {
+                Failure::TimedOut
+            } else {
+                continue;
+            };
+            return kill_group(group).map(|()| Some(stopped));
+        }
+        Ok(None)
+    }
 }
 
 struct Counted<S> {
@@ -279,6 +351,7 @@ struct Filters<'a> {
     config: Config,
     processes: BTreeMap<String, Filter>,
     early: Early,
+    own_lfs_rules: Cell<Option<bool>>,
 }
 
 impl Filters<'_> {
@@ -290,7 +363,7 @@ impl Filters<'_> {
         path: &Path,
         input: &[u8],
     ) -> Result<Option<Vec<u8>>, git2::Error> {
-        if self.limits.cancelled.load(Ordering::Relaxed) {
+        if self.limits.is_cancelled() {
             return Err(git2::Error::from_str(CANCELLED));
         }
         let encoding =
@@ -448,11 +521,23 @@ impl Filters<'_> {
     }
 
     fn is_lfs(&self, command: &str) -> Result<bool, git2::Error> {
-        let named = command
-            .split_whitespace()
-            .next()
-            .is_some_and(|program| Path::new(program).ends_with(LFS_PROGRAM));
-        Ok(named && self.config.entries(Some(LFS_EXTENSIONS))?.next().is_none())
+        let mut words = command.split_whitespace();
+        let named = words.next().is_some_and(|program| Path::new(program).ends_with(LFS_PROGRAM))
+            && words.all(|word| LFS_WORDS.contains(&word));
+        Ok(named && !self.has_own_lfs_rules()?)
+    }
+
+    fn has_own_lfs_rules(&self) -> Result<bool, git2::Error> {
+        if let Some(known) = self.own_lfs_rules.get() {
+            return Ok(known);
+        }
+        let tracked = self.repo.workdir().map(|root| root.join(LFS_CONFIG_FILE));
+        let mut found = self.config.entries(Some(LFS_OWN_RULES))?.next().is_some();
+        if let Some(file) = tracked.filter(|file| file.is_file()) {
+            found |= Config::open(&file)?.entries(Some(LFS_OWN_RULES))?.next().is_some();
+        }
+        self.own_lfs_rules.set(Some(found));
+        Ok(found)
     }
 
     fn apply_lfs(
@@ -526,10 +611,10 @@ impl Filters<'_> {
         }
     }
 
-    fn exchange<T>(
+    fn exchange<T: Send>(
         &mut self,
         command: &str,
-        run: impl FnOnce(&mut Filter) -> io::Result<Result<T, &'static str>>,
+        run: impl FnOnce(&mut Filter) -> io::Result<Result<T, &'static str>> + Send,
     ) -> Result<T, Failure> {
         let mut process = match self.processes.remove(command) {
             Some(process) => process,
@@ -727,31 +812,20 @@ impl Filter {
     }
 }
 
-fn within_limit<T>(group: Pid, limits: &Limits<'_>, run: impl FnOnce() -> T) -> Result<T, Failure> {
-    let (running, ended) = mpsc::channel::<()>();
+fn within_limit<T: Send>(
+    group: Pid,
+    limits: &Limits<'_>,
+    run: impl FnOnce() -> T + Send,
+) -> Result<T, Failure> {
     thread::scope(|scope| {
-        let watchdog = scope.spawn(move || {
-            let mut seen = limits.progress.load(Ordering::Relaxed);
-            let mut moved = Instant::now();
-            while matches!(ended.recv_timeout(WAIT_STEP), Err(RecvTimeoutError::Timeout)) {
-                let progress = limits.progress.load(Ordering::Relaxed);
-                if progress != seen {
-                    (seen, moved) = (progress, Instant::now());
-                }
-                let stopped = if limits.cancelled.load(Ordering::Relaxed) {
-                    Failure::Cancelled
-                } else if moved.elapsed() >= limits.idle {
-                    Failure::TimedOut
-                } else {
-                    continue;
-                };
-                return kill_group(group).map(|()| Some(stopped));
-            }
-            Ok(None)
+        let (running, ended) = mpsc::channel::<()>();
+        let runner = scope.spawn(move || {
+            let _running = running;
+            run()
         });
-        let outcome = run();
-        drop(running);
-        match watchdog.join().map_err(|_| HELPER_FAILED)?? {
+        let stopped = limits.watch(group, &ended);
+        let outcome = runner.join().map_err(|_| HELPER_FAILED)?;
+        match stopped? {
             Some(stopped) => Err(stopped),
             None => Ok(outcome),
         }
@@ -800,3 +874,7 @@ fn expand(command: &str, path: &Path) -> OsString {
         .collect();
     OsString::from_vec(parts.join(&PERCENT))
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/external_filter.rs"]
+mod tests;

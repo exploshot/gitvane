@@ -25,6 +25,9 @@ const VARINT_BITS: u32 = 7;
 const TREE_EXTENSION: &[u8] = b"TREE";
 const INVALID_CACHED_TREE: &str = "-1";
 const DAMAGED: &str = "the index file is damaged";
+const UNSORTED: &str = "the index file is damaged: its entries are not in order";
+const TOO_DEEP: &str = "directories are nested too deep";
+pub(super) const MAX_TREE_DEPTH: usize = 2048;
 const UNSUPPORTED_VERSION: &str = "the index file has an unsupported version";
 const UNSUPPORTED_FORMAT: &str = "the repository has an unsupported object format";
 const SHA1_BYTES: usize = 20;
@@ -142,6 +145,13 @@ impl<'a> Reader<'a> {
                 None => &[],
             };
             let entry = self.entry(version, previous)?;
+            let ascends = match entries.last() {
+                Some(last) => (&last.path, last.stage) < (&entry.path, entry.stage),
+                None => !entry.path.is_empty(),
+            };
+            if !ascends {
+                return Err(damaged(UNSORTED));
+            }
             entries.push(entry);
         }
         let mut cached_tree = None;
@@ -200,6 +210,27 @@ impl<'a> Reader<'a> {
     }
 
     fn cached_tree(&mut self) -> Result<CachedTree, Error> {
+        let (mut tree, mut missing) = self.cached_directory()?;
+        let mut parents = Vec::new();
+        loop {
+            if missing > 0 {
+                if parents.len() == MAX_TREE_DEPTH {
+                    return Err(too_deep());
+                }
+                let (child, below) = self.cached_directory()?;
+                parents.push((std::mem::replace(&mut tree, child), missing - 1));
+                missing = below;
+                continue;
+            }
+            let Some((mut parent, waiting)) = parents.pop() else {
+                return Ok(tree);
+            };
+            parent.children.push(tree);
+            (tree, missing) = (parent, waiting);
+        }
+    }
+
+    fn cached_directory(&mut self) -> Result<(CachedTree, usize), Error> {
         let name = self.until(0)?.to_vec();
         let entries = self.text(b' ')?;
         let children = self.text(b'\n')?.parse::<usize>().map_err(|_| damaged(DAMAGED))?;
@@ -209,8 +240,7 @@ impl<'a> Reader<'a> {
             let entries = entries.parse::<usize>().map_err(|_| damaged(DAMAGED))?;
             Some((entries, self.id()?))
         };
-        let children = (0..children).map(|_| self.cached_tree()).collect::<Result<_, _>>()?;
-        Ok(CachedTree { name, valid, children })
+        Ok((CachedTree { name, valid, children: Vec::new() }, children))
     }
 
     fn take(&mut self, count: usize) -> Result<&'a [u8], Error> {
@@ -261,6 +291,10 @@ impl<'a> Reader<'a> {
         }
         Ok(value)
     }
+}
+
+pub(super) fn too_deep() -> Error {
+    damaged(TOO_DEEP)
 }
 
 fn damaged(detail: &str) -> Error {

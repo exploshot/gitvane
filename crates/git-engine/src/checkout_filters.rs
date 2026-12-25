@@ -20,11 +20,11 @@ use shared_errors::{CheckoutFilterRefusal, Error};
 use crate::{
     GitEnvironmentPolicy,
     agent_worktrees::active_checkout_filter,
-    external_filter::with_clean_filters,
+    external_filter::{Checkpoint, cancelled_by, commit_index, with_clean_filters},
     git_environment::select_repository_location,
     path_identity::{decode, encode},
     repository::{git_err, open_repository_path},
-    status::dirty_workdir_paths,
+    status::edited_paths,
     worktree_update::{read_stat, update_worktree},
 };
 
@@ -178,6 +178,7 @@ pub(crate) fn materialize(
     repo: &Repository,
     object: &Object<'_>,
     environment: GitEnvironmentPolicy,
+    checkpoint: Checkpoint<'_>,
 ) -> Result<(), Error> {
     let tree = object.peel_to_tree().map_err(|error| git_err(OPERATION, error))?;
     let previous = match repo.head() {
@@ -185,7 +186,7 @@ pub(crate) fn materialize(
         Err(error) if NO_HEAD_ERRORS.contains(&error.code()) => None,
         Err(error) => return Err(git_err(OPERATION, error)),
     };
-    materialize_from(repo, previous.as_ref(), &tree, environment)
+    update_worktree(repo, previous.as_ref(), &tree, environment, checkpoint)
 }
 
 pub(crate) fn materialize_from(
@@ -204,7 +205,7 @@ pub(crate) fn materialize_from_cancellable(
     environment: GitEnvironmentPolicy,
     cancelled: &AtomicBool,
 ) -> Result<(), Error> {
-    update_worktree(repo, previous, tree, environment, cancelled)
+    update_worktree(repo, previous, tree, environment, &cancelled_by(cancelled))
 }
 
 pub(crate) fn restoring_on_failure(
@@ -361,7 +362,7 @@ fn tracked_changes(repo: &Repository, paths: &[PathBuf]) -> Result<bool, Error> 
         Err(error) => return Err(git_err(OPERATION, error)),
     }
     let selected: BTreeSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
-    Ok(dirty_workdir_paths(repo, false, true)?.iter().any(|path| {
+    Ok(edited_paths(repo, true)?.iter().any(|path| {
         Path::new(OsStr::from_bytes(path)).ancestors().any(|ancestor| selected.contains(ancestor))
     }))
 }
@@ -372,6 +373,15 @@ fn refresh_index(
     paths: &[String],
 ) -> Result<(), Error> {
     let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    let lock = match index.transaction() {
+        Ok(lock) => lock,
+        Err(error) if error.code() == git2::ErrorCode::Locked => {
+            tracing::debug!(%error, "file times were not refreshed");
+            return Ok(());
+        }
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    index.read(true).map_err(|error| git_err(OPERATION, error))?;
     with_clean_filters(repo, environment, || {
         for path in paths {
             let relative = PathBuf::from(OsString::from_vec(decode(path)?));
@@ -399,13 +409,7 @@ fn refresh_index(
         }
         Ok(())
     })?;
-    match index.write() {
-        Err(error) if error.code() == git2::ErrorCode::Locked => {
-            tracing::debug!(%error, "file times were not refreshed");
-            Ok(())
-        }
-        written => written.map_err(|error| git_err(OPERATION, error)),
-    }
+    commit_index(repo, environment, lock)
 }
 
 pub(crate) fn has_filter_commands(repo: &Repository) -> Result<bool, Error> {

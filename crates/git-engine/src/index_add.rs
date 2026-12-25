@@ -1,10 +1,9 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, Metadata};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 
 use git2::{FileMode, Index, IndexEntry, IndexEntryExtendedFlag, IndexEntryFlag, Oid, Repository};
 use shared_errors::Error;
@@ -16,7 +15,6 @@ use crate::pathspecs::Pathspec;
 use crate::repository::git_err;
 use crate::status::{Conventions, SparsePatterns, Unstaged, repository_head, unstaged_paths};
 use crate::validation::is_absent;
-use crate::wildmatch::same_bytes;
 use crate::worktree_update::read_stat;
 
 const OPERATION: &str = "stage_pathspec";
@@ -74,23 +72,17 @@ pub(crate) fn add_to_index(
     }
     addition.refuse_outside_sparse(&selected.untracked)?;
     selected.tracked.retain(|path| addition.sparse.contains(path));
-    with_filters(
-        repo,
-        GitEnvironmentPolicy::ScrubInherited,
-        FilterUse::Add,
-        &AtomicBool::new(false),
-        || {
-            for path in &selected.tracked {
-                checkpoint()?;
-                addition.update(index, path)?;
-            }
-            for path in &selected.untracked {
-                checkpoint()?;
-                addition.add(index, path)?;
-            }
-            Ok(())
-        },
-    )
+    with_filters(repo, GitEnvironmentPolicy::ScrubInherited, FilterUse::Add, checkpoint, || {
+        for path in &selected.tracked {
+            checkpoint()?;
+            addition.update(index, path)?;
+        }
+        for path in &selected.untracked {
+            checkpoint()?;
+            addition.add(index, path)?;
+        }
+        Ok(())
+    })
 }
 
 fn relative(path: &[u8]) -> &Path {
@@ -152,6 +144,7 @@ impl Addition<'_> {
                 return Ok(None);
             }
         }
+        let mut folded: Option<HashSet<Vec<u8>>> = None;
         for spec in pathspecs {
             let path = spec.text();
             self.refuse_unreachable(index, path)?;
@@ -170,7 +163,11 @@ impl Addition<'_> {
                 }
             } else if metadata.is_some() {
                 let alias = self.conventions.ignore_case
-                    && index.iter().any(|entry| same_bytes(&entry.path, path, true));
+                    && folded
+                        .get_or_insert_with(|| {
+                            index.iter().map(|entry| entry.path.to_ascii_lowercase()).collect()
+                        })
+                        .contains(&path.to_ascii_lowercase());
                 if !alias {
                     selected.untracked.push(path.to_vec());
                 }

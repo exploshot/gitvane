@@ -194,6 +194,12 @@ extern int git_indexwriter_init_for_operation(
 	unsigned int *checkout_strategy);
 
 /*
+ * Replaces the directory entries of a sparse index by the files that they
+ * stand for. Without an owner the trees cannot be read and nothing changes.
+ */
+extern int git_index__expand_sparse_directories(git_index *index);
+
+/*
  * Whether optional index locks (and therefore opportunistic writes, like
  * refreshing the index's stat information) are enabled. This is true
  * unless the repository was opened with `GIT_REPOSITORY_OPEN_FROM_ENV`

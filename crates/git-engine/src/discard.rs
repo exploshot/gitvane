@@ -23,7 +23,7 @@ use shared_types::{
 use crate::atomic_write::{publish, publish_if_matches};
 use crate::checkout_filters::recovery_path;
 use crate::commit::is_intent_to_add;
-use crate::external_filter::with_clean_filters;
+use crate::external_filter::{commit_index, with_clean_filters};
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::merge_cleanup::is_hidden;
 use crate::path_identity::encode;
@@ -1141,6 +1141,7 @@ fn restore_index(repo: &Repository, before: &Files, after: &Files) -> Result<Vec
         return Ok(unstaged);
     }
     let mut index = repo.index().map_err(git_error)?;
+    let lock = index.transaction().map_err(git_error)?;
     index.read(true).map_err(git_error)?;
     for raw in paths {
         let relative = Path::new(OsStr::from_bytes(raw));
@@ -1157,6 +1158,6 @@ fn restore_index(repo: &Repository, before: &Files, after: &Files) -> Result<Vec
             index.remove_path(relative).map_err(git_error)?;
         }
     }
-    index.write().map_err(git_error)?;
+    commit_index(repo, GitEnvironmentPolicy::ScrubInherited, lock)?;
     Ok(unstaged)
 }

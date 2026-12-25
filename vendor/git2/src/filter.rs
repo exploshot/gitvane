@@ -187,8 +187,13 @@ impl Repository {
         Ok(output.to_vec())
     }
 
-    #[doc = "Apply this repository's workdir-to-object filters to a buffer for a path."]
-    pub fn filter_to_odb(&self, path: &Path, input: &[u8]) -> Result<Vec<u8>, Error> {
+    /// Whether a filter changes the content of `path` on its way from the
+    /// worktree into the object database.
+    pub fn has_filters_to_odb(&self, path: &Path) -> Result<bool, Error> {
+        Ok(!self.filters_to_odb(path)?.0.is_null())
+    }
+
+    fn filters_to_odb(&self, path: &Path) -> Result<FilterList, Error> {
         let path = path.into_c_string()?;
         let mut filters = FilterList(ptr::null_mut());
         unsafe {
@@ -201,6 +206,12 @@ impl Repository {
                 raw::GIT_FILTER_ALLOW_UNSAFE
             ));
         }
+        Ok(filters)
+    }
+
+    #[doc = "Apply this repository's workdir-to-object filters to a buffer for a path."]
+    pub fn filter_to_odb(&self, path: &Path, input: &[u8]) -> Result<Vec<u8>, Error> {
+        let filters = self.filters_to_odb(path)?;
         if filters.0.is_null() {
             return Ok(input.to_vec());
         }

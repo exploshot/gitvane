@@ -131,6 +131,7 @@ pub struct git_config_backend_memory_options {
 pub const GIT_CONFIG_BACKEND_VERSION: c_uint = 1;
 
 pub enum git_index {}
+pub enum git_index_transaction {}
 pub enum git_index_conflict_iterator {}
 pub enum git_object {}
 pub enum git_reference {}
@@ -964,6 +965,7 @@ git_enum! {
         GIT_CHECKOUT_DONT_OVERWRITE_IGNORED = 1 << 19,
         GIT_CHECKOUT_CONFLICT_STYLE_MERGE = 1 << 20,
         GIT_CHECKOUT_CONFLICT_STYLE_DIFF3 = 1 << 21,
+        GIT_CHECKOUT_DONT_WRITE_INDEX = 1 << 23,
         GIT_CHECKOUT_DRY_RUN = 1 << 24,
         GIT_CHECKOUT_NONE = 1 << 30,
 
@@ -3782,6 +3784,12 @@ extern "C" {
         payload: *mut c_void,
     ) -> c_int;
     pub fn git_index_write(index: *mut git_index) -> c_int;
+    pub fn git_index_transaction_new(
+        out: *mut *mut git_index_transaction,
+        index: *mut git_index,
+    ) -> c_int;
+    pub fn git_index_transaction_commit(transaction: *mut git_index_transaction) -> c_int;
+    pub fn git_index_transaction_free(transaction: *mut git_index_transaction);
     pub fn git_index_write_tree(out: *mut git_oid, index: *mut git_index) -> c_int;
     pub fn git_index_write_tree_to(
         out: *mut git_oid,

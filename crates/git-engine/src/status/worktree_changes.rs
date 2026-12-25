@@ -1,4 +1,5 @@
 use std::ffi::OsStr;
+use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -13,11 +14,11 @@ use super::index_file::{Entry, IndexFile, Stat};
 use super::stat_memory::{RefreshedStats, is_settled, known, replace, settled_seconds};
 use super::workers::{run_workers, worker_count};
 use super::{
-    Conventions, EXECUTABLE_MODE, FILE_MODE, GITLINK_MODE, LINK_MODE, STATUS_BLOB_OPERATION,
-    STATUS_CONFIG_OPERATION, STATUS_FILE_OPERATION, STATUSES_OPERATION, UntrackedFilesMode,
-    bytes_path, file_error, file_type, status_entries,
+    BlobHasher, Conventions, EXECUTABLE_MODE, FILE_MODE, GITLINK_MODE, LINK_MODE,
+    STATUS_BLOB_OPERATION, STATUS_CONFIG_OPERATION, STATUS_FILE_OPERATION, STATUSES_OPERATION,
+    UntrackedFilesMode, bytes_path, file_error, file_type, status_entries,
 };
-use crate::external_filter::{FilterUse, with_filters};
+use crate::external_filter::{FilterUse, cancelled_by, with_filters};
 use crate::git_environment::{GitEnvironmentPolicy, optional_config};
 use crate::repository::{git_err, open_repository_path};
 use crate::validation::is_absent;
@@ -25,12 +26,15 @@ use crate::validation::is_absent;
 const SEPARATOR: u8 = b'/';
 const OWNER_EXECUTES: u32 = 0o100;
 const CONTENT_ITEMS_PER_WORKER: usize = 4;
+const READ_BYTES: usize = 64 * 1024;
+const BLOB_HEADER: &str = "blob ";
 const SHARED_READ_BYTES: u64 = 64 * 1024 * 1024;
 const MODULES_FILE: &str = ".gitmodules";
 const MODULE_PATHS: &str = "^submodule\\..*\\.path$";
 const PATH_SUFFIX: &str = ".path";
 const IGNORE_SUFFIX: &str = ".ignore";
 const IGNORE_KEY: &str = "diff.ignoreSubmodules";
+const GIT_ENTRY: &str = ".git";
 const HEAD: &str = "HEAD";
 const LARGE_FILE_LOCK: &str = "the lock for large files is unavailable";
 
@@ -153,7 +157,8 @@ impl Scan<'_> {
                     break;
                 }
                 let entry = &self.index.entries[position];
-                if entry.stage != 0 || entry.assume_unchanged {
+                if entry.stage != 0 || (entry.assume_unchanged && !self.conventions.checks_assumed)
+                {
                     continue;
                 }
                 match self.stat(entry, &mut parents)? {
@@ -277,7 +282,8 @@ impl Scan<'_> {
         let next = AtomicUsize::new(0);
         let found = run_workers(workers, self.cancelled, checkpoint, |repo| {
             let scrubbed = GitEnvironmentPolicy::ScrubInherited;
-            with_filters(&repo, scrubbed, FilterUse::Compare, self.cancelled, || {
+            let stopped = cancelled_by(self.cancelled);
+            with_filters(&repo, scrubbed, FilterUse::Compare, &stopped, || {
                 let mut verdicts = Vec::new();
                 while !self.cancelled.load(Ordering::Relaxed) {
                     let Some(position) = entries.get(next.fetch_add(1, Ordering::Relaxed)) else {
@@ -290,6 +296,25 @@ impl Scan<'_> {
             })
         })?;
         Ok(found.into_iter().flatten().collect())
+    }
+
+    fn hash_file(&self, path: &Path) -> std::io::Result<Option<Oid>> {
+        let mut file = std::fs::File::open(path)?;
+        let length = file.metadata()?.len();
+        let mut hasher = BlobHasher::new(self.format).map_err(std::io::Error::other)?;
+        hasher.update(format!("{BLOB_HEADER}{length}\0").as_bytes());
+        let mut buffer = vec![0; READ_BYTES];
+        let mut seen = 0;
+        loop {
+            let read = file.read(&mut buffer)?;
+            if read == 0 || self.cancelled.load(Ordering::Relaxed) {
+                break;
+            }
+            seen += read as u64;
+            hasher.update(&buffer[..read]);
+        }
+        let id = Oid::from_bytes(&hasher.finalize()).map_err(std::io::Error::other)?;
+        Ok((seen == length).then_some(id))
     }
 
     fn content(&self, repo: &Repository, entry: &Entry) -> Result<Verdict, Error> {
@@ -309,36 +334,55 @@ impl Scan<'_> {
             operation: STATUSES_OPERATION,
             detail: LARGE_FILE_LOCK.to_owned(),
         })?;
+        let blob_error = |error| git_err(STATUS_BLOB_OPERATION, error);
+        let relative = bytes_path(&entry.path);
+        let changes_content =
+            mode != LINK_MODE && repo.has_filters_to_odb(relative).map_err(blob_error)?;
+        let streamed = metadata.is_file() && !changes_content && !entry.intent_to_add;
         let read = if metadata.is_symlink() {
-            std::fs::read_link(&path).map(|target| target.into_os_string().into_encoded_bytes())
+            std::fs::read_link(&path)
+                .map(|target| FileContent::Bytes(target.into_os_string().into_encoded_bytes()))
+        } else if streamed {
+            self.hash_file(&path).map(FileContent::Hashed)
         } else {
-            std::fs::read(&path)
+            std::fs::read(&path).map(FileContent::Bytes)
         };
-        let raw = match read {
-            Ok(raw) => raw,
+        let read = match read {
+            Ok(read) => read,
             Err(error) if is_absent(&error) => return deleted,
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
                 return Ok(Verdict::Changed(WorkingTreeStatus::Modified));
             }
             Err(error) => return Err(file_error(&path, error)),
         };
-        let blob_error = |error| git_err(STATUS_BLOB_OPERATION, error);
-        let content = if mode == LINK_MODE {
-            raw
-        } else {
-            repo.filter_to_odb(bytes_path(&entry.path), &raw).map_err(blob_error)?
+        let id = match read {
+            FileContent::Hashed(None) => return Ok(Verdict::Changed(WorkingTreeStatus::Modified)),
+            FileContent::Hashed(Some(id)) => id,
+            FileContent::Bytes(raw) => {
+                let content = if changes_content {
+                    repo.filter_to_odb(relative, &raw).map_err(blob_error)?
+                } else {
+                    raw
+                };
+                let id = Oid::hash_object_ext(ObjectType::Blob, &content, self.format)
+                    .map_err(blob_error)?;
+                if entry.intent_to_add {
+                    return Ok(Verdict::Added(AddedFile { mode, id, content }));
+                }
+                id
+            }
         };
-        let id =
-            Oid::hash_object_ext(ObjectType::Blob, &content, self.format).map_err(blob_error)?;
-        if entry.intent_to_add {
-            return Ok(Verdict::Added(AddedFile { mode, id, content }));
-        }
         if id != entry.id {
             return Ok(Verdict::Changed(WorkingTreeStatus::Modified));
         }
         let stat = Stat::of(&metadata);
         Ok(if is_settled(&stat, self.settled) { Verdict::Refreshed(stat) } else { Verdict::Clean })
     }
+}
+
+enum FileContent {
+    Bytes(Vec<u8>),
+    Hashed(Option<Oid>),
 }
 
 fn worker_repository(repo: &Repository, workdir: &Path) -> Result<Repository, Error> {
@@ -466,8 +510,13 @@ fn submodule_changed(
         return Ok(false);
     }
     let path = workdir.join(OsStr::from_bytes(&entry.path));
-    let Some((module, head)) = repository_head(&path)? else {
-        return Ok(false);
+    let (module, head) = match repository_head(&path) {
+        Ok(Some(found)) => found,
+        Ok(None) => return Ok(false),
+        Err(error) => {
+            tracing::warn!(%error, path = %path.display(), "submodule was not read");
+            return Ok(true);
+        }
     };
     if head != entry.id {
         return Ok(true);
@@ -485,8 +534,21 @@ fn submodule_changed(
 }
 
 pub(crate) fn repository_head(path: &Path) -> Result<Option<(Repository, Oid)>, Error> {
+    let git_entry = path.join(GIT_ENTRY);
+    match std::fs::symlink_metadata(&git_entry) {
+        Ok(_) => {}
+        Err(error) if is_absent(&error) => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            tracing::warn!(%error, path = %git_entry.display(), "repository was not read");
+            return Ok(None);
+        }
+        Err(error) => return Err(file_error(&git_entry, error)),
+    }
     let opened = Repository::open_ext(path, RepositoryOpenFlags::NO_SEARCH, &[] as &[&OsStr]);
     let repository = match opened {
+        Ok(repository) if repository.is_bare() && !repository.path().ends_with(GIT_ENTRY) => {
+            return Ok(None);
+        }
         Ok(repository) => repository,
         Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
         Err(error) => return Err(git_err(STATUS_FILE_OPERATION, error)),

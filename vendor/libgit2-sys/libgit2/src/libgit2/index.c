@@ -45,6 +45,16 @@ static const unsigned int INDEX_HEADER_SIG = 0x44495243;
 static const char INDEX_EXT_TREECACHE_SIG[] = {'T', 'R', 'E', 'E'};
 static const char INDEX_EXT_UNMERGED_SIG[] = {'R', 'E', 'U', 'C'};
 static const char INDEX_EXT_CONFLICT_NAME_SIG[] = {'N', 'A', 'M', 'E'};
+static const char INDEX_EXT_SPLIT_SIG[] = {'l', 'i', 'n', 'k'};
+static const char INDEX_EXT_SPARSE_SIG[] = {'s', 'd', 'i', 'r'};
+
+/*
+ * Extensions that name entries by their position or by their offset in the
+ * file. They are wrong as soon as entries are added or removed.
+ */
+static const char *INDEX_EXT_POSITIONAL_SIGS[] = { "FSMN", "EOIE", "IEOT" };
+
+#define INDEX_SHARED_FILE_PREFIX "sharedindex."
 
 #define INDEX_OWNER(idx) ((git_repository *)(GIT_REFCOUNT_OWNER(idx)))
 
@@ -799,9 +809,18 @@ static int truncate_racily_clean(git_index *index)
 	diff_opts.pathspec.count = paths.length;
 	diff_opts.pathspec.strings = (char **)paths.contents;
 
+	/* Without a comparison none of these may pass for unchanged */
 	if ((error = git_diff_index_to_workdir(&diff, INDEX_OWNER(index), index, &diff_opts)) < 0) {
-		git_vector_dispose(&paths);
-		return error;
+		const char *path;
+
+		git_vector_foreach(&paths, i, path) {
+			entry = (git_index_entry *)git_index_get_bypath(index, path, 0);
+			if (entry)
+				entry->file_size = 0;
+		}
+		git_error_clear();
+		index->dirty = 1;
+		goto done;
 	}
 
 	git_vector_foreach(&diff->deltas, i, delta) {
@@ -1011,6 +1030,24 @@ static void index_entry_adjust_namemask(
 		entry->flags |= GIT_INDEX_ENTRY_NAMEMASK;
 }
 
+static int index_entry_alloc(git_index_entry **out, const char *path)
+{
+	size_t pathlen = strlen(path), alloclen;
+	struct entry_internal *entry;
+
+	GIT_ERROR_CHECK_ALLOC_ADD(&alloclen, sizeof(struct entry_internal), pathlen);
+	GIT_ERROR_CHECK_ALLOC_ADD(&alloclen, alloclen, 1);
+	entry = git__calloc(1, alloclen);
+	GIT_ERROR_CHECK_ALLOC(entry);
+
+	entry->pathlen = pathlen;
+	memcpy(entry->path, path, pathlen);
+	entry->entry.path = entry->path;
+
+	*out = (git_index_entry *)entry;
+	return 0;
+}
+
 /* When `from_workdir` is true, we will validate the paths to avoid placing
  * paths that are invalid for the working directory on the current filesystem
  * (eg, on Windows, we will disallow `GIT~1`, `AUX`, `COM1`, etc).  This
@@ -1024,8 +1061,6 @@ static int index_entry_create(
 	struct stat *st,
 	bool from_workdir)
 {
-	size_t pathlen = strlen(path), alloclen;
-	struct entry_internal *entry;
 	unsigned int path_valid_flags = GIT_PATH_REJECT_INDEX_DEFAULTS;
 	uint16_t mode = 0;
 
@@ -1043,17 +1078,7 @@ static int index_entry_create(
 		return -1;
 	}
 
-	GIT_ERROR_CHECK_ALLOC_ADD(&alloclen, sizeof(struct entry_internal), pathlen);
-	GIT_ERROR_CHECK_ALLOC_ADD(&alloclen, alloclen, 1);
-	entry = git__calloc(1, alloclen);
-	GIT_ERROR_CHECK_ALLOC(entry);
-
-	entry->pathlen = pathlen;
-	memcpy(entry->path, path, pathlen);
-	entry->entry.path = entry->path;
-
-	*out = (git_index_entry *)entry;
-	return 0;
+	return index_entry_alloc(out, path);
 }
 
 static int index_entry_init(
@@ -2698,6 +2723,7 @@ static int read_entry(
 	git_index_entry entry = {{0}};
 	bool compressed = index->version >= INDEX_VERSION_NUMBER_COMP;
 	char *tmp_path = NULL;
+	int error;
 
 	size_t minimal_entry_size = index_entry_path_offset(index->oid_type, 0);
 
@@ -2820,12 +2846,23 @@ static int read_entry(
 		return -1;
 	}
 
-	if (index_entry_dup(out, index, &entry) < 0) {
-		git__free(tmp_path);
-		return -1;
+	/*
+	 * An entry of a split index that replaces a shared one has no path,
+	 * the path of a sparse directory ends in a slash: neither is a valid
+	 * path of its own, both are gone once the index is read.
+	 */
+	if (*entry.path == '\0' || entry.mode == GIT_FILEMODE_TREE) {
+		error = index_entry_alloc(out, entry.path);
+		if (!error)
+			index_entry_cpy(*out, &entry);
+	} else {
+		error = index_entry_dup(out, index, &entry);
 	}
 
 	git__free(tmp_path);
+	if (error < 0)
+		return -1;
+
 	*out_size = entry_size;
 	return 0;
 }
@@ -2890,7 +2927,8 @@ static int read_extension(size_t *read_len, git_index *index, size_t checksum_si
 
 			git_vector_insert_sorted(&index->extensions, ext, extension_ondup);
 		}
-	} else {
+	} else if (memcmp(dest.signature, INDEX_EXT_SPLIT_SIG, 4) != 0 &&
+		   memcmp(dest.signature, INDEX_EXT_SPARSE_SIG, 4) != 0) {
 		/* we cannot handle non-ignorable extensions */
 		git_error_set(GIT_ERROR_INDEX, "unsupported mandatory extension: '%.4s'", dest.signature);
 		return -1;
@@ -2901,9 +2939,312 @@ static int read_extension(size_t *read_len, git_index *index, size_t checksum_si
 	return 0;
 }
 
+static int rebuild_entries_map(git_index *index)
+{
+	git_index_entry *entry;
+	size_t i;
+	int error;
+
+	git_index_entrymap_clear(&index->entries_map);
+
+	if ((error = git_index_entrymap_resize(&index->entries_map, index->entries.length)) < 0)
+		return error;
+
+	git_vector_foreach(&index->entries, i, entry) {
+		if ((error = git_index_entrymap_put(&index->entries_map, entry)) < 0)
+			return error;
+	}
+
+	return 0;
+}
+
+static uint64_t read_word64(const char *buffer)
+{
+	uint32_t parts[2];
+
+	memcpy(parts, buffer, sizeof(parts));
+	return ((uint64_t)ntohl(parts[0]) << 32) | ntohl(parts[1]);
+}
+
+#define SPLIT_DELETED 1
+#define SPLIT_REPLACED 2
+#define EWAH_WORD_BITS 64
+
+/*
+ * Sets `mark` for every shared entry that the next EWAH bitmap names: its
+ * size in bits, its number of words, the words, the position of the last
+ * marker word. A marker word holds one repeated bit, how many words it
+ * fills (32 bits) and how many literal words follow (31 bits).
+ */
+static int read_split_bitmap(
+	unsigned char *marks,
+	size_t marks_len,
+	unsigned char mark,
+	const char **buffer,
+	size_t *size)
+{
+	const size_t header_size = 2 * sizeof(uint32_t), trailer_size = sizeof(uint32_t);
+	uint64_t position = 0, marker, filled, literals, word;
+	uint32_t header[2];
+	const char *words;
+	size_t count, i = 0;
+	int bit;
+
+	if (*size < header_size + trailer_size)
+		return index_error_invalid("truncated bitmap of a split index");
+
+	memcpy(header, *buffer, sizeof(header));
+	words = *buffer + header_size;
+	count = ntohl(header[1]);
+
+	if ((*size - header_size - trailer_size) / sizeof(uint64_t) < count)
+		return index_error_invalid("truncated bitmap of a split index");
+
+	while (i < count) {
+		marker = read_word64(words + i++ * sizeof(uint64_t));
+		filled = ((marker >> 1) & 0xffffffff) * EWAH_WORD_BITS;
+		literals = marker >> 33;
+
+		if (filled > marks_len - position) {
+			if (marker & 1)
+				return index_error_invalid("bitmap of a split index is too long");
+			filled = marks_len - position;
+		}
+		if (marker & 1)
+			for (word = 0; word < filled; word++)
+				marks[position + word] |= mark;
+		position += filled;
+
+		for (; literals > 0; literals--) {
+			if (i >= count)
+				return index_error_invalid("corrupted bitmap of a split index");
+			word = read_word64(words + i++ * sizeof(uint64_t));
+
+			for (bit = 0; bit < EWAH_WORD_BITS; bit++) {
+				if (!((word >> bit) & 1))
+					continue;
+				if (marks_len - position <= (uint64_t)bit)
+					return index_error_invalid("bitmap of a split index is too long");
+				marks[position + bit] |= mark;
+			}
+			position += min(marks_len - position, EWAH_WORD_BITS);
+		}
+	}
+
+	*buffer = words + count * sizeof(uint64_t) + trailer_size;
+	*size -= header_size + count * sizeof(uint64_t) + trailer_size;
+	return 0;
+}
+
+static int open_shared_index(git_index **out, git_index *index, const git_oid *id)
+{
+	git_index_options opts = GIT_INDEX_OPTIONS_INIT;
+	git_str path = GIT_STR_INIT;
+	int error;
+
+	opts.oid_type = index->oid_type;
+
+	if ((error = git_fs_path_dirname_r(&path, index->index_file_path)) < 0 ||
+	    (error = git_str_printf(&path, "/" INDEX_SHARED_FILE_PREFIX "%s", git_oid_tostr_s(id))) < 0 ||
+	    (error = git_index_open_ext(out, path.ptr, &opts)) < 0)
+		goto done;
+
+	if (!(*out)->on_disk ||
+	    memcmp((*out)->checksum, id->id, git_oid_size(index->oid_type)) != 0) {
+		git_error_set(GIT_ERROR_INDEX, "the shared index '%s' is missing or damaged", path.ptr);
+		error = -1;
+	}
+
+done:
+	git_str_dispose(&path);
+	return error;
+}
+
+/*
+ * A split index holds the changes to a shared one: first one entry without
+ * a path for every replaced shared entry, then the added entries.
+ */
+static int read_split_index(git_index *index, const char *buffer, size_t size)
+{
+	size_t oid_size = git_oid_size(index->oid_type), i, replaced = 0, taken = 0;
+	git_index *shared = NULL;
+	git_vector merged = GIT_VECTOR_INIT;
+	git_index_entry *entry;
+	unsigned char *marks = NULL;
+	git_oid id;
+	int error = -1;
+
+	if (size < oid_size || git_oid_from_raw(&id, (const unsigned char *)buffer, index->oid_type) < 0)
+		return index_error_invalid("reading split index id");
+
+	buffer += oid_size;
+	size -= oid_size;
+
+	if (git_oid_is_zero(&id))
+		return 0;
+
+	if (open_shared_index(&shared, index, &id) < 0)
+		goto done;
+
+	marks = git__calloc(shared->entries.length + 1, 1);
+	if (!marks)
+		goto done;
+
+	if (size > 0 &&
+	    (read_split_bitmap(marks, shared->entries.length, SPLIT_DELETED, &buffer, &size) < 0 ||
+	     read_split_bitmap(marks, shared->entries.length, SPLIT_REPLACED, &buffer, &size) < 0))
+		goto done;
+
+	for (i = 0; i < shared->entries.length; i++) {
+		if (marks[i] == (SPLIT_DELETED | SPLIT_REPLACED)) {
+			index_error_invalid("split index replaces a deleted entry");
+			goto done;
+		}
+		replaced += (marks[i] == SPLIT_REPLACED);
+	}
+
+	git_vector_foreach(&index->entries, i, entry) {
+		if ((*entry->path == '\0') != (i < replaced)) {
+			index_error_invalid("split index replaces an unknown entry");
+			goto done;
+		}
+	}
+	if (index->entries.length < replaced) {
+		index_error_invalid("split index lacks a replaced entry");
+		goto done;
+	}
+
+	if (git_vector_init(&merged, shared->entries.length + index->entries.length + 1,
+			index->entries._cmp) < 0)
+		goto done;
+
+	/* `merged` has room for all, from here on no step can fail */
+	git_vector_foreach(&shared->entries, i, entry) {
+		if (marks[i] == SPLIT_DELETED)
+			continue;
+		if (marks[i] == SPLIT_REPLACED) {
+			index_entry_cpy(entry, index->entries.contents[taken]);
+			index_entry_adjust_namemask(entry, strlen(entry->path));
+			index_entry_free(index->entries.contents[taken++]);
+		}
+		merged.contents[merged.length++] = entry;
+		shared->entries.contents[i] = NULL;
+	}
+	for (i = replaced; i < index->entries.length; i++)
+		merged.contents[merged.length++] = index->entries.contents[i];
+
+	git_vector_swap(&merged, &index->entries);
+	error = 0;
+
+done:
+	git__free(marks);
+	git_vector_dispose(&merged);
+	git_index_free(shared);
+	return error;
+}
+
+struct sparse_expansion {
+	git_index *index;
+	const char *directory;
+	git_vector entries;
+};
+
+static int expand_sparse_cb(
+	const char *root, const git_tree_entry *tentry, void *payload)
+{
+	struct sparse_expansion *expansion = payload;
+	git_index_entry *entry = NULL;
+	git_str path = GIT_STR_INIT;
+	int error;
+
+	if (git_tree_entry__is_tree(tentry))
+		return 0;
+
+	if ((error = git_str_printf(&path, "%s%s%s", expansion->directory, root, tentry->filename)) < 0 ||
+	    (error = index_entry_create(&entry, INDEX_OWNER(expansion->index), path.ptr, NULL, false)) < 0)
+		goto done;
+
+	entry->mode = git_tree_entry_filemode(tentry);
+	git_oid_cpy(&entry->id, git_tree_entry_id(tentry));
+	entry->flags = GIT_INDEX_ENTRY_EXTENDED;
+	entry->flags_extended = GIT_INDEX_ENTRY_SKIP_WORKTREE;
+	index_entry_adjust_namemask(entry, path.size);
+
+	if ((error = git_vector_insert(&expansion->entries, entry)) < 0)
+		index_entry_free(entry);
+
+done:
+	git_str_dispose(&path);
+	return error;
+}
+
+int git_index__expand_sparse_directories(git_index *index)
+{
+	struct sparse_expansion expansion = { index, NULL, GIT_VECTOR_INIT };
+	git_repository *repo = INDEX_OWNER(index);
+	git_index_entry *entry;
+	size_t i, kept = 0, directories = 0;
+	int error = 0;
+
+	if (!repo)
+		return 0;
+
+	git_vector_foreach(&index->entries, i, entry) {
+		git_tree *tree;
+
+		if (entry->mode != GIT_FILEMODE_TREE)
+			continue;
+
+		directories++;
+		expansion.directory = entry->path;
+		if (!git__suffixcmp(entry->path, "/"))
+			error = git_tree_lookup(&tree, repo, &entry->id);
+		else
+			error = index_error_invalid("sparse directory without a slash");
+		if (error < 0)
+			goto done;
+
+		error = git_tree_walk(tree, GIT_TREEWALK_PRE, expand_sparse_cb, &expansion);
+		git_tree_free(tree);
+		if (error < 0)
+			goto done;
+	}
+
+	if (!directories)
+		goto done;
+
+	git_vector_foreach(&index->entries, i, entry) {
+		if (entry->mode == GIT_FILEMODE_TREE)
+			index_entry_free(entry);
+		else
+			index->entries.contents[kept++] = entry;
+	}
+	index->entries.length = kept;
+
+	git_vector_foreach(&expansion.entries, i, entry) {
+		if ((error = git_vector_insert(&index->entries, entry)) < 0)
+			goto done;
+		expansion.entries.contents[i] = NULL;
+	}
+
+	/* The positions in the tree cache counted a directory as one entry */
+	index->tree = NULL;
+	git_vector_dispose_deep(&index->extensions);
+	git_vector_sort(&index->entries);
+	error = rebuild_entries_map(index);
+
+done:
+	git_vector_foreach(&expansion.entries, i, entry)
+		index_entry_free(entry);
+	git_vector_dispose(&expansion.entries);
+	return error;
+}
+
 static int parse_index(git_index *index, const char *buffer, size_t buffer_size)
 {
 	int error = 0;
+	const char *split = NULL;
+	size_t split_size = 0;
 	unsigned int i;
 	struct index_header header = { 0 };
 	unsigned char checksum[GIT_HASH_MAX_SIZE];
@@ -2985,6 +3326,11 @@ static int parse_index(git_index *index, const char *buffer, size_t buffer_size)
 			goto done;
 		}
 
+		if (memcmp(buffer, INDEX_EXT_SPLIT_SIG, 4) == 0) {
+			split = buffer + sizeof(struct index_extension_header);
+			split_size = extension_size - sizeof(struct index_extension_header);
+		}
+
 		seek_forward(extension_size);
 	}
 
@@ -3011,11 +3357,27 @@ static int parse_index(git_index *index, const char *buffer, size_t buffer_size)
 
 #undef seek_forward
 
+	if (split) {
+		if ((error = read_split_index(index, split, split_size)) < 0)
+			goto done;
+		git_vector_dispose_deep(&index->extensions);
+	}
+
 	/* Entries are stored case-sensitively on disk, so re-sort now if
 	 * in-memory index is supposed to be case-insensitive
 	 */
 	git_vector_set_sorted(&index->entries, !index->ignore_case);
 	git_vector_sort(&index->entries);
+
+	if (index->entries.length &&
+	    *((git_index_entry *)index->entries.contents[0])->path == '\0') {
+		error = index_error_invalid("entry without a path");
+		goto done;
+	}
+
+	if ((split && (error = rebuild_entries_map(index)) < 0) ||
+	    (error = git_index__expand_sparse_directories(index)) < 0)
+		goto done;
 
 	index->dirty = 0;
 done:
@@ -3381,6 +3743,17 @@ static void clear_uptodate(git_index *index)
 		entry->flags_extended &= ~GIT_INDEX_ENTRY_UPTODATE;
 }
 
+static bool is_positional_extension(const struct index_extension *ext)
+{
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(INDEX_EXT_POSITIONAL_SIGS); i++)
+		if (memcmp(ext->header.signature, INDEX_EXT_POSITIONAL_SIGS[i], 4) == 0)
+			return true;
+
+	return false;
+}
+
 static int write_index(
 	unsigned char checksum[GIT_HASH_MAX_SIZE],
 	size_t *checksum_size,
@@ -3400,8 +3773,9 @@ static int write_index(
 
 	*checksum_size = git_hash_size(git_oid_algorithm(index->oid_type));
 
+	is_extended = is_index_extended(index);
+
 	if (index->version <= INDEX_VERSION_NUMBER_EXT)  {
-		is_extended = is_index_extended(index);
 		index_version_number = is_extended ? INDEX_VERSION_NUMBER_EXT : INDEX_VERSION_NUMBER_LB;
 	} else {
 		index_version_number = index->version;
@@ -3432,6 +3806,9 @@ static int write_index(
 	/* write any unknown extension */
 	git_vector_foreach(&index->extensions, i, ext) {
 		git_str ext_data = GIT_STR_INIT_CONST(ext->data, ext->header.extension_size);
+
+		if (is_positional_extension(ext))
+			continue;
 
 		if (write_extension(file, &ext->header, &ext_data) < 0)
 			return -1;
@@ -4110,6 +4487,50 @@ void git_indexwriter_cleanup(git_indexwriter *writer)
 
 	git_index_free(writer->index);
 	writer->index = NULL;
+}
+
+struct git_index_transaction {
+	git_indexwriter writer;
+};
+
+int git_index_transaction_new(git_index_transaction **out, git_index *index)
+{
+	const git_indexwriter unlocked = GIT_INDEXWRITER_INIT;
+	git_index_transaction *transaction;
+	int error;
+
+	GIT_ASSERT_ARG(out);
+	GIT_ASSERT_ARG(index);
+
+	transaction = git__calloc(1, sizeof(git_index_transaction));
+	GIT_ERROR_CHECK_ALLOC(transaction);
+	transaction->writer = unlocked;
+
+	if ((error = git_indexwriter_init(&transaction->writer, index)) < 0) {
+		git_index_transaction_free(transaction);
+		return error;
+	}
+
+	*out = transaction;
+	return 0;
+}
+
+int git_index_transaction_commit(git_index_transaction *transaction)
+{
+	GIT_ASSERT_ARG(transaction);
+
+	truncate_racily_clean(transaction->writer.index);
+
+	return git_indexwriter_commit(&transaction->writer);
+}
+
+void git_index_transaction_free(git_index_transaction *transaction)
+{
+	if (!transaction)
+		return;
+
+	git_indexwriter_cleanup(&transaction->writer);
+	git__free(transaction);
 }
 
 /* Deprecated functions */

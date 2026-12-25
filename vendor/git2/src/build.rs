@@ -394,6 +394,13 @@ impl<'cb> CheckoutBuilder<'cb> {
         self.flag(raw::GIT_CHECKOUT_DONT_UPDATE_INDEX, !update)
     }
 
+    /// Indicate whether the updated index is written to its file.
+    ///
+    /// Defaults to true.
+    pub fn write_index(&mut self, write: bool) -> &mut CheckoutBuilder<'cb> {
+        self.flag(raw::GIT_CHECKOUT_DONT_WRITE_INDEX, !write)
+    }
+
     /// Indicate whether the index and git attributes should be refreshed from
     /// disk before any operations.
     ///

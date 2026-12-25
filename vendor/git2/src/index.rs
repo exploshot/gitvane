@@ -18,6 +18,13 @@ pub struct Index {
     raw: *mut raw::git_index,
 }
 
+/// The lock on an index file, held from the read to the write.
+///
+/// Dropping it without a commit leaves the index file as it was.
+pub struct IndexTransaction {
+    raw: *mut raw::git_index_transaction,
+}
+
 /// An iterator over the entries in an index
 pub struct IndexEntries<'index> {
     range: Range<usize>,
@@ -633,6 +640,16 @@ impl Index {
         Ok(())
     }
 
+    /// Lock the file of this index. Read the index after this call: what was
+    /// read before may be out of date.
+    pub fn transaction(&self) -> Result<IndexTransaction, Error> {
+        let mut raw = ptr::null_mut();
+        unsafe {
+            try_call!(raw::git_index_transaction_new(&mut raw, self.raw));
+        }
+        Ok(IndexTransaction { raw })
+    }
+
     /// Write an existing index object from memory back to disk using an atomic
     /// file lock.
     pub fn write(&mut self) -> Result<(), Error> {
@@ -731,6 +748,22 @@ impl IndexEntry {
         };
 
         Ok((raw, path))
+    }
+}
+
+impl IndexTransaction {
+    /// Write the index that this lock was taken for and release the lock.
+    pub fn commit(self) -> Result<(), Error> {
+        unsafe {
+            try_call!(raw::git_index_transaction_commit(self.raw));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for IndexTransaction {
+    fn drop(&mut self) {
+        unsafe { raw::git_index_transaction_free(self.raw) }
     }
 }
 

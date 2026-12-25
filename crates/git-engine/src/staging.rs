@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 
 use git2::{
     ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, DiffOptions, FileMode,
-    Index, Oid, Patch, Repository,
+    Index, IndexTransaction, Oid, Patch, Repository,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
@@ -20,6 +20,7 @@ use crate::{
     GitEnvironmentPolicy,
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
     discard::{DiscardRequest, Files, capture_around, standing},
+    external_filter::commit_index,
     index_add::{AddOptions, add_to_index},
     merge_cleanup::is_hidden,
     patch::{hunk_range, matching_hunks},
@@ -95,16 +96,18 @@ pub fn stage_file_with_retry(
         match std::fs::symlink_metadata(target) {
             Ok(metadata) => {
                 checkpoint()?;
-                let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
-                index.read(true).map_err(|err| staging_err("index_read", err))?;
+                let Some((mut index, lock)) = locked_index(&repo)? else {
+                    return Ok(IndexAttempt::Locked);
+                };
                 let options = AddOptions { force: !metadata.is_dir(), intent_to_add: false };
                 let named = vec![Pathspec::literal(path, &relative)];
                 add_to_index(&repo, &mut index, named, options, &checkpoint)?;
-                write_index(&mut index, ())
+                write_index(&repo, lock, ())
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
-                index.read(true).map_err(|err| staging_err("index_read", err))?;
+                let Some((mut index, lock)) = locked_index(&repo)? else {
+                    return Ok(IndexAttempt::Locked);
+                };
                 let indexed =
                     INDEX_STAGES.iter().any(|stage| index.get_path(&relative, *stage).is_some());
                 let tracked = match head_commit(&repo)? {
@@ -135,7 +138,7 @@ pub fn stage_file_with_retry(
                     index.remove_path(&relative).map_err(|err| staging_err("remove_path", err))?;
                 }
                 checkpoint()?;
-                write_index(&mut index, ())
+                write_index(&repo, lock, ())
             }
             Err(err) => Err(snapshot_io(err)),
         }
@@ -190,7 +193,7 @@ pub fn unstage_paths_with_retry(
             }
         }
         checkpoint()?;
-        write_index(index, paths.to_vec())
+        Ok(paths.to_vec())
     })
 }
 
@@ -222,7 +225,7 @@ pub fn intent_to_add_paths_with_retry(
             })
             .map(|entry| crate::path_identity::encode(&entry.path))
             .collect();
-        write_index(index, marked)
+        Ok(marked)
     })
 }
 
@@ -250,8 +253,9 @@ pub fn stage_pathspec_with_retry(
 ) -> Result<StagePathspecOutcome, Error> {
     let repo = open_repository(repo_path)?;
     retry_index_lock(repo_path, policy, &checkpoint, || {
-        let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
-        index.read(true).map_err(|err| staging_err("index_read", err))?;
+        let Some((mut index, lock)) = locked_index(&repo)? else {
+            return Ok(IndexAttempt::Locked);
+        };
         let before = index_entry_states(&index);
         let parsed =
             pathspecs.iter().map(|raw| Pathspec::parse(raw)).collect::<Result<Vec<_>, _>>()?;
@@ -260,7 +264,7 @@ pub fn stage_pathspec_with_retry(
         let after = index_entry_states(&index);
         let paths = changed_entry_paths(&before, &after);
         let warnings = embedded_repository_warnings(&before, &after);
-        write_index(&mut index, StagePathspecOutcome { paths, warnings })
+        write_index(&repo, lock, StagePathspecOutcome { paths, warnings })
     })
 }
 
@@ -275,12 +279,24 @@ fn changed_entry_paths(before: &IndexEntryStates, after: &IndexEntryStates) -> V
         .collect()
 }
 
-fn write_index<T>(index: &mut Index, value: T) -> Result<IndexAttempt<T>, Error> {
-    match index.write() {
-        Ok(()) => Ok(IndexAttempt::Complete(value)),
-        Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
-        Err(error) => Err(staging_err("index_write", error)),
-    }
+fn locked_index(repo: &Repository) -> Result<Option<(Index, IndexTransaction)>, Error> {
+    let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+    let lock = match index.transaction() {
+        Ok(lock) => lock,
+        Err(error) if error.code() == git2::ErrorCode::Locked => return Ok(None),
+        Err(error) => return Err(staging_err("index_write", error)),
+    };
+    index.read(true).map_err(|err| staging_err("index_read", err))?;
+    Ok(Some((index, lock)))
+}
+
+fn write_index<T>(
+    repo: &Repository,
+    lock: IndexTransaction,
+    value: T,
+) -> Result<IndexAttempt<T>, Error> {
+    commit_index(repo, GitEnvironmentPolicy::ScrubInherited, lock)?;
+    Ok(IndexAttempt::Complete(value))
 }
 
 fn index_paths_with_retry<T>(
@@ -288,12 +304,13 @@ fn index_paths_with_retry<T>(
     paths: &[String],
     policy: &mut SystemIndexLockWait,
     checkpoint: &impl Fn() -> Result<(), Error>,
-    apply: impl Fn(&Repository, &mut Index, &[PathBuf]) -> Result<IndexAttempt<T>, Error>,
+    apply: impl Fn(&Repository, &mut Index, &[PathBuf]) -> Result<T, Error>,
 ) -> Result<T, Error> {
     let repo = open_repository(repo_path)?;
     retry_index_lock(repo_path, policy, checkpoint, || {
-        let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
-        index.read(true).map_err(|err| staging_err("index_read", err))?;
+        let Some((mut index, lock)) = locked_index(&repo)? else {
+            return Ok(IndexAttempt::Locked);
+        };
         let operands = paths
             .iter()
             .map(|path| {
@@ -301,7 +318,8 @@ fn index_paths_with_retry<T>(
                 crate::validation::validated_path(path)
             })
             .collect::<Result<Vec<_>, Error>>()?;
-        apply(&repo, &mut index, &operands)
+        let value = apply(&repo, &mut index, &operands)?;
+        write_index(&repo, lock, value)
     })
 }
 
@@ -1002,14 +1020,26 @@ fn append_line(output: &mut Vec<u8>, line: &[u8]) -> Result<(), Error> {
 
 fn write_partial_index(repo: &Repository, path: &str, content: &[u8]) -> Result<(), Error> {
     let relative = crate::validation::validated_path(path)?;
-    let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
-    let mut entry = index.get_path(&relative, 0).ok_or_else(unsupported_partial)?;
+    let shown = repo
+        .index()
+        .map_err(|err| git_err("repo_index", err))?
+        .get_path(&relative, 0)
+        .ok_or_else(unsupported_partial)?;
+    let Some((mut index, lock)) = locked_index(repo)? else {
+        return Err(Error::WorktreeLockedByAgent {
+            worktree_path: repo.path().display().to_string(),
+        });
+    };
+    let mut entry = index
+        .get_path(&relative, 0)
+        .filter(|entry| (entry.id, entry.mode) == (shown.id, shown.mode))
+        .ok_or_else(selection_error)?;
     entry.id = repo.blob(content).map_err(|err| staging_err("partial_blob_write", err))?;
     entry.file_size = u32::try_from(content.len()).map_err(|_| unsupported_partial())?;
     entry.ctime = git2::IndexTime::new(INVALIDATED_STAT_TIME, INVALIDATED_STAT_NANOSECONDS);
     entry.mtime = git2::IndexTime::new(INVALIDATED_STAT_TIME, INVALIDATED_STAT_NANOSECONDS);
     index.add(&entry).map_err(|err| staging_err("index_add", err))?;
-    index.write().map_err(|err| staging_err("index_write", err))
+    commit_index(repo, GitEnvironmentPolicy::ScrubInherited, lock)
 }
 
 fn write_partial_workdir(

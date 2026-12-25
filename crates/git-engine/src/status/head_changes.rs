@@ -4,7 +4,7 @@ use git2::{ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 
 use super::STATUS_INDEX_OPERATION;
-use super::index_file::{CachedTree, Entry, IndexFile};
+use super::index_file::{CachedTree, Entry, IndexFile, MAX_TREE_DEPTH, too_deep};
 use crate::diff::head_tree;
 use crate::repository::git_err;
 
@@ -21,8 +21,28 @@ pub(super) struct HeadChange {
 struct Comparison<'a> {
     repo: &'a Repository,
     index: &'a IndexFile,
-    checkpoint: &'a dyn Fn() -> Result<(), Error>,
     changes: Vec<HeadChange>,
+    waiting: Vec<Directory<'a>>,
+}
+
+struct Directory<'a> {
+    tree: Option<Oid>,
+    path: Vec<u8>,
+    within: Range<usize>,
+    cached: Option<&'a CachedTree>,
+    depth: usize,
+}
+
+impl<'a> Directory<'a> {
+    fn below(
+        &self,
+        tree: Option<Oid>,
+        path: Vec<u8>,
+        within: Range<usize>,
+        cached: Option<&'a CachedTree>,
+    ) -> Self {
+        Self { tree, path, within, cached, depth: self.depth + 1 }
+    }
 }
 
 struct TreeItem {
@@ -36,53 +56,59 @@ pub(super) fn head_changes(
     index: &IndexFile,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<HeadChange>, Error> {
-    let mut comparison = Comparison { repo, index, checkpoint, changes: Vec::new() };
-    let tree = head_tree(repo)?;
-    comparison.directory(tree.as_ref(), &[], 0..index.entries.len(), index.cached_tree.as_ref())?;
+    let root = Directory {
+        tree: head_tree(repo)?.map(|tree| tree.id()),
+        path: Vec::new(),
+        within: 0..index.entries.len(),
+        cached: index.cached_tree.as_ref(),
+        depth: 0,
+    };
+    let mut comparison = Comparison { repo, index, changes: Vec::new(), waiting: vec![root] };
+    while let Some(directory) = comparison.waiting.pop() {
+        checkpoint()?;
+        comparison.compare(&directory)?;
+    }
+    comparison.changes.sort_unstable_by(|left, right| left.path.cmp(&right.path));
     Ok(comparison.changes)
 }
 
-impl Comparison<'_> {
-    fn directory(
-        &mut self,
-        tree: Option<&Tree<'_>>,
-        prefix: &[u8],
-        within: Range<usize>,
-        cached: Option<&CachedTree>,
-    ) -> Result<(), Error> {
-        (self.checkpoint)()?;
-        if let (Some(tree), Some((length, id))) = (tree, cached.and_then(|cached| cached.valid))
-            && id == tree.id()
-            && length == within.len()
+impl<'a> Comparison<'a> {
+    fn compare(&mut self, directory: &Directory<'a>) -> Result<(), Error> {
+        let Directory { tree, path: prefix, within, cached, depth } = directory;
+        if tree.is_some()
+            && cached.and_then(|cached| cached.valid) == tree.map(|id| (within.len(), id))
         {
             return Ok(());
         }
+        if *depth > MAX_TREE_DEPTH {
+            return Err(too_deep());
+        }
+        let tree = tree
+            .map(|id| self.repo.find_tree(id))
+            .transpose()
+            .map_err(|error| git_err(STATUS_INDEX_OPERATION, error))?;
         let index = self.index;
-        let mut items = tree_items(tree).into_iter().peekable();
+        let mut items = tree_items(tree.as_ref()).into_iter().peekable();
         let mut at = within.start;
         while at < within.end || items.peek().is_some() {
             let next = next_key(&index.entries[at..within.end], prefix.len());
             let removed = |item: &TreeItem| next.is_none_or(|key| item.key.as_slice() < key);
             if let Some(item) = items.next_if(removed) {
-                self.subtree_or_file(prefix, item, at..at, cached)?;
+                self.subtree_or_file(directory, item, at..at);
                 continue;
             }
             let Some(key) = next else {
                 break;
             };
-            let path = [prefix, key].concat();
+            let path = [prefix.as_slice(), key].concat();
             let item = items.next_if(|item| item.key == key);
             if key.last() == Some(&SEPARATOR) {
                 let below = index.under(at..within.end, &path);
                 at = below.end;
-                let item = match item {
-                    Some(item) => item,
-                    None => {
-                        self.directory(None, &path, below, None)?;
-                        continue;
-                    }
-                };
-                self.subtree_or_file(prefix, item, below, cached)?;
+                match item {
+                    Some(item) => self.subtree_or_file(directory, item, below),
+                    None => self.waiting.push(directory.below(None, path, below, None)),
+                }
                 continue;
             }
             let stages = index.under(at..within.end, &path);
@@ -105,26 +131,17 @@ impl Comparison<'_> {
         Ok(())
     }
 
-    fn subtree_or_file(
-        &mut self,
-        prefix: &[u8],
-        item: TreeItem,
-        within: Range<usize>,
-        cached: Option<&CachedTree>,
-    ) -> Result<(), Error> {
-        let path = [prefix, &item.key].concat();
+    fn subtree_or_file(&mut self, directory: &Directory<'a>, item: TreeItem, within: Range<usize>) {
+        let path = [directory.path.as_slice(), &item.key].concat();
         if !item.directory {
             self.changes.push(HeadChange { path, old: Some(item.version), new: None });
-            return Ok(());
+            return;
         }
         let name = &item.key[..item.key.len() - 1];
-        let below = cached
+        let cached = directory
+            .cached
             .and_then(|cached| cached.children.iter().find(|child| child.name.as_slice() == name));
-        let tree = self
-            .repo
-            .find_tree(item.version.1)
-            .map_err(|error| git_err(STATUS_INDEX_OPERATION, error))?;
-        self.directory(Some(&tree), &path, within, below)
+        self.waiting.push(directory.below(Some(item.version.1), path, within, cached));
     }
 }
 

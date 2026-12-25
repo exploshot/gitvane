@@ -308,6 +308,8 @@ mod working_file;
 mod worktree_checkout_integration;
 #[path = "../worktree_lock_and_removal.rs"]
 mod worktree_lock_and_removal;
+#[path = "../worktree_safety.rs"]
+mod worktree_safety;
 #[path = "../worktree_wip_diff.rs"]
 mod worktree_wip_diff;
 #[path = "../worktrees.rs"]

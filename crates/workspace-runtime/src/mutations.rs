@@ -1855,10 +1855,11 @@ fn dispatch_mutation(
             git_engine::amend_commit(path, &request, environment).map(MutationResult::AmendCommit)
         }
         MutationOperation::Checkout { request } => {
-            git_engine::checkout_branch(path, &request, environment).map(MutationResult::Checkout)
+            git_engine::checkout_branch_with_checkpoint(path, &request, environment, checkpoint)
+                .map(MutationResult::Checkout)
         }
         MutationOperation::CheckoutCommit { commit_oid } => {
-            git_engine::checkout_commit(path, &commit_oid, environment)
+            git_engine::checkout_commit_with_checkpoint(path, &commit_oid, environment, checkpoint)
                 .map(MutationResult::CheckoutCommit)
         }
         MutationOperation::CreateBranch { request } => {

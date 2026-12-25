@@ -513,8 +513,18 @@ pub(crate) fn dirty_workdir_paths(
     include_staged: bool,
 ) -> Result<Vec<Vec<u8>>, Error> {
     let mode = if include_untracked { UntrackedFilesMode::All } else { UntrackedFilesMode::No };
+    changed_paths(status_entries(repo, &mode, &|| Ok(()))?, include_staged)
+}
+
+pub(crate) fn edited_paths(repo: &Repository, include_staged: bool) -> Result<Vec<Vec<u8>>, Error> {
+    let conventions = Conventions::read(repo)?.checking_every_file();
+    let entries = compared_entries(repo, conventions, &UntrackedFilesMode::No, &|| Ok(()))?;
+    changed_paths(entries, include_staged)
+}
+
+fn changed_paths(entries: Vec<StatusEntry>, include_staged: bool) -> Result<Vec<Vec<u8>>, Error> {
     let mut paths = Vec::new();
-    for entry in status_entries(repo, &mode, &|| Ok(()))? {
+    for entry in entries {
         let staged = include_staged && !matches!(entry.index_status, WorkingTreeStatus::Unmodified);
         if matches!(entry.worktree_status, WorkingTreeStatus::Unmodified) && !staged {
             continue;
@@ -540,6 +550,7 @@ pub(crate) struct Conventions {
     trust_ctime: bool,
     minimal_stat: bool,
     checks_skipped: bool,
+    checks_assumed: bool,
 }
 
 impl Conventions {
@@ -556,7 +567,12 @@ impl Conventions {
             minimal_stat: check.is_some_and(|value| value.eq_ignore_ascii_case(CHECK_STAT_MINIMAL)),
             checks_skipped: flag(SPARSE_CHECKOUT_KEY)? == Some(true)
                 && flag(SPARSE_OUTSIDE_KEY)? != Some(true),
+            checks_assumed: false,
         })
+    }
+
+    fn checking_every_file(self) -> Self {
+        Self { checks_skipped: true, checks_assumed: true, ..self }
     }
 
     pub(crate) fn repository_name(self, name: Vec<u8>) -> Result<Vec<u8>, Error> {
@@ -585,11 +601,19 @@ fn status_entries(
     untracked_mode: &UntrackedFilesMode,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<StatusEntry>, Error> {
+    compared_entries(repo, Conventions::read(repo)?, untracked_mode, checkpoint)
+}
+
+fn compared_entries(
+    repo: &Repository,
+    conventions: Conventions,
+    untracked_mode: &UntrackedFilesMode,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<StatusEntry>, Error> {
     checkpoint()?;
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: repo.path().to_path_buf() })?;
-    let conventions = Conventions::read(repo)?;
     let limit = rename_limit(repo)?;
     let index = IndexFile::read(&repo.path().join(INDEX_FILE), repo.object_format())?;
     let mut records = Records::new();

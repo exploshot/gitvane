@@ -221,22 +221,23 @@ impl Walk<'_> {
         directory: &[u8],
         ignore: Option<&Arc<IgnoreLevel>>,
     ) -> Result<bool, Error> {
-        if self.cancelled.load(Ordering::Relaxed) {
-            return Ok(false);
-        }
-        let (children, ignore) = self.read(directory, ignore)?;
-        for child in children {
-            let mut path = [directory, &child.name].concat();
-            let is_directory = child.kind == ChildKind::Directory;
-            if self.ignores(ignore.as_ref(), &path, is_directory) {
-                continue;
+        let mut waiting = vec![(directory.to_vec(), ignore.cloned())];
+        while let Some((directory, ignore)) = waiting.pop() {
+            if self.cancelled.load(Ordering::Relaxed) {
+                return Ok(false);
             }
-            path.push(SEPARATOR);
-            if !is_directory
-                || self.is_nested_repository(&child.on_disk)?
-                || self.has_visible_file(&path, ignore.as_ref())?
-            {
-                return Ok(true);
+            let (children, ignore) = self.read(&directory, ignore.as_ref())?;
+            for child in children {
+                let mut path = [directory.as_slice(), &child.name].concat();
+                let is_directory = child.kind == ChildKind::Directory;
+                if self.ignores(ignore.as_ref(), &path, is_directory) {
+                    continue;
+                }
+                if !is_directory || self.is_nested_repository(&child.on_disk)? {
+                    return Ok(true);
+                }
+                path.push(SEPARATOR);
+                waiting.push((path, ignore.clone()));
             }
         }
         Ok(false)
@@ -303,7 +304,7 @@ impl Walk<'_> {
             }
             let kind = match entry.file_type() {
                 Ok(kind) => kind,
-                Err(error) if crate::validation::is_absent(&error) => continue,
+                Err(error) if is_out_of_reach(&error) => continue,
                 Err(error) => return Err(file_error(&entry.path(), error)),
             };
             if name == IGNORE_FILE && kind.is_file() {
@@ -339,7 +340,7 @@ impl Walk<'_> {
         let git_entry = directory.join(OsStr::from_bytes(GIT_ENTRY));
         let metadata = match std::fs::symlink_metadata(&git_entry) {
             Ok(metadata) => metadata,
-            Err(error) if crate::validation::is_absent(&error) => return Ok(false),
+            Err(error) if is_out_of_reach(&error) => return Ok(false),
             Err(error) => return Err(file_error(&git_entry, error)),
         };
         if git_entry == self.git_dir {
@@ -364,6 +365,10 @@ impl Walk<'_> {
         let target = directory.join(OsStr::from_bytes(target.trim_ascii_end()));
         Ok(saved_git_directory_is_repository(&target))
     }
+}
+
+fn is_out_of_reach(error: &std::io::Error) -> bool {
+    crate::validation::is_absent(error) || error.kind() == std::io::ErrorKind::PermissionDenied
 }
 
 fn queue_error() -> Error {

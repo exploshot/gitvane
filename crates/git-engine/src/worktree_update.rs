@@ -1,26 +1,26 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::path::Path;
 
 use git2::{
-    Delta, Diff, Index, IndexEntry, IndexEntryExtendedFlag, IndexTime, Oid, Repository, Tree,
-    build::CheckoutBuilder,
+    Delta, Diff, Index, IndexEntry, IndexEntryExtendedFlag, IndexEntryFlag, IndexTime,
+    IndexTransaction, Oid, Repository, Tree, build::CheckoutBuilder,
 };
 use shared_errors::Error;
 
 use crate::GitEnvironmentPolicy;
 use crate::checkout::CHECKOUT_REFUSED;
-use crate::checkout_filters::restoring_on_failure;
+use crate::checkout_filters::{recovery_path, restoring_on_failure};
 use crate::discard::{GITLINK_MODE, LINK_MODE, index_entry};
-use crate::external_filter::{FilterUse, with_filter_session};
+use crate::external_filter::{Checkpoint, FilterUse, commit_index, with_filter_session};
 use crate::git_environment::optional_config;
+use crate::path_identity::encode;
 use crate::repository::git_err;
-use crate::status::{SparsePatterns, dirty_workdir_paths};
+use crate::status::{SparsePatterns, edited_paths};
 use crate::validation::is_absent;
 
 const OPERATION: &str = "worktree_update";
@@ -43,23 +43,28 @@ struct Change {
 
 type Changes = BTreeMap<Vec<u8>, Change>;
 
+impl Change {
+    fn is_written(&self, path: &[u8], sparse: &SparsePatterns) -> bool {
+        self.new.is_none() || !sparse.is_configured() || sparse.contains(path)
+    }
+}
+
 pub(crate) fn update_worktree(
     repo: &Repository,
     previous: Option<&Tree<'_>>,
     tree: &Tree<'_>,
     environment: GitEnvironmentPolicy,
-    cancelled: &AtomicBool,
+    checkpoint: Checkpoint<'_>,
 ) -> Result<(), Error> {
     let diff = repo.diff_tree_to_tree(previous, Some(tree), None).map_err(failed)?;
-    let mut index = repo.index().map_err(failed)?;
-    index.read(true).map_err(failed)?;
+    let (mut index, lock) = locked_index(repo)?;
     let mut changes = changes(&diff)?;
     retain_unapplied(&index, &mut changes)?;
     let sparse = SparsePatterns::read(repo, &index)?;
     refuse_lost_work(repo, &changes, &sparse)?;
     let update = Update { repo, previous, tree, changes: &changes, sparse: &sparse };
     restoring_on_failure(repo, &diff, environment, || {
-        update.apply(&mut index, environment, cancelled)
+        update.apply(&mut index, lock, environment, checkpoint)
     })
 }
 
@@ -68,15 +73,22 @@ pub(crate) fn fill_new_worktree(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let tree = repo.head().and_then(|head| head.peel_to_tree()).map_err(failed)?;
-    let mut index = repo.index().map_err(failed)?;
-    index.read(true).map_err(failed)?;
+    let (mut index, lock) = locked_index(repo)?;
     let changes = changes(&repo.diff_tree_to_tree(None, Some(&tree), None).map_err(failed)?)?;
     let sparse = SparsePatterns::read(repo, &index)?;
     Update { repo, previous: None, tree: &tree, changes: &changes, sparse: &sparse }.apply(
         &mut index,
+        lock,
         environment,
-        &AtomicBool::new(false),
+        &|| Ok(()),
     )
+}
+
+fn locked_index(repo: &Repository) -> Result<(Index, IndexTransaction), Error> {
+    let mut index = repo.index().map_err(failed)?;
+    let lock = index.transaction().map_err(failed)?;
+    index.read(true).map_err(failed)?;
+    Ok((index, lock))
 }
 
 struct Update<'a> {
@@ -91,17 +103,18 @@ impl Update<'_> {
     fn apply(
         &self,
         index: &mut Index,
+        lock: IndexTransaction,
         environment: GitEnvironmentPolicy,
-        cancelled: &AtomicBool,
+        checkpoint: Checkpoint<'_>,
     ) -> Result<(), Error> {
         let Self { repo, previous, tree, changes, sparse } = *self;
         let written: Vec<_> = changes
             .iter()
-            .filter(|(path, change)| change.new.is_none() || sparse.contains(path))
+            .filter(|(path, change)| change.is_written(path, sparse))
             .map(|(path, change)| (bytes_path(path), change))
             .collect();
         clear_replaced(repo, &written)?;
-        with_filter_session(repo, environment, FilterUse::Checkout, cancelled, |session| {
+        with_filter_session(repo, environment, FilterUse::Checkout, checkpoint, |session| {
             let (attributes, files): (Vec<_>, Vec<_>) = written
                 .iter()
                 .filter(|(_, change)| !is_gitlink(change.new.or(change.old)))
@@ -119,7 +132,8 @@ impl Update<'_> {
         })
         .map_err(filter_failure)?;
         create_gitlinks(repo, &written)?;
-        record(repo, index, changes, sparse)
+        record(index, changes, sparse)?;
+        commit_index(repo, environment, lock)
     }
 }
 
@@ -216,10 +230,10 @@ fn refuse_lost_work(
         .map(|(path, _)| path.as_slice())
         .collect();
     if !removed.is_empty() {
-        for path in dirty_workdir_paths(repo, false, false).map_err(filter_failure)? {
-            let lost = changes
-                .get(&path)
-                .is_some_and(|change| change.old.is_some() && !is_gitlink(change.old));
+        for path in edited_paths(repo, false).map_err(filter_failure)? {
+            let lost = changes.get(&path).is_some_and(|change| {
+                change.old.is_some() && !is_gitlink(change.old) && change.is_written(&path, sparse)
+            });
             if lost && exists(&root.join(bytes_path(&path)))? {
                 return Err(refused(&path, EDITED));
             }
@@ -235,20 +249,26 @@ fn refuse_lost_work(
     let is_removed = |path: &[u8]| {
         removed.contains(path) || (ignore_case && folded.contains(&path.to_ascii_lowercase()))
     };
+    let mut parents = HashSet::new();
     for (path, change) in changes {
-        let populated = is_gitlink(change.old) && !is_gitlink(change.new);
-        if change.new.is_none() || (change.old.is_some() && !populated) || !sparse.contains(path) {
+        if !change.is_written(path, sparse) {
             continue;
         }
         for ancestor in bytes_path(path).ancestors().skip(1) {
+            if ancestor.as_os_str().is_empty() || !parents.insert(ancestor) {
+                break;
+            }
             let bytes = ancestor.as_os_str().as_bytes();
             match fs::symlink_metadata(root.join(ancestor)) {
-                Ok(metadata) if metadata.is_dir() => break,
-                Ok(_) if is_removed(bytes) => break,
+                Ok(metadata) if metadata.is_dir() || is_removed(bytes) => {}
                 Ok(_) => return Err(refused(bytes, UNTRACKED)),
                 Err(error) if is_absent(&error) => {}
                 Err(error) => return Err(file_failed(ancestor, &error)),
             }
+        }
+        let populated = is_gitlink(change.old) && !is_gitlink(change.new);
+        if change.new.is_none() || (change.old.is_some() && !populated) {
+            continue;
         }
         let target = root.join(bytes_path(path));
         match fs::symlink_metadata(&target) {
@@ -280,23 +300,23 @@ fn holds_untracked(
     directory: &Path,
     is_removed: &impl Fn(&[u8]) -> bool,
 ) -> Result<bool, Error> {
-    if exists(&directory.join(GIT_ENTRY))? {
-        return Ok(true);
-    }
-    for entry in fs::read_dir(directory).map_err(|error| file_failed(directory, &error))? {
-        let entry = entry.map_err(|error| file_failed(directory, &error))?;
-        let path = entry.path();
-        let kind = entry.file_type().map_err(|error| file_failed(&path, &error))?;
-        let relative = path
-            .strip_prefix(root)
-            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-        let lost = if kind.is_dir() {
-            holds_untracked(root, &path, is_removed)?
-        } else {
-            !is_removed(relative.as_os_str().as_bytes())
-        };
-        if lost {
+    let mut waiting = vec![directory.to_path_buf()];
+    while let Some(directory) = waiting.pop() {
+        if exists(&directory.join(GIT_ENTRY))? {
             return Ok(true);
+        }
+        for entry in fs::read_dir(&directory).map_err(|error| file_failed(&directory, &error))? {
+            let entry = entry.map_err(|error| file_failed(&directory, &error))?;
+            let path = entry.path();
+            let kind = entry.file_type().map_err(|error| file_failed(&path, &error))?;
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+            if kind.is_dir() {
+                waiting.push(path);
+            } else if !is_removed(relative.as_os_str().as_bytes()) {
+                return Ok(true);
+            }
         }
     }
     Ok(false)
@@ -319,7 +339,12 @@ fn write_files(
         }
     };
     let mut checkout = CheckoutBuilder::new();
-    checkout.force().update_index(false).disable_pathspec_match(true).baseline(&baseline);
+    checkout
+        .force()
+        .refresh(false)
+        .write_index(false)
+        .disable_pathspec_match(true)
+        .baseline(&baseline);
     for (path, _) in files {
         checkout.path(*path).map_err(failed)?;
     }
@@ -327,14 +352,13 @@ fn write_files(
 }
 
 fn clear_replaced(repo: &Repository, written: &[(&Path, &Change)]) -> Result<(), Error> {
-    let root = worktree(repo)?;
     for (path, change) in written.iter().filter(|(_, change)| change.old.is_some()) {
-        let target = root.join(path);
-        let cleared = match (is_gitlink(change.old), is_gitlink(change.new)) {
-            (true, false) => fs::remove_dir(&target),
-            (false, true) => fs::remove_file(&target),
-            _ => continue,
-        };
+        if is_gitlink(change.old) == is_gitlink(change.new) {
+            continue;
+        }
+        let target = recovery_path(repo, &encode(path.as_os_str().as_bytes()))?;
+        let cleared =
+            if is_gitlink(change.old) { fs::remove_dir(&target) } else { fs::remove_file(&target) };
         match cleared {
             Err(error)
                 if !is_absent(&error) && error.kind() != io::ErrorKind::DirectoryNotEmpty =>
@@ -348,21 +372,14 @@ fn clear_replaced(repo: &Repository, written: &[(&Path, &Change)]) -> Result<(),
 }
 
 fn create_gitlinks(repo: &Repository, written: &[(&Path, &Change)]) -> Result<(), Error> {
-    let root = worktree(repo)?;
     for (path, _) in written.iter().filter(|(_, change)| is_gitlink(change.new)) {
-        let target = root.join(path);
+        let target = recovery_path(repo, &encode(path.as_os_str().as_bytes()))?;
         fs::create_dir_all(&target).map_err(|error| file_failed(&target, &error))?;
     }
     Ok(())
 }
 
-fn record(
-    repo: &Repository,
-    index: &mut Index,
-    changes: &Changes,
-    sparse: &SparsePatterns,
-) -> Result<(), Error> {
-    let root = worktree(repo)?;
+fn record(index: &mut Index, changes: &Changes, sparse: &SparsePatterns) -> Result<(), Error> {
     for (path, _) in changes.iter().filter(|(_, change)| change.new.is_none()) {
         for stage in INDEX_STAGES {
             if index.get_path(bytes_path(path), stage).is_some() {
@@ -374,20 +391,21 @@ fn record(
         let Some((id, mode)) = change.new else {
             continue;
         };
-        let mut entry = index_entry(path.clone(), id, mode);
-        if sparse.contains(path) {
-            let target: PathBuf = root.join(bytes_path(path));
-            let metadata =
-                fs::symlink_metadata(&target).map_err(|error| file_failed(&target, &error))?;
-            if mode != GITLINK_MODE {
-                read_stat(&mut entry, &metadata);
-            }
-        } else {
+        let written = index.get_path(bytes_path(path), 0).filter(|entry| entry.id == id);
+        let mut entry = match written {
+            Some(written) => written,
+            None => index_entry(path.clone(), id, mode),
+        };
+        entry.mode = mode;
+        entry.flags &= !IndexEntryFlag::VALID.bits();
+        entry.flags_extended &=
+            !(IndexEntryExtendedFlag::SKIP_WORKTREE | IndexEntryExtendedFlag::INTENT_TO_ADD).bits();
+        if !sparse.contains(path) {
             entry.flags_extended |= IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
         }
         index.add(&entry).map_err(failed)?;
     }
-    index.write().map_err(failed)
+    Ok(())
 }
 
 pub(crate) fn read_stat(entry: &mut IndexEntry, metadata: &fs::Metadata) {

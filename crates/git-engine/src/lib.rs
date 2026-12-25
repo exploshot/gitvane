@@ -182,7 +182,10 @@ pub use branches::{
 pub use bundle::{bundle_create, bundle_fetch, bundle_verify};
 pub use change_token::{get_checkout_change_token, get_repository_change_token};
 pub use changelog::{ChangelogCommit, read_changelog_commits};
-pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
+pub use checkout::{
+    checkout_branch, checkout_branch_with_checkpoint, checkout_commit,
+    checkout_commit_with_checkpoint, create_branch, delete_branch,
+};
 pub use checkout::{inspect_context_target, unmerged_branches};
 pub use cherry_pick::{
     OPERATION as CHERRY_PICK_OPERATION, abort_cherry_pick, cherry_pick_commits,

@@ -101,6 +101,7 @@ pub use crate::error::Error;
 pub use crate::filter::{with_external_filter, ExternalFilter, FilterDirection};
 pub use crate::index::{
     Index, IndexConflict, IndexConflicts, IndexEntries, IndexEntry, IndexMatchedPath,
+    IndexTransaction,
 };
 pub use crate::indexer::{Indexer, IndexerProgress, Progress};
 pub use crate::mailmap::Mailmap;

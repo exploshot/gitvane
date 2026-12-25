@@ -343,6 +343,7 @@ pub fn checkout_submodule_commit(
         commit.as_object(),
         commit_oid,
         crate::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )?;
     child.set_head_detached(oid).map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))
 }

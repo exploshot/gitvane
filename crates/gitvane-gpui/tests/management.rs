@@ -683,3 +683,32 @@ fn a_pending_removal_keeps_its_subject_when_the_list_is_reloaded() {
     model.retire_pending(&[]);
     assert!(!model.has_pending());
 }
+
+#[test]
+fn a_pending_submodule_removal_keeps_its_path_when_the_list_is_reloaded() {
+    let listing = |paths: &[&str]| {
+        Listing::Listed(SubmoduleListing {
+            entries: paths
+                .iter()
+                .map(|path| SubmoduleEntry {
+                    path: (*path).to_owned(),
+                    ..submodule_entry(SubmodulePresence::Present)
+                })
+                .collect(),
+            truncation: None,
+            issues: Vec::new(),
+        })
+    };
+    let mut model = submodule_model(SubmodulePresence::Present);
+    model.set_submodules(listing(&["first", "second"]));
+    model.request_submodule_removal(1);
+    model.set_submodules(listing(&["newer", "first", "second"]));
+    assert!(matches!(
+        model.confirm(&[]).map(|plan| plan.operation),
+        Some(MutationOperation::RemoveSubmodule { submodule_path }) if submodule_path == "second"
+    ));
+
+    model.request_submodule_removal(0);
+    model.set_submodules(listing(&["first"]));
+    assert!(!model.has_pending());
+}

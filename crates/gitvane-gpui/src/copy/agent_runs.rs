@@ -52,6 +52,26 @@ pub fn agent_runs_short_title(kind: &str, short_id: &str) -> String {
     format!("{kind} {short_id}")
 }
 
+pub const AGENT_MARK_PROGRAM_UNKNOWN: &str = "an agent";
+pub const AGENT_MARKS_JOB: &str = "Finding commits written by agents";
+pub const AGENT_MARKS_LOAD_FAILED: &str = "Commits written by agents could not be marked";
+const AGENT_MARK_OPEN: &str = "Click to open the run";
+
+fn agent_mark_hint(line: String, day: Option<&str>) -> String {
+    match day {
+        Some(day) => format!("{line}, {day}\n{AGENT_MARK_OPEN}"),
+        None => format!("{line}\n{AGENT_MARK_OPEN}"),
+    }
+}
+
+pub fn agent_mark_written(program: &str, run: &str, day: Option<&str>) -> String {
+    agent_mark_hint(format!("Written by {program} in the run '{run}'"), day)
+}
+
+pub fn agent_mark_changed(run: &str, day: Option<&str>) -> String {
+    agent_mark_hint(format!("Started by an agent, changed afterwards\nRun '{run}'"), day)
+}
+
 pub fn agent_runs_isolation_pair(required: &str, actual: &str) -> String {
     format!("{required} → {actual}")
 }

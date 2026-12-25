@@ -1,4 +1,4 @@
-use std::ffi::CString;
+use std::ffi::{CString, OsString};
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -147,7 +147,7 @@ pub(crate) fn spawn_child(
     pty: &PtyPair,
     shell: &ResolvedShell,
     directory: &Path,
-    inherited: impl Iterator<Item = (String, String)>,
+    inherited: impl Iterator<Item = (OsString, OsString)>,
     descriptor_limit: Option<u64>,
 ) -> Result<Child, Error> {
     let environment = environment::build_environment(inherited);

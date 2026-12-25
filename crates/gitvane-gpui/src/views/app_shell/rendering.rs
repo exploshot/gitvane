@@ -114,7 +114,7 @@ impl Render for AppShell {
         let footer = self.footer.read(cx);
         let modal = footer.shortcuts_filter().cloned().map(|filter| {
             let footer_entity = self.footer.clone();
-            deferred(
+            window_layer(
                 backdrop()
                     .key_context(TEXT_FIELD_CONTEXT)
                     .track_focus(footer.shortcuts_focus())
@@ -144,6 +144,7 @@ impl Render for AppShell {
                                 },
                             )),
                     ),
+                0,
             )
         });
         let palette_overlay = self.palette_input.as_ref().map(|input| {
@@ -151,7 +152,7 @@ impl Render for AppShell {
             let on_pick: PickHandler = Rc::new(move |target, window, cx| {
                 shell.update(cx, |shell, cx| shell.run_target(target, window, cx))
             });
-            deferred(
+            window_layer(
                 dismissable_overlay(
                     command_palette(
                         &self.palette,
@@ -176,6 +177,7 @@ impl Render for AppShell {
                     this.step_palette(PaletteStep::Next, cx);
                     cx.stop_propagation();
                 })),
+                0,
             )
         });
         let source_overlay = self.source_dialog.as_ref().map(|form| {
@@ -183,7 +185,7 @@ impl Render for AppShell {
             let on_source: ActionHandler<SourceDialogAction> = Rc::new(move |action, cx| {
                 shell.update(cx, |shell, cx| shell.source_action(action, cx))
             });
-            deferred(
+            window_layer(
                 dismissable_overlay(
                     source_dialog(form, &on_source, &self.clone_target_focus, cx),
                     cx.listener(|this, _: &MouseDownEvent, _, cx| {
@@ -195,6 +197,7 @@ impl Render for AppShell {
                     this.close_source_dialog();
                     cx.notify();
                 })),
+                0,
             )
         });
         div()

@@ -122,6 +122,7 @@ pub struct Palette {
     pub row_divider: Tint,
     pub density: SurfaceDensity,
     pub hover_lineage: GraphHoverLineage,
+    pub mark_agent_commits: bool,
     pub row_padding_y_px: f32,
     pub status_bar_padding_x_px: f32,
     pub font_size_px: f32,
@@ -222,6 +223,7 @@ const DARK: Palette = Palette {
     row_divider: tint(0x1a1e27, ROW_DIVIDER_PERCENT),
     density: SurfaceDensity::Comfortable,
     hover_lineage: GraphHoverLineage::Ancestors,
+    mark_agent_commits: false,
     row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
     status_bar_padding_x_px: STATUS_BAR_PADDING_X_COMFORTABLE_PX,
     font_size_px: DEFAULT_UI_FONT_SIZE_PX as f32,
@@ -372,6 +374,7 @@ pub fn resolve(appearance: &AppearanceSettings, system_dark: bool) -> Palette {
     Palette {
         density: appearance.density,
         hover_lineage: appearance.graph_hover_lineage,
+        mark_agent_commits: appearance.mark_agent_commits,
         row_padding_y_px: row_padding(appearance.density),
         status_bar_padding_x_px: status_bar_padding(appearance.density),
         font_size_px: f32::from(appearance.font_size_px),
@@ -678,6 +681,7 @@ pub const SEARCH_TRIGGER_WIDTH_PX: f32 = 220.0;
 pub const SOURCE_DIALOG_WIDTH_PX: f32 = 392.0;
 pub const FORGE_DIALOG_WIDTH_PX: f32 = 720.0;
 pub const FORGE_DIALOG_HEIGHT_PX: f32 = 680.0;
+pub const WELCOME_DIALOG_HEIGHT_PX: f32 = 380.0;
 pub const FORGE_LIST_HEIGHT_PX: f32 = 400.0;
 pub const FORGE_ROW_STARS_WIDTH_PX: f32 = 72.0;
 pub const FORGE_ROW_DATE_WIDTH_PX: f32 = 96.0;
@@ -690,6 +694,7 @@ pub const SAVED_PREVIEW_HEIGHT_PX: f32 = 32.0;
 pub const SAVED_NAME_BODY_HEIGHT_PX: f32 = 72.0;
 pub const FORM_DIALOG_WIDTH_PX: f32 = 520.0;
 pub const FORM_DIALOG_BODY_MAX_HEIGHT_PX: f32 = 560.0;
+pub const ACCOUNT_PAGE_HEIGHT_PX: f32 = 400.0;
 pub const MODEL_KEY_FORM_HEIGHT_PX: f32 = 512.0;
 pub const SPACE_FINGERPRINT_PX: f32 = 18.0;
 pub const SECRET_FIELD_CLIPBOARD_CLEAR_DELAY: std::time::Duration =
@@ -731,6 +736,7 @@ pub const WORKTREES_NAME_WIDTH_PX: f32 = 200.0;
 pub const WORKTREES_MARK_WIDTH_PX: f32 = 12.0;
 pub const WORKTREES_CHANGES_WIDTH_PX: f32 = 90.0;
 pub const WORKTREE_OVERLAP_MARK_WIDTH_PX: f32 = 20.0;
+pub const AGENT_MARK_SLOT_PX: f32 = 20.0;
 pub const WORKTREE_OVERLAP_HINT_MAX_FILES: usize = 8;
 pub const WORKTREE_OVERLAP_HINT_MAX_PARTNERS: usize = 4;
 pub const WORKTREE_OVERLAP_NAME_MAX_CHARS: usize = 80;
@@ -920,6 +926,10 @@ pub const MODEL_LOGIN_POLL_INTERVAL: std::time::Duration = std::time::Duration::
 pub const MODEL_MIN_CONCURRENCY: usize =
     shared_types::account_registry::DEFAULT_ACCOUNT_CONCURRENCY_CAP;
 pub const PROFILE_WRITER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+pub const NOTIFICATION_TICK: std::time::Duration = std::time::Duration::from_secs(5);
+pub const NOTIFICATION_PULL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+pub const NOTIFICATION_RUN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+pub const NOTIFICATION_SHOWN_LINES: usize = 4;
 pub const DUE_BUILD_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 pub const SIDEBAR_HEADER_HEIGHT_PX: f32 = 36.0;
 pub const CHIP_GAP_PX: f32 = 5.0;
@@ -1519,6 +1529,19 @@ pub const PR_PREVIEW_MODAL_HEIGHT_PX: f32 = 640.0;
 
 pub const LFS_CONSENT_WIDTH_PX: f32 = 600.0;
 pub const LFS_CONSENT_HEIGHT_PX: f32 = 320.0;
+
+pub const CI_ROW_HEIGHT_PX: f32 = 44.0;
+pub const CI_LIST_WIDTH_PX: f32 = 420.0;
+pub const CI_FILTER_WIDTH_PX: f32 = 180.0;
+pub const CI_JOB_WIDTH_PX: f32 = 220.0;
+pub const CI_JOB_HEIGHT_PX: f32 = 96.0;
+pub const CI_JOB_GAP_X_PX: f32 = 72.0;
+pub const CI_JOB_GAP_Y_PX: f32 = 16.0;
+pub const CI_JOB_DETAIL_HEIGHT_PX: f32 = 180.0;
+pub const CI_DIALOG_WIDTH_PX: f32 = 560.0;
+pub const CI_DIALOG_HEIGHT_PX: f32 = 520.0;
+pub const CI_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(20);
+pub const CI_AWAIT_POLLS: u32 = 6;
 
 pub const TERMINAL_TAB_HEIGHT_PX: f32 = 32.0;
 pub const TERMINAL_TAB_MIN_WIDTH_PX: f32 = 96.0;

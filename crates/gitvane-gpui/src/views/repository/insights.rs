@@ -16,7 +16,10 @@ use crate::theme;
 impl RepositoryView {
     pub(super) fn insights_action(&mut self, action: InsightsAction, cx: &mut Context<Self>) {
         match action {
-            InsightsAction::Refresh => self.load_insights(cx),
+            InsightsAction::Refresh => {
+                self.load_insights(cx);
+                self.load_branch_ci(cx);
+            }
             InsightsAction::Preset(preset) => {
                 self.insights.set_preset(preset);
                 self.load_insights(cx);
@@ -113,7 +116,7 @@ impl RepositoryView {
             paired: width < px(theme::INSIGHTS_PAIR_TILES_BELOW_PX),
             range: self.insights.range_label(),
             updated: self.insights.updated_label(),
-            ci: self.repository_pull_requests.ci(),
+            ci: self.repository_pull_requests.ci().or(self.ci.branch_insights.as_ref()),
             dependencies: &dependencies,
             dependencies_loading,
         };

@@ -47,6 +47,62 @@ fn screen_ignores_external_effects_and_accepts_safe_replies() {
 }
 
 #[test]
+fn reply_queues_keep_the_64_kib_limit_and_recover_after_drain() {
+    use std::os::fd::AsFd;
+
+    let mut screen = Screen::new(crate::size());
+    crate::feed(&mut screen, b"\x1b[5n");
+    let reply = screen.take_replies();
+    assert_eq!(reply, b"\x1b[0n");
+    let capacity = crate::limits::REPLY_QUEUE_BYTES;
+    let fits = capacity / reply.len();
+    for _ in 0..fits + 1 {
+        crate::feed(&mut screen, b"\x1b[5n");
+    }
+    let replies = screen.take_replies();
+    assert_eq!(replies.len(), fits * reply.len());
+    assert!(replies.len() <= capacity);
+    assert_eq!(replies, reply.repeat(fits));
+    crate::feed(&mut screen, b"\x1b[5n");
+    assert_eq!(screen.take_replies(), reply);
+
+    let mut queue = crate::input::InputQueue::default();
+    queue.reply(replies.clone());
+    queue.reply(reply.clone());
+    queue.reply(vec![b'x'; capacity + 1]);
+    queue.push(b"input").unwrap();
+    let (reader, writer) = rustix::pipe::pipe().unwrap();
+    for descriptor in [&reader, &writer] {
+        let flags = rustix::fs::fcntl_getfl(descriptor).unwrap();
+        rustix::fs::fcntl_setfl(descriptor, flags | rustix::fs::OFlags::NONBLOCK).unwrap();
+    }
+    let mut actual = Vec::new();
+    let mut buffer = [0; 4096];
+    let began = std::time::Instant::now();
+    while !queue.is_empty() {
+        queue.write(writer.as_fd()).unwrap();
+        match rustix::io::read(&reader, &mut buffer) {
+            Ok(count) => actual.extend_from_slice(&buffer[..count]),
+            Err(rustix::io::Errno::AGAIN) => {}
+            Err(error) => panic!("{error}"),
+        }
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+    loop {
+        match rustix::io::read(&reader, &mut buffer) {
+            Ok(count) => actual.extend_from_slice(&buffer[..count]),
+            Err(rustix::io::Errno::AGAIN) => break,
+            Err(error) => panic!("{error}"),
+        }
+    }
+    assert_eq!(actual, [replies, b"input".to_vec()].concat());
+    queue.reply(reply.clone());
+    queue.write(writer.as_fd()).unwrap();
+    let count = rustix::io::read(&reader, &mut buffer).unwrap();
+    assert_eq!(&buffer[..count], reply);
+}
+
+#[test]
 fn palette_queries_use_theme_cube_ramp_and_program_overrides() {
     let mut screen = Screen::new(crate::size());
     let palette = TerminalPalette {
@@ -106,10 +162,12 @@ fn scrollback_search_keyboard_stack_and_sync_deadline_are_bounded() {
     }
     assert_eq!(screen.topmost_line(), -(crate::limits::SCROLLBACK_LINES as i32));
     assert!(
-        screen.find_in_lines("row5999", screen.topmost_line()..=screen.bottommost_line()).is_some()
+        (screen.topmost_line()..=screen.bottommost_line())
+            .any(|line| !screen.find_in_line("row5999", line).is_empty())
     );
     assert!(
-        screen.find_in_lines("row0 ", screen.topmost_line()..=screen.bottommost_line()).is_none()
+        (screen.topmost_line()..=screen.bottommost_line())
+            .all(|line| screen.find_in_line("row0 ", line).is_empty())
     );
     for _ in 0..5000 {
         crate::feed(&mut screen, b"\x1b[>1u");

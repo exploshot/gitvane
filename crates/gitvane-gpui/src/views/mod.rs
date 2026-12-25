@@ -1,6 +1,7 @@
 mod agents;
 mod app_shell;
 mod blame_host;
+mod check_log_pane;
 mod ci_insights;
 mod conversation;
 mod dashboard;
@@ -26,7 +27,9 @@ pub use agents::{AgentSetupSettingsRequested, AgentWorktreeRequested, AgentsView
 pub use app_shell::AppShell;
 pub(crate) use blame_host::report_inspection;
 pub use blame_host::{BlameCardParts, BlameHost};
-pub use ci_insights::{load_when_settled, spawn_ci_insights};
+pub use ci_insights::{
+    apply_log_reveal, copy_log_to_clipboard, load_when_settled, spawn_ci_insights, toggle_log_wrap,
+};
 pub use conversation::spawn_conversation;
 pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
 pub use external_browser::open_external;
@@ -45,7 +48,7 @@ pub use pull_requests::{
     MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, PullRequestPanel,
     RepositoryActionRequested, ReviewRequested,
 };
-pub use repository::{RepositoryEvent, RepositoryHeader, RepositoryView};
+pub use repository::{PushedRef, RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use review::{ReviewEvent, ReviewView};
 pub use settings::{
     AgentSetupRequested, ForgeWizardRequested, ProviderAccountsChanged, SettingsApplied,

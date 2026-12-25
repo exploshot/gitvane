@@ -24,7 +24,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
-    GROUP_SUFFIX_SEPARATOR, GroupHeader, ReviewCheck, ReviewCheckState, group_thousands,
+    GROUP_SUFFIX_SEPARATOR, GroupHeader, LogSubject, ReviewCheckState, group_thousands,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::review_side_pane::{RerunUi, check_badge};
@@ -35,7 +35,7 @@ use crate::organisms::{
 use crate::theme;
 
 pub struct CheckLogModal<'a> {
-    pub check: &'a ReviewCheck,
+    pub subject: &'a LogSubject,
     pub log: Option<&'a CheckLog>,
     pub rerun: RerunUi<'a>,
     pub focus: &'a FocusHandle,
@@ -47,7 +47,7 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
     let close = Rc::clone(on_action);
     let query_empty = props.log.is_none_or(|log| log.find().query().is_empty());
     let confirming =
-        props.check.job_id.as_deref().is_some_and(|id| props.rerun.confirming == Some(id));
+        props.subject.job_id.as_deref().is_some_and(|id| props.rerun.confirming == Some(id));
     modal_shell(
         &ModalShell {
             selector: REVIEW_CHECK_LOG_MODAL_SELECTOR,
@@ -64,7 +64,7 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
             body: v_flex()
                 .flex_1()
                 .min_h_0()
-                .children(props.check.failure_excerpt.clone().map(|excerpt| {
+                .children(props.subject.excerpt.clone().map(|excerpt| {
                     div().debug_selector(|| excerpt.to_string()).p_3().child(excerpt)
                 }))
                 .child(match props.log {
@@ -104,16 +104,15 @@ fn state_color(state: ReviewCheckState) -> u32 {
 
 fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
     let palette = theme::palette();
-    let check = props.check;
-    let duration = check.duration.label();
+    let check = props.subject;
     let facts = copy::review_check_log_facts(
         check.attempt,
-        duration.as_deref(),
+        check.duration.as_deref(),
         props.log.and_then(CheckLog::runner).map(|runner| &**runner),
     );
     let unsuccessful =
         matches!(check.state, ReviewCheckState::Failed | ReviewCheckState::Cancelled);
-    let rerunnable = (unsuccessful || check.state == ReviewCheckState::Running) && !check.outdated;
+    let rerunnable = (unsuccessful || check.state == ReviewCheckState::Running) && check.rerunnable;
     let rerun_ready = unsuccessful && !props.rerun.in_flight;
     let confirming = check.job_id.as_deref().is_some_and(|id| props.rerun.confirming == Some(id));
     let bar = modal_bar()

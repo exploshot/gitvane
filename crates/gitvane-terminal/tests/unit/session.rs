@@ -18,10 +18,7 @@ mod lifecycle {
     }
 
     fn scratch() -> tempfile::TempDir {
-        tempfile::Builder::new()
-            .prefix("terminal-test-")
-            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
-            .unwrap()
+        tempfile::Builder::new().prefix("terminal-test-").tempdir().unwrap()
     }
 
     fn request(directory: &Path) -> SpawnRequest {
@@ -30,10 +27,10 @@ mod lifecycle {
             size: crate::size(),
             descriptor_limit: Some(64),
             environment: vec![
-                ("PATH".into(), "/usr/bin:/bin".into()),
+                ("PATH".into(), std::env::var_os("PATH").expect("test process needs PATH")),
                 ("HOME".into(), directory.join("no-home").to_str().unwrap().into()),
-                ("PS1".into(), String::new()),
-                ("PS2".into(), String::new()),
+                ("PS1".into(), std::ffi::OsString::new()),
+                ("PS2".into(), std::ffi::OsString::new()),
             ],
         }
     }
@@ -47,8 +44,7 @@ mod lifecycle {
             let directory = scratch();
             let session = Session::spawn_resolved(request(directory.path()), shell()).unwrap();
             let fixture = Self { session, directory };
-            fixture
-                .command("stty -echo; printf '\\122\\105\\101\\104\\131\\064\\063\\067\\070\\n'");
+            fixture.command("command -v stty >/dev/null || { printf 'MISSING_STTY4378\\n'; exit 127; }; stty -echo || exit 127; printf '\\122\\105\\101\\104\\131\\064\\063\\067\\070\\n'");
             fixture.wait_text("READY4378");
             fixture
         }
@@ -66,6 +62,11 @@ mod lifecycle {
         fn wait_text(&self, needle: &str) {
             let began = Instant::now();
             while !self.text().contains(needle) {
+                assert!(
+                    !self.session.shared.child.lock().io_finished,
+                    "shell ended waiting for {needle}: {}",
+                    self.text()
+                );
                 assert!(began.elapsed() < DEADLINE, "missing {needle}");
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -104,10 +105,10 @@ mod lifecycle {
     }
 
     #[test]
+    #[ignore = "subprocess helper"]
     fn child_inspection_entry() {
-        let Ok(mode) = std::env::var("TERMINAL_INSPECTION") else {
-            return;
-        };
+        let mode =
+            std::env::var("TERMINAL_INSPECTION").expect("inspection helper requires its mode");
         assert_eq!(mode, "inspect");
         assert_eq!(unsafe { libc::isatty(0) }, 1);
         assert_eq!(unsafe { libc::getsid(0) }, unsafe { libc::getppid() });
@@ -139,6 +140,15 @@ mod lifecycle {
             "TERM_SESSION_ID",
             "COLUMNS",
             "LINES",
+            "TMUX",
+            "TMUX_PANE",
+            "KITTY_WINDOW_ID",
+            "KITTY_LISTEN_ON",
+            "WEZTERM_PANE",
+            "ITERM_SESSION_ID",
+            "COLORFGBG",
+            "TERMINFO",
+            "TERMINFO_DIRS",
         ];
         let mut names_checked = 0;
         for name in names {
@@ -146,7 +156,12 @@ mod lifecycle {
             assert!(std::env::var_os(name).is_none(), "{name}");
         }
         assert!(names_checked > 0);
-        assert_eq!(std::env::var("PATH").unwrap(), "/usr/bin:/bin");
+        assert_eq!(std::env::var_os("PATH"), std::env::var_os("TERMINAL_EXPECTED_PATH"));
+        use std::os::unix::ffi::OsStringExt;
+        assert_eq!(
+            std::env::var_os("TERMINAL_NON_UTF8"),
+            Some(std::ffi::OsString::from_vec(vec![0xff]))
+        );
         assert_eq!(std::env::var("TERM").unwrap(), "xterm-256color");
         assert_eq!(std::env::var("COLORTERM").unwrap(), "truecolor");
         assert_eq!(std::env::var("TERM_PROGRAM").unwrap(), "GitVane");
@@ -180,18 +195,39 @@ mod lifecycle {
             "TERM_SESSION_ID",
             "COLUMNS",
             "LINES",
+            "TMUX",
+            "TMUX_PANE",
+            "KITTY_WINDOW_ID",
+            "KITTY_LISTEN_ON",
+            "WEZTERM_PANE",
+            "ITERM_SESSION_ID",
+            "COLORFGBG",
+            "TERMINFO",
+            "TERMINFO_DIRS",
         ] {
             request.environment.push((name.into(), "unsafe".into()));
         }
         request.environment.retain(|(name, _)| name != "PATH");
         request
             .environment
-            .push(("TERMINAL_LEAK_DESCRIPTOR".into(), leaked.as_raw_fd().to_string()));
+            .push(("TERMINAL_LEAK_DESCRIPTOR".into(), leaked.as_raw_fd().to_string().into()));
+        let test_path = std::env::var_os("PATH").expect("test process needs PATH");
+        let expected_path = std::env::join_paths(
+            std::env::split_paths(&test_path).filter(|path| path.is_absolute()),
+        )
+        .expect("test PATH must be representable");
+        let mut inherited_path = std::ffi::OsString::from(".::relative:");
+        inherited_path.push(test_path);
+        use std::os::unix::ffi::OsStringExt;
         request.environment.extend([
-            ("PATH".into(), ".::relative:/usr/bin:/bin".into()),
+            ("PATH".into(), inherited_path),
+            ("TERMINAL_EXPECTED_PATH".into(), expected_path),
+            ("TERMINAL_NON_UTF8".into(), std::ffi::OsString::from_vec(vec![0xff])),
             ("SSH_AUTH_SOCK".into(), "/socket/preserved".into()),
             ("TERMINAL_INSPECTION".into(), "inspect".into()),
         ]);
+        let debug = format!("{request:?}");
+        assert!(!debug.contains("SSH_AUTH_SOCK") && !debug.contains("/socket/preserved"));
         let session = Session::spawn_resolved(request, shell()).unwrap();
         let fixture = Fixture { session, directory };
         let controller = fixture.session.shared.controller.lock().clone().unwrap();
@@ -202,7 +238,7 @@ mod lifecycle {
         let executable = std::env::current_exe().unwrap();
         let quoted = executable.to_str().unwrap().replace('\'', "'\\''");
         fixture.command(&format!(
-            "'{quoted}' --exact session::lifecycle::child_inspection_entry --nocapture"
+            "'{quoted}' --exact session::lifecycle::child_inspection_entry --ignored --nocapture"
         ));
         fixture.wait_text("CHILD_INSPECTED4378");
         fixture.command("exit 7");
@@ -324,7 +360,10 @@ mod lifecycle {
         for columns in [0, 1, crate::limits::MAX_COLUMNS + 1] {
             let mut invalid = request(directory.path());
             invalid.size.columns = columns;
-            assert!(Session::spawn_resolved(invalid, shell()).is_err());
+            let error =
+                Session::spawn_resolved(invalid, shell()).err().expect("invalid grid refused");
+            assert_eq!(error.code(), "terminal_invalid_grid_size");
+            assert_eq!(error.class(), shared_errors::ErrorClass::InvalidInput);
         }
     }
 
@@ -340,7 +379,9 @@ mod lifecycle {
         session.set_palette(crate::screen::TerminalPalette::default());
         assert!(session.change().screen_updated);
         assert!(session.paste("printf 'CONFIRMED4378\\n'\n").unwrap().is_some());
-        assert!(session.send_text("one\ntwo").is_err());
+        let error = session.send_text("one\ntwo").unwrap_err();
+        assert_eq!(error.code(), "terminal_text_requires_confirmation");
+        assert_eq!(error.class(), shared_errors::ErrorClass::InvalidInput);
         session.send_text("printf 'CONFIRMED4378\\n'").unwrap();
         session
             .send_key(crate::keys::KeyPress {
@@ -349,9 +390,21 @@ mod lifecycle {
             })
             .unwrap();
         fixture.wait_text("CONFIRMED4378");
-        assert!(session.find("CONFIRMED4378", crate::screen::FindDirection::Forward).is_some());
-        assert!(session.find("CONFIRMED4378", crate::screen::FindDirection::Backward).is_some());
-        assert!(session.find(&"a".repeat(257), crate::screen::FindDirection::Forward).is_none());
+        assert!(
+            session
+                .find("CONFIRMED4378", crate::screen::FindDirection::Forward, None)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            session
+                .find("CONFIRMED4378", crate::screen::FindDirection::Backward, None)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            session.find(&"a".repeat(257), crate::screen::FindDirection::Forward, None).is_err()
+        );
         session.select(crate::keys::SelectionChange::Clear).unwrap();
         assert!(session.selected_text().is_none());
         session.scroll(crate::keys::ScrollBy::Top).unwrap();
@@ -382,7 +435,172 @@ mod lifecycle {
     }
 
     #[test]
-    fn output_with_snapshots_obeys_a_generous_lock_budget() {
+    fn close_signals_the_foreground_job_and_reaps_the_shell() {
+        let fixture = Fixture::new();
+        let job_directory = fixture.directory.path().join("job");
+        std::fs::create_dir(&job_directory).unwrap();
+        fixture.command("trap ':' HUP; set -m; /bin/sh -c 'cd job || exit 127; trap \"printf received > ../job-hup; exit 0\" HUP; printf \"JOB_READY4378\\n\"; while :; do :; done'");
+        fixture.wait_text("JOB_READY4378");
+        let controller = fixture.session.shared.controller.lock().clone().unwrap();
+        let group = crate::foreground::foreground_group(controller.as_fd()).unwrap().unwrap();
+        assert_ne!(group, fixture.session.shared.child_pid);
+        assert!(fixture.session.running_program().unwrap().is_some());
+        assert_eq!(
+            fixture.session.working_directory().unwrap(),
+            fixture.directory.path().canonicalize().unwrap()
+        );
+        fixture.finish();
+        assert_eq!(
+            std::fs::read_to_string(fixture.directory.path().join("job-hup")).unwrap(),
+            "received"
+        );
+    }
+
+    #[test]
+    fn ended_shell_keeps_scrollback_selection_search_and_snapshot() {
+        let fixture = Fixture::new();
+        fixture.command(
+            "i=0; while [ $i -lt 100 ]; do printf 'saved4378\\n'; i=$((i+1)); done; exit 7",
+        );
+        let began = Instant::now();
+        while !fixture.session.shared.child.lock().reaped {
+            assert!(began.elapsed() < DEADLINE);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let session = &fixture.session;
+        session.scroll(crate::keys::ScrollBy::Top).unwrap();
+        let mut snapshot = ScreenSnapshot::default();
+        session.snapshot(&mut snapshot);
+        assert!(snapshot.display_offset > 0);
+        let hit = session
+            .find("saved4378", crate::screen::FindDirection::Forward, None)
+            .unwrap()
+            .unwrap();
+        session
+            .select(crate::keys::SelectionChange::Start {
+                kind: crate::keys::SelectionKind::Simple,
+                column: hit.start_column,
+                row: hit.line,
+            })
+            .unwrap();
+        session
+            .select(crate::keys::SelectionChange::Extend {
+                column: hit.end_column - 1,
+                row: hit.line,
+            })
+            .unwrap();
+        assert_eq!(session.selected_text().as_deref(), Some("saved4378"));
+        session.snapshot(&mut snapshot);
+        assert_eq!(
+            snapshot.cells.len(),
+            usize::from(snapshot.columns) * usize::from(snapshot.rows)
+        );
+        session.scroll(crate::keys::ScrollBy::Bottom).unwrap();
+        session.snapshot(&mut snapshot);
+        assert_eq!(snapshot.display_offset, 0);
+        session.resize(crate::session::GridSize { columns: 80, ..crate::size() }).unwrap();
+        session.snapshot(&mut snapshot);
+        assert_eq!(snapshot.columns, 80);
+        assert!(session.running_program().unwrap().is_none());
+        assert!(matches!(
+            session.send_text("x"),
+            Err(shared_errors::Error::Terminal { reason: shared_errors::TerminalError::Ended })
+        ));
+    }
+
+    #[test]
+    fn held_sync_update_releases_through_session_notification_without_more_output() {
+        let fixture = Fixture::new();
+        fixture.session.change();
+        let mut notified = std::pin::pin!(fixture.session.changed());
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        while std::future::Future::poll(notified.as_mut(), &mut context).is_ready() {
+            notified.set(fixture.session.changed());
+        }
+        fixture.command("printf '\\033[?2026hSYNC_HELD4378'");
+        let began = Instant::now();
+        loop {
+            if std::future::Future::poll(notified.as_mut(), &mut context).is_ready() {
+                let released = fixture.session.shared.screen.lock().sync_wait().is_none();
+                if released
+                    && fixture.text().contains("SYNC_HELD4378")
+                    && fixture.session.change().screen_updated
+                {
+                    break;
+                }
+                notified.set(fixture.session.changed());
+            }
+            assert!(began.elapsed() < DEADLINE);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        fixture.finish();
+    }
+
+    #[test]
+    fn search_continues_wraps_and_finishes_while_output_arrives() {
+        let fixture = Fixture::new();
+        super::feed(
+            &fixture.session.shared,
+            &b"history\r\n".repeat(crate::limits::SCROLLBACK_LINES),
+        );
+        super::feed(&fixture.session.shared, b"\x1b[1;1Hneedle4378 needle4378");
+        let shared = Arc::clone(&fixture.session.shared);
+        let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&writes);
+        let stop = Arc::new(AtomicBool::new(false));
+        let finished = Completion(Arc::clone(&stop));
+        let worker = std::thread::spawn(move || {
+            let began = Instant::now();
+            while !stop.load(Ordering::Acquire) && began.elapsed() < DEADLINE {
+                super::feed(&shared, b"\x1b[24;1Hongoing");
+                count.fetch_add(1, Ordering::Release);
+                std::thread::yield_now();
+            }
+        });
+        while writes.load(Ordering::Acquire) == 0 {
+            std::thread::yield_now();
+        }
+        let session = &fixture.session;
+        use crate::screen::FindDirection::{Backward, Forward};
+        let began = Instant::now();
+        for _ in 0..10 {
+            let first = session.find("needle4378", Forward, None).unwrap().unwrap();
+            let second = session.find("needle4378", Forward, Some(first)).unwrap().unwrap();
+            assert_eq!(first.line, second.line);
+            assert!(first.start_column < second.start_column);
+            assert_eq!(session.find("needle4378", Forward, Some(second)).unwrap(), Some(first));
+            assert_eq!(session.find("needle4378", Backward, None).unwrap(), Some(second));
+            assert_eq!(session.find("needle4378", Backward, Some(second)).unwrap(), Some(first));
+            assert_eq!(session.find("needle4378", Backward, Some(first)).unwrap(), Some(second));
+            assert!(session.find("absent4378", Forward, None).unwrap().is_none());
+        }
+        assert!(began.elapsed() < DEADLINE);
+        assert!(writes.load(Ordering::Acquire) > 1);
+        assert!(matches!(
+            session.find("", Forward, None),
+            Err(shared_errors::Error::Terminal {
+                reason: shared_errors::TerminalError::InvalidSearch
+            })
+        ));
+        assert!(matches!(
+            session.find(&"é".repeat(crate::limits::MAX_SEARCH_QUERY_CHARS + 1), Forward, None),
+            Err(shared_errors::Error::Terminal {
+                reason: shared_errors::TerminalError::InvalidSearch
+            })
+        ));
+        assert!(
+            session
+                .find(&"é".repeat(crate::limits::MAX_SEARCH_QUERY_CHARS), Forward, None)
+                .unwrap()
+                .is_none()
+        );
+        drop(finished);
+        worker.join().unwrap();
+        fixture.finish();
+    }
+
+    #[test]
+    fn output_with_snapshots_completes_under_a_generous_stall_bound() {
         let fixture = Fixture::new();
         let shared = Arc::clone(&fixture.session.shared);
         let done = Arc::new(AtomicBool::new(false));
@@ -425,7 +643,8 @@ mod lifecycle {
             assert!(
                 fixture
                     .session
-                    .find("NO_MATCH4378", crate::screen::FindDirection::Forward)
+                    .find("NO_MATCH4378", crate::screen::FindDirection::Forward, None)
+                    .unwrap()
                     .is_none()
             );
             population += 1;
@@ -437,9 +656,9 @@ mod lifecycle {
         assert!(fixture.text().contains("COMPLETE4378"));
     }
     #[test]
-    fn cat_echo_and_change_notification_have_a_generous_latency_bound() {
+    fn cat_round_trip_and_change_notification_have_a_generous_stall_bound() {
         let fixture = Fixture::new();
-        fixture.command("printf 'CAT_READY4378\\n'; cat");
+        fixture.command("command -v cat >/dev/null || { printf 'MISSING_CAT4378\\n'; exit 127; }; stty -echo || exit 127; printf 'CAT_READY4378\\n'; cat");
         fixture.wait_text("CAT_READY4378");
         let mut elapsed = Vec::new();
         for index in 0..20 {
@@ -476,10 +695,10 @@ mod crash_checks {
     }
 
     #[test]
+    #[ignore = "subprocess helper"]
     fn crash_owner_entry() {
-        let Ok(directory) = std::env::var("TERMINAL_CRASH_DIRECTORY") else {
-            return;
-        };
+        let directory =
+            std::env::var("TERMINAL_CRASH_DIRECTORY").expect("crash helper requires its directory");
         let directory = std::path::PathBuf::from(directory);
         let session = super::Session::spawn_resolved(
             super::SpawnRequest {
@@ -487,9 +706,9 @@ mod crash_checks {
                 size: crate::size(),
                 descriptor_limit: Some(64),
                 environment: vec![
-                    ("PATH".into(), "/usr/bin:/bin".into()),
+                    ("PATH".into(), std::env::var_os("PATH").expect("test process needs PATH")),
                     ("HOME".into(), directory.join("no-home").to_str().unwrap().into()),
-                    ("PS1".into(), String::new()),
+                    ("PS1".into(), std::ffi::OsString::new()),
                 ],
             },
             crate::shell::ResolvedShell { executable: "/bin/sh".into(), arg0: "sh".into() },
@@ -508,15 +727,17 @@ mod crash_checks {
 
     #[test]
     fn killing_the_owner_closes_the_controlling_terminal() {
-        let directory = tempfile::Builder::new()
-            .prefix("terminal-crash-")
-            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
-            .unwrap();
+        let directory = tempfile::Builder::new().prefix("terminal-crash-").tempdir().unwrap();
         let mut owner = Owner(
             Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "session::crash_checks::crash_owner_entry", "--nocapture"])
+                .args([
+                    "--exact",
+                    "session::crash_checks::crash_owner_entry",
+                    "--ignored",
+                    "--nocapture",
+                ])
                 .env_clear()
-                .env("PATH", "/usr/bin:/bin")
+                .env("PATH", std::env::var_os("PATH").expect("test process needs PATH"))
                 .env("TERMINAL_CRASH_DIRECTORY", directory.path())
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())

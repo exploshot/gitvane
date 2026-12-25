@@ -3,6 +3,7 @@ use super::*;
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         report_syntax_failures(&self.messages, cx);
+        self.prepare_ci(window, cx);
         let render_started = Instant::now();
         if self.dependency_config_focus_pending {
             self.dependency_config_focus_pending = false;
@@ -181,6 +182,7 @@ impl Render for RepositoryView {
             .children(self.dependency_config_modal(cx))
             .children(self.dependency_fix_modal(cx))
             .children(self.switch_dialog_modal(cx))
+            .children(self.ci_overlays(cx))
             .children(self.preview_host.read(cx).preview_modal(
                 &super::super::pull_request_preview::PullRequestPreviewHost::handler(
                     &self.preview_host,

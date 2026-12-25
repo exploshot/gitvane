@@ -433,7 +433,7 @@ fn request_dto(value: domain::ChangeRequest) -> ProviderChangeRequest {
     }
 }
 
-fn job_log_dto(value: domain::JobLog) -> ProviderJobLog {
+pub fn job_log_dto(value: domain::JobLog) -> ProviderJobLog {
     ProviderJobLog {
         check_id: value.check_id,
         lines: value

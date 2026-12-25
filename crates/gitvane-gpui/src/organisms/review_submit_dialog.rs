@@ -1,12 +1,12 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, FocusHandle, KeyDownEvent, Window, deferred};
+use gpui::{AnyElement, App, Div, FocusHandle, KeyDownEvent, Window};
 
 use crate::atoms::{ActionHandler, SurfaceVariant, section_title, surface};
 use crate::copy;
 use crate::element_ids::{
     REVIEW_SUBMIT_BODY_ID, REVIEW_SUBMIT_CANCEL_ID, REVIEW_SUBMIT_CONFIRM_ID,
 };
-use crate::molecules::{DraftEditor, FocusTrap, draft_editor};
+use crate::molecules::{DraftEditor, FocusTrap, draft_editor, window_layer};
 use crate::organisms::modal_frame;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::theme;
@@ -57,9 +57,8 @@ pub fn review_submit_dialog(
     on_key: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     on_action: &ReviewHandler,
 ) -> AnyElement {
-    deferred(
+    window_layer(
         modal_frame(review_submit_panel(dialog, on_action)).trap_focus(focus).on_key_down(on_key),
+        theme::MODAL_SHELL_PRIORITY,
     )
-    .with_priority(theme::MODAL_SHELL_PRIORITY)
-    .into_any_element()
 }

@@ -16,4 +16,8 @@ pub enum TerminalError {
     Ended,
     #[error("terminal search query is invalid")]
     InvalidSearch,
+    #[error("terminal grid size is invalid")]
+    InvalidGridSize,
+    #[error("terminal text requires paste confirmation")]
+    TextRequiresConfirmation,
 }

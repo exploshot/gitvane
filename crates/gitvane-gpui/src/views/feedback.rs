@@ -6,7 +6,7 @@ use gitvane_core::feedback;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent, Render, ScrollEvent,
-    ScrollHandle, WeakEntity, Window, deferred, div,
+    ScrollHandle, WeakEntity, Window, div,
 };
 use providers::feedback::validate_attachments;
 use shared_errors::Error;
@@ -25,7 +25,7 @@ use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{AttachedImage, FeedbackAction, FeedbackForm, FeedbackPending};
-use crate::molecules::{FocusTrap, dismissable_overlay};
+use crate::molecules::{FocusTrap, dismissable_overlay, window_layer};
 use crate::organisms::{FeedbackDialogProps, feedback_dialog};
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::jira_media::decode_image_within;
@@ -508,7 +508,7 @@ impl Render for FeedbackView {
             },
             cx,
         );
-        deferred(
+        window_layer(
             dismissable_overlay(
                 dialog,
                 cx.listener(|this, _: &MouseDownEvent, _, cx| this.close(cx)),
@@ -516,7 +516,7 @@ impl Render for FeedbackView {
             .trap_focus(&self.focus)
             .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| this.close(cx)))
             .on_scroll(cx.listener(|_, _: &ScrollEvent, _, cx| cx.notify())),
+            0,
         )
-        .into_any_element()
     }
 }

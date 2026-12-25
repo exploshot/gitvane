@@ -406,7 +406,9 @@ impl RepositoryView {
             RepositorySubview::Insights => {
                 self.insights.open();
                 self.load_insights(cx);
+                self.load_branch_ci(cx);
             }
+            RepositorySubview::Ci => self.show_ci(cx),
             RepositorySubview::Dependencies => self.load_dependency_inventory(cx),
         }
         cx.notify();
@@ -468,6 +470,7 @@ impl RepositoryView {
                 RepositorySubview::Stacks,
                 cx,
             ),
+            self.subview_segment(CI_OPEN_ID, copy::VIEW_CI, RepositorySubview::Ci, cx),
             self.subview_segment(
                 ISSUES_BUTTON_ID,
                 copy::ISSUES_TITLE,
@@ -938,6 +941,7 @@ impl RepositoryView {
             on_metric: &on_heat_metric,
         });
         let branch_drop = self.branch_drop_wiring(&entity);
+        let on_agent_run: RunOpen = Self::view_run(&entity);
         let branch_target = self.management.branch_form_sha();
         let history = commit_graph(
             &CommitGraph {
@@ -975,6 +979,7 @@ impl RepositoryView {
                     (sha, draft)
                 }),
                 bisect: self.bisect_marks(),
+                agent_marks: &self.agent_marks,
             },
             &CommitGraphHandlers {
                 on_select: &on_commit,
@@ -993,6 +998,7 @@ impl RepositoryView {
                 on_focus: &on_commit_focus,
                 on_reorder: &on_commit_reorder,
                 branch_drop: &branch_drop,
+                on_agent_run: &on_agent_run,
             },
         );
         let rows = commit_rows_scope(history, &self.rows_focus)
@@ -1029,6 +1035,7 @@ impl RepositoryView {
             self.load_before(cx);
         }
         self.sync_graph_heat(window, cx);
+        self.sync_agent_marks(cx);
     }
 
     pub(super) fn issues_scope(
@@ -1115,6 +1122,9 @@ impl RepositoryView {
                 RepositorySubview::Insights => {
                     Self::fixed_subview_body(self.subview, self.insights_panel(window, cx))
                         .into_any_element()
+                }
+                RepositorySubview::Ci => {
+                    Self::fixed_subview_body(self.subview, self.ci_panel(cx)).into_any_element()
                 }
                 RepositorySubview::Dependencies => {
                     self.history_scopes.dependencies.clone().cached(fill_style()).into_any_element()

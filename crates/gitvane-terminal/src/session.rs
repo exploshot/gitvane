@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,9 +14,8 @@ use crate::foreground;
 use crate::guard::FilteredPiece;
 use crate::keys::{self, KeyOutcome, KeyPress, MouseReport, ScrollBy, SelectionChange};
 use crate::limits::{
-    ADVANCE_BYTES, INPUT_QUEUE_BYTES, IO_INTERVAL, LOCK_BUDGET, MAX_COLUMNS, MAX_ROWS,
-    MAX_SEARCH_QUERY_BYTES, MIN_COLUMNS, MIN_ROWS, READ_BYTES, RESIZE_INTERVAL, SEARCH_BATCH_LINES,
-    TERMINAL_CLOSE_GRACE,
+    ADVANCE_BYTES, INPUT_QUEUE_BYTES, LOCK_BUDGET, MAX_COLUMNS, MAX_ROWS, MAX_SEARCH_QUERY_CHARS,
+    MIN_COLUMNS, MIN_ROWS, READ_BYTES, RESIZE_INTERVAL, SEARCH_BATCH_LINES, TERMINAL_CLOSE_GRACE,
 };
 use crate::links::TerminalLink;
 use crate::paste;
@@ -38,22 +38,29 @@ fn validate_grid_size(size: GridSize) -> Result<GridSize, Error> {
         || size.cell_width == 0
         || size.cell_height == 0
     {
-        return Err(Error::Terminal {
-            reason: TerminalError::Pty {
-                operation: "grid_size",
-                kind: std::io::ErrorKind::InvalidInput,
-            },
-        });
+        return Err(Error::Terminal { reason: TerminalError::InvalidGridSize });
     }
     Ok(size)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SpawnRequest {
     pub directory: PathBuf,
     pub size: GridSize,
     pub descriptor_limit: Option<u64>,
-    pub environment: Vec<(String, String)>,
+    pub environment: Vec<(OsString, OsString)>,
+}
+
+impl std::fmt::Debug for SpawnRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SpawnRequest")
+            .field("directory", &self.directory)
+            .field("size", &self.size)
+            .field("descriptor_limit", &self.descriptor_limit)
+            .field("environment_count", &self.environment.len())
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,18 +196,24 @@ fn signal_groups(
         return Ok(());
     }
     let own_group = rustix::process::getpgrp();
-    let foreground =
-        foreground::foreground_group(controller.as_fd()).map_err(std::io::Error::other)?;
-    let foreground = foreground.filter(|group| *group != shared.child_pid);
+    let (foreground, mut first_error) = match foreground::foreground_group(controller.as_fd()) {
+        Ok(group) => (group.filter(|group| *group != shared.child_pid), None),
+        Err(error) => (None, Some(std::io::Error::other(error))),
+    };
     for group in [foreground, Some(shared.child_pid)].into_iter().flatten() {
         if group != own_group {
             match kill_process_group(group, signal) {
                 Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-                Err(error) => return Err(error.into()),
+                Err(error) => {
+                    first_error.get_or_insert_with(|| error.into());
+                }
             }
         }
     }
-    Ok(())
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 struct IoLifetime {
@@ -215,21 +228,15 @@ impl Drop for IoLifetime {
         self.shared.controller.lock().take();
         self.shared.closing.store(true, Ordering::Release);
         *self.shared.input.lock() = crate::input::InputQueue::default();
-        let shared = Arc::clone(&self.shared);
-        let controller = Arc::clone(&self.controller);
-        let escalated = self.escalated;
-        std::thread::spawn(move || {
-            let _ = signal_groups(&shared, &controller, Signal::HUP);
-            let _ = signal_groups(&shared, &controller, Signal::CONT);
-            if !escalated && shared.child.lock().ended.is_none() {
-                std::thread::sleep(TERMINAL_CLOSE_GRACE);
-                let _ = signal_groups(&shared, &controller, Signal::KILL);
-            }
-            drop(controller);
-            shared.child.lock().io_finished = true;
-            shared.io_finished.notify_all();
-            notify(&shared);
-        });
+        let _ = signal_groups(&self.shared, &self.controller, Signal::HUP);
+        let _ = signal_groups(&self.shared, &self.controller, Signal::CONT);
+        if !self.escalated && self.shared.child.lock().ended.is_none() {
+            std::thread::sleep(TERMINAL_CLOSE_GRACE);
+            let _ = signal_groups(&self.shared, &self.controller, Signal::KILL);
+        }
+        self.shared.child.lock().io_finished = true;
+        self.shared.io_finished.notify_all();
+        notify(&self.shared);
     }
 }
 
@@ -241,7 +248,7 @@ fn reader_loop(lifetime: &mut IoLifetime) -> std::io::Result<()> {
     let mut events = polling::Events::new();
     let mut close_deadline = None;
     let mut drain_deadline = None;
-    let mut last_resize = Instant::now() - RESIZE_INTERVAL;
+    let mut last_resize: Option<Instant> = None;
     loop {
         if shared.closing.load(Ordering::Acquire) && close_deadline.is_none() {
             signal_groups(shared, &lifetime.controller, Signal::HUP)?;
@@ -253,12 +260,12 @@ fn reader_loop(lifetime: &mut IoLifetime) -> std::io::Result<()> {
             lifetime.escalated = true;
             return Ok(());
         }
-        if last_resize.elapsed() >= RESIZE_INTERVAL
+        if last_resize.is_none_or(|last| last.elapsed() >= RESIZE_INTERVAL)
             && let Some(size) = shared.resize.lock().take()
         {
             pty::resize_pty(controller, size).map_err(std::io::Error::other)?;
             shared.screen.lock().resize(size);
-            last_resize = Instant::now();
+            last_resize = Some(Instant::now());
             notify(shared);
         }
         let ended = shared.child.lock().ended.is_some();
@@ -269,10 +276,6 @@ fn reader_loop(lifetime: &mut IoLifetime) -> std::io::Result<()> {
             return Ok(());
         }
         match retry_on_intr(|| rustix::io::read(controller, &mut buffer)) {
-            Ok(0) | Err(rustix::io::Errno::IO) if close_deadline.is_some() => {
-                std::thread::sleep(IO_INTERVAL);
-                continue;
-            }
             Ok(0) | Err(rustix::io::Errno::IO) => return Ok(()),
             Ok(count) => {
                 if close_deadline.is_none() {
@@ -307,7 +310,19 @@ fn reader_loop(lifetime: &mut IoLifetime) -> std::io::Result<()> {
         let writable = !shared.input.lock().is_empty() && close_deadline.is_none() && !ended;
         shared.poller.modify(controller, polling::Event::new(0, true, writable))?;
         events.clear();
-        match shared.poller.wait(&mut events, Some(IO_INTERVAL)) {
+        let resize_deadline = if shared.resize.lock().is_some() {
+            last_resize.map(|last| last + RESIZE_INTERVAL)
+        } else {
+            None
+        };
+        let sync_wait = shared.screen.lock().sync_wait();
+        let timeout = [close_deadline, drain_deadline, resize_deadline]
+            .into_iter()
+            .flatten()
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+            .chain(sync_wait)
+            .min();
+        match shared.poller.wait(&mut events, timeout) {
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
             Err(error) => return Err(error),
@@ -332,8 +347,10 @@ fn waiter_loop(shared: &SharedState) {
             SessionEndReason::Failed { kind: std::io::Error::from(error).kind() }
         }
     });
+    drop(child);
     notify(shared);
     let _ = shared.poller.notify();
+    let mut child = shared.child.lock();
     while !child.io_finished {
         shared.io_finished.wait(&mut child);
     }
@@ -348,6 +365,7 @@ fn waiter_loop(shared: &SharedState) {
         }
     }
     child.reaped = true;
+    drop(child);
     notify(shared);
 }
 
@@ -421,20 +439,39 @@ impl Session {
             pending_bell: AtomicBool::new(false),
             directory,
         });
-        std::thread::spawn({
-            let mut lifetime =
-                IoLifetime { shared: Arc::clone(&shared), controller, escalated: false };
+        let reader = std::thread::Builder::new().spawn({
+            let shared = Arc::clone(&shared);
+            let controller = Arc::clone(&controller);
             move || {
+                let mut lifetime = IoLifetime { shared, controller, escalated: false };
                 if reader_loop(&mut lifetime).is_err() {
                     lifetime.shared.closing.store(true, Ordering::Release);
                     notify(&lifetime.shared);
                 }
             }
         });
-        std::thread::spawn({
+        let reader = match reader {
+            Ok(reader) => reader,
+            Err(error) => {
+                drop(IoLifetime { shared: Arc::clone(&shared), controller, escalated: false });
+                waiter_loop(&shared);
+                return Err(Error::Terminal {
+                    reason: TerminalError::Spawn { operation: "reader_thread", kind: error.kind() },
+                });
+            }
+        };
+        if let Err(error) = std::thread::Builder::new().spawn({
             let shared = Arc::clone(&shared);
             move || waiter_loop(&shared)
-        });
+        }) {
+            shared.closing.store(true, Ordering::Release);
+            let _ = shared.poller.notify();
+            let _ = reader.join();
+            waiter_loop(&shared);
+            return Err(Error::Terminal {
+                reason: TerminalError::Spawn { operation: "waiter_thread", kind: error.kind() },
+            });
+        }
         Ok(Self { shared })
     }
 
@@ -446,8 +483,12 @@ impl Session {
     }
 
     pub fn resize(&self, size: GridSize) -> Result<(), Error> {
-        self.ensure_running()?;
         let size = validate_grid_size(size)?;
+        if self.shared.closing.load(Ordering::Acquire) || self.shared.child.lock().ended.is_some() {
+            self.shared.screen.lock().resize(size);
+            notify(&self.shared);
+            return Ok(());
+        }
         *self.shared.resize.lock() = Some(size);
         self.shared.poller.notify().map_err(|error| io_error("wake_resize", error))?;
         Ok(())
@@ -463,46 +504,40 @@ impl Session {
         validate_input_size(text)?;
         let sanitized = paste::sanitize_paste(text);
         if paste::needs_confirmation(&sanitized).is_some() {
-            return Err(io_error(
-                "text_requires_confirmation",
-                std::io::ErrorKind::InvalidInput.into(),
-            ));
+            return Err(Error::Terminal { reason: TerminalError::TextRequiresConfirmation });
         }
         write_raw(&self.shared, sanitized.as_bytes())
     }
 
     pub fn running_program(&self) -> Result<Option<String>, Error> {
-        self.ensure_running()?;
-        let controller = self
-            .shared
-            .controller
-            .lock()
-            .clone()
-            .ok_or(Error::Terminal { reason: TerminalError::Ended })?;
+        let controller = self.shared.controller.lock().clone();
+        let Some(controller) = controller else {
+            return Ok(None);
+        };
         let child = self.shared.child.lock();
-        if child.reaped {
-            return Err(Error::Terminal { reason: TerminalError::Ended });
-        }
-        let pid = foreground::foreground_pid(controller.as_fd())?;
-        if pid == self.shared.child_pid {
+        if child.ended.is_some() || self.shared.closing.load(Ordering::Acquire) {
             return Ok(None);
         }
-        foreground::process_name(pid)
-            .map(Some)
-            .ok_or_else(|| io_error("process_name", std::io::ErrorKind::NotFound.into()))
+        let group = foreground::foreground_group(controller.as_fd())?;
+        let Some(group) = group else {
+            return Ok(None);
+        };
+        if group == self.shared.child_pid {
+            return Ok(None);
+        }
+        foreground::group_process_name(group)
     }
 
     pub fn working_directory(&self) -> Result<PathBuf, Error> {
         let controller = self.shared.controller.lock().clone();
-        let Some(controller) = controller else {
+        let Some(_controller) = controller else {
             return Ok(self.shared.directory.clone());
         };
         let child = self.shared.child.lock();
         if child.reaped {
             return Ok(self.shared.directory.clone());
         }
-        let pid = foreground::foreground_pid(controller.as_fd())?;
-        foreground::process_working_directory(pid)
+        foreground::process_working_directory(self.shared.child_pid)
             .ok_or_else(|| io_error("working_directory", std::io::ErrorKind::NotFound.into()))
     }
 
@@ -531,14 +566,12 @@ impl Session {
     }
 
     pub fn scroll(&self, amount: ScrollBy) -> Result<(), Error> {
-        self.ensure_running()?;
         self.shared.screen.lock().scroll(amount);
         notify(&self.shared);
         Ok(())
     }
 
     pub fn select(&self, change: SelectionChange) -> Result<(), Error> {
-        self.ensure_running()?;
         self.shared.screen.lock().select(change);
         notify(&self.shared);
         Ok(())
@@ -577,29 +610,54 @@ impl Session {
         write_raw(&self.shared, &bytes)
     }
 
-    pub fn find(&self, query: &str, direction: FindDirection) -> Option<FindHit> {
-        if query.is_empty() || query.chars().count() > MAX_SEARCH_QUERY_BYTES {
-            return None;
+    pub fn find(
+        &self,
+        query: &str,
+        direction: FindDirection,
+        from: Option<FindHit>,
+    ) -> Result<Option<FindHit>, Error> {
+        if query.is_empty() || query.chars().count() > MAX_SEARCH_QUERY_CHARS {
+            return Err(Error::Terminal { reason: TerminalError::InvalidSearch });
         }
-        let (top, bottom, revision) = {
+        let (top, bottom) = {
             let screen = self.shared.screen.lock();
-            (screen.topmost_line(), screen.bottommost_line(), screen.revision())
+            (screen.topmost_line(), screen.bottommost_line())
         };
         let lines: Vec<i32> = match direction {
             FindDirection::Forward => (top..=bottom).collect(),
             FindDirection::Backward => (top..=bottom).rev().collect(),
         };
-        for batch in lines.chunks(SEARCH_BATCH_LINES) {
-            let screen = self.shared.screen.lock();
-            if screen.revision() != revision {
-                return None;
+        let start = from.map(|hit| (hit.line, hit.start_column));
+        for wrapped in [false, true] {
+            if wrapped && from.is_none() {
+                break;
             }
-            if let Some(hit) = screen.find_in_lines(query, batch.iter().copied()) {
-                return Some(hit);
+            for batch in lines.chunks(SEARCH_BATCH_LINES) {
+                let screen = self.shared.screen.lock();
+                for &line in batch {
+                    let hits = screen.find_in_line(query, line);
+                    let mut hits = hits.into_iter().filter(|hit| {
+                        let point = (hit.line, hit.start_column);
+                        match (start, direction, wrapped) {
+                            (None, _, _) => true,
+                            (Some(start), FindDirection::Forward, false) => point > start,
+                            (Some(start), FindDirection::Forward, true) => point <= start,
+                            (Some(start), FindDirection::Backward, false) => point < start,
+                            (Some(start), FindDirection::Backward, true) => point >= start,
+                        }
+                    });
+                    let hit = match direction {
+                        FindDirection::Forward => hits.next(),
+                        FindDirection::Backward => hits.next_back(),
+                    };
+                    if hit.is_some() {
+                        return Ok(hit);
+                    }
+                }
+                MutexGuard::unlock_fair(screen);
             }
-            MutexGuard::unlock_fair(screen);
         }
-        None
+        Ok(None)
     }
 
     pub fn links_in_line(&self, line: i32) -> Vec<TerminalLink> {

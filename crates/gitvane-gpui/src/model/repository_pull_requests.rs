@@ -1029,6 +1029,10 @@ impl RepositoryPullRequestsModel {
         self.syncing
     }
 
+    pub fn settled_unlinked(&self) -> bool {
+        !self.loading && self.repository.is_none() && self.body.is_some()
+    }
+
     pub fn begin_load(&mut self) -> u64 {
         self.repository = None;
         self.sync_wanted = false;

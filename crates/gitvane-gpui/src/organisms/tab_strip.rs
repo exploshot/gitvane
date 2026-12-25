@@ -19,11 +19,11 @@ use crate::element_ids::{
     TAB_STRIP_SCROLL_ID, TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_menu_selected_selector,
     tab_repository_id,
 };
-use crate::model::{ChromeAction, TabStatus, WindowControlAction};
+use crate::model::{ChromeAction, TabStatus};
 use crate::molecules::{
     DropdownAlign, OverflowItem, OverflowMenu, TabRepository, WindowControlHandler, WorkspaceTab,
-    dropdown_host, icon_menu_row, overflow_menu, perform_window_control, split_button,
-    window_controls, workspace_tab,
+    dropdown_host, icon_menu_row, overflow_menu, split_button, title_bar_press, window_controls,
+    window_drag_exempt, workspace_tab,
 };
 use crate::shortcuts::OpenCommandPalette;
 use crate::theme::{self, ThemeStyle};
@@ -132,10 +132,6 @@ fn tabs(props: &TabStrip) -> Vec<Tab> {
             close: ChromeAction::CloseTab(index),
         })
         .collect()
-}
-
-fn window_drag_exempt<E: InteractiveElement + IntoElement>(element: E) -> E {
-    element.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div {
@@ -317,13 +313,7 @@ pub fn tab_strip(
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface))
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count == 2 {
-                perform_window_control(WindowControlAction::ToggleMaximize, window)
-            } else {
-                window.start_window_move()
-            }
-        })
+        .on_mouse_down(MouseButton::Left, |event, window, _| title_bar_press(event, window))
         .child(window_drag_exempt(navigation(&props, on_action)))
         .children(overflow.map(window_drag_exempt))
         .child(scrollbar_frame_x(
@@ -333,7 +323,5 @@ pub fn tab_strip(
         ))
         .child(window_drag_exempt(search_trigger(props.search_hint.clone())))
         .child(window_drag_exempt(open_button(props.source_menu_open, props.opening, on_action)))
-        .children(
-            window_controls(props.decorations, props.maximized, on_window).map(window_drag_exempt),
-        )
+        .children(window_controls(props.decorations, props.maximized, on_window))
 }

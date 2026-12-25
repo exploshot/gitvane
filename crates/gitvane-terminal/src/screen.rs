@@ -1,7 +1,7 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use alacritty_terminal::event::{Event as AlacrittyEvent, EventListener};
+use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
@@ -43,11 +43,11 @@ impl Timeout for NeverPendingTimeout {
 
 #[derive(Clone)]
 pub(crate) struct EventProxy {
-    sender: mpsc::Sender<AlacrittyEvent>,
+    sender: mpsc::Sender<Event>,
 }
 
 impl EventListener for EventProxy {
-    fn send_event(&self, event: AlacrittyEvent) {
+    fn send_event(&self, event: Event) {
         let _ = self.sender.send(event);
     }
 }
@@ -160,14 +160,13 @@ pub(crate) struct Screen {
     term: Term<EventProxy>,
     processor: AnsiProcessor<NeverPendingTimeout>,
     guard: Guard,
-    events: mpsc::Receiver<AlacrittyEvent>,
+    events: mpsc::Receiver<Event>,
     reply_queue: Vec<u8>,
     bell_pending: bool,
     sync_deadline: Option<Instant>,
     sync_active: bool,
     grid_size: GridSize,
     palette: TerminalPalette,
-    revision: u64,
 }
 
 impl Screen {
@@ -196,12 +195,7 @@ impl Screen {
             sync_active: false,
             grid_size,
             palette: TerminalPalette::default(),
-            revision: 0,
         }
-    }
-
-    pub(crate) fn revision(&self) -> u64 {
-        self.revision
     }
 
     pub(crate) fn set_palette(&mut self, palette: TerminalPalette) {
@@ -213,12 +207,11 @@ impl Screen {
     }
 
     pub(crate) fn advance_bytes(&mut self, bytes: &[u8]) {
-        self.revision = self.revision.wrapping_add(1);
         self.processor.advance(&mut self.term, bytes);
         self.drain_events();
     }
 
-    pub(crate) fn advance_mark(&mut self, mark: char) -> bool {
+    pub(crate) fn advance_mark(&mut self, mark: char) {
         let saturated = {
             let grid = self.term.grid();
             let point = grid.cursor.point;
@@ -237,14 +230,12 @@ impl Screen {
                 .is_some_and(|marks| marks.len() >= MAX_COMBINING_MARKS)
         };
         if saturated {
-            return false;
+            return;
         }
         let mut buffer = [0_u8; 4];
         let encoded = mark.encode_utf8(&mut buffer);
-        self.revision = self.revision.wrapping_add(1);
         self.processor.advance(&mut self.term, encoded.as_bytes());
         self.drain_events();
-        true
     }
 
     pub(crate) fn begin_sync(&mut self) {
@@ -295,9 +286,9 @@ impl Screen {
     fn drain_events(&mut self) {
         while let Ok(event) = self.events.try_recv() {
             match event {
-                AlacrittyEvent::Bell => self.bell_pending = true,
-                AlacrittyEvent::PtyWrite(text) => self.queue_reply(text.into_bytes()),
-                AlacrittyEvent::ColorRequest(index, format) => {
+                Event::Bell => self.bell_pending = true,
+                Event::PtyWrite(text) => self.queue_reply(text.into_bytes()),
+                Event::ColorRequest(index, format) => {
                     let rgb = match self.term.colors()[index] {
                         Some(color) => Some((color.r, color.g, color.b)),
                         None => self.palette.color(index),
@@ -310,7 +301,7 @@ impl Screen {
                             .into_bytes(),
                     );
                 }
-                AlacrittyEvent::TextAreaSizeRequest(format) => {
+                Event::TextAreaSizeRequest(format) => {
                     let response = format(alacritty_terminal::event::WindowSize {
                         num_lines: self.grid_size.rows,
                         num_cols: self.grid_size.columns,
@@ -325,7 +316,6 @@ impl Screen {
     }
 
     pub(crate) fn resize(&mut self, grid_size: GridSize) {
-        self.revision = self.revision.wrapping_add(1);
         self.grid_size = grid_size;
         let dimensions = GridDimensions {
             columns: usize::from(grid_size.columns),
@@ -391,22 +381,13 @@ impl Screen {
         self.term.grid().bottommost_line().0
     }
 
-    pub(crate) fn find_in_lines(
-        &self,
-        query: &str,
-        lines: impl Iterator<Item = i32>,
-    ) -> Option<FindHit> {
-        if query.is_empty() {
-            return None;
-        }
-        for line in lines {
-            let chars = self.row_chars(line);
-            let source = ColumnText::build(&chars);
-            if let Some((start, end)) = source.find_substring(query) {
-                return Some(FindHit { line, start_column: start, end_column: end });
-            }
-        }
-        None
+    pub(crate) fn find_in_line(&self, query: &str, line: i32) -> Vec<FindHit> {
+        let chars = self.row_chars(line);
+        ColumnText::build(&chars)
+            .find_substrings(query)
+            .into_iter()
+            .map(|(start_column, end_column)| FindHit { line, start_column, end_column })
+            .collect()
     }
 
     pub(crate) fn links_in_line(&self, line: i32) -> Vec<TerminalLink> {

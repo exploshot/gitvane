@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use gitvane_core::notifications::NightBuildTally;
 use gpui::{App, AppContext, AsyncApp, Entity};
 use shared_errors::Result;
 use workspace_runtime::build_window::DueBuildReport;
@@ -15,6 +16,7 @@ pub fn follow_due_builds(
     runtime: RepositoryRuntime,
     jobs: Entity<BackgroundJobs>,
     messages: Entity<MessageCentre>,
+    night_builds: Entity<NightBuildTally>,
     cx: &App,
 ) {
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -23,6 +25,7 @@ pub fn follow_due_builds(
             cx.background_executor().timer(theme::DUE_BUILD_INTERVAL).await;
             let (runtime, jobs, messages) = (runtime.clone(), jobs.clone(), messages.clone());
             let reported = reported.clone();
+            let night_builds = night_builds.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
                 let outcome = track_routine(
                     &jobs,
@@ -32,7 +35,8 @@ pub fn follow_due_builds(
                     |_| JobOutcome::Finished,
                     cx,
                 )
-                .await;
+                .await
+                .inspect(|report| night_builds.update(cx, |tally, _| tally.add(report)));
                 for line in failure_lines(outcome) {
                     if reported.update(cx, |reported, _| reported.insert(line.clone())) {
                         let detail = Some(line);

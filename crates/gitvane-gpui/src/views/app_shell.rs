@@ -4,6 +4,7 @@ mod tabs;
 mod terminal;
 
 mod account_watch;
+mod notifications;
 mod palette;
 
 use std::cell::RefCell;
@@ -20,8 +21,8 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EntityId, FocusHandle, Focusable,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Point, Render,
-    ScrollHandle, SharedString, Stateful, StyleRefinement, Subscription, WeakEntity, Window,
-    deferred, div, px, rgb,
+    ScrollHandle, SharedString, Stateful, StyleRefinement, Subscription, WeakEntity, Window, div,
+    px, rgb,
 };
 use providers::avatar::AvatarFetcher;
 
@@ -47,15 +48,15 @@ use crate::model::{
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
     ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind, SettingsDestination,
     ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm,
-    SourceKind, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus,
-    TaskBase, TerminalEndReason, TerminalOpenRequest, TerminalPanelAction, TerminalTab,
+    SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel, TabRect,
+    TabStatus, TaskBase, TerminalEndReason, TerminalOpenRequest, TerminalPanelAction, TerminalTab,
     TerminalTabId, TerminalTabStatus, TerminalTabs, WizardStep, default_clone_folder, is_browsable,
     local_listing_error, repository_display, terminal_palette_colors, unavailable_line,
     unavailable_reason,
 };
 use crate::molecules::{
     FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
-    perform_window_control, window_resize_edges,
+    perform_window_control, window_layer, window_resize_edges,
 };
 use crate::organisms::{
     ModalSections, ModalShell, PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab,
@@ -211,6 +212,13 @@ impl OpenRepository {
         }
     }
 
+    fn review_key(&self) -> Option<(String, u64)> {
+        match &self.body {
+            TabBody::Review { key, .. } => Some((key.remote_id().to_owned(), key.number())),
+            TabBody::Repository { .. } => None,
+        }
+    }
+
     fn review(&self) -> Option<&Entity<ReviewView>> {
         match &self.body {
             TabBody::Review { view, .. } => Some(view),
@@ -272,9 +280,11 @@ pub struct AppShell {
     agents: Option<Entity<AgentsView>>,
     focus_agents: bool,
     tab_agents: Option<(PathBuf, usize)>,
+    run_states: Vec<(AgentRunId, &'static str)>,
     store: Option<Arc<SqlStore>>,
     backend: Option<ManagedBackend>,
     account_watch: Option<gpui::Task<()>>,
+    notices: notifications::NoticeState,
     palette: CommandPalette,
     palette_scroll: ScrollHandle,
     palette_input: Option<SearchInput>,
@@ -373,9 +383,11 @@ impl AppShell {
             agents: None,
             focus_agents: false,
             tab_agents: None,
+            run_states: Vec::new(),
             store: None,
             backend: None,
             account_watch: None,
+            notices: notifications::NoticeState::default(),
             palette: CommandPalette::default(),
             palette_scroll: ScrollHandle::new(),
             palette_input: None,
@@ -719,6 +731,15 @@ impl AppShell {
                 cx.notify();
             }
             let runs = agents.read(cx).run_rows();
+            if let SourceState::Ready(rows) = &runs {
+                let states = rows.iter().map(|row| (row.id, row.state_label)).collect();
+                if this.run_states != states {
+                    this.run_states = states;
+                    for view in this.open_repository_views() {
+                        view.update(cx, |view, cx| view.agent_runs_changed(cx));
+                    }
+                }
+            }
             this.dashboard.update(cx, |dashboard, cx| dashboard.set_agent_runs(runs, cx));
         })
         .detach();
@@ -1423,6 +1444,7 @@ impl AppShell {
             cx.notify();
         });
         let deactivated = cx.observe_window_activation(window, |this, window, cx| {
+            this.notices.set_window_in_front(window.is_window_active());
             if !window.is_window_active() {
                 this.cancel_tab_drag(cx);
             } else if let Some(view) = this.shown_repository_view().cloned() {
@@ -1433,6 +1455,7 @@ impl AppShell {
             window.focus(&this.root_focus, cx);
         });
         self.window_observers = Some((resized, deactivated, focus_lost));
+        self.follow_notifications(window, cx);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
                 cx.background_executor().timer(theme::REPO_PR_AUTO_SYNC_INTERVAL).await;
@@ -1616,6 +1639,7 @@ impl AppShell {
             RepositoryEvent::WorkingTreeChanged => {
                 this.dashboard.read(cx).refresh_path(watched.display().to_string())
             }
+            RepositoryEvent::Pushed(pushed) => this.follow_push(pushed.clone(), cx),
         })
         .detach();
         view

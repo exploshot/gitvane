@@ -252,6 +252,7 @@ impl RepositoryView {
             AccountAction::Edit(field, text) => form.set_text(field, text),
             AccountAction::Submit => self.submit_integration(cx),
             AccountAction::SignIn(_)
+            | AccountAction::PickTab(_)
             | AccountAction::CancelSignIn
             | AccountAction::OpenVerification
             | AccountAction::CopyCode

@@ -31,6 +31,7 @@ pub mod guest_manifest;
 pub mod microvm;
 pub mod model_pool_history;
 pub mod multiplan;
+pub mod notifications;
 pub mod preview;
 pub mod profile_writer;
 pub mod user_guest_layer;
@@ -101,6 +102,7 @@ pub mod resource_trust;
 mod validated_string;
 
 pub mod bisect;
+pub mod ci_runs;
 pub mod endpoint;
 pub mod history_purge;
 pub mod history_reorder;

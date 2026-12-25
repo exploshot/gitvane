@@ -126,8 +126,11 @@ fn lines_from_the_middle_of_a_key_are_not_passed_on() {
     assert!(!shown.complete);
     assert_eq!(shown.patch.as_str().matches("+[redacted]\n").count(), middle.len());
 
+    let digest = format!("{}\n", "ab30".repeat(16));
+    let digest = changed(DiffFileStatus::Modified, &[digest.as_bytes()]);
+    assert!(file_patch(PATH, &digest).expect("patch").complete);
     let alone = changed(DiffFileStatus::Modified, &middle[..1]);
-    assert!(file_patch(PATH, &alone).expect("patch").complete);
+    assert!(!file_patch(PATH, &alone).expect("patch").complete);
     let mut marked = changed(DiffFileStatus::Modified, &[b"-----BEGIN PRIVATE KEY-----\n"]);
     marked.hunks.extend(alone.hunks);
     let shown = file_patch(PATH, &marked).expect("patch");

@@ -125,6 +125,8 @@ pub fn dropdown_host(
     };
     let area = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let tracked = Rc::clone(&area);
+    let stops = Rc::new(RefCell::new(None::<Stops>));
+    let panel_stops = Rc::clone(&stops);
     let panel_key = key.clone();
     let popover = panel.map(|panel| {
         let panel = div()
@@ -134,14 +136,13 @@ pub fn dropdown_host(
                     .absolute()
                     .size_full(),
             )
-            .child(PanelStops { key: panel_key, panel })
+            .child(PanelStops { key: panel_key, slot: panel_stops, panel })
             .into_any_element();
         floating(panel, anchor, gap_px, width_px, SurfaceVariant::Menu)
     });
     let dismiss = Rc::new(on_dismiss);
     let dismiss_on_escape = Rc::clone(&dismiss);
     let slot = Rc::clone(&focus);
-    let stops_key = key.clone();
     let trigger =
         TriggerFocus { key: key.clone(), open, slot, trigger: trigger.into_any_element() };
     div()
@@ -171,11 +172,11 @@ pub fn dropdown_host(
                 } else if !typing(window)
                     && let Some(step) = HighlightStep::from_key(pressed)
                 {
-                    let stops = panel_stops(&stops_key, window, cx);
                     focus
                         .borrow()
                         .iter()
-                        .for_each(|state| move_in_panel(step, &stops, state, window, cx));
+                        .zip(stops.borrow().iter())
+                        .for_each(|(state, stops)| move_in_panel(step, stops, state, window, cx));
                     cx.stop_propagation();
                 }
             })
@@ -223,24 +224,22 @@ impl RenderOnce for TriggerFocus {
     }
 }
 
-type Stops = Entity<(FocusHandle, FocusHandle)>;
-
-fn panel_stops(key: &ElementId, window: &mut Window, cx: &mut App) -> (FocusHandle, FocusHandle) {
-    let stops: Stops = window.use_keyed_state((key.clone(), PANEL_STOPS_SUFFIX), cx, |_, cx| {
-        (cx.focus_handle(), cx.focus_handle())
-    });
-    stops.read(cx).clone()
-}
+type Stops = (FocusHandle, FocusHandle);
 
 #[derive(IntoElement)]
 struct PanelStops {
     key: ElementId,
+    slot: Rc<RefCell<Option<Stops>>>,
     panel: AnyElement,
 }
 
 impl RenderOnce for PanelStops {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (start, end) = panel_stops(&self.key, window, cx);
+        let stops = window.use_keyed_state((self.key, PANEL_STOPS_SUFFIX), cx, |_, cx| {
+            (cx.focus_handle(), cx.focus_handle())
+        });
+        let (start, end) = stops.read(cx).clone();
+        *self.slot.borrow_mut() = Some((start.clone(), end.clone()));
         div()
             .child(div().track_focus(&start))
             .child(div().key_context(PANEL_KEY_CONTEXT).child(self.panel))
@@ -258,7 +257,7 @@ fn typing(window: &Window) -> bool {
 
 fn move_in_panel(
     step: HighlightStep,
-    (start, end): &(FocusHandle, FocusHandle),
+    (start, end): &Stops,
     state: &Entity<TriggerState>,
     window: &mut Window,
     cx: &mut App,

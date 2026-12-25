@@ -2,6 +2,9 @@ use agent_mcp::run_host::SharedMcpHost;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error};
 use shared_types::AgentRunId;
+use shared_types::agent_runtime::{
+    AgentRun, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState, WorktreeDisposition,
+};
 use shared_types::agent_tooling::{AgentRole, RunToolGrant};
 use shared_types::repository_configuration::{
     EffectiveConfiguration, McpDecision, McpPolicy, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
@@ -20,11 +23,49 @@ const RUN_SEED: u8 = 17;
 const FENCE: u64 = 3;
 const REPOSITORY_IDENTITY: &str = "test-repository";
 const GRANT_EXPIRY_MS: i64 = i64::MAX;
+const CREATED_AT_MS: i64 = 1;
+
+fn queued_run() -> store::AgentRunRecord {
+    let run_id = AgentRunId::from_bytes([RUN_SEED; 16]);
+    store::AgentRunRecord {
+        run: AgentRun {
+            run_id,
+            run_group_id: RunGroupId::new(run_id.to_hex()).expect("group"),
+            repository_id: REPOSITORY_IDENTITY.to_owned(),
+            display_name: None,
+            provider: None,
+            ticket_ref: None,
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::Author,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: CREATED_AT_MS,
+            updated_at_ms: CREATED_AT_MS,
+        },
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref: "task".to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    }
+}
 
 #[tokio::test]
 async fn registration_uses_the_shared_host_with_and_without_bus() {
     let scratch = tempfile::tempdir().expect("temporary store directory");
     let store = Arc::new(store::open_cli_bus_sql_store(scratch.path()).expect("SQL store"));
+    store.insert_agent_run(queued_run()).await.expect("queued run");
     let scope = Arc::new(RepositoryScope::default());
     let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
     let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);

@@ -5,8 +5,8 @@ use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, Stateful, d
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
-    icon_button, meta_text, press, scrolled_rows, virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, meta_text, press,
+    scrolled_rows, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -22,7 +22,7 @@ use crate::molecules::content_layout as layout;
 use crate::molecules::fixed_column;
 use crate::organisms::{
     ModalSections, ModalShell, consequence_confirmation_without_shortcut, modal_bar, modal_empty,
-    modal_footer, modal_shell,
+    modal_footer, modal_shell, modal_title_bar,
 };
 use crate::theme::{self, ThemeStyle};
 
@@ -55,21 +55,13 @@ pub fn discards_modal(props: &DiscardsModal<'_>, on_action: &DiscardsModalHandle
 }
 
 fn header(on_action: &DiscardsModalHandler) -> Div {
-    modal_bar()
-        .child(
-            div()
-                .type_primary()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(copy::DISCARDS_MODAL_TITLE),
-        )
-        .child(div().flex_1())
-        .child(icon_button(
-            DISCARDS_CLOSE_ID,
-            IconName::X,
-            copy::DISCARDS_CLOSE,
-            IconButtonKind::Chrome,
-            press(action_click(on_action, DiscardsModalAction::Close)),
-        ))
+    modal_title_bar(
+        copy::DISCARDS_MODAL_TITLE,
+        None::<Div>,
+        DISCARDS_CLOSE_ID,
+        copy::DISCARDS_CLOSE,
+        press(action_click(on_action, DiscardsModalAction::Close)),
+    )
 }
 
 pub fn discards_delete_confirmation_panel(

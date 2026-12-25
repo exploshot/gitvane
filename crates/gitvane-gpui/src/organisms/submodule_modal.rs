@@ -6,9 +6,9 @@ use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, div, px, rg
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, AvatarSource, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click,
-    action_press, action_press_if, badge, button, edit_action, icon_button, meta_text,
-    scrolled_rows, secondary_button, selected_wash, virtual_list,
+    ActionHandler, AvatarSource, BadgeTone, ButtonKind, IconName, action_click, action_press,
+    action_press_if, badge, button, edit_action, meta_text, scrolled_rows, secondary_button,
+    selected_wash, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -27,7 +27,7 @@ use crate::molecules::{
 };
 use crate::organisms::{
     ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_find_bar,
-    modal_footer, modal_shell,
+    modal_footer, modal_shell, modal_title_bar,
 };
 use crate::theme::{self, ThemeStyle};
 
@@ -80,31 +80,18 @@ pub fn submodule_modal(
 fn header(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div {
     let view = props.view;
     v_flex()
-        .child(
-            modal_bar()
-                .child(
-                    div()
-                        .type_primary()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(view.path.clone()),
-                )
-                .children(
-                    view.checked_out
-                        .is_some()
-                        .then(|| badge(copy::SUBMODULE_BADGE_CHECKED_OUT, BadgeTone::Accent)),
-                )
-                .child(div().flex_1())
-                .child(icon_button(
-                    SUBMODULE_MODAL_CLOSE_ID,
-                    IconName::X,
-                    copy::SUBMODULE_MODAL_CLOSE,
-                    IconButtonKind::Chrome,
-                    action_press(
-                        on_action,
-                        SubmoduleModalAction::Manage(ManagementAction::CloseInspection),
-                    ),
-                )),
-        )
+        .child(modal_title_bar(
+            view.path.clone(),
+            view.checked_out
+                .is_some()
+                .then(|| badge(copy::SUBMODULE_BADGE_CHECKED_OUT, BadgeTone::Accent)),
+            SUBMODULE_MODAL_CLOSE_ID,
+            copy::SUBMODULE_MODAL_CLOSE,
+            action_press(
+                on_action,
+                SubmoduleModalAction::Manage(ManagementAction::CloseInspection),
+            ),
+        ))
         .children(view.unavailable.as_ref().map(|reason| {
             div()
                 .px_3()

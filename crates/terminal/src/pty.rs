@@ -99,7 +99,10 @@ fn close_other_descriptors() {
     let ceiling = unsafe {
         let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
         if libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) == 0 {
-            i32::try_from(limit.assume_init().rlim_cur).unwrap_or(i32::MAX)
+            match i32::try_from(limit.assume_init().rlim_cur) {
+                Ok(value) => value,
+                Err(_) => i32::MAX,
+            }
         } else {
             1024
         }

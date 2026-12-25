@@ -31,6 +31,7 @@ enum State {
     Escape,
     Csi,
     Osc,
+    OscStringTerminator,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +79,7 @@ impl Guard {
                 State::Escape => self.escape_byte(byte, &mut current),
                 State::Csi => self.csi_byte(byte, &mut pieces, &mut current),
                 State::Osc => self.osc_byte(byte, &mut current),
+                State::OscStringTerminator => self.osc_escape_byte(byte, &mut current),
             }
         }
         if !current.is_empty() {
@@ -121,6 +123,7 @@ impl Guard {
         let decoded =
             std::str::from_utf8(&self.pending_utf8).ok().and_then(|text| text.chars().next());
         match decoded {
+            Some('\u{80}'..='\u{9F}') => {}
             Some(character) if UnicodeWidthChar::width(character) == Some(0) => {
                 if !current.is_empty() {
                     pieces.push(FilteredPiece::Bytes(std::mem::take(current)));
@@ -228,7 +231,7 @@ impl Guard {
             }
             ESC => {
                 self.finish_osc(current);
-                self.state = State::Escape;
+                self.state = State::OscStringTerminator;
             }
             _ => {
                 if self.osc_body.len() < MAX_OSC_BYTES {
@@ -238,6 +241,15 @@ impl Guard {
                 }
             }
         }
+    }
+
+    fn osc_escape_byte(&mut self, byte: u8, current: &mut Vec<u8>) {
+        if byte == b'\\' {
+            self.state = State::Ground;
+            return;
+        }
+        self.state = State::Escape;
+        self.escape_byte(byte, current);
     }
 
     fn finish_osc(&mut self, current: &mut Vec<u8>) {

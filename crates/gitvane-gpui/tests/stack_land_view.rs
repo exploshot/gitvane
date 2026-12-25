@@ -197,6 +197,7 @@ fn a_queued_layer_missing_from_a_cut_off_list_is_read_by_its_number() {
     let (mut model, _) = waiting_model();
     let step = model.landing_step(|_| OpenPullRequest::Unknown);
     assert!(matches!(step, Some(StackPlan::ReadLayer(_, 11))));
+    assert!(model.landing_step(|_| OpenPullRequest::Unreachable).is_none());
     assert!(model.layer_read(12, OpenPullRequest::Gone).is_none());
     assert!(model.layer_read(11, open("head-11", 1)).is_none());
     let step = model.layer_read(11, OpenPullRequest::Gone);

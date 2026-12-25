@@ -167,9 +167,10 @@ impl RepositoryRuntime {
                         stack_panel::read_land_layer(&session, path, *preview, number, sink)
                             .await?;
                     let observed = match request.state {
-                        ChangeRequestState::Open => {
-                            OpenPullRequest::Open { head: request.head_oid, updated_at: None }
-                        }
+                        ChangeRequestState::Open => OpenPullRequest::Open {
+                            head: request.head_oid,
+                            updated_at: Some(request.updated_at.epoch_seconds()),
+                        },
                         ChangeRequestState::Merged
                         | ChangeRequestState::Closed
                         | ChangeRequestState::Locked => OpenPullRequest::Gone,

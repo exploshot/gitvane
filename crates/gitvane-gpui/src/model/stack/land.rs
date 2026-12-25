@@ -165,6 +165,7 @@ impl StackModel {
         let landing = self.landing.as_mut()?;
         let waiting = landing.waiting.as_mut()?;
         let moved = match observe(waiting.number) {
+            OpenPullRequest::Unreachable => false,
             OpenPullRequest::Unknown => {
                 let preview = Box::new(waiting.approval.preview.clone());
                 return Some(StackPlan::ReadLayer(preview, waiting.number));

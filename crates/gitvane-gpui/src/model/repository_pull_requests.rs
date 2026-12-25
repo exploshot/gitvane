@@ -515,9 +515,18 @@ pub enum OpenCount {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+enum OpenListing {
+    Complete,
+    CutOff,
+    #[default]
+    Unreachable,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenPullRequest {
     Unknown,
+    Unreachable,
     Gone,
     Open { head: String, updated_at: Option<i64> },
 }
@@ -564,7 +573,7 @@ pub struct RepositoryPullRequestsModel {
     open_backfill: bool,
     open_pull_requests: Vec<NormalizedPullRequest>,
     complete_open_numbers: Vec<u64>,
-    open_listing_complete: bool,
+    open_listing: OpenListing,
     views: PrSavedViews,
     accounts: AccountMaps,
     viewer_teams_loaded: bool,
@@ -1214,8 +1223,11 @@ impl RepositoryPullRequestsModel {
                 head: pull_request.head_oid.clone(),
                 updated_at: pull_request.provider_updated_at,
             },
-            None if self.open_listing_complete => OpenPullRequest::Gone,
-            None => OpenPullRequest::Unknown,
+            None => match self.open_listing {
+                OpenListing::Complete => OpenPullRequest::Gone,
+                OpenListing::CutOff => OpenPullRequest::Unknown,
+                OpenListing::Unreachable => OpenPullRequest::Unreachable,
+            },
         }
     }
 
@@ -1236,7 +1248,7 @@ impl RepositoryPullRequestsModel {
             self.repository = None;
             self.open_pull_requests.clear();
             self.complete_open_numbers.clear();
-            self.open_listing_complete = false;
+            self.open_listing = OpenListing::Unreachable;
             self.offline.clear();
             self.offline_owner = None;
             self.state_views.clear();
@@ -1338,7 +1350,11 @@ impl RepositoryPullRequestsModel {
             self.offline_owner = Some(owner);
         }
         self.repository = Some(linked.repository.clone());
-        self.open_listing_complete = !linked.page.truncated;
+        self.open_listing = match freshness_view(&linked.page.freshness).indicator {
+            Some(SyncIndicator::Failed) => OpenListing::Unreachable,
+            _ if linked.page.truncated => OpenListing::CutOff,
+            _ => OpenListing::Complete,
+        };
         self.complete_open_numbers = if linked.page.truncated {
             Vec::new()
         } else {

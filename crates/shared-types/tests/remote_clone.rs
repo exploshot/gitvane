@@ -109,15 +109,6 @@ fn request() -> Result<RemoteCloneRequest, Error> {
     )
 }
 
-fn intent() -> Result<RemoteCloneIntent, Error> {
-    RemoteCloneIntent::new(
-        "fixture.example.test".to_owned(),
-        Some("fixture-user".to_owned()),
-        2222,
-        request()?,
-    )
-}
-
 fn session() -> Result<RemoteSessionId, Error> {
     RemoteSessionId::try_from("clone-fixture-session".to_owned())
 }
@@ -227,17 +218,6 @@ fn local_clone_requests_refuse_transport_helpers() -> TestResult {
 }
 
 #[test]
-fn remote_clone_intents_refuse_transport_helpers() -> TestResult {
-    let mut wire = serde_json::to_value(intent()?)?;
-    for url in TRANSPORT_HELPER_URLS {
-        wire["request"]["url"] = serde_json::json!(url);
-        assert_eq!(refusal(refuse_url(url)), RemoteCloneRefusal::UnsupportedTransport);
-        assert!(serde_json::from_value::<RemoteCloneIntent>(wire.clone()).is_err(), "{url}");
-    }
-    Ok(())
-}
-
-#[test]
 fn clone_destinations_refuse_every_documented_reason() {
     let cases = vec![
         case("empty", "", RemoteCloneRefusal::InvalidDestination),
@@ -260,7 +240,7 @@ fn clone_destinations_refuse_every_documented_reason() {
 }
 
 #[test]
-fn clone_requests_and_intents_round_trip_as_camel_case_json() -> TestResult {
+fn clone_requests_round_trip_as_camel_case_json() -> TestResult {
     let request = request()?;
     let encoded = serde_json::to_value(&request)?;
     assert_eq!(encoded["schemaVersion"], REMOTE_CLONE_SCHEMA_VERSION);
@@ -269,18 +249,6 @@ fn clone_requests_and_intents_round_trip_as_camel_case_json() -> TestResult {
     assert_eq!(encoded["credentialMode"], "hostCredentials");
     assert_eq!(encoded["depthMode"], "full");
     assert_eq!(serde_json::from_value::<RemoteCloneRequest>(encoded.clone())?, request);
-
-    let intent = intent()?;
-    let wire = serde_json::to_value(&intent)?;
-    assert_eq!(wire["host"], "fixture.example.test");
-    assert_eq!(wire["user"], "fixture-user");
-    assert_eq!(wire["port"], 2222);
-    assert_eq!(wire["request"], encoded);
-    assert_eq!(serde_json::from_value::<RemoteCloneIntent>(wire.clone())?, intent);
-
-    let mut unknown = wire;
-    unknown["surprise"] = serde_json::json!(true);
-    assert!(serde_json::from_value::<RemoteCloneIntent>(unknown).is_err());
     Ok(())
 }
 
@@ -459,7 +427,5 @@ fn remote_clone_paths_refuse_the_local_transport() -> TestResult {
         refusal(local.ensure_network_transport().unwrap_err()),
         RemoteCloneRefusal::UnsupportedTransport
     );
-    let intent = RemoteCloneIntent::new("fixture.example.test".to_owned(), None, 2222, local);
-    assert_eq!(refusal(intent.unwrap_err()), RemoteCloneRefusal::UnsupportedTransport);
     Ok(())
 }

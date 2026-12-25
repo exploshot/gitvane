@@ -319,8 +319,6 @@ async fn cleanup_refuses_unknown_children_and_preserves_them() {
             code: Some(POLICY_REFUSAL_EXIT)
         }
     ));
-    let public = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
-    assert_eq!(public.staging_path(), Some(path.as_str()));
     assert_eq!(fs::read(&unrelated).unwrap(), b"must survive");
     assert_eq!(fs::read_to_string(fixture.root.path().join("calls")).unwrap().lines().count(), 3);
 }

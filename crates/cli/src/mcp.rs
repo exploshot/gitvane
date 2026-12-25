@@ -203,6 +203,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "flow.reject",
     "flow.run.approve",
     "flow.run.reject",
+    "review.auto.on",
+    "review.auto.off",
     "multiplan.approve",
     "multiplan.answer",
     "multiplan.reopen",

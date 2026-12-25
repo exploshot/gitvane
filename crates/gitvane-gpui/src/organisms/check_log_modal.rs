@@ -225,11 +225,8 @@ fn find_control(props: &CheckLogModal<'_>, log: &CheckLog) -> Div {
 }
 
 fn toolbar(props: &CheckLogModal<'_>, log: &CheckLog, on_action: &ReviewHandler) -> Div {
-    let fold_label = if log.all_collapsed() {
-        copy::REVIEW_CHECK_LOG_EXPAND_ALL
-    } else {
-        copy::REVIEW_CHECK_LOG_COLLAPSE_ALL
-    };
+    let fold_label =
+        if log.all_collapsed() { copy::REVIEW_EXPAND_ALL } else { copy::REVIEW_COLLAPSE_ALL };
     modal_bar()
         .child(error_navigator(log, on_action))
         .child(find_control(props, log))

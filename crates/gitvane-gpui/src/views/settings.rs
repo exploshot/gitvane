@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 mod accounts;
 mod ai_help;
+mod automatic_reviews;
 mod companion;
 mod danger;
 mod engine;
@@ -50,10 +51,10 @@ use crate::messages::{
 };
 use crate::model::{
     DeliveryState, EffectCard, EffectInputs, EngineOutcome, LayerForm, ManagedCommand, ManagedPage,
-    ManagedRow, ManagedState, ManagementConfirmation, ModelBusy, RepositoryTarget, SavedSession,
-    SettingsDestination, SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage,
-    agent_status_loading_rows, agent_status_rows, appearance_draft, category_group, delivery_rows,
-    live_effect, page_group, snapshot_usage_rows,
+    ManagedRow, ManagedState, ManagementConfirmation, ModelBusy, RepositoryTarget,
+    ReviewSettingsForm, SavedSession, SettingsDestination, SettingsModel, SettingsPage,
+    SettingsState, SyntaxKind, SyntaxLanguage, agent_status_loading_rows, agent_status_rows,
+    appearance_draft, category_group, delivery_rows, live_effect, page_group, snapshot_usage_rows,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers,
@@ -209,6 +210,7 @@ pub struct SettingsView {
     models: model_providers::ModelProvidersState,
     ai_help: ai_help::AiHelpState,
     spaces: Option<Entity<SpacesView>>,
+    review_defaults: ReviewSettingsForm,
 }
 
 impl SettingsView {
@@ -271,6 +273,7 @@ impl SettingsView {
             models: model_providers::ModelProvidersState::default(),
             ai_help: ai_help::AiHelpState::default(),
             spaces: None,
+            review_defaults: ReviewSettingsForm::default(),
         };
         view.refresh_shortcuts(cx);
         view.refresh_saved_tabs(cx);
@@ -283,6 +286,7 @@ impl SettingsView {
         self.load_agent_status(cx);
         self.load_snapshot_usage(cx);
         self.load_delivery(cx);
+        self.load_review_defaults(cx);
     }
 
     pub fn attach_spaces(&mut self, spaces: Entity<SpacesView>, cx: &mut Context<Self>) {
@@ -760,6 +764,9 @@ impl SettingsView {
                 });
                 if let Some(engine) = engine {
                     view.show_engine_outcome(engine, cx);
+                }
+                if let ManagedCommand::RemoveLeftoverCredentials(_) = &command {
+                    view.accounts.remaining = None;
                 }
                 if let ManagedCommand::SetAiHelpSettings(settings) = &command {
                     view.ai_help_saved(settings);
@@ -1502,6 +1509,9 @@ impl SettingsView {
         self.clear_dialogs();
         self.managed = None;
         self.restart_model_refresh(cx);
+        if category == SettingCategory::Agents {
+            self.load_review_defaults(cx);
+        }
         cx.notify();
     }
 
@@ -1935,6 +1945,7 @@ impl SettingsView {
                         .chain(signing)
                         .chain(effective)
                         .chain(self.agent_status_group(cx).map(IntoElement::into_any_element))
+                        .chain(self.review_defaults_group(cx).map(IntoElement::into_any_element))
                         .chain(self.snapshot_usage_group(cx).map(IntoElement::into_any_element))
                         .chain(self.delivery_group(cx).map(IntoElement::into_any_element))
                         .chain(preview)

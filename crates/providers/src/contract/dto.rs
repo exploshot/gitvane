@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result};
+use shared_types::PullRequestDisplay;
 use shared_types::provider::ProviderMergeMethod;
 use shared_types::text_safety::is_bidi_control;
 
@@ -61,6 +62,7 @@ pub struct ChangeRequest {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub native_stack: Option<NativeStackMembership>,
+    pub display: PullRequestDisplay,
 }
 
 impl ChangeRequest {

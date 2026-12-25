@@ -14,6 +14,8 @@ mod ai_help;
 mod ai_help_form;
 #[path = "../amend_note_fetch.rs"]
 mod amend_note_fetch;
+#[path = "../automatic_review_model.rs"]
+mod automatic_review_model;
 #[path = "../bisect.rs"]
 mod bisect;
 #[path = "../blame_picture.rs"]
@@ -64,6 +66,8 @@ mod diff_support;
 mod diff_viewer;
 #[path = "../discard.rs"]
 mod discard;
+#[path = "../dropdown_keys.rs"]
+mod dropdown_keys;
 #[path = "../excalidraw.rs"]
 mod excalidraw;
 #[path = "../external_browser.rs"]

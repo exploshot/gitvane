@@ -276,6 +276,7 @@ pub enum RepositoryEvent {
     OpenAiHelpSettings,
     PrepareAgentFlow(RunDraft),
     OpenReview(ReviewTarget),
+    OpenChecks(ReviewTarget),
     OpenAgentRun(AgentRunId),
     RunAgentOnWorktree(TaskBase),
     OpenSavedPullRequestView(String),

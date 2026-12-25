@@ -289,6 +289,11 @@ impl RunServices {
                     .await?;
                     report.settled = report.settled.checked_add(1).ok_or_else(persistence)?;
                 }
+                if matches!(settled.state, RunState::Failed | RunState::Cancelled)
+                    && settled.disposition == WorktreeDisposition::RetainedUnknown
+                {
+                    settled = self.remove_ended_review_worktree(settled).await?;
+                }
                 if settled.state == RunState::RecoveryBlocked {
                     report.blocked = report.blocked.checked_add(1).ok_or_else(persistence)?;
                 }
@@ -720,12 +725,13 @@ impl RunServices {
             return Ok(run);
         }
         let current = self.store.get_agent_run(run.run_id).await?;
-        transition_record_async(
+        let retained = transition_record_async(
             self.store.as_ref(),
             &current,
             RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
         )
-        .await
+        .await?;
+        self.remove_ended_review_worktree(retained).await
     }
 
     pub(super) async fn fail_queued(&self, run_id: AgentRunId, failure: RunFailure) -> Result<()> {

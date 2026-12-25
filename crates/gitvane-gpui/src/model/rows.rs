@@ -57,6 +57,7 @@ pub struct RowView {
     pub failure: Option<RowFailureSource>,
     pub last_opened: Option<String>,
     pub open_tab: bool,
+    pub recorded: bool,
 }
 
 pub(crate) fn title_of(row: &DashboardRow) -> String {
@@ -177,5 +178,6 @@ where
         failure: snapshot.row_failure(row.path()).map(|failure| failure.source),
         last_opened: times::opened_label(row.entry.opened_at, zone),
         open_tab: open.iter().any(|tab| tab.as_path() == Path::new(row.open_target())),
+        recorded: snapshot.unrecorded(row.path()).is_none(),
     }
 }

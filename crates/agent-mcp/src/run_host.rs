@@ -13,6 +13,7 @@ use std::sync::Arc;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_runs::RunMcpHost;
 use workspace_runtime::agent_tooling::{RunTooling, WorkspaceToolingSource};
+use workspace_runtime::automatic_review::is_automatic_review;
 use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -69,7 +70,9 @@ impl RunMcpHost for SharedMcpHost {
                 Arc::clone(&self.code_index),
             );
             let broker = Arc::new(ToolBroker::new(source, MAX_TOOL_DEADLINE)?);
-            let executor = match &self.bus {
+            let run = self.store.get_agent_run(grant.run_id()).await?;
+            let bus = if is_automatic_review(&run.task_ref)? { None } else { self.bus.as_ref() };
+            let executor = match bus {
                 Some(bus) => {
                     let binding = bus.bind_run(grant.run_id(), grant.fence()).await?;
                     GrantedToolExecutor::with_bus(broker, bus.clone(), binding)

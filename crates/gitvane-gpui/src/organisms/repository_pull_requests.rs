@@ -9,9 +9,9 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ScrollRegion, TooltipExt, action_click, button, edit_action,
-    mono_text, muted_text, press, press_if, scrollbar_frame, scrolled_rows, section_title,
-    status_dot, text_action, text_input, virtual_list,
+    ActionHandler, ButtonKind, ScrollRegion, SharedClickHandler, TooltipExt, action_click, button,
+    edit_action, mono_text, muted_text, press, press_if, scrollbar_frame, scrolled_rows,
+    section_title, status_dot, text_action, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -23,9 +23,9 @@ use crate::element_ids::{
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
-    OfflineMarks, PrDensity, PrListSort, PullRequestFilter, PullRequestRowView,
-    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody, StackLeads,
-    SyncIndicator, open_only_query, updated_ago,
+    OfflineMarks, PrDensity, PrListSort, PullRequestBarAction, PullRequestFilter,
+    PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
+    RepositoryPullRequestsBody, StackLeads, SyncIndicator, open_only_query, updated_ago,
 };
 use crate::molecules::{
     PullRequestRowOptions, SelectState, StackDisclosure, empty_state, labeled_input,
@@ -89,6 +89,7 @@ fn repository_list(
                         .flat_map(|mark| mark.texts(now_seconds))
                         .collect(),
                     review_pending: offline.get(&row.number).is_some_and(|mark| mark.reviewing),
+                    on_checks: Some(checks_click(on_action, row.number)),
                     stack: StackDisclosure::of(row, stacks, |key| {
                         Rc::new(action_click(
                             on_action,
@@ -103,6 +104,14 @@ fn repository_list(
         })
         .collect();
     virtual_list(PR_BROWSER_LIST_ID, scroll, rows.len(), window, row_height_px, shown)
+}
+
+fn checks_click(on_action: &RepositoryPullRequestsHandler, number: u64) -> SharedClickHandler {
+    let handler = Rc::clone(on_action);
+    Rc::new(move |_, _, cx| {
+        handler(RepositoryPullRequestsAction::Select(number), cx);
+        handler(RepositoryPullRequestsAction::Bar(Box::new(PullRequestBarAction::OpenChecks)), cx);
+    })
 }
 
 fn row_click(

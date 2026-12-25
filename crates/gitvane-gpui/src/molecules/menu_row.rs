@@ -7,7 +7,7 @@ use gpui::{
     px, rgb,
 };
 
-use crate::atoms::{ClickHandler, TooltipExt, named, press_if, pressable};
+use crate::atoms::{ClickHandler, TooltipExt, keyboard_row, named, press_if, pressable};
 use crate::theme::{self, ThemeStyle};
 
 pub type ContextRequest = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
@@ -40,12 +40,14 @@ pub fn menu_row(
     let id: ElementId = id.into();
     let selector = id.clone();
     let label = label.into();
+    let enabled = on_click.is_some();
     named(
         pressable(menu_body(label.clone(), None, destructive), id, on_click),
         Role::MenuItem,
         label,
     )
     .debug_selector(move || selector.to_string())
+    .when(enabled, keyboard_row)
 }
 
 pub fn icon_label(glyph: Svg, label: impl Into<SharedString>) -> Div {
@@ -60,11 +62,13 @@ pub fn icon_menu_row(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let label = label.into();
+    let enabled = on_click.is_some();
     named(
         pressable(menu_body(icon_label(glyph, label.clone()), None, destructive), id, on_click),
         Role::MenuItem,
         label,
     )
+    .when(enabled, keyboard_row)
 }
 
 pub fn disabled_reason(reason: impl Into<SharedString>) -> Div {
@@ -89,11 +93,12 @@ pub fn reason_menu_row(
         label,
     )
     .debug_selector(move || selector.to_string())
+    .when(enabled, keyboard_row)
     .when_some(reason, |row, reason| row.aria_description(reason.clone()).hint(reason))
 }
 
 pub fn menu_highlight(row: Stateful<Div>, highlighted: bool) -> Stateful<Div> {
-    row.when(highlighted, |row| row.bg(theme::palette().accent_bg.rgba()))
+    row.tab_stop(false).when(highlighted, |row| row.bg(theme::palette().accent_bg.rgba()))
 }
 
 pub fn menu_separator() -> Div {

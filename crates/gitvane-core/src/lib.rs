@@ -7,6 +7,7 @@ pub mod agent_tooling;
 pub mod ai_help;
 pub mod antigravity;
 pub mod app_update;
+pub mod automatic_reviews;
 pub mod branch_integration;
 pub mod browser;
 pub mod build_identity;

@@ -651,6 +651,16 @@ impl RepositoryPullRequestsModel {
         }
     }
 
+    pub fn move_caret(&mut self, query: &str, cursor: usize) -> bool {
+        let moved =
+            self.suggestions_open && self.query_cursor != cursor && self.filter.query == query;
+        if moved {
+            self.query_cursor = cursor;
+            self.refresh_suggestions();
+        }
+        moved
+    }
+
     pub fn suggestions(&self) -> &[Suggestion] {
         &self.suggestions
     }

@@ -61,7 +61,7 @@ pub(super) fn shift_issue_scroll(handle: &gpui::ScrollHandle, before: usize, aft
 fn referenced_issue(reference: ProviderReference) -> Option<ProviderIssue> {
     match reference {
         ProviderReference::Preview(outcome) => match *outcome {
-            ProviderReferenceOutcome::Issue { issue } => Some(issue),
+            ProviderReferenceOutcome::Issue { issue } => Some(*issue),
             ProviderReferenceOutcome::PullRequest { .. } => None,
         },
         ProviderReference::Link(_) => None,

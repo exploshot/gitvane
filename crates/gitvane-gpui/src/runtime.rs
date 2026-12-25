@@ -1,3 +1,4 @@
+mod automatic_reviews;
 mod ci_runs;
 mod dependency_insights;
 mod issue_intake;
@@ -11,6 +12,8 @@ mod stacks;
 pub mod account_watch;
 pub mod dashboard_startup;
 pub mod index_ready;
+
+pub use automatic_reviews::{load_review_settings, save_review_settings};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::{Future, ready};
@@ -999,6 +1002,13 @@ impl DashboardRuntime {
     pub fn refresh_fresh(&self) {
         if !self.suspended.load(Ordering::Acquire) {
             spawn_fresh_refresh(&self.handle, self.service.clone());
+        }
+    }
+
+    pub fn set_open(&self, open: &[PathBuf]) {
+        let open = open.iter().filter_map(|path| path.to_str().map(str::to_owned)).collect();
+        if self.service.set_open(open) {
+            self.refresh();
         }
     }
 

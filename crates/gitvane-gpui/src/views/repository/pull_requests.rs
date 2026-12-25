@@ -1314,6 +1314,12 @@ impl RepositoryView {
         let Some(row) = self.repository_pull_requests.selected_row().cloned() else {
             return;
         };
+        if action == PullRequestBarAction::OpenChecks {
+            if let Some(target) = self.repository_pull_requests.selected_review_target() {
+                cx.emit(RepositoryEvent::OpenChecks(target));
+            }
+            return;
+        }
         let local_open = true;
         match self.repository_pull_requests.bar_mut().apply(action, &row, local_open) {
             PullRequestBarEffect::None => {}

@@ -7,8 +7,8 @@ use gpui::{
 
 use crate::atoms::{
     ActionHandler, ClickHandler, FocusWire, IconName, IconSize, ScrollRegion, TooltipExt,
-    action_press, control_chrome, count_badge, focus_ring, icon_sized, muted_text, named,
-    pressable, section_title, toolbar_tab,
+    action_press, control_chrome, count_badge, focus_ring, icon_sized, keyboard_row, muted_text,
+    named, pressable, section_title, toolbar_tab,
 };
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
 use crate::molecules::{DropdownAlign, dropdown_host, muted_row, tab_track};
@@ -163,7 +163,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
     let SwitcherChoice { id, leading, title, detail, tooltip, meta, highlighted, on_click } =
         choice;
     let selector = id.clone();
-    pressable(
+    let row = pressable(
         layout::inline(layout::NORMAL)
             .debug_selector(move || selector.to_string())
             .px_3()
@@ -188,9 +188,8 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
             .children(meta.map(muted_text)),
         id,
         Some(on_click),
-    )
-    .hint(tooltip)
-    .into_any_element()
+    );
+    keyboard_row(row).hint(tooltip).into_any_element()
 }
 
 pub fn switcher_panel(panel: SwitcherPanel) -> AnyElement {

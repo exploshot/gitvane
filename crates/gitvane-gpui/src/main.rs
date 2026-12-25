@@ -5,6 +5,7 @@ use std::sync::Arc;
 use gitvane_core::notifications::NightBuildTally;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
+use gitvane_gpui::automatic_reviews::follow_automatic_reviews;
 use gitvane_gpui::copy::{
     CACHE_ENGINE_UNAVAILABLE, COMPANION_RESUME_FAILED, DESCRIPTOR_LIMIT_RAISE_FAILED,
     ISSUE_CACHE_RECONCILE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
@@ -383,6 +384,7 @@ fn main() {
             let probe = FirstFrameProbe::new(clock, tracing_sink());
             let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
             let (quit_remote, quit_runtime) = (Arc::clone(&remote), runtime.clone());
+            let reviewing = repository_runtime.clone();
             let (due_builds, quit_previews) =
                 (repository_runtime.clone(), repository_runtime.clone());
             let quit_gate = Rc::clone(&gate);
@@ -394,6 +396,7 @@ fn main() {
             let jobs = dashboard.read(cx).jobs().clone();
             let night_builds = cx.new(|_| NightBuildTally::default());
             follow_due_builds(due_builds, jobs.clone(), messages.clone(), night_builds.clone(), cx);
+            follow_automatic_reviews(reviewing, jobs.clone(), messages.clone(), &data_dir, cx);
             settler.clone().compact_when_idle(
                 handle.clone(),
                 scheduler.clone(),

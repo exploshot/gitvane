@@ -9,8 +9,8 @@ use std::{
 
 use common::{
     bare_remote::{
-        BareRemoteFixture, FETCH_REFSPEC, LOCAL_CONTENT, LOCAL_MESSAGE, MAIN_BRANCH, MAIN_REF,
-        ORIGIN, TRACKED_FILE, TRACKING_REF,
+        BARE_DIRECTORY, BareRemoteFixture, FETCH_REFSPEC, LOCAL_CONTENT, LOCAL_MESSAGE,
+        MAIN_BRANCH, MAIN_REF, ORIGIN, TRACKED_FILE, TRACKING_REF,
     },
     commit_all, install_pre_push_hook, test_signature, write_file,
 };
@@ -1335,4 +1335,71 @@ fn a_relative_remote_resolves_against_the_repository_like_git() {
     assert_eq!(test_support::git(local, &["ls-remote", ORIGIN, MAIN_REF]), {
         format!("{}\t{MAIN_REF}", pushed.local_oid)
     });
+}
+
+#[test]
+fn a_fetch_into_private_refs_leaves_the_tracking_branches_alone() {
+    let fixture = BareRemoteFixture::new("remotes-private-fetch");
+    let local = fixture.local.workdir().unwrap();
+    test_support::git(local, &["update-ref", TRACKING_REF, MAIN_REF]);
+    let before = test_support::git(local, &["rev-parse", TRACKING_REF]);
+    let tip = fixture.advance_remote().to_string();
+    assert_ne!(before, tip);
+    let destination = git_engine::review_branch_ref(ORIGIN, "7-source");
+    fetch_remote(
+        repo_path(&fixture),
+        &FetchRequest { refspecs: vec![format!("+{MAIN_REF}:{destination}")], ..fetch_request() },
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(test_support::git(local, &["rev-parse", &destination]), tip);
+    assert_eq!(test_support::git(local, &["rev-parse", TRACKING_REF]), before);
+    assert!(git_engine::is_own_commit(repo_path(&fixture), &tip).unwrap());
+    test_support::git(local, &["update-ref", "-d", &destination]);
+    assert!(!git_engine::is_own_commit(repo_path(&fixture), &tip).unwrap());
+}
+
+#[test]
+fn a_private_fetch_applies_a_rule_that_matches_its_own_result_once() {
+    let fixture = BareRemoteFixture::new("remotes-private-instead-of");
+    let local = fixture.local.workdir().unwrap();
+    let root = fixture.root().to_str().unwrap();
+    let written = BARE_DIRECTORY.strip_suffix(".git").unwrap();
+    let rule = format!("url.{root}/{written}.insteadOf");
+    test_support::git(local, &["config", &rule, &format!("{root}/")]);
+    test_support::git(local, &["config", "remote.origin.url", &format!("{root}/.git")]);
+    let tip = fixture.advance_remote().to_string();
+    let destination = git_engine::review_branch_ref(ORIGIN, "7-source");
+    fetch_remote(
+        repo_path(&fixture),
+        &FetchRequest { refspecs: vec![format!("+{MAIN_REF}:{destination}")], ..fetch_request() },
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(test_support::git(local, &["rev-parse", &destination]), tip);
+}
+
+#[test]
+fn a_push_applies_a_push_rule_that_matches_its_own_result_once() {
+    let fixture = BareRemoteFixture::new("remotes-push-instead-of");
+    let local = fixture.local.workdir().unwrap();
+    let root = fixture.root().to_str().unwrap();
+    let written = BARE_DIRECTORY.strip_suffix(".git").unwrap();
+    let rule = format!("url.{root}/{written}.pushInsteadOf");
+    test_support::git(local, &["config", &rule, &format!("{root}/")]);
+    test_support::git(local, &["config", "remote.origin.url", &format!("{root}/.git")]);
+    write_file(local, TRACKED_FILE, LOCAL_CONTENT);
+    test_support::stage(&fixture.local, TRACKED_FILE);
+    let parent = fixture.local.head().unwrap().target().unwrap();
+    let tip = commit_all(&fixture.local, LOCAL_MESSAGE, Some(parent));
+    push_branch(
+        repo_path(&fixture),
+        &push_request(),
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), tip);
 }

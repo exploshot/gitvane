@@ -10,7 +10,7 @@ use crate::microvm::protocol::SHARE_MOUNT_POINT;
 use crate::{HostRelayListener, LaneLaunch};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::account_registry::AccountId;
-use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use std::ffi::OsString;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -232,6 +232,11 @@ impl PreparedLaneLaunch {
 
     pub fn model_host(&self) -> Option<&str> {
         self.launch.model_host()
+    }
+
+    pub fn restricted_to_reading(self, isolation: IsolationClass) -> Result<Self> {
+        let command = self.command().clone().restricted_to_reading(isolation)?;
+        Ok(self.with_command(command))
     }
 
     pub fn with_command(self, command: GuestCommandSpec) -> Self {

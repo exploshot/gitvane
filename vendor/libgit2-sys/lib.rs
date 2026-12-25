@@ -19,6 +19,7 @@ pub const GIT_STASH_APPLY_OPTIONS_VERSION: c_uint = 1;
 pub const GIT_CHECKOUT_OPTIONS_VERSION: c_uint = 1;
 pub const GIT_MERGE_OPTIONS_VERSION: c_uint = 1;
 pub const GIT_REMOTE_CALLBACKS_VERSION: c_uint = 1;
+pub const GIT_REMOTE_CREATE_OPTIONS_VERSION: c_uint = 1;
 pub const GIT_STATUS_OPTIONS_VERSION: c_uint = 1;
 pub const GIT_BLAME_OPTIONS_VERSION: c_uint = 1;
 pub const GIT_PROXY_OPTIONS_VERSION: c_uint = 1;
@@ -1914,6 +1915,22 @@ pub struct git_remote_connect_options {
 }
 
 git_enum! {
+    pub enum git_remote_create_flags {
+        GIT_REMOTE_CREATE_SKIP_INSTEADOF = 1 << 0,
+        GIT_REMOTE_CREATE_SKIP_DEFAULT_FETCHSPEC = 1 << 1,
+    }
+}
+
+#[repr(C)]
+pub struct git_remote_create_options {
+    pub version: c_uint,
+    pub repository: *mut git_repository,
+    pub name: *const c_char,
+    pub fetchspec: *const c_char,
+    pub flags: c_uint,
+}
+
+git_enum! {
     pub enum git_remote_redirect_t {
         GIT_REMOTE_REDIRECT_NONE = 1 << 0,
         GIT_REMOTE_REDIRECT_INITIAL = 1 << 1,
@@ -2813,6 +2830,11 @@ extern "C" {
         out: *mut *mut git_remote,
         repo: *mut git_repository,
         url: *const c_char,
+    ) -> c_int;
+    pub fn git_remote_create_with_opts(
+        out: *mut *mut git_remote,
+        url: *const c_char,
+        opts: *const git_remote_create_options,
     ) -> c_int;
     pub fn git_remote_create_detached(out: *mut *mut git_remote, url: *const c_char) -> c_int;
     pub fn git_remote_delete(repo: *mut git_repository, name: *const c_char) -> c_int;

@@ -15,8 +15,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     CONTEXT_CONFIRMATION, CONTEXT_MENU_ID, CONTEXT_MENU_SCROLL_ID, CONTEXT_MENU_SELECTOR,
-    CONTEXT_PROMPT_CANCEL_ID, CONTEXT_PROMPT_SELECTOR, CONTEXT_PROMPT_SUBMIT_ID, KEY_DOWN, KEY_END,
-    KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_UP, context_item_id, context_mainline_id,
+    CONTEXT_PROMPT_CANCEL_ID, CONTEXT_PROMPT_SELECTOR, CONTEXT_PROMPT_SUBMIT_ID, KEY_ENTER,
+    KEY_ESCAPE, context_item_id, context_mainline_id,
 };
 use crate::model::{
     ConsequenceView, ContextAction, ContextCommand, ContextItem, ContextMenu, ContextTarget,
@@ -126,13 +126,9 @@ fn highlighted_action(host: &ContextHost, items: &MenuItems) -> Option<ContextAc
 
 fn key_action(key: &str, enter: Option<ContextAction>) -> Option<ContextAction> {
     match key {
-        KEY_DOWN => Some(ContextAction::Move(HighlightStep::Next)),
-        KEY_UP => Some(ContextAction::Move(HighlightStep::Previous)),
-        KEY_HOME => Some(ContextAction::Move(HighlightStep::First)),
-        KEY_END => Some(ContextAction::Move(HighlightStep::Last)),
         KEY_ENTER => enter,
         KEY_ESCAPE => Some(ContextAction::Dismiss),
-        _ => None,
+        _ => HighlightStep::from_key(key).map(ContextAction::Move),
     }
 }
 

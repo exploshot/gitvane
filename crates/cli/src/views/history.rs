@@ -1,10 +1,12 @@
 use super::{render_table, sanitize, shell_quote};
-use shared_types::history_purge::{PurgeManifest, PurgeReport};
+use shared_types::history_purge::{PurgeFinalized, PurgeManifest, PurgeReport};
 
 const REF_HEADERS: [&str; 4] = ["REF", "OLD", "NEW", "BACKUP"];
 const PURGE_HEADERS: [&str; 3] = ["PURGE_ID", "REFS", "SIGNED_COMMITS"];
 const RECOVERABLE_NOTICE: &str = "Purged objects remain recoverable until finalized.\n";
 const ROTATION_NOTICE: &str = "Rotate exposed secrets. History removal does not revoke them. Forks and provider PR caches may retain them.\n";
+const REMOVED_REFLOG_NOTICE: &str =
+    "Removed the reflog of a deleted reference, which named purged content";
 const LFS_NOTICE: &str =
     "LFS pointer files are purged as paths; LFS object storage is untouched.\n";
 
@@ -73,11 +75,18 @@ pub fn purges(manifests: &[PurgeManifest]) -> String {
     render_table("History purges", PURGE_HEADERS, rows)
 }
 
-pub fn finalized(purge_id: &str) -> String {
-    format!(
+pub fn finalized(purge_id: &str, finalized: &PurgeFinalized) -> String {
+    let mut text = format!(
         "Finalized purge {}. Backup refs removed; saved discards in this repository are gone too.\n",
         sanitize(purge_id)
-    )
+    );
+    for reflog in &finalized.removed_reflogs {
+        text.push_str(&format!("{REMOVED_REFLOG_NOTICE}: {}\n", sanitize(reflog)));
+    }
+    for kept in &finalized.kept_unchecked {
+        text.push_str(&format!("{}\n", sanitize(kept)));
+    }
+    text
 }
 
 pub fn undone(report: &PurgeReport) -> String {

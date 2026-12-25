@@ -2,6 +2,9 @@ use shared_types::{
     DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
     StoredAiHelpConsent,
     agent_tooling::ToolApprovalScope,
+    automatic_review::{
+        AutomaticReviewSettings, StoredAutomaticReview, StoredAutomaticReviewRepository,
+    },
     companion::{CompanionActionRecord, CompanionDevice},
     pull_request_snapshot::PullRequestSnapshotManifest,
     repository_agent_choice::{StoredForkRunConfirmation, StoredRepositoryAgentChoice},
@@ -122,6 +125,19 @@ pub const AI_HELP_CONSENT: Keyspace<StoredAiHelpConsent> =
 
 pub const AI_HELP_PAID_USE: Keyspace<String> =
     Keyspace::new("durable.ai_help_paid_use", &[0x30, 0x09], 1, DurabilityClass::Synced);
+
+pub const AUTOMATIC_REVIEW_DEFAULTS: Keyspace<AutomaticReviewSettings> =
+    Keyspace::new("durable.automatic_review_defaults", &[0x30, 0x0A], 1, DurabilityClass::Synced);
+
+pub const AUTOMATIC_REVIEW_REPOSITORIES: Keyspace<StoredAutomaticReviewRepository> = Keyspace::new(
+    "durable.automatic_review_repositories",
+    &[0x30, 0x0B],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const AUTOMATIC_REVIEWS: Keyspace<StoredAutomaticReview> =
+    Keyspace::new("durable.automatic_reviews", &[0x30, 0x0C], 1, DurabilityClass::Synced);
 
 pub(crate) const JIRA_PROGRESS: Keyspace<crate::jira_triage::Progress> =
     Keyspace::new("durable.jira_progress", &[0x31, 0x05], 1, DurabilityClass::Synced);
@@ -866,6 +882,9 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         AI_HELP_SETTINGS.descriptor(),
         AI_HELP_CONSENT.descriptor(),
         AI_HELP_PAID_USE.descriptor(),
+        AUTOMATIC_REVIEW_DEFAULTS.descriptor(),
+        AUTOMATIC_REVIEW_REPOSITORIES.descriptor(),
+        AUTOMATIC_REVIEWS.descriptor(),
         JIRA_PROGRESS.descriptor(),
         JIRA_QUEUE.descriptor(),
         ISSUE_MARKS.descriptor(),
@@ -1090,6 +1109,9 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     AI_HELP_SETTINGS.prefix(),
     AI_HELP_CONSENT.prefix(),
     AI_HELP_PAID_USE.prefix(),
+    AUTOMATIC_REVIEW_DEFAULTS.prefix(),
+    AUTOMATIC_REVIEW_REPOSITORIES.prefix(),
+    AUTOMATIC_REVIEWS.prefix(),
     JIRA_PROGRESS.prefix(),
     JIRA_QUEUE.prefix(),
     ISSUE_MARKS.prefix(),

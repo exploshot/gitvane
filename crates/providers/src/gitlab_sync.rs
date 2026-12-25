@@ -6,7 +6,7 @@ use shared_errors::{Error, Result};
 use shared_types::check_outcome::FORK_PIPELINE_NOT_COUNTED;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 use shared_types::{
-    MAX_AVATAR_URL_BYTES, PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
+    PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
     PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
 };
 
@@ -820,6 +820,7 @@ fn parse_gitlab_record(
                 .map(usable_picture)
                 .transpose()?
                 .flatten(),
+            author_is_bot: false,
             head_branch,
             base_branch: target_branch,
             ci_rollup: facts.ci_status.clone(),
@@ -886,14 +887,30 @@ pub(crate) fn parse_labels(
     }
 }
 
-fn usable_picture(person: &Value) -> Result<Option<String>> {
-    let address = wire::optional_raw(person, "avatar_url")?.map(Url::parse);
-    Ok(match address {
-        Some(Ok(url)) if url.scheme() == "https" && url.as_str().len() <= MAX_AVATAR_URL_BYTES => {
-            Some(url.into())
-        }
-        Some(Ok(_) | Err(_)) | None => None,
+pub(crate) fn parse_people(
+    value: &Value,
+    author: &str,
+    reviewers: &str,
+    login_field: &str,
+) -> Result<PullRequestDisplay> {
+    Ok(PullRequestDisplay {
+        author_avatar_url: wire::optional_object(value, author)?
+            .map(usable_picture)
+            .transpose()?
+            .flatten(),
+        labels: parse_labels(value)?.1,
+        reviewers: parse_actor_display(
+            value,
+            reviewers,
+            login_field,
+            Some(PullRequestReviewerState::Requested),
+        )?,
+        ..PullRequestDisplay::default()
     })
+}
+
+fn usable_picture(person: &Value) -> Result<Option<String>> {
+    Ok(wire::optional_raw(person, "avatar_url")?.and_then(wire::usable_picture_address))
 }
 
 pub(crate) fn parse_actor_display(

@@ -9,8 +9,9 @@ use gpui::{
 };
 
 use crate::atoms::{
-    AvatarSource, BadgeTone, IconButtonKind, IconName, SharedClickHandler, TooltipExt, avatar,
-    badge, icon_button, meta_text, press, pull_request_state_icon, ref_chip, status_icon,
+    AvatarSource, BadgeTone, IconButtonKind, IconName, IconSize, SharedClickHandler, TooltipExt,
+    avatar, badge, icon_button, icon_sized, meta_text, press, pull_request_state_icon, ref_chip,
+    status_icon,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -145,6 +146,9 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
     );
     items.extend(row.author.as_deref().map(|author| {
         author_chip(&row.key, author, row.author_picture.clone()).into_any_element()
+    }));
+    items.extend(row.detail.author_is_bot.then(|| {
+        icon_sized(IconName::Bot, IconSize::Tiny, theme::palette().text_muted).into_any_element()
     }));
     items.extend(row.account.clone().map(|account| meta_text(account).into_any_element()));
     items.extend(row.detail.created.clone().map(|created| meta_text(created).into_any_element()));

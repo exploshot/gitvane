@@ -820,6 +820,7 @@ fn parse_gitlab_record(
                 .map(usable_picture)
                 .transpose()?
                 .flatten(),
+            author_is_bot: false,
             head_branch,
             base_branch: target_branch,
             ci_rollup: facts.ci_status.clone(),

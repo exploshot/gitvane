@@ -137,7 +137,6 @@ pub struct BundleRequest<'a> {
 pub struct StagedAdvisoryBundle {
     pub ecosystem: Ecosystem,
     pub provenance: AdvisoryProvenance,
-    pub compressed_bytes: u64,
     pub inspection: ArchiveInspection,
     pub pending_validator: ValidatorCapture,
     file: File,
@@ -301,7 +300,6 @@ async fn download(
     Ok(AdvisoryDownload::Staged(StagedAdvisoryBundle {
         ecosystem: request.ecosystem,
         provenance,
-        compressed_bytes: bytes,
         inspection,
         pending_validator,
         file,

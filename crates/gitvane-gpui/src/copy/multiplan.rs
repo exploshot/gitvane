@@ -1,4 +1,4 @@
-use super::plural;
+use super::{DOT_SEPARATOR, plural};
 
 pub const MULTIPLAN_TAB: &str = "Multiplan";
 pub const MULTIPLAN_RETRY_ACTION: &str = "Retry";
@@ -98,7 +98,7 @@ pub fn multiplan_card_key(key: &str, rank: Option<usize>, changed: bool) -> Stri
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
-        .join(MULTIPLAN_META_SEPARATOR)
+        .join(DOT_SEPARATOR)
 }
 
 pub fn multiplan_waits_on(keys: &[&str], hidden: usize) -> String {
@@ -182,7 +182,7 @@ pub fn multiplan_approve_branch(prefix: &str) -> String {
 }
 
 pub fn multiplan_dotted(head: &str, tail: &str) -> String {
-    format!("{head}{MULTIPLAN_META_SEPARATOR}{tail}")
+    format!("{head}{DOT_SEPARATOR}{tail}")
 }
 
 const PROGRAMME_AUTHOR_HEX_CHARS: usize = 8;
@@ -299,7 +299,6 @@ pub const JOB_RUNNING_DUE_BUILDS: &str = "Running scheduled programme builds";
 pub const MULTIPLAN_DUE_BUILDS_FAILED: &str = "Could not start a scheduled build";
 pub const MULTIPLAN_STACK_ACTION: &str = "Create from stack";
 pub const MULTIPLAN_NEW_PROGRAMME: &str = "New programme";
-pub const MULTIPLAN_META_SEPARATOR: &str = " · ";
 pub const MULTIPLAN_STACK_NO_REPOSITORIES: &str = "No recent repositories";
 pub const MULTIPLAN_STACKS_UNAVAILABLE: &str = "Repository is unavailable";
 pub const MULTIPLAN_STACK_NO_STACKS: &str = "No stacks in this repository";
@@ -408,11 +407,11 @@ pub const MULTIPLAN_EDGE_MERGE_FIRST: &str = "Must merge first";
 const MULTIPLAN_EDGE_BLOCKER_UNKNOWN: &str = "blocker unknown";
 
 pub fn multiplan_edge_blocked(rationale: &str, blocker: &str) -> String {
-    format!("{rationale}{MULTIPLAN_META_SEPARATOR}blocked by {blocker}")
+    format!("{rationale}{DOT_SEPARATOR}blocked by {blocker}")
 }
 
 pub fn multiplan_edge_blocker_unknown(rationale: &str) -> String {
-    format!("{rationale}{MULTIPLAN_META_SEPARATOR}{MULTIPLAN_EDGE_BLOCKER_UNKNOWN}")
+    format!("{rationale}{DOT_SEPARATOR}{MULTIPLAN_EDGE_BLOCKER_UNKNOWN}")
 }
 
 pub fn multiplan_critical_path(keys: &str, minutes: i64) -> String {

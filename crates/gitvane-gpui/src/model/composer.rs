@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use shared_types::commit_suggestion::SuggestedCommitMessage;
 use shared_types::{
     CommitIdentity, CommitRequest, MessageAvailability, MessageInsights, MessageWarning, Signature,
 };
@@ -52,6 +53,34 @@ pub enum AmendState {
 pub struct CommitMoment {
     pub timestamp: i64,
     pub offset_minutes: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ComposerSnapshot {
+    pub summary: String,
+    pub description: String,
+}
+
+impl ComposerSnapshot {
+    pub fn is_blank(&self) -> bool {
+        self.message().is_empty()
+    }
+
+    pub fn message(&self) -> String {
+        let summary = self.summary.trim();
+        let description = self.description.trim();
+        if description.is_empty() {
+            summary.to_owned()
+        } else {
+            format!("{summary}{PARAGRAPH_BREAK}{description}")
+        }
+    }
+}
+
+impl From<&SuggestedCommitMessage> for ComposerSnapshot {
+    fn from(message: &SuggestedCommitMessage) -> Self {
+        Self { summary: message.title.clone(), description: message.body.iter().cloned().collect() }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -203,13 +232,17 @@ impl ComposerModel {
     }
 
     pub fn message(&self) -> String {
-        let summary = self.summary.trim();
-        let description = self.description.trim();
-        if description.is_empty() {
-            summary.to_owned()
-        } else {
-            format!("{summary}{PARAGRAPH_BREAK}{description}")
-        }
+        self.snapshot().message()
+    }
+
+    pub fn snapshot(&self) -> ComposerSnapshot {
+        ComposerSnapshot { summary: self.summary.clone(), description: self.description.clone() }
+    }
+
+    pub fn fill(&mut self, text: ComposerSnapshot) {
+        self.summary = text.summary;
+        self.description = text.description;
+        self.field = ComposerField::Summary;
     }
 
     pub(crate) fn checked(

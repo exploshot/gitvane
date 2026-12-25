@@ -133,7 +133,6 @@ pub const FLOW_RUN_DURATION_SECONDS: &str = "s";
 pub const FLOW_RUN_DURATION_MINUTES: &str = "m";
 pub const FLOW_RUN_HOURS_SUFFIX: &str = "h";
 pub const FLOW_RUN_DAYS_SUFFIX: &str = "d";
-pub const FLOW_RUN_SEPARATOR: &str = " · ";
 
 pub fn flow_versions_title(count: usize) -> String {
     format!("Versions ({count})")

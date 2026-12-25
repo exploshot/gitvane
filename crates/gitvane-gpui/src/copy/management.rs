@@ -1,4 +1,4 @@
-use super::ACTION_REMOVE;
+use super::{ACTION_REMOVE, LIST_SEPARATOR};
 
 pub const MANAGE_WORKTREES: &str = "Worktrees";
 pub const MANAGE_STASHES: &str = "Stashes";
@@ -24,7 +24,6 @@ const TEAM_DOCUMENTS_REBOUND: &str = "Team documents moved to this repository: "
 pub const TEAM_DOCUMENTS_ALREADY_BOUND: &str = "This repository already holds the team document";
 const TEAM_DOCUMENTS_CONTESTED: &str =
     "Moved, but another repository also saved them; sync them with the move option enabled: ";
-const TEAM_DOCUMENTS_SEPARATOR: &str = ", ";
 const TEAM_DOCUMENTS_LINE_SEPARATOR: &str = "\n";
 pub const REBIND_TITLE: &str = "Is the old checkout gone?";
 pub const REBIND_WARNING: &str = "Another checkout holds these team documents. If it still exists, it loses them and their \
@@ -73,7 +72,7 @@ pub fn team_documents_rebound(documents: &[String], contested: &[String]) -> Str
     [(TEAM_DOCUMENTS_REBOUND, documents), (TEAM_DOCUMENTS_CONTESTED, contested)]
         .into_iter()
         .filter(|(_, documents)| !documents.is_empty())
-        .map(|(label, documents)| format!("{label}{}", documents.join(TEAM_DOCUMENTS_SEPARATOR)))
+        .map(|(label, documents)| format!("{label}{}", documents.join(LIST_SEPARATOR)))
         .collect::<Vec<_>>()
         .join(TEAM_DOCUMENTS_LINE_SEPARATOR)
 }
@@ -87,7 +86,7 @@ pub fn rebind_subject(
     let from = if unreachable.is_empty() {
         REBIND_FROM_UNKNOWN.to_owned()
     } else {
-        format!("{REBIND_FROM_UNREACHABLE}{}", unreachable.join(TEAM_DOCUMENTS_SEPARATOR))
+        format!("{REBIND_FROM_UNREACHABLE}{}", unreachable.join(LIST_SEPARATOR))
     };
     format!(
         "Move {} and {} to {repository}. {from}",
@@ -173,7 +172,6 @@ const SUBMODULE_DIRTY: &str = "Dirty";
 const DIRTY_MODIFIED: &str = "modified";
 const DIRTY_STAGED: &str = "staged";
 const DIRTY_UNTRACKED: &str = "untracked";
-const DIRTY_SEPARATOR: &str = ", ";
 pub const SUBMODULE_DIRTY_UNKNOWN: &str = "Dirty state unknown";
 pub const SUBMODULE_AVAILABLE: &str = "Available";
 pub const SUBMODULE_FIELD_URL: &str = "URL";
@@ -450,7 +448,7 @@ pub fn dirty_counts(modified: u32, staged: u32, untracked: u32) -> String {
     if parts.is_empty() {
         return SUBMODULE_DIRTY.to_owned();
     }
-    parts.join(DIRTY_SEPARATOR)
+    parts.join(LIST_SEPARATOR)
 }
 
 pub const JOB_PREVIEWING_REMOVAL: &str = "Calculating what the removal affects";

@@ -54,6 +54,8 @@ mod clone_fixture;
 mod clone_operation;
 #[path = "../code_index.rs"]
 mod code_index;
+#[path = "../code_notes.rs"]
+mod code_notes;
 #[path = "../conflict_agent.rs"]
 mod conflict_agent;
 #[path = "../dashboard.rs"]

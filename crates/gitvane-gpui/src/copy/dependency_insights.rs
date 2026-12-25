@@ -1,4 +1,4 @@
-use super::{ARROW, plural};
+use super::{ARROW, DOT_SEPARATOR, plural};
 
 pub const JOB_LOADING_DEPENDENCIES: &str = "Loading dependency analysis";
 pub const DEPENDENCY_FAILED: &str = "Dependency analysis failed";
@@ -60,7 +60,6 @@ pub const DEPENDENCY_UNCHANGED: &str = "Unchanged advisories";
 pub const DEPENDENCY_ADDED: &str = "Added dependencies";
 pub const DEPENDENCY_REMOVED: &str = "Removed dependencies";
 pub const DEPENDENCY_INCOMPARABLE: &str = "Incomparable dependencies";
-const DEPENDENCY_SEPARATOR: &str = " · ";
 
 pub fn dependency_summary_line(dependencies: usize, advisories: usize, clear: bool) -> String {
     let mut parts = vec![plural(dependencies, "dependency", "dependencies")];
@@ -69,7 +68,7 @@ pub fn dependency_summary_line(dependencies: usize, advisories: usize, clear: bo
     } else if clear {
         parts.push(DEPENDENCY_NO_ADVISORIES.to_owned());
     }
-    parts.join(DEPENDENCY_SEPARATOR)
+    parts.join(DOT_SEPARATOR)
 }
 
 pub fn dependency_versions(declared: &str, resolved: Option<&str>) -> String {
@@ -81,7 +80,7 @@ pub fn dependency_versions(declared: &str, resolved: Option<&str>) -> String {
 
 pub fn dependency_release(within: Option<&str>, overall: Option<&str>) -> String {
     format!(
-        "{}{DEPENDENCY_SEPARATOR}{}",
+        "{}{DOT_SEPARATOR}{}",
         dependency_named_line("Within constraint", within),
         dependency_named_line("Latest stable", overall)
     )
@@ -121,21 +120,15 @@ pub fn dependency_identity(name: &str, manifest_path: &str, source: &str) -> Str
 }
 
 pub fn dependency_corpus_records(records: u64, bytes: u64, budget: u64) -> String {
-    format!(
-        "{}{DEPENDENCY_SEPARATOR}{bytes} of {budget} bytes",
-        plural(records, "record", "records")
-    )
+    format!("{}{DOT_SEPARATOR}{bytes} of {budget} bytes", plural(records, "record", "records"))
 }
 
 pub fn dependency_corpus_state(freshness: &str, revision: Option<&str>) -> String {
-    format!(
-        "Freshness: {freshness}{DEPENDENCY_SEPARATOR}{}",
-        dependency_named_line("Revision", revision)
-    )
+    format!("Freshness: {freshness}{DOT_SEPARATOR}{}", dependency_named_line("Revision", revision))
 }
 
 pub fn dependency_evidence_label(side: &str, ecosystem: &str) -> String {
-    format!("{side}{DEPENDENCY_SEPARATOR}{ecosystem}")
+    format!("{side}{DOT_SEPARATOR}{ecosystem}")
 }
 
 pub const FETCHED_FORMAT: &str = "%b %-d, %Y, %-I:%M %p";

@@ -82,12 +82,13 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentSetupRequested, AgentSetupSettingsRequested,
-    AgentWorktreeRequested, AgentsView, AppUpdates, ChecksRequested, DashboardEvent, DashboardView,
-    FeedbackView, ForgeCloneEvent, ForgeCloneView, ForgeWizardRequested, IssueRequested,
-    LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested,
-    ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested, RepositoryEvent,
-    RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied,
-    SettingsClosed, SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter,
+    AgentWorktreeRequested, AgentsView, AiHelpSettingsChanged, AppUpdates, ChecksRequested,
+    DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
+    ForgeWizardRequested, IssueRequested, LocalPullRequestRequested, MultiplanReviewRequested,
+    OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged, PullRequestPanel,
+    RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent,
+    ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
+    SpaceSettingsRequested, SpacesView, StatusFooter,
 };
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
@@ -799,6 +800,10 @@ impl AppShell {
             this.provider_accounts_changed(cx)
         })
         .detach();
+        cx.subscribe(&settings, |this, _, _: &AiHelpSettingsChanged, cx| {
+            this.ai_help_settings_changed(cx)
+        })
+        .detach();
         cx.subscribe(&settings, |this, _, _: &AgentSetupRequested, cx| {
             if let Some(agents) = this.agents.clone() {
                 agents.update(cx, |agents, cx| agents.open_setup(cx));
@@ -932,6 +937,12 @@ impl AppShell {
     fn reload_settings_accounts(&self, cx: &mut Context<Self>) {
         if let Some(settings) = &self.settings {
             settings.update(cx, |settings, cx| settings.reload_accounts(cx));
+        }
+    }
+
+    fn ai_help_settings_changed(&mut self, cx: &mut Context<Self>) {
+        for view in self.tabs.tabs().iter().filter_map(OpenRepository::view) {
+            view.update(cx, |view, cx| view.load_ai_help_off(cx));
         }
     }
 
@@ -1774,6 +1785,9 @@ impl AppShell {
             }
             RepositoryEvent::OpenAccountSettings => {
                 this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
+            }
+            RepositoryEvent::OpenAiHelpSettings => {
+                this.open_settings(SettingsDestination::Managed(ManagedPage::AiHelp), cx)
             }
             RepositoryEvent::PrepareAgentFlow(draft) => this.prepare_agent_flow(draft.clone(), cx),
             RepositoryEvent::PickRepository => {

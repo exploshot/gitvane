@@ -1,31 +1,12 @@
 use shared_errors::Error;
 
 use super::{
-    keyspace::{split_record, stored_record},
     registry::MULTIPLANS,
-    table::{EngineTable, rewrite_keyspace},
+    table::{EngineTable, append_to_values},
 };
-use crate::error::store_failure;
 
 const ABSENT_OPTION_TAG: u8 = 0;
-const LEGACY_VALUE_FORMAT: u8 = 1;
 
 pub(super) fn append_absent_multiplan_goal(table: &mut EngineTable<'_>) -> Result<(), Error> {
-    rewrite_keyspace(table, &MULTIPLANS, upgraded_record)
-}
-
-fn upgraded_record(stored: &[u8]) -> Result<Vec<u8>, Error> {
-    let (version, value) = split_record(stored, MULTIPLANS.name())?;
-    let (format, payload) = value
-        .split_first()
-        .ok_or_else(|| store_failure("migrate", MULTIPLANS.name(), "value format byte missing"))?;
-    if *format != LEGACY_VALUE_FORMAT {
-        return Err(Error::Migration {
-            version_found: u32::from(*format),
-            version_expected: u32::from(LEGACY_VALUE_FORMAT),
-        });
-    }
-    let upgraded = stored_record(version, &[&[*format], payload, &[ABSENT_OPTION_TAG]].concat());
-    MULTIPLANS.decode_record(&upgraded)?;
-    Ok(upgraded)
+    append_to_values(table, &MULTIPLANS, &[ABSENT_OPTION_TAG])
 }

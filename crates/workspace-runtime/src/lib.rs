@@ -29,6 +29,7 @@ pub mod ci_insights;
 pub mod ci_workflow;
 pub mod clone_identity;
 pub mod code_index;
+pub mod code_notes;
 pub mod commit_diff;
 pub mod commit_query;
 pub mod conflict_agent;

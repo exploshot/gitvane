@@ -23,6 +23,7 @@ pub mod ci_insights;
 pub mod ci_runs;
 pub mod cli_provider;
 pub mod commit_pull_requests;
+pub mod commit_suggestion;
 pub mod companion;
 pub mod conflict_agent;
 pub mod conflict_host;
@@ -118,3 +119,10 @@ pub mod user_layers;
 pub mod waiting_tool_calls;
 
 pub use agent_mcp::rpc;
+
+pub(crate) fn recover_lock<T>(state: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match state.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}

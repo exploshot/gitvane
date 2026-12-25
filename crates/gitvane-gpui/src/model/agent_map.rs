@@ -109,7 +109,7 @@ fn run_meta(run: &AgentRun) -> String {
         .map(|text| escape_control(text))
         .chain(state)
         .collect::<Vec<_>>()
-        .join(copy::AGENT_RUNS_SEPARATOR)
+        .join(copy::DOT_SEPARATOR)
 }
 
 fn worktree_label(branch: Option<&String>, path: &str) -> String {

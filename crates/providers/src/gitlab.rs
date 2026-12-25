@@ -22,7 +22,7 @@ use crate::contract::{
 };
 use crate::github::{
     INTERNAL_VISIBILITY, PRIVATE_VISIBILITY, PUBLIC_VISIBILITY, borrow_path, map_page, map_write,
-    page_query, positive_number, settle_retarget,
+    page_query, positive_number, pre_send, settle_retarget,
 };
 use crate::github_mutations::comment_body;
 use shared_types::IssueComment;
@@ -725,14 +725,8 @@ impl GitlabAdapter {
                 return Err(Error::Validation { reason: GITLAB_TRANSITION_UNSUPPORTED.to_owned() });
             }
         };
-        let mut path = self
-            .repository_path(repository)
-            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-        path.extend([
-            "issues".into(),
-            positive_number(number)
-                .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?,
-        ]);
+        let mut path = pre_send(self.repository_path(repository))?;
+        path.extend(["issues".into(), pre_send(positive_number(number))?]);
         let outcome =
             self.client.put(&borrow_path(&path), json!({ "state_event": state_event })).await?;
         crate::provider_issues::settled_transition(
@@ -756,10 +750,9 @@ impl GitlabAdapter {
         number: u64,
         body: &str,
     ) -> Result<WriteOutcome<IssueComment>> {
-        let before_send = |error: Error| error.with_dispatch_phase(DispatchPhase::PreSend);
-        let body = comment_body(body, "body").map_err(before_send)?;
-        let path = self.repository_path(repository).map_err(before_send)?;
-        let number = positive_number(number).map_err(before_send)?;
+        let body = pre_send(comment_body(body, "body"))?;
+        let path = pre_send(self.repository_path(repository))?;
+        let number = pre_send(positive_number(number))?;
         let outcome = post_comment(&self.client, path, number, "notes", body).await?;
         map_write(outcome, |value| gitlab_comment(value)?.ok_or_else(|| wire::rejected("comment")))
     }
@@ -1527,25 +1520,14 @@ impl GitlabAdapter {
         expected_head: &str,
         target_branch: &str,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let expected_head = wire::commit_oid(expected_head, "expected_head")
-            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-        let target_branch = wire::ref_name(target_branch, "target_branch")
-            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-        let current = self
-            .change_request(repository, number)
-            .await
-            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let expected_head = pre_send(wire::commit_oid(expected_head, "expected_head"))?;
+        let target_branch = pre_send(wire::ref_name(target_branch, "target_branch"))?;
+        let current = pre_send(self.change_request(repository, number).await)?;
         if current.head_oid != expected_head {
             return Err(wire::review_head_changed().with_dispatch_phase(DispatchPhase::PreSend));
         }
-        let mut path = self
-            .repository_path(repository)
-            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-        path.extend([
-            "merge_requests".into(),
-            positive_number(number)
-                .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?,
-        ]);
+        let mut path = pre_send(self.repository_path(repository))?;
+        path.extend(["merge_requests".into(), pre_send(positive_number(number))?]);
         let outcome =
             self.client.put(&borrow_path(&path), json!({ "target_branch": target_branch })).await?;
         settle_retarget(
@@ -1567,19 +1549,16 @@ impl GitlabAdapter {
         description: &str,
         draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let request = wire::OutgoingChangeRequest::new(
+        let request = pre_send(wire::OutgoingChangeRequest::new(
             source_branch,
             target_branch,
             title,
             description,
             "description",
-        )
-        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        ))?;
         let title =
             if draft { format!("{GITLAB_DRAFT_PREFIX}{}", request.title) } else { request.title };
-        let mut path = self
-            .repository_path(repository)
-            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let mut path = pre_send(self.repository_path(repository))?;
         path.push("merge_requests".into());
         let outcome = self.client.post(
             &borrow_path(&path),
@@ -1594,10 +1573,9 @@ impl GitlabAdapter {
         expected_head: &str,
         action: &ProviderPullRequestAction,
     ) -> Result<WriteOutcome<()>> {
-        let PreparedAction { path, request, confirm } = self
-            .prepare_pull_request_action(repository, number, expected_head, action)
-            .await
-            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let PreparedAction { path, request, confirm } = pre_send(
+            self.prepare_pull_request_action(repository, number, expected_head, action).await,
+        )?;
         let segments = borrow_path(&path);
         let outcome = match request {
             ActionRequest::Put(payload) => self.client.put(&segments, payload).await?,

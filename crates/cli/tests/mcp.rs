@@ -560,6 +560,36 @@ fn mcp_rejects_resource_directory_overrides_for_host_sidecars() {
     assert_no_lease(&fixture.path);
 }
 
+#[test]
+fn mcp_hides_commit_suggest_from_agents() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("MCP tools");
+    let commit = tools.iter().find(|tool| tool["name"] == "commit").expect("commit tool");
+    let properties = &commit["inputSchema"]["properties"];
+    for hidden in ["suggest", "suggest_hint", "suggest_again", "suggest_previous"] {
+        assert!(properties[hidden].is_null(), "{hidden} must not be offered to agents: {commit}");
+    }
+    let required = commit["inputSchema"]["required"].as_array().expect("required list");
+    assert!(
+        required.iter().any(|name| name == "message"),
+        "message must be required for agents, since --suggest is hidden: {commit}"
+    );
+    let rejected = server.send(&json!({
+        "jsonrpc":"2.0", "id":2, "method":"tools/call",
+        "params":{"name":"commit","arguments":{"suggest":true}}
+    }));
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+    assert!(
+        rejected["error"]["message"]
+            .as_str()
+            .expect("typed rejection")
+            .contains("does not offer --suggest"),
+        "{rejected}"
+    );
+}
+
 fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<String>) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
@@ -638,6 +668,7 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "ai.models",
         "ai.off",
         "ai.consent",
+        "ai.forget",
         "issue.tracker.connect",
         "issue.tracker.disconnect",
         "issue.tracker.bind",
@@ -989,13 +1020,13 @@ fn initialize_and_list_match_the_clap_tree() {
     .expect("per function");
     Cli::try_parse_from(["gv", "ai", "models"]).expect("models");
     let service = "https://api.example.test/v1";
-    Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow", service]).expect("allow");
-    assert!(Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow"]).is_err());
+    let allow = ["gv", "ai", "consent", ".", "--allow", service, "--model", "a", "--model", "b"];
+    Cli::try_parse_from(allow).expect("allow");
+    assert!(Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow", service]).is_err());
+    assert!(Cli::try_parse_from(["gv", "ai", "consent", ".", "--model", "a"]).is_err());
     Cli::try_parse_from(["gv", "ai", "consent", ".", "--decline"]).expect("decline");
     Cli::try_parse_from(["gv", "ai", "consent", "."]).expect("ask");
-    assert!(
-        Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow", service, "--decline"]).is_err()
-    );
+    assert!(Cli::try_parse_from(allow.into_iter().chain(["--decline"])).is_err());
     assert!(
         Cli::try_parse_from([
             "gv",
@@ -1087,6 +1118,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "ai.models",
         "ai.off",
         "ai.consent",
+        "ai.forget",
         "account.gitvane.disconnect",
         "settings.set",
         "issue.provider.list",
@@ -1165,6 +1197,9 @@ fn initialize_and_list_match_the_clap_tree() {
         "space.delete",
         "space.take-version",
         "space.drop-trust",
+        "code-note.add",
+        "code-note.edit",
+        "code-note.remove",
         "team-document.create",
         "team-document.rebind",
         "team-document.sync",

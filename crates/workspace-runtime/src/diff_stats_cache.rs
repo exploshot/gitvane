@@ -24,7 +24,8 @@ impl ImmutableTarget {
             DiffTarget::EmptyTreeToTree { new_sha } => (None, new_sha.clone()),
             DiffTarget::WorkdirToIndex
             | DiffTarget::IndexToHead
-            | DiffTarget::TreeToWorkdir { .. } => return None,
+            | DiffTarget::TreeToWorkdir { .. }
+            | DiffTarget::TreeToIndex { .. } => return None,
         };
         Some(Self { repository: repository.to_owned(), old_sha, new_sha, paths: paths.to_vec() })
     }

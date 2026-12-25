@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::recover_lock;
 use git_engine::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential,
     GitEnvironmentPolicy, LfsObject, MissingCredentialSource, RemoteIntent,
@@ -113,15 +114,6 @@ pub(crate) async fn room_for<'a>(
     room.acquire_many(share).await.map_err(|_| blocking_task_failed())
 }
 
-fn recovered_in_flight(
-    in_flight: &Mutex<HashSet<String>>,
-) -> std::sync::MutexGuard<'_, HashSet<String>> {
-    match in_flight.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
-
 pub(crate) struct Reservation<'a> {
     downloads: &'a LfsDownloads,
     key: String,
@@ -130,7 +122,7 @@ pub(crate) struct Reservation<'a> {
 
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
-        recovered_in_flight(&self.downloads.in_flight).remove(&self.key);
+        recover_lock(&self.downloads.in_flight).remove(&self.key);
     }
 }
 

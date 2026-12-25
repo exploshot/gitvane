@@ -64,6 +64,10 @@ pub(crate) fn source_bytes(commit: &CommitNode) -> usize {
         .saturating_add(commit.committer.email.len())
 }
 
+fn unavailable(reason: &str) -> FileHotspots {
+    FileHotspots::Unavailable { reason: reason.to_owned() }
+}
+
 pub fn from_indexed_commits(
     repository_path: &str,
     commits: &[CommitNode],
@@ -74,9 +78,7 @@ pub fn from_indexed_commits(
     match git_engine::repository_metadata(repository_path) {
         Ok(_) => {}
         Err(error) if error.is_repository_unavailable() => {
-            return Ok(FileHotspots::Unavailable {
-                reason: "repository is unavailable".to_owned(),
-            });
+            return Ok(unavailable("repository is unavailable"));
         }
         Err(error) => return Err(error),
     }
@@ -86,15 +88,11 @@ pub fn from_indexed_commits(
     for commit in commits.iter().filter(|commit| commit.committer.timestamp >= since) {
         selected_commits = selected_commits.saturating_add(1);
         if selected_commits > MAX_HOTSPOT_COMMITS {
-            return Ok(FileHotspots::Unavailable {
-                reason: "history exceeds the hotspot analysis limit".to_owned(),
-            });
+            return Ok(unavailable("history exceeds the hotspot analysis limit"));
         }
         source_total = source_total.saturating_add(source_bytes(commit));
         if source_total > MAX_HOTSPOT_SOURCE_BYTES {
-            return Ok(FileHotspots::Unavailable {
-                reason: "history exceeds the hotspot memory limit".to_owned(),
-            });
+            return Ok(unavailable("history exceeds the hotspot memory limit"));
         }
         checkpoint()?;
         let mut touched_in_commit = HashSet::new();
@@ -114,9 +112,7 @@ pub fn from_indexed_commits(
         let stats = match stats {
             Ok(stats) => stats,
             Err(error) if error.is_repository_unavailable() => {
-                return Ok(FileHotspots::Unavailable {
-                    reason: "repository is unavailable".to_owned(),
-                });
+                return Ok(unavailable("repository is unavailable"));
             }
             Err(error) => return Err(error),
         };
@@ -127,23 +123,17 @@ pub fn from_indexed_commits(
                 }
                 DiffFileStats::Lfs { path, .. } => (path, 0, 0),
                 DiffFileStats::Unavailable { .. } => {
-                    return Ok(FileHotspots::Unavailable {
-                        reason: "file statistics are unavailable".to_owned(),
-                    });
+                    return Ok(unavailable("file statistics are unavailable"));
                 }
                 DiffFileStats::Truncated { .. } => {
-                    return Ok(FileHotspots::Unavailable {
-                        reason: "file statistics were truncated".to_owned(),
-                    });
+                    return Ok(unavailable("file statistics were truncated"));
                 }
             };
             if path.is_empty()
                 || path.len() > MAX_HOTSPOT_PATH_BYTES
                 || path.chars().any(char::is_control)
             {
-                return Ok(FileHotspots::Unavailable {
-                    reason: "file path cannot be represented in hotspot analysis".to_owned(),
-                });
+                return Ok(unavailable("file path cannot be represented in hotspot analysis"));
             }
             let row = files.entry(path.clone()).or_insert(FileHotspot {
                 path,
@@ -169,9 +159,7 @@ pub fn from_indexed_commits(
             }
             row.last_touch = row.last_touch.max(commit.committer.timestamp);
             if files.len() > MAX_HOTSPOT_FILES {
-                return Ok(FileHotspots::Unavailable {
-                    reason: "file count exceeds the hotspot analysis limit".to_owned(),
-                });
+                return Ok(unavailable("file count exceeds the hotspot analysis limit"));
             }
         }
     }

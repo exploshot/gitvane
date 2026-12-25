@@ -47,12 +47,16 @@ pub(crate) struct Change {
 }
 
 impl Change {
+    pub(crate) fn replacing(container: &'static str, removed: Vec<String>, added: String) -> Self {
+        Self { container, removed, added: vec![added] }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.removed.is_empty() && self.added.is_empty()
     }
 }
 
-fn parse<T: Record>(key: &str) -> Result<Stated<T>> {
+pub(crate) fn parse<T: Record>(key: &str) -> Result<Stated<T>> {
     let [author, revision, _, text] = split::<AUTHORED_PARTS>(key)?;
     let record: T =
         serde_json::from_str(text).map_err(|_| rejected(TeamDocumentRejection::MalformedRecord))?;
@@ -104,12 +108,12 @@ impl<S: Schema> TeamDocument<S> {
         let revision = position_text(self.next_revision()?);
         let document = self.name()?;
         for Change { container, removed, added } in changes {
-            removed.iter().try_for_each(|key| self.remove(container, key))?;
             for text in added {
                 let signed = signed_text(container, &revision, text);
                 let signature = encode_hex(&sign_payload(RECORD_DOMAIN, key, document, &signed));
                 self.put(container, &join(&[&author, &revision, &signature, text]))?;
             }
+            removed.iter().try_for_each(|key| self.remove(container, key))?;
         }
         self.commit();
         Ok(())

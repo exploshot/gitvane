@@ -90,6 +90,19 @@ impl RunServices {
         })
     }
 
+    pub(super) async fn settle_queued(
+        &self,
+        run_id: AgentRunId,
+        submitted_run: Option<AgentRunId>,
+        error: Error,
+    ) -> Result<()> {
+        self.settle_dispatch_error(run_id, &error).await?;
+        if submitted_run == Some(run_id) {
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub(super) async fn settle_dispatch_error(
         &self,
         run_id: AgentRunId,

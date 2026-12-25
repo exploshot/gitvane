@@ -14,9 +14,9 @@ use shared_types::{
     validate_text,
 };
 
-use crate::invalid;
 use crate::patch_header::parse_hunk_header;
 use crate::phase::PhaseTimer;
+use crate::{evidence_current_path, evidence_path, invalid};
 
 const CAPTURE_VALIDATION_PHASE: &str = "reconcile-capture-validation";
 const LOCAL_DIFF_PHASE: &str = "reconcile-local-diff";
@@ -171,21 +171,6 @@ fn status(value: ProviderReviewFileStatus) -> DiffFileStatus {
         ProviderReviewFileStatus::Deleted => DiffFileStatus::Deleted,
         ProviderReviewFileStatus::Renamed => DiffFileStatus::Renamed,
         ProviderReviewFileStatus::Copied => DiffFileStatus::Copied,
-    }
-}
-
-fn evidence_path(path: Option<&Vec<u8>>) -> Result<&str> {
-    let path = path.ok_or_else(|| invalid("exact local diff path is unavailable"))?;
-    std::str::from_utf8(path).map_err(|_| invalid("exact local diff path is not UTF-8"))
-}
-
-fn current_path(file: &ReviewDiffFileEvidence) -> Result<&str> {
-    match file.status {
-        DiffFileStatus::Deleted => evidence_path(file.old_path.as_ref()),
-        _ => match file.new_path.as_ref() {
-            Some(path) => evidence_path(Some(path)),
-            None => evidence_path(file.old_path.as_ref()),
-        },
     }
 }
 
@@ -843,7 +828,7 @@ pub fn reconcile_review_capture(
         exact_tree_to_tree_review_evidence(repo_path, &scope.base_oid, &scope.head_oid)?;
     let mut local_by_path = BTreeMap::new();
     for local in local_files {
-        let path = current_path(&local)?.to_owned();
+        let path = evidence_current_path(&local)?.to_owned();
         if local_by_path.insert(path, local).is_some() {
             return Err(invalid("local exact diff repeats a path"));
         }

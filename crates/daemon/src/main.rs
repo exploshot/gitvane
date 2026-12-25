@@ -528,6 +528,7 @@ async fn initialize_agent_runs(
         Arc::clone(&store),
         Some(bus.clone()),
         Arc::new(CodeIndexService::new(app_data_dir.clone())),
+        Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
     ));
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         Arc::clone(&store),

@@ -2,6 +2,7 @@ pub mod account_registry;
 pub mod advisory_severity;
 pub mod ai_help;
 pub mod automatic_fetch;
+pub mod commit_suggestion;
 pub use ai_help::{
     AI_HELP_MAX_ANSWER_BYTES, AI_HELP_MAX_MATERIAL_BYTES, AI_HELP_MAX_PER_FILE_BYTES,
     AI_HELP_MAX_QUESTION_BYTES, AI_HELP_REQUEST_TIMEOUT_SECONDS, AI_HELP_TEST_QUESTION,
@@ -434,6 +435,14 @@ pub use signing::{
 pub struct CommitIdentity {
     pub name: String,
     pub email: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitMessageRule {
+    pub source: String,
+    pub content: String,
+    pub omission: Option<MaterialOmission>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -902,6 +911,8 @@ pub struct DiffContextRequest {
     pub count: u32,
 }
 
+pub const EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum DiffTarget {
@@ -919,6 +930,10 @@ pub enum DiffTarget {
     #[serde(rename_all = "camelCase")]
     TreeToWorkdir {
         sha: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    TreeToIndex {
+        old_sha: String,
     },
 }
 

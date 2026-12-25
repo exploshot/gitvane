@@ -462,6 +462,7 @@ impl RepositoryView {
         self.load_branch_protection(cx);
         self.load_identity(cx);
         self.load_commit_prefix(cx);
+        self.load_ai_help_off(cx);
         self.load_command_options(cx);
         self.load_open_pull_request_count(cx);
     }

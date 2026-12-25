@@ -131,7 +131,7 @@ pub fn pull_request_list(
 }
 
 fn ready(view: &PullRequestCardView, rows: AnyElement, on_action: &SavedHandler) -> Div {
-    let notices = view.team_lines.join(copy::PR_NOTICE_LINE_SEPARATOR);
+    let notices = view.team_lines.join(copy::DOT_SEPARATOR);
     v_flex()
         .flex_1()
         .min_h_0()

@@ -1968,6 +1968,10 @@ impl DiffModel {
         self.files.get(file)?.new_path.as_deref()
     }
 
+    pub fn new_blob_oid(&self, file: usize) -> Option<&str> {
+        self.files.get(file)?.new_blob.as_ref()?.oid.as_deref()
+    }
+
     pub fn listed_path(&self, index: usize) -> Option<&str> {
         self.loaded.get(index)?.new_path.as_deref()
     }

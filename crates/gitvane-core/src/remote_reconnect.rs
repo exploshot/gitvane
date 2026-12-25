@@ -4,6 +4,7 @@ use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
+use crate::recover_lock;
 use providers_remote::Cancellation;
 use shared_errors::RemoteConnectError;
 use shared_types::remote_connect::{
@@ -28,13 +29,6 @@ pub type Intents = Arc<Mutex<HashMap<SessionKey, RemoteConnectIntent>>>;
 pub type ReconnectJob = (RemoteRepositoryEvent, RemoteConnectIntent);
 pub type ReconnectReceiver = mpsc::Receiver<(SessionKey, ReconnectJob)>;
 type Emit<'a> = &'a dyn Fn(RemoteRepositoryEvent) -> ConnectResult<()>;
-
-fn recover<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
-    match state.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
 
 fn lock<T>(state: &Mutex<T>) -> ConnectResult<MutexGuard<'_, T>> {
     state.lock().map_err(|_| RemoteConnectError::SupervisorStopped)
@@ -95,7 +89,7 @@ fn promote_deferred_with<T>(
     sender: &mpsc::Sender<(SessionKey, T)>,
     deferred: &Mutex<VecDeque<(SessionKey, T)>>,
 ) {
-    let mut deferred = recover(deferred);
+    let mut deferred = recover_lock(deferred);
     while let Some((key, value)) = deferred.pop_front() {
         match sender.try_send((key, value)) {
             Ok(()) => {}
@@ -130,7 +124,7 @@ impl<T> ReconnectQueue<T> {
     }
 
     pub fn reserve(&self, key: &SessionKey) -> Reservation {
-        let mut pending = recover(&self.pending);
+        let mut pending = recover_lock(&self.pending);
         if pending.contains(key) {
             return Reservation::Duplicate;
         }
@@ -158,11 +152,11 @@ impl<T> ReconnectQueue<T> {
     }
 
     pub fn push_reserved(&self, key: SessionKey, value: T) -> QueuePush<T> {
-        let mut pending = recover(&self.pending);
+        let mut pending = recover_lock(&self.pending);
         match self.sender.try_send((key.clone(), value)) {
             Ok(()) => QueuePush::Enqueued,
             Err(mpsc::error::TrySendError::Full((key, value))) => {
-                recover(&self.deferred).push_back((key, value));
+                recover_lock(&self.deferred).push_back((key, value));
                 QueuePush::Enqueued
             }
             Err(mpsc::error::TrySendError::Closed((_, value))) => {
@@ -173,7 +167,7 @@ impl<T> ReconnectQueue<T> {
     }
 
     pub fn release(&self, key: &SessionKey) {
-        recover(&self.pending).remove(key);
+        recover_lock(&self.pending).remove(key);
     }
 
     pub fn promote_deferred(&self) {
@@ -199,7 +193,7 @@ impl<T> WeakReconnectQueue<T> {
     }
 
     pub fn release(&self, key: &SessionKey) {
-        recover(&self.pending).remove(key);
+        recover_lock(&self.pending).remove(key);
     }
 
     pub fn is_open(&self) -> bool {

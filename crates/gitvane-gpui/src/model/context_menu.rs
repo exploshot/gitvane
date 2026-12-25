@@ -26,6 +26,7 @@ use super::{
 };
 use crate::copy;
 use crate::element_ids as ids;
+use crate::model::NoteLine;
 use crate::shortcuts::{
     MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID,
 };
@@ -252,6 +253,7 @@ pub enum ContextTarget {
         path: String,
     },
     ReviewFile(String),
+    DiffLine(NoteLine),
     Issue(IssueTarget),
     Worktree {
         index: usize,
@@ -397,6 +399,8 @@ super::enum_metadata! {
         SavedMoveUp => (copy::MODEL_ACTION_MOVE_UP, ids::CONTEXT_SLUG_SAVED_MOVE_UP),
         SavedMoveDown => (copy::MODEL_ACTION_MOVE_DOWN, ids::CONTEXT_SLUG_SAVED_MOVE_DOWN),
         SavedDelete => (copy::SAVED_DELETE, ids::CONTEXT_SLUG_SAVED_DELETE),
+        AddNote => (copy::MENU_ADD_NOTE, ids::CONTEXT_SLUG_ADD_NOTE),
+        FileNotes => (copy::MENU_FILE_NOTES, ids::CONTEXT_SLUG_FILE_NOTES),
         ToggleSection(kind: RefSectionKind) => (kind.title(), kind.slug()),
     }
     label: &'static str = 0;
@@ -536,6 +540,7 @@ pub struct ContextItem {
 impl ContextItem {
     pub fn label(&self) -> String {
         match (self.command, self.count) {
+            (C::FileNotes, Some(count)) if count > 0 => copy::menu_file_notes(count),
             (C::DeleteFolderBranches, Some(count)) => copy::menu_delete_folder_branches(count),
             (C::DeleteFolderRemoteBranches, Some(count)) => {
                 copy::menu_delete_folder_remote_branches(count)
@@ -574,6 +579,8 @@ pub enum ContextEffect {
     RevealWorkingFile(String),
     WorkingPlan { checkout: PathBuf, plan: OperationPlan },
     PurgeFromHistory(String),
+    FileNotes(String),
+    AddNote(NoteLine),
     InspectWorktree(String),
     OpenWorktreeTab(usize),
     RemoveWorktree { index: usize, with_branch: bool },
@@ -719,13 +726,16 @@ const COMMIT_GROUPS: &[Group] = &[
     TAG_GROUP,
 ];
 const WORKING_FILE_GROUPS: &[Group] = &[
-    &[C::OpenDiff, C::CopyPath, C::StageFile, C::UnstageFile, C::RestoreFile],
+    &[C::OpenDiff, C::CopyPath, C::FileNotes, C::StageFile, C::UnstageFile, C::RestoreFile],
     &[C::StashFiles, C::StashUntrackedFiles],
     &[C::IgnoreFile, C::OpenDefault, C::RevealFile],
     &[C::PurgeHistory],
 ];
-const FILE_GROUPS: &[&[Group]] =
-    &[&[&[C::OpenDiff, C::CopyPath], &[C::OpenDefault, C::RevealFile], &[C::PurgeHistory]]];
+const FILE_GROUPS: &[&[Group]] = &[&[
+    &[C::OpenDiff, C::CopyPath, C::FileNotes],
+    &[C::OpenDefault, C::RevealFile],
+    &[C::PurgeHistory],
+]];
 const WORKTREE_GROUPS: &[Group] = &[
     &[C::InspectWorktree, C::OpenWorktreeTab, C::CompareWorktree, C::RunAgentHere],
     &[C::LockWorktree, C::UnlockWorktree],
@@ -763,6 +773,7 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
         ContextTarget::Stash(_) => &[&[&[C::ApplyStash, C::PopStash, C::DropStash]]],
         ContextTarget::File { .. } => FILE_GROUPS,
         ContextTarget::ReviewFile(_) => &[&[&[C::PurgeHistory]]],
+        ContextTarget::DiffLine(_) => &[&[&[C::AddNote]]],
         ContextTarget::Issue(_) => &[&[&[C::OpenIssue, C::StartWork], &[C::CopyKey]]],
         ContextTarget::Saved(..) => {
             &[&[&[C::SavedEdit, C::SavedMoveUp, C::SavedMoveDown], &[C::SavedDelete]]]
@@ -1055,6 +1066,11 @@ fn effect_on_mainline(
         }
         (ContextTarget::Tag(name), C::CopyName) => ContextEffect::Copy(name.clone()),
         (ContextTarget::File { index, .. }, C::OpenDiff) => ContextEffect::OpenFile(*index),
+        (
+            ContextTarget::File { path, .. } | ContextTarget::WorkingFile { path, .. },
+            C::FileNotes,
+        ) => ContextEffect::FileNotes(path.clone()),
+        (ContextTarget::DiffLine(line), C::AddNote) => ContextEffect::AddNote(line.clone()),
         (ContextTarget::Issue(target), C::OpenIssue) => {
             ContextEffect::Issue(target.clone(), IssuesAction::OpenIssue)
         }
@@ -1533,6 +1549,7 @@ fn subject(target: &ContextTarget) -> Option<String> {
         | ContextTarget::File { path, .. }
         | ContextTarget::ReviewFile(path)
         | ContextTarget::Worktree { path, .. } => path.clone(),
+        ContextTarget::DiffLine(line) => line.path.clone(),
         ContextTarget::Issue(target) => target.issue_id.clone(),
         ContextTarget::Saved(_, row) => row.name.clone(),
         ContextTarget::Header { .. } | ContextTarget::Sections(_) => return None,

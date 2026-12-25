@@ -1,5 +1,6 @@
 mod attributed;
 mod authored;
+mod code_notes;
 mod document;
 mod generation;
 mod identity;
@@ -14,6 +15,10 @@ mod threads;
 mod weekly_totals;
 
 pub use attributed::{AttributedGraph, GraphOp, SignedChange};
+pub use code_notes::{
+    AuthoredCodeNote, CodeNote, CodeNotes, CodeNotesDocument, MAX_CODE_NOTE_TEXT_BYTES,
+    MAX_CODE_NOTES, MAX_CODE_NOTES_BYTES,
+};
 pub use identity::{
     Attribution, ChangeId, DeviceId, DeviceKey, KeyVault, device_hex, devices_hex, encode_hex,
 };

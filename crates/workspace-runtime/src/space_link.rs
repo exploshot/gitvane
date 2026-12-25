@@ -4,13 +4,16 @@ use std::path::Path;
 use serde::Serialize;
 use shared_errors::{Error, LocalReviewRefusal, RelaySpaceError, Result};
 use shared_types::RefKind;
-use store::{DocumentHolding, DurableGrantee, SqlStore, StoredSpaceDocument, StoredSpaceLink};
+use store::{
+    DocumentHolding, DurableGrantee, ForeignOwner, SqlStore, StoredSpaceDocument, StoredSpaceLink,
+};
 use team_docs::{DocumentIdentity, SpaceId, TeamDocumentKind, refuse};
 
 use crate::branch_review::{LOCAL_PULL_REQUEST_SCOPE_PREFIX, MAX_BRANCH_BYTES};
 use crate::team_identity::trust_scope_at;
 
 const HEAD: &str = "HEAD";
+pub(crate) const CODE_NOTES_SCOPE: &str = "repository";
 const REMOTE_SEPARATOR: char = '/';
 pub(crate) const SHARED_KINDS: [TeamDocumentKind; 2] =
     [TeamDocumentKind::Threads, TeamDocumentKind::ReviewState];
@@ -22,6 +25,7 @@ pub struct LinkOutcome {
     pub same_root: Vec<String>,
     pub unknown_root: Vec<String>,
     pub documents: usize,
+    pub notes_elsewhere: bool,
 }
 
 pub fn link(
@@ -55,8 +59,23 @@ pub fn link(
     let moves_from = moves_from.as_ref().map(SpaceId::as_bytes);
     store::link_space_repository(store, &repository, &link, moves_from)?;
     outcome.documents = register_documents(store, path, &repository, None)?;
+    outcome.notes_elsewhere = !register_code_notes(store, &repository, &link)?;
     outcome.linked = true;
     Ok(outcome)
+}
+
+fn register_code_notes(store: &SqlStore, repository: &str, link: &StoredSpaceLink) -> Result<bool> {
+    let document =
+        DocumentIdentity::new(&link.root, TeamDocumentKind::CodeNotes, CODE_NOTES_SCOPE)?;
+    let name = document.name();
+    let owned = store::claim_team_document(store, &name, repository, ForeignOwner::Keep)?;
+    if owned {
+        let root = link.root.clone();
+        let scope = CODE_NOTES_SCOPE.to_owned();
+        let shared = StoredSpaceDocument { name, root, scope };
+        store::register_linked_document(store, repository, &shared)?;
+    }
+    Ok(owned)
 }
 
 pub fn allow_git_publishing(store: &SqlStore, path: &str) -> Result<()> {

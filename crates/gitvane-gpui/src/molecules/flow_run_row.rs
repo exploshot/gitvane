@@ -48,7 +48,7 @@ pub fn flow_run_row(
     let palette = theme::palette();
     let id = flow_run_row_id(&row.id);
     let selector = id.clone();
-    let package = [row.title.as_str(), row.branch.as_str()].join(copy::FLOW_RUN_SEPARATOR);
+    let package = [row.title.as_str(), row.branch.as_str()].join(copy::DOT_SEPARATOR);
     let body = frame()
         .debug_selector(move || selector.to_string())
         .when(row.selected, |body| body.bg(palette.accent_bg.rgba()))

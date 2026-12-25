@@ -89,17 +89,20 @@ pub fn inventory_with_direct(
     truncated |= graphs.truncated;
     let mut nodes = Vec::new();
     let mut groups: BTreeMap<&str, Vec<&DependencyInsight>> = BTreeMap::new();
+    let mut listed = BTreeSet::new();
     for row in &rows {
         let Some(resolved) = &row.resolved else { continue };
-        nodes.push(DependencyNode {
-            identity: row.identity.clone(),
-            resolved_version: resolved.version.clone(),
-            relation: DependencyRelation::Direct,
-            manifest: row.identity.manifest_path.clone(),
-            lockfile: Some(resolved.lockfile_path.clone()),
-            span: None,
-            license: None,
-        });
+        if listed.insert((identity_key(&row.identity), resolved.version.clone())) {
+            nodes.push(DependencyNode {
+                identity: row.identity.clone(),
+                resolved_version: resolved.version.clone(),
+                relation: DependencyRelation::Direct,
+                manifest: row.identity.manifest_path.clone(),
+                lockfile: Some(resolved.lockfile_path.clone()),
+                span: None,
+                license: None,
+            });
+        }
         groups.entry(resolved.lockfile_path.as_str()).or_default().push(row);
     }
     for (path, group) in groups {
@@ -134,6 +137,9 @@ pub fn inventory_with_direct(
 }
 
 type Versioned<'a> = (&'a DependencyIdentity, &'a str);
+type Slot<'a> = (IdentityKey, Option<&'a str>);
+
+const WORKSPACE_DEPENDENCIES: &str = "workspace.dependencies";
 
 pub fn diff_inventories(
     (base, base_rows): (&DependencyInventory, &[DependencyInsight]),
@@ -147,12 +153,20 @@ pub fn diff_inventories(
         .filter(|row| row.resolution_state == ResolutionState::LockfileMissing)
         .map(|row| identity_key(&row.identity))
         .collect();
-    let base_versions = versions(base, base_rows, &unlocked);
-    let head_versions = versions(head, head_rows, &unlocked);
+    let repeated: BTreeSet<Slot> =
+        inherited(base_rows).intersection(&inherited(head_rows)).cloned().collect();
+    let base_versions = versions(base, base_rows, &unlocked, &repeated);
+    let head_versions = versions(head, head_rows, &unlocked, &repeated);
     let (base_advisories, head_advisories) = (advisories(base_rows), advisories(head_rows));
     let keys: BTreeSet<_> = base_versions.keys().chain(head_versions.keys()).collect();
+    let ambiguous: BTreeSet<&IdentityKey> = keys
+        .iter()
+        .zip(keys.iter().skip(1))
+        .filter(|(slot, next)| slot.0 == next.0)
+        .map(|(slot, _)| &slot.0)
+        .collect();
     let mut changed = Vec::new();
-    for key in keys {
+    for &key in &keys {
         let bases: Vec<Versioned> = base_versions.get(key).into_iter().flatten().copied().collect();
         let heads: Vec<Versioned> = head_versions.get(key).into_iter().flatten().copied().collect();
         let (removed, added) = (unmatched(&bases, &heads), unmatched(&heads, &bases));
@@ -177,12 +191,14 @@ pub fn diff_inventories(
         if pairs.is_empty() {
             continue;
         }
-        let introduced = affecting(&comparison.introduced, head_advisories.get(key));
-        let fixed = affecting(&comparison.fixed, base_advisories.get(key));
+        let introduced = affecting(&comparison.introduced, head_advisories.get(&key.0));
+        let fixed = affecting(&comparison.fixed, base_advisories.get(&key.0));
+        let section = key.1.filter(|_| ambiguous.contains(&key.0)).map(str::to_owned);
         changed.extend(pairs.into_iter().filter_map(|(before, after)| {
             let version = |side: Option<Versioned>| side.map(|(_, version)| version.to_owned());
             after.or(before).map(|(identity, _)| DependencyDelta {
                 identity: identity.clone(),
+                section: section.clone(),
                 from: version(before),
                 to: version(after),
                 introduced: introduced.clone(),
@@ -219,23 +235,42 @@ fn affecting(
         .collect()
 }
 
+fn slot(row: &DependencyInsight) -> Slot<'_> {
+    (identity_key(&row.identity), row.declared.section.as_deref())
+}
+
+fn inherited(rows: &[DependencyInsight]) -> BTreeSet<Slot<'_>> {
+    let written: BTreeSet<IdentityKey> = rows
+        .iter()
+        .filter(|row| row.declared.section.as_deref() == Some(WORKSPACE_DEPENDENCIES))
+        .map(|row| identity_key(&row.identity))
+        .collect();
+    rows.iter()
+        .filter(|row| row.declared.kind == ConstraintKind::Inherited)
+        .filter(|row| written.contains(&identity_key(&row.identity)))
+        .map(slot)
+        .collect()
+}
+
 fn versions<'a>(
     inventory: &'a DependencyInventory,
     rows: &'a [DependencyInsight],
     unlocked: &BTreeSet<IdentityKey>,
-) -> BTreeMap<IdentityKey, Vec<Versioned<'a>>> {
+    repeated: &BTreeSet<Slot>,
+) -> BTreeMap<Slot<'a>, Vec<Versioned<'a>>> {
     let locked = inventory
         .nodes
         .iter()
-        .map(|node| (&node.identity, node.resolved_version.as_str()))
-        .filter(|(identity, _)| !unlocked.contains(&identity_key(identity)));
+        .map(|node| (&node.identity, None, node.resolved_version.as_str()))
+        .filter(|(identity, ..)| !unlocked.contains(&identity_key(identity)));
     let declared = rows
         .iter()
         .filter(|row| unlocked.contains(&identity_key(&row.identity)))
-        .map(|row| (&row.identity, row.declared.raw.as_str()));
+        .filter(|row| !repeated.contains(&slot(row)))
+        .map(|row| (&row.identity, row.declared.section.as_deref(), row.declared.raw.as_str()));
     let mut grouped: BTreeMap<_, Vec<Versioned>> = BTreeMap::new();
-    for (identity, version) in locked.chain(declared) {
-        grouped.entry(identity_key(identity)).or_default().push((identity, version));
+    for (identity, section, version) in locked.chain(declared) {
+        grouped.entry((identity_key(identity), section)).or_default().push((identity, version));
     }
     grouped
 }

@@ -5,13 +5,11 @@ use shared_types::pull_request_snapshot::{
 };
 
 use super::{
-    keyspace::{split_record, stored_record},
+    keyspace::stored_record,
     registry::PULL_REQUEST_SNAPSHOT_MANIFESTS,
-    table::{EngineTable, rewrite_keyspace},
+    table::{EngineTable, legacy_payload, rewrite_keyspace},
 };
-use crate::error::{store_err, store_failure};
-
-const LEGACY_VALUE_FORMAT: u8 = 1;
+use crate::error::store_err;
 
 #[derive(Deserialize)]
 struct LegacyResourceState {
@@ -40,16 +38,7 @@ pub(super) fn upgrade_pull_request_snapshot_manifests(
 
 fn upgraded_record(stored: &[u8]) -> Result<Vec<u8>, Error> {
     let name = PULL_REQUEST_SNAPSHOT_MANIFESTS.name();
-    let (version, value) = split_record(stored, name)?;
-    let (format, payload) = value
-        .split_first()
-        .ok_or_else(|| store_failure("migrate", name, "value format byte missing"))?;
-    if *format != LEGACY_VALUE_FORMAT {
-        return Err(Error::Migration {
-            version_found: u32::from(*format),
-            version_expected: u32::from(LEGACY_VALUE_FORMAT),
-        });
-    }
+    let (version, payload) = legacy_payload(stored, name)?;
     let legacy: LegacyManifest =
         postcard::from_bytes(payload).map_err(store_err("decode", name))?;
     let encoded = PULL_REQUEST_SNAPSHOT_MANIFESTS.encode_value(&upgraded(legacy))?;

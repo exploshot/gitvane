@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use super::confirmation_card;
 use crate::atoms::{
-    ActionHandler, ClickHandler, ScrollRegion, dialog_actions, dialog_panel, section_title,
-    text_input,
+    ActionHandler, ClickHandler, IconButtonKind, IconName, ScrollRegion, dialog_actions,
+    dialog_panel, icon_button, section_title, text_input,
 };
 use crate::element_ids::FORM_DIALOG_BODY_ID;
 use crate::model::{ConsequenceView, ManagementConfirmation};
@@ -114,6 +114,20 @@ pub fn modal_bar() -> Div {
         .py_2()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
+}
+
+pub fn modal_title_bar(
+    title: impl Into<SharedString>,
+    badges: impl IntoIterator<Item = impl IntoElement>,
+    close_id: &'static str,
+    close_label: &'static str,
+    on_close: Option<ClickHandler>,
+) -> Div {
+    modal_bar()
+        .child(section_title(title))
+        .children(badges)
+        .child(div().flex_1())
+        .child(icon_button(close_id, IconName::X, close_label, IconButtonKind::Chrome, on_close))
 }
 
 pub fn modal_find_bar(

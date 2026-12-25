@@ -21,6 +21,7 @@ use crate::engine::{
 use crate::sql::agent_runs::stage_event_clock;
 use crate::sql::error::sql_failure;
 use crate::sql::subjects::STORE_SUBJECT;
+use crate::sql::types::column_labels;
 
 const CLAIM_OPERATION: &str = "store_claim_bus_delivery";
 const PAGE_OPERATION: &str = "store_bus_page";
@@ -281,45 +282,20 @@ fn new_id() -> Result<String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-fn message_kind(kind: &BusMessageKind) -> &'static str {
-    match kind {
-        BusMessageKind::Note => "note",
-        BusMessageKind::Question => "question",
-        BusMessageKind::Answer => "answer",
-        BusMessageKind::Handoff => "handoff",
-        BusMessageKind::ReviewRequest => "review_request",
-        BusMessageKind::ReviewReply => "review_reply",
-    }
-}
+column_labels!(message_kind(&BusMessageKind), parse_kind -> BusMessageKind, |_value| bus_storage_error("stored bus message kind is invalid"), {
+    Note => "note",
+    Question => "question",
+    Answer => "answer",
+    Handoff => "handoff",
+    ReviewRequest => "review_request",
+    ReviewReply => "review_reply",
+});
 
-fn parse_kind(kind: &str) -> Result<BusMessageKind> {
-    match kind {
-        "note" => Ok(BusMessageKind::Note),
-        "question" => Ok(BusMessageKind::Question),
-        "answer" => Ok(BusMessageKind::Answer),
-        "handoff" => Ok(BusMessageKind::Handoff),
-        "review_request" => Ok(BusMessageKind::ReviewRequest),
-        "review_reply" => Ok(BusMessageKind::ReviewReply),
-        _ => Err(bus_storage_error("stored bus message kind is invalid")),
-    }
-}
-
-fn provenance(provenance: &BusProvenance) -> &'static str {
-    match provenance {
-        BusProvenance::Agent => "agent",
-        BusProvenance::Human => "human",
-        BusProvenance::ReviewBridge => "review_bridge",
-    }
-}
-
-fn parse_provenance(provenance: &str) -> Result<BusProvenance> {
-    match provenance {
-        "agent" => Ok(BusProvenance::Agent),
-        "human" => Ok(BusProvenance::Human),
-        "review_bridge" => Ok(BusProvenance::ReviewBridge),
-        _ => Err(bus_storage_error("stored bus provenance is invalid")),
-    }
-}
+column_labels!(provenance(&BusProvenance), parse_provenance -> BusProvenance, |_value| bus_storage_error("stored bus provenance is invalid"), {
+    Agent => "agent",
+    Human => "human",
+    ReviewBridge => "review_bridge",
+});
 
 fn validate_delivery_receipt(
     state: &str,

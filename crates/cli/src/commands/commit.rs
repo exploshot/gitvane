@@ -4,15 +4,18 @@ use crate::parse_text;
 use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
-use clap::Args;
+use clap::{Args, ValueEnum};
 use git_engine::current_author_signature;
 use shared_errors::Error;
-use shared_types::{CommitRequest, DestructiveOperation, MessageAvailability, MessageWarning};
+use shared_types::commit_suggestion::CommitSuggestionHintKind;
+use shared_types::{
+    CommitIdentity, CommitRequest, DestructiveOperation, MessageAvailability, MessageWarning,
+};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "commit";
-const MESSAGE_HELP: &str = "Commit message";
+const MESSAGE_HELP: &str = "Commit message; required unless --suggest is given";
 const AMEND_HELP: &str = "Amend HEAD instead of creating a new commit";
 const NO_VERIFY_HELP: &str = "Skip pre-commit and commit-msg hooks";
 const LINT_HELP: &str = "Show advisory commit-message warnings";
@@ -30,12 +33,34 @@ const SUBJECT_TOO_LONG: &str = "subject exceeds the repository length guideline"
 const EXPECTED_CONVENTIONAL: &str = "repository usually uses conventional subjects";
 const EXPECTED_TICKET_PREFIX: &str = "repository usually starts subjects with a ticket key";
 const EXPECTED_TICKET_SUFFIX: &str = "repository usually ends subjects with a ticket key";
+const MESSAGE_REQUIRED: &str = "--message is required unless --suggest is given";
+const SUGGEST_HELP: &str = "Suggest a commit message from the staged change; a person must confirm it in a terminal before it is committed, --yes never does. Never offered to agents";
+const SUGGEST_HINT_HELP: &str = "Typed text to guide the suggestion; requires --suggest";
+const SUGGEST_AGAIN_HELP: &str = "Ask again, shorter or with more detail; requires --suggest";
+const SUGGEST_PREVIOUS_HELP: &str = "The last printed suggestion (title, a blank line, then an optional body); required with --suggest-again";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SuggestAgainArg {
+    Again,
+    Shorter,
+    MoreDetail,
+}
+
+impl From<SuggestAgainArg> for CommitSuggestionHintKind {
+    fn from(value: SuggestAgainArg) -> Self {
+        match value {
+            SuggestAgainArg::Again => Self::Again,
+            SuggestAgainArg::Shorter => Self::Shorter,
+            SuggestAgainArg::MoreDetail => Self::MoreDetail,
+        }
+    }
+}
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct CommitArgs {
-    #[arg(short = 'm', long, value_name = "MESSAGE", help = MESSAGE_HELP, value_parser = parse_text)]
-    pub message: String,
-    #[arg(long, help = LINT_HELP)]
+    #[arg(short = 'm', long, value_name = "MESSAGE", help = MESSAGE_HELP, value_parser = parse_text, required_unless_present = "suggest", conflicts_with = "suggest")]
+    pub message: Option<String>,
+    #[arg(long, help = LINT_HELP, conflicts_with = "suggest")]
     pub lint: bool,
     #[arg(long, help = AMEND_HELP)]
     pub amend: bool,
@@ -47,32 +72,62 @@ pub struct CommitArgs {
     pub author_date: Option<String>,
     #[arg(long, value_name = "DATE", help = COMMITTER_DATE_HELP, value_parser = parse_text)]
     pub committer_date: Option<String>,
+    #[arg(long, help = SUGGEST_HELP)]
+    pub suggest: bool,
+    #[arg(long, value_name = "TEXT", help = SUGGEST_HINT_HELP, requires = "suggest", value_parser = parse_text)]
+    pub suggest_hint: Option<String>,
+    #[arg(long, value_enum, help = SUGGEST_AGAIN_HELP, requires = "suggest")]
+    pub suggest_again: Option<SuggestAgainArg>,
+    #[arg(
+        long,
+        value_name = "TEXT",
+        help = SUGGEST_PREVIOUS_HELP,
+        requires = "suggest",
+        required_if_eq_any = [
+            ("suggest_again", "again"),
+            ("suggest_again", "shorter"),
+            ("suggest_again", "more-detail"),
+        ],
+        value_parser = parse_text,
+    )]
+    pub suggest_previous: Option<String>,
 }
 
-pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
-    let (lint, lint_failure) = if args.lint {
-        match insights::read(target, Some(args.message.clone())).await {
-            Ok(report) if report.availability == MessageAvailability::Available => {
-                (Some(report), None)
-            }
-            Ok(_) => (None, Some(LINT_UNAVAILABLE.to_owned())),
-            Err(error) => (None, Some(format!("{LINT_UNAVAILABLE}: {}", error.message()))),
-        }
-    } else {
-        (None, None)
-    };
-    let identity_result = target.read(ReadOperation::CommitIdentity {}).await?;
-    expect_read!(&identity_result, CommitIdentity(identity), COMMAND);
-    let identity = match identity {
-        Some(identity) => identity.clone(),
-        None => return Err(Error::Validation { reason: NO_IDENTITY.to_owned() }.into()),
-    };
+pub(crate) async fn configured_identity(
+    target: &Target,
+    command: &'static str,
+) -> Result<CommitIdentity, Failure> {
+    let result = target.read(ReadOperation::CommitIdentity {}).await?;
+    expect_read!(result, CommitIdentity(identity), command);
+    identity.ok_or_else(|| Error::Validation { reason: NO_IDENTITY.to_owned() }.into())
+}
+
+pub(crate) async fn confirm_rewrite(
+    target: &Target,
+    command: &'static str,
+    args: &CommitArgs,
+) -> Result<(), Failure> {
+    if !args.amend {
+        return Ok(());
+    }
+    let head_oid = crate::commands::revision::resolve_revision(target, command, "HEAD").await?;
+    let operation = DestructiveOperation::RewriteRange { upstream_oid: None, head_oid };
+    warn_rewrite(target, operation, args.yes).await
+}
+
+pub(crate) async fn create(
+    target: &Target,
+    command: &'static str,
+    args: CommitArgs,
+    identity: CommitIdentity,
+    message: String,
+) -> Result<Output, Failure> {
     let author = current_author_signature(
         identity_override(AUTHOR_NAME_ENV, identity.name)?,
         identity_override(AUTHOR_EMAIL_ENV, identity.email)?,
     )?;
     let request = CommitRequest {
-        message: args.message,
+        message,
         author,
         author_date: match args.author_date {
             Some(value) => Some(value),
@@ -85,15 +140,6 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
         no_verify: args.no_verify,
     };
     let amend = args.amend;
-    if amend {
-        let head_oid = crate::commands::revision::resolve_revision(target, COMMAND, "HEAD").await?;
-        warn_rewrite(
-            target,
-            DestructiveOperation::RewriteRange { upstream_oid: None, head_oid },
-            args.yes,
-        )
-        .await?;
-    }
     let operation = if amend {
         MutationOperation::AmendCommit { request }
     } else {
@@ -102,14 +148,42 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
     let result = target.mutate(operation).await?;
     let outcome = match &result {
         MutationResult::CreateCommit(outcome) | MutationResult::AmendCommit(outcome) => outcome,
-        _ => return Err(result_mismatch(COMMAND)),
+        _ => return Err(result_mismatch(command)),
     };
     let mut text = String::new();
     if let Some(stdout) = &outcome.stdout {
         text.push_str(stdout);
     }
     text.push_str(&views::commit(amend, outcome));
-    let mut output = Output::new(COMMAND, &result, text)?;
+    let mut output = Output::new(command, &result, text)?;
+    if let Some(stderr) = &outcome.stderr {
+        output = output.with_stderr(stderr.clone());
+    }
+    Ok(output)
+}
+
+pub async fn run(mut args: CommitArgs, target: &Target) -> Result<Output, Failure> {
+    if args.suggest {
+        return Box::pin(super::commit_suggest::run(target, args)).await;
+    }
+    let message = args
+        .message
+        .take()
+        .ok_or_else(|| Error::Validation { reason: MESSAGE_REQUIRED.to_owned() })?;
+    let (lint, lint_failure) = if args.lint {
+        match insights::read(target, Some(message.clone())).await {
+            Ok(report) if report.availability == MessageAvailability::Available => {
+                (Some(report), None)
+            }
+            Ok(_) => (None, Some(LINT_UNAVAILABLE.to_owned())),
+            Err(error) => (None, Some(format!("{LINT_UNAVAILABLE}: {}", error.message()))),
+        }
+    } else {
+        (None, None)
+    };
+    let identity = configured_identity(target, COMMAND).await?;
+    confirm_rewrite(target, COMMAND, &args).await?;
+    let mut output = create(target, COMMAND, args, identity, message).await?;
     if let Some(report) = lint
         && !report.warnings.is_empty()
     {
@@ -123,9 +197,6 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
     if let Some(warning) = lint_failure {
         output = output.with_warning(Some(warning.clone()));
         output.text.push_str(&format!("{warning}\n"));
-    }
-    if let Some(stderr) = &outcome.stderr {
-        output = output.with_stderr(stderr.clone());
     }
     Ok(output)
 }

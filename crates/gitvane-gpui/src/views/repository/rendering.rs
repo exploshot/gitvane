@@ -65,6 +65,7 @@ impl Render for RepositoryView {
         self.preview_host.update(cx, |host, cx| host.take_focus(window, &self.root_focus, cx));
         self.worktrees_modal.take_focus(window, cx);
         self.discards_modal.take_focus(window, cx);
+        self.code_notes.modal.take_focus(window, cx);
         self.discard_prompt_modal.take_focus(window, cx);
         self.conflicts_leave.take_focus(window, cx);
         self.submodule_modal.take_focus(window, cx);
@@ -195,6 +196,7 @@ impl Render for RepositoryView {
             .children(self.git_undo_modal(cx))
             .children(self.rejected_push_modal(cx))
             .children(self.discard_modal(cx))
+            .children(self.commit_suggestion_consent_modal(cx))
             .children(self.dependency_config_modal(cx))
             .children(self.dependency_fix_modal(cx))
             .children(self.switch_dialog_modal(cx))
@@ -213,6 +215,8 @@ impl Render for RepositoryView {
             .children(self.worktrees_modal(cx))
             .children(self.discards_modal(cx))
             .children(self.discards_delete_modal(cx))
+            .children(self.code_notes_modal(cx))
+            .children(self.code_note_confirmation_modal(cx))
             .children(self.discard_prompt_modal(cx))
             .children(self.conflicts_leave_modal(cx))
             .children(self.submodule_modal(cx))

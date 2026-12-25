@@ -194,13 +194,13 @@ fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<An
         v_flex()
             .p(px(theme::MENU_PADDING_PX))
             .children(rows.into_iter().map(|(id, glyph, label, action)| {
-                div().debug_selector(move || id.to_owned()).child(icon_menu_row(
+                icon_menu_row(
                     id,
                     icon_sized(glyph, IconSize::Control, theme::palette().text),
                     label,
                     false,
                     action_press(on_action, action),
-                ))
+                )
             }))
             .into_any_element()
     })

@@ -545,6 +545,8 @@ ipc_refusal!(IpcStackRefusal, StackRejection {
     RestackTrunkBehind { .. },
     RestackMergedLayerChanged { .. },
     LandWriteNotListed { .. },
+    LandStopped { .. },
+    LandMergedPastQueue { .. },
     LayerNotMergedAtBottom { .. },
     RestackPreviewStale { .. },
     CheckedOutBranchDirty { .. },

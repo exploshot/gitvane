@@ -1301,7 +1301,7 @@ async fn dispatch(
         Command::Restore { paths, yes, confirm_without_backup } => {
             Box::pin(stage::restore(paths, yes, confirm_without_backup, target)).await
         }
-        Command::Split { command } => Box::pin(split::run(command, target, mcp)).await,
+        Command::Split { command } => Box::pin(split::run(command, target)).await,
         Command::Commit { args } => Box::pin(commit::run(args, target)).await,
         Command::Reset { args } => Box::pin(reset::reset(args, target)).await,
         Command::Revert { args } => Box::pin(reset::revert(args, target)).await,

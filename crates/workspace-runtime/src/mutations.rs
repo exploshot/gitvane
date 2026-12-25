@@ -1857,7 +1857,6 @@ fn dispatch_mutation(
             git_engine::unstage_hunk(path, &selection).map(MutationResult::UnstageHunk)
         }
         MutationOperation::CreateSplitCommits { request } => {
-            request.plan.validate()?;
             git_engine::create_split_commits(path, &request, environment, checkpoint)
                 .map(MutationResult::CreateSplitCommits)
         }

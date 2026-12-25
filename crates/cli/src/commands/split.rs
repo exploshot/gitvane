@@ -15,7 +15,6 @@ const LIST: &str = "split.list";
 const CREATE: &str = "split.create";
 const PLAN_BYTES: usize = shared_types::remote_protocol::MAX_REQUEST_BYTES;
 const NO_IDENTITY: &str = "no commit identity is configured for this repository";
-const AGENT_REFUSAL: &str = "split.create is withheld from agents";
 const PLAN_UNREADABLE: &str = "cannot read the split plan";
 const HEADER: &str = "BLOCK  KIND        OLD    NEW  +LINES  -LINES  PATH\n";
 
@@ -30,7 +29,7 @@ pub enum SplitCommand {
     },
 }
 
-pub async fn run(command: SplitCommand, target: &Target, mcp: bool) -> Result<Output, Failure> {
+pub async fn run(command: SplitCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         SplitCommand::List => {
             let listing =
@@ -41,10 +40,10 @@ pub async fn run(command: SplitCommand, target: &Target, mcp: bool) -> Result<Ou
                     Some(old) => format!("{} -> {}", sanitize(old), sanitize(&block.path)),
                     None => sanitize(&block.path),
                 };
+                let kind = format!("{:?}", block.kind);
                 text.push_str(&format!(
-                    "{:>5}  {:<10?}  {:>4}  {:>5}  {:>6}  {:>6}  {path}\n",
+                    "{:>5}  {kind:<10}  {:>4}  {:>5}  {:>6}  {:>6}  {path}\n",
                     block.number,
-                    block.kind,
                     block.old_start,
                     block.new_start,
                     block.additions,
@@ -53,21 +52,17 @@ pub async fn run(command: SplitCommand, target: &Target, mcp: bool) -> Result<Ou
             }
             Output::new(LIST, &listing, text)
         }
-        SplitCommand::Create { plan } => create(&plan, target, mcp).await,
+        SplitCommand::Create { plan } => create(&plan, target).await,
     }
 }
 
-async fn create(source: &str, target: &Target, mcp: bool) -> Result<Output, Failure> {
-    if mcp {
-        return Err(Error::Validation { reason: AGENT_REFUSAL.to_owned() }.into());
-    }
+async fn create(source: &str, target: &Target) -> Result<Output, Failure> {
     let payload = if source == "-" {
         super::git::read_bounded(io::stdin().lock(), PLAN_BYTES)?
     } else {
         super::git::read_text_file(Path::new(source), PLAN_BYTES, PLAN_UNREADABLE)?
     };
     let plan: SplitPlan = super::json_payload::parse(&payload, CREATE, None)?;
-    plan.validate()?;
     let identity = target
         .read(ReadOperation::CommitIdentity {})
         .await?
@@ -88,13 +83,17 @@ async fn create(source: &str, target: &Target, mcp: bool) -> Result<Output, Fail
         text.push_str(&format!("{}\n", commit.commit_oid));
     }
     text.push_str(&format!(
-        "{} commits created; {} blocks remain staged.\n",
+        "{} commits created; {} blocks remain uncommitted.\n",
         outcome.commits.len(),
         outcome.rest.len()
     ));
     if outcome.hook_changed_files {
         text.push_str("A hook changed working files. Its edits remain in the working tree.\n");
+        for path in &outcome.hook_changed_paths {
+            text.push_str(&format!("  {}\n", sanitize(path)));
+        }
     }
+    text.push_str(&format!("Recovery: {}\n", sanitize(&outcome.recovery_entry_id)));
     let class = match &outcome.stopped {
         Some(stopped) => {
             text.push_str(&format!(

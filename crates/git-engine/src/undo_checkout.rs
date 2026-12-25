@@ -43,6 +43,8 @@ pub(super) struct Checkout {
     staging: Option<tempfile::TempDir>,
     lock: Option<Lock>,
     started: bool,
+    saved_index: bool,
+    remove_index: bool,
     expected_index: Option<Oid>,
 }
 
@@ -164,6 +166,62 @@ impl Checkout {
         Self::prepare_trees(repo, before, after, Effect { files, mixed, all, indexes: None })
     }
 
+    pub(super) fn prepare_saved_index(
+        repo: &Repository,
+        expected: Option<&str>,
+        target: Option<&str>,
+    ) -> Result<Self, Error> {
+        let mut result = Self::prepare(repo, None, None, false, false, false)?;
+        let index = repo.index().map_err(git_error)?;
+        let path = index.path().ok_or_else(|| unsupported(INDEX_REQUIRED))?;
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.is_symlink() => return Err(unsupported(SYMLINK_INDEX)),
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(io_error(path, error)),
+        }
+        let mut lock = path.as_os_str().to_os_string();
+        lock.push(".lock");
+        let lock = PathBuf::from(lock);
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+            .map_err(|error| io_error(&lock, error))?;
+        result.lock = Some(Lock(lock));
+        let current = match fs::read(path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(io_error(path, error)),
+        };
+        let expected = expected
+            .map(|oid| {
+                Oid::from_str(oid)
+                    .and_then(|oid| repo.find_blob(oid))
+                    .map(|blob| blob.content().to_vec())
+            })
+            .transpose()
+            .map_err(object_error)?;
+        if current != expected {
+            return Err(rejected(UndoRejection::EntryChanged));
+        }
+        let parent = path.parent().ok_or_else(|| unsupported(INDEX_REQUIRED))?;
+        let staging = tempfile::tempdir_in(parent).map_err(|error| io_error(parent, error))?;
+        if let Some(target) = target {
+            let blob = repo
+                .find_blob(Oid::from_str(target).map_err(object_error)?)
+                .map_err(object_error)?;
+            let prepared = staging.path().join(PREPARED_INDEX);
+            fs::write(&prepared, blob.content()).map_err(|error| io_error(&prepared, error))?;
+        }
+        result.saved_index = true;
+        result.remove_index = target.is_none();
+        result.index_path = Some(path.to_path_buf());
+        result.index_before = current;
+        result.staging = Some(staging);
+        Ok(result)
+    }
+
     pub(super) fn prepare_stash(repo: &Repository, stash: Oid, redo: bool) -> Result<Self, Error> {
         let commit = repo.find_commit(stash).map_err(object_error)?;
         let head =
@@ -247,6 +305,8 @@ impl Checkout {
             staging: None,
             lock: None,
             started: false,
+            saved_index: false,
+            remove_index: false,
             expected_index: indexes.map(|(before, _)| before),
         };
         if !files && !mixed {
@@ -369,6 +429,9 @@ impl Checkout {
     }
 
     fn require_clean(&self, repo: &Repository) -> Result<(), Error> {
+        if self.saved_index {
+            return Ok(());
+        }
         match self.expected_index {
             Some(index) => require_snapshot(repo, self.source, index, &self.paths),
             None => local_changes(repo, &self.paths, self.mixed, self.all),
@@ -390,8 +453,12 @@ impl Checkout {
         self.started = true;
         self.checkout(repo, self.source, self.destination)?;
         if let (Some(staging), Some(index_path)) = (&self.staging, &self.index_path) {
-            fs::rename(staging.path().join(PREPARED_INDEX), index_path)
-                .map_err(|error| io_error(index_path, error))?;
+            if self.remove_index {
+                fs::remove_file(index_path).map_err(|error| io_error(index_path, error))?;
+            } else {
+                fs::rename(staging.path().join(PREPARED_INDEX), index_path)
+                    .map_err(|error| io_error(index_path, error))?;
+            }
         }
         Ok(())
     }

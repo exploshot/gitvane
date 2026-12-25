@@ -76,8 +76,26 @@ pub(crate) fn with_clean_filters<T>(
     environment: GitEnvironmentPolicy,
     run: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
+    with_filter_policy(repo, environment, false, run)
+}
+
+pub(crate) fn with_required_clean_filters<T>(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    run: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    with_filter_policy(repo, environment, true, run)
+}
+
+fn with_filter_policy<T>(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    require_success: bool,
+    run: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
     let config = crate::git_environment::readable_repo_config(repo, OPERATION)?;
-    let mut filters = CleanFilters { repo, environment, config, processes: BTreeMap::new() };
+    let mut filters =
+        CleanFilters { repo, environment, config, processes: BTreeMap::new(), require_success };
     let outcome = git2::with_clean_filter(
         &mut |driver: Option<&str>, encoding: Option<&str>, path: &Path, input: &[u8]| {
             filters.clean(driver, encoding, path, input)
@@ -85,12 +103,18 @@ pub(crate) fn with_clean_filters<T>(
         run,
     )
     .map_err(|error| git_err(OPERATION, error))?;
-    let finished: Vec<_> = filters.processes.into_values().map(Filter::finish).collect();
+    let finished: Vec<_> = filters
+        .processes
+        .into_iter()
+        .map(|(driver, filter)| {
+            filter.finish().map_err(|failure| Error::Git {
+                operation: OPERATION,
+                detail: format!("clean filter '{driver}' failed: {}", failure.reason()),
+            })
+        })
+        .collect();
     for exit in finished {
-        exit.map_err(|failure| Error::Git {
-            operation: OPERATION,
-            detail: failure.reason().to_owned(),
-        })?;
+        exit?;
     }
     outcome
 }
@@ -100,6 +124,7 @@ struct CleanFilters<'repo> {
     environment: GitEnvironmentPolicy,
     config: Config,
     processes: BTreeMap<String, Filter>,
+    require_success: bool,
 }
 
 impl CleanFilters<'_> {
@@ -133,14 +158,14 @@ impl CleanFilters<'_> {
         let command = optional(self.config.get_string(&key(CLEAN)))?;
         let cleaned = match (process, command) {
             (Some(process), _) if !process.is_empty() => {
-                self.clean_in_process(process, path, input)
+                self.clean_in_process(driver, process, path, input)
             }
             (None, Some(command)) if !command.is_empty() => self.clean_once(&command, path, input),
             _ => Err(NOT_CONFIGURED.into()),
         };
         match cleaned {
             Ok(content) => Ok(Some(content)),
-            Err(Failure::Filter(_)) if !required => Ok(None),
+            Err(Failure::Filter(_)) if !required && !self.require_success => Ok(None),
             Err(failure) => Err(git2::Error::from_str(&format!(
                 "clean filter '{driver}' failed: {}",
                 failure.reason()
@@ -200,19 +225,20 @@ impl CleanFilters<'_> {
 
     fn clean_in_process(
         &mut self,
+        driver: &str,
         command: String,
         path: &Path,
         input: &[u8],
     ) -> Result<Vec<u8>, Failure> {
         let path = utf8(path)?;
-        let mut process = match self.processes.remove(&command) {
+        let mut process = match self.processes.remove(driver) {
             Some(process) => process,
             None => self.start(&command)?,
         };
         let group = Pid::from_child(&process.child);
         match within_limit(group, || process.clean(path, input)) {
             Ok(Ok(answer)) => {
-                self.processes.insert(command, process);
+                self.processes.insert(driver.to_owned(), process);
                 answer.map_err(Failure::from)
             }
             Ok(Err(error)) => {

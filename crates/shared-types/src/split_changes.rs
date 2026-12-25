@@ -5,6 +5,8 @@ use shared_errors::{Error, Result};
 
 use crate::{CommitOutcome, Signature};
 
+pub const UNKNOWN_SPLIT_BLOCK: &str = "unknown split block number";
+
 pub const MAX_SPLIT_BLOCKS: usize = 500;
 pub const MAX_SPLIT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_SPLIT_MESSAGE_BYTES: usize = 64 * 1024;
@@ -91,7 +93,7 @@ impl SplitPlan {
             }
             for number in &commit.blocks {
                 if *number == 0 || *number as usize > MAX_SPLIT_BLOCKS {
-                    return Err(invalid("unknown split block number"));
+                    return Err(invalid(UNKNOWN_SPLIT_BLOCK));
                 }
                 if !assigned.insert(*number) {
                     return Err(invalid("split block number appears twice"));
@@ -124,6 +126,8 @@ pub struct SplitOutcome {
     pub rest: Vec<u32>,
     pub stopped: Option<Box<SplitStop>>,
     pub hook_changed_files: bool,
+    pub hook_changed_paths: Vec<String>,
+    pub recovery_entry_id: String,
 }
 
 fn invalid(reason: &str) -> Error {

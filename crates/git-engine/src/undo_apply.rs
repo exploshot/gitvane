@@ -5,8 +5,8 @@ use shared_errors::{Error, UndoRejection};
 use shared_types::{UndoKind, UndoOutcome, UndoRequest, UndoStep, UndoStepStatus};
 
 use super::{
-    HEAD_REF, OPERATION, RefValueRecord, UndoEntry, UndoMessage, UndoMessageStatus, empty_tree,
-    git_error, paused, read_entry, read_ref_value,
+    HEAD_REF, OPERATION, RefValueRecord, UndoEntry, UndoMessage, UndoMessageStatus, git_error,
+    paused, read_entry, read_ref_value,
 };
 use crate::ref_ledger::{UNDO_REF_PREFIX, worktree_identity};
 use crate::ref_transaction::{RefTransaction, refuse_branch_use, transaction};
@@ -330,7 +330,7 @@ fn revision(repo: &Repository, entry: &UndoEntry) -> Result<Oid, Error> {
     let previous = repo.find_commit(entry.oid).map_err(git_error)?;
     let signature =
         git2::Signature::now(super::SIGNATURE_NAME, super::SIGNATURE_EMAIL).map_err(git_error)?;
-    let tree = empty_tree(repo)?;
+    let tree = super::entry_tree(repo, &entry.message)?;
     let text = serde_json::to_string(&entry.message)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
     let refs: Vec<_> = entry
@@ -643,16 +643,25 @@ fn apply(
     if move_files && source.is_some() && destination.is_none() {
         return Err(unsupported(UNBORN_DESTINATION));
     }
-    let mut checkout = match stash.as_ref().and_then(|stash| stash.saved) {
-        Some(stash) => checkout::Checkout::prepare_stash(&repo, stash, redo)?,
-        None => checkout::Checkout::prepare(
-            &repo,
-            source,
-            destination,
-            move_files,
-            mixed,
-            redo && entry.message.kind == UndoKind::ResetHard,
-        )?,
+    let mut checkout = if let Some(split) = &entry.message.split {
+        let (expected, target) = if redo {
+            (split.index_before.as_deref(), split.index_after.as_deref())
+        } else {
+            (split.index_after.as_deref(), split.index_before.as_deref())
+        };
+        checkout::Checkout::prepare_saved_index(&repo, expected, target)?
+    } else {
+        match stash.as_ref().and_then(|stash| stash.saved) {
+            Some(stash) => checkout::Checkout::prepare_stash(&repo, stash, redo)?,
+            None => checkout::Checkout::prepare(
+                &repo,
+                source,
+                destination,
+                move_files,
+                mixed,
+                redo && entry.message.kind == UndoKind::ResetHard,
+            )?,
+        }
     };
     if mixed {
         warnings.push(MIXED_WARNING.to_owned());

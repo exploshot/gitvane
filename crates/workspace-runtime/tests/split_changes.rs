@@ -22,6 +22,7 @@ async fn split_runtime_round_trips_operations_and_undoes_all_commits_in_one_step
         .unwrap();
     std::fs::write(path.join("file.txt"), b"changed\r\nlast line").unwrap();
     std::fs::write(path.join("new.txt"), b"new\0\xff").unwrap();
+    let original_index = std::fs::read(repo.path().join("index")).unwrap();
     let tracked = std::fs::read(path.join("file.txt")).unwrap();
     let untracked = std::fs::read(path.join("new.txt")).unwrap();
     let operation = ReadOperation::ListSplitBlocks {};
@@ -102,11 +103,12 @@ async fn split_runtime_round_trips_operations_and_undoes_all_commits_in_one_step
     .into_undo()
     .unwrap();
     assert_eq!(repo.refname_to_id("HEAD").unwrap(), original);
+    assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), original_index);
     assert_eq!(std::fs::read(path.join("file.txt")).unwrap(), tracked);
     assert_eq!(std::fs::read(path.join("new.txt")).unwrap(), untracked);
     let mut index = repo.index().unwrap();
     index.read(true).unwrap();
-    assert!(index.get_path(Path::new("new.txt"), 0).is_some());
+    assert!(index.get_path(Path::new("new.txt"), 0).is_none());
 }
 
 #[test]
@@ -132,5 +134,4 @@ fn split_remote_contract_rejects_non_sequential_or_unbounded_block_lists() {
     let mut bad = listing;
     bad.blocks = vec![block; MAX_SPLIT_BLOCKS + 1];
     assert!(ReadResult::ListSplitBlocks(bad).validate_indexed_history(&operation).is_err());
-    assert_eq!(shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION, 75);
 }

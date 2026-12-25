@@ -24,6 +24,7 @@ const REBASE_START_PATHS: [&str; 2] = ["rebase-merge/orig-head", "rebase-apply/o
 const UNDO_FAMILY: &str = "undo";
 const OPERATION: &str = "undo";
 const UNDO_MESSAGE_VERSION: u32 = 1;
+const SPLIT_UNDO_MESSAGE_VERSION: u32 = 2;
 const RECORDING_VERSION: u32 = 2;
 const UNDO_MAX_STEPS: usize = 200;
 const UNDO_RETENTION_DAYS: i64 = 30;
@@ -63,6 +64,8 @@ enum UndoMessageStatus {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UndoMessage {
+    #[serde(default)]
+    split: Option<SplitState>,
     #[serde(default)]
     recording_version: u32,
     #[serde(default)]
@@ -116,6 +119,7 @@ pub struct UndoScope {
 
 // NGG-4364
 pub struct PendingUndo {
+    split: Option<SplitState>,
     recording_version: u32,
     ref_name: String,
     entry_id: String,
@@ -129,6 +133,91 @@ pub struct PendingUndo {
     stash_records: Vec<StashRecord>,
     stays_open_while_paused: bool,
     branch_config_before: Option<Vec<BranchConfig>>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SplitState {
+    index_before: Option<String>,
+    index_after: Option<String>,
+    staged_before: String,
+    staged_after: Option<String>,
+    working_tree: String,
+}
+
+fn index_image(repo: &Repository) -> Result<Option<String>, Error> {
+    let index = repo.index().map_err(git_error)?;
+    let path = index.path().ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
+    match std::fs::read(path) {
+        Ok(bytes) => repo.blob(&bytes).map(|oid| Some(oid.to_string())).map_err(git_error),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(crate::ref_ledger::io_error(OPERATION, path, error)),
+    }
+}
+
+fn staged_image(repo: &Repository) -> Result<String, Error> {
+    let original = repo.index().map_err(git_error)?;
+    let mut index = git2::Index::new_ext(repo.object_format()).map_err(git_error)?;
+    for entry in original.iter().filter(|entry| !crate::commit::is_intent_to_add(entry)) {
+        index.add(&entry).map_err(git_error)?;
+    }
+    index.write_tree_to(repo).map(|oid| oid.to_string()).map_err(git_error)
+}
+
+fn entry_tree<'repo>(
+    repo: &'repo Repository,
+    message: &UndoMessage,
+) -> Result<git2::Tree<'repo>, Error> {
+    let Some(split) = &message.split else {
+        return empty_tree(repo);
+    };
+    let mut tree = repo.treebuilder(None).map_err(git_error)?;
+    for (name, oid, mode) in [
+        ("index-before", split.index_before.as_deref(), 0o100644),
+        ("index-after", split.index_after.as_deref(), 0o100644),
+        ("staged-before", Some(split.staged_before.as_str()), 0o040000),
+        ("staged-after", split.staged_after.as_deref(), 0o040000),
+        ("working-before", Some(split.working_tree.as_str()), 0o040000),
+    ] {
+        if let Some(oid) = oid {
+            tree.insert(name, Oid::from_str(oid).map_err(git_error)?, mode).map_err(git_error)?;
+        }
+    }
+    repo.find_tree(tree.write().map_err(git_error)?).map_err(git_error)
+}
+
+pub(crate) fn begin_split_undo(
+    path: &str,
+    working_tree: Oid,
+    environment: GitEnvironmentPolicy,
+) -> Result<PendingUndo, Error> {
+    let repo = open_repository(path)?;
+    let split = SplitState {
+        index_before: index_image(&repo)?,
+        index_after: None,
+        staged_before: staged_image(&repo)?,
+        staged_after: None,
+        working_tree: working_tree.to_string(),
+    };
+    begin_undo_with_split(
+        path,
+        UndoScope {
+            kind: UndoKind::Commit,
+            label: "Split changes".to_owned(),
+            head: true,
+            branches: Vec::new(),
+            tags: Vec::new(),
+            stash: false,
+            continuation: false,
+        },
+        environment,
+        Some(split),
+    )?
+    .ok_or_else(|| invalid(MALFORMED_MANIFEST))
+}
+
+pub(crate) fn split_recovery_id(pending: &PendingUndo) -> String {
+    pending.entry_id.clone()
 }
 
 impl PendingUndo {
@@ -216,10 +305,13 @@ fn read_entry(repo: &Repository, reference: &Reference<'_>) -> Result<Option<Und
     let text = commit.message().map_err(git_error)?;
     let message: UndoMessage =
         serde_json::from_str(text).map_err(|_| invalid(MALFORMED_MANIFEST))?;
-    if message.version != UNDO_MESSAGE_VERSION {
+    if message.version != UNDO_MESSAGE_VERSION && message.version != SPLIT_UNDO_MESSAGE_VERSION {
         return Err(Error::Undo {
             reason: shared_errors::UndoRejection::UnsupportedFormat { version: message.version },
         });
+    }
+    if (message.version == SPLIT_UNDO_MESSAGE_VERSION) != message.split.is_some() {
+        return Err(invalid(MALFORMED_MANIFEST));
     }
     Ok(Some(UndoEntry { id, oid: commit.id(), message }))
 }
@@ -425,15 +517,19 @@ fn write_entry_commit(
     message: &UndoMessage,
     refs: &[ResolvedRef],
     stash: &[String],
+    previous: Option<Oid>,
 ) -> Result<(Oid, String), Error> {
-    let parent_oids = entry_parents(repo, refs, stash)?;
+    let mut parent_oids = entry_parents(repo, refs, stash)?;
+    if let Some(previous) = previous {
+        parent_oids.push(previous);
+    }
     let parents: Vec<git2::Commit<'_>> = parent_oids
         .iter()
         .map(|oid| repo.find_commit(*oid))
         .collect::<Result<_, _>>()
         .map_err(git_error)?;
     let parent_refs: Vec<&git2::Commit<'_>> = parents.iter().collect();
-    let tree = empty_tree(repo)?;
+    let tree = entry_tree(repo, message)?;
     let signature = Signature::now(SIGNATURE_NAME, SIGNATURE_EMAIL).map_err(git_error)?;
     let text = serde_json::to_string(message)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
@@ -475,6 +571,9 @@ fn drop_pending(
 }
 
 fn pending_matches_current(repo: &mut Repository, message: &UndoMessage) -> Result<bool, Error> {
+    if message.split.is_some() {
+        return Ok(false);
+    }
     for tracked in &message.refs {
         if read_ref_value(repo, &tracked.name)? != tracked.before {
             return Ok(false);
@@ -591,6 +690,15 @@ pub fn begin_undo(
     scope: UndoScope,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<PendingUndo>, Error> {
+    begin_undo_with_split(repo_path, scope, environment, None)
+}
+
+fn begin_undo_with_split(
+    repo_path: &str,
+    scope: UndoScope,
+    environment: GitEnvironmentPolicy,
+    split: Option<SplitState>,
+) -> Result<Option<PendingUndo>, Error> {
     let mut repo = open_repository(repo_path)?;
     let identity = crate::ref_ledger::worktree_identity(&repo);
     let open_operation = paused(&repo)?;
@@ -610,6 +718,7 @@ pub fn begin_undo(
             None => return Err(invalid(MALFORMED_MANIFEST)),
         };
         return Ok(Some(PendingUndo {
+            split: message.split,
             recording_version: message.recording_version,
             ref_name,
             entry_id,
@@ -649,6 +758,7 @@ pub fn begin_undo(
     let branch_config_before = Some(branch_configs(&repo, refs.iter().map(|r| r.name.as_str()))?);
     let created_at_ms = next_timestamp(&repo)?;
     let message = UndoMessage {
+        split: split.clone(),
         recording_version: RECORDING_VERSION,
         pop_after: None,
         stash_records: stash_records.clone(),
@@ -656,7 +766,7 @@ pub fn begin_undo(
         changed_at_ms: created_at_ms,
         branch_config_before: branch_config_before.clone(),
         branch_config_after: None,
-        version: UNDO_MESSAGE_VERSION,
+        version: if split.is_some() { SPLIT_UNDO_MESSAGE_VERSION } else { UNDO_MESSAGE_VERSION },
         kind,
         label: scope.label.clone(),
         worktree: identity.clone(),
@@ -674,10 +784,11 @@ pub fn begin_undo(
         stash_before: stash_before.clone(),
         stash_after: None,
     };
-    let (oid, ref_name) = write_entry_commit(&repo, &message, &refs, &stash_before)?;
+    let (oid, ref_name) = write_entry_commit(&repo, &message, &refs, &stash_before, None)?;
     let entry_id = oid.to_string();
     tidy_and_evict(&mut repo, &identity, environment, &BTreeSet::from([entry_id.clone()]));
     Ok(Some(PendingUndo {
+        split,
         recording_version: RECORDING_VERSION,
         ref_name,
         entry_id,
@@ -734,7 +845,7 @@ pub fn finish_undo(
         Some(after) => after == &pending.stash_before,
         None => true,
     };
-    if refs_unchanged && stash_unchanged {
+    if refs_unchanged && stash_unchanged && pending.split.is_none() {
         return drop_pending(&repo, &pending.ref_name, &pending.entry_id, environment);
     }
     let pop_after = if pending.kind == UndoKind::StashPop {
@@ -757,7 +868,12 @@ pub fn finish_undo(
     } else {
         None
     };
+    if let Some(split) = &mut pending.split {
+        split.index_after = index_image(&repo)?;
+        split.staged_after = Some(staged_image(&repo)?);
+    }
     let message = UndoMessage {
+        split: pending.split.clone(),
         recording_version: pending.recording_version,
         stash_records: Vec::new(),
         stash_entry,
@@ -768,7 +884,11 @@ pub fn finish_undo(
             &repo,
             pending.refs.iter().map(|r| r.name.as_str()),
         )?),
-        version: UNDO_MESSAGE_VERSION,
+        version: if pending.split.is_some() {
+            SPLIT_UNDO_MESSAGE_VERSION
+        } else {
+            UNDO_MESSAGE_VERSION
+        },
         kind: pending.kind,
         label: pending.label.clone(),
         worktree: pending.worktree.clone(),
@@ -794,11 +914,27 @@ pub fn finish_undo(
     if let Some(after) = stash_after {
         stash_union.extend(after);
     }
-    let (new_oid, _) = write_entry_commit(&repo, &message, &all_refs, &stash_union)?;
-    drop_pending(&repo, &pending.ref_name, &pending.entry_id, environment)?;
+    let previous = if pending.split.is_some() {
+        Some(Oid::from_str(&pending.entry_id).map_err(git_error)?)
+    } else {
+        None
+    };
+    let (new_oid, new_ref) =
+        write_entry_commit(&repo, &message, &all_refs, &stash_union, previous)?;
+    let keep = if pending.split.is_some() {
+        repo.reference(&pending.ref_name, new_oid, true, "split undo completed")
+            .map_err(git_error)?;
+        let ref_path = repo.commondir().join(&pending.ref_name);
+        crate::ref_ledger::sync_with_parents(OPERATION, &repo, &[&ref_path])?;
+        drop_pending(&repo, &new_ref, &new_oid.to_string(), environment)?;
+        pending.entry_id.clone()
+    } else {
+        drop_pending(&repo, &pending.ref_name, &pending.entry_id, environment)?;
+        new_oid.to_string()
+    };
     apply::supersede(&repo, environment)?;
     let identity = crate::ref_ledger::worktree_identity(&repo);
-    tidy_and_evict(&mut repo, &identity, environment, &BTreeSet::from([new_oid.to_string()]));
+    tidy_and_evict(&mut repo, &identity, environment, &BTreeSet::from([keep]));
     Ok(())
 }
 

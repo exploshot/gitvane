@@ -558,6 +558,12 @@ pub struct FeedbackSettings {
     pub identified: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct PaletteSettings {
+    pub uses: std::collections::BTreeMap<String, u32>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PointerSharing {
@@ -654,6 +660,8 @@ pub struct AppSettings {
     pub feedback: FeedbackSettings,
     #[serde(default)]
     pub presence: PresenceSettings,
+    #[serde(default)]
+    pub palette: PaletteSettings,
 }
 
 pub const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;

@@ -62,11 +62,11 @@ impl RepositoryView {
         &mut self,
         revision: String,
         path: String,
-        line: usize,
+        line: Option<usize>,
         cx: &mut Context<Self>,
     ) {
         self.open_revision_at(revision.clone(), cx);
-        let row = BrowserRow { path, line: Some(line), text: None };
+        let row = BrowserRow { path, line, text: None };
         self.load_revision_file(row, revision, cx);
     }
 

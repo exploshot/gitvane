@@ -38,7 +38,7 @@ impl Render for AppShell {
                 },
                 _ => self.dashboard.clone().into_any_element(),
             };
-        if self.focus_source && (self.source_dialog.is_some() || self.forge_clone.is_some()) {
+        if self.focus_source && self.source_dialog.is_some() {
             window.focus(&self.source_focus, cx);
         }
         self.focus_source = false;
@@ -114,13 +114,7 @@ impl Render for AppShell {
         let modal = footer.shortcuts_filter().cloned().map(|filter| {
             let footer_entity = self.footer.clone();
             deferred(
-                div()
-                    .absolute()
-                    .size_full()
-                    .occlude()
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                backdrop()
                     .key_context(TEXT_FIELD_CONTEXT)
                     .track_focus(footer.shortcuts_focus())
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -153,14 +147,12 @@ impl Render for AppShell {
         });
         let palette_overlay = self.palette_input.as_ref().map(|input| {
             let shell = cx.entity();
-            let entries = self.palette_entries(cx);
             let on_pick: PickHandler = Rc::new(move |target, window, cx| {
                 shell.update(cx, |shell, cx| shell.run_target(target, window, cx))
             });
             deferred(
                 dismissable_overlay(
                     command_palette(
-                        &entries,
                         &self.palette,
                         input.state(),
                         window.viewport_size().height * theme::OVERLAY_MAX_HEIGHT_FRACTION,
@@ -200,22 +192,6 @@ impl Render for AppShell {
                 .trap_focus(&self.source_focus)
                 .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
                     this.close_source_dialog();
-                    cx.notify();
-                })),
-            )
-        });
-        let forge_overlay = self.forge_clone.as_ref().map(|forge| {
-            deferred(
-                dismissable_overlay(
-                    forge.clone(),
-                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                        this.forge_clone = None;
-                        cx.notify();
-                    }),
-                )
-                .trap_focus(&self.source_focus)
-                .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
-                    this.forge_clone = None;
                     cx.notify();
                 })),
             )
@@ -474,7 +450,7 @@ impl Render for AppShell {
             .children(self.dashboard.read(cx).consent())
             .children(palette_overlay)
             .children(source_overlay)
-            .children(forge_overlay)
+            .children(self.forge_clone.clone())
             .children(self.spaces.clone())
             .child(self.feedback.clone())
             .children(window_resize_edges(window))

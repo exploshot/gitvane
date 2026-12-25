@@ -1,4 +1,3 @@
-use gpui::prelude::*;
 use gpui::{AsyncApp, Context, Entity, FocusHandle, ScrollHandle, WeakEntity, Window, point, px};
 use gpui_component::input::InputState;
 use shared_errors::{Error, Result};

@@ -426,7 +426,6 @@ impl RepositoryView {
         Some(
             deferred(
                 modal_frame_sized(panel, theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)
-                    .bg(theme::MODAL_SCRIM.rgba())
                     .trap_focus(&self.dependency_config_focus)
                     .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
                         this.history_deps_mut().explore_mut().dismiss_plan();
@@ -448,7 +447,6 @@ impl RepositoryView {
         Some(
             deferred(
                 modal_frame_sized(panel, theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)
-                    .bg(theme::MODAL_SCRIM.rgba())
                     .trap_focus(&self.dependency_config_focus)
                     .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
                         this.dismiss_dependency_config();

@@ -1,3 +1,5 @@
+use crate::model::WizardStep;
+
 pub const FORGE_TITLE: &str = "Clone from forge";
 pub const FORGE_SEARCH_PLACEHOLDER: &str = "Search repositories";
 pub const FORGE_OWNER_ALL: &str = "All owners";
@@ -33,6 +35,16 @@ pub const WIZARD_CONNECT_BODY: &str =
 pub const WIZARD_CHOOSE_TITLE: &str = "Choose repositories";
 pub const WIZARD_DESTINATION_TITLE: &str = "Choose a destination";
 pub const WIZARD_REOPEN: &str = "Set up repositories";
+pub const WIZARD_NOTHING_SELECTED: &str = "Choose at least one repository first.";
+
+pub fn wizard_title(step: WizardStep) -> &'static str {
+    match step {
+        WizardStep::Welcome => WIZARD_WELCOME_TITLE,
+        WizardStep::Connect => WIZARD_CONNECT_TITLE,
+        WizardStep::Choose => WIZARD_CHOOSE_TITLE,
+        WizardStep::Destination => WIZARD_DESTINATION_TITLE,
+    }
+}
 
 pub fn wizard_clone_selected(count: usize) -> String {
     format!("Clone {count} selected")

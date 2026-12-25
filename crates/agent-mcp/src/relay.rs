@@ -1,6 +1,6 @@
-use agents::RepositoryLeaseFence;
 use agents::microvm::protocol::HOST_NONCE_BYTES;
 use agents::microvm::session::McpHostChannel;
+use agents::{RepositoryLeaseFence, RunClock};
 use serde::Deserialize;
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, Result};
 use shared_types::AgentRunId;
@@ -22,6 +22,7 @@ pub trait RelayChannel: Send + Sync {
     fn peer_run_id(&self) -> AgentRunId;
     fn peer_session_id(&self) -> &MicroVmSessionId;
     fn peer_nonce(&self) -> [u8; HOST_NONCE_BYTES];
+    fn run_clock(&self) -> &Arc<RunClock>;
     fn read(&self, max_bytes: usize) -> impl Future<Output = Result<Vec<u8>>> + Send;
     fn write(&self, bytes: &[u8]) -> impl Future<Output = Result<()>> + Send;
     fn shutdown(&self) -> Result<()>;
@@ -38,6 +39,10 @@ impl RelayChannel for McpHostChannel {
 
     fn peer_nonce(&self) -> [u8; HOST_NONCE_BYTES] {
         self.peer_nonce()
+    }
+
+    fn run_clock(&self) -> &Arc<RunClock> {
+        self.run_clock()
     }
 
     async fn read(&self, max_bytes: usize) -> Result<Vec<u8>> {

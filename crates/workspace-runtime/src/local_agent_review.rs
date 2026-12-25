@@ -1,4 +1,5 @@
 use crate::agent_runs::RunServices;
+use crate::flow_live::RUN_WAIT;
 use crate::local_review_threads::ReviewThreads;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use git_engine::{LocalPullRequest, OpenLocalPullRequestOutcome};
@@ -33,7 +34,6 @@ const MILLIS_PER_SECOND: i64 = 1000;
 const NO_TOKIO_RUNTIME: &str = "local agent review requires an active Tokio runtime";
 const REVIEW_CANCEL_KEY: &str = "local-agent-review";
 const REVIEW_CANCEL_REASON: &str = "cancelled by the user";
-const RUN_WAIT: Duration = Duration::from_secs(3600);
 const QUEUED_POLL: Duration = Duration::from_millis(500);
 const CANCEL_ATTEMPTS: usize = 3;
 const REPLACEMENT_PREFIX: &str = "\n\nSuggested replacement:\n";

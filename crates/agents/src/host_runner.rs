@@ -12,8 +12,8 @@ use crate::run_lifecycle::runner_lost;
 use crate::run_value_redaction::RunValueRedactor;
 use crate::{
     AgentRunFuture, AgentRunner, ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend,
-    ContainedWorkerSession, GuestTask, RepositoryLeaseFence, RunBackendHandle, RunContext,
-    RunHandle, RunnerExitEvidence, RunnerLiveness, RunnerStopProof, RunnerStopReport,
+    ContainedWorkerSession, GuestTask, RepositoryLeaseFence, RunBackendHandle, RunClock,
+    RunContext, RunHandle, RunnerExitEvidence, RunnerLiveness, RunnerStopProof, RunnerStopReport,
     WorkerProcessLimits,
 };
 use shared_errors::microvm::{ResidueKind, TeardownResidue};
@@ -306,6 +306,7 @@ struct HostSession {
     supervisor: tokio::sync::Mutex<SupervisorState>,
     events: StdMutex<Option<mpsc::Receiver<Event>>>,
     host_relay: StdMutex<Option<crate::host_relay::HostRelayListener>>,
+    clock: Arc<RunClock>,
 }
 
 fn run_value_redactor(host_key: Option<&HostKeyRunCredential>) -> RunValueRedactor {
@@ -333,8 +334,11 @@ impl HostSession {
         let (status_tx, status) = watch::channel(RunnerLiveness::Alive);
         let stop_signal = Arc::new(Notify::new());
         let signal = Arc::clone(&stop_signal);
+        let clock = Arc::<RunClock>::default();
+        let run_clock = Arc::clone(&clock);
         let id = session_id.clone();
         let mut supervised = SupervisedHost { guard, child, host_key, conflict_bundle };
+        let started = tokio::time::Instant::now();
         let handle = tokio::spawn(async move {
             let progress = Arc::new(OutputProgress::default());
             let mut delivery = tokio::task::JoinSet::new();
@@ -361,7 +365,7 @@ impl HostSession {
                 let natural = tokio::select! {
                     biased;
                     result = supervised.child.wait() => Some(result),
-                    () = tokio::time::sleep(limits.max_runtime) => {
+                    () = run_clock.expired(started, limits.max_runtime) => {
                         out_of_time = true;
                         None
                     }
@@ -452,6 +456,7 @@ impl HostSession {
             supervisor: tokio::sync::Mutex::new(SupervisorState::Running(handle)),
             events: StdMutex::new(Some(events_rx)),
             host_relay: StdMutex::new(host_relay),
+            clock,
         })
     }
 
@@ -515,7 +520,7 @@ impl RunBackendHandle for Arc<HostSession> {
         Box::pin(async move {
             let relay = lock(&session.host_relay, &session.id)?.take();
             let relay = relay.ok_or_else(|| failed(Stage::Preflight, &session.id))?;
-            relay.accept().await
+            Ok(relay.accept().await?.with_run_clock(Arc::clone(&session.clock)))
         })
     }
 }

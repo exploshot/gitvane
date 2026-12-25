@@ -37,6 +37,7 @@ pub(super) struct SessionInner {
     pub(super) stopped_tx: watch::Sender<bool>,
     pub(super) profile_cli: Mutex<Option<String>>,
     pub(super) guest_mcp_servers: Mutex<BTreeSet<String>>,
+    pub(super) run_clock: Arc<RunClock>,
 }
 
 pub struct MicroVmSession {
@@ -457,6 +458,7 @@ impl MicroVmSession {
             stopped_tx,
             profile_cli: Mutex::new(profile_cli),
             guest_mcp_servers: Mutex::new(BTreeSet::new()),
+            run_clock: Arc::default(),
         });
         tokio::spawn(monitor(Arc::clone(&inner), egress_decision_slots));
         Ok((Self { inner, restored_environment }, events))
@@ -861,6 +863,7 @@ impl MicroVmSession {
             closer: Mutex::new(closer),
             stopping: Arc::clone(&self.inner.stopping),
             relay_traffic: watch::channel(None).0,
+            run_clock: Arc::clone(&self.inner.run_clock),
         })
     }
 
@@ -916,7 +919,7 @@ impl MicroVmSession {
         command: GuestCommandSpec,
         environment_overlay: bool,
     ) -> Result<(Vec<u8>, Option<crate::conflict_delivery::ConflictBundleFile>)> {
-        let runtime = self.inner.limits.runtime;
+        let runtime = longest_run(self.inner.limits.runtime);
         let bundle_descriptor =
             crate::conflict_delivery::launch_descriptor(&command.input, &command.stdin)?;
         let request = if bundle_descriptor.is_some() {
@@ -998,7 +1001,7 @@ impl MicroVmSession {
         }
         let inner = Arc::clone(&self.inner);
         let _reader = tokio::task::spawn_blocking(move || {
-            let deadline = Instant::now() + runtime + task_protocol::FRAME_DRAIN;
+            let deadline = Instant::now() + longest_run(runtime) + task_protocol::FRAME_DRAIN;
             let id = &inner.description.session_id;
             let result = loop {
                 if inner.stopping.load(Ordering::Acquire) {

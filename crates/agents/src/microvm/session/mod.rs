@@ -46,8 +46,8 @@ use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_se
 use crate::process::{current_process_identity_json, process_identity_live_json};
 use crate::{
     AgentEnvironmentCommand, AgentRunFuture, AgentRunner, GuestCommandSpec, LaneLaunch,
-    RepositoryLeaseFence, RunBackendHandle, RunContext, RunHandle, RunnerExitEvidence,
-    RunnerLiveness, RunnerStopProof, RunnerStopReport,
+    RepositoryLeaseFence, RunBackendHandle, RunClock, RunContext, RunHandle, RunnerExitEvidence,
+    RunnerLiveness, RunnerStopProof, RunnerStopReport, longest_run,
 };
 use crate::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerSession, GuestTask,

@@ -13,6 +13,7 @@ pub const ACCOUNT_TRACKERS_DESCRIPTION: &str =
     "Issue trackers such as YouTrack and Jira used to link issues to commits and branches.";
 pub const ACCOUNT_SIGN_IN_HELP: &str = "GitVane opens your browser to authorise this device. \
     Tokens are saved in the OS keychain.";
+pub const ACCOUNT_TAB_TOKEN: &str = "Access token";
 pub const ACCOUNT_SIGN_IN_GITHUB: &str = "Sign in with GitHub";
 pub const ACCOUNT_SIGN_IN_GITLAB: &str = "Sign in with GitLab";
 pub const ACCOUNT_SIGN_IN_OPENING: &str = "Opening your browser…";

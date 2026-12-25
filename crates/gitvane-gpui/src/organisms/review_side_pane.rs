@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Div, ElementId, ListState, SharedString, Stateful, deferred, div, px, rgb};
+use gpui::{AnyElement, Div, ElementId, ListState, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, CountStyle, IconButtonKind, IconName, ScrollRegion,
@@ -38,7 +38,7 @@ use crate::model::{
 };
 use crate::molecules::{
     CentreTabView, DraftEditor, changed_file_row, dismissable_overlay, draft_editor, empty_state,
-    icon_empty_state, open_run_control, ownership_section, section_caption,
+    icon_empty_state, open_run_control, ownership_section, section_caption, window_layer,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::{ThreadAction, ThreadFace, ThreadIntent, plain_comment_body, thread_header};
@@ -725,37 +725,38 @@ fn stack_choice(nav: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Div> 
 pub fn stack_modal(nav: &ReviewStackNav, on_action: &ReviewHandler) -> AnyElement {
     let dismiss = Rc::clone(on_action);
     let gate = nav.chosen().and_then(|stack| stack.gate.as_ref());
-    deferred(dismissable_overlay(
-        surface(SurfaceVariant::Menu)
-            .w(px(theme::CONFIRM_MODAL_WIDTH_PX))
-            .gap_2()
-            .p_3()
-            .child(
-                layout::inline(layout::NORMAL)
-                    .child(section_title(copy::REVIEW_STACK_TITLE))
-                    .children(gate.map(|gate| badge(gate.label.clone(), gate.tone))),
-            )
-            .children(stack_choice(nav, on_action))
-            .children(nav.layers().iter().enumerate().map(|(index, layer)| {
-                crate::molecules::stack_layer_row(
-                    review_stack_layer_id(index),
-                    layer,
-                    action_press_if(
-                        !layer.is_current() && layer.number.is_some(),
-                        on_action,
-                        ReviewAction::OpenStackLayer(index),
-                    ),
+    window_layer(
+        dismissable_overlay(
+            surface(SurfaceVariant::Menu)
+                .w(px(theme::CONFIRM_MODAL_WIDTH_PX))
+                .gap_2()
+                .p_3()
+                .child(
+                    layout::inline(layout::NORMAL)
+                        .child(section_title(copy::REVIEW_STACK_TITLE))
+                        .children(gate.map(|gate| badge(gate.label.clone(), gate.tone))),
                 )
-            }))
-            .child(text_action(
-                REVIEW_STACK_CLOSE_ID,
-                copy::REVIEW_STACK_CLOSE,
-                action_press(on_action, ReviewAction::SetStackModal(false)),
-            )),
-        move |_, _, cx| dismiss(ReviewAction::SetStackModal(false), cx),
-    ))
-    .with_priority(1)
-    .into_any_element()
+                .children(stack_choice(nav, on_action))
+                .children(nav.layers().iter().enumerate().map(|(index, layer)| {
+                    crate::molecules::stack_layer_row(
+                        review_stack_layer_id(index),
+                        layer,
+                        action_press_if(
+                            !layer.is_current() && layer.number.is_some(),
+                            on_action,
+                            ReviewAction::OpenStackLayer(index),
+                        ),
+                    )
+                }))
+                .child(text_action(
+                    REVIEW_STACK_CLOSE_ID,
+                    copy::REVIEW_STACK_CLOSE,
+                    action_press(on_action, ReviewAction::SetStackModal(false)),
+                )),
+            move |_, _, cx| dismiss(ReviewAction::SetStackModal(false), cx),
+        ),
+        1,
+    )
 }
 
 fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {

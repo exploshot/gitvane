@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClipboardItem, ElementId, Entity, FocusHandle, IntoElement, MouseButton,
-    RenderOnce, SharedString, Window, anchored, div, px, rgb,
+    RenderOnce, SharedString, Window, div, px, rgb,
 };
 
 use crate::atoms::{
@@ -279,8 +279,6 @@ impl RenderOnce for FullSizeView {
             });
         let keys = state.clone();
         let overlay = div()
-            .relative()
-            .size_full()
             .on_key_down(move |event, _, cx| {
                 let factor = match event.keystroke.key.as_str() {
                     KEY_PLUS | KEY_EQUALS => ZOOM_STEP_FACTOR,
@@ -300,19 +298,6 @@ impl RenderOnce for FullSizeView {
                 ModalSections { header, toolbar: div(), body, footer: div() },
                 move |_, w, cx| close_viewer(&keyboard, on_close.as_ref(), w, cx),
             ));
-        let available = window.viewport_size();
-        gpui_base::v_flex()
-            .flex_1()
-            .min_h_0()
-            .child(inline)
-            .child(
-                anchored().position(gpui::point(px(0.0), px(theme::TITLEBAR_HEIGHT_PX))).child(
-                    div()
-                        .w(available.width)
-                        .h(available.height - px(theme::TITLEBAR_HEIGHT_PX))
-                        .child(overlay),
-                ),
-            )
-            .into_any_element()
+        gpui_base::v_flex().flex_1().min_h_0().child(inline).child(overlay).into_any_element()
     }
 }

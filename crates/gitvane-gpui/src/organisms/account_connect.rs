@@ -1,31 +1,32 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, div};
+use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, div, px};
 use gpui_base::v_flex;
 use shared_types::provider::{ProviderKind, ProviderSignInStatus};
 
 use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
     ActionHandler, ButtonKind, FocusWire, action_press, action_press_if, button, edit_action,
-    muted_text, section_title, text_action, text_input,
+    muted_text, steady_scrollbar_frame, tab_reachable, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
     ACCOUNT_BIND_PREFIXES_ID, ACCOUNT_CANCEL_ID, ACCOUNT_CLEAR_PREFIXES_ID,
     ACCOUNT_CONNECT_SELECTOR, ACCOUNT_CONNECT_TRACKER_ID, ACCOUNT_DEPLOYMENT_ID, ACCOUNT_KIND_ID,
-    ACCOUNT_OPEN_ID, ACCOUNT_REMOVE_REMAINING_ID, ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID,
-    ACCOUNT_SIGN_IN_CODE_SELECTOR, ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR,
-    ACCOUNT_SIGN_IN_OPEN_ID, ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOKEN_KIND_ID,
-    ACCOUNT_TRACKERS_EMPTY_SELECTOR, account_field_id,
+    ACCOUNT_OPEN_ID, ACCOUNT_PAGE_CONTENT_ID, ACCOUNT_PAGE_ID, ACCOUNT_REMOVE_REMAINING_ID,
+    ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID, ACCOUNT_SIGN_IN_CODE_SELECTOR,
+    ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR, ACCOUNT_SIGN_IN_OPEN_ID,
+    ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOKEN_KIND_ID,
+    ACCOUNT_TRACKERS_EMPTY_SELECTOR, account_field_id, account_tab_id,
 };
 use crate::model::{
-    AccountAction, AccountField, AccountForm, AccountMenu, DEPLOYMENTS, IntegrationKind, SCOPES,
-    SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, deployment_text, scope_text,
-    sign_in_descriptor, sign_in_line, token_kind_text,
+    ACCOUNT_TABS, AccountAction, AccountField, AccountForm, AccountMenu, AccountTab, DEPLOYMENTS,
+    IntegrationKind, SCOPES, SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, account_tab_text,
+    deployment_text, scope_text, sign_in_descriptor, sign_in_line, token_kind_text,
 };
 use crate::molecules::{
-    DeviceCodeActions, DeviceCodeIds, SelectState, device_code_panel, empty_state, labeled_input,
-    select_row, settings_group,
+    DeviceCodeActions, DeviceCodeIds, SelectState, device_code_panel, empty_state, filter_tabs,
+    labeled_input, select_row, settings_group,
 };
 use crate::theme;
 
@@ -42,9 +43,9 @@ fn field_row(
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
     let initial = if form.editing().is_some() {
-        Some(&AccountField::Token)
+        Some(AccountField::Token)
     } else {
-        form.integration().fields().first()
+        form.asked_fields().next()
     };
     let id = account_field_id(field.label());
     let input = text_input(
@@ -54,7 +55,7 @@ fn field_row(
         edit_action(on_action, move |text| AccountAction::Edit(field, text)),
     )
     .multiline_when(field.multiline(), theme::TRUSTED_ROOT_MIN_HEIGHT_PX)
-    .autofocus(initial == Some(&field))
+    .autofocus(initial == Some(field))
     .readonly(field == AccountField::BaseUrl && form.editing().is_some())
     .on_enter_action(on_action, enter_action(field));
     if field.masked() {
@@ -115,8 +116,7 @@ fn sign_in_panel(
         .debug_selector(|| ACCOUNT_SIGN_IN_SELECTOR.to_owned())
         .flex()
         .flex_col()
-        .gap_2()
-        .child(section_title(copy::MODEL_ACTION_SIGN_IN))
+        .gap_3()
         .child(muted_text(copy::ACCOUNT_SIGN_IN_HELP));
     let Some(status) = status else {
         let note = choices
@@ -125,11 +125,9 @@ fn sign_in_panel(
             .then(|| muted_text(copy::ACCOUNT_SIGN_IN_NOT_CONFIGURED));
         let buttons = choices.into_iter().filter_map(|(kind, availability)| {
             let (label, id) = sign_in_descriptor(kind)?;
-            Some(text_action(
-                id,
-                label,
-                action_press_if(availability.startable(), on_action, AccountAction::SignIn(kind)),
-            ))
+            let press =
+                action_press_if(availability.startable(), on_action, AccountAction::SignIn(kind));
+            Some(tab_reachable(button(ButtonKind::Secondary, id, label, press)))
         });
         return panel
             .child(select_row(
@@ -233,16 +231,46 @@ fn connection_form(
         .children(kind)
         .children(hosting)
         .children(token_kind)
-        .children(
-            form.integration().fields().iter().map(|field| field_row(form, *field, on_action)),
-        )
+        .children(form.asked_fields().map(|field| field_row(form, field, on_action)))
         .child(muted_text(help))
         .children(prefixes)
 }
 
+pub type ProviderSignIn<'a> = (Option<&'a ProviderSignInStatus>, SignInChoices, &'a ScrollHandle);
+
+fn provider_pages(
+    form: &AccountForm,
+    (status, choices, scroll): ProviderSignIn<'_>,
+    prefix_actions: bool,
+    on_action: &ActionHandler<AccountAction>,
+) -> Div {
+    let tabs = filter_tabs(
+        ACCOUNT_TABS,
+        |tab| tab == form.tab(),
+        account_tab_id,
+        account_tab_text,
+        on_action,
+        AccountAction::PickTab,
+        &[],
+    )
+    .map(|tab| tab_reachable(tab).flex_1().justify_center());
+    let page = match form.tab() {
+        AccountTab::SignIn => sign_in_panel(form, status, choices, on_action),
+        AccountTab::Token => connection_form(form, prefix_actions, on_action),
+    };
+    let scroller = div().id(ACCOUNT_PAGE_CONTENT_ID).flex().flex_col().child(page);
+    v_flex().child(layout::row(layout::COMPACT).children(tabs)).child(
+        v_flex().h(px(theme::ACCOUNT_PAGE_HEIGHT_PX)).child(steady_scrollbar_frame(
+            ACCOUNT_PAGE_ID,
+            scroll,
+            scroller,
+        )),
+    )
+}
+
 pub fn account_dialog(
     form: &AccountForm,
-    sign_in: Option<(Option<&ProviderSignInStatus>, SignInChoices)>,
+    sign_in: Option<ProviderSignIn<'_>>,
     prefix_actions: bool,
     focus: &FocusHandle,
     on_action: &ActionHandler<AccountAction>,
@@ -259,18 +287,16 @@ pub fn account_dialog(
         (true, false) => copy::ACCOUNT_REPLACE_TOKEN,
         (false, _) => copy::ACCOUNT_CONNECT_SUBMIT,
     };
-    let sign_in = sign_in
-        .filter(|_| !tracker)
-        .map(|(status, choices)| sign_in_panel(form, status, choices, on_action));
+    let token_page = sign_in.is_none() || form.tab() == AccountTab::Token;
+    let body = match sign_in.filter(|_| !tracker) {
+        Some(sign_in) => provider_pages(form, sign_in, prefix_actions, on_action),
+        None => v_flex().child(connection_form(form, prefix_actions, on_action)),
+    };
     form_dialog(
         FormDialog {
             selector: ACCOUNT_CONNECT_SELECTOR,
             title,
-            body: v_flex().children(sign_in).child(connection_form(
-                form,
-                prefix_actions,
-                on_action,
-            )),
+            body,
             cancel: button(
                 ButtonKind::Secondary,
                 ACCOUNT_CANCEL_ID,
@@ -281,7 +307,7 @@ pub fn account_dialog(
                 ButtonKind::Primary,
                 ACCOUNT_SUBMIT_ID,
                 submit_label,
-                action_press(on_action, AccountAction::Submit),
+                action_press_if(tracker || token_page, on_action, AccountAction::Submit),
             ),
         },
         focus,

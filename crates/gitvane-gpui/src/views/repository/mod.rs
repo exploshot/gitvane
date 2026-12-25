@@ -17,7 +17,7 @@ use gpui::{
     AnyElement, AnyView, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Empty, Entity,
     EventEmitter, FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString,
-    Stateful, StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div, px, rgb,
+    Stateful, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px, rgb,
 };
 use gpui_component::input::{MoveDown, MoveUp};
 use shared_errors::{Error, Result};
@@ -118,6 +118,7 @@ use crate::model::{
     save_required_mutation,
 };
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
+use crate::molecules::window_layer;
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
     DismissHandler, DropdownAlign, FindBarHandlers, FindKey, FocusTrap, GapAction,
@@ -1672,16 +1673,17 @@ fn guarded_overlay(
     cx: &mut Context<RepositoryView>,
     on_cancel_key: impl Fn(&mut RepositoryView, &mut Window, &mut Context<RepositoryView>) + 'static,
 ) -> AnyElement {
-    deferred(frame.trap_focus(focus).on_key_down(cx.listener(
-        move |this, event: &KeyDownEvent, window, cx| {
-            if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
-                on_cancel_key(this, window, cx);
-                cx.stop_propagation();
-            }
-        },
-    )))
-    .with_priority(1)
-    .into_any_element()
+    window_layer(
+        frame.trap_focus(focus).on_key_down(cx.listener(
+            move |this, event: &KeyDownEvent, window, cx| {
+                if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
+                    on_cancel_key(this, window, cx);
+                    cx.stop_propagation();
+                }
+            },
+        )),
+        1,
+    )
 }
 
 struct ShownCompare {

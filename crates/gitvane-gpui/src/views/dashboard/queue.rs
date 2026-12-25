@@ -4,8 +4,9 @@ use gpui::{ClickEvent, Context, Div, KeyDownEvent, SharedString, Stateful, Windo
 
 use super::{DashboardEvent, DashboardView};
 use crate::atoms::{
-    SurfaceVariant, TooltipExt, badge, count_badge, icon, meta_text, press, press_if,
-    scroll_column, secondary_button, surface, tab_pill, text_action,
+    ButtonKind, SurfaceVariant, TooltipExt, badge, button, count_badge, icon, meta_text,
+    muted_text, press, press_if, scroll_column, secondary_button, surface, tab_pill, tab_reachable,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -188,6 +189,26 @@ impl DashboardView {
             ))
     }
 
+    fn render_queue_connect(&self, cx: &Context<Self>) -> Option<Div> {
+        let state = self.pull_request_state(cx);
+        matches!(state, Some(PullRequestSummaryState::NotConnected)).then(|| {
+            let connect = button(
+                ButtonKind::Primary,
+                QUEUE_CONNECT_ID,
+                copy::FORGE_CONNECT,
+                press(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.update_review_queue(cx, PullRequestPanel::request_accounts_settings)
+                })),
+            );
+            layout::column(layout::NORMAL)
+                .items_start()
+                .px(px(theme::SPACE_16_PX))
+                .pb_3()
+                .child(muted_text(copy::QUEUE_CONNECT_LINE))
+                .child(tab_reachable(connect))
+        })
+    }
+
     fn render_queue_footer(&self, cx: &Context<Self>) -> Div {
         let state = self.pull_request_state(cx);
         let unconnected = matches!(state, Some(PullRequestSummaryState::NotConnected));
@@ -199,14 +220,7 @@ impl DashboardView {
             Some(PullRequestSummaryState::Loading) => {
                 meta_text(copy::QUEUE_FOOTER_LOADING).into_any_element()
             }
-            Some(PullRequestSummaryState::NotConnected) => text_action(
-                QUEUE_CONNECT_ID,
-                copy::QUEUE_FOOTER_CONNECT,
-                press(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.update_review_queue(cx, PullRequestPanel::request_accounts_settings)
-                })),
-            )
-            .into_any_element(),
+            Some(PullRequestSummaryState::NotConnected) => div().into_any_element(),
             None => meta_text(copy::QUEUE_FOOTER_UNAVAILABLE).into_any_element(),
         };
         let inbox_empty = unconnected && self.without_repositories();
@@ -274,7 +288,11 @@ impl DashboardView {
             .min_h_0()
             .child(panel_header(copy::QUEUE_TITLE))
             .child(self.render_queue_filters(&all_items, cx))
-            .child(scroll_column(DASHBOARD_QUEUE_SCROLL_ID).child(body))
+            .child(
+                scroll_column(DASHBOARD_QUEUE_SCROLL_ID)
+                    .child(body)
+                    .children(self.render_queue_connect(cx)),
+            )
             .child(self.render_queue_footer(cx))
     }
 }

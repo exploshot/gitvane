@@ -63,10 +63,6 @@ impl CommandPalette {
         self.searching = false;
     }
 
-    pub fn hold(&mut self, position: usize) {
-        self.active = position;
-    }
-
     pub fn step(&mut self, step: PaletteStep, count: usize) {
         let Some(current) = self.active(count) else {
             return;
@@ -174,8 +170,11 @@ impl CommandPalette {
         &self.uses
     }
 
-    pub fn set_uses(&mut self, uses: BTreeMap<String, u32>) {
-        self.uses = uses;
+    pub fn merge_uses(&mut self, stored: BTreeMap<String, u32>) {
+        for (key, stored) in stored {
+            let count = self.uses.entry(key).or_default();
+            *count = (*count).max(stored);
+        }
     }
 
     pub fn count_use(&mut self, key: &str) {

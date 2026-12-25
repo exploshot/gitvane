@@ -34,7 +34,16 @@ impl RepositoryView {
         self.focus_find(cx);
         self.find.set_query(term);
         self.find.await_hit();
-        self.step_find(true, cx);
+        self.seek_awaited_hit(cx);
+    }
+
+    pub(super) fn seek_awaited_hit(&mut self, cx: &mut Context<Self>) {
+        if self.find.awaiting() {
+            self.step_find(true, cx);
+            if self.graph.history_ended() {
+                self.find.stop_awaiting();
+            }
+        }
     }
 
     pub(super) fn stop_file_search(&mut self, cx: &mut Context<Self>) {

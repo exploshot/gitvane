@@ -208,3 +208,23 @@ fn a_held_entry_stays_selected_while_results_arrive() {
     palette.set_entries(reordered, None);
     assert_eq!(palette.active_entry().map(|entry| entry.key.clone()), held);
 }
+
+#[test]
+fn stored_counts_are_merged_not_replaced() {
+    let mut palette = CommandPalette::default();
+    palette.count_use(SETTINGS_KEY);
+    palette.merge_uses(BTreeMap::from([(SETTINGS_KEY.to_owned(), 4), ("other".to_owned(), 2)]));
+    palette.merge_uses(BTreeMap::from([(SETTINGS_KEY.to_owned(), 1)]));
+    let expected = BTreeMap::from([(SETTINGS_KEY.to_owned(), 4), ("other".to_owned(), 2)]);
+    assert_eq!(palette.uses(), &expected);
+}
+
+#[test]
+fn a_commit_id_matches_anywhere_from_four_characters() {
+    let nodes = [node("aaaa1234bbbb", "Change")];
+    for (term, expected) in [("1234", 1), ("BBBB", 1), ("123", 0)] {
+        let mut ranking = CommitRanking::new(term);
+        ranking.take(&nodes);
+        assert_eq!(ranking.hits().len(), expected, "{term}");
+    }
+}

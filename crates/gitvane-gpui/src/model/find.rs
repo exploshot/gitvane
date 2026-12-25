@@ -24,6 +24,10 @@ impl FindState {
         self.awaiting = true;
     }
 
+    pub fn stop_awaiting(&mut self) {
+        self.awaiting = false;
+    }
+
     pub fn awaiting(&self) -> bool {
         self.awaiting
     }

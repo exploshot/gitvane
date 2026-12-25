@@ -330,6 +330,11 @@ impl AppShell {
         let Some(store) = self.store.clone() else {
             return;
         };
+        match get_workspace_session(&store) {
+            Ok(Some(stored)) => self.palette.merge_uses(stored.palette_uses),
+            Ok(None) => {}
+            Err(error) => self.report(copy::PALETTE_USE_FAILED, error, cx),
+        }
         let written =
             self.session_snapshot().and_then(|session| put_workspace_session(&store, &session));
         match written {

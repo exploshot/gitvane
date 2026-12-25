@@ -964,6 +964,18 @@ fn header_overflow(props: &DiffViewer, top: usize, diff_mode: bool) -> Option<Di
     )
 }
 
+fn header_hint(props: &DiffViewer, top: usize, paths: &FilePaths, compact: bool) -> String {
+    let mut lines = vec![format!("{}{}", paths.directory, paths.name)];
+    if compact {
+        lines.extend(paths.renamed_from.map(|old| format!("{} {old}", copy::DIFF_RENAMED_FROM)));
+        let position = props.model.hunk_position(top);
+        lines.extend(position.map(|(at, total)| copy::diff_change_position(at, total)));
+        let no_blame = props.blame.is_some_and(|tools| tools.on_blame.is_none());
+        lines.extend(no_blame.then(|| copy::BLAME_NEEDS_REPOSITORY.to_owned()));
+    }
+    lines.join(copy::DIFF_HINT_LINE_BREAK)
+}
+
 fn header_tools(props: &DiffViewer, top: usize, diff_mode: bool) -> Div {
     let model = props.model;
     layout::inline(px(theme::SPACE_8_PX))
@@ -1003,12 +1015,12 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
     let width = model.header_bounds().get().width;
     let compact = width > 0.0 && width < theme::DIFF_HEADER_COMPACT_BELOW_PX;
     let path = model.file_paths_at(top).map(|paths| {
-        let full = format!("{}{}", paths.directory, paths.name);
+        let hint = header_hint(props, top, &paths, compact);
         div()
             .id(DIFF_PATH_ID)
             .min_w_0()
             .overflow_hidden()
-            .hint(full)
+            .hint(hint)
             .child(breadcrumb(paths, compact))
     });
     layout::inline(px(theme::SPACE_8_PX))

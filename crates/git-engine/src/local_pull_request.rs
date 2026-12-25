@@ -1,4 +1,5 @@
 use crate::ref_transaction::transaction;
+use std::collections::HashMap;
 use std::str;
 
 use git2::{
@@ -143,7 +144,7 @@ pub struct LocalPullRequest {
     pub revision_oid: String,
     pub merge_oid: Option<String>,
     pub head_branch: Option<String>,
-    pub head_committed_at: i64,
+    pub head_committed_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -611,6 +612,7 @@ pub fn list_local_pull_requests(repo_path: &str) -> Result<ListLocalPullRequests
             Err(ReadFailure::Unexpected(error)) => return Err(error),
         }
     }
+    name_head_branches(&repository, &mut records)?;
     Ok(ListLocalPullRequestsOutcome::Listed(records))
 }
 
@@ -1486,15 +1488,34 @@ fn canonical_manifest_oid(value: &str) -> Result<Oid, ReadFailure> {
         .map_err(|_| ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest))
 }
 
-fn branch_at(repository: &Repository, head: Oid) -> Result<Option<String>, Error> {
+fn shown_branch(at_head: &[(String, bool)]) -> Option<String> {
+    let shown = match at_head {
+        [only] => Some(only),
+        several => several.iter().find(|(_, checked_out)| *checked_out),
+    };
+    shown.map(|(name, _)| name.clone())
+}
+
+fn name_head_branches(
+    repository: &Repository,
+    records: &mut [LocalPullRequest],
+) -> Result<(), Error> {
     let failed = |error| git_err("list_local_pull_request_branches", error);
+    let mut heads: HashMap<String, Vec<(String, bool)>> = HashMap::new();
     for branch in repository.branches(Some(BranchType::Local)).map_err(failed)? {
         let (branch, _) = branch.map_err(failed)?;
-        if branch.get().target() == Some(head) {
-            return Ok(Some(branch.name().map_err(failed)?.to_owned()));
-        }
+        let Some(target) = branch.get().target() else {
+            continue;
+        };
+        let Ok(name) = str::from_utf8(branch.name_bytes().map_err(failed)?) else {
+            continue;
+        };
+        heads.entry(target.to_string()).or_default().push((name.to_owned(), branch.is_head()));
     }
-    Ok(None)
+    for record in records {
+        record.head_branch = heads.get(&record.head_oid).and_then(|at| shown_branch(at));
+    }
+    Ok(())
 }
 
 fn record(
@@ -1513,12 +1534,14 @@ fn record(
         }
     };
     let head = canonical_oid(&manifest.head_oid, NON_CANONICAL_MANIFEST_OID)?;
-    let head_commit = repository
-        .find_commit(head)
-        .map_err(|error| git_err("find_local_pull_request_commit", error))?;
+    let head_committed_at = match repository.find_commit(head) {
+        Ok(commit) => Some(commit.time().seconds()),
+        Err(error) if error.code() == ErrorCode::NotFound => None,
+        Err(error) => return Err(git_err("find_local_pull_request_commit", error)),
+    };
     Ok(LocalPullRequest {
-        head_branch: branch_at(repository, head)?,
-        head_committed_at: head_commit.time().seconds(),
+        head_branch: None,
+        head_committed_at,
         id,
         title: manifest.title.clone(),
         state,

@@ -282,15 +282,31 @@ pub fn refusal_without_asking(
     account: &str,
 ) -> Result<Option<CredentialStoreUnavailableReason>> {
     #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
-    match secret_service_listed() {
-        Ok(true) => {}
-        Ok(false) => return Ok(Some(CredentialStoreUnavailableReason::ServiceMissing)),
-        Err(error) if error.name().is_some_and(|name| DBUS_SERVICE_MISSING.contains(&name)) => {
-            return Ok(Some(CredentialStoreUnavailableReason::ServiceMissing));
-        }
-        Err(_) => return Err(unavailable(Unrecognised)),
+    match secret_service_absent() {
+        Ok(None) => {}
+        Ok(Some(_)) => return Ok(Some(CredentialStoreUnavailableReason::ServiceMissing)),
+        Err(Error::CredentialStoreUnavailable { .. }) => return Ok(None),
+        Err(error) => return Err(error),
     }
     SYSTEM_KEYCHAIN.refusal(service, account).map_err(|error| unavailable(platform_reason(&error)))
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+fn secret_service_absent() -> Result<Option<Vec<u8>>> {
+    let kind = AccessKind::FreshRead;
+    access(
+        DBUS_SECRET_SERVICE,
+        "",
+        kind,
+        CREDENTIAL_STORE_DEADLINE,
+        || match secret_service_listed() {
+            Ok(listed) => Ok((!listed).then(Vec::new)),
+            Err(error) if error.name().is_some_and(|name| DBUS_SERVICE_MISSING.contains(&name)) => {
+                Ok(Some(Vec::new()))
+            }
+            Err(error) => Err(keyring::Error::PlatformFailure(Box::new(error))),
+        },
+    )
 }
 
 pub fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>> {

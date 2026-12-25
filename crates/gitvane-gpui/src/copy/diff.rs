@@ -16,6 +16,7 @@ pub const DIFF_LAYOUT_SPLIT: &str = "Split";
 pub const DIFF_MODE_FILE: &str = "File";
 pub const DIFF_WRAP: &str = "Wrap";
 pub const DIFF_MORE: &str = "More diff actions";
+pub const DIFF_HINT_LINE_BREAK: &str = "\n";
 pub const DIFF_IGNORE_WHITESPACE: &str = "Ignore whitespace";
 pub const JOB_LOADING_FILE_VIEW: &str = "Loading file";
 pub const FILE_VIEW_UNAVAILABLE: &str = "No text preview for this file in this revision";

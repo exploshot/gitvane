@@ -268,7 +268,8 @@ fn local_row(record: &LocalPullRequest, now_seconds: i64) -> LocalRowView {
             .head_branch
             .iter()
             .cloned()
-            .chain([relative_short(record.head_committed_at, now_seconds), state.to_owned()])
+            .chain(record.head_committed_at.map(|at| relative_short(at, now_seconds)))
+            .chain([state.to_owned()])
             .collect::<Vec<_>>()
             .join(copy::DOT_SEPARATOR),
     }

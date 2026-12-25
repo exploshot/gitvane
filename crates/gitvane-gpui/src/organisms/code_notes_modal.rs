@@ -7,8 +7,8 @@ use gpui_base::v_flex;
 use workspace_runtime::code_notes::{CodeNoteEntry, shown_text};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, action_press, action_press_if, button, edit_action,
-    meta_text, muted_text, press, scroll_column, secondary_button, text_action, text_input,
+    ActionHandler, ButtonKind, action_click, action_press_if, button, edit_action, meta_text,
+    muted_text, press, scroll_column, secondary_button, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -203,20 +203,24 @@ fn note_card(
         (false, 0) => copy::WHOLE_FILE.to_owned(),
         (false, start) => copy::code_note_lines(start, anchor.line_end),
     };
+    let allowed = model.refusal().is_none();
     let actions = model.is_own(entry).then(|| {
         div()
             .flex()
             .gap(px(theme::SPACE_12_PX))
-            .child(text_action(
-                code_note_edit_id(&note.id),
-                copy::CODE_NOTES_EDIT,
-                action_press(on_action, CodeNotesAction::Edit(note.id.clone())),
-            ))
+            .child(
+                text_action(
+                    code_note_edit_id(&note.id),
+                    copy::CODE_NOTES_EDIT,
+                    action_press_if(allowed, on_action, CodeNotesAction::Edit(note.id.clone())),
+                )
+                .when(!allowed, |action| action.opacity(theme::DISABLED_OPACITY)),
+            )
             .child(button(
                 ButtonKind::Danger,
                 code_note_remove_id(&note.id),
                 copy::CODE_NOTES_REMOVE,
-                action_press(on_action, CodeNotesAction::AskRemove(note.id.clone())),
+                action_press_if(allowed, on_action, CodeNotesAction::AskRemove(note.id.clone())),
             ))
     });
     let body = v_flex()

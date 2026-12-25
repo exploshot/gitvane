@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::{AsyncApp, Context, Div, SharedString, WeakEntity};
 use shared_errors::Result;
 use shared_types::RepositoryAgentChoice;
@@ -7,6 +9,7 @@ use super::{RepositoryState, RepositoryView};
 
 const GRANTS_MESSAGE_GROUP: &str = "repository-grants";
 const INTEGRATIONS_MESSAGE_GROUP: &str = "repository-integrations";
+use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::jobs::{is_endpoint_unsupported, track};
 use crate::messages::{
@@ -14,11 +17,14 @@ use crate::messages::{
 };
 use crate::model::{
     PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsContext,
-    RepositorySettingsModel, RepositorySettingsTab, repository_name,
+    RepositorySettingsModel, RepositorySettingsTab, ReviewSettingsAction, announce_review_change,
+    repository_name,
 };
-use crate::organisms::{RepositorySettingsHandler, repository_settings_panel};
+use crate::organisms::{
+    RepositorySettingsHandler, automatic_review_settings_group, repository_settings_panel,
+};
 use crate::picker::{directory_options, picked_paths};
-use crate::runtime::RuntimeFuture;
+use crate::runtime::{RuntimeFuture, is_remote_path};
 
 pub(super) fn stored<T>(
     store: fn(&mut RepositorySettingsModel, T),
@@ -84,6 +90,7 @@ impl RepositoryView {
                 self.settings.request_tracker_removal(&id)
             }
             RepositorySettingsAction::SetAgentChoice(choice) => self.set_agent_choice(choice, cx),
+            RepositorySettingsAction::Reviews(action) => self.review_settings_action(action, cx),
         }
         cx.notify();
     }
@@ -129,7 +136,47 @@ impl RepositoryView {
         );
     }
 
+    fn load_review_settings(&mut self, cx: &mut Context<Self>) {
+        if is_remote_path(&self.path) {
+            self.settings.reviews.clear();
+            return;
+        }
+        let reading = self.runtime.review_settings(self.path.clone());
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW_SETTINGS, reading, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(load) => view.settings.reviews.set_load(load),
+                Err(error) => {
+                    view.settings.reviews.clear();
+                    view.report_operation_error(copy::REVIEW_SETTINGS_LOAD_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn review_settings_action(&mut self, action: ReviewSettingsAction, cx: &mut Context<Self>) {
+        let save = match self.settings.reviews.apply(action) {
+            Ok(Some(save)) => save,
+            Ok(None) => return,
+            Err(error) => {
+                return self.report_operation_error(copy::REVIEW_SETTINGS_SAVE_FAILED, &error, cx);
+            }
+        };
+        let saving = self.runtime.save_repository_review_settings(self.path.clone(), save);
+        self.spawn_tracked(copy::JOB_SAVING_REVIEW_SETTINGS, saving, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(()) => announce_review_change(cx),
+                Err(error) => {
+                    view.report_operation_error(copy::REVIEW_SETTINGS_SAVE_FAILED, &error, cx);
+                    view.load_review_settings(cx);
+                }
+            }
+            cx.notify();
+        });
+    }
+
     fn load_agent_access(&mut self, cx: &mut Context<Self>) {
+        self.load_review_settings(cx);
         let path = self.path.clone();
         let reading = self.runtime.repository_agent_choice(path.clone());
         self.spawn_tracked(copy::JOB_LOADING_SETTINGS, reading, cx, |view, outcome, cx| {
@@ -161,7 +208,10 @@ impl RepositoryView {
         let saving = self.runtime.set_repository_agent_choice(self.path.clone(), choice);
         self.spawn_tracked(copy::JOB_SAVING_AGENT_ACCESS, saving, cx, move |view, outcome, cx| {
             match outcome {
-                Ok(()) => view.settings.set_agent_choice(choice),
+                Ok(()) => {
+                    view.settings.set_agent_choice(choice);
+                    view.load_review_settings(cx);
+                }
                 Err(error) => {
                     view.report_operation_error(copy::AGENT_ACCESS_SAVE_FAILED, &error, cx)
                 }
@@ -310,8 +360,14 @@ impl RepositoryView {
                 None
             }
         };
-        let sections =
-            body.as_ref().and_then(|body| self.integrations_sections(body.row_count(), cx));
+        let sections = if tab == RepositorySettingsTab::Agents {
+            let handler = self.settings_handler(cx);
+            let on_review: ActionHandler<ReviewSettingsAction> =
+                Rc::new(move |action, cx| handler(RepositorySettingsAction::Reviews(action), cx));
+            automatic_review_settings_group(&self.settings.reviews, &on_review)
+        } else {
+            body.as_ref().and_then(|body| self.integrations_sections(body.row_count(), cx))
+        };
         Some(repository_settings_panel(
             tab,
             repository_name(&self.path).map(SharedString::from),

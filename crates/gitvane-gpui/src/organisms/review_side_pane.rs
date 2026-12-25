@@ -41,8 +41,8 @@ use crate::molecules::{
     icon_empty_state, open_run_control, ownership_section, section_caption, window_layer,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
+use crate::organisms::{ReviewNotes, ci_insights_content, danger_tint_panel, review_notes_block};
 use crate::organisms::{ThreadAction, ThreadFace, ThreadIntent, plain_comment_body, thread_header};
-use crate::organisms::{ci_insights_content, danger_tint_panel};
 use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -86,6 +86,7 @@ pub struct ReviewSide<'a> {
     pub analysis_state: &'a AnalysisState,
     pub ownership: &'a OwnershipRows,
     pub runs: &'a ReviewRuns,
+    pub notes: Option<ReviewNotes<'a>>,
 }
 
 fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
@@ -760,7 +761,7 @@ pub fn stack_modal(nav: &ReviewStackNav, on_action: &ReviewHandler) -> AnyElemen
 }
 
 fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let body = layout::column(layout::LOOSE).p_3();
+    let body = layout::column(layout::LOOSE).p_3().children(props.notes.map(review_notes_block));
     let body = match (props.analysis, props.analysis_state) {
         (Some(intent), _) => {
             body.child(intent_section(intent)).children(groups_section(intent, props, on_action))

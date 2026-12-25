@@ -90,6 +90,7 @@ pub fn step_hunk(model: &DiffModel, scroll: &ScrollHandle, forward: bool) {
 pub struct AgentMarkers<'a> {
     pub suggestions: &'a [AgentSuggestionRow],
     pub on_open: &'a FocusAction,
+    pub label: Option<&'static str>,
 }
 
 #[derive(Clone, Copy)]
@@ -183,7 +184,10 @@ fn agent_marker(
             diff_agent_marker_id(&suggestion.id),
             press(move |_, _, cx| on_open(cx)),
         )
-        .hint(copy::DIFF_AGENT_MARKER_LABEL),
+        .hint(match markers.label {
+            Some(label) => SharedString::from(label),
+            None => SharedString::from(suggestion.body.clone()),
+        }),
     )
 }
 

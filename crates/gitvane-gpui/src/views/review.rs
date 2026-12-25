@@ -30,6 +30,7 @@ use workspace_runtime::agent_author::PullRequestRef;
 use workspace_runtime::pull_request_snapshot::SnapshotPriority;
 use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
+use crate::atoms::ActionHandler;
 use crate::atoms::{
     ButtonKind, RangeAction, action_click, action_press_if, button, flow_width_px, jump_to_row,
     keep_top, muted_text, resize_list, scrolled_rows, split_pane_handle,
@@ -57,24 +58,27 @@ use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckLog, CiInsightsBody, CommentRef,
     CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
     DependencySettled, DiffEffect, DiffLayout, DraftComposer, DraftRecoveryAction,
-    InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LogSubject, MarkChange,
-    OwnershipEffect, OwnershipGapsModel, PreviewFile, PreviewRuntimeState, ProviderReviewModel,
-    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
-    PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups,
-    ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns, ReviewSideTab, ReviewStackNav, ReviewTarget,
-    ReviewVerdict, SplitDrag, SplitSide, StatusEffect, SubmitRoute, ThreadCompose,
-    ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
-    files_failure_reportable, node_file, ownership_window_start, patch_download_name,
-    prepare_files, read_files, refused, replay_held, split_status_diagnostics, thread_slot,
+    InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview, LogSubject,
+    MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewFile, PreviewRuntimeState,
+    ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheck,
+    ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns, ReviewSideTab,
+    ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag, SplitSide,
+    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
+    canvas_centre, failure_detail, files_failure_reportable, node_file, ownership_window_start,
+    patch_download_name, prepare_files, read_files, refused, replay_held, split_status_diagnostics,
+    thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, PictureId,
     ReviewAvailability, ReviewThread, ReviewThreadsStatus,
 };
+use crate::model::{NoteAction, announce_review_change, note_markers};
 use crate::molecules::{
     DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen, TicketLinks,
     draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
 };
+use crate::organisms::{AgentMarkers, CardReview, ReviewNotes, ThreadAction, ThreadIntent};
 use crate::organisms::{
     BlameTools, CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction,
     ComposerBuilder, DependencyLens, DetailPlacement, DiffViewer, FocusAction, HunkAction,
@@ -85,7 +89,6 @@ use crate::organisms::{
     pull_request_detail_loading, revert_hunk_action, review_preview_dock, review_submit_dialog,
     review_workspace, scrim_modal, stack_modal, step_hunk,
 };
-use crate::organisms::{CardReview, ThreadAction, ThreadIntent};
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
 use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture};
@@ -240,6 +243,7 @@ pub struct ReviewView {
     reloaded_head: Option<String>,
     snapshot_key: Option<PullRequestSnapshotKey>,
     checks_opening: Option<u64>,
+    notes: Option<LoadedReview>,
 }
 
 impl BlameHost for ReviewView {
@@ -376,7 +380,11 @@ impl ReviewView {
             reloaded_head: None,
             snapshot_key: None,
             checks_opening: None,
+            notes: None,
         };
+        if let Some(feed) = cx.try_global::<SharedReviewFeed>().map(|shared| shared.feed.clone()) {
+            cx.observe(&feed, |view, _, cx| view.load_automatic_review(cx)).detach();
+        }
         cx.on_release(|view, cx| {
             if let Some(key) = view.snapshot_key.take() {
                 view.close_snapshot_stream(&key, cx);

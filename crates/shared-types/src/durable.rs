@@ -654,6 +654,8 @@ pub struct AppSettings {
     pub feedback: FeedbackSettings,
     #[serde(default)]
     pub presence: PresenceSettings,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub setup_offered: bool,
 }
 
 pub const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;

@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, div, px};
 
-use crate::atoms::{ButtonKind, button, heading, input_field, press, press_if};
+use crate::atoms::{ButtonKind, TooltipExt, button, heading, input_field, press, press_if};
 use crate::copy;
 use crate::element_ids::{
     DASHBOARD_CLONE_ID, OPEN_REPOSITORY_ID, REFRESH_ACTION_ID, SEARCH_FIELD_SELECTOR,
@@ -20,6 +20,7 @@ impl DashboardView {
 
     pub(super) fn render_header(&self, cx: &Context<Self>) -> Div {
         let refreshing = self.model.refreshing;
+        let without_repositories = self.without_repositories();
         div()
             .flex()
             .flex_wrap()
@@ -30,15 +31,18 @@ impl DashboardView {
             .child(
                 layout::inline(layout::LOOSE)
                     .child(self.render_search())
-                    .child(button(
-                        ButtonKind::Secondary,
-                        REFRESH_ACTION_ID,
-                        copy::DASHBOARD_FETCH_ALL,
-                        press_if(
-                            !refreshing,
-                            cx.listener(|this, _: &ClickEvent, _, _| this.user_refresh()),
-                        ),
-                    ))
+                    .child(
+                        button(
+                            ButtonKind::Secondary,
+                            REFRESH_ACTION_ID,
+                            copy::DASHBOARD_FETCH_ALL,
+                            press_if(
+                                !refreshing && !without_repositories,
+                                cx.listener(|this, _: &ClickEvent, _, _| this.user_refresh()),
+                            ),
+                        )
+                        .when(without_repositories, |fetch| fetch.hint(copy::NO_REPOSITORY_REASON)),
+                    )
                     .child(button(
                         ButtonKind::Secondary,
                         DASHBOARD_CLONE_ID,

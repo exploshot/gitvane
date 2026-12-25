@@ -10,6 +10,6 @@ pub enum AutomaticReviewRejection {
     TaskInvalid,
     #[error("the agent did not answer in the required form")]
     OutputMalformed,
-    #[error("the finding is not in the stored review")]
-    FindingMissing,
+    #[error("the review or its finding is not stored any more")]
+    NotStored,
 }

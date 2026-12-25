@@ -55,6 +55,8 @@ const ANTIGRAVITY_STEP_DONE: &str = "DONE";
 const NO_PRINT_TIMEOUT: &str = "0";
 const CODEX_APPS_DISABLED: &str = "features.apps=false";
 const CODEX_WEB_SEARCH_DISABLED: &str = "web_search=\"disabled\"";
+const CODEX_SANDBOX_FLAG: &str = "--sandbox";
+const CODEX_READ_ONLY: &str = "read-only";
 const CODEX_HTTP_PROVIDER: &str = "gitvane_http";
 const CODEX_KEY_PROVIDER: &str = "gitvane_key";
 const CODEX_WRITABLE_ROOTS_KEY: &str = "sandbox_workspace_write.writable_roots";
@@ -1101,6 +1103,21 @@ impl GuestCommandSpec {
             .cloned()
             .collect()
     }
+
+    pub fn restricted_to_reading(mut self) -> Result<Self> {
+        if self.program != CODEX_PROGRAM {
+            return Ok(self);
+        }
+        let sandbox = self
+            .arguments
+            .iter()
+            .position(|argument| argument == CODEX_SANDBOX_FLAG)
+            .and_then(|flag| self.arguments.get_mut(flag + 1))
+            .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
+        CODEX_READ_ONLY.clone_into(sandbox);
+        self.arguments.splice(0..0, ["-c".to_owned(), CODEX_WEB_SEARCH_DISABLED.to_owned()]);
+        Ok(self)
+    }
 }
 
 pub trait AgentCliDriver: Send + Sync {
@@ -1385,7 +1402,7 @@ impl AgentCliDriver for CodexDriver {
             "--json".to_owned(),
             "--model".to_owned(),
             self.model_id.as_str().to_owned(),
-            "--sandbox".to_owned(),
+            CODEX_SANDBOX_FLAG.to_owned(),
             "workspace-write".to_owned(),
         ]);
         if let Some(account) = &egress_account

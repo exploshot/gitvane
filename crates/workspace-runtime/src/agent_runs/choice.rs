@@ -1,9 +1,13 @@
+use shared_types::automatic_review::{AutomaticReviewSettings, ReviewSkip};
 use shared_types::{RepositoryAgentChoice, RepositoryIdentity};
 
 use crate::agent_author::planned_run_commit;
+use crate::automatic_review::{ReviewRun, ReviewSubject, automatic_review_settings, path_text};
 use crate::local_checks::{LocalCheckGuest, repository_check_guest};
 
 use super::*;
+
+const AUTOMATIC_REVIEW_NAME: &str = "Review of #";
 
 impl RunServices {
     pub fn resolve_isolation_choice(&self, common: &Path) -> Result<IsolationClass> {
@@ -64,6 +68,98 @@ impl RunServices {
             source,
             commit.as_deref(),
         )
+    }
+
+    pub(crate) fn review_store(&self) -> &Arc<SqlStore> {
+        &self.store
+    }
+
+    pub(crate) fn review_repository(&self, path: &Path) -> Result<PathBuf> {
+        Ok(self.scope.admit(path)?.common().to_path_buf())
+    }
+
+    pub(crate) fn automatic_review_skip(
+        &self,
+        common: &Path,
+        subject: &ReviewSubject,
+        settings: &AutomaticReviewSettings,
+    ) -> Result<Option<ReviewSkip>> {
+        let isolation = match self.resolve_isolation_choice(common) {
+            Err(Error::AgentRun { reason: AgentRunError::ChoiceRequired { .. } }) => {
+                return Ok(Some(ReviewSkip::NoAgentChoice));
+            }
+            Err(Error::AgentRun { reason: AgentRunError::RunsNotAllowed { .. } }) => {
+                return Ok(Some(ReviewSkip::AgentsNotAllowed));
+            }
+            other => other?,
+        };
+        let on_host = isolation == IsolationClass::Host;
+        if on_host
+            && (subject.from_fork
+                || !is_commit_confirmed_or_own(
+                    self.store.as_ref(),
+                    common,
+                    path_text(&subject.repository_path)?,
+                    &subject.head_oid,
+                )?)
+        {
+            return Ok(Some(ReviewSkip::ForkNeedsIsolation));
+        }
+        let registry = self.store.load_configured_account_registry()?;
+        let mut usable = registry.accounts().iter().filter(|account| {
+            account.enabled && settings.account.as_ref().is_none_or(|pin| pin == &account.id)
+        });
+        let tool = match &settings.account {
+            Some(_) => usable.next().map(|account| account.tool),
+            None => {
+                let tool = tool_for_cli(self.cli_for_run(RunKind::Reviewer, None)?);
+                usable.any(|account| account.tool == tool).then_some(tool)
+            }
+        };
+        let Some(tool) = tool else {
+            return Ok(Some(ReviewSkip::NoAccount));
+        };
+        if on_host && tool != AccountToolKind::ClaudeCode {
+            return Ok(Some(ReviewSkip::AgentNeedsIsolation));
+        }
+        match self.select_runner(isolation) {
+            Ok(_) => Ok(None),
+            Err(
+                Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }
+                | Error::MicroVmRefused { .. },
+            ) => Ok(Some(ReviewSkip::IsolationUnavailable)),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn automatic_review_request(
+        &self,
+        run: ReviewRun<'_>,
+    ) -> Result<std::result::Result<AgentRunRequest, ReviewSkip>> {
+        let subject = run.subject;
+        let common = self.review_repository(&subject.repository_path)?;
+        let settings = automatic_review_settings(self.store.as_ref(), &common)?;
+        if let Some(skip) = self.automatic_review_skip(&common, subject, &settings)? {
+            return Ok(Err(skip));
+        }
+        let mut input = AgentRunInput::new(BoundedText::new(run.prompt)?, Vec::new())?;
+        if let Some(account) = settings.account {
+            input = input.with_account_pin(account);
+        }
+        input = self.pin_run_cli(RunKind::Reviewer, input)?;
+        if let Some(model) = settings.model {
+            input = input.with_provider_model(model);
+        }
+        AgentRunRequest::new(
+            run.run_id,
+            path_text(&subject.repository_path)?.to_owned(),
+            RunKind::Reviewer,
+            run.task.task_ref(),
+            self.resolve_isolation_choice(&common)?,
+            input,
+        )?
+        .with_origin(Some(format!("{AUTOMATIC_REVIEW_NAME}{}", subject.number)), None, None)
+        .map(Ok)
     }
 
     pub(crate) fn admit_flow_commits(&self, path: &str, target_branch: &str) -> Result<()> {

@@ -14,6 +14,7 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, RunKind, RunState,
     WorktreeDisposition,
 };
+use shared_types::automatic_review::AutomaticReviewTask;
 use shared_types::review_target::ReviewTarget;
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
 use store::{AgentRunRecord, SqlStore, StoredAgentRunDelivery, StoredDeliveredCommits};
@@ -288,6 +289,9 @@ pub struct ReviewRange {
 }
 
 pub fn parse_review_task(value: &str) -> Result<Option<ReviewRange>> {
+    if let Some(task) = AutomaticReviewTask::parse(value)? {
+        return Ok(Some(ReviewRange { base_oid: task.base_oid, head_oid: task.head_oid }));
+    }
     let Some(range) = value.strip_prefix(REVIEW_TARGET_PREFIX) else { return Ok(None) };
     let (base_oid, head_oid) = range.split_once(':').ok_or_else(invalid_task_ref)?;
     validate_oid(base_oid)?;

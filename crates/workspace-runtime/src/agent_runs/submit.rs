@@ -1,4 +1,5 @@
 use crate::agent_author::planned_run_commit;
+use crate::automatic_review::{admit_review_run, is_automatic_review};
 
 use super::*;
 
@@ -351,7 +352,9 @@ impl RunServices {
 
     pub(super) fn authorize_request(&self, request: AgentRunRequest) -> Result<AgentRunRequest> {
         self.current_launch()?;
-        let required = self.resolve_isolation_choice_for_path(&request.repository_path)?;
+        let admission = self.scope.admit(Path::new(&request.repository_path))?;
+        let required = self.resolve_isolation_choice(admission.common())?;
+        admit_review_run(self.store.as_ref(), admission.common(), &request, required)?;
         if required == IsolationClass::Host {
             let commit =
                 planned_run_commit(&request.repository_path, request.kind, &request.task_ref)?;
@@ -560,6 +563,10 @@ impl RunServices {
     }
 
     pub(super) async fn awaiting_tool_approval(&self, run: &AgentRun) -> Result<bool> {
+        let record = self.store.get_agent_run(run.run_id).await?;
+        if is_automatic_review(&record.task_ref)? {
+            return Ok(false);
+        }
         let repository_identity =
             repository_identity_from_directory(Path::new(&run.repository_id))?;
         let activations =
@@ -567,7 +574,6 @@ impl RunServices {
         if !activations.iter().any(|activation| activation.active()) {
             return Ok(false);
         }
-        let record = self.store.get_agent_run(run.run_id).await?;
         let path = PathBuf::from(record.source_worktree_path.ok_or_else(persistence)?);
         let admission = self.scope.admit(&path).map_err(|_| {
             run_error(AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() })

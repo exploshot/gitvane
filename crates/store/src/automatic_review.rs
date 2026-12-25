@@ -2,8 +2,8 @@ use shared_errors::{AutomaticReviewRejection, Error, Result};
 use shared_types::RepositoryIdentity;
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::automatic_review::{
-    AutomaticReviewSettings, AutomaticReviewState, FindingState, ReviewSkip, StoredAutomaticReview,
-    StoredAutomaticReviewRepository,
+    AutomaticReviewSettings, AutomaticReviewState, FindingState, ReviewFinding, ReviewSkip,
+    StoredAutomaticReview, StoredAutomaticReviewRepository,
 };
 use shared_types::multiplan::ProviderPrIdentity;
 
@@ -173,6 +173,18 @@ fn directory_of(key: &RecordKey) -> Result<String> {
         .ok_or_else(|| store_failure("list", AUTOMATIC_REVIEWS.name(), "review key is empty"))
 }
 
+pub fn with_user_marks(
+    mut findings: Vec<ReviewFinding>,
+    held: &[ReviewFinding],
+) -> Vec<ReviewFinding> {
+    for finding in &mut findings {
+        if held.iter().any(|held| held.id == finding.id && held.state == FindingState::NotUseful) {
+            finding.state = FindingState::NotUseful;
+        }
+    }
+    findings
+}
+
 fn may_start_again(state: &AutomaticReviewState, candidate: &AutomaticReviewState) -> bool {
     match state {
         AutomaticReviewState::Running { .. }
@@ -215,8 +227,12 @@ pub fn start_automatic_review(
             if let AutomaticReviewState::Running { run_id, .. } = held.state {
                 superseded = Some(run_id);
             }
-            record.reviewed_head = held.reviewed_head;
-            record.findings = held.findings;
+            if record.state == AutomaticReviewState::Ready {
+                record.findings = with_user_marks(record.findings, &held.findings);
+            } else {
+                record.reviewed_head = held.reviewed_head;
+                record.findings = held.findings;
+            }
         }
         if matches!(record.state, AutomaticReviewState::Running { .. }) {
             row.started_that_day += 1;
@@ -249,7 +265,7 @@ pub fn update_automatic_review(
     })
 }
 
-pub fn forget_automatic_review(
+pub fn reopen_automatic_review(
     store: &SqlStore,
     repository: ReviewRepository<'_>,
     pull_request: &ProviderPrIdentity,
@@ -257,9 +273,22 @@ pub fn forget_automatic_review(
     let key = repository.review_key(pull_request);
     store.durable().update(|snapshot, writes| {
         let (version, held) = repository.review(snapshot, &key)?;
-        if held.is_some_and(|review| !matches!(review.state, AutomaticReviewState::Running { .. }))
-        {
-            writes.delete_if(&AUTOMATIC_REVIEWS, &key, version)?;
+        let Some(mut review) = held else {
+            return Ok(());
+        };
+        if !matches!(
+            review.state,
+            AutomaticReviewState::Skipped(_) | AutomaticReviewState::Failed { .. }
+        ) {
+            return Ok(());
+        }
+        match review.reviewed_head.clone() {
+            Some(reviewed) => {
+                review.head_oid = reviewed;
+                review.state = AutomaticReviewState::Ready;
+                writes.put_if(&AUTOMATIC_REVIEWS, &key, version, &review)?;
+            }
+            None => writes.delete_if(&AUTOMATIC_REVIEWS, &key, version)?,
         }
         Ok(())
     })
@@ -272,7 +301,7 @@ pub fn mark_review_finding_not_useful(
     finding_id: &str,
 ) -> Result<()> {
     let key = repository.review_key(pull_request);
-    let missing = || Error::AutomaticReview { reason: AutomaticReviewRejection::FindingMissing };
+    let missing = || Error::AutomaticReview { reason: AutomaticReviewRejection::NotStored };
     store.durable().update(|snapshot, writes| {
         let (review_version, review) = repository.review(snapshot, &key)?;
         let mut review = review.ok_or_else(missing)?;

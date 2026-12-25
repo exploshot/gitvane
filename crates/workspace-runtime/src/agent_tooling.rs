@@ -1,5 +1,6 @@
 use crate::agent_author::{ReviewRange, run_review_range};
 use crate::agent_runs::validate_active_server_definitions;
+use crate::automatic_review::automatic_review_tools;
 use crate::blocking::run_blocking;
 use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_run_repository_lease};
 use crate::repository_scope::{
@@ -108,6 +109,14 @@ pub trait ToolingSource: Send + Sync {
         repository_identity: &str,
         configuration_digest: &str,
     ) -> impl Future<Output = Result<Vec<GitVaneTool>>> + Send;
+    fn automatic_review_tools(
+        &self,
+        run_id: AgentRunId,
+        effective: &EffectiveConfiguration,
+    ) -> impl Future<Output = Result<Option<Vec<GitVaneTool>>>> + Send {
+        let _ = (run_id, effective);
+        async { Ok(None) }
+    }
 }
 
 pub trait ToolConfigurationSource: Send + Sync {
@@ -329,6 +338,14 @@ impl ToolingSource for WorkspaceToolingSource {
         matching_tool_approvals(&self.store, run_id, repository_identity, configuration_digest)
             .await
     }
+
+    async fn automatic_review_tools(
+        &self,
+        run_id: AgentRunId,
+        effective: &EffectiveConfiguration,
+    ) -> Result<Option<Vec<GitVaneTool>>> {
+        automatic_review_tools(&self.store, &self.store.get_agent_run(run_id).await?, effective)
+    }
 }
 
 pub struct RunTooling<S> {
@@ -357,11 +374,16 @@ impl<S: ToolingSource> RunTooling<S> {
         effective: EffectiveConfiguration,
     ) -> Result<()> {
         let now = now_ms()?;
+        let automatic = self.source.automatic_review_tools(grant.run_id(), &effective).await?;
+        let permits = |tool: &GitVaneTool| match &automatic {
+            Some(tools) => tools.contains(tool),
+            None => effective.permits(HOST_TOOL_SERVER, tool.wire_name()),
+        };
         if grant.expires_at_ms() <= now
-            || grant.approved_tools().iter().any(|tool| {
-                !RoleToolTemplate::new(role).tools().contains(tool)
-                    || !effective.permits(HOST_TOOL_SERVER, tool.wire_name())
-            })
+            || grant
+                .approved_tools()
+                .iter()
+                .any(|tool| !RoleToolTemplate::new(role).tools().contains(tool) || !permits(tool))
         {
             return Err(rejected(AgentToolingRejection::StaleGrant));
         }
@@ -543,6 +565,15 @@ impl<S: ToolingSource> RunTooling<S> {
         }
         if !RoleToolTemplate::new(context.role).tools().contains(&tool) {
             return Ok(ToolDecision::Denied { source: ToolDecisionSource::Role });
+        }
+        if let Some(tools) =
+            self.source.automatic_review_tools(grant.run_id(), &context.effective).await?
+        {
+            return Ok(if tools.contains(&tool) && grant.approved_tools().contains(&tool) {
+                ToolDecision::Allowed
+            } else {
+                ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy }
+            });
         }
         if !policy_permits {
             return Ok(ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy });

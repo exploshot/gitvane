@@ -1005,6 +1005,13 @@ impl DashboardRuntime {
         }
     }
 
+    pub fn set_open(&self, open: &[PathBuf]) {
+        let open = open.iter().filter_map(|path| path.to_str().map(str::to_owned)).collect();
+        if self.service.set_open(open) {
+            self.refresh();
+        }
+    }
+
     pub fn follow_snapshot(&self) {
         self.watches.reconcile();
     }

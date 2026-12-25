@@ -1,3 +1,5 @@
+#[path = "../ci_workflow.rs"]
+mod ci_workflow;
 #[path = "../admitted_reads.rs"]
 mod admitted_reads;
 #[path = "../agent_author.rs"]

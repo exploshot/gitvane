@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Decorations, Div, Stateful, Window, div, px, rgb};
+use gpui::{App, Decorations, Div, MouseButton, MouseDownEvent, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{IconName, TooltipExt, icon, press, pressable};
 use crate::copy;
@@ -92,6 +92,7 @@ pub fn window_controls(
             .flex_none()
             .items_center()
             .self_stretch()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .overflow_hidden()
             .rounded(px(theme::RADIUS_SM_PX))
             .border(px(theme::PANEL_BORDER_PX))
@@ -101,6 +102,14 @@ pub fn window_controls(
                 control(spec.id, spec.icon, spec.label, spec.action, danger, on_control)
             }))
     })
+}
+
+pub fn title_bar_press(event: &MouseDownEvent, window: &mut Window) {
+    if event.click_count == 2 {
+        perform_window_control(WindowControlAction::ToggleMaximize, window)
+    } else {
+        window.start_window_move()
+    }
 }
 
 pub fn perform_window_control(action: WindowControlAction, window: &mut Window) {

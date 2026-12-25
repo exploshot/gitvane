@@ -1,11 +1,15 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Div, FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    Point, RenderOnce, Window, anchored, deferred, div,
+    Point, RenderOnce, Stateful, Window, anchored, deferred, div, px,
 };
+use std::rc::Rc;
 
 use crate::atoms::FocusRing;
-use crate::element_ids::KEY_ESCAPE;
+use crate::element_ids::{KEY_ESCAPE, MODAL_TITLE_BAR_ID};
+use crate::molecules::{
+    WindowControlHandler, perform_window_control, title_bar_press, window_controls,
+};
 use crate::shortcuts::{FocusNext, FocusPrev, MODAL_CONTEXT, RedoRepository, UndoRepository};
 use crate::theme;
 
@@ -15,10 +19,41 @@ struct WindowCover(AnyElement);
 impl RenderOnce for WindowCover {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let size = window.viewport_size();
-        anchored()
-            .position(Point::default())
-            .child(div().relative().w(size.width).h(size.height).child(self.0))
+        anchored().position(Point::default()).child(
+            div()
+                .relative()
+                .w(size.width)
+                .h(size.height)
+                .child(self.0)
+                .child(live_title_bar(window)),
+        )
     }
+}
+
+fn live_title_bar(window: &Window) -> Stateful<Div> {
+    let on_window: WindowControlHandler =
+        Rc::new(|action, window, _| perform_window_control(action, window));
+    div()
+        .id(MODAL_TITLE_BAR_ID)
+        .debug_selector(|| MODAL_TITLE_BAR_ID.to_owned())
+        .absolute()
+        .top_0()
+        .left_0()
+        .w_full()
+        .h(px(theme::TITLEBAR_HEIGHT_PX))
+        .flex()
+        .items_center()
+        .justify_end()
+        .pr(px(theme::SPACE_16_PX))
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |event, window, cx| {
+            title_bar_press(event, window);
+            cx.stop_propagation();
+        })
+        .children(
+            window_controls(window.window_decorations(), window.is_maximized(), &on_window)
+                .map(window_drag_exempt),
+        )
 }
 
 pub fn window_layer(overlay: impl IntoElement, priority: usize) -> AnyElement {
@@ -34,6 +69,7 @@ pub fn backdrop() -> Div {
         .top_0()
         .left_0()
         .size_full()
+        .pt(px(theme::TITLEBAR_HEIGHT_PX))
         .occlude()
         .flex()
         .items_center()

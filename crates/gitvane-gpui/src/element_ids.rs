@@ -1051,6 +1051,7 @@ pub const FEEDBACK_SEND_ID: &str = "feedback-send";
 pub const FEEDBACK_CLOSE_ID: &str = "feedback-close";
 pub const MANAGED_PAGE_SELECTOR: &str = "managed-page";
 pub const ACCOUNT_CONNECT_SELECTOR: &str = "account-connect";
+pub const MODAL_TITLE_BAR_ID: &str = "modal-title-bar";
 pub const ACCOUNT_PAGE_ID: &str = "account-page";
 pub const ACCOUNT_PAGE_CONTENT_ID: &str = "account-page-content";
 pub const ACCOUNT_SIGN_IN_SELECTOR: &str = "account-sign-in";

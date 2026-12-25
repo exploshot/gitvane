@@ -303,6 +303,8 @@ const MILLISECONDS_PER_SECOND = 1000
 const LANE_TIMING_DECIMAL_PLACES = 3
 const GPUI_BINARY_STEP = 'gpui-binary'
 const PACKAGE_STEP = 'package'
+const LIST_WORKSPACE_SOURCES = 'find crates vendor -type f | LC_ALL=C sort'
+const WORKSPACE_SOURCES_LIST = '/tmp/workspace-sources'
 
 function withBuildCommit(commit: string): (container: Container) => Container {
   if (commit !== '' && !SOURCE_REVISION_PATTERN.test(commit)) throw new Error(SOURCE_REVISION_INVALID)
@@ -311,7 +313,14 @@ function withBuildCommit(commit: string): (container: Container) => Container {
 
 function withInstalledGpuiBinaries(cargo: string, binaries: string[], linkJobs: number, directory: string, format: string, output: string): (container: Container) => Container {
   const install = binaries.flatMap((name) => [`file ${directory}/${name} | grep -E '${format}'`, `install -D -m 0755 ${directory}/${name} ${output}/${name}`])
-  return (container) => container.withExec(['sh', '-ec', [`${CARGO_SNAPSHOT.join(' ')} ${cargo} --lib`, `${CARGO_SNAPSHOT.join(' ')} ${cargo} ${binaries.map((name) => `--bin ${name}`).join(' ')} --jobs ${linkJobs}`, ...install].join('\n')])
+  return (container) => container.withExec(['sh', '-ec', [
+    `${LIST_WORKSPACE_SOURCES} > ${WORKSPACE_SOURCES_LIST}`,
+    `${CARGO_SNAPSHOT.join(' ')} ${cargo} --lib`,
+    // a file the lib pass writes there makes the bin pass rebuild (NGG-4143)
+    `${LIST_WORKSPACE_SOURCES} | LC_ALL=C comm -13 ${WORKSPACE_SOURCES_LIST} - | while IFS= read -r written; do echo "build wrote into the sources: $written"; rm -- "$written"; done`,
+    `${CARGO_SNAPSHOT.join(' ')} ${cargo} ${binaries.map((name) => `--bin ${name}`).join(' ')} --jobs ${linkJobs}`,
+    ...install,
+  ].join('\n')])
 }
 
 function cliSchemaFromSource(output: string): string {

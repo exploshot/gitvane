@@ -135,8 +135,10 @@ mod uasset;
 mod undo;
 mod validation;
 mod watch_paths;
+mod wildmatch;
 mod workdir_paths;
 mod working_file;
+mod worktree_encoding;
 mod worktrees;
 
 pub use agent_snapshot::{

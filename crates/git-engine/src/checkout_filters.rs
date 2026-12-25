@@ -1,8 +1,10 @@
 use std::{
     collections::BTreeSet,
+    ffi::OsStr,
     fs,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Child, Command, Stdio},
 };
 
 use git2::{
@@ -33,6 +35,10 @@ const ABSENT_PATH_KINDS: [std::io::ErrorKind; 2] =
     [std::io::ErrorKind::NotFound, std::io::ErrorKind::NotADirectory];
 const PATHSPEC_BATCH: usize = 256;
 const REFRESH_INDEX: [&str; 3] = ["update-index", "-q", "--refresh"];
+const SHELL: &str = "sh";
+const SHELL_COMMAND: &str = "-c";
+const NO_PROMPTS: [(&str, &str); 3] =
+    [("GIT_TERMINAL_PROMPT", "0"), ("GIT_ASKPASS", ""), ("SSH_ASKPASS", "")];
 const DISABLE_HOOKS: &str = "core.hooksPath=/dev/null";
 
 pub fn require_unfiltered_checkout<'repo>(
@@ -440,4 +446,27 @@ pub(crate) fn command(
         repo.workdir().ok_or_else(|| Error::Validation { reason: WORKTREE_REQUIRED.to_owned() })?,
     );
     Ok(command)
+}
+
+pub(crate) fn spawn_filter(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    script: &OsStr,
+) -> Result<Child, Error> {
+    let mut command = Command::new(SHELL);
+    select_repository_location(&mut command, repo, environment)?;
+    command
+        .arg(SHELL_COMMAND)
+        .arg(script)
+        .envs(NO_PROMPTS)
+        .current_dir(
+            repo.workdir()
+                .ok_or_else(|| Error::Validation { reason: WORKTREE_REQUIRED.to_owned() })?,
+        )
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(io_error)
 }

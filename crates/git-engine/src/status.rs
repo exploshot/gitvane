@@ -4,40 +4,54 @@ use git2::{
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{MergeState, RepositoryStatus, StatusEntry, WorkingTreeStatus};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Duration;
 
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 
-use crate::git_environment::{
-    GitEnvironmentPolicy, capture_capped_output_cancellable, select_repository_location,
-    worktree_git_command,
-};
+use crate::git_environment::optional_config;
 use crate::repository::{git_err, open_repository, with_read_repository};
 use crate::scan_checkpoint::with_deadline;
 use crate::sequence_state::open_sequence;
 
-const STATUS_CLI_ARGS: [&str; 4] = ["status", "--porcelain=v2", "-z", "--renames"];
-const NO_OPTIONAL_LOCKS: &str = "--no-optional-locks";
+mod head_changes;
+mod ignore_rules;
+mod index_file;
+mod renames;
+mod stat_memory;
+mod untracked;
+mod workers;
+mod worktree_changes;
+
+use head_changes::{HeadChange, head_changes};
+use index_file::{Entry, IndexFile};
+use renames::{Side, pair_renames};
+use untracked::untracked_paths;
+use worktree_changes::{WorktreeChange, worktree_changes};
+
 pub const STATUS_RUN_DEADLINE: Duration = Duration::from_secs(60);
-const MAX_STATUS_CLI_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
-const MAX_STATUS_CLI_ERROR_BYTES: usize = 64 * 1024;
-const STATUS_RECORD_SEPARATOR: u8 = 0;
-const STATUS_FIELD_SEPARATOR: u8 = b' ';
-const STATUS_ORDINARY_FIELDS: usize = 9;
-const STATUS_RENAMED_FIELDS: usize = 10;
-const STATUS_UNMERGED_FIELDS: usize = 11;
-const STATUS_PLAIN_FIELDS: usize = 2;
-const STATUS_CODE_FIELD: usize = 1;
-const STATUS_ORDINARY_PATH_FIELD: usize = 8;
-const STATUS_RENAMED_PATH_FIELD: usize = 9;
-const STATUS_UNMERGED_PATH_FIELD: usize = 10;
-const STATUS_PLAIN_PATH_FIELD: usize = 1;
-const STATUS_CODE_BYTES: usize = 2;
-const STATUS_MALFORMED: &str = "git status returned a malformed record";
+const INDEX_FILE: &str = "index";
+const FILE_TYPE_MASK: u32 = 0o170_000;
+const FILE_MODE: u32 = 0o100_644;
+const EXECUTABLE_MODE: u32 = 0o100_755;
+const LINK_MODE: u32 = 0o120_000;
+const GITLINK_MODE: u32 = 0o160_000;
+const IGNORE_CASE_KEY: &str = "core.ignoreCase";
+const FILE_MODE_KEY: &str = "core.fileMode";
+const SYMLINKS_KEY: &str = "core.symlinks";
+const PRECOMPOSE_KEY: &str = "core.precomposeUnicode";
+const TRUST_CTIME_KEY: &str = "core.trustCtime";
+const CHECK_STAT_KEY: &str = "core.checkStat";
+const CHECK_STAT_MINIMAL: &str = "minimal";
+const SPARSE_CHECKOUT_KEY: &str = "core.sparseCheckout";
+const SPARSE_OUTSIDE_KEY: &str = "sparse.expectFilesOutsideOfPatterns";
+const RENAME_LIMIT_KEYS: [&str; 2] = ["status.renameLimit", "diff.renameLimit"];
+const DEFAULT_RENAME_LIMIT: usize = 1_000;
 const STATUSES_OPERATION: &str = "statuses";
 const STATUS_INDEX_OPERATION: &str = "status_index";
 const STATUS_BLOB_OPERATION: &str = "status_blob";
@@ -318,7 +332,7 @@ fn repository_status_in(
         Some(mode) => mode,
         None => untracked_files_mode(repo)?,
     };
-    let entries = cli_status_entries(repo, &untracked_mode, checkpoint)?;
+    let entries = status_entries(repo, &untracked_mode, checkpoint)?;
     Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
 }
 
@@ -498,7 +512,7 @@ pub(crate) fn dirty_workdir_paths(
 ) -> Result<Vec<Vec<u8>>, Error> {
     let mode = if include_untracked { UntrackedFilesMode::All } else { UntrackedFilesMode::No };
     let mut paths = Vec::new();
-    for entry in cli_status_entries(repo, &mode, &|| Ok(()))? {
+    for entry in status_entries(repo, &mode, &|| Ok(()))? {
         let staged = include_staged && !matches!(entry.index_status, WorkingTreeStatus::Unmodified);
         if matches!(entry.worktree_status, WorkingTreeStatus::Unmodified) && !staged {
             continue;
@@ -512,122 +526,268 @@ pub(crate) fn dirty_workdir_paths(
 }
 
 pub(crate) fn worktree_status_entries(repo: &Repository) -> Result<Vec<StatusEntry>, Error> {
-    cli_status_entries(repo, &UntrackedFilesMode::Normal, &|| Ok(()))
+    status_entries(repo, &UntrackedFilesMode::Normal, &|| Ok(()))
 }
 
-fn cli_status_entries(
+#[derive(Clone, Copy)]
+struct Conventions {
+    ignore_case: bool,
+    file_mode: bool,
+    symlinks: bool,
+    precompose: bool,
+    trust_ctime: bool,
+    minimal_stat: bool,
+    checks_skipped: bool,
+}
+
+impl Conventions {
+    fn read(repo: &Repository) -> Result<Self, Error> {
+        let config = repo.config().map_err(|error| git_err(STATUS_CONFIG_OPERATION, error))?;
+        let flag = |key| optional_config(config.get_bool(key), STATUS_CONFIG_OPERATION);
+        let check = optional_config(config.get_string(CHECK_STAT_KEY), STATUS_CONFIG_OPERATION)?;
+        Ok(Self {
+            ignore_case: flag(IGNORE_CASE_KEY)? == Some(true),
+            file_mode: flag(FILE_MODE_KEY)? != Some(false),
+            symlinks: flag(SYMLINKS_KEY)? != Some(false),
+            precompose: flag(PRECOMPOSE_KEY)? == Some(true),
+            trust_ctime: flag(TRUST_CTIME_KEY)? != Some(false),
+            minimal_stat: check.is_some_and(|value| value.eq_ignore_ascii_case(CHECK_STAT_MINIMAL)),
+            checks_skipped: flag(SPARSE_CHECKOUT_KEY)? == Some(true)
+                && flag(SPARSE_OUTSIDE_KEY)? != Some(true),
+        })
+    }
+
+    fn repository_name(self, name: Vec<u8>) -> Result<Vec<u8>, Error> {
+        if !self.precompose {
+            return Ok(name);
+        }
+        let composed = git2::precompose_unicode(&name)
+            .map_err(|error| git_err(STATUS_FILE_OPERATION, error))?;
+        Ok(match composed {
+            Some(composed) => composed,
+            None => name,
+        })
+    }
+}
+
+struct Record {
+    original: Option<Vec<u8>>,
+    index: WorkingTreeStatus,
+    worktree: WorkingTreeStatus,
+}
+
+type Records = BTreeMap<Vec<u8>, Record>;
+
+fn status_entries(
     repo: &Repository,
     untracked_mode: &UntrackedFilesMode,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<StatusEntry>, Error> {
-    let mut command = worktree_git_command();
-    select_repository_location(&mut command, repo, GitEnvironmentPolicy::ScrubInherited)?;
-    command.arg(NO_OPTIONAL_LOCKS);
-    command.args(STATUS_CLI_ARGS).arg(match untracked_mode {
-        UntrackedFilesMode::No => "--untracked-files=no",
-        UntrackedFilesMode::Normal => "--untracked-files=normal",
-        UntrackedFilesMode::All => "--untracked-files=all",
-    });
-    let output = capture_capped_output_cancellable(
-        &mut command,
-        STATUSES_OPERATION,
-        Some(MAX_STATUS_CLI_OUTPUT_BYTES),
-        MAX_STATUS_CLI_ERROR_BYTES,
-        checkpoint,
-    )?;
-    if !output.status.success() {
-        return Err(Error::Git {
-            operation: STATUSES_OPERATION,
-            detail: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
-    }
-    let mut records = output.stdout.split(|byte| *byte == STATUS_RECORD_SEPARATOR);
-    let mut entries = Vec::new();
-    while let Some(record) = records.next() {
-        let Some(kind) = record.first() else {
-            continue;
-        };
-        let entry = match kind {
-            b'1' => {
-                let fields = status_fields(record, STATUS_ORDINARY_FIELDS)?;
-                status_entry(&fields, STATUS_ORDINARY_PATH_FIELD, None)?
-            }
-            b'2' => {
-                let fields = status_fields(record, STATUS_RENAMED_FIELDS)?;
-                let original = records.next().ok_or_else(status_malformed)?;
-                status_entry(
-                    &fields,
-                    STATUS_RENAMED_PATH_FIELD,
-                    Some(crate::path_identity::encode(original)),
-                )?
-            }
-            b'u' => {
-                let fields = status_fields(record, STATUS_UNMERGED_FIELDS)?;
-                let (index, worktree) = status_columns(fields[STATUS_CODE_FIELD])?;
-                StatusEntry {
-                    path: crate::path_identity::encode(fields[STATUS_UNMERGED_PATH_FIELD]),
-                    orig_path: None,
-                    index_status: index,
-                    worktree_status: worktree,
-                }
-            }
-            b'?' => {
-                let fields = status_fields(record, STATUS_PLAIN_FIELDS)?;
-                StatusEntry {
-                    path: crate::path_identity::encode(fields[STATUS_PLAIN_PATH_FIELD]),
-                    orig_path: None,
-                    index_status: WorkingTreeStatus::Unmodified,
-                    worktree_status: WorkingTreeStatus::Untracked,
-                }
-            }
-            _ => return Err(status_malformed()),
-        };
-        entries.push(entry);
-    }
+    checkpoint()?;
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: repo.path().to_path_buf() })?;
+    let conventions = Conventions::read(repo)?;
+    let limit = rename_limit(repo)?;
+    let index = IndexFile::read(&repo.path().join(INDEX_FILE), repo.object_format())?;
+    let mut records = Records::new();
+    let staged = head_changes(repo, &index, checkpoint)?;
+    record_staged(repo, staged, limit, checkpoint, &mut records)?;
+    let changed = worktree_changes(repo, workdir, &index, conventions, untracked_mode, checkpoint)?;
+    record_worktree(repo, &index, changed, limit, checkpoint, &mut records)?;
+    let untracked =
+        untracked_paths(repo, workdir, &index, conventions, untracked_mode, checkpoint)?;
+    let mut entries: Vec<_> = records
+        .into_iter()
+        .map(|(path, record)| StatusEntry {
+            path: crate::path_identity::encode(&path),
+            orig_path: record.original.map(|original| crate::path_identity::encode(&original)),
+            index_status: record.index,
+            worktree_status: record.worktree,
+        })
+        .collect();
+    entries.extend(unmerged_entries(&index));
+    entries.extend(untracked.iter().map(|path| StatusEntry {
+        path: crate::path_identity::encode(path),
+        orig_path: None,
+        index_status: WorkingTreeStatus::Unmodified,
+        worktree_status: WorkingTreeStatus::Untracked,
+    }));
     Ok(entries)
 }
 
-fn status_malformed() -> Error {
-    Error::Git { operation: STATUSES_OPERATION, detail: STATUS_MALFORMED.to_owned() }
-}
-
-fn status_fields(record: &[u8], count: usize) -> Result<Vec<&[u8]>, Error> {
-    let fields: Vec<&[u8]> = record.splitn(count, |byte| *byte == STATUS_FIELD_SEPARATOR).collect();
-    if fields.len() == count { Ok(fields) } else { Err(status_malformed()) }
-}
-
-fn status_entry(
-    fields: &[&[u8]],
-    path_field: usize,
-    orig_path: Option<String>,
-) -> Result<StatusEntry, Error> {
-    let (index_status, worktree_status) = status_columns(fields[STATUS_CODE_FIELD])?;
-    let path = crate::path_identity::encode(fields[path_field]);
-    Ok(StatusEntry {
-        orig_path: orig_path.filter(|original| *original != path),
-        path,
-        index_status,
-        worktree_status,
-    })
-}
-
-fn status_columns(code: &[u8]) -> Result<(WorkingTreeStatus, WorkingTreeStatus), Error> {
-    if code.len() != STATUS_CODE_BYTES {
-        return Err(status_malformed());
+fn record_staged(
+    repo: &Repository,
+    changes: Vec<HeadChange>,
+    limit: usize,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    records: &mut Records,
+) -> Result<(), Error> {
+    let mut removed = Vec::new();
+    let mut added = Vec::new();
+    for change in &changes {
+        let side = |(mode, id)| Side { path: &change.path, mode, id, content: None };
+        match (change.old, change.new) {
+            (Some(old), None) => removed.push(side(old)),
+            (None, Some(new)) => added.push(side(new)),
+            (Some((old, _)), Some((new, _))) => {
+                let status = if file_type(old) == file_type(new) {
+                    WorkingTreeStatus::Modified
+                } else {
+                    WorkingTreeStatus::TypeChanged
+                };
+                staged_record(records, &change.path, status, None);
+            }
+            (None, None) => {}
+        }
     }
-    Ok((status_code(code[0])?, status_code(code[1])?))
+    pair_renames(repo, &removed, &added, limit, checkpoint)?.record(
+        &removed,
+        &added,
+        |path, status, original| staged_record(records, path, status, original),
+    );
+    Ok(())
 }
 
-fn status_code(code: u8) -> Result<WorkingTreeStatus, Error> {
-    match code {
-        b'.' => Ok(WorkingTreeStatus::Unmodified),
-        b'M' => Ok(WorkingTreeStatus::Modified),
-        b'T' => Ok(WorkingTreeStatus::TypeChanged),
-        b'A' => Ok(WorkingTreeStatus::Added),
-        b'D' => Ok(WorkingTreeStatus::Deleted),
-        b'R' => Ok(WorkingTreeStatus::Renamed),
-        b'C' => Ok(WorkingTreeStatus::Copied),
-        b'U' => Ok(WorkingTreeStatus::Conflicted),
-        _ => Err(status_malformed()),
+fn staged_record(
+    records: &mut Records,
+    path: &[u8],
+    index: WorkingTreeStatus,
+    original: Option<&[u8]>,
+) {
+    records.insert(
+        path.to_vec(),
+        Record {
+            original: original.map(<[u8]>::to_vec),
+            index,
+            worktree: WorkingTreeStatus::Unmodified,
+        },
+    );
+}
+
+fn record_worktree(
+    repo: &Repository,
+    index: &IndexFile,
+    changes: Vec<WorktreeChange>,
+    limit: usize,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    records: &mut Records,
+) -> Result<(), Error> {
+    let mut removed = Vec::new();
+    let mut added = Vec::new();
+    for change in changes {
+        let entry = &index.entries[change.entry];
+        match (change.status, change.added) {
+            (WorkingTreeStatus::Deleted, _) if !entry.intent_to_add => {
+                removed.push((change.entry, side_of(entry)));
+            }
+            (_, Some(file)) => added.push((
+                change.entry,
+                Side {
+                    path: &entry.path,
+                    mode: file.mode,
+                    id: file.id,
+                    content: Some(file.content),
+                },
+            )),
+            (status, None) => worktree_record(records, &entry.path, status, None),
+        }
+    }
+    removed.sort_by_key(|(entry, _)| *entry);
+    added.sort_by_key(|(entry, _)| *entry);
+    let sides =
+        |sides: Vec<(usize, _)>| sides.into_iter().map(|(_, side)| side).collect::<Vec<_>>();
+    let (removed, added): (Vec<Side<'_>>, Vec<Side<'_>>) = (sides(removed), sides(added));
+    pair_renames(repo, &removed, &added, limit, checkpoint)?.record(
+        &removed,
+        &added,
+        |path, status, original| worktree_record(records, path, status, original),
+    );
+    Ok(())
+}
+
+fn side_of(entry: &Entry) -> Side<'_> {
+    Side { path: &entry.path, mode: entry.mode, id: entry.id, content: None }
+}
+
+fn worktree_record(
+    records: &mut Records,
+    path: &[u8],
+    worktree: WorkingTreeStatus,
+    original: Option<&[u8]>,
+) {
+    let record = records.entry(path.to_vec()).or_insert(Record {
+        original: None,
+        index: WorkingTreeStatus::Unmodified,
+        worktree,
+    });
+    record.worktree = worktree;
+    if let Some(original) = original {
+        record.original = Some(original.to_vec());
+    }
+}
+
+fn unmerged_entries(index: &IndexFile) -> Vec<StatusEntry> {
+    let mut stages: BTreeMap<&[u8], u16> = BTreeMap::new();
+    for entry in index.entries.iter().filter(|entry| entry.stage != 0) {
+        *stages.entry(&entry.path).or_default() |= 1 << (entry.stage - 1);
+    }
+    stages
+        .into_iter()
+        .map(|(path, stages)| {
+            let (index_status, worktree_status) = unmerged_columns(stages);
+            StatusEntry {
+                path: crate::path_identity::encode(path),
+                orig_path: None,
+                index_status,
+                worktree_status,
+            }
+        })
+        .collect()
+}
+
+fn unmerged_columns(stages: u16) -> (WorkingTreeStatus, WorkingTreeStatus) {
+    use WorkingTreeStatus::{Added, Conflicted, Deleted};
+    match stages {
+        0b001 => (Deleted, Deleted),
+        0b010 => (Added, Conflicted),
+        0b011 => (Conflicted, Deleted),
+        0b100 => (Conflicted, Added),
+        0b101 => (Deleted, Conflicted),
+        0b110 => (Added, Added),
+        _ => (Conflicted, Conflicted),
+    }
+}
+
+fn rename_limit(repo: &Repository) -> Result<usize, Error> {
+    let config = repo.config().map_err(|error| git_err(STATUS_CONFIG_OPERATION, error))?;
+    for key in RENAME_LIMIT_KEYS {
+        if let Some(limit) = optional_config(config.get_i64(key), STATUS_CONFIG_OPERATION)? {
+            return usize::try_from(limit.max(0)).map_err(|error| Error::Git {
+                operation: STATUS_CONFIG_OPERATION,
+                detail: error.to_string(),
+            });
+        }
+    }
+    Ok(DEFAULT_RENAME_LIMIT)
+}
+
+fn file_type(mode: u32) -> u32 {
+    mode & FILE_TYPE_MASK
+}
+
+fn is_regular(mode: u32) -> bool {
+    file_type(mode) == file_type(FILE_MODE)
+}
+
+fn bytes_path(path: &[u8]) -> &Path {
+    Path::new(OsStr::from_bytes(path))
+}
+
+fn file_error(path: &Path, error: std::io::Error) -> Error {
+    Error::Repo {
+        operation: STATUS_FILE_OPERATION,
+        path: Some(path.to_path_buf()),
+        detail: error.to_string(),
     }
 }

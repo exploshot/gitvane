@@ -1037,6 +1037,9 @@ pub enum Error {
     #[error("checkout filter '{driver}' unavailable: {reason}")]
     CheckoutFilterUnavailable { driver: String, reason: CheckoutFilterRefusal },
 
+    #[error("the index uses the extension '{extension}', which GitVane cannot read")]
+    IndexExtensionUnsupported { extension: String },
+
     #[error("filtered checkout failed: {detail}")]
     CheckoutFilterFailed { detail: String },
 

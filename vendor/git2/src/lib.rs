@@ -98,7 +98,7 @@ pub use crate::diff::{DiffBinary, DiffBinaryFile, DiffBinaryKind, DiffPatchidOpt
 pub use crate::diff::{DiffFindOptions, DiffHunk, DiffLine, DiffLineType, DiffStats};
 pub use crate::email::{Email, EmailCreateOptions};
 pub use crate::error::Error;
-pub use crate::filter::{with_clean_filter, CleanFilter};
+pub use crate::filter::{with_external_filter, ExternalFilter, FilterDirection};
 pub use crate::index::{
     Index, IndexConflict, IndexConflicts, IndexEntries, IndexEntry, IndexMatchedPath,
 };
@@ -122,6 +122,7 @@ pub use crate::packbuilder::{PackBuilder, PackBuilderStage};
 pub use crate::patch::Patch;
 pub use crate::pathspec::{Pathspec, PathspecFailedEntries, PathspecMatchList};
 pub use crate::pathspec::{PathspecDiffEntries, PathspecEntries};
+pub use crate::precompose::precompose_unicode;
 pub use crate::proxy_options::ProxyOptions;
 pub use crate::push_update::PushUpdate;
 pub use crate::rebase::{Rebase, RebaseOperation, RebaseOperationType, RebaseOptions};
@@ -745,6 +746,7 @@ mod oid;
 mod packbuilder;
 mod patch;
 mod pathspec;
+mod precompose;
 mod proxy_options;
 mod push_update;
 mod rebase;

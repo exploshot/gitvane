@@ -7,19 +7,13 @@ use shared_errors::Error;
 use shared_types::{DiscardOperation, MergeCleanup, MergeOutcome, MergeStatus};
 
 use crate::discard::{DiscardRequest, Files, capture_around, marked_changes};
-use crate::git_environment::{GitEnvironmentPolicy, capture_capped_output};
-use crate::merge::{
-    command, head_oid, output_error, process_error, remove_structural_merge_record,
-};
+use crate::git_environment::GitEnvironmentPolicy;
+use crate::merge::{head_oid, process_error, remove_structural_merge_record};
 use crate::repository::{git_err, open_repository};
 use crate::reset::{PathSet, diff_paths, reset_hard_affected_paths, resized_paths};
 
 const OPERATION: &str = "merge_discard";
-const RESET: &str = "reset";
 const INDEX_STAGE_MASK: u16 = 0x3000;
-const HARD: &str = "--hard";
-const HEAD: &str = "HEAD";
-const MAX_COMMAND_DIAGNOSTIC_BYTES: usize = 256 * 1024;
 const NOT_IN_MERGE: &str = "repository is not in a merge";
 const MERGE_STATE_REMAINS: &str = "merge state remains after discarding the merge";
 
@@ -127,16 +121,15 @@ fn untouched_merge_paths(repo: &mut Repository) -> Result<PathSet, Error> {
 }
 
 fn perform_hard_reset(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<(), Error> {
-    let mut reset = command(repo, environment)?;
-    reset.arg(RESET).arg(HARD).arg(HEAD);
-    let output = capture_capped_output(
-        &mut reset,
-        OPERATION,
-        Some(MAX_COMMAND_DIAGNOSTIC_BYTES),
-        MAX_COMMAND_DIAGNOSTIC_BYTES,
+    let head = repo.head().and_then(|head| head.peel_to_commit()).map_err(git_error)?.id();
+    crate::worktree_update::reset_to(
+        repo,
+        environment,
+        crate::worktree_update::ResetKind::Hard,
+        head,
+        "HEAD",
+        Some(head),
     )?;
-    if !output.status.success() {
-        return Err(output_error(&output));
-    }
+    crate::operation_state::remove_branch_state(repo, environment)?;
     remove_structural_merge_record(repo)
 }

@@ -1,21 +1,18 @@
-use std::process::Command;
-
-use git2::{Repository, RepositoryState, Status, StatusOptions};
+use git2::{Oid, Repository, RepositoryState, Status, StatusOptions};
 use shared_errors::Error;
 use shared_types::{CherryPickOutcome, CommitOutcome};
 
-use crate::{
-    git_environment::{
-        GitEnvironmentPolicy, capture_capped_output, select_repository_location,
-        worktree_git_command,
-    },
-    rebase::MERGE_PARENT_THRESHOLD,
-    repository::{git_err, open_repository},
-    sequence_state::{
-        PendingSequence, pending_sequence, refuse_open_sequence, repository_operation_in_progress,
-        sequence_head_moved,
-    },
+use crate::commit_writer::{
+    CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, RawIdentity, commit_index,
 };
+use crate::git_environment::GitEnvironmentPolicy;
+use crate::operation_state::{SequencerFiles, WorktreeRef, remove_worktree_ref};
+use crate::repository::{git_err, open_repository};
+use crate::sequence_state::{
+    PendingSequence, pending_sequence, refuse_open_sequence, repository_operation_in_progress,
+    sequence_head_moved,
+};
+use crate::sequencer::{StepAction, StepOptions, StepResult, pick_todo_line, run_step};
 
 pub const OPERATION: &str = "cherry_pick";
 const EMPTY_REVISIONS: &str = "cherry-pick requires at least one revision";
@@ -24,22 +21,18 @@ const MERGE_UNSUPPORTED: &str = "cherry-pick requires a non-merge commit";
 const ACTIVE_OPERATION: &str = "repository has an operation in progress";
 const UNBORN_HEAD: &str = "cherry-pick requires a committed HEAD";
 const DIRTY_WORKTREE: &str = "cherry-pick requires a clean index and working tree";
-const MISSING_WORKTREE: &str = "cherry-pick requires a worktree";
 const MISSING_IDENTITY: &str = "cherry-pick requires a configured committer identity";
 const NO_ACTIVE_CHERRY_PICK: &str = "no paused cherry-pick is recoverable in this repository";
 const NO_OPEN_SEQUENCE: &str = "no cherry-pick or revert sequence is waiting in this repository";
-const GIT_FAILURE: &str = "git cherry-pick failed without diagnostic output";
-const GIT_DIRECTORY_FLAG: &str = "-C";
-const GIT_CHERRY_PICK: &str = "cherry-pick";
-const GIT_NO_EDIT: &str = "--no-edit";
-const GIT_CONTINUE: &str = "--continue";
-const GIT_ABORT: &str = "--abort";
-const GIT_SKIP: &str = "--skip";
-const GIT_QUIT: &str = "--quit";
-const GIT_EDITOR: &str = "GIT_EDITOR";
-const NONINTERACTIVE_EDITOR: &str = "true";
-const MAX_OUTPUT_BYTES: usize = 256 * 1024;
-const MAX_ERROR_CHARS: usize = 4096;
+const EMPTY_RESULT: &str = "the previous cherry-pick is now empty";
+const REFLOG_TAG: &str = "cherry-pick";
+const MERGE_MSG_FILE: &str = "MERGE_MSG";
+const CHERRY_PICK_HEAD_FILE: &str = "CHERRY_PICK_HEAD";
+const HEAD_RESTORED_NOTE: &str = "HEAD was restored to its state before the cherry-pick";
+
+fn no_checkpoint() -> Result<(), Error> {
+    Ok(())
+}
 
 pub fn cherry_pick_commits(
     repo_path: &str,
@@ -57,16 +50,38 @@ pub fn cherry_pick_commits(
     let commits = resolve_commits(&repo, revisions)?;
     require_clean_worktree(&repo)?;
     require_identity(&repo, environment)?;
-    let mut command = git_command(&repo, environment)?;
-    command.arg(GIT_CHERRY_PICK).arg(GIT_NO_EDIT).args(commits);
-    run_resumable(&repo, &mut command)
+    let multi = commits.len() > 1;
+    run_sequence(&repo, environment, commits, multi)
 }
 
 pub fn continue_cherry_pick(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<CherryPickOutcome, Error> {
-    resume_control(repo_path, GIT_CONTINUE, environment)
+    let repo = open_active(repo_path)?;
+    require_no_conflicts(&repo)?;
+    let current = current_cherry_pick_head(&repo)?;
+    let message = read_merge_message(&repo)?;
+    let head = head_oid(&repo)?;
+    let draft = CommitRequestDraft {
+        kind: CommitKind::PickContinue,
+        parents: vec![head],
+        author: Some(original_author(&repo, current)?),
+        committer_date: None,
+        message,
+        clean_up: CleanUp::Strip,
+        hooks: HookPolicy {
+            pre: None,
+            prepare: Some(PrepareSource::Message),
+            commit_msg: false,
+            post_commit: true,
+        },
+        allow_empty: false,
+        reflog: REFLOG_TAG.to_owned(),
+    };
+    let remaining = pending_remaining(&repo)?;
+    commit_index(&repo, environment, draft)?;
+    run_sequence(&repo, environment, remaining.clone(), !remaining.is_empty())
 }
 
 pub fn abort_cherry_pick(
@@ -75,8 +90,25 @@ pub fn abort_cherry_pick(
 ) -> Result<CommitOutcome, Error> {
     let repo = open_active(repo_path)?;
     let moved = sequence_head_moved(&repo)?;
-    let detail = run_control(&repo, GIT_ABORT, environment)?;
-    Ok(CommitOutcome { stderr: moved.then_some(detail), ..head_outcome(&repo)? })
+    let restore_to = match crate::sequencer::sequence_start(&repo)? {
+        Some(oid) => oid,
+        None => head_oid(&repo)?,
+    };
+    crate::worktree_update::reset_to(
+        &repo,
+        environment,
+        crate::worktree_update::ResetKind::Hard,
+        restore_to,
+        &restore_to.to_string(),
+        None,
+    )?;
+    crate::operation_state::remove_branch_state(&repo, environment)?;
+    SequencerFiles::remove(&repo)?;
+    let after = open_repository(repo_path)?;
+    Ok(CommitOutcome {
+        stderr: moved.then_some(HEAD_RESTORED_NOTE.to_owned()),
+        ..head_outcome(&after)?
+    })
 }
 
 pub fn forget_sequence(
@@ -87,7 +119,8 @@ pub fn forget_sequence(
     if pending_sequence(&repo)?.is_none() {
         return Err(validation_error(NO_OPEN_SEQUENCE));
     }
-    run_control(&repo, GIT_QUIT, environment)?;
+    crate::operation_state::remove_branch_state(&repo, environment)?;
+    SequencerFiles::remove(&repo)?;
     head_outcome(&repo)
 }
 
@@ -96,7 +129,16 @@ pub fn skip_cherry_pick(
     environment: GitEnvironmentPolicy,
 ) -> Result<CherryPickOutcome, Error> {
     refuse_open_sequence(&open_repository(repo_path)?)?;
-    resume_control(repo_path, GIT_SKIP, environment)
+    let repo = open_active(repo_path)?;
+    let head = head_oid(&repo)?;
+    let head_tree = repo.find_commit(head).map_err(|error| git_err(OPERATION, error))?.tree_id();
+    crate::worktree_update::reset_merge(&repo, environment, head_tree)?;
+    remove_worktree_ref(&repo, environment, WorktreeRef::CherryPickHead)?;
+    let remaining = pending_remaining(&repo)?;
+    if remaining.is_empty() {
+        SequencerFiles::remove(&repo)?;
+    }
+    run_sequence(&repo, environment, remaining.clone(), !remaining.is_empty())
 }
 
 pub fn cherry_pick_in_progress(repo_path: &str) -> Result<bool, Error> {
@@ -104,7 +146,103 @@ pub fn cherry_pick_in_progress(repo_path: &str) -> Result<bool, Error> {
     is_cherry_pick(&repo)
 }
 
-fn resolve_commits(repo: &Repository, revisions: &[String]) -> Result<Vec<String>, Error> {
+fn run_sequence(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    mut pending: Vec<Oid>,
+    multi: bool,
+) -> Result<CherryPickOutcome, Error> {
+    while let Some(oid) = pending.first().copied() {
+        let remaining = pending[1..].to_vec();
+        if multi {
+            let head = head_oid(repo)?;
+            let todo = build_todo(repo, &remaining)?;
+            match crate::sequencer::sequence_start(repo)? {
+                Some(_) => crate::sequencer::advance_sequence(repo, head, todo)?,
+                None => crate::sequencer::begin_sequence(repo, head, todo)?,
+            }
+        }
+        let options = StepOptions {
+            action: StepAction::Pick,
+            commit: true,
+            drop_empty: false,
+            allow_fast_forward: false,
+            reflog: REFLOG_TAG,
+        };
+        match run_step(repo, environment, oid, options, &no_checkpoint)? {
+            StepResult::Committed(_) | StepResult::Skipped => {
+                pending = remaining;
+            }
+            StepResult::Conflict { paths, .. } => {
+                return Ok(CherryPickOutcome {
+                    commit: head_outcome(repo)?,
+                    conflict: Some(conflict_detail(&paths)),
+                });
+            }
+            StepResult::Empty { .. } => {
+                return Err(Error::Git { operation: OPERATION, detail: EMPTY_RESULT.to_owned() });
+            }
+        }
+    }
+    Ok(CherryPickOutcome { commit: head_outcome(repo)?, conflict: None })
+}
+
+fn pending_remaining(repo: &Repository) -> Result<Vec<Oid>, Error> {
+    match SequencerFiles::read(repo)? {
+        Some(files) => Ok(parse_todo_oids(&files.todo)),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn build_todo(repo: &Repository, commits: &[Oid]) -> Result<Vec<u8>, Error> {
+    let mut todo = Vec::new();
+    for oid in commits {
+        let commit = repo.find_commit(*oid).map_err(|error| git_err(OPERATION, error))?;
+        todo.extend(pick_todo_line(&commit).into_bytes());
+    }
+    Ok(todo)
+}
+
+fn parse_todo_oids(todo: &[u8]) -> Vec<Oid> {
+    let text = String::from_utf8_lossy(todo);
+    text.lines()
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .filter_map(|token| Oid::from_str(token).ok())
+        .collect()
+}
+
+fn conflict_detail(paths: &[Vec<u8>]) -> String {
+    let rendered: Vec<String> =
+        paths.iter().map(|path| String::from_utf8_lossy(path).into_owned()).collect();
+    format!("conflict in: {}", rendered.join(", "))
+}
+
+fn current_cherry_pick_head(repo: &Repository) -> Result<Oid, Error> {
+    let bytes = std::fs::read(repo.path().join(CHERRY_PICK_HEAD_FILE)).map_err(|error| {
+        Error::Repo { operation: OPERATION, path: None, detail: error.to_string() }
+    })?;
+    let text = String::from_utf8(bytes).map_err(|error| Error::Repo {
+        operation: OPERATION,
+        path: None,
+        detail: error.to_string(),
+    })?;
+    Oid::from_str(text.trim()).map_err(|error| git_err(OPERATION, error))
+}
+
+fn read_merge_message(repo: &Repository) -> Result<Vec<u8>, Error> {
+    std::fs::read(repo.path().join(MERGE_MSG_FILE)).map_err(|error| Error::Repo {
+        operation: OPERATION,
+        path: None,
+        detail: error.to_string(),
+    })
+}
+
+fn original_author(repo: &Repository, commit_oid: Oid) -> Result<RawIdentity, Error> {
+    let commit = repo.find_commit(commit_oid).map_err(|error| git_err(OPERATION, error))?;
+    Ok(RawIdentity::from_signature(&commit.author()))
+}
+
+fn resolve_commits(repo: &Repository, revisions: &[String]) -> Result<Vec<Oid>, Error> {
     revisions
         .iter()
         .map(|revision| {
@@ -119,10 +257,10 @@ fn resolve_commits(repo: &Repository, revisions: &[String]) -> Result<Vec<String
                 .map_err(|error| git_err(OPERATION, error))?
                 .peel_to_commit()
                 .map_err(|error| git_err(OPERATION, error))?;
-            if commit.parent_count() > MERGE_PARENT_THRESHOLD {
+            if commit.parent_count() > crate::rebase::MERGE_PARENT_THRESHOLD {
                 return Err(validation_error(MERGE_UNSUPPORTED));
             }
-            Ok(commit.id().to_string())
+            Ok(commit.id())
         })
         .collect()
 }
@@ -135,61 +273,20 @@ fn open_active(repo_path: &str) -> Result<Repository, Error> {
     Ok(repo)
 }
 
-fn control_command(
-    repo: &Repository,
-    action: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<Command, Error> {
-    let mut command = git_command(repo, environment)?;
-    command.arg(GIT_CHERRY_PICK).arg(action);
-    Ok(command)
-}
-
-fn run_control(
-    repo: &Repository,
-    action: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<String, Error> {
-    let (succeeded, detail) = run_command(&mut control_command(repo, action, environment)?)?;
-    if !succeeded {
-        let detail = if action == GIT_QUIT {
-            detail
-        } else {
-            crate::sequence_state::recovery_failure_detail(repo, OPERATION, detail)?
-        };
-        return Err(Error::Git { operation: OPERATION, detail });
-    }
-    Ok(detail)
-}
-
-fn resume_control(
-    repo_path: &str,
-    action: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<CherryPickOutcome, Error> {
-    let repo = open_active(repo_path)?;
-    let mut command = control_command(&repo, action, environment)?;
-    run_resumable(&repo, &mut command)
-}
-
-fn run_resumable(repo: &Repository, command: &mut Command) -> Result<CherryPickOutcome, Error> {
-    let (succeeded, detail) = run_command(command)?;
-    if succeeded {
-        return Ok(CherryPickOutcome { commit: head_outcome(repo)?, conflict: None });
-    }
-    if !stopped_on_conflict(repo)? {
-        return Err(Error::Git { operation: OPERATION, detail });
-    }
-    Ok(CherryPickOutcome { commit: head_outcome(repo)?, conflict: Some(detail) })
-}
-
-fn stopped_on_conflict(repo: &Repository) -> Result<bool, Error> {
-    if !is_cherry_pick(repo)? {
-        return Ok(false);
-    }
+fn require_no_conflicts(repo: &Repository) -> Result<(), Error> {
     let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
     index.read(true).map_err(|error| git_err(OPERATION, error))?;
-    Ok(index.has_conflicts())
+    if index.has_conflicts() {
+        let paths = crate::sequence_state::recovery_conflict_paths(OPERATION, &index)?;
+        return Err(Error::Git {
+            operation: OPERATION,
+            detail: crate::sequence_state::recovery_paths_detail(
+                "unresolved conflicts remain".to_owned(),
+                &paths,
+            ),
+        });
+    }
+    Ok(())
 }
 
 pub(crate) fn is_cherry_pick(repo: &Repository) -> Result<bool, Error> {
@@ -209,6 +306,13 @@ fn head_outcome(repo: &Repository) -> Result<CommitOutcome, Error> {
     Ok(CommitOutcome { commit_oid: commit.id().to_string(), stdout: None, stderr: None })
 }
 
+fn head_oid(repo: &Repository) -> Result<Oid, Error> {
+    repo.head()
+        .and_then(|head| head.peel_to_commit())
+        .map(|commit| commit.id())
+        .map_err(|error| git_err(OPERATION, error))
+}
+
 fn require_clean_worktree(repo: &Repository) -> Result<(), Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(false).include_ignored(false).update_index(false);
@@ -223,25 +327,6 @@ fn require_identity(repo: &Repository, environment: GitEnvironmentPolicy) -> Res
     crate::caller_config::signature(repo, environment, false)
         .map_err(|_| validation_error(MISSING_IDENTITY))?;
     Ok(())
-}
-
-fn run_command(command: &mut Command) -> Result<(bool, String), Error> {
-    let output =
-        capture_capped_output(command, OPERATION, Some(MAX_OUTPUT_BYTES), MAX_OUTPUT_BYTES)?;
-    let succeeded = output.status.success();
-    let detail: String =
-        String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
-    let unexplained = !succeeded && detail.is_empty();
-    Ok((succeeded, if unexplained { GIT_FAILURE.to_owned() } else { detail }))
-}
-
-fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
-    let workdir = repo.workdir().ok_or_else(|| validation_error(MISSING_WORKTREE))?;
-    let mut command = worktree_git_command();
-    command.arg(GIT_DIRECTORY_FLAG).arg(workdir);
-    select_repository_location(&mut command, repo, environment)?;
-    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
-    Ok(command)
 }
 
 fn validation_error(reason: &str) -> Error {

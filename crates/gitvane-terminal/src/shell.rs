@@ -68,6 +68,6 @@ pub(crate) fn resolve_login_shell() -> Result<ResolvedShell, Error> {
         .or_else(environment_shell)
         .ok_or_else(shell_missing)?;
     let base_name =
-        executable.file_name().and_then(|name| name.to_str()).ok_or_else(shell_missing)?;
+        executable.file_name().and_then(|name| name.to_str()).ok_or_else(shell_missing)?.to_owned();
     Ok(ResolvedShell { executable, arg0: format!("{ARG0_PREFIX}{base_name}") })
 }

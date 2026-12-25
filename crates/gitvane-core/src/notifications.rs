@@ -358,7 +358,6 @@ struct KnownRun {
     attempt: RunAttempt,
     title: Option<String>,
     repository: Option<String>,
-    actual_isolation: Option<IsolationClass>,
 }
 
 fn is_active(state: RunState) -> bool {
@@ -375,6 +374,7 @@ pub struct AgentRunWatch {
     asked: bool,
     runs: HashMap<AgentRunId, KnownRun>,
     calls: HashSet<(AgentRunId, String)>,
+    host_running: HashSet<String>,
 }
 
 fn run_event(kind: NotificationKind, run: &KnownRun, run_id: AgentRunId) -> NotificationEvent {
@@ -397,11 +397,7 @@ pub fn folder_name(repository: &str) -> Option<String> {
 
 impl AgentRunWatch {
     pub fn host_running(&self, repository: &str) -> bool {
-        self.runs.values().any(|run| {
-            run.repository.as_deref() == Some(repository)
-                && run.actual_isolation == Some(IsolationClass::Host)
-                && is_active(run.state)
-        })
+        self.host_running.contains(repository)
     }
 
     pub fn ended_since_ms(&self) -> Option<i64> {
@@ -417,9 +413,17 @@ impl AgentRunWatch {
         let baseline = self.first_scan_ms.is_none();
         self.first_scan_ms.get_or_insert(scanned_at_ms);
         self.last_scan_ms = Some(scanned_at_ms);
+        self.host_running = runs
+            .iter()
+            .filter(|watched| {
+                watched.run.actual_isolation == Some(IsolationClass::Host)
+                    && is_active(watched.run.state)
+            })
+            .filter_map(|watched| watched.repository.clone())
+            .collect();
         let mut events = Vec::new();
         for WatchedRun { run, repository, automatic } in runs {
-            if matches!(run.kind, RunKind::AccountSignIn | RunKind::UserLayerBuild) {
+            if automatic || matches!(run.kind, RunKind::AccountSignIn | RunKind::UserLayerBuild) {
                 continue;
             }
             let known = KnownRun {
@@ -427,30 +431,23 @@ impl AgentRunWatch {
                 attempt: run.attempt,
                 title: run.display_name,
                 repository,
-                actual_isolation: run.actual_isolation,
             };
             let changed = match self.runs.get(&run.run_id) {
                 Some(held) => (held.state, held.attempt) != (known.state, known.attempt),
                 None => !baseline,
             };
-            let kind = if automatic {
-                None
-            } else {
-                match known.state {
-                    RunState::Completed => Some(NotificationKind::AgentFinished),
-                    RunState::Failed | RunState::RecoveryBlocked => {
-                        Some(NotificationKind::AgentFailed)
-                    }
-                    RunState::Queued
-                    | RunState::WaitingForAccount
-                    | RunState::Preparing
-                    | RunState::Running
-                    | RunState::Idle
-                    | RunState::Pausing
-                    | RunState::Paused
-                    | RunState::Cancelling
-                    | RunState::Cancelled => None,
-                }
+            let kind = match known.state {
+                RunState::Completed => Some(NotificationKind::AgentFinished),
+                RunState::Failed | RunState::RecoveryBlocked => Some(NotificationKind::AgentFailed),
+                RunState::Queued
+                | RunState::WaitingForAccount
+                | RunState::Preparing
+                | RunState::Running
+                | RunState::Idle
+                | RunState::Pausing
+                | RunState::Paused
+                | RunState::Cancelling
+                | RunState::Cancelled => None,
             };
             if let Some(kind) = kind.filter(|_| changed) {
                 events.push(run_event(kind, &known, run.run_id));

@@ -18,7 +18,9 @@ use shared_errors::Error;
 use crate::atoms::{TerminalCanvasStyle, TerminalLinkHover, TooltipExt, terminal_canvas};
 use crate::copy;
 use crate::element_ids::{TERMINAL_KEY_CONTEXT, terminal_surface_content_id, terminal_surface_id};
-use crate::model::{TerminalEndReason, TerminalPanelAction, TerminalTabId, terminal_row_for_line};
+use crate::model::{
+    LoadGate, TerminalEndReason, TerminalPanelAction, TerminalTabId, terminal_row_for_line,
+};
 use crate::theme;
 
 pub use input::TerminalPasteRequest;
@@ -53,6 +55,7 @@ pub struct TerminalView {
     search_query: Option<String>,
     search_summary: Option<(usize, usize)>,
     search_refreshing: bool,
+    search_gate: LoadGate,
     font_size_px: f32,
     redacted: bool,
     ask_before_multiline_paste: bool,
@@ -121,6 +124,7 @@ impl TerminalView {
             search_query: None,
             search_summary: None,
             search_refreshing: false,
+            search_gate: LoadGate::default(),
             font_size_px,
             redacted: false,
             ask_before_multiline_paste: true,
@@ -205,6 +209,7 @@ impl TerminalView {
     }
 
     pub fn clear_search(&mut self, cx: &mut Context<Self>) {
+        self.search_gate.begin();
         self.search_query = None;
         self.search_summary = None;
         self.set_search_hit(None, cx);
@@ -216,6 +221,7 @@ impl TerminalView {
         direction: gitvane_terminal::FindDirection,
         cx: &mut Context<Self>,
     ) {
+        let generation = self.search_gate.begin();
         let session = self.session.clone();
         let query = query.to_owned();
         let from = self.search_hit;
@@ -230,7 +236,7 @@ impl TerminalView {
                 .await;
             let Some(view) = this.upgrade() else { return };
             view.update(cx, |view, cx| match outcome {
-                Ok((hit, summary)) => view.apply_search_step(hit, summary, cx),
+                Ok((hit, summary)) => view.apply_search_step(generation, hit, summary, cx),
                 Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
             });
         })
@@ -239,18 +245,27 @@ impl TerminalView {
 
     fn apply_search_step(
         &mut self,
+        generation: u64,
         hit: Option<FindHit>,
         summary: (Option<usize>, usize),
         cx: &mut Context<Self>,
     ) {
+        if !self.search_gate.admits(generation) {
+            return;
+        }
         self.set_search_hit(hit, cx);
         self.search_summary = Some((summary.0.map_or(0, |index| index + 1), summary.1));
     }
 
     fn refresh_search_summary(&mut self, cx: &mut Context<Self>) {
+        let generation = self.search_gate.begin();
         if self.search_refreshing {
             return;
         }
+        self.run_search_refresh(generation, cx);
+    }
+
+    fn run_search_refresh(&mut self, generation: u64, cx: &mut Context<Self>) {
         let Some(query) = self.search_query.clone() else {
             return;
         };
@@ -261,23 +276,29 @@ impl TerminalView {
             let outcome =
                 cx.background_spawn(async move { session.search_summary(&query, current) }).await;
             let Some(view) = this.upgrade() else { return };
-            view.update(cx, |view, cx| view.apply_search_summary(outcome, cx));
+            view.update(cx, |view, cx| view.apply_search_summary(generation, outcome, cx));
         })
         .detach();
     }
 
     fn apply_search_summary(
         &mut self,
+        generation: u64,
         outcome: Result<(Option<usize>, usize), Error>,
         cx: &mut Context<Self>,
     ) {
         self.search_refreshing = false;
         match outcome {
-            Ok((position, total)) => {
+            Ok((position, total)) if self.search_gate.admits(generation) => {
                 self.search_summary = Some((position.map_or(0, |index| index + 1), total));
                 cx.notify();
             }
+            Ok(_) => {}
             Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
+        }
+        let latest = self.search_gate.current();
+        if latest != generation {
+            self.run_search_refresh(latest, cx);
         }
     }
 
@@ -295,7 +316,7 @@ impl TerminalView {
             self.ended_emitted = true;
             cx.emit(TerminalViewEvent::Ended(reason.into()));
         }
-        if change.screen_updated {
+        if self.visible && change.screen_updated {
             self.refresh_search_summary(cx);
         }
         if self.visible {

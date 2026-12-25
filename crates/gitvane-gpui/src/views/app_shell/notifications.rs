@@ -90,6 +90,7 @@ impl NoticeState {
             self.heads = HeadWatches::default();
         }
         if !settings.watches_agent_runs() {
+            self.agent_runs = AgentRunWatch::default();
             self.owners.clear();
         }
         if let Some(night_builds) = &self.night_builds

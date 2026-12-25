@@ -744,9 +744,11 @@ impl Session {
         let mut position = None;
         for batch in lines.chunks(SEARCH_BATCH_LINES) {
             let screen = self.shared.screen.lock();
+            let drift = screen.scroll_generation().saturating_sub(current_generation) as i32;
             for &line in batch {
-                for hit in screen.find_in_line(query, line) {
-                    if position.is_none() && shifted_current == Some(hit) {
+                for hit in screen.find_in_line(query, line - drift) {
+                    let shifted_hit = FindHit { line: hit.line + drift, ..hit };
+                    if position.is_none() && shifted_current == Some(shifted_hit) {
                         position = Some(total);
                     }
                     total += 1;

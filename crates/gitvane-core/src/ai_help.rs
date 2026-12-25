@@ -209,6 +209,10 @@ async fn ai_help_settings(store: Arc<SqlStore>) -> Result<AiHelpSettings> {
     blocking(move || store::get_ai_help_settings(&store)).await
 }
 
+pub async fn ai_help_off(store: Arc<SqlStore>) -> Result<bool> {
+    Ok(matches!(ai_help_settings(store).await?.service, AiHelpService::Off))
+}
+
 pub async fn set_ai_help_settings(store: Arc<SqlStore>, settings: AiHelpSettings) -> Result<()> {
     if !matches!(settings.service, AiHelpService::Off)
         && AiHelpFunction::ALL

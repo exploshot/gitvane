@@ -372,6 +372,10 @@ impl ManagedBackend {
         })
     }
 
+    pub fn ai_help_off(&self) -> RuntimeFuture<bool> {
+        run_on(&self.handle, ai_help::ai_help_off(Arc::clone(&self.store)))
+    }
+
     pub fn ai_help_overview(&self) -> RuntimeFuture<AiHelpOverview> {
         run_on(&self.handle, ai_help::ai_help_overview(Arc::clone(&self.store)))
     }

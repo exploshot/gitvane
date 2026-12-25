@@ -216,32 +216,10 @@ pub fn ai_help_consent_size_line(request_bytes: usize, estimated_tokens: usize) 
     format!("{kilobytes:.1} KB, about {estimated_tokens} estimated tokens")
 }
 
-fn material_omission_reason(reason: MaterialOmission) -> &'static str {
-    match reason {
-        MaterialOmission::SecretLooking => "looks like a secret",
-        MaterialOmission::Ignored => "ignored by this repository",
-        MaterialOmission::Binary => "binary",
-        MaterialOmission::Budget => "did not fit",
-        MaterialOmission::TooLarge => "too large",
-        MaterialOmission::OutsideRepository => "outside this repository",
-        MaterialOmission::NotRegularFile => "not a regular file",
-        MaterialOmission::Missing => "file not found",
-        MaterialOmission::Unreadable => "cannot be read",
-    }
-}
-
-fn material_shorten_reason(reason: MaterialShortenReason) -> &'static str {
-    match reason {
-        MaterialShortenReason::Generated => "a generated file",
-        MaterialShortenReason::LockFile => "a lock file",
-        MaterialShortenReason::LongContext => "shortened to fit",
-    }
-}
-
-pub fn ai_help_consent_omitted_line(path: &str, reason: MaterialOmission) -> String {
-    format!("{path} ({})", material_omission_reason(reason))
+pub fn ai_help_consent_omitted_line(path: &str, reason: &MaterialOmission) -> String {
+    format!("{path} ({reason})")
 }
 
 pub fn ai_help_consent_shortened_line(path: &str, reason: MaterialShortenReason) -> String {
-    format!("{path} ({})", material_shorten_reason(reason))
+    format!("{path} ({reason})")
 }

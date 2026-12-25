@@ -167,7 +167,6 @@ impl RepositoryView {
                     } else if head_moved {
                         self.load_identity(cx);
                         self.load_commit_prefix(cx);
-                        self.load_ai_help_off(cx);
                     }
                     if everything || head_moved {
                         self.load_subtrees(cx);

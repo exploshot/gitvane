@@ -96,3 +96,30 @@ fn amending_the_first_commit_compares_the_index_with_the_empty_tree() {
     let added: Vec<_> = lines.map(|line| line.content.trim_end()).collect();
     assert_eq!(added, STAGED_BODY.lines().collect::<Vec<_>>());
 }
+
+#[test]
+fn a_staged_mode_change_gives_the_file_another_identity() {
+    let directory = scratch_repo_path("tree-to-index-mode");
+    std::fs::create_dir_all(&directory).unwrap();
+    let repo = Repository::init(&directory).unwrap();
+    write_file(&directory, TRACKED, ROOT_BODY);
+    stage(&repo, TRACKED);
+    commit_all(&repo, "root", None);
+    write_file(&directory, TRACKED, STAGED_BODY);
+    stage(&repo, TRACKED);
+    let identity = || {
+        let path = directory.to_str().unwrap();
+        let mut files = git_engine::list_diff_files(path, &DiffTarget::IndexToHead).unwrap();
+        assert_eq!(files.len(), 1);
+        files.remove(0).identity.expect("a staged file has an identity")
+    };
+    let before = identity();
+    assert_eq!(before, identity());
+
+    let mut index = repo.index().unwrap();
+    let mut entry = index.get_path(std::path::Path::new(TRACKED), 0).unwrap();
+    entry.mode = 0o100_755;
+    index.add(&entry).unwrap();
+    index.write().unwrap();
+    assert_ne!(before, identity());
+}

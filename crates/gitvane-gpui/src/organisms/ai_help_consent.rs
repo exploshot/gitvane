@@ -6,13 +6,13 @@ use shared_types::ai_help::AiHelpConsentState;
 
 use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_press, button, meta_text, muted_text, scrolled_rows,
-    virtual_list,
+    ActionHandler, ButtonKind, ScrollRegion as _, TooltipExt as _, action_press, button, meta_text,
+    muted_text, scrolled_rows, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    AI_HELP_CONSENT_ALLOW_ID, AI_HELP_CONSENT_FILE_LIST_ID, AI_HELP_CONSENT_NOT_NOW_ID,
-    AI_HELP_CONSENT_SELECTOR,
+    AI_HELP_CONSENT_ALLOW_ID, AI_HELP_CONSENT_FACTS_ID, AI_HELP_CONSENT_FILE_LIST_ID,
+    AI_HELP_CONSENT_FILE_ROW_ID, AI_HELP_CONSENT_NOT_NOW_ID, AI_HELP_CONSENT_SELECTOR,
 };
 use crate::theme;
 
@@ -37,7 +37,7 @@ fn material_lines(details: &AiHelpRequestDetails) -> Vec<String> {
             details
                 .omitted
                 .iter()
-                .map(|entry| copy::ai_help_consent_omitted_line(&entry.path, entry.reason)),
+                .map(|entry| copy::ai_help_consent_omitted_line(&entry.path, &entry.reason)),
         );
     }
     lines
@@ -46,10 +46,16 @@ fn material_lines(details: &AiHelpRequestDetails) -> Vec<String> {
 fn material_file_list(details: &AiHelpRequestDetails, scroll: &ScrollHandle) -> Div {
     let lines = material_lines(details);
     let window = scrolled_rows(scroll, lines.len(), theme::AI_HELP_CONSENT_FILE_ROW_PX);
-    let rows = lines[window.clone()]
-        .iter()
-        .cloned()
-        .map(|line| muted_text(line).into_any_element())
+    let rows = window
+        .clone()
+        .zip(&lines[window.clone()])
+        .map(|(index, line)| {
+            muted_text(line.clone())
+                .truncate()
+                .id((AI_HELP_CONSENT_FILE_ROW_ID, index))
+                .hint(line.clone())
+                .into_any_element()
+        })
         .collect();
     v_flex()
         .h(px(theme::AI_HELP_CONSENT_FILE_LIST_HEIGHT_PX))
@@ -82,7 +88,9 @@ pub fn ai_help_consent_dialog<A: Clone + 'static>(
         _ => copy::AI_HELP_SIZE_MODAL_TITLE,
     };
     let already_allowed = matches!(details.consent, AiHelpConsentState::Granted);
-    let body = v_flex()
+    let facts = v_flex()
+        .flex_1()
+        .min_h_0()
         .gap_2()
         .children(copy::ai_help_consent_request_lines(details).map(muted_text))
         .child(meta_text(copy::ai_help_consent_size_line(
@@ -90,6 +98,9 @@ pub fn ai_help_consent_dialog<A: Clone + 'static>(
             details.estimated_tokens,
         )))
         .children(already_allowed.then(|| muted_text(copy::AI_HELP_CONSENT_ALREADY_GRANTED)))
+        .scroll_y(AI_HELP_CONSENT_FACTS_ID);
+    let body = v_flex()
+        .child(v_flex().h(px(theme::AI_HELP_CONSENT_FACTS_HEIGHT_PX)).flex_shrink_0().child(facts))
         .child(material_file_list(details, file_scroll));
     form_dialog(
         FormDialog {

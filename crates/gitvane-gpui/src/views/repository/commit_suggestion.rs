@@ -4,7 +4,6 @@ use gitvane_core::commit_suggestion::{
     gather_commit_suggestion_material,
 };
 use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error, Result};
-use shared_types::ai_help::AiHelpService;
 use shared_types::commit_suggestion::{CommitSuggestionHintKind, SuggestedCommitMessage};
 use tokio::sync::watch;
 
@@ -25,16 +24,14 @@ impl RepositoryView {
         let Some(backend) = self.managed_backend() else {
             return;
         };
-        let overview = backend.ai_help_overview();
         self.spawn_single_flight(
             LoadKind::AiHelpOff,
             copy::JOB_LOADING_AI_HELP,
-            overview,
+            backend.ai_help_off(),
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(overview) => {
-                    view.ai_help_off =
-                        Some(matches!(overview.status.settings.service, AiHelpService::Off));
+                Ok(off) => {
+                    view.ai_help_off = Some(off);
                     cx.notify();
                 }
                 Err(error) => push_failure(&view.messages, copy::AI_HELP_LOAD_FAILED, &error, cx),

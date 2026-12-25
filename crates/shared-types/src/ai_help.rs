@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::account_registry::AccountId;
@@ -121,7 +123,7 @@ pub enum AiHelpConsentState {
     Declined,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MaterialOmission {
     SecretLooking,
@@ -132,7 +134,23 @@ pub enum MaterialOmission {
     OutsideRepository,
     NotRegularFile,
     Missing,
-    Unreadable,
+    Unreadable { detail: String },
+}
+
+impl fmt::Display for MaterialOmission {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::SecretLooking => "looks like a secret",
+            Self::Ignored => "ignored by this repository",
+            Self::Binary => "binary",
+            Self::Budget => "did not fit",
+            Self::TooLarge => "too large",
+            Self::OutsideRepository => "outside this repository",
+            Self::NotRegularFile => "not a regular file",
+            Self::Missing => "file not found",
+            Self::Unreadable { detail } => return write!(formatter, "cannot be read: {detail}"),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +159,16 @@ pub enum MaterialShortenReason {
     Generated,
     LockFile,
     LongContext,
+}
+
+impl fmt::Display for MaterialShortenReason {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Generated => "a generated file",
+            Self::LockFile => "a lock file",
+            Self::LongContext => "shortened to fit",
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

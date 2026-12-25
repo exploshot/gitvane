@@ -11,7 +11,7 @@ use shared_types::ai_help::AiHelpConsentState;
 use shared_types::commit_suggestion::{CommitSuggestionHint, CommitSuggestionHintKind};
 use workspace_runtime::reads::ReadOperation;
 
-use super::commit::{CommitArgs, configured_identity, create};
+use super::commit::{CommitArgs, configured_identity, confirm_rewrite, create};
 use super::{ai, companion, history};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -20,13 +20,16 @@ use crate::views;
 
 const COMMAND: &str = "commit.suggest";
 const CONFIRM_PROMPT: &str = "Commit with this message? [y/N] ";
-const CONFIRM_REQUIRED: &str = "commit --suggest requires a terminal confirmation or --yes";
+const CONFIRM_REQUIRED: &str = "nothing was committed: a person must confirm the suggested message in a terminal; --yes confirms only rewriting a commit that is already on a remote";
 const CONFIRM_DECLINED: &str = "the suggested commit message was not confirmed";
 const PAID_NOTE: &str = "this request may cost money\n";
 const LOCAL_NOTE: &str = "this request costs nothing (local service)\n";
+const LEFT_OUT: &str = "left out";
+const SHORTENED: &str = "shortened";
 const LEFT_OUT_NONE: &str = "nothing was left out\n";
 const SIZE_CONFIRM_PROMPT: &str = "Send this much? [y/N] ";
-const SIZE_CONFIRM_REQUIRED: &str = "nothing was sent: the first request that may cost money needs a terminal to confirm its size; --yes confirms only the message";
+const SIZE_CONFIRM_REQUIRED: &str =
+    "nothing was sent: the first request that may cost money needs a terminal to confirm its size";
 const SIZE_CONFIRM_DECLINED: &str = "the request size was not confirmed";
 const NO_MODEL_NAME: &str = "unknown model";
 
@@ -58,6 +61,7 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
     };
     let material =
         gather_commit_suggestion_material(local.path().to_path_buf(), request, read).await?;
+    confirm_rewrite(target, COMMAND, &args).await?;
     let basis = material.basis.clone();
     let prepared = prepare_commit_suggestion(Arc::clone(&store), material).await?;
     let details = prepared.details();
@@ -97,9 +101,7 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
         None => format!("{}\n", message.title),
     };
     eprintln!("\n{}", crate::output::terminal_safe(&full_message));
-    if !args.yes {
-        confirm(CONFIRM_PROMPT, CONFIRM_REQUIRED, CONFIRM_DECLINED).await?;
-    }
+    confirm(CONFIRM_PROMPT, CONFIRM_REQUIRED, CONFIRM_DECLINED).await?;
     if commit_suggestion_basis(local.path().to_path_buf(), args.amend, read).await? != basis {
         return Err(refused(CommitSuggestionRefusal::StagedChangeMoved));
     }
@@ -114,15 +116,16 @@ fn request_text(details: &AiHelpRequestDetails) -> String {
     } else {
         ""
     };
-    let omitted = details
-        .omitted
-        .iter()
-        .map(|entry| format!("left out: {} ({:?})\n", views::sanitize(&entry.path), entry.reason));
-    let shortened = details
-        .shortened
-        .iter()
-        .map(|entry| format!("shortened: {} ({:?})\n", views::sanitize(&entry.path), entry.reason));
-    let mut left_out: String = omitted.chain(shortened).collect();
+    let omitted =
+        details.omitted.iter().map(|entry| (LEFT_OUT, &entry.path, entry.reason.to_string()));
+    let shortened =
+        details.shortened.iter().map(|entry| (SHORTENED, &entry.path, entry.reason.to_string()));
+    let mut left_out: String = omitted
+        .chain(shortened)
+        .map(|(label, path, reason)| {
+            format!("{label}: {} ({})\n", views::sanitize(path), views::sanitize(&reason))
+        })
+        .collect();
     if left_out.is_empty() {
         left_out.push_str(LEFT_OUT_NONE);
     }

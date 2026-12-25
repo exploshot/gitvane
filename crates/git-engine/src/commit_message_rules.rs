@@ -11,6 +11,7 @@ const OPERATION: &str = "commit_message_rules";
 const TEMPLATE_KEY: &str = "commit.template";
 const GITMESSAGE_RELATIVE: &str = ".gitmessage";
 const MAX_RULE_BYTES: u64 = 8 * 1024;
+const TEMPLATE_NOT_UTF8: &str = "its path is not UTF-8";
 const WORKDIR_REQUIRED: &str = "commit message rules need a working directory";
 
 fn rule(source: &str, outcome: Result<String, MaterialOmission>) -> CommitMessageRule {
@@ -21,6 +22,10 @@ fn rule(source: &str, outcome: Result<String, MaterialOmission>) -> CommitMessag
     CommitMessageRule { source: source.to_owned(), content, omission }
 }
 
+fn unreadable(detail: impl ToString) -> MaterialOmission {
+    MaterialOmission::Unreadable { detail: detail.to_string() }
+}
+
 fn read_rule(workdir: &Path, relative: &str) -> Result<String, MaterialOmission> {
     match checked_project_file(workdir, relative, MAX_RULE_BYTES) {
         Ok(Some(content)) => Ok(content),
@@ -28,13 +33,14 @@ fn read_rule(workdir: &Path, relative: &str) -> Result<String, MaterialOmission>
         Err(ProjectFileProblem::TooLarge) => Err(MaterialOmission::TooLarge),
         Err(ProjectFileProblem::Outside(_)) => Err(MaterialOmission::OutsideRepository),
         Err(ProjectFileProblem::NotRegular) => Err(MaterialOmission::NotRegularFile),
-        Err(ProjectFileProblem::Failed(_)) => Err(MaterialOmission::Unreadable),
+        Err(ProjectFileProblem::Failed(error)) => Err(unreadable(error)),
     }
 }
 
 fn read_template(workdir: &Path, template: &Path) -> Result<String, MaterialOmission> {
     let inside = template.strip_prefix(workdir).ok().and_then(Path::to_str);
-    let relative = inside.or_else(|| template.to_str()).ok_or(MaterialOmission::Unreadable)?;
+    let relative =
+        inside.or_else(|| template.to_str()).ok_or_else(|| unreadable(TEMPLATE_NOT_UTF8))?;
     read_rule(workdir, relative)
 }
 
@@ -57,7 +63,7 @@ pub fn commit_message_rules(
     match config.get_path(TEMPLATE_KEY) {
         Ok(template) => rules.push(rule(TEMPLATE_KEY, read_template(&workdir, &template))),
         Err(error) if error.code() == ErrorCode::NotFound => {}
-        Err(_) => rules.push(rule(TEMPLATE_KEY, Err(MaterialOmission::Unreadable))),
+        Err(error) => rules.push(rule(TEMPLATE_KEY, Err(unreadable(error.message())))),
     }
     if gitmessage_is_tracked(&repo)? {
         rules.push(rule(GITMESSAGE_RELATIVE, read_rule(&workdir, GITMESSAGE_RELATIVE)));

@@ -10,10 +10,11 @@ use crate::copy;
 use crate::element_ids::{
     COMMIT_SUGGEST_AGAIN_ID, COMMIT_SUGGEST_BRING_BACK_ID, COMMIT_SUGGEST_CANCEL_ID,
     COMMIT_SUGGEST_ID, COMMIT_SUGGEST_MORE_DETAIL_ID, COMMIT_SUGGEST_OFF_SETTINGS_ID,
-    COMMIT_SUGGEST_OFFER_DISMISS_ID, COMMIT_SUGGEST_OFFER_USE_ID, COMMIT_SUGGEST_SHORTER_ID,
-    COMPOSER_AMEND_ID, COMPOSER_AMEND_WARNING_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID,
-    COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID, COMPOSER_RETARGET_ID, COMPOSER_SCROLL_ID,
-    COMPOSER_SELECTOR, COMPOSER_SKIP_HOOKS_ID, COMPOSER_SUGGESTION_ID,
+    COMMIT_SUGGEST_OFFER_DISMISS_ID, COMMIT_SUGGEST_OFFER_USE_ID, COMMIT_SUGGEST_REASON_ID,
+    COMMIT_SUGGEST_SHORTER_ID, COMPOSER_AMEND_ID, COMPOSER_AMEND_WARNING_ID,
+    COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID, COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID,
+    COMPOSER_RETARGET_ID, COMPOSER_SCROLL_ID, COMPOSER_SELECTOR, COMPOSER_SKIP_HOOKS_ID,
+    COMPOSER_SUGGESTION_ID,
 };
 use crate::model::{AmendState, CommitSuggestionPhase, RemoteRewriteNote};
 use crate::molecules::option_row;
@@ -78,7 +79,12 @@ fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandl
             ));
     }
     if let Some(reason) = &state.disabled_reason {
-        return row.child(muted_text(reason.clone())).when(state.show_settings_link, |row| {
+        let shown = muted_text(reason.clone())
+            .min_w_0()
+            .truncate()
+            .id(COMMIT_SUGGEST_REASON_ID)
+            .hint(reason.clone());
+        return row.child(shown).when(state.show_settings_link, |row| {
             row.child(text_action(
                 COMMIT_SUGGEST_OFF_SETTINGS_ID,
                 copy::COMMIT_SUGGESTION_OFF_SETTINGS,

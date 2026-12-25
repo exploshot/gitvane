@@ -67,4 +67,12 @@ fn an_unusable_rule_is_named_with_its_reason_and_an_untracked_one_is_ignored() {
             (".gitmessage".to_owned(), Some(MaterialOmission::TooLarge)),
         ]
     );
+
+    std::fs::write(directory.join("latin1.txt"), [0xe4]).unwrap();
+    config.set_str("commit.template", "latin1.txt").unwrap();
+    let (_, omission) = reasons().remove(0);
+    let Some(MaterialOmission::Unreadable { detail }) = omission else {
+        panic!("expected Unreadable, got {omission:?}");
+    };
+    assert!(detail.contains("UTF-8"), "{detail}");
 }

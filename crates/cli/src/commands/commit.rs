@@ -34,7 +34,7 @@ const EXPECTED_CONVENTIONAL: &str = "repository usually uses conventional subjec
 const EXPECTED_TICKET_PREFIX: &str = "repository usually starts subjects with a ticket key";
 const EXPECTED_TICKET_SUFFIX: &str = "repository usually ends subjects with a ticket key";
 const MESSAGE_REQUIRED: &str = "--message is required unless --suggest is given";
-const SUGGEST_HELP: &str = "Suggest a commit message from the staged change; needs --yes or a terminal to commit, and always a terminal when the size of a paid request is shown. Never offered to agents (see NGG-4380)";
+const SUGGEST_HELP: &str = "Suggest a commit message from the staged change; a person must confirm it in a terminal before it is committed, --yes never does. Never offered to agents (see NGG-4380)";
 const SUGGEST_HINT_HELP: &str = "Typed text to guide the suggestion; requires --suggest";
 const SUGGEST_AGAIN_HELP: &str = "Ask again, shorter or with more detail; requires --suggest";
 const SUGGEST_PREVIOUS_HELP: &str = "The last printed suggestion (title, a blank line, then an optional body); required with --suggest-again";
@@ -60,7 +60,7 @@ impl From<SuggestAgainArg> for CommitSuggestionHintKind {
 pub struct CommitArgs {
     #[arg(short = 'm', long, value_name = "MESSAGE", help = MESSAGE_HELP, value_parser = parse_text, required_unless_present = "suggest", conflicts_with = "suggest")]
     pub message: Option<String>,
-    #[arg(long, help = LINT_HELP)]
+    #[arg(long, help = LINT_HELP, conflicts_with = "suggest")]
     pub lint: bool,
     #[arg(long, help = AMEND_HELP)]
     pub amend: bool,
@@ -102,6 +102,19 @@ pub(crate) async fn configured_identity(
     identity.ok_or_else(|| Error::Validation { reason: NO_IDENTITY.to_owned() }.into())
 }
 
+pub(crate) async fn confirm_rewrite(
+    target: &Target,
+    command: &'static str,
+    args: &CommitArgs,
+) -> Result<(), Failure> {
+    if !args.amend {
+        return Ok(());
+    }
+    let head_oid = crate::commands::revision::resolve_revision(target, command, "HEAD").await?;
+    let operation = DestructiveOperation::RewriteRange { upstream_oid: None, head_oid };
+    warn_rewrite(target, operation, args.yes).await
+}
+
 pub(crate) async fn create(
     target: &Target,
     command: &'static str,
@@ -127,15 +140,6 @@ pub(crate) async fn create(
         no_verify: args.no_verify,
     };
     let amend = args.amend;
-    if amend {
-        let head_oid = crate::commands::revision::resolve_revision(target, command, "HEAD").await?;
-        warn_rewrite(
-            target,
-            DestructiveOperation::RewriteRange { upstream_oid: None, head_oid },
-            args.yes,
-        )
-        .await?;
-    }
     let operation = if amend {
         MutationOperation::AmendCommit { request }
     } else {
@@ -178,6 +182,7 @@ pub async fn run(mut args: CommitArgs, target: &Target) -> Result<Output, Failur
         (None, None)
     };
     let identity = configured_identity(target, COMMAND).await?;
+    confirm_rewrite(target, COMMAND, &args).await?;
     let mut output = create(target, COMMAND, args, identity, message).await?;
     if let Some(report) = lint
         && !report.warnings.is_empty()

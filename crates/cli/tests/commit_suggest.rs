@@ -2,8 +2,10 @@ use crate::ai_consent::{ADDRESS, MODEL, save_account_service};
 use crate::common;
 
 use common::{GITVANE_DATA_DIR, gv_command, isolated_data_dir};
+use std::fs::File;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::os::fd::FromRawFd;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -69,7 +71,7 @@ fn suggest_command(repository: &std::path::Path, extra: &[&str]) -> std::process
 }
 
 #[test]
-fn without_yes_and_without_a_terminal_only_the_text_is_printed() {
+fn without_a_terminal_only_the_text_is_printed() {
     let fixture = common::repository();
     common::configure_identity(&fixture.repo);
     stage_a_change(&fixture);
@@ -85,22 +87,91 @@ fn without_yes_and_without_a_terminal_only_the_text_is_printed() {
     assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
 }
 
+fn publish_head(fixture: &common::Fixture) {
+    fixture.repo.remote("origin", "https://example.test/repo").unwrap();
+    fixture.repo.reference("refs/remotes/origin/main", fixture.head, true, "fixture").unwrap();
+}
+
 #[test]
-fn with_yes_it_commits_the_suggested_message() {
+fn yes_confirms_the_rewrite_but_never_the_suggested_message() {
+    let fixture = common::repository();
+    common::configure_identity(&fixture.repo);
+    stage_a_change(&fixture);
+    publish_head(&fixture);
+    let (address, server) = stand_in_service();
+    configure_local_service(&fixture.path, &address);
+
+    let output = suggest_command(&fixture.path, &["--amend", "--yes"]);
+    server.join().expect("server");
+
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success(), "{stderr}");
+    for shown in ["already on", "size: ", ANSWER_TITLE, "a person must confirm"] {
+        assert!(stderr.contains(shown), "{shown} missing: {stderr}");
+    }
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
+}
+
+#[test]
+fn an_unconfirmed_rewrite_or_an_empty_index_is_refused_before_anything_is_sent() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let address = format!("http://{}/v1", listener.local_addr().expect("address"));
+    let published = common::repository();
+    stage_a_change(&published);
+    publish_head(&published);
+    let clean = common::repository();
+    for (fixture, extra, reason) in
+        [(&published, &["--amend"][..], "already on"), (&clean, &[][..], "index has no changes")]
+    {
+        common::configure_identity(&fixture.repo);
+        configure_local_service(&fixture.path, &address);
+        let output = suggest_command(&fixture.path, extra);
+        assert!(!output.status.success());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(reason), "{stderr}");
+        assert!(!stderr.contains("size: "), "{stderr}");
+        assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
+    }
+    let silent = listener.accept().expect_err("no request was sent");
+    assert_eq!(silent.kind(), std::io::ErrorKind::WouldBlock);
+}
+
+fn terminal() -> (File, File) {
+    let (mut master, mut slave) = (-1, -1);
+    let opened = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(opened, 0, "{}", std::io::Error::last_os_error());
+    unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) }
+}
+
+#[test]
+fn a_person_in_a_terminal_commits_the_suggested_message() {
     let fixture = common::repository();
     common::configure_identity(&fixture.repo);
     stage_a_change(&fixture);
     let (address, server) = stand_in_service();
     configure_local_service(&fixture.path, &address);
 
-    let output = suggest_command(&fixture.path, &["--yes"]);
+    let (mut person, terminal) = terminal();
+    person.write_all(b"y\n").expect("answer");
+    let status = gv_command(&fixture.path, ["commit", "--suggest"])
+        .env(GITVANE_DATA_DIR, isolated_data_dir(&fixture.path))
+        .stdin(Stdio::from(terminal.try_clone().expect("terminal")))
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(terminal))
+        .status()
+        .expect("gv commit --suggest");
     server.join().expect("server");
 
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(output.status.success(), "{stderr}");
-    for shown in ["size: ", address.as_str(), MODEL_NAME, ANSWER_TITLE] {
-        assert!(stderr.contains(shown), "{shown} missing: {stderr}");
-    }
+    assert!(status.success());
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     assert_ne!(head.id(), fixture.head);
     assert_eq!(head.summary(), Ok(Some(ANSWER_TITLE)));

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use gitvane_core::ai_help::AiHelpRequestDetails;
-use gitvane_core::commit_suggestion::{CommitSuggestionBasis, StagedChange};
+use gitvane_core::commit_suggestion::CommitSuggestionBasis;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     CommitSuggestionModel, CommitSuggestionOutcome, CommitSuggestionPhase, CommitSuggestionRun,
@@ -15,8 +15,8 @@ use shared_types::ai_help::{
 };
 use shared_types::commit_suggestion::{CommitSuggestionHintKind, SuggestedCommitMessage};
 
-const BLOB: &str = "1111111111111111111111111111111111111111";
-const RESTAGED_BLOB: &str = "2222222222222222222222222222222222222222";
+const STAGED: &str = "1111111111111111111111111111111111111111";
+const RESTAGED: &str = "2222222222222222222222222222222222222222";
 
 fn basis() -> CommitSuggestionBasis {
     CommitSuggestionBasis {
@@ -24,22 +24,13 @@ fn basis() -> CommitSuggestionBasis {
         branch: Some("main".to_owned()),
         head_sha: Some("head".to_owned()),
         amend: false,
-        staged: vec![staged(BLOB)],
-    }
-}
-
-fn staged(blob: &str) -> StagedChange {
-    StagedChange {
-        old_path: Some("a.rs".to_owned()),
-        new_path: Some("a.rs".to_owned()),
-        old_blob: None,
-        new_blob: Some(blob.to_owned()),
+        staged: vec![STAGED.to_owned()],
     }
 }
 
 fn moved_bases() -> [CommitSuggestionBasis; 4] {
     [
-        CommitSuggestionBasis { staged: vec![staged(RESTAGED_BLOB)], ..basis() },
+        CommitSuggestionBasis { staged: vec![RESTAGED.to_owned()], ..basis() },
         CommitSuggestionBasis { branch: Some("other".to_owned()), ..basis() },
         CommitSuggestionBasis { head_sha: Some("moved".to_owned()), ..basis() },
         CommitSuggestionBasis { amend: true, ..basis() },

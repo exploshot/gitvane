@@ -21,6 +21,9 @@ const THEIRS_CONTENT: &str = "theirs\n";
 const MERGED_CONTENT: &[u8] = b"merged\n";
 const FILTERED_CONTENT: &[u8] = b"ours\r\n";
 const ATTRIBUTES: &str = "conflict.txt text eol=crlf\n";
+const ENCODED_ATTRIBUTES: &str = "conflict.txt filter=swap working-tree-encoding=UTF-16LE-BOM\n";
+const UPPERCASE: &str = "LC_ALL=C tr a-z A-Z";
+const LOWERCASE: &str = "LC_ALL=C tr A-Z a-z";
 const NESTED_CONFLICT_FILE: &str = "nested/conflict.txt";
 const SYMLINK_TARGET: &str = "target.txt";
 const SYMLINK_MODE: u32 = 0o120000;
@@ -885,4 +888,63 @@ fn a_literal_opening_marker_limits_only_its_file_to_whole_side_resolution() {
         git_engine::get_merge_conflicts(repo_path(&fixture)).expect("remaining conflict");
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].path, SECOND_CONFLICT_FILE);
+}
+
+fn filtered_fixture(name: &str, smudge: &str) -> Fixture {
+    let fixture = build_fixture(name);
+    let mut config = fixture.repo.config().expect("config must be readable");
+    config.set_str("filter.swap.smudge", smudge).expect("smudge must be set");
+    config.set_str("filter.swap.clean", LOWERCASE).expect("clean must be set");
+    config.set_bool("filter.swap.required", true).expect("required must be set");
+    write_file(&fixture.path, ".gitattributes", ENCODED_ATTRIBUTES);
+    fixture
+}
+
+fn staged_content(fixture: &Fixture) -> Vec<u8> {
+    let mut index = fixture.repo.index().expect("index must be readable");
+    index.read(true).expect("index must reload");
+    let entry = index.get_path(Path::new(CONFLICT_FILE), 0).expect("path must be staged");
+    fixture.repo.find_blob(entry.id).expect("staged blob must exist").content().to_vec()
+}
+
+#[test]
+fn resolving_a_filtered_and_encoded_conflict_matches_git() {
+    let ours = filtered_fixture("filtered-ours", UPPERCASE);
+    let stock = filtered_fixture("filtered-stock", UPPERCASE);
+    let conflict = single_conflict(&ours);
+    let resolutions = vec![ConflictResolution {
+        workdir_oid: conflict.workdir_oid,
+        path: conflict.path,
+        choice: ConflictResolutionChoice::Theirs,
+    }];
+
+    git_engine::resolve_merge_conflicts(repo_path(&ours), &resolutions)
+        .expect("filtered resolution must succeed");
+    test_support::git(&stock.path, &["checkout", "--theirs", CONFLICT_FILE]);
+    test_support::git(&stock.path, &["add", CONFLICT_FILE]);
+
+    let written = std::fs::read(ours.path.join(CONFLICT_FILE)).expect("file must be readable");
+    assert_eq!(written, std::fs::read(stock.path.join(CONFLICT_FILE)).expect("git file"));
+    assert_ne!(written, THEIRS_CONTENT.as_bytes());
+    assert_eq!(staged_content(&ours), staged_content(&stock));
+}
+
+#[test]
+fn a_failing_required_smudge_filter_leaves_the_conflict_and_the_file() {
+    let fixture = filtered_fixture("filtered-failing", "false");
+    let conflict = single_conflict(&fixture);
+    let before = std::fs::read(fixture.path.join(CONFLICT_FILE)).expect("file must be readable");
+    let resolutions = vec![ConflictResolution {
+        workdir_oid: conflict.workdir_oid,
+        path: conflict.path,
+        choice: ConflictResolutionChoice::Theirs,
+    }];
+
+    let outcome = git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions);
+
+    assert!(matches!(outcome, Err(Error::Conflict { .. })), "{outcome:?}");
+    assert_eq!(std::fs::read(fixture.path.join(CONFLICT_FILE)).expect("file"), before);
+    let mut index = fixture.repo.index().expect("index must be readable");
+    index.read(true).expect("index must reload");
+    assert!(index.has_conflicts());
 }

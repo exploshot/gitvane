@@ -28,6 +28,8 @@ use shared_types::{
 };
 
 use crate::{
+    GitEnvironmentPolicy,
+    external_filter::{FilterUse, with_filters},
     repository::{
         LinkedWorktreeWriteGuard, core_symlinks_enabled, git_err, open_repository,
         with_admitted_worktree,
@@ -266,6 +268,7 @@ fn resolve_merge_conflicts_bound(
         verify_unchanged_conflict(&repo, resolution, worktree_pin)?;
         prepared.push(prepare_resolution(&repo, conflict, resolution)?);
     }
+    let prepared = filtered_resolutions(&repo, prepared)?;
 
     let _change = crate::open_change::OpenChange::begin(RESOLVE_OPERATION)?;
     for resolution in &prepared {
@@ -273,8 +276,8 @@ fn resolve_merge_conflicts_bound(
         index
             .remove_path(Path::new(&resolution.path))
             .map_err(|err| conflict_err(&resolution.path, "index_remove_path", err.message()))?;
-        if let Some((entry, content)) = &resolution.content {
-            index.add_frombuffer(entry, content).map_err(|err| {
+        if let Some(file) = &resolution.content {
+            index.add_frombuffer(&file.entry, &file.stored).map_err(|err| {
                 conflict_err(&resolution.path, "index_add_frombuffer", err.message())
             })?;
         }
@@ -296,12 +299,18 @@ fn resolve_merge_conflicts_bound(
         .map_err(|err| conflict_io_err(repo_path, "open_conflict_checkout", err.into()))?;
         guard.confirm_checkout_path(&root)?;
         for resolution in &prepared {
-            if let Some((_, content)) = &resolution.content {
+            if let Some(file) = &resolution.content {
                 guard.verify()?;
                 let staged = index.get_path(Path::new(&resolution.path), 0).ok_or_else(|| {
                     conflict_error(&resolution.path, "resolved index entry is missing")
                 })?;
-                stage_conflict_path(&repo, &checkout_root, &resolution.path, &staged, content)?;
+                stage_worktree_content(
+                    &repo,
+                    &checkout_root,
+                    &resolution.path,
+                    staged.mode,
+                    &file.worktree,
+                )?;
                 guard.verify()?;
             }
         }
@@ -432,6 +441,67 @@ pub fn validate_conflict_resolutions(resolutions: &[ConflictResolution]) -> Resu
 struct PreparedResolution {
     path: String,
     content: Option<(IndexEntry, Vec<u8>)>,
+    is_worktree_form: bool,
+}
+
+struct FilteredResolution {
+    path: String,
+    content: Option<FilteredFile>,
+}
+
+struct FilteredFile {
+    entry: IndexEntry,
+    worktree: Vec<u8>,
+    stored: Vec<u8>,
+}
+
+fn filtered_resolutions(
+    repo: &Repository,
+    prepared: Vec<PreparedResolution>,
+) -> Result<Vec<FilteredResolution>, Error> {
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let smudged = with_filters(repo, environment, FilterUse::Checkout, &|| Ok(()), || {
+        prepared
+            .into_iter()
+            .map(|PreparedResolution { path, content, is_worktree_form }| {
+                let content = match content {
+                    Some((entry, content)) if !is_worktree_form => {
+                        let worktree = worktree_blob_content(repo, &path, &entry, &content)?;
+                        Some((entry, worktree))
+                    }
+                    content => content,
+                };
+                Ok((path, content))
+            })
+            .collect::<Result<Vec<_>, Error>>()
+    })?;
+    with_filters(repo, environment, FilterUse::Add, &|| Ok(()), || {
+        smudged
+            .into_iter()
+            .map(|(path, content)| {
+                let content = content
+                    .map(|(entry, worktree)| {
+                        let stored = stored_blob_content(repo, &path, entry.mode, &worktree)?;
+                        Ok::<_, Error>(FilteredFile { entry, worktree, stored })
+                    })
+                    .transpose()?;
+                Ok(FilteredResolution { path, content })
+            })
+            .collect()
+    })
+}
+
+fn stored_blob_content(
+    repo: &Repository,
+    path: &str,
+    mode: u32,
+    worktree: &[u8],
+) -> Result<Vec<u8>, Error> {
+    if mode == SYMLINK_MODE {
+        return Ok(worktree.to_vec());
+    }
+    repo.filter_to_odb(&validated_path(path)?, worktree)
+        .map_err(|err| conflict_err(path, "filter_conflict", err.message()))
 }
 
 fn owned_index_entry(entry: &IndexEntry) -> IndexEntry {
@@ -729,7 +799,8 @@ fn prepare_resolution(
         (_, None) => None,
     };
 
-    Ok(PreparedResolution { path: resolution.path.clone(), content })
+    let is_worktree_form = matches!(resolution.choice, ConflictResolutionChoice::Merged { .. });
+    Ok(PreparedResolution { path: resolution.path.clone(), content, is_worktree_form })
 }
 
 fn selected_entry<'a>(
@@ -895,17 +966,6 @@ fn conflict_workdir_content(
         });
     }
     read_bounded_workdir_file(path, file).map(|bytes| Some(WorkdirContent::File(bytes)))
-}
-
-fn stage_conflict_path(
-    repo: &Repository,
-    checkout_root: &OwnedFd,
-    path: &str,
-    entry: &IndexEntry,
-    content: &[u8],
-) -> Result<(), Error> {
-    let bytes = worktree_blob_content(repo, path, entry, content)?;
-    stage_worktree_content(repo, checkout_root, path, entry.mode, &bytes)
 }
 
 pub(crate) fn worktree_blob_content(

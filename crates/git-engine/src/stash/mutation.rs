@@ -18,8 +18,10 @@ use shared_types::{
 };
 
 use crate::{
+    GitEnvironmentPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
     discard::{changed_from, has_content, index_entry, marked_changes, standing},
+    external_filter::{FilterUse, with_filters},
     open_change::OpenChange,
     path_identity::encode,
     repository::{git_err, open_repository},
@@ -96,12 +98,14 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     if request.keep_index {
         flags |= StashFlags::KEEP_INDEX;
     }
-    let oid = repository.stash_save2(&signature, request.message.as_deref(), Some(flags)).map_err(
-        |error| Error::Git {
-            operation: SAVE_OPERATION,
-            detail: format!("{error}; changes may be in the stash list"),
-        },
-    )?;
+    let filters = open_repository(repo_path)?;
+    let oid = writing_through_filters(&filters, GitEnvironmentPolicy::ScrubInherited, || {
+        repository.stash_save2(&signature, request.message.as_deref(), Some(flags))
+    })?
+    .map_err(|error| Error::Git {
+        operation: SAVE_OPERATION,
+        detail: format!("{error}; changes may be in the stash list"),
+    })?;
     let saved = || {
         crate::stash::list_stashes(repo_path)?
             .entries
@@ -336,6 +340,7 @@ pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<Stash
     let _change = OpenChange::begin(APPLY_OPERATION)?;
     apply_without_conflict(
         APPLY_OPERATION,
+        &lock_repository,
         &mut repository,
         request.index,
         &request.oid,
@@ -373,6 +378,7 @@ pub(crate) fn pop_stash_reporting_removal(
     let _change = OpenChange::begin(POP_OPERATION)?;
     apply_without_conflict(
         POP_OPERATION,
+        &lock_repository,
         &mut repository,
         request.index,
         &request.oid,
@@ -381,8 +387,17 @@ pub(crate) fn pop_stash_reporting_removal(
     Ok(stash.remove())
 }
 
+fn writing_through_filters<T>(
+    filters: &Repository,
+    environment: GitEnvironmentPolicy,
+    write: impl FnOnce() -> Result<T, git2::Error>,
+) -> Result<Result<T, git2::Error>, Error> {
+    with_filters(filters, environment, FilterUse::Checkout, &|| Ok(()), || Ok(write()))
+}
+
 fn apply_without_conflict(
     operation: &'static str,
+    filters: &Repository,
     repository: &mut Repository,
     index: usize,
     stash_oid: &str,
@@ -391,7 +406,10 @@ fn apply_without_conflict(
     refuse_overwritten_local_changes(operation, repository, stash_oid)?;
     let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
     let mut options = apply_options(Rc::clone(&conflicts), reinstate_index);
-    match repository.stash_apply(index, Some(&mut options)) {
+    let applied = writing_through_filters(filters, GitEnvironmentPolicy::ScrubInherited, || {
+        repository.stash_apply(index, Some(&mut options))
+    })?;
+    match applied {
         Ok(()) => {}
         Err(err) if err.code() == ErrorCode::Conflict => {
             let checkout_conflicts = conflicts.borrow().clone();

@@ -606,3 +606,32 @@ fn a_failed_case_only_rename_keeps_the_name_that_was_on_disk() {
     assert_eq!(names, ["file.txt"]);
     assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
 }
+
+#[test]
+fn saving_and_applying_a_stash_run_the_smudge_filter() {
+    let fixture = Fixture::new("notes.txt", true);
+    let mut config = fixture.repository.config().unwrap();
+    config.set_str("user.name", "Checkout filter").unwrap();
+    config.set_str("user.email", "checkout@example.test").unwrap();
+    let file = fixture.directory.path().join("notes.txt");
+    let root = fixture.directory.path().to_str().unwrap();
+    fs::write(&file, b"CHANGED\n").unwrap();
+
+    let entry = git_engine::save_stash(
+        root,
+        &shared_types::StashSaveRequest {
+            message: None,
+            include_untracked: false,
+            keep_index: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"BASE\n");
+
+    git_engine::apply_stash(
+        root,
+        &shared_types::StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false },
+    )
+    .unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"CHANGED\n");
+}

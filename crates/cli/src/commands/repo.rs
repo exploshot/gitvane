@@ -690,6 +690,30 @@ settings_keys! {
             } else {
                 shared_types::ascii_relay_url(value.to_owned())
             };
+        NotifyChecks => "app.notifications.checks",
+            app.notifications.checks, string_setting(value)?;
+        NotifyAgentWaiting => "app.notifications.agentWaiting",
+            app.notifications.agent_waiting, parse_setting(value)?;
+        NotifyAgentFinished => "app.notifications.agentFinished",
+            app.notifications.agent_finished, parse_setting(value)?;
+        NotifyAgentFailed => "app.notifications.agentFailed",
+            app.notifications.agent_failed, parse_setting(value)?;
+        NotifyNightBuild => "app.notifications.nightBuild",
+            app.notifications.night_build, parse_setting(value)?;
+        NotifyReviewRequested => "app.notifications.reviewRequested",
+            app.notifications.review_requested, parse_setting(value)?;
+        NotifyReviewReceived => "app.notifications.reviewReceived",
+            app.notifications.review_received, parse_setting(value)?;
+        NotifyTitles => "app.notifications.titles",
+            app.notifications.titles, parse_setting(value)?;
+        NotifyQuietHours => "app.notifications.quietHours",
+            app.notifications.quiet_hours, parse_setting(value)?;
+        NotifyQuietFrom => "app.notifications.quietFrom",
+            app.notifications.quiet_from, value.to_owned();
+        NotifyQuietUntil => "app.notifications.quietUntil",
+            app.notifications.quiet_until, value.to_owned();
+        NotifyNightSummaryAt => "app.notifications.nightSummaryAt",
+            app.notifications.night_summary_at, value.to_owned();
     }
     signing {
         SigningFormat => "signing.format", signing.global.format;

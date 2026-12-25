@@ -8,6 +8,7 @@ use gitvane_core::antigravity;
 use gitvane_core::model_providers::{
     AgentSetupGap, agent_settings_status, agent_setup_gaps, pool_observability,
 };
+use gitvane_core::notifications::WatchedRun;
 use gitvane_core::run_host::{self, RunOwner, RunOwners};
 use gitvane_core::waiting_tool_calls::{
     HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
@@ -72,6 +73,37 @@ impl AgentRunBackend {
         engine: Option<RepositoryRuntime>,
     ) -> Self {
         Self { handle, store, engine }
+    }
+
+    pub fn watched_runs(&self, ended_since_ms: Option<i64>) -> RuntimeFuture<Vec<WatchedRun>> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            let mut runs = Vec::new();
+            let mut cursor = None;
+            loop {
+                let page = store
+                    .list_agent_runs_open_or_ended_since(
+                        ended_since_ms,
+                        cursor,
+                        store::AGENT_RUN_PAGE_LIMIT,
+                    )
+                    .await?;
+                runs.extend(page.rows.into_iter().map(|record| WatchedRun {
+                    run: record.run,
+                    repository: record.source_worktree_path,
+                }));
+                cursor = page.next_cursor;
+                if cursor.is_none() {
+                    return Ok(runs);
+                }
+            }
+        })
+    }
+
+    pub fn local_waiting_calls(&self) -> RuntimeFuture<Vec<WaitingToolCall>> {
+        self.with_services(|services| async move {
+            Ok(calls_waiting_here(&services)?.into_iter().map(|held| held.call).collect())
+        })
     }
 
     pub fn changes(&self) -> ProfileChangeFeed {

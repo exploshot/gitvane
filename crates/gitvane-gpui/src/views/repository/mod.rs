@@ -17,7 +17,7 @@ use gpui::{
     AnyElement, AnyView, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Empty, Entity,
     EventEmitter, FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString,
-    Stateful, StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div, px, rgb,
+    Stateful, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px, rgb,
 };
 use gpui_component::input::{MoveDown, MoveUp};
 use shared_errors::{Error, Result};
@@ -47,9 +47,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_FILES_SCOPE_ID, CODE_SEARCH_SCOPE_ID,
-    COMMIT_SEARCH_SCOPE_ID, COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID,
-    COMPARE_PATH_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
+    BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CI_OPEN_ID, CODE_SEARCH_FILES_SCOPE_ID,
+    CODE_SEARCH_SCOPE_ID, COMMIT_SEARCH_SCOPE_ID, COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID,
+    COMPARE_OLD_INPUT_ID, COMPARE_PATH_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
     COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID,
     DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID,
     HISTORY_BISECT_MENU_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
@@ -118,6 +118,7 @@ use crate::model::{
     save_required_mutation,
 };
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
+use crate::molecules::window_layer;
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
     DismissHandler, DropdownAlign, FindBarHandlers, FindKey, FocusTrap, GapAction,
@@ -189,6 +190,7 @@ mod working_changes;
 mod worktree_status;
 use context_menu::ContextReturn;
 mod branch_review;
+mod ci;
 mod coupling;
 mod dependencies;
 mod dependency_tab;
@@ -274,6 +276,15 @@ pub enum RepositoryEvent {
     RunAgentOnWorktree(TaskBase),
     OpenSavedPullRequestView(String),
     WorkingTreeChanged,
+    Pushed(PushedRef),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushedRef {
+    pub common_directory: PathBuf,
+    pub remote_name: String,
+    pub head_oid: String,
+    pub branch: String,
 }
 
 struct ScrollAnchor {
@@ -544,6 +555,7 @@ pub struct RepositoryView {
     local_pull_request_modal: modal_focus::ModalFocus,
     pull_request_naming: crate::molecules::DialogFocus,
     management: ManagementModel,
+    ci: ci::CiView,
     insights: InsightsModel,
     insights_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
     dependencies: [Revised<DependencyInsightsModel>; 2],
@@ -594,6 +606,15 @@ pub struct RepositoryView {
 }
 
 impl EventEmitter<RepositoryEvent> for RepositoryView {}
+
+impl RepositoryView {
+    pub fn common_directory(&self) -> Option<&Path> {
+        match &self.state {
+            RepositoryState::Ready(data) => data.common_directory.as_deref(),
+            _ => None,
+        }
+    }
+}
 
 impl Drop for RepositoryView {
     fn drop(&mut self) {
@@ -821,6 +842,7 @@ impl RepositoryView {
             local_pull_request_modal: modal_focus::ModalFocus::new(cx),
             pull_request_naming: crate::molecules::DialogFocus::new(cx),
             management: ManagementModel::default(),
+            ci: ci::CiView::new(cx),
             insights: InsightsModel::default(),
             insights_subscription: None,
             dependencies: Default::default(),
@@ -897,6 +919,7 @@ impl RepositoryView {
         self.triage.close();
         self.stack.close();
         self.close_local_review();
+        self.ci.leave();
         self.insights.close();
         self.insights_subscription = None;
     }
@@ -1650,16 +1673,17 @@ fn guarded_overlay(
     cx: &mut Context<RepositoryView>,
     on_cancel_key: impl Fn(&mut RepositoryView, &mut Window, &mut Context<RepositoryView>) + 'static,
 ) -> AnyElement {
-    deferred(frame.trap_focus(focus).on_key_down(cx.listener(
-        move |this, event: &KeyDownEvent, window, cx| {
-            if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
-                on_cancel_key(this, window, cx);
-                cx.stop_propagation();
-            }
-        },
-    )))
-    .with_priority(1)
-    .into_any_element()
+    window_layer(
+        frame.trap_focus(focus).on_key_down(cx.listener(
+            move |this, event: &KeyDownEvent, window, cx| {
+                if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
+                    on_cancel_key(this, window, cx);
+                    cx.stop_propagation();
+                }
+            },
+        )),
+        1,
+    )
 }
 
 struct ShownCompare {

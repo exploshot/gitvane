@@ -292,20 +292,12 @@ async fn collect(number: Option<u64>, target: &Target) -> Result<CiInsights, Fai
     let sql = Arc::new(store::open_peer_sql_store(&directory)?);
     let service = crate::commands::pr::provider_service(&sql)?;
     service.restore().await?;
-    let linked = match target {
-        Target::Local(local) => linked_account(&sql, local).await?,
-        Target::Remote(_) => {
-            let remotes = match target.read(ReadOperation::Remotes {}).await? {
-                ReadResult::Remotes(remotes) => remotes,
-                _ => return Err(result_mismatch(CI_COMMAND)),
-            };
-            let Some(linked) = linked_remote_account(&sql, &service, &remotes).await? else {
-                return Ok(unavailable_ci(CiInsightsUnavailableReason::ProviderUnavailable));
-            };
-            linked
-        }
+    let Some(linked) = linked_for_target(&sql, &service, target).await? else {
+        return Ok(unavailable_ci(CiInsightsUnavailableReason::ProviderUnavailable));
     };
-    let cached = linked.cached_repository(&sql).await?;
+    let repository = provider_repository(&sql, &linked).await?;
+    let instance = store::CacheInstance::cli()?;
+    let (cache, _) = store::open_cache_store(&directory, &instance)?;
     let number = match number {
         Some(number) if number > 0 => number,
         Some(_) => return Ok(unavailable_ci(CiInsightsUnavailableReason::NoCheckHistory)),
@@ -336,21 +328,49 @@ async fn collect(number: Option<u64>, target: &Target) -> Result<CiInsights, Fai
                 }
             }
             let Some(selected) = selected else {
-                return Ok(unavailable_ci(CiInsightsUnavailableReason::NoCheckHistory));
+                let Some(branch) = status.head.filter(|_| !status.detached) else {
+                    return Ok(unavailable_ci(CiInsightsUnavailableReason::NoCheckHistory));
+                };
+                return Ok(gitvane_core::ci_insights::collect_branch(
+                    &service, &cache, repository, &branch,
+                )
+                .await?);
             };
             selected
         }
     };
-    let repository = ProviderRepository {
+    Ok(gitvane_core::ci_insights::collect(&service, &cache, repository, number).await?)
+}
+
+pub(crate) async fn linked_for_target(
+    sql: &Arc<store::SqlStore>,
+    service: &gitvane_core::provider_service::ProviderService,
+    target: &Target,
+) -> Result<Option<gitvane_core::cli_provider::LinkedAccount>, Failure> {
+    match target {
+        Target::Local(local) => Ok(Some(linked_account(sql, local).await?)),
+        Target::Remote(_) => {
+            let remotes = match target.read(ReadOperation::Remotes {}).await? {
+                ReadResult::Remotes(remotes) => remotes,
+                _ => return Err(result_mismatch(CI_COMMAND)),
+            };
+            linked_remote_account(sql, service, &remotes).await
+        }
+    }
+}
+
+pub(crate) async fn provider_repository(
+    sql: &Arc<store::SqlStore>,
+    linked: &gitvane_core::cli_provider::LinkedAccount,
+) -> Result<ProviderRepository, Failure> {
+    let cached = linked.cached_repository(sql).await?;
+    Ok(ProviderRepository {
         connection_id: linked.profile.account.connection_id.clone(),
         remote_id: cached.remote_repository_id,
         full_path: cached.full_path,
         web_url: String::new(),
         can_write: false,
-    };
-    let instance = store::CacheInstance::cli()?;
-    let (cache, _) = store::open_cache_store(&directory, &instance)?;
-    Ok(gitvane_core::ci_insights::collect(&service, &cache, repository, number).await?)
+    })
 }
 
 pub async fn linked_remote_account(

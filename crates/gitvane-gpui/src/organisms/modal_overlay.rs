@@ -1,8 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, IntoElement, KeyDownEvent, SharedString, Stateful, Window,
-    deferred, div, px, rgb,
+    AnyElement, App, Div, FocusHandle, KeyDownEvent, SharedString, Stateful, Window, div, px, rgb,
 };
 use gpui_base::v_flex;
 use std::rc::Rc;
@@ -14,7 +13,7 @@ use crate::atoms::{
 };
 use crate::element_ids::FORM_DIALOG_BODY_ID;
 use crate::model::{ConsequenceView, ManagementConfirmation};
-use crate::molecules::{FocusTrap, backdrop, dismissable_overlay, empty_state};
+use crate::molecules::{FocusTrap, backdrop, dismissable_overlay, empty_state, window_layer};
 use crate::theme;
 
 pub fn modal_frame(content: Div) -> Div {
@@ -22,7 +21,7 @@ pub fn modal_frame(content: Div) -> Div {
 }
 
 pub fn scrim_modal(content: Div) -> AnyElement {
-    deferred(modal_frame(content)).with_priority(theme::MODAL_SHELL_PRIORITY).into_any_element()
+    window_layer(modal_frame(content), theme::MODAL_SHELL_PRIORITY)
 }
 
 pub fn modal_frame_sized(content: Div, width_px: f32) -> Div {
@@ -63,9 +62,10 @@ pub fn modal_shell(
         .child(sections.toolbar)
         .child(sections.body)
         .child(sections.footer);
-    deferred(modal_frame_sized(panel, shell.width_px).trap_focus(shell.focus).on_escape(on_escape))
-        .with_priority(theme::MODAL_SHELL_PRIORITY)
-        .into_any_element()
+    window_layer(
+        modal_frame_sized(panel, shell.width_px).trap_focus(shell.focus).on_escape(on_escape),
+        theme::MODAL_SHELL_PRIORITY,
+    )
 }
 
 pub struct FormDialog {
@@ -100,13 +100,12 @@ pub fn form_dialog<A: Clone + 'static>(
         .child(dialog_actions(dialog.cancel, dialog.submit));
     let (dismiss, dismissed) = (Rc::clone(on_action), close.clone());
     let escape = Rc::clone(on_action);
-    deferred(
+    window_layer(
         dismissable_overlay(panel, move |_, _, cx| dismiss(dismissed.clone(), cx))
             .trap_focus(focus)
             .on_escape(move |_, _, cx| escape(close.clone(), cx)),
+        theme::MODAL_SHELL_PRIORITY,
     )
-    .with_priority(theme::MODAL_SHELL_PRIORITY)
-    .into_any_element()
 }
 
 pub fn modal_bar() -> Div {

@@ -32,6 +32,7 @@ use crate::copy;
 use crate::element_ids;
 use crate::model::times::message_label;
 use crate::model::{CommandKind, CommandReport, KeyText};
+use crate::system_notifications::Availability;
 use crate::theme;
 
 const TRACKER_ROW_PREFIX: &str = "tracker:";
@@ -1052,4 +1053,26 @@ pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {
         ),
         row(copy::AGENT_MCP_ID, copy::AGENT_MCP_TITLE, endpoint, Vec::new()),
     ]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryState {
+    Off,
+    Checking,
+    Answered(Availability),
+}
+
+pub fn delivery_rows(state: DeliveryState) -> Vec<ManagedRow> {
+    let detail = match state {
+        DeliveryState::Off => copy::NOTIFICATION_DELIVERY_OFF,
+        DeliveryState::Checking => copy::NOTIFICATION_DELIVERY_CHECKING,
+        DeliveryState::Answered(Ok(())) => copy::NOTIFICATION_DELIVERY_READY,
+        DeliveryState::Answered(Err(reason)) => copy::notification_rejection(reason),
+    };
+    vec![row(
+        copy::NOTIFICATION_DELIVERY_ID,
+        copy::NOTIFICATION_DELIVERY_TITLE,
+        detail.to_owned(),
+        Vec::new(),
+    )]
 }

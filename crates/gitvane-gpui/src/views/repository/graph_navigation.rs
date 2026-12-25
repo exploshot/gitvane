@@ -146,8 +146,10 @@ impl RepositoryView {
             RepositorySubview::History => self.focus_find(cx),
             RepositorySubview::PullRequests => self.focus_search(REPO_PR_SEARCH_ID, cx),
             RepositorySubview::Dependencies => self.focus_search(DEPENDENCIES_SEARCH_ID, cx),
-            RepositorySubview::Stacks | RepositorySubview::Issues | RepositorySubview::Insights => {
-            }
+            RepositorySubview::Stacks
+            | RepositorySubview::Issues
+            | RepositorySubview::Insights
+            | RepositorySubview::Ci => {}
         }
     }
 

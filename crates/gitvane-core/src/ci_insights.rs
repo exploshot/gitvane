@@ -3,14 +3,17 @@ use std::future::Future;
 
 use futures_util::future::join_all;
 use providers::contract::{dto as domain, identity};
+use providers::transport::conditional::ConditionalFetch;
 use providers::transport::pagination::{Page, PageCursor};
 use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS};
+use shared_types::ci_runs::{CiRun, CiRunFilter, CiRunState};
 use shared_types::provider::ProviderRepository;
 use shared_types::repository_insights::{CI_INSIGHT_MAX_ATTEMPTS, CI_STATUS_ATTEMPT_PREFIX};
 use shared_types::{
     CiCheckAttempt, CiInsightDiagnostic, CiInsights, CiInsightsReport, CiInsightsUnavailableReason,
 };
 
+use crate::ci_runs::open_ci_session;
 use crate::provider_adapter::Adapter;
 use crate::provider_commands::resolve_provider_review_read_target;
 use crate::provider_service::ProviderService;
@@ -19,6 +22,8 @@ const MAX_CHECK_PAGES: usize = 5;
 const MAX_HISTORY_PAGES: usize = 10;
 const MAX_HISTORY_HEADS: usize = 10;
 const MAX_PIPELINES: usize = 5;
+const MAX_BRANCH_RUN_PAGES: usize = 2;
+const BRANCH_SCOPE_NUMBER: u64 = 0;
 const INVALID_REQUEST: &str = "CI insight pull request response is invalid";
 const INVALID_PIPELINE_ID: &str = "CI insight pipeline identifier is invalid";
 
@@ -171,12 +176,7 @@ pub async fn collect(
         })) => return classify_missing_read(service, &repository).await,
         Err(CiInsightReadFailure::Error(error)) => return Err(error),
     };
-    let repository_id = format!(
-        "{}:{}{}",
-        repository.connection_id.len(),
-        repository.connection_id,
-        repository.remote_id
-    );
+    let repository_id = repository_scope_id(&repository);
     let mut attempts = store::get_ci_check_attempts(cache, &repository_id, &branch, number)?;
     let settled_key = |head_oid: &str| format!("{repository_id}#{number}@{head_oid}");
     let mut unread = Vec::new();
@@ -234,6 +234,85 @@ pub async fn collect(
         CiInsights::Ready(report) => CiInsights::Ready(CiInsightsReport { diagnostics, ..report }),
         unavailable => unavailable,
     })
+}
+
+fn run_conclusion(run: &CiRun) -> Option<String> {
+    run.finished_at?;
+    matches!(
+        run.state,
+        CiRunState::Success | CiRunState::Failure | CiRunState::Cancelled | CiRunState::Skipped
+    )
+    .then(|| run.state.label().to_owned())
+}
+
+fn branch_attempts(runs: Vec<CiRun>) -> (Vec<String>, Vec<CiCheckAttempt>) {
+    let mut heads: Vec<String> = Vec::new();
+    let mut attempts = Vec::new();
+    for run in runs {
+        if !heads.contains(&run.head_oid) {
+            if heads.len() == MAX_HISTORY_HEADS {
+                continue;
+            }
+            heads.push(run.head_oid.clone());
+        }
+        attempts.push(CiCheckAttempt {
+            conclusion: run_conclusion(&run),
+            id: run.id,
+            workflow: Some(run.name.clone()),
+            name: run.name,
+            head_oid: run.head_oid,
+            started_at_seconds: run.started_at,
+            completed_at_seconds: run.finished_at,
+            attempt: run.attempt,
+        });
+    }
+    (heads, attempts)
+}
+
+pub async fn collect_branch(
+    service: &ProviderService,
+    cache: &store::StoreHandle,
+    repository: ProviderRepository,
+    branch: &str,
+) -> Result<CiInsights, Error> {
+    let session = match open_ci_session(service, &repository).await {
+        Ok(session) => session,
+        Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. }) => {
+            return Ok(unavailable(CiInsightsUnavailableReason::RepositoryUnavailable));
+        }
+        Err(error) => return Err(error),
+    };
+    let filter = CiRunFilter { branch: Some(branch.to_owned()), ..CiRunFilter::default() };
+    let mut runs = Vec::new();
+    let mut page = Some(1);
+    for _ in 0..MAX_BRANCH_RUN_PAGES {
+        let Some(number) = page else { break };
+        let ConditionalFetch::Fresh { value, .. } = session.runs(&filter, number, None).await?
+        else {
+            return Err(Error::Validation { reason: INVALID_REQUEST.to_owned() });
+        };
+        runs.extend(value.runs);
+        page = value.next_page;
+    }
+    let (heads, attempts) = branch_attempts(runs);
+    let repository_id = repository_scope_id(&repository);
+    workspace_runtime::ci_insights::observe(
+        cache,
+        &repository_id,
+        branch,
+        BRANCH_SCOPE_NUMBER,
+        &heads,
+        &attempts,
+    )
+}
+
+fn repository_scope_id(repository: &ProviderRepository) -> String {
+    format!(
+        "{}:{}{}",
+        repository.connection_id.len(),
+        repository.connection_id,
+        repository.remote_id
+    )
 }
 
 async fn read_pages<T, R, Fut>(

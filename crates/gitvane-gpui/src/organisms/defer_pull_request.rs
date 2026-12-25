@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, FocusHandle, deferred, div};
+use gpui::{AnyElement, FocusHandle, div};
 
 use super::modal_frame;
 use crate::atoms::{
@@ -16,7 +16,7 @@ use crate::element_ids::{
     pr_defer_preset_id,
 };
 use crate::model::{DEFER_PRESET_MINUTES, DeferAction, DeferPrompt};
-use crate::molecules::{FocusTrap, labeled_input};
+use crate::molecules::{FocusTrap, labeled_input, window_layer};
 use crate::theme;
 
 pub fn defer_pull_request_modal(
@@ -60,11 +60,10 @@ pub fn defer_pull_request_modal(
         .child(div().flex().flex_wrap().gap_2().children(presets))
         .child(labeled_input(copy::PR_DEFER_LABEL, input))
         .child(actions);
-    deferred(
+    window_layer(
         modal_frame(panel)
             .trap_focus(focus)
             .on_escape(move |_, _, cx| on_cancel(DeferAction::Cancel, cx)),
+        1,
     )
-    .with_priority(1)
-    .into_any_element()
 }

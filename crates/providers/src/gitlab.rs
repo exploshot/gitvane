@@ -1358,6 +1358,25 @@ impl GitlabAdapter {
             parse_job(value, expected_head)
         })
     }
+    pub async fn commit_statuses_if_changed(
+        &self,
+        repository: &RepositoryIdentity,
+        expected_head: &str,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<Page<CheckRun>>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend([
+            "repository".into(),
+            "commits".into(),
+            wire::commit_oid(expected_head, "expected_head")?,
+            "statuses".into(),
+        ]);
+        self.client
+            .conditional_page(&borrow_path(&path), &page_query(), PageCursor::First, validator)
+            .await?
+            .try_map(|page| map_page(page, |value| parse_commit_status(value, expected_head)))
+    }
+
     pub async fn commit_statuses(
         &self,
         repository: &RepositoryIdentity,
@@ -1687,6 +1706,17 @@ impl GitlabAdapter {
         }
     }
 
+    pub(crate) fn pipeline_path(
+        &self,
+        repository: &RepositoryIdentity,
+        id: String,
+        verb: &str,
+    ) -> Result<Vec<String>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend([GITLAB_PIPELINES_SEGMENT.into(), id, verb.into()]);
+        Ok(path)
+    }
+
     fn rerun_checks_action(
         &self,
         repository: &RepositoryIdentity,
@@ -1694,8 +1724,7 @@ impl GitlabAdapter {
         expected_head: &str,
     ) -> Result<PreparedAction> {
         let id = head_pipeline_id(current, expected_head)?;
-        let mut path = self.repository_path(repository)?;
-        path.extend([GITLAB_PIPELINES_SEGMENT.into(), id.to_string(), GITLAB_RETRY_SEGMENT.into()]);
+        let path = self.pipeline_path(repository, id.to_string(), GITLAB_RETRY_SEGMENT)?;
         Ok(PreparedAction {
             path,
             request: ActionRequest::PostEmpty,
